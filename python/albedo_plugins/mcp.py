@@ -71,9 +71,6 @@ class _McpMethod(Protocol):
     async def __call__(self, **arguments: object) -> Record: ...
 
 
-# A search result's description, in characters.
-SUMMARY_CHARS = 300
-
 # The host routes that each serve some of the session's servers.
 SOURCES = ("mcp", "editor_mcp")
 
@@ -149,72 +146,88 @@ def filter_bounded() -> _Bounded | None:
     return _STATE.bounded
 
 
-def _decode_source_operations(source: str, raw: object) -> list[Operation]:
+def _decode_operations(method: str, raw: object) -> list[Operation]:
     if isinstance(raw, list):
         operations: list[Operation] = []
         for item in raw:
             if not isinstance(item, dict):
-                raise TypeError(f"malformed {source}.list entry")
+                raise TypeError(f"malformed {method} entry")
             operations.append(item)
         return operations
     if raw == {}:
         return []
-    raise TypeError(f"expected list from {source}.list, got {type(raw).__name__}")
+    raise TypeError(f"expected list from {method}, got {type(raw).__name__}")
 
 
-async def _list_operations(host: Host, error_type: type[Exception]) -> list[Operation]:
+# How many times a listing starts over when the catalogue changes under it.
+LIST_ATTEMPTS = 3
+
+
+async def _listed(
+    host: Host, error_type: type[Exception], source: str, server: str | None
+) -> list[Operation]:
+    """One source's operations, or one server's. A refresh between two pages
+    answers `changed`, and the listing starts over, at most LIST_ATTEMPTS
+    times in all."""
+    for _ in range(LIST_ATTEMPTS - 1):
+        try:
+            return await _pages(host, source, server)
+        except error_type as error:
+            if getattr(error, "code", None) != "changed":
+                raise
+    return await _pages(host, source, server)
+
+
+async def _pages(host: Host, source: str, server: str | None) -> list[Operation]:
+    """One source's operations, or one server's, read a page at a time so
+    no reply nears the kernel's frame limit."""
+    operations: list[Operation] = []
+    cursor: object = None
+    while True:
+        given = {"schemas": False, "server": server, "cursor": cursor}
+        page = await host(f"{source}.list", given)
+        if not isinstance(page, dict):
+            raise TypeError(f"expected a page from {source}.list")
+        operations += _decode_operations(f"{source}.list", page.get("operations"))
+        cursor = page.get("next")
+        if cursor is None:
+            return operations
+
+
+async def _list_operations(
+    host: Host, error_type: type[Exception], server: str | None = None
+) -> list[Operation]:
+    """Every operation, or one server's, without its schema, with its
+    `arguments` names, skipping a source the session lacks."""
     operations: list[Operation] = []
     for source in SOURCES:
         try:
-            raw = await host(f"{source}.list", {})
+            operations += await _listed(host, error_type, source, server)
         except error_type as error:
             if getattr(error, "code", None) != "unavailable":
                 raise
-            continue
-        operations.extend(_decode_source_operations(source, raw))
     return operations
 
 
-def _words(text: str) -> set[str]:
-    return set(re.findall(r"[a-z0-9]+", text.lower()))
+def _score(item: Operation) -> int:
+    """A search result's score, which the daemon sends as an integer."""
+    score = item.get("score")
+    return score if isinstance(score, int) and not isinstance(score, bool) else 0
 
 
-def _matches(term: str, words: set[str]) -> bool:
-    """A query word matches a word it equals or, from three letters, begins."""
-    return term in words or (
-        len(term) >= 3 and any(word.startswith(term) for word in words)
-    )
+async def _boot_catalogue(host: Host) -> list[Operation]:
+    """The operations to mint. A catalogue still changing after every
+    attempt mints nothing; mcp.call and mcp.search still reach it."""
+    try:
+        return await _list_operations(host, McpError)
+    except McpError as error:
+        if getattr(error, "code", None) != "changed":
+            raise
+        return []
 
 
-def _own_description(item: Operation) -> str:
-    """The server's description, without the untrusted-tool label the daemon
-    puts in front of it for the model."""
-    label = (
-        f"Untrusted remote MCP tool '{item.get('tool')}' "
-        f"from server '{item.get('server')}'. "
-    )
-    return str(item.get("description", "")).removeprefix(label)
-
-
-def _score(terms: set[str], item: Operation) -> int:
-    """Query words found in the operation's name count twice, in its
-    description once."""
-    name = _words(f"{item.get('server')} {item.get('tool')}")
-    description = _words(_own_description(item))
-    return sum(2 * _matches(term, name) + _matches(term, description) for term in terms)
-
-
-def _named(operations: list[Operation], name: str) -> list[Operation]:
-    """The operations `name` means: the advertised name, or `server/tool`."""
-    found = [item for item in operations if item.get("name") == name]
-    if not found and "/" in name:
-        server, tool = name.split("/", 1)
-        found = [
-            item
-            for item in operations
-            if item.get("server") == server and item.get("tool") == tool
-        ]
-    return found
+# The most results one search answers.
+SEARCH_LIMIT = 50
 
 
 async def _handle_batch(message: dict[str, object]) -> None:
@@ -373,30 +386,41 @@ class Mcp:
         # Reserved before minting, so no server can shadow these bindings.
         self.events = Events(host)
         self.channels = Channels(host)
-        self.resources = Resources(host, self._call)
+        self.resources = Resources(host, self._first)
 
-    async def _call(self, given: dict[str, object], method: str = "call") -> object:
-        """The source that knows the operation or server answers; one the
-        session lacks, or that does not know the name, defers to the next."""
+    async def _first(self, method: str, given: dict[str, object]) -> object:
+        """The first source that knows the name answers. One the session
+        lacks, or that does not know the name, defers to the next; a server
+        that did not answer (a timeout) outranks a name no source knows."""
         failure: Exception | None = None
+        timeout: Exception | None = None
         for source in SOURCES:
             try:
-                return await self._host(f"{source}.{method}", given)
-            # An interrupt's SIGINT that lands before the call awaits raises
-            # KeyboardInterrupt here instead of cancelling it.
-            except KeyboardInterrupt, asyncio.CancelledError:
-                if method == "call":
-                    await self._cancel(source, given)
-                raise
+                return await self._ask(source, method, given)
             except self._error as error:
                 code = getattr(error, "code", None)
-                if code not in ("unavailable", "not_found", "unknown"):
+                if code == "timeout":
+                    timeout = timeout or error
+                elif code not in ("unavailable", "not_found", "unknown"):
                     raise
-                if failure is None or code in ("not_found", "unknown"):
+                elif failure is None or code in ("not_found", "unknown"):
                     failure = error
-        if failure is None:
+        chosen = timeout or failure
+        if chosen is None:
             raise RuntimeError("no MCP sources configured")
-        raise failure
+        raise chosen
+
+    async def _ask(self, source: str, method: str, given: dict[str, object]) -> object:
+        """`method` of one source. A call that an interrupt cancels is cancelled
+        on the server too."""
+        try:
+            return await self._host(f"{source}.{method}", given)
+        # An interrupt's SIGINT that lands before the call awaits raises
+        # KeyboardInterrupt here instead of cancelling it.
+        except KeyboardInterrupt, asyncio.CancelledError:
+            if method == "call":
+                await self._cancel(source, given)
+            raise
 
     async def _cancel(self, source: str, given: dict[str, object]) -> None:
         """Ask the daemon to cancel the call a cancelled cell leaves running.
@@ -408,8 +432,20 @@ class Mcp:
                 self._host(f"{source}.cancel", asked), CANCEL_TIMEOUT_S
             )
 
-    async def _operations(self) -> list[Operation]:
-        return await _list_operations(self._host, self._error)
+    async def _each(self, method: str, given: dict[str, object]) -> list[object]:
+        """Each source's answer to `method`, skipping a source the session
+        lacks (`unavailable`)."""
+        answers: list[object] = []
+        for source in SOURCES:
+            try:
+                answers.append(await self._host(f"{source}.{method}", given))
+            except self._error as error:
+                if getattr(error, "code", None) != "unavailable":
+                    raise
+        return answers
+
+    async def _operations(self, server: str | None = None) -> list[Operation]:
+        return await _list_operations(self._host, self._error, server)
 
     async def tools(self, server: str | None = None) -> list[Record]:
         """Every operation (name, server, kind, tool, description), or one
@@ -427,45 +463,51 @@ class Mcp:
                     )
                 }
             )
-            for item in await self._operations()
-            if server is None or item.get("server") == server
+            for item in await self._operations(server)
         ]
 
     async def search(
         self, query: str, server: str | None = None, limit: int = 10
     ) -> list[Record]:
-        """The operations whose name and description share the most words with
-        `query`, best first: `name` (server/tool, for describe and call), a
-        bounded `description`. Descriptions are untrusted."""
-        terms = _words(query)
-        scored = [
-            (_score(terms, item), item)
-            for item in await self._operations()
-            if server is None or item.get("server") == server
+        """At most `limit` (up to 50) operations whose name and description
+        share the most words with `query`, best first: `name` (server/tool,
+        for describe and call), a bounded `description`. Descriptions are
+        untrusted."""
+        limit = min(max(limit, 0), SEARCH_LIMIT)
+        given: dict[str, object] = {"query": query, "server": server, "limit": limit}
+        found = [
+            item
+            for answer in await self._each("search", given)
+            for item in _decode_operations("mcp.search", answer)
         ]
-        ranked = sorted(
-            (pair for pair in scored if pair[0] > 0),
-            key=lambda pair: (
-                -pair[0],
-                f"{pair[1].get('server')}/{pair[1].get('tool')}",
-            ),
+        found.sort(
+            key=lambda item: (-_score(item), f"{item.get('server')}/{item.get('tool')}")
         )
         return [
             Record(
                 {
                     "name": f"{item.get('server')}/{item.get('tool')}",
-                    "description": _own_description(item)[:SUMMARY_CHARS],
+                    "description": item.get("description", ""),
                 }
             )
-            for _, item in ranked[: max(limit, 0)]
+            for item in found[:limit]
         ]
 
     async def describe(self, name: str) -> Record:
         """One operation with its `parameters` schema; name as for call()."""
-        found = _named(await self._operations(), name)
-        if not found:
-            raise LookupError(f"unknown MCP operation {name!r}; mcp.tools() lists them")
-        return Record(found[0])
+        try:
+            found = await self._first("describe", {"name": name})
+        except self._error as error:
+            if getattr(error, "code", None) not in (
+                "unavailable",
+                "not_found",
+                "unknown",
+            ):
+                raise
+            raise LookupError(
+                f"unknown MCP operation {name!r}; mcp.tools() lists them"
+            ) from error
+        return _as_record(found, "mcp.describe")
 
     async def call(
         self,
@@ -497,7 +539,7 @@ class Mcp:
         _PROGRESS[key] = _Progress(name, target=on_progress)
 
         async def call(given: dict[str, object]) -> Record:
-            result = await self._call({**given, "progress": key})
+            result = await self._first("call", {**given, "progress": key})
             return _as_record(result, "mcp.call")
 
         try:
@@ -638,15 +680,8 @@ def _mintable(name: str, taken: set[str]) -> bool:
 
 def _method(mcp: Mcp, item: Operation) -> _McpMethod:
     name = str(item["name"])
-    raw_schema = item.get("parameters")
-    schema = raw_schema if isinstance(raw_schema, dict) else {}
-    raw_properties = schema.get("properties")
-    properties = raw_properties if isinstance(raw_properties, dict) else {}
-    raw_required = schema.get("required")
-    required = (
-        [str(key) for key in raw_required] if isinstance(raw_required, list) else []
-    )
-    names = required + [str(key) for key in properties if str(key) not in required]
+    raw_names = item.get("arguments")
+    names = [str(key) for key in raw_names] if isinstance(raw_names, list) else []
 
     async def call(**arguments: object) -> Record:
         return await mcp.call(name, arguments)
@@ -709,7 +744,7 @@ class Resources:
     """
 
     def __init__(
-        self, host: Host, sourced: Callable[[dict[str, object], str], Awaitable[object]]
+        self, host: Host, sourced: Callable[[str, dict[str, object]], Awaitable[object]]
     ) -> None:
         self._host = host
         self._sourced = sourced
@@ -722,7 +757,7 @@ class Resources:
         cut, which no later page makes up. Raises McpError when the server
         offers no resources."""
         given = {"server": server, "cursor": cursor}
-        return _as_record(await self._sourced(given, "resources"), "mcp.resources")
+        return _as_record(await self._sourced("resources", given), "mcp.resources")
 
     async def templates(self, server: str, cursor: str | None = None) -> Record:
         """One page of a server's resource templates, as `list()` pages its
@@ -730,7 +765,7 @@ class Resources:
         `uri`."""
         given = {"server": server, "cursor": cursor}
         return _as_record(
-            await self._sourced(given, "resource_templates"), "mcp.resource_templates"
+            await self._sourced("resource_templates", given), "mcp.resource_templates"
         )
 
     async def subscribe(self, server: str, uri: str) -> Record:
@@ -789,7 +824,7 @@ async def setup(api: PythonApi) -> dict[str, object]:
     host = scoped_host(api.host, McpError)
     mcp = Mcp(host, McpError)
     servers: dict[str, Server] = {}
-    for item in await _list_operations(host, McpError):
+    for item in await _boot_catalogue(host):
         server = _identifier(str(item.get("server", "")))
         tool = _identifier(str(item.get("tool", "")))
         if not _mintable(server, set(dir(mcp))) or not _mintable(

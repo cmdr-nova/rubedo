@@ -1,356 +1,586 @@
-//// In-memory tool definition compilation and name resolution in `bundle.gleam`.
-//// Catalogue unit tests (`catalogue_test` and `catalogue_model_test`) cover
-//// discovery, caps, and the v2 external-term cache, while E2E covers a live
-//// session turn; neither exercises arbitrary in-memory `Bundle` definition
-//// building, invalid schema rejection, or exact/bare/`server/tool`/ambiguous
-//// lookup collisions directly.
+//// What the routes answer when a server's connector does not: a timeout,
+//// not an unknown operation, so a model told to try again does not
+//// conclude the tool is gone. An unadopted connector
+//// queues every lookup, so it stands in for one that never answers. And how
+//// a listing larger than the kernel's 8 MiB frame is paged across the
+//// connectors that hold it.
 ////
-//// Defects: definitions JSON diverging from `catalogue.definitions`, invalid or
-//// unencodable schemas crashing instead of failing validation, bare raw tool
-//// names resolving without `server/`, ambiguous `server/tool` or duplicate
-//// advertised names returning a hit instead of `"unknown"`, or wrong RPC error
-//// tuples/messages.
+//// Defects: a silent connector reported as an unknown operation by
+//// describe or call, or as an empty result when its server alone is listed
+//// or searched; a lookup across every server that fails because one is
+//// silent; a name on a server the session lacks reported as a timeout; a
+//// listing answered in one reply the kernel would refuse; a cursor that
+//// skips or repeats operations where one server's ends; a reply whose
+//// wrapper and cursor take it past its bound, or that adds the next
+//// server's entry to a page another server filled; a cursor that, after a
+//// refresh inserted or removed an operation before it, repeats or skips one;
+//// a removed tool still called; or a huge query split into words whole,
+//// past the lookup deadline.
 
 import albedo_ext_mcp/bundle
 import albedo_ext_mcp/catalogue
+import albedo_ext_mcp/client
+import albedo_ext_mcp/connection
 import albedo_ext_mcp/endpoint
+import albedo_ext_mcp/preparation
 import albedo_ext_mcp/watcher
+import albedo_ports
+import albedo_ports/subprocess
 import albedo_property
 import albedo_sdk/extension
 import albedo_sdk/worker
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process
+import gleam/int
 import gleam/json
 import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
 import gleam/string
-import gleeunit/should
-import qcheck.{type Generator}
+import qcheck
 
-const unknown_error = #(
-  "unknown",
-  "unknown MCP operation; mcp.tools() lists them",
-)
-
-const invalid_catalogue_error = #("mcp", "MCP catalogue is invalid")
-
-const invalid_definitions_error =
-  "MCP discovery returned invalid tool definitions"
-
-fn object_schema(extra: List(#(String, json.Json))) -> Dynamic {
-  let assert Ok(value) =
-    json.object([#("type", json.string("object")), ..extra])
-    |> json.to_string
-    |> json.parse(decode.dynamic)
-  value
-}
-
-fn make_op(
-  advertised: String,
-  server: String,
-  kind: catalogue.Kind,
-  raw: String,
-  description: String,
-  schema: Dynamic,
-) -> catalogue.Operation {
-  catalogue.Operation(
-    advertised: advertised,
-    server: server,
-    kind: kind,
-    raw: raw,
-    timeout: 5000,
-    description: description,
-    schema: schema,
-    headers: [],
-  )
-}
-
-fn pick(values: List(a)) -> Generator(a) {
-  let assert [first, ..] = values
-  qcheck.from_generators(qcheck.return(first), list.map(values, qcheck.return))
-}
-
-fn gen_kind() -> Generator(catalogue.Kind) {
-  pick([catalogue.Tool, catalogue.Resource, catalogue.Prompt])
-}
-
-fn gen_schema() -> Generator(Dynamic) {
-  pick([
-    object_schema([]),
-    object_schema([
-      #(
-        "properties",
-        json.object([
-          #("message", json.object([#("type", json.string("string"))])),
-        ]),
-      ),
-      #("required", json.array(["message"], json.string)),
-    ]),
-    object_schema([
-      #("$schema", json.string("http://json-schema.org/draft-07/schema#")),
-      #(
-        "properties",
-        json.object([#("id", json.object([#("type", json.string("string"))]))]),
-      ),
-    ]),
-  ])
-}
-
-fn gen_operation() -> Generator(catalogue.Operation) {
-  use server <- qcheck.bind(pick(["alpha", "beta", "s_1"]))
-  use kind <- qcheck.bind(gen_kind())
-  use raw <- qcheck.bind(
-    pick(["echo", "shout", "read_resource", "get_prompt", "read/file"]),
-  )
-  use custom_adv <- qcheck.bind(
-    pick([
-      catalogue.advertised(server, raw, kind),
-      catalogue.advertised(server, raw, kind),
-      "bare_unique_" <> server,
-      "dup_adv",
-    ]),
-  )
-  use description <- qcheck.bind(
-    pick(["Plain tool", "Line1\nLine2 \"quoted\" ☃", ""]),
-  )
-  use schema <- qcheck.map(gen_schema())
-  make_op(custom_adv, server, kind, raw, description, schema)
-}
-
-fn decode_json_text(text: String) -> Dynamic {
-  let assert Ok(parsed) = json.parse(text, decode.dynamic)
-  parsed
-}
-
-pub fn compiled_definitions_match_catalogue_definitions_property_test() -> Nil {
-  use operations <- albedo_property.run(
-    120,
-    qcheck.generic_list(gen_operation(), qcheck.bounded_int(0, 12)),
-  )
-  let compiled = bundle.compile_definitions(operations)
-  assert bundle.validate_compiled_definitions(compiled) == Ok(Nil)
-  let assert Ok(encoded) = bundle.compiled_definitions_json(compiled)
-  assert decode_json_text(json.to_string(encoded))
-    == decode_json_text(catalogue.definitions(operations))
-  Nil
-}
-
-fn count_slashes(text: String) -> Int {
-  string.to_graphemes(text)
-  |> list.count(fn(char) { char == "/" })
-}
-
-fn oracle_resolve(
-  operations: List(catalogue.Operation),
-  query: String,
-) -> Result(String, #(String, String)) {
-  let slash_pair = case count_slashes(query) {
-    1 -> string.split_once(query, "/")
-    _ -> Error(Nil)
-  }
-  let matches =
-    list.filter(operations, fn(op) {
-      let exact = op.advertised == query
-      let by_pair = case slash_pair {
-        Ok(#(server, raw)) -> op.server == server && op.raw == raw
-        Error(Nil) -> False
-      }
-      exact || by_pair
-    })
-  case matches {
-    [single] -> Ok(single.advertised)
-    _ -> Error(unknown_error)
+fn timed_out(answer: Result(a, #(String, String))) -> Bool {
+  case answer {
+    Error(#("timeout", message)) -> string.contains(message, "'uber'")
+    _ -> False
   }
 }
 
-fn gen_operations_and_query() -> Generator(#(List(catalogue.Operation), String)) {
-  use operations <- qcheck.bind(qcheck.generic_list(
-    gen_operation(),
-    qcheck.bounded_int(0, 8),
-  ))
-  let static_queries = [
-    "echo",
-    "shout",
-    "read_resource",
-    "dup_adv",
-    "alpha/echo",
-    "beta/echo",
-    "alpha/read_resource",
-    "alpha/read/file",
-    "missing/echo",
-    "alpha/missing",
-    "",
-  ]
-  let dynamic_queries =
-    list.flat_map(operations, fn(op) {
-      [op.advertised, op.server <> "/" <> op.raw, op.raw]
-    })
-  use query <- qcheck.map(pick(list.append(static_queries, dynamic_queries)))
-  #(operations, query)
+fn empty(answer: Result(json.Json, #(String, String))) -> Bool {
+  result.map(answer, json.to_string) == Ok("[]")
 }
 
-pub fn in_memory_name_resolution_follows_contract_property_test() -> Nil {
-  use pair <- albedo_property.run(200, gen_operations_and_query())
-  let #(operations, query) = pair
-  let compiled = bundle.compile_definitions(operations)
-  assert bundle.resolve_definition_name(compiled, query)
-    == oracle_resolve(operations, query)
-  Nil
+fn empty_page(answer: Result(json.Json, #(String, String))) -> Bool {
+  result.map(answer, json.to_string) == Ok("{\"operations\":[],\"next\":null}")
 }
 
-pub fn bundle_definitions_json_and_resolve_name_work_end_to_end_test() -> Nil {
-  let alpha_echo =
-    make_op(
-      catalogue.advertised("alpha", "echo", catalogue.Tool),
-      "alpha",
-      catalogue.Tool,
-      "echo",
-      "Echo on alpha",
-      object_schema([]),
-    )
-  let beta_echo =
-    make_op(
-      catalogue.advertised("beta", "echo", catalogue.Tool),
-      "beta",
-      catalogue.Tool,
-      "echo",
-      "Echo on beta",
-      object_schema([]),
-    )
-  let alpha_tool_read =
-    make_op(
-      catalogue.advertised("alpha", "read_resource", catalogue.Tool),
-      "alpha",
-      catalogue.Tool,
-      "read_resource",
-      "Tool named read_resource",
-      object_schema([]),
-    )
-  let alpha_res_read =
-    make_op(
-      catalogue.advertised("alpha", "read_resource", catalogue.Resource),
-      "alpha",
-      catalogue.Resource,
-      "read_resource",
-      "Resource reader",
-      object_schema([]),
-    )
-  let bare_unique =
-    make_op(
-      "unique_bare",
-      "gamma",
-      catalogue.Prompt,
-      "get_prompt",
-      "Prompt renderer",
-      object_schema([]),
-    )
-  let operations = [
-    alpha_echo,
-    beta_echo,
-    alpha_tool_read,
-    alpha_res_read,
-    bare_unique,
-  ]
-  let assert Ok(b) =
-    bundle.test_bundle(operations, extension.preparation_owner(process.self()))
-  let closer = bundle.closer(b)
-  let #(_, watching) = bundle.workers(closer)
-  let monitor = process.monitor(worker.pid(watcher.handle(watching)))
-
-  bundle.validate_definitions(b) |> should.equal(Ok(Nil))
-  let assert Ok(encoded) = bundle.definitions_json(b)
-  decode_json_text(json.to_string(encoded))
-  |> should.equal(decode_json_text(catalogue.definitions(operations)))
-  decode_json_text(bundle.definitions(b))
-  |> should.equal(decode_json_text(catalogue.definitions(operations)))
-
-  // Exact match on advertised name (including bare unique advertised name).
-  bundle.resolve_name(b, alpha_echo.advertised)
-  |> should.equal(Ok(alpha_echo.advertised))
-  bundle.resolve_name(b, "unique_bare") |> should.equal(Ok("unique_bare"))
-  bundle.resolve_name(b, alpha_tool_read.advertised)
-  |> should.equal(Ok(alpha_tool_read.advertised))
-
-  // Slash-qualified server/tool resolution when unique.
-  bundle.resolve_name(b, "alpha/echo")
-  |> should.equal(Ok(alpha_echo.advertised))
-  bundle.resolve_name(b, "beta/echo")
-  |> should.equal(Ok(beta_echo.advertised))
-
-  // Bare raw tool names never resolve without server/ (when != advertised).
-  bundle.resolve_name(b, "echo") |> should.equal(Error(unknown_error))
-
-  // Ambiguous server/tool (tool + resource sharing raw name) refuses as unknown.
-  bundle.resolve_name(b, "alpha/read_resource")
-  |> should.equal(Error(unknown_error))
-
-  // Unknown tools refuse with the exact error tuple.
-  bundle.resolve_name(b, "missing/echo") |> should.equal(Error(unknown_error))
-  bundle.resolve_name(b, "alpha/missing") |> should.equal(Error(unknown_error))
-  bundle.resolve_name(b, "") |> should.equal(Error(unknown_error))
-
-  bundle.close(closer)
-  let assert Ok(process.ProcessDown(..)) =
-    process.new_selector()
-    |> process.select_specific_monitor(monitor, fn(down) { down })
-    |> process.selector_receive(endpoint.close_ms + 1000)
-  Nil
-}
-
-pub fn ambiguous_bare_advertised_name_is_refused_test() -> Nil {
-  let first =
-    make_op(
-      "dup_tool",
-      "alpha",
-      catalogue.Tool,
-      "t1",
-      "First",
-      object_schema([]),
-    )
-  let second =
-    make_op(
-      "dup_tool",
-      "beta",
-      catalogue.Tool,
-      "t2",
-      "Second",
-      object_schema([]),
-    )
-  let compiled = bundle.compile_definitions([first, second])
-  bundle.resolve_definition_name(compiled, "dup_tool")
-  |> should.equal(Error(unknown_error))
-}
-
-pub fn invalid_schema_fails_bundle_definition_validation_without_crashing_test() -> Nil {
-  let non_object =
-    make_op(
-      "mcp_alpha_bad_1",
-      "alpha",
-      catalogue.Tool,
-      "bad",
-      "Non-object schema",
-      dynamic.int(42),
-    )
-  let unencodable =
-    make_op(
-      "mcp_alpha_bad_2",
-      "alpha",
-      catalogue.Tool,
-      "bad2",
-      "Unencodable tuple inside schema",
-      dynamic.properties([
-        #(dynamic.string("bad"), dynamic.array([dynamic.int(1)])),
-      ]),
-    )
-  list.each([non_object, unencodable], fn(op) {
-    let assert Ok(b) =
-      bundle.test_bundle([op], extension.preparation_owner(process.self()))
-    let closer = bundle.closer(b)
-    bundle.validate_definitions(b)
-    |> should.equal(Error(invalid_definitions_error))
-    bundle.definitions_json(b)
-    |> should.equal(Error(invalid_catalogue_error))
-    bundle.resolve_name(b, op.advertised) |> should.equal(Error(unknown_error))
-    bundle.close(closer)
+/// Each check in its own process, so the lookups wait out the connector's
+/// deadline together.
+fn all_hold(checks: List(#(String, fn() -> Bool))) -> List(String) {
+  let results = process.new_subject()
+  list.each(checks, fn(check) {
+    process.spawn(fn() { process.send(results, #(check.0, check.1())) })
   })
+  list.filter_map(checks, fn(_) {
+    let assert Ok(#(name, held)) = process.receive(results, 15_000)
+    case held {
+      True -> Error(Nil)
+      False -> Ok(name)
+    }
+  })
+}
+
+pub fn a_silent_connector_times_out_rather_than_being_unknown_test() -> Nil {
+  let owner = extension.preparation_owner(process.self())
+  let assert Ok(config) =
+    json.parse("{\"type\":\"stdio\",\"command\":\"true\"}", decode.dynamic)
+  let assert Ok(watching) = watcher.start(owner, [], 30_000, None)
+  let found = #([], catalogue.Summary("", [], [], []))
+  let assert Ok(link) =
+    connection.start(
+      "uber",
+      config,
+      config,
+      found,
+      0,
+      preparation.Check(found, "fingerprint", fn(_, _, _) { Nil }),
+      watching,
+      owner,
+      None,
+      endpoint.seams(),
+    )
+  let served = bundle.test_servers([link])
+  let failed =
+    all_hold([
+      #("describe server/tool", fn() {
+        timed_out(bundle.describe(served, "uber/tool"))
+      }),
+      #("describe advertised", fn() {
+        timed_out(bundle.describe(
+          served,
+          catalogue.advertised("uber", "tool", catalogue.Tool),
+        ))
+      }),
+      #("call", fn() {
+        timed_out(bundle.call(served, "uber/tool", "{}", "", fn(_) { Nil }))
+      }),
+      #("search one server", fn() {
+        timed_out(bundle.search(served, "tool", Some("uber"), 10))
+      }),
+      #("list one server", fn() {
+        timed_out(bundle.definitions(served, False, Some("uber"), None))
+      }),
+      #("search every server", fn() {
+        empty(bundle.search(served, "tool", None, 10))
+      }),
+      #("list every server", fn() {
+        empty_page(bundle.definitions(served, False, None, None))
+      }),
+      #("another server", fn() {
+        bundle.describe(served, "other/tool")
+        == Error(#("unknown", "unknown MCP operation; mcp.tools() lists them"))
+      }),
+    ])
+  worker.close_all(
+    [connection.handle(link), watcher.handle(watching)],
+    endpoint.close_ms,
+  )
+  assert failed == []
+}
+
+fn tools(server: String, count: Int) -> List(catalogue.Operation) {
+  let own = string.repeat("x", 4000)
+  int.range(count, 0, [], fn(found, n) {
+    let raw = "tool" <> int.to_string(n)
+    [
+      catalogue.Operation(
+        catalogue.advertised(server, raw, catalogue.Tool),
+        server,
+        catalogue.Tool,
+        raw,
+        5000,
+        own,
+        dynamic.properties([]),
+        [],
+      ),
+      ..found
+    ]
+  })
+}
+
+/// A connector adopted by this process, serving `operations`.
+fn serving(
+  name: String,
+  operations: List(catalogue.Operation),
+  watching: watcher.Watcher,
+) -> connection.Link {
+  let owner = extension.preparation_owner(process.self())
+  let assert Ok(config) =
+    json.parse("{\"type\":\"stdio\",\"command\":\"true\"}", decode.dynamic)
+  let found = #(operations, catalogue.Summary("", [], [], []))
+  let assert Ok(link) =
+    connection.start(
+      name,
+      config,
+      config,
+      found,
+      list.length(operations),
+      preparation.Check(found, "fingerprint", fn(_, _, _) { Nil }),
+      watching,
+      owner,
+      None,
+      endpoint.seams(),
+    )
+  let assert Ok(Nil) = worker.adopt_handle(connection.handle(link))
+  link
+}
+
+type Page {
+  Page(names: List(String), next: Option(bundle.Cursor), bytes: Int)
+}
+
+fn read_page(
+  served: bundle.Servers,
+  cursor: Option(bundle.Cursor),
+  bytes: Int,
+) -> Page {
+  let assert Ok(reply) =
+    bundle.definitions_within(served, False, None, cursor, bytes)
+  let text = json.to_string(reply)
+  let decoder = {
+    use names <- decode.field(
+      "operations",
+      decode.list(decode.at(["name"], decode.string)),
+    )
+    use next <- decode.field(
+      "next",
+      decode.optional({
+        use server <- decode.field("server", decode.string)
+        use offset <- decode.field("offset", decode.int)
+        use generation <- decode.field("generation", decode.int)
+        decode.success(bundle.Cursor(server, offset, generation))
+      }),
+    )
+    decode.success(#(names, next))
+  }
+  let assert Ok(#(names, next)) = json.parse(text, decoder)
+  Page(names, next, string.code_unit_size(text))
+}
+
+fn read_all(
+  served: bundle.Servers,
+  cursor: Option(bundle.Cursor),
+  pages: List(Page),
+  bytes: Int,
+) -> List(Page) {
+  let page = read_page(served, cursor, bytes)
+  case page.next {
+    None -> list.reverse([page, ..pages])
+    next -> read_all(served, next, [page, ..pages], bytes)
+  }
+}
+
+/// The kernel refuses a frame over 8 MiB (`albedo_link.MAX_FRAME`).
+const kernel_frame = 8_388_608
+
+pub fn a_listing_past_the_kernel_frame_is_paged_across_servers_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(60)
+  let owner = extension.preparation_owner(process.self())
+  let assert Ok(watching) = watcher.start(owner, [], 30_000, None)
+  let alpha = tools("alpha", 1100)
+  let beta = tools("beta", 1100)
+  let links = [
+    serving("alpha", alpha, watching),
+    serving("beta", beta, watching),
+  ]
+  let pages =
+    read_all(bundle.test_servers(links), None, [], catalogue.page_bytes)
+  worker.close_all(
+    [watcher.handle(watching), ..list.map(links, connection.handle)],
+    endpoint.close_ms,
+  )
+  let whole =
+    list.map(list.append(alpha, beta), catalogue.definition(_, False))
+    |> json.preprocessed_array
+    |> json.to_string
+  // One reply would not cross the frame; every page does.
+  assert string.code_unit_size(whole) > kernel_frame
+  assert list.length(pages) > 1
+  list.each(pages, fn(page) {
+    assert page.bytes <= catalogue.page_bytes
+  })
+  assert list.flat_map(pages, fn(page) { page.names })
+    == list.map(list.append(alpha, beta), fn(operation) { operation.advertised })
+}
+
+/// Splitting a 32 MiB query into words took 9 s, past the 5 s lookup
+/// deadline; a query is cut to 4 KiB first.
+pub fn a_huge_query_is_cut_before_the_lookup_deadline_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(60)
+  let owner = extension.preparation_owner(process.self())
+  let assert Ok(watching) = watcher.start(owner, [], 30_000, None)
+  let link = serving("big", tools("big", catalogue.server_bound), watching)
+  let query =
+    "tool9999 " <> string.repeat("lorem ipsum dolor sit amet ", 1_250_000)
+  let found = bundle.search(bundle.test_servers([link]), query, None, 3)
+  worker.close_all(
+    [watcher.handle(watching), connection.handle(link)],
+    endpoint.close_ms,
+  )
+  let assert Ok(found) = found
+  let assert Ok([first, ..]) =
+    json.parse(
+      json.to_string(found),
+      decode.list(decode.at(["tool"], decode.string)),
+    )
+  assert first == "tool9999"
+}
+
+/// Operations of `server` whose descriptions are `lengths` bytes long.
+fn sized(server: String, lengths: List(Int)) -> List(catalogue.Operation) {
+  list.index_map(lengths, fn(length, n) {
+    let raw = "tool" <> int.to_string(n)
+    catalogue.Operation(
+      catalogue.advertised(server, raw, catalogue.Tool),
+      server,
+      catalogue.Tool,
+      raw,
+      5000,
+      string.repeat("d", length),
+      dynamic.properties([]),
+      [],
+    )
+  })
+}
+
+fn names(operations: List(catalogue.Operation)) -> List(String) {
+  list.map(operations, fn(operation) { operation.advertised })
+}
+
+/// `check` over connectors for `alpha` and `beta`, closed afterwards.
+fn with_two(
+  alpha: List(catalogue.Operation),
+  beta: List(catalogue.Operation),
+  check: fn(bundle.Servers) -> a,
+) -> a {
+  let owner = extension.preparation_owner(process.self())
+  let assert Ok(watching) = watcher.start(owner, [], 30_000, None)
+  let links = [
+    serving("alpha", alpha, watching),
+    serving("beta", beta, watching),
+  ]
+  let result = check(bundle.test_servers(links))
+  worker.close_all(
+    [watcher.handle(watching), ..list.map(links, connection.handle)],
+    endpoint.close_ms,
+  )
+  result
+}
+
+/// The smallest of `low` to `high` for which `holds`, which stays true
+/// above it.
+fn smallest(low: Int, high: Int, holds: fn(Int) -> Bool) -> Int {
+  case low >= high {
+    True -> high
+    False -> {
+      let middle = { low + high } / 2
+      case holds(middle) {
+        True -> smallest(low, middle, holds)
+        False -> smallest(middle + 1, high, holds)
+      }
+    }
+  }
+}
+
+/// Every whole reply, wrapper and cursor included, stays within its bound
+/// wherever a server's operations end, and the pages hold every operation
+/// once, in order.
+pub fn every_reply_stays_within_its_bound_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(120)
+  let lengths =
+    qcheck.generic_list(qcheck.bounded_int(0, 300), qcheck.bounded_int(0, 8))
+  let cases = {
+    use alpha <- qcheck.bind(lengths)
+    use beta <- qcheck.bind(lengths)
+    use bytes <- qcheck.map(qcheck.bounded_int(600, 2400))
+    #(sized("alpha", alpha), sized("beta", beta), bytes)
+  }
+  use #(alpha, beta, bytes) <- albedo_property.run(40, cases)
+  let pages = with_two(alpha, beta, read_all(_, None, [], bytes))
+  list.each(pages, fn(page) {
+    assert page.bytes <= bytes
+  })
+  assert list.flat_map(pages, fn(page) { page.names })
+    == names(list.append(alpha, beta))
+}
+
+/// Where the page after `page` starts: a server and an offset.
+fn position(page: Page) -> Option(#(String, Int)) {
+  option.map(page.next, fn(cursor) { #(cursor.server, cursor.offset) })
+}
+
+/// Where one server's entries fill a page exactly, the next server's first
+/// entry starts the next page rather than joining this one.
+pub fn a_page_filled_by_one_server_continues_at_the_next_test() -> Nil {
+  let alpha = sized("alpha", [120, 75, 33])
+  let beta = sized("beta", [10, 10])
+  use served <- with_two(alpha, beta)
+  let bytes =
+    smallest(1, 100_000, fn(bytes) {
+      list.length(read_page(served, None, bytes).names) >= 3
+    })
+  let exact = read_page(served, None, bytes)
+  assert exact.names == names(alpha)
+  assert position(exact) == Some(#("beta", 0))
+  assert exact.bytes <= bytes
+  let short = read_page(served, None, bytes - 1)
+  assert short.names == names(list.take(alpha, 2))
+  assert position(short) == Some(#("alpha", 2))
+  assert short.bytes <= bytes - 1
+}
+
+/// A 2025-11-25 stdio server that only opens: the connector's client. Its
+/// catalogue comes from the discovery seam.
+fn opening_server() -> String {
+  [
+    "import json, sys",
+    "def send(o):",
+    "    sys.stdout.write(json.dumps(o) + '\\n')",
+    "    sys.stdout.flush()",
+    "for line in sys.stdin:",
+    "    m = json.loads(line)",
+    "    i = m.get('id')",
+    "    method = m.get('method')",
+    "    if method == 'server/discover':",
+    "        send({'jsonrpc': '2.0', 'id': i, 'error': {'code': -32601, 'message': 'Method not found'}})",
+    "    elif method == 'initialize':",
+    "        send({'jsonrpc': '2.0', 'id': i, 'result': {'protocolVersion': '2025-11-25', 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'fake', 'version': '1'}}})",
+  ]
+  |> string.join("\n")
+}
+
+/// A connector holding a live client, serving `operations` until the server
+/// says its list changed and discovery finds `refreshed`.
+fn refreshing(
+  operations: List(catalogue.Operation),
+  refreshed: List(catalogue.Operation),
+  watching: watcher.Watcher,
+) -> #(connection.Link, endpoint.Endpoint) {
+  let owner = extension.preparation_owner(process.self())
+  let assert Ok(python) = albedo_ports.find_executable("python3")
+  let assert Ok(opened) =
+    client.start(
+      client.Stdio(
+        python,
+        ["-c", opening_server()],
+        subprocess.exact_environment([], ["PATH", "HOME", "TMPDIR"]),
+      ),
+      5000,
+      process.self(),
+    )
+  let assert Ok(config) =
+    json.parse("{\"type\":\"stdio\",\"command\":\"true\"}", decode.dynamic)
+  let server = endpoint.Endpoint("alpha", opened, 5000, config)
+  let summary = catalogue.Summary("", [], [], [])
+  let seams =
+    endpoint.Seams(..endpoint.seams(), discover: fn(_) {
+      Ok(#(refreshed, summary))
+    })
+  let assert Ok(link) =
+    connection.start(
+      "alpha",
+      config,
+      config,
+      #(operations, summary),
+      catalogue.server_bound,
+      preparation.Connected(server, "fingerprint", fn(_, _, _) { Nil }),
+      watching,
+      owner,
+      None,
+      seams,
+    )
+  let assert Ok(Nil) = worker.adopt_handle(connection.handle(link))
+  #(link, server)
+}
+
+/// Lists until the connector serves `expected`, for at most `left` tries.
+fn until_serving(
+  served: bundle.Servers,
+  expected: List(String),
+  left: Int,
+) -> Nil {
+  let listed = read_all(served, None, [], catalogue.page_bytes)
+  case list.flat_map(listed, fn(page) { page.names }) == expected, left {
+    True, _ -> Nil
+    False, 0 -> panic as "the refreshed catalogue was never served"
+    False, _ -> {
+      process.sleep(20)
+      until_serving(served, expected, left - 1)
+    }
+  }
+}
+
+/// A refresh that inserts or removes an operation before a listing's offset
+/// makes the cursor stale: the next page is refused as `changed` rather than
+/// repeating or skipping one, a listing from the start serves the new
+/// catalogue, and a removed tool is no longer called.
+pub fn a_refresh_between_pages_makes_the_cursor_stale_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(60)
+  let before = sized("alpha", [40, 40, 40, 40, 40])
+  let assert [removed, ..kept] = before
+  let assert [added] = sized("added", [40])
+  let added =
+    catalogue.Operation(
+      ..added,
+      advertised: catalogue.advertised("alpha", "added", catalogue.Tool),
+      server: "alpha",
+      raw: "added",
+    )
+  list.each([[added, ..before], kept], fn(after) {
+    let owner = extension.preparation_owner(process.self())
+    let assert Ok(watching) = watcher.start(owner, [], 30_000, None)
+    let #(link, server) = refreshing(before, after, watching)
+    let served = bundle.test_servers([link])
+    let bytes =
+      smallest(1, 100_000, fn(bytes) {
+        list.length(read_page(served, None, bytes).names) >= 2
+      })
+    let first = read_page(served, None, bytes)
+    assert first.names == names(list.take(before, 2))
+    process.send(
+      connection.inbox(link),
+      connection.ListChanged(endpoint.pid(server)),
+    )
+    until_serving(served, names(after), 250)
+    let stale =
+      bundle.definitions_within(served, False, None, first.next, bytes)
+    let called =
+      bundle.call(served, removed.advertised, "{}", "", fn(_) { Nil })
+    worker.close_all(
+      [watcher.handle(watching), connection.handle(link)],
+      endpoint.close_ms,
+    )
+    let assert Error(#("changed", _)) = stale
+    case list.contains(after, removed) {
+      True -> Nil
+      False -> {
+        let assert Error(#("unknown", _)) = called
+        Nil
+      }
+    }
+  })
+}
+
+@external(erlang, "erlang", "garbage_collect")
+fn garbage_collect(pid: process.Pid) -> Bool
+
+@external(erlang, "erlang", "process_info")
+fn process_info(pid: process.Pid, item: atom.Atom) -> #(atom.Atom, Dynamic)
+
+/// The memory `pid` holds: its own, and the binaries it refers to.
+fn held(pid: process.Pid) -> Int {
+  let _ = garbage_collect(pid)
+  let assert Ok(own) =
+    decode.run(process_info(pid, atom.create("memory")).1, decode.int)
+  let assert Ok(binaries) =
+    decode.run(
+      process_info(pid, atom.create("binary")).1,
+      decode.list(decode.at([1], decode.int)),
+    )
+  own + int.sum(binaries)
+}
+
+/// A connector holds one copy of its catalogue, within what discovery may
+/// keep of a server: a catalogue copied again, as the check's own copy once
+/// was, takes it past the budget.
+pub fn a_connector_holds_its_catalogue_within_the_budget_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(60)
+  let schema =
+    json.object([
+      #("type", json.string("object")),
+      #(
+        "properties",
+        json.object(
+          int.range(2000, 0, [], fn(found, n) {
+            [
+              #(
+                "p" <> int.to_string(n),
+                json.object([#("type", json.string("string"))]),
+              ),
+              ..found
+            ]
+          }),
+        ),
+      ),
+    ])
+  let assert Ok(stdio) = json.parse("{\"type\":\"stdio\"}", decode.dynamic)
+  let tools =
+    int.range(200, 0, [], fn(found, n) {
+      let assert Ok(tool) =
+        json.parse(
+          json.to_string(
+            json.object([
+              #("name", json.string("s" <> int.to_string(n))),
+              #("inputSchema", schema),
+            ]),
+          ),
+          decode.dynamic,
+        )
+      [tool, ..found]
+    })
+  let assert client.Stop(Ok(kept)) =
+    catalogue.keep_tools(catalogue.no_tools, tools, "big", 5000, stdio)
+  let operations = catalogue.kept_operations("big", kept)
+  let owner = extension.preparation_owner(process.self())
+  let assert Ok(watching) = watcher.start(owner, [], 30_000, None)
+  let link = serving("big", operations, watching)
+  let memory = held(worker.pid(connection.handle(link)))
+  worker.close_all(
+    [watcher.handle(watching), connection.handle(link)],
+    endpoint.close_ms,
+  )
+  assert catalogue.kept_bytes(kept) <= catalogue.discovery_bytes
+  assert memory <= catalogue.discovery_bytes + 1_048_576
 }

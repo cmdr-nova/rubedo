@@ -13,13 +13,18 @@ import albedo_model as types
 import albedo_protect
 import gleam/bit_array
 import gleam/bool
+import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/order.{type Order}
+import gleam/regexp.{type Regexp}
 import gleam/result
+import gleam/set
 import gleam/string
 
 pub type Kind {
@@ -55,7 +60,9 @@ pub type Summary {
 }
 
 /// Required lists fail discovery. Templates and prompts remain optional, even
-/// when their capability was advertised and listing them fails.
+/// when their capability was advertised and listing them fails. Each list is
+/// read a page at a time and kept within its budget (`keep_tools`,
+/// `summary_bytes`), so no listing is held whole.
 fn discover(
   name: String,
   connection: client.Client,
@@ -63,37 +70,35 @@ fn discover(
   config: Dynamic,
 ) -> Result(#(List(Operation), Summary), Nil) {
   let capabilities = client.capabilities(connection)
-  use tools <- result.try(required_list(
-    connection,
-    capabilities,
-    "tools",
-    "tools/list",
-    "tools",
-    timeout,
-  ))
-  use operations <- result.try(tool_operations(name, tools, timeout, config))
-  use resources <- result.try(required_list(
-    connection,
-    capabilities,
-    "resources",
-    "resources/list",
-    "resources",
-    timeout,
-  ))
-  let templates = case has(capabilities, "resources") {
+  use operations <- result.try(case has(capabilities, "tools") {
+    True -> discovered_tools(name, connection, timeout, config)
+    False -> Ok([])
+  })
+  use resources <- result.try(case has(capabilities, "resources") {
     True ->
-      optional_list(
+      item_pages(connection, "resources/list", "resources", "uri", timeout)
+      |> result.replace_error(Nil)
+      |> result.flatten
+    False -> Ok([])
+  })
+  use templates <- result.try(case has(capabilities, "resources") {
+    True ->
+      item_pages(
         connection,
         "resources/templates/list",
         "resourceTemplates",
+        "uriTemplate",
         timeout,
       )
-    False -> []
-  }
-  let prompts = case has(capabilities, "prompts") {
-    True -> optional_list(connection, "prompts/list", "prompts", timeout)
-    False -> []
-  }
+      |> result.unwrap(Ok([]))
+    False -> Ok([])
+  })
+  use prompts <- result.try(case has(capabilities, "prompts") {
+    True ->
+      item_pages(connection, "prompts/list", "prompts", "name", timeout)
+      |> result.unwrap(Ok([]))
+    False -> Ok([])
+  })
   let operations = case has(capabilities, "resources") {
     True -> list.append(operations, [resource_operation(name, timeout)])
     False -> operations
@@ -102,9 +107,6 @@ fn discover(
     [] -> operations
     _ -> list.append(operations, [prompt_operation(name, timeout)])
   }
-  use resources <- result.try(summaries(resources, "uri"))
-  use templates <- result.try(summaries(templates, "uriTemplate"))
-  use prompts <- result.try(summaries(prompts, "name"))
   Ok(#(
     operations,
     Summary(
@@ -116,25 +118,105 @@ fn discover(
   ))
 }
 
-fn required_list(
+fn discovered_tools(
+  name: String,
   connection: client.Client,
-  capabilities: Dynamic,
-  capability: String,
-  method: String,
-  key: String,
   timeout: Int,
-) -> Result(List(Dynamic), Nil) {
-  use <- bool.guard(when: !has(capabilities, capability), return: Ok([]))
-  client.list(connection, method, key, timeout) |> result.replace_error(Nil)
+  config: Dynamic,
+) -> Result(List(Operation), Nil) {
+  let kept =
+    client.fold_pages(
+      connection,
+      "tools/list",
+      "tools",
+      timeout,
+      Ok(no_tools),
+      fn(kept, tools) {
+        case kept {
+          Ok(kept) -> keep_tools(kept, tools, name, timeout, config)
+          Error(Nil) -> client.Stop(Error(Nil))
+        }
+      },
+    )
+  case kept {
+    Ok(Ok(kept)) -> Ok(kept_operations(name, kept))
+    _ -> Error(Nil)
+  }
 }
 
-fn optional_list(
+/// The most resources, templates or prompts discovery keeps of each kind,
+/// and the most bytes of them; it stops listing them there. A server line
+/// names only the first `summary_bound`.
+pub const summary_items = 10_000
+
+pub const summary_bytes = 1_048_576
+
+/// A list's items as summaries, read a page at a time within
+/// `summary_items` and `summary_bytes`. Error inside when an item is not an
+/// object; the failure outside when the listing does.
+fn item_pages(
   connection: client.Client,
   method: String,
   key: String,
+  identifier: String,
   timeout: Int,
-) -> List(Dynamic) {
-  client.list(connection, method, key, timeout) |> result.unwrap([])
+) -> Result(Result(List(SummaryItem), Nil), client.Failure) {
+  use kept <- result.map(
+    client.fold_pages(
+      connection,
+      method,
+      key,
+      timeout,
+      Ok(#([], 0, 0)),
+      fn(kept, items) {
+        case kept {
+          Ok(kept) -> keep_items(kept, items, identifier)
+          Error(Nil) -> client.Stop(Error(Nil))
+        }
+      },
+    ),
+  )
+  result.map(kept, fn(kept) { list.reverse(kept.0) })
+}
+
+/// Keeps a page of `items` as summaries, newest first with their count and
+/// bytes, stopping at `summary_items` or before `summary_bytes`.
+@internal
+pub fn keep_items(
+  kept: #(List(SummaryItem), Int, Int),
+  items: List(Dynamic),
+  identifier: String,
+) -> client.Fold(Result(#(List(SummaryItem), Int, Int), Nil)) {
+  let #(found, count, bytes) = kept
+  case items {
+    [] -> client.Continue(Ok(kept))
+    [item, ..rest] ->
+      case summary(item, identifier) {
+        Error(Nil) -> client.Stop(Error(Nil))
+        Ok(item) -> {
+          let bytes =
+            bytes
+            + string.code_unit_size(item.identifier)
+            + string.code_unit_size(item.description)
+          case count >= summary_items || bytes > summary_bytes {
+            True -> client.Stop(Ok(kept))
+            False ->
+              keep_items(#([item, ..found], count + 1, bytes), rest, identifier)
+          }
+        }
+      }
+  }
+}
+
+fn summary(item: Dynamic, key: String) -> Result(SummaryItem, Nil) {
+  use <- bool.guard(when: !is_object(item), return: Error(Nil))
+  Ok(SummaryItem(
+    scalars.take_bytes(text(field(item, key, dynamic.string(""))), 2048),
+    scalars.take_bytes(
+      text(field(item, "description", dynamic.string(""))),
+      2048,
+    ),
+  ))
 }
 
 fn has(value: Dynamic, key: String) -> Bool {
@@ -179,52 +261,55 @@ fn allowed(name: Dynamic, config: Dynamic) -> Bool {
 }
 
 /// The operations a server's listed `tools` become under `config`: the
-/// selected ones in server order, at most 256, with an HTTP server's tools
-/// whose `x-mcp-header` annotations are invalid left out. Error when a tool
-/// is not an object or more than 256 are selected. Public so its policy can
-/// be checked without a connection.
+/// selected ones in server order, a repeated name kept only the first time,
+/// with an HTTP server's tools whose `x-mcp-header` annotations are invalid
+/// left out. Error when a tool is not an object. Public so its policy can be
+/// checked without a connection.
 pub fn tool_operations(
   name: String,
   tools: List(Dynamic),
   timeout: Int,
   config: Dynamic,
 ) -> Result(List(Operation), Nil) {
-  let http =
-    list.contains(
-      ["http", "editor_http"],
-      text(field(config, "type", dynamic.nil())),
-    )
-  use operations <- result.try(
-    list.try_fold(tools, [], fn(operations, tool) {
-      add_tool_operation(operations, name, tool, timeout, config, http)
+  use kept <- result.map(
+    list.try_fold(tools, [], fn(kept, tool) {
+      use found <- result.map(tool_operation(name, tool, timeout, config))
+      case found {
+        Some(operation) -> [operation, ..kept]
+        None -> kept
+      }
     }),
   )
-  case list.length(operations) <= 256 {
-    True -> Ok(list.reverse(operations))
-    False -> Error(Nil)
-  }
+  distinct(name, list.reverse(kept))
 }
 
-fn add_tool_operation(
-  operations: List(Operation),
+/// One listed tool as an operation under `config`, None when the rules
+/// leave it out. Error when it is not an object.
+fn tool_operation(
   name: String,
   tool: Dynamic,
   timeout: Int,
   config: Dynamic,
-  http: Bool,
-) -> Result(List(Operation), Nil) {
+) -> Result(Option(Operation), Nil) {
   use <- bool.guard(when: !is_object(tool), return: Error(Nil))
   let raw = field(tool, "name", dynamic.string(""))
-  use <- bool.guard(when: !allowed(raw, config), return: Ok(operations))
+  use <- bool.guard(when: !allowed(raw, config), return: Ok(None))
+  use <- bool.lazy_guard(
+    when: string.code_unit_size(text(raw)) > tool_name_bytes,
+    return: fn() {
+      long_tool_name(name)
+      Ok(None)
+    },
+  )
   let schema = field(tool, "inputSchema", empty_object())
   let headers = param_headers.parse(schema)
-  case http, headers {
+  case http(config), headers {
     True, Error(Nil) -> {
       invalid_annotation(name, text(raw))
-      Ok(operations)
+      Ok(None)
     }
     _, _ -> {
-      use raw <- result.try(
+      use raw <- result.map(
         decode.run(tool, decode.at(["name"], decode.string))
         |> result.replace_error(Nil),
       )
@@ -238,20 +323,131 @@ fn add_tool_operation(
           field(tool, "description", dynamic.string("")) |> text,
           4096,
         )
-      Ok([
-        operation(
-          name,
-          Tool,
-          raw,
-          timeout,
-          description,
-          safe_schema(schema),
-          result.unwrap(headers, []),
-        ),
-        ..operations
-      ])
+      Some(operation(
+        name,
+        Tool,
+        raw,
+        timeout,
+        description,
+        safe_schema(schema),
+        result.unwrap(headers, []),
+      ))
     }
   }
+}
+
+fn http(config: Dynamic) -> Bool {
+  list.contains(
+    ["http", "editor_http"],
+    text(field(config, "type", dynamic.nil())),
+  )
+}
+
+/// The most memory one server's kept tools may cost (`cost`). Discovery
+/// stops listing tools there, so a hostile listing cannot exhaust memory
+/// before the bounds apply.
+pub const discovery_bytes = 16_777_216
+
+/// What keeping `operation` costs, an over-estimate of its memory: its
+/// definition as JSON, which counts the text kept off the heap, and its
+/// words on the heap, 8 bytes each on the 64-bit systems albedo runs on.
+/// A schema of small objects takes about 7 times its JSON on the heap.
+@internal
+pub fn cost(operation: Operation) -> Int {
+  string.code_unit_size(json.to_string(definition(operation, True)))
+  + term.heap_words(operation)
+  * 8
+}
+
+/// The tools discovery has kept so far, newest first, with their count and
+/// what they cost.
+pub opaque type Kept {
+  Kept(operations: List(Operation), count: Int, bytes: Int)
+}
+
+pub const no_tools = Kept([], 0, 0)
+
+/// Keeps a page of listed `tools` under `config`, stopping once one more
+/// than `server_bound` are kept, so the bounds can tell there were more, or
+/// before what they cost passes `discovery_bytes`. Error when a tool is not
+/// an object.
+@internal
+pub fn keep_tools(
+  kept: Kept,
+  tools: List(Dynamic),
+  name: String,
+  timeout: Int,
+  config: Dynamic,
+) -> client.Fold(Result(Kept, Nil)) {
+  case tools {
+    [] -> client.Continue(Ok(kept))
+    [tool, ..rest] ->
+      case tool_operation(name, tool, timeout, config) {
+        Error(Nil) -> client.Stop(Error(Nil))
+        Ok(None) -> keep_tools(kept, rest, name, timeout, config)
+        Ok(Some(operation)) ->
+          case keep(kept, operation, name) {
+            client.Continue(kept) ->
+              keep_tools(kept, rest, name, timeout, config)
+            client.Stop(kept) -> client.Stop(Ok(kept))
+          }
+      }
+  }
+}
+
+/// `kept` with `operation` and its cost, stopping before what they cost
+/// passes `discovery_bytes` or once one more than `server_bound` are kept.
+fn keep(kept: Kept, operation: Operation, name: String) -> client.Fold(Kept) {
+  let bytes = kept.bytes + cost(operation)
+  use <- bool.lazy_guard(when: bytes > discovery_bytes, return: fn() {
+    too_large(name)
+    client.Stop(kept)
+  })
+  let kept = Kept([operation, ..kept.operations], kept.count + 1, bytes)
+  use <- bool.guard(when: kept.count > server_bound, return: client.Stop(kept))
+  client.Continue(kept)
+}
+
+/// The operations `kept`, in server order, each name the first time only.
+@internal
+pub fn kept_operations(name: String, kept: Kept) -> List(Operation) {
+  distinct(name, list.reverse(kept.operations))
+}
+
+/// What the operations `kept` cost.
+@internal
+pub fn kept_bytes(kept: Kept) -> Int {
+  kept.bytes
+}
+
+fn too_large(server: String) -> Nil {
+  log.warning(
+    "MCP server "
+    <> server
+    <> ": its tools pass the 16 MiB a server's tools may take, and the rest are left out",
+  )
+}
+
+/// `operations` with each tool after the first of its name left out, and
+/// one warning in the log when any was.
+fn distinct(server: String, operations: List(Operation)) -> List(Operation) {
+  let #(kept, _, repeats) =
+    list.fold(operations, #([], set.new(), 0), fn(state, operation) {
+      let #(kept, seen, repeats) = state
+      case set.contains(seen, operation.raw) {
+        True -> #(kept, seen, repeats + 1)
+        False -> #(
+          [operation, ..kept],
+          set.insert(seen, operation.raw),
+          repeats,
+        )
+      }
+    })
+  case repeats {
+    0 -> Nil
+    _ -> repeated_tools(server, repeats)
+  }
+  list.reverse(kept)
 }
 
 fn operation(
@@ -275,7 +471,7 @@ fn operation(
   )
 }
 
-pub fn kind_name(kind: Kind) -> String {
+fn kind_name(kind: Kind) -> String {
   case kind {
     Tool -> "tool"
     Resource -> "resource"
@@ -384,25 +580,6 @@ fn arguments_schema(
   ])
 }
 
-fn summaries(
-  items: List(Dynamic),
-  key: String,
-) -> Result(List(SummaryItem), Nil) {
-  list.try_map(items, fn(item) {
-    case is_object(item) {
-      False -> Error(Nil)
-      True ->
-        Ok(SummaryItem(
-          scalars.take_bytes(text(field(item, key, dynamic.string(""))), 2048),
-          scalars.take_bytes(
-            text(field(item, "description", dynamic.string(""))),
-            2048,
-          ),
-        ))
-    }
-  })
-}
-
 fn describe(description: String) -> String {
   let flat = flatten_whitespace(description) |> string.trim
   // nolint: albedo_text_scalars -- Preserve the existing catalogue grapheme limit.
@@ -411,6 +588,76 @@ fn describe(description: String) -> String {
     True -> string.slice(flat, 0, 239) <> "…"
     False -> flat
   }
+}
+
+/// The most operations one server offers a session.
+pub const server_bound = 10_000
+
+/// The most operations every server of one bundle offers together.
+pub const total_bound = 20_000
+
+/// A server's context line names its operations only up to this many, and
+/// gives their count past it.
+pub const listed_bound = 64
+
+/// The most resources, templates or prompts a context line names.
+pub const summary_bound = 32
+
+/// Each server's operations within `server_bound` and, in server order,
+/// `total_bound`: its resource and prompt operations as far as they fit, then
+/// its first tools, and a warning for each server that lost some.
+pub fn bounded(
+  catalogues: List(#(String, List(Operation), Summary)),
+) -> #(List(#(String, List(Operation), Summary)), List(String)) {
+  let #(kept, warnings, _) =
+    list.fold(catalogues, #([], [], total_bound), fn(state, catalogue) {
+      let #(kept, warnings, left) = state
+      let #(name, operations, summary) = catalogue
+      let count = list.length(operations)
+      let allowed = int.min(int.min(count, server_bound), left)
+      let warnings = case allowed < count {
+        True -> [omitted(name, count, allowed), ..warnings]
+        False -> warnings
+      }
+      let #(tools, others) =
+        list.partition(operations, fn(operation) { operation.kind == Tool })
+      let others = list.take(others, allowed)
+      let operations =
+        list.append(list.take(tools, allowed - list.length(others)), others)
+      #([#(name, operations, summary), ..kept], warnings, left - allowed)
+    })
+  #(list.reverse(kept), list.reverse(warnings))
+}
+
+/// How many operations each server of `kept`, a bounded catalogue, may
+/// serve: what `server_bound` and `total_bound` leave it after the servers
+/// before it. A refresh that adds operations can then call them before the
+/// session prepares again.
+pub fn allowances(
+  kept: List(#(String, List(Operation), Summary)),
+) -> List(#(String, Int)) {
+  let #(_, allowed) =
+    list.map_fold(kept, total_bound, fn(left, catalogue) {
+      let #(name, operations, _) = catalogue
+      #(left - list.length(operations), #(name, int.min(server_bound, left)))
+    })
+  allowed
+}
+
+/// Discovery stops one past `server_bound`, so a count past it says only
+/// that there were more.
+fn omitted(server: String, count: Int, kept: Int) -> String {
+  let offered = case count > server_bound {
+    True -> "more than " <> int.to_string(server_bound)
+    False -> int.to_string(count)
+  }
+  "MCP server '"
+  <> server
+  <> "' offers "
+  <> offered
+  <> " operations; the session keeps the first "
+  <> int.to_string(kept)
+  <> " and leaves the rest out"
 }
 
 pub fn catalogue_context(
@@ -423,9 +670,10 @@ pub fn catalogue_context(
   }
 }
 
+/// The first `summary_bound` items.
 fn summary_json(items: List(SummaryItem), key: String) -> Dynamic {
   dynamic.list(
-    list.map(items, fn(item) {
+    list.map(list.take(items, summary_bound), fn(item) {
       object([
         #(key, dynamic.string(item.identifier)),
         #("description", dynamic.string(item.description)),
@@ -434,16 +682,69 @@ fn summary_json(items: List(SummaryItem), key: String) -> Dynamic {
   )
 }
 
+/// How many items past `summary_bound` a server line leaves out, and the
+/// call that lists them, when a binding does.
+fn more_json(count: Int, listing: Option(String)) -> Dynamic {
+  let more = int.to_string(count - summary_bound) <> " more"
+  dynamic.string(case listing {
+    Some(call) -> more <> "; " <> call <> " lists them all"
+    None -> more <> ", not listed here"
+  })
+}
+
+/// A server line's fields for one kind of item: none for no items, the
+/// first `summary_bound`, and past that a `more` field naming the rest.
+fn summary_fields(
+  keys: #(String, String),
+  identifier: String,
+  items: List(SummaryItem),
+  listing: Option(String),
+) -> List(#(String, Dynamic)) {
+  let #(key, more) = keys
+  case items, list.length(items) {
+    [], _ -> []
+    _, count if count > summary_bound -> [
+      #(key, summary_json(items, identifier)),
+      #(more, more_json(count, listing)),
+    ]
+    _, _ -> [#(key, summary_json(items, identifier))]
+  }
+}
+
+/// A server's names, or past `listed_bound` their count and how to search
+/// them.
+fn operations_fields(
+  name: String,
+  operations: List(Operation),
+) -> List(#(String, Dynamic)) {
+  case list.length(operations) {
+    count if count > listed_bound -> [
+      #("operations", dynamic.int(count)),
+      #(
+        "search",
+        dynamic.string(
+          "mcp.search(query, server="
+          <> encode_json(dynamic.string(name))
+          <> ")",
+        ),
+      ),
+    ]
+    _ -> [
+      #(
+        "operations",
+        dynamic.list(
+          list.map(operations, fn(operation) { dynamic.string(operation.raw) }),
+        ),
+      ),
+    ]
+  }
+}
+
 fn server_line(catalogue: #(String, List(Operation), Summary)) -> String {
   let #(name, operations, summary) = catalogue
   let fields = [
     #("server", dynamic.string(name)),
-    #(
-      "operations",
-      dynamic.list(
-        list.map(operations, fn(operation) { dynamic.string(operation.raw) }),
-      ),
-    ),
+    ..operations_fields(name, operations)
   ]
   let fields = case summary.description {
     "" -> fields
@@ -452,51 +753,309 @@ fn server_line(catalogue: #(String, List(Operation), Summary)) -> String {
         #("description", dynamic.string(summary.description)),
       ])
   }
+  let server = encode_json(dynamic.string(name))
   let fields =
     list.fold(
       [
-        #("resources", "uri", summary.resources),
-        #("resourceTemplates", "uriTemplate", summary.resource_templates),
-        #("prompts", "name", summary.prompts),
+        #(
+          #("resources", "moreResources"),
+          "uri",
+          summary.resources,
+          Some("mcp.resources.list(server=" <> server <> ")"),
+        ),
+        #(
+          #("resourceTemplates", "moreResourceTemplates"),
+          "uriTemplate",
+          summary.resource_templates,
+          Some("mcp.resources.templates(server=" <> server <> ")"),
+        ),
+        #(#("prompts", "morePrompts"), "name", summary.prompts, None),
       ],
       fields,
       fn(fields, entry) {
-        case entry.2 {
-          [] -> fields
-          _ -> list.append(fields, [#(entry.0, summary_json(entry.2, entry.1))])
-        }
+        let #(keys, identifier, items, listing) = entry
+        list.append(fields, summary_fields(keys, identifier, items, listing))
       },
     )
   encode_json(object(fields))
 }
 
-pub fn definitions(operations: List(Operation)) -> String {
-  operations
-  |> list.map(fn(operation) {
-    object([
-      #("name", dynamic.string(operation.advertised)),
-      #("server", dynamic.string(operation.server)),
-      #("kind", dynamic.string(kind_name(operation.kind))),
-      #("tool", dynamic.string(operation.raw)),
-      #("description", dynamic.string(operation.description)),
-      #("parameters", operation.schema),
-    ])
-  })
-  |> dynamic.list
-  |> encode_json
+/// One operation as `mcp.list` and `mcp.describe` answer it. With
+/// `schemas`, its `parameters` schema; without, only its `arguments` names,
+/// required ones first.
+pub fn definition(operation: Operation, schemas: Bool) -> json.Json {
+  let shape = case schemas {
+    True -> #("parameters", types.encode_value(operation.schema))
+    False -> #("arguments", json.array(argument_names(operation), json.string))
+  }
+  json.object([
+    #("name", json.string(operation.advertised)),
+    #("server", json.string(operation.server)),
+    #("kind", json.string(kind_name(operation.kind))),
+    #("tool", json.string(operation.raw)),
+    #("description", json.string(operation.description)),
+    shape,
+  ])
 }
 
-pub fn find(
+/// The most bytes of one `mcp.list` reply, wrapper and cursor included. The
+/// kernel refuses a frame over 8 MiB (`albedo_link.MAX_FRAME`), and a reply
+/// it refuses comes back on every reattach.
+pub const page_bytes = 2_097_152
+
+/// The operations from `offset` as `mcp.list` answers them, as many as fit
+/// in `budget` bytes of JSON and at least one when `first`; the bytes they
+/// took; and the offset to continue from when any are left.
+pub fn page(
+  operations: List(Operation),
+  offset: Int,
+  schemas: Bool,
+  budget: Int,
+  first: Bool,
+) -> #(List(json.Json), Int, Option(Int)) {
+  fill(list.drop(operations, offset), offset, schemas, budget, first, [], 0)
+}
+
+fn fill(
+  operations: List(Operation),
+  offset: Int,
+  schemas: Bool,
+  budget: Int,
+  first: Bool,
+  taken: List(json.Json),
+  used: Int,
+) -> #(List(json.Json), Int, Option(Int)) {
+  case operations {
+    [] -> #(list.reverse(taken), used, None)
+    [operation, ..rest] -> {
+      let entry = definition(operation, schemas)
+      // The entry and the comma before it.
+      let size = string.code_unit_size(json.to_string(entry)) + 1
+      case fits(used + size, budget, first && taken == []) {
+        True ->
+          fill(rest, offset + 1, schemas, budget, first, [entry, ..taken], {
+            used + size
+          })
+        False -> #(list.reverse(taken), used, Some(offset))
+      }
+    }
+  }
+}
+
+/// Whether a page that would hold `bytes` may take the next entry: within
+/// `budget`, or the one entry a page must hold to make progress.
+fn fits(bytes: Int, budget: Int, needed: Bool) -> Bool {
+  needed || bytes <= budget
+}
+
+fn argument_names(operation: Operation) -> List(String) {
+  let required =
+    decode.run(
+      operation.schema,
+      decode.at(["required"], decode.list(decode.string)),
+    )
+    |> result.unwrap([])
+  let properties =
+    decode.run(
+      operation.schema,
+      decode.at(["properties"], decode.dict(decode.string, decode.dynamic)),
+    )
+    |> result.map(dict.keys)
+    |> result.unwrap([])
+  list.append(
+    required,
+    list.filter(properties, fn(name) { !list.contains(required, name) }),
+  )
+}
+
+/// The one operation `name` means: its advertised name, or `server/tool`.
+/// Error when none or more than one does.
+pub fn named(
   operations: List(Operation),
   name: String,
 ) -> Result(Operation, Nil) {
-  list.find(operations, fn(operation) { operation.advertised == name })
+  let matches = case string.split_once(name, "/") {
+    Ok(#(server, tool)) ->
+      list.filter(operations, fn(operation) {
+        operation.server == server && operation.raw == tool
+      })
+    Error(Nil) ->
+      list.filter(operations, fn(operation) { operation.advertised == name })
+  }
+  case matches {
+    [operation] -> Ok(operation)
+    _ -> Error(Nil)
+  }
 }
 
-pub fn valid(operations: List(Operation)) -> Bool {
-  let names = list.map(operations, fn(operation) { operation.advertised })
-  list.length(operations) <= 512
-  && list.length(list.unique(names)) == list.length(names)
+/// One `mcp.search` result: no schema, and the server's own description cut
+/// to `summary_chars`.
+pub type Found {
+  Found(
+    score: Int,
+    name: String,
+    server: String,
+    kind: Kind,
+    tool: String,
+    description: String,
+  )
+}
+
+/// A result's description, in Unicode scalars.
+const summary_chars = 300
+
+/// The most query words a search compares, the first ones.
+const query_words = 32
+
+/// The most bytes of a query a search reads, so a huge query is cut before
+/// it is split into words: splitting 32 MiB took 9 s, past the 5 s lookup
+/// deadline.
+const query_bytes = 4096
+
+/// The operations sharing words with `query`, best first, at most `limit`.
+/// A query word found in the server and tool names counts 2 and one found in
+/// the server's own description counts 1; a word matches one it equals or,
+/// from three letters, begins, ignoring the case of ASCII letters. Only the
+/// first `query_words` words within the first `query_bytes` of `query` count.
+pub fn search(
+  operations: List(Operation),
+  query: String,
+  limit: Int,
+) -> List(Found) {
+  let terms =
+    words(scalars.take_bytes(query, query_bytes))
+    |> list.take(query_words)
+    |> list.filter_map(word_pattern)
+  operations
+  |> list.filter_map(fn(operation) {
+    let own = own_description(operation)
+    case score(terms, operation, own) {
+      0 -> Error(Nil)
+      points ->
+        Ok(Found(
+          points,
+          operation.advertised,
+          operation.server,
+          operation.kind,
+          operation.raw,
+          scalars.take(own, summary_chars),
+        ))
+    }
+  })
+  |> rank(limit)
+}
+
+/// `found` best first, ties by `server/tool`, at most `limit`.
+pub fn rank(found: List(Found), limit: Int) -> List(Found) {
+  found
+  |> list.sort(better)
+  |> list.take(int.max(limit, 0))
+}
+
+fn better(left: Found, right: Found) -> Order {
+  case int.compare(right.score, left.score) {
+    order.Eq ->
+      string.compare(
+        left.server <> "/" <> left.tool,
+        right.server <> "/" <> right.tool,
+      )
+    other -> other
+  }
+}
+
+pub fn found_json(found: Found) -> json.Json {
+  json.object([
+    #("name", json.string(found.name)),
+    #("server", json.string(found.server)),
+    #("kind", json.string(kind_name(found.kind))),
+    #("tool", json.string(found.tool)),
+    #("description", json.string(found.description)),
+    #("score", json.int(found.score)),
+  ])
+}
+
+fn score(terms: List(Regexp), operation: Operation, own: String) -> Int {
+  let name = operation.server <> " " <> operation.raw
+  list.fold(terms, 0, fn(total, term) {
+    total + 2 * matched(term, name) + matched(term, own)
+  })
+}
+
+/// A query word as the text it matches: at the start of a word, and for a
+/// word under three letters also at its end. Matching the text, rather
+/// than splitting every description into words on every search, keeps a
+/// search of 10,000 long descriptions within the lookup deadline.
+fn word_pattern(term: String) -> Result(Regexp, Nil) {
+  let end = case string.code_unit_size(term) < 3 {
+    True -> "(?![a-z0-9])"
+    False -> ""
+  }
+  regexp.compile(
+    "(?<![a-z0-9])" <> term <> end,
+    regexp.Options(case_insensitive: True, multi_line: False),
+  )
+  |> result.replace_error(Nil)
+}
+
+fn matched(term: Regexp, text: String) -> Int {
+  use <- bool.guard(when: regexp.check(term, text), return: 1)
+  0
+}
+
+/// The distinct runs of ASCII letters and digits in `text`, lowercased, in
+/// the order they first appear.
+@internal
+pub fn words(text: String) -> List(String) {
+  word_runs(<<string.lowercase(text):utf8>>, <<>>, [])
+  |> list.reverse
+  |> list.unique
+}
+
+fn word_runs(
+  bytes: BitArray,
+  run: BitArray,
+  found: List(String),
+) -> List(String) {
+  case bytes {
+    <<byte, rest:bytes>> ->
+      case word_byte(byte) {
+        True -> word_runs(rest, <<run:bits, byte>>, found)
+        False -> word_runs(rest, <<>>, with_run(found, run))
+      }
+    _ -> with_run(found, run)
+  }
+}
+
+/// A lowercase ASCII letter or digit.
+fn word_byte(byte: Int) -> Bool {
+  let letter = byte >= 97 && byte <= 122
+  letter || { byte >= 48 && byte <= 57 }
+}
+
+fn with_run(found: List(String), run: BitArray) -> List(String) {
+  case bit_array.to_string(run) {
+    Ok("") | Error(Nil) -> found
+    Ok(word) -> [word, ..found]
+  }
+}
+
+/// The server's description, without the untrusted-tool label discovery puts
+/// in front of it for the model.
+@internal
+pub fn own_description(operation: Operation) -> String {
+  let label =
+    "Untrusted remote MCP tool '"
+    <> operation.raw
+    <> "' from server '"
+    <> operation.server
+    <> "'. "
+  let size = string.code_unit_size(label)
+  let prefix = <<label:utf8>>
+  case <<operation.description:utf8>> {
+    <<head:bytes-size(size), rest:bytes>> if head == prefix ->
+      bit_array.to_string(rest) |> result.unwrap(operation.description)
+    _ -> operation.description
+  }
 }
 
 fn encoded_size(value: Dynamic) -> Int {
@@ -525,6 +1084,28 @@ fn flatten_whitespace(value: String) -> String {
       |> fn(state) { list.reverse(state.0) }
       |> string.from_utf_codepoints
   }
+}
+
+fn repeated_tools(server: String, repeats: Int) -> Nil {
+  log.warning(
+    "MCP server "
+    <> server
+    <> " lists "
+    <> int.to_string(repeats)
+    <> " tools under a name it already used; only the first of each is kept",
+  )
+}
+
+/// The most bytes of a tool's name. A longer one is left out, so one
+/// operation's listing entry stays far under `page_bytes`.
+const tool_name_bytes = 1024
+
+fn long_tool_name(server: String) -> Nil {
+  log.warning(
+    "MCP server "
+    <> server
+    <> ": a tool's name is over 1 KiB, and the tool is left out",
+  )
 }
 
 fn invalid_annotation(server: String, tool: String) -> Nil {

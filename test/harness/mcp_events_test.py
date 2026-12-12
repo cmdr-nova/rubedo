@@ -1,4 +1,5 @@
-"""The `mcp.events` binding: reserved mint name, host mapping, defaults, filters.
+"""The `mcp.events` binding: reserved mint name, host mapping, defaults, filters;
+and how `mcp.search` and `mcp.describe` merge the `mcp` and `editor_mcp` routes.
 
 `mcp.events` reads the daemon's `mcp_events` routes and never polls itself:
 `list`, `subscribe`, `unsubscribe`, and `subscriptions` each map to one route
@@ -28,14 +29,14 @@ import sys
 from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, cast, override
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import hypothesis_profiles
-from albedo_api import HostError, PythonApi, saved_source
+from albedo_api import HostError, PythonApi, saved_source, scoped_host
 from albedo_plugins import mcp as binding
 
 PYTHON = Path(__file__).resolve().parents[2] / "python"
@@ -70,6 +71,11 @@ class Api:
 
 def api(stub: Stub) -> PythonApi:
     return cast("PythonApi", Api(stub))
+
+
+def page(operations: list[Any]) -> dict[str, object]:
+    """A last `mcp.list` page holding `operations`."""
+    return {"operations": operations, "next": None}
 
 
 SUBSCRIPTION = {
@@ -196,6 +202,8 @@ def test_a_host_failure_arrives_as_mcp_error() -> None:
         run(events.list("docs"))
     assert refused.value.code == "unavailable"
     # setup() hands the daemon's error type to the binding as McpError.
+    stub.answers["mcp.list"] = page([])
+    stub.answers["editor_mcp.list"] = page([])
     exports = run(binding.setup(api(stub)))
     assert exports["McpError"] is binding.McpError
 
@@ -341,8 +349,8 @@ def test_unsubscribe_drops_the_filter_after_the_daemon_answers() -> None:
 def test_setup_registers_the_batch_handler_that_setup_gave_a_host() -> None:
     with plugin_state() as stub:
         registered: dict[str, Callable[[dict[str, object]], Awaitable[None]]] = {}
-        stub.answers["mcp.list"] = []
-        stub.answers["editor_mcp.list"] = []
+        stub.answers["mcp.list"] = page([])
+        stub.answers["editor_mcp.list"] = page([])
         api = Api(
             stub,
             on_event=lambda name, handler: registered.update({name: handler}),
@@ -378,8 +386,8 @@ def test_an_installed_filter_keeps_the_kernel_from_idling_out() -> None:
         # A filter lives only in this kernel, so the kernel must not be
         # released as idle while one is installed.
         owners: list[Callable[[], bool]] = []
-        stub.answers["mcp.list"] = []
-        stub.answers["editor_mcp.list"] = []
+        stub.answers["mcp.list"] = page([])
+        stub.answers["editor_mcp.list"] = page([])
         api = Api(stub, owns_resources=owners.append)
         run(binding.setup(cast("PythonApi", api)))
         [owns] = owners
@@ -545,7 +553,7 @@ CATALOGUE = [
 
 
 def test_a_server_or_tool_named_like_a_binding_is_not_minted() -> None:
-    stub = Stub({"mcp.list": CATALOGUE, "editor_mcp.list": []})
+    stub = Stub({"mcp.list": page(CATALOGUE), "editor_mcp.list": page([])})
     exports = run(binding.setup(api(stub)))
     mcp = exports["mcp"]
     assert isinstance(mcp.events, binding.Events)
@@ -565,10 +573,193 @@ def test_a_server_or_tool_named_like_a_binding_is_not_minted() -> None:
 
 
 def test_minting_keeps_the_events_binding_usable() -> None:
-    stub = Stub({"mcp.list": CATALOGUE, "editor_mcp.list": []})
+    stub = Stub({"mcp.list": page(CATALOGUE), "editor_mcp.list": page([])})
     stub.answers["mcp_events.subscriptions"] = []
     mcp = run(binding.setup(api(stub)))["mcp"]
     assert run(mcp.events.subscriptions()) == []
+
+
+def found(server: str, tool: str, score: int) -> dict[str, object]:
+    return {
+        "name": f"mcp_{server}_{tool}",
+        "server": server,
+        "kind": "tool",
+        "tool": tool,
+        "description": f"{tool} things",
+        "score": score,
+    }
+
+
+def test_search_merges_both_sources_by_score_then_name() -> None:
+    # Each source ranks its own servers; the binding merges them. A merge
+    # that kept source order, ignored the score, or skipped the limit
+    # would answer differently.
+    stub = Stub(
+        {
+            "mcp.search": [found("b", "x", 3), found("a", "y", 1)],
+            "editor_mcp.search": [found("a", "z", 3)],
+        }
+    )
+    mcp = binding.Mcp(stub, HostError)
+    results = run(mcp.search("things", server="a", limit=2))
+    assert [row.name for row in results] == ["a/z", "b/x"]
+    assert results[0].description == "z things"
+    assert stub.calls[0] == (
+        "mcp.search",
+        {"query": "things", "server": "a", "limit": 2},
+    )
+    run(mcp.search("things", limit=500))
+    assert stub.calls[-1][1]["limit"] == binding.SEARCH_LIMIT
+
+
+def test_tools_reads_every_page_passing_each_cursor_back() -> None:
+    # A binding that stopped at the first page, or sent a cursor other than
+    # the one the daemon gave, would list fewer operations.
+    later = {"server": "b", "offset": 1}
+    pages = {
+        None: {"operations": [found("a", "x", 0)], "next": later},
+        "b": {"operations": [found("b", "y", 0)], "next": None},
+    }
+
+    class Paged(Stub):
+        @override
+        async def __call__(self, route: str, args: dict[str, object]) -> object:
+            self.calls.append((route, args))
+            if route == "editor_mcp.list":
+                return page([])
+            cursor = cast("dict[str, object] | None", args["cursor"])
+            return pages[None if cursor is None else cast("str", cursor["server"])]
+
+    stub = Paged()
+    listed = run(binding.Mcp(stub, HostError).tools())
+    assert [row.tool for row in listed] == ["x", "y"]
+    assert [args["cursor"] for route, args in stub.calls if route == "mcp.list"] == [
+        None,
+        later,
+    ]
+
+
+def test_a_listing_the_catalogue_changed_under_starts_over() -> None:
+    # A binding that kept the first page after `changed`, or gave up, would
+    # list a mix of two catalogues or nothing.
+    stale = {"server": "a", "offset": 1, "generation": 1}
+    answers: list[object] = [
+        {"operations": [found("a", "x", 0)], "next": stale},
+        CHANGED,
+        {"operations": [found("a", "w", 0), found("a", "x", 0)], "next": None},
+    ]
+
+    class Changing(Stub):
+        @override
+        async def __call__(self, route: str, args: dict[str, object]) -> object:
+            self.calls.append((route, args))
+            if route == "editor_mcp.list":
+                return page([])
+            answer = answers.pop(0)
+            if isinstance(answer, HostError):
+                raise answer
+            return answer
+
+    stub = Changing()
+    listed = run(binding.Mcp(stub, HostError).tools())
+    assert [row.tool for row in listed] == ["w", "x"]
+    assert [args["cursor"] for route, args in stub.calls if route == "mcp.list"] == [
+        None,
+        stale,
+        None,
+    ]
+
+
+def test_minting_skips_a_catalogue_that_keeps_changing() -> None:
+    # Kernel boot lists to mint; a catalogue that changes under every attempt
+    # must not fail the binding's setup.
+    class Churning(Stub):
+        @override
+        async def __call__(self, route: str, args: dict[str, object]) -> object:
+            self.calls.append((route, args))
+            if route == "mcp.list":
+                raise CHANGED
+            return page([])
+
+    stub = Churning()
+    exports = run(binding.setup(api(stub)))
+    assert isinstance(exports["mcp"], binding.Mcp)
+    assert [route for route, _ in stub.calls].count("mcp.list") == (
+        binding.LIST_ATTEMPTS
+    )
+
+
+NOT_FOUND = HostError("not_found", "unknown MCP operation; mcp.tools() lists them")
+CHANGED = HostError(
+    "changed",
+    "the MCP catalogue changed while it was listed; list it again from the start",
+)
+ABSENT = HostError("unavailable", "extension capability unavailable")
+SILENT = HostError(
+    "timeout",
+    "MCP server 'uber' did not answer; its operations could not be looked up. "
+    "Try again.",
+)
+
+
+class Routes(Stub):
+    """Routes that fail as `failures` says, and otherwise answer the name
+    they were asked for."""
+
+    def __init__(self, failures: dict[str, HostError]) -> None:
+        super().__init__()
+        self.failures = failures
+
+    @override
+    async def __call__(self, route: str, args: dict[str, object]) -> object:
+        self.calls.append((route, args))
+        if route in self.failures:
+            raise self.failures[route]
+        return {"name": args.get("name"), "parameters": {"type": "object"}}
+
+
+def test_describe_asks_the_next_source_for_a_name_one_does_not_know() -> None:
+    stub = Routes({"mcp.describe": NOT_FOUND})
+    described = run(binding.Mcp(stub, HostError).describe("editor/echo"))
+    assert described.parameters == {"type": "object"}
+    assert [route for route, _ in stub.calls] == [
+        "mcp.describe",
+        "editor_mcp.describe",
+    ]
+
+
+# A server whose connector did not answer is a timeout, never an unknown
+# operation and never an empty listing, while a source the session lacks is
+# still skipped.
+
+
+def scoped_mcp(failures: dict[str, HostError]) -> binding.Mcp:
+    return binding.Mcp(
+        scoped_host(Routes(failures), binding.McpError), binding.McpError
+    )
+
+
+@pytest.mark.parametrize("method", ["describe", "call"])
+def test_a_silent_server_outranks_a_name_no_source_knows(method: str) -> None:
+    mcp = scoped_mcp({f"mcp.{method}": SILENT, f"editor_mcp.{method}": NOT_FOUND})
+    call = mcp.describe("uber/tool") if method == "describe" else mcp.call("uber/tool")
+    with pytest.raises(binding.McpError, match="'uber' did not answer") as raised:
+        run(call)
+    assert raised.value.code == "timeout"
+
+
+def test_a_name_no_present_source_knows_is_unknown() -> None:
+    mcp = scoped_mcp({"mcp.describe": NOT_FOUND, "editor_mcp.describe": ABSENT})
+    with pytest.raises(LookupError):
+        run(mcp.describe("uber/missing"))
+
+
+def test_listing_a_silent_server_raises_and_an_absent_source_is_skipped() -> None:
+    mcp = scoped_mcp({"mcp.list": SILENT, "editor_mcp.list": ABSENT})
+    with pytest.raises(binding.McpError):
+        run(mcp.tools(server="uber"))
+    listed = scoped_mcp({"editor_mcp.list": ABSENT, "mcp.list": ABSENT})
+    assert run(listed.tools()) == []
 
 
 WORD = st.text(alphabet="abcXYZ_-/ ", min_size=1, max_size=12)
@@ -623,7 +814,7 @@ def test_no_minted_name_shadows_a_binding_member(items: list[dict[str, Any]]) ->
     catalogue = [
         {**item, "description": "", "parameters": {"type": "object"}} for item in items
     ]
-    stub = Stub({"mcp.list": catalogue, "editor_mcp.list": []})
+    stub = Stub({"mcp.list": page(catalogue), "editor_mcp.list": page([])})
     reserved = set(dir(binding.Mcp)) | set(vars(binding.Mcp))
     exports = run(binding.setup(api(stub)))
     mcp = exports["mcp"]

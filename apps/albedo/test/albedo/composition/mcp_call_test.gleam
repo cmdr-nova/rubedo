@@ -77,15 +77,15 @@ fn call(
 ) -> #(Result(String, String), List(progress.Progress), Int) {
   let forwarded = process.new_subject()
   let started = albedo_clock.monotonic_ms()
-  let assert Ok(advertised) = bundle.resolve_name(prepared, "fake/echo")
   let answer =
     bundle.call(
-      prepared,
-      advertised,
+      bundle.servers(prepared),
+      "fake/echo",
       json.object([#("message", json.string(message))]) |> json.to_string,
       key,
       process.send(forwarded, _),
     )
+    |> result.map_error(fn(error) { error.1 })
   #(answer, drain(forwarded, []), albedo_clock.monotonic_ms() - started)
 }
 
@@ -131,15 +131,15 @@ pub fn a_call_forwards_the_progress_its_server_reports_test() -> Nil {
 pub fn a_call_cancelled_by_its_key_is_cancelled_on_the_server_test() -> Nil {
   let control = scratch.directory("albedo-mcp-call-")
   let prepared = prepared(control, [])
-  let assert Ok(advertised) = bundle.resolve_name(prepared, "fake/echo")
+  let served = bundle.servers(prepared)
   let forwarded = process.new_subject()
   let answered = process.new_subject()
   process.spawn(fn() {
     let started = albedo_clock.monotonic_ms()
     let answer =
       bundle.call(
-        prepared,
-        advertised,
+        served,
+        "fake/echo",
         json.object([#("message", json.string("endless"))]) |> json.to_string,
         "k1",
         process.send(forwarded, _),
@@ -152,19 +152,19 @@ pub fn a_call_cancelled_by_its_key_is_cancelled_on_the_server_test() -> Nil {
   // The call runs, and forwards its progress, before anything is cancelled.
   let assert Ok(_) = process.receive(forwarded, 10_000)
   // Another call's key leaves this one running.
-  let _ = bundle.cancel(prepared, advertised, "another call")
+  let _ = bundle.cancel(served, "fake/echo", "another call")
   // A following request is the ordering point: the actor has handled the
   // no-op cancel before it can send this request to the server.
   let assert Ok(_) =
     bundle.call(
-      prepared,
-      advertised,
+      served,
+      "fake/echo",
       json.object([#("message", json.string("cancel probe"))]) |> json.to_string,
       "cancel probe",
       fn(_) { Nil },
     )
   assert !list.contains(seen(control), "notifications/cancelled")
-  assert bundle.cancel(prepared, advertised, "k1")
+  assert bundle.cancel(served, "fake/echo", "k1")
   let assert Ok(#(True, took)) = process.receive(answered, 10_000)
   assert took < 5000
   await(

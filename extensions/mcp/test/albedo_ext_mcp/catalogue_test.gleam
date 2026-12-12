@@ -80,8 +80,12 @@ fn legacy_v2_cache() -> Bool {
     use parameters <- decode.field("parameters", decode.dynamic)
     decode.success(#(name, parameters))
   }
-  let assert Ok([#("mcp_legacy_echo_1234567890", parameters)]) =
-    json.parse(catalogue.definitions(operations), decode.list(definition))
+  let assert [legacy_operation] = operations
+  let assert Ok(#("mcp_legacy_echo_1234567890", parameters)) =
+    json.parse(
+      json.to_string(catalogue.definition(legacy_operation, True)),
+      definition,
+    )
   assert parameters == schema
   let assert [catalogue.Operation(headers:, ..)] = operations
   let arguments =

@@ -11,6 +11,12 @@ pub fn sort(values: List(a)) -> List(a)
 @external(erlang, "lists", "usort")
 pub fn unique_sorted(values: List(a)) -> List(a)
 
+/// The words `value` takes on a process heap, each shared subterm counted
+/// every time it occurs, as copying it to another process takes them. Binaries
+/// over 64 bytes count only their reference: their bytes are off the heap.
+@external(erlang, "erts_debug", "flat_size")
+pub fn heap_words(value: a) -> Int
+
 /// The JSON decoder's null term. This is distinct from Gleam's Nil on Erlang.
 pub fn json_null() -> Dynamic {
   to_dynamic(Null)

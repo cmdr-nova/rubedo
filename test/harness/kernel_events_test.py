@@ -42,7 +42,9 @@ class Events:
                 return [{"id": "sub-1", **self.saved}]
             # The boot catalogue: a daemon with no configured servers, and the
             # record every saving route answers with.
-            return [] if method in ("mcp.list", "editor_mcp.list") else {}
+            if method in ("mcp.list", "editor_mcp.list"):
+                return {"operations": [], "next": None}
+            return {}
 
         self.kernel = Kernel(["run", "mcp"], host=host)
 

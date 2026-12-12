@@ -1,5 +1,5 @@
 //// MCP preparation sequencing: cached versus cold discovery, catalogue
-//// validation, and connector handoff. Clients and connectors own their
+//// bounds, and connector handoff. Clients and connectors own their
 //// resources; a prepared bundle is published only after composition adoption.
 
 import albedo_ext_mcp/catalogue
@@ -7,6 +7,7 @@ import albedo_ext_mcp/endpoint.{type Endpoint, type Owners}
 import albedo_ext_mcp/servers
 import albedo_protect
 import albedo_sdk/capabilities
+import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/list
@@ -167,52 +168,55 @@ fn configured_loop(
   }
 }
 
-/// Validate the complete catalogue before allocating watcher or connectors.
+/// What a session is told of its servers: how many operations each joined
+/// server may serve, by name, within the catalogue bounds; the context; the
+/// servers offline and those needing a sign-in; and a warning for each server
+/// that lost operations to the bounds.
+pub type Described {
+  Described(
+    limits: Dict(String, Int),
+    context: String,
+    unavailable: List(String),
+    sign_in: List(String),
+    warnings: List(String),
+  )
+}
+
 pub fn describe(
   joined: List(Joined),
   offline: List(Offline),
   label: String,
-) -> Result(
-  #(List(catalogue.Operation), String, List(String), List(String)),
-  String,
-) {
-  let catalogues =
+) -> Described {
+  let #(catalogues, warnings) =
     list.map(joined, fn(server) { #(server.0, server.3.0, server.3.1) })
-  let operations = list.flat_map(catalogues, fn(server) { server.1 })
-  case catalogue.valid(operations) {
-    False -> {
-      close_joined(joined)
-      Error("MCP catalogue is too large or ambiguous")
-    }
-    True -> {
-      let sign_in = sign_in_reasons(offline)
-      let context =
-        list.append(
-          catalogue.catalogue_context(label, catalogues),
-          list.map(sign_in, fn(server) {
-            "MCP server '"
-            <> server.0
-            <> "' needs the user to sign in ("
-            <> server.1
-            <> "); its tools join once they sign in from the MCP settings."
-          }),
-        )
-        |> string.join("\n")
-      let unavailable =
-        list.filter_map(offline, fn(server) {
-          case server.2 {
-            NeedsSignIn(_) -> Error(Nil)
-            _ -> Ok(server.0)
-          }
-        })
-      Ok(#(
-        operations,
-        context,
-        unavailable,
-        list.map(sign_in, fn(server) { server.0 }),
-      ))
-    }
-  }
+    |> catalogue.bounded
+  let sign_in = sign_in_reasons(offline)
+  let context =
+    list.append(
+      catalogue.catalogue_context(label, catalogues),
+      list.map(sign_in, fn(server) {
+        "MCP server '"
+        <> server.0
+        <> "' needs the user to sign in ("
+        <> server.1
+        <> "); its tools join once they sign in from the MCP settings."
+      }),
+    )
+    |> string.join("\n")
+  let unavailable =
+    list.filter_map(offline, fn(server) {
+      case server.2 {
+        NeedsSignIn(_) -> Error(Nil)
+        _ -> Ok(server.0)
+      }
+    })
+  Described(
+    limits: dict.from_list(catalogue.allowances(catalogues)),
+    context:,
+    unavailable:,
+    sign_in: list.map(sign_in, fn(server) { server.0 }),
+    warnings:,
+  )
 }
 
 fn sign_in_reasons(offline: List(Offline)) -> List(#(String, String)) {

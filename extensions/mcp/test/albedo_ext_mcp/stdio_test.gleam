@@ -4,7 +4,8 @@
 //// server's era: a modern server is opened by the `server/discover` probe
 //// alone, an older one that ignores the probe gets a legacy `initialize`
 //// well inside the startup timeout, and a server that refuses to open is
-//// left with its stdin closed so nothing keeps running.
+//// left with its stdin closed so nothing keeps running. A paginated listing
+//// is read a page at a time and no further than its fold asks.
 
 import albedo_clock
 import albedo_ext_mcp/client
@@ -321,4 +322,66 @@ fn progress_server() -> String {
     "        send({'jsonrpc': '2.0', 'id': i, 'result': {'cancelled': done}})",
   ]
   |> string.join("\n")
+}
+
+/// A server whose `tools/list` never ends: one tool a page, always with a
+/// `nextCursor`. `count` answers how many pages it was asked for.
+fn endless_server() -> String {
+  [
+    "import json, sys",
+    "asked = 0",
+    "def send(o):",
+    "    sys.stdout.write(json.dumps(o) + '\\n')",
+    "    sys.stdout.flush()",
+    "for line in sys.stdin:",
+    "    m = json.loads(line)",
+    "    i = m.get('id')",
+    "    method = m.get('method')",
+    "    if method == 'server/discover':",
+    "        send({'jsonrpc': '2.0', 'id': i, 'error': {'code': -32601, 'message': 'Method not found'}})",
+    "    elif method == 'initialize':",
+    "        send({'jsonrpc': '2.0', 'id': i, 'result': {'protocolVersion': '2025-11-25', 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'fake', 'version': '1'}}})",
+    "    elif method == 'tools/list':",
+    "        asked += 1",
+    "        send({'jsonrpc': '2.0', 'id': i, 'result': {'tools': [{'name': 't%d' % asked}], 'nextCursor': str(asked)}})",
+    "    elif method == 'count':",
+    "        send({'jsonrpc': '2.0', 'id': i, 'result': {'asked': asked}})",
+  ]
+  |> string.join("\n")
+}
+
+/// Discovery reads a listing a page at a time: once the step stops, the
+/// fold returns without asking for another page, however many the server
+/// offers.
+pub fn a_page_fold_asks_for_no_page_after_it_stops_test() -> Nil {
+  let assert Ok(python) = albedo_ports.find_executable("python3")
+  let assert Ok(connection) =
+    client.start(
+      client.Stdio(
+        python,
+        ["-c", endless_server()],
+        subprocess.exact_environment([], ["PATH", "HOME", "TMPDIR"]),
+      ),
+      startup_ms,
+      process.self(),
+    )
+  let assert Ok(pages) =
+    client.fold_pages(
+      connection,
+      "tools/list",
+      "tools",
+      call_ms,
+      0,
+      fn(pages, _) {
+        case pages + 1 {
+          3 -> client.Stop(3)
+          read -> client.Continue(read)
+        }
+      },
+    )
+  pages |> should.equal(3)
+  let assert Ok(asked) = client.request(connection, "count", "{}", call_ms)
+  decode.run(asked, decode.at(["asked"], decode.int)) |> should.equal(Ok(3))
+  client.close(connection)
+  await_end(client.pid(connection))
 }

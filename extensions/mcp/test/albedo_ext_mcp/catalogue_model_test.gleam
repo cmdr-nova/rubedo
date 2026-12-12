@@ -1,25 +1,31 @@
 //// Catalogue policy (extensions/mcp/README.md, "Catalogue policy and cache"): a
-//// server's selected tools keep server order, at most 256 of them; an HTTP
-//// server's tool with an invalid `x-mcp-header` is left out while a stdio
-//// server keeps it without headers; descriptions are bounded; the joined
-//// catalogue holds at most 512 operations with distinct advertised
-//// identifiers; and a saved catalogue reads back as it was written.
+//// server's selected tools keep server order with a repeated name kept only
+//// the first time, however many there are; an HTTP server's tool with an
+//// invalid `x-mcp-header` is left out while a stdio server keeps it without
+//// headers; a tool whose name is over 1 KiB is left out; descriptions are
+//// bounded; and a saved catalogue reads back as it was written. `catalogue.bounded` keeps the first operations of each server
+//// within the per-server and total bounds, its resource and prompt
+//// operations before its tools, and warns for each server cut.
 ////
 //// Defects: a selection that reorders or drops tools, ignores the enabled
-//// or disabled lists, lets the 257th tool through, keeps an invalid
-//// annotation over HTTP, leaves a description unbounded or cut inside a
-//// character, accepts duplicate identifiers or a 513th operation, or a
-//// cache that does not round-trip a schema (draft-07 `id` included). The
-//// generator draws one to four servers with tool counts around the caps,
-//// names from a small pool with repeats and unicode, and schemas of each
-//// kind; the oracle is the rule list written out above.
+//// or disabled lists, refuses a large server, keeps a repeated name twice,
+//// keeps an invalid annotation over HTTP, keeps a name over 1 KiB, leaves a
+//// description unbounded or
+//// cut inside a character, a cache that does not round-trip a schema
+//// (draft-07 `id` included), or bounds that cut the wrong server, keep the
+//// wrong operations, or cut silently. The generators draw one to four
+//// servers with tool counts up to 300, names from a small pool with repeats
+//// and unicode, schemas of each kind, and operation counts around the
+//// bounds; the oracle is the rule list written out above.
 
 import albedo_bytes
 import albedo_ext_mcp/catalogue
+import albedo_ext_mcp/client
 import albedo_property
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
@@ -63,6 +69,7 @@ fn tool() -> Generator(Tool) {
           "tool" <> string.inspect(n)
         }),
       ),
+      #(1, pick([string.repeat("n", 1024), string.repeat("n", 1025)])),
     ]),
   )
   use long <- qcheck.bind(qcheck.bool())
@@ -82,7 +89,7 @@ fn server(name: String) -> Generator(Server) {
   use http <- qcheck.bind(qcheck.bool())
   use count <- qcheck.bind(
     qcheck.from_weighted_generators(#(4, qcheck.bounded_int(0, 6)), [
-      #(1, qcheck.bounded_int(254, 258)),
+      #(1, qcheck.bounded_int(290, 300)),
     ]),
   )
   use tools <- qcheck.bind(qcheck.fixed_length_list_from(tool(), count))
@@ -193,24 +200,33 @@ fn config(server: Server) -> Dynamic {
   )
 }
 
-/// The tools the rules select, in order.
+/// The tools the rules select, in order, each name the first time only.
 fn expected(server: Server) -> List(Tool) {
-  list.filter(server.tools, fn(tool) {
-    let enabled = case server.enabled {
-      None -> True
-      Some(names) -> list.contains(names, tool.name)
+  list.filter(server.tools, selected(server, _))
+  |> list.fold([], fn(kept, tool) {
+    case list.any(kept, fn(earlier: Tool) { earlier.name == tool.name }) {
+      True -> kept
+      False -> [tool, ..kept]
     }
-    enabled
-    && !list.contains(server.disabled, tool.name)
-    && !{ server.http && tool.schema == Broken }
   })
+  |> list.reverse
+}
+
+fn selected(server: Server, tool: Tool) -> Bool {
+  let enabled = case server.enabled {
+    None -> True
+    Some(names) -> list.contains(names, tool.name)
+  }
+  let usable = !{ server.http && tool.schema == Broken }
+  let named = string.code_unit_size(tool.name) <= 1024
+  enabled && usable && named && !list.contains(server.disabled, tool.name)
 }
 
 pub fn a_catalogue_follows_its_policy_test() -> Nil {
   use servers <- albedo_property.run(120, servers())
   let joined =
     list.flat_map(servers, fn(server) {
-      let found =
+      let assert Ok(operations) =
         catalogue.tool_operations(
           server.name,
           listed(server),
@@ -218,28 +234,13 @@ pub fn a_catalogue_follows_its_policy_test() -> Nil {
           config(server),
         )
       let want = expected(server)
-      case list.length(want) > 256 {
-        True -> {
-          assert found == Error(Nil)
-          []
-        }
-        False -> {
-          let assert Ok(operations) = found
-          assert list.map(operations, fn(op) { op.raw })
-            == list.map(want, fn(tool) { tool.name })
-          list.each(list.zip(operations, want), fn(pair) {
-            check_operation(server, pair)
-          })
-          operations
-        }
-      }
+      assert list.map(operations, fn(op) { op.raw })
+        == list.map(want, fn(tool) { tool.name })
+      list.each(list.zip(operations, want), fn(pair) {
+        check_operation(server, pair)
+      })
+      operations
     })
-  let advertised = list.map(joined, fn(op) { op.advertised })
-  assert catalogue.valid(joined)
-    == {
-      list.length(joined) <= 512
-      && list.length(list.unique(advertised)) == list.length(advertised)
-    }
   let summary = catalogue.Summary("", [], [], [])
   assert catalogue.saved(Some(catalogue.encode(#(joined, summary))))
     == Some(#(joined, summary))
@@ -262,6 +263,7 @@ fn check_operation(server: Server, pair: #(catalogue.Operation, Tool)) -> Nil {
   assert string.starts_with(op.description, preamble)
   let assert Ok(kept) = after_prefix(op.description, preamble)
   assert is_max_utf8_prefix(tool.description, kept, 4096)
+  assert catalogue.own_description(op) == kept
   case tool.schema {
     Mirrored if server.http -> {
       assert op.headers != []
@@ -300,4 +302,251 @@ fn is_max_utf8_prefix(full: String, kept: String, limit: Int) -> Bool {
       }
     _ -> False
   }
+}
+
+/// Tool counts around the bounds, each with or without the resource and
+/// prompt operations discovery appends after the tools, for up to four
+/// servers.
+fn sizes() -> Generator(List(#(Int, Bool))) {
+  qcheck.generic_list(
+    qcheck.tuple2(
+      pick([
+        0,
+        3,
+        catalogue.server_bound - 1,
+        catalogue.server_bound,
+        catalogue.server_bound + 1,
+        catalogue.server_bound + 2500,
+      ]),
+      qcheck.bool(),
+    ),
+    qcheck.bounded_int(1, 4),
+  )
+}
+
+fn numbered(server: String, size: #(Int, Bool)) -> List(catalogue.Operation) {
+  let operation = fn(kind, raw) {
+    catalogue.Operation(
+      catalogue.advertised(server, raw, kind),
+      server,
+      kind,
+      raw,
+      5000,
+      "",
+      dynamic.nil(),
+      [],
+    )
+  }
+  let tools =
+    int.range(size.0, 0, [], fn(found, n) {
+      [operation(catalogue.Tool, "tool" <> int.to_string(n)), ..found]
+    })
+  case size.1 {
+    True ->
+      list.append(tools, [
+        operation(catalogue.Resource, "read_resource"),
+        operation(catalogue.Prompt, "get_prompt"),
+      ])
+    False -> tools
+  }
+}
+
+pub fn bounds_keep_the_first_operations_and_warn_for_each_cut_test() -> Nil {
+  use sizes <- albedo_property.run(40, sizes())
+  let catalogues =
+    list.index_map(sizes, fn(size, index) {
+      let name = "s" <> int.to_string(index)
+      #(name, numbered(name, size), catalogue.Summary("", [], [], []))
+    })
+  let #(kept, warnings) = catalogue.bounded(catalogues)
+  // Reference: each server keeps min(count, server bound, what the total
+  // bound leaves) of its operations, in server order: its resource and
+  // prompt operations as far as they fit, then its first tools.
+  let #(expected, cut, _) =
+    list.fold(catalogues, #([], [], catalogue.total_bound), fn(state, entry) {
+      let #(done, cut, left) = state
+      let count = list.length(entry.1)
+      let allowed = int.min(int.min(count, catalogue.server_bound), left)
+      let cut = case allowed < count {
+        True -> [entry.0, ..cut]
+        False -> cut
+      }
+      let #(tools, others) =
+        list.partition(entry.1, fn(operation) {
+          operation.kind == catalogue.Tool
+        })
+      let others = list.take(others, allowed)
+      let operations =
+        list.append(list.take(tools, allowed - list.length(others)), others)
+      #([operations, ..done], cut, left - allowed)
+    })
+  assert list.map(kept, fn(entry) { entry.1 }) == list.reverse(expected)
+  assert list.map(kept, fn(entry) { entry.0 })
+    == list.map(catalogues, fn(entry) { entry.0 })
+  assert list.length(warnings) == list.length(cut)
+  list.each(list.zip(warnings, list.reverse(cut)), fn(pair) {
+    assert string.contains(pair.0, "'" <> pair.1 <> "'")
+  })
+  // Each server may serve what it kept, and as much more as the bounds
+  // leave it after the servers before it.
+  let allowances = catalogue.allowances(kept)
+  assert list.map(allowances, fn(entry) { entry.0 })
+    == list.map(kept, fn(entry) { entry.0 })
+  let _ =
+    list.fold(list.zip(kept, allowances), catalogue.total_bound, fn(left, pair) {
+      let #(#(_, operations, _), #(_, allowed)) = pair
+      assert allowed == int.min(catalogue.server_bound, left)
+      assert allowed >= list.length(operations)
+      left - list.length(operations)
+    })
+  Nil
+}
+
+/// Pages of `size` items from `items`.
+fn pages_of(items: List(a), size: Int) -> List(List(a)) {
+  case items {
+    [] -> []
+    _ -> [list.take(items, size), ..pages_of(list.drop(items, size), size)]
+  }
+}
+
+/// Folds `step` over `pages` as `client.fold_pages` does: the state and how
+/// many pages it read before stopping.
+fn folded(
+  pages: List(List(a)),
+  state: s,
+  step: fn(s, List(a)) -> client.Fold(s),
+  read: Int,
+) -> #(s, Int) {
+  case pages {
+    [] -> #(state, read)
+    [page, ..rest] ->
+      case step(state, page) {
+        client.Stop(state) -> #(state, read + 1)
+        client.Continue(state) -> folded(rest, state, step, read + 1)
+      }
+  }
+}
+
+fn stdio() -> Dynamic {
+  dynamic_of(json.object([#("type", json.string("stdio"))]))
+}
+
+fn keep(
+  kept: Result(catalogue.Kept, Nil),
+  tools: List(Dynamic),
+) -> client.Fold(Result(catalogue.Kept, Nil)) {
+  let assert Ok(kept) = kept
+  catalogue.keep_tools(kept, tools, "big", 5000, stdio())
+}
+
+/// A hostile listing cannot outgrow discovery's budgets: discovery keeps
+/// tools a page at a time and stops reading pages once one more than
+/// `server_bound` are kept, or before what they cost passes
+/// `discovery_bytes`, however many more the server offers.
+pub fn discovery_stops_at_its_budgets_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(120)
+  // Bytes: 4 tools a page, each with a schema of about 200 KiB, 100 pages.
+  let schema = fn(n) {
+    json.object([
+      #("type", json.string("object")),
+      #("description", json.string(string.repeat("s", 200_000 + n))),
+    ])
+  }
+  let large =
+    int.range(400, 0, [], fn(found, n) {
+      [
+        dynamic_of(
+          json.object([
+            #("name", json.string("large" <> int.to_string(n))),
+            #("inputSchema", schema(n)),
+          ]),
+        ),
+        ..found
+      ]
+    })
+  let #(kept, read) =
+    folded(pages_of(large, 4), Ok(catalogue.no_tools), keep, 0)
+  let assert Ok(kept) = kept
+  let operations = catalogue.kept_operations("big", kept)
+  let total = int.sum(list.map(operations, catalogue.cost))
+  assert catalogue.kept_bytes(kept) == total
+  assert total <= catalogue.discovery_bytes
+  let assert Ok(next) =
+    catalogue.tool_operations(
+      "big",
+      list.drop(large, list.length(operations)) |> list.take(1),
+      5000,
+      stdio(),
+    )
+  let assert [next] = next
+  assert total + catalogue.cost(next) > catalogue.discovery_bytes
+  // It stopped on the page holding the first tool it could not keep.
+  assert read == list.length(operations) / 4 + 1
+  // Count: 500 small tools a page, 60 pages.
+  let small =
+    int.range(30_000, 0, [], fn(found, n) {
+      [
+        dynamic_of(
+          json.object([#("name", json.string("t" <> int.to_string(n)))]),
+        ),
+        ..found
+      ]
+    })
+  let #(kept, read) =
+    folded(pages_of(small, 500), Ok(catalogue.no_tools), keep, 0)
+  let assert Ok(kept) = kept
+  let operations = catalogue.kept_operations("big", kept)
+  assert list.length(operations) == catalogue.server_bound + 1
+  assert read == { catalogue.server_bound + 1 } / 500 + 1
+  let assert Ok(prefix) =
+    catalogue.tool_operations(
+      "big",
+      list.take(small, catalogue.server_bound + 1),
+      5000,
+      stdio(),
+    )
+  assert operations == prefix
+  // Resources, templates and prompts stop at `summary_items` or
+  // `summary_bytes` the same way.
+  let item = fn(n, description) {
+    dynamic_of(
+      json.object([
+        #("uri", json.string("file:///" <> int.to_string(n))),
+        #("description", json.string(description)),
+      ]),
+    )
+  }
+  let many = int.range(25_000, 0, [], fn(found, n) { [item(n, ""), ..found] })
+  let #(kept, read) =
+    folded(
+      pages_of(many, 1000),
+      Ok(#([], 0, 0)),
+      fn(kept, items) {
+        let assert Ok(kept) = kept
+        catalogue.keep_items(kept, items, "uri")
+      },
+      0,
+    )
+  let assert Ok(#(_, count, _)) = kept
+  assert count == catalogue.summary_items
+  assert read == catalogue.summary_items / 1000 + 1
+  let wide =
+    int.range(2000, 0, [], fn(found, n) {
+      [item(n, string.repeat("d", 2048)), ..found]
+    })
+  let #(kept, read) =
+    folded(
+      pages_of(wide, 100),
+      Ok(#([], 0, 0)),
+      fn(kept, items) {
+        let assert Ok(kept) = kept
+        catalogue.keep_items(kept, items, "uri")
+      },
+      0,
+    )
+  let assert Ok(#(_, count, bytes)) = kept
+  assert bytes <= catalogue.summary_bytes
+  assert count < 2000
+  assert read == count / 100 + 1
 }

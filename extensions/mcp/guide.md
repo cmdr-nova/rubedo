@@ -101,9 +101,11 @@ transport connects, not when settings are saved.
 Each server entry supports these filtering and timeout options:
 
 - `enabled` (`true` by default). Disable a server without deleting its config.
-- `enabledTools` and `disabledTools`. Allowlist or denylist tool names. Each
-  server contributes up to 256 selected tools, and the combined session
-  catalogue allows up to 512 operations.
+- `enabledTools` and `disabledTools`. Allowlist or denylist tool names. A server
+  may offer thousands of tools: past 64 the agent's context gives their count
+  instead of their names, and the agent finds them with `mcp.search`. A session
+  keeps at most 10,000 operations per server and 20,000 across servers, and
+  warns when a server loses some to that bound.
 - `startupTimeoutMs` (default `20000`) and `callTimeoutMs` (default `60000`).
   Set timeouts in whole milliseconds from `1` to `3600000`. `callTimeoutMs` is
   how long a call may go without an answer or a progress report: a server that

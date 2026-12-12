@@ -4,8 +4,10 @@
 //// it dials; a client that drops is dialled again by the next call. A
 //// `Check` start dials once adopted to confirm the saved catalogue. Either a
 //// check or a refresh that finds a changed catalogue saves it and tells the
-//// watcher, so the session can refresh. `connector.gleam` decides; this
-//// process owns the monitors, attempts and clients.
+//// watcher, so the session can refresh. It also answers the routes'
+//// catalogue lookups (`inspect`) over its bounded operations, so the
+//// catalogue lives here and not in the composition. `connector.gleam`
+//// decides; this process owns the monitors, attempts and clients.
 ////
 //// Dial and refresh workers are linked to the trapping connector so none
 //// outlives a killed one, and monitored so a worker that dies without a
@@ -13,6 +15,7 @@
 //// the connector has taken ownership of it and acknowledged the attempt; a
 //// result for an attempt that is no longer current closes its own client.
 
+import albedo_bytes/ids
 import albedo_clock
 import albedo_env/log
 import albedo_ext_mcp/catalogue
@@ -30,6 +33,7 @@ import albedo_sdk/worker
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/erlang/reference.{type Reference}
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 
@@ -59,17 +63,30 @@ pub type Message {
   /// The client `client` said a list changed.
   ListChanged(client: Pid)
   Refreshed(attempt: Reference, found: Option(Catalogue))
+  /// A lookup to run over the operations this connector serves and their
+  /// generation.
+  Inspect(run: fn(List(catalogue.Operation), Int) -> Nil)
 }
 
 const start_ms = 5000
+
+/// How long a catalogue lookup waits for the connector.
+const inspect_ms = 5000
 
 /// A running connector, as its bundle holds it.
 pub opaque type Link {
   Link(name: String, handle: worker.Handle, inbox: Subject(Message), wait: Int)
 }
 
+/// The catalogue served and its generation, a number no other catalogue
+/// this VM serves has had, so a listing cursor can tell it was replaced.
 type Known {
-  Known(catalogue: Catalogue, fingerprint: String, save: preparation.Save)
+  Known(
+    catalogue: Catalogue,
+    generation: Int,
+    fingerprint: String,
+    save: preparation.Save,
+  )
 }
 
 type Policy =
@@ -87,6 +104,7 @@ type State {
     secrets: Dynamic,
     watcher: Watcher,
     known: Known,
+    limit: Int,
     policy: Policy,
     inbox: Subject(Message),
     session: Option(client.Identity),
@@ -109,13 +127,15 @@ type Next {
   Exited
 }
 
-/// Starts `name`'s connector for `owner`. A `Connected` start's cold client
-/// moves to the connector before it reports ready; Error when it cannot.
+/// Starts `name`'s connector for `owner`, serving the first `limit`
+/// operations of its catalogue. A `Connected` start's cold client moves to
+/// the connector before it reports ready; Error when it cannot.
 pub fn start(
   name: String,
   config: Dynamic,
   secrets: Dynamic,
   catalogue: Catalogue,
+  limit: Int,
   start: preparation.Start,
   watcher: Watcher,
   owner: extension.PreparationOwner,
@@ -123,9 +143,15 @@ pub fn start(
   seams: Seams,
 ) -> Result(Link, Nil) {
   use #(startup, call) <- result.try(servers.timeouts(config))
-  let #(fingerprint, save) = case start {
-    preparation.Check(_, fingerprint, save) -> #(fingerprint, save)
-    preparation.Connected(_, fingerprint, save) -> #(fingerprint, save)
+  // The check's catalogue is `catalogue`; the closures below capture only
+  // the server, so the connector's heap holds one copy of it.
+  let #(fingerprint, save, connected) = case start {
+    preparation.Check(_, fingerprint, save) -> #(fingerprint, save, None)
+    preparation.Connected(server, fingerprint, save) -> #(
+      fingerprint,
+      save,
+      Some(server),
+    )
   }
   use #(handle, inbox) <- result.map(worker.spawn_owned(
     owner,
@@ -138,15 +164,16 @@ pub fn start(
           config:,
           secrets:,
           watcher:,
-          known: Known(catalogue, fingerprint, save),
+          known: Known(catalogue, ids.unique_int(), fingerprint, save),
+          limit:,
           policy: connector.new(),
           inbox:,
           session:,
           seams:,
         )
-      case start {
-        preparation.Check(..) -> Ok(#(state, inbox))
-        preparation.Connected(server, ..) ->
+      case connected {
+        None -> Ok(#(state, inbox))
+        Some(server) ->
           case transfer(seams, server) {
             Ok(Nil) -> Ok(#(held(state, server), inbox))
             Error(Nil) -> {
@@ -158,10 +185,9 @@ pub fn start(
     },
     fn(state, lifetime) {
       let adopted = State(..state, policy: connector.adopt(state.policy))
-      case start {
-        preparation.Check(expected, fingerprint, save) ->
-          dial(adopted, Confirm(expected, fingerprint, save))
-        preparation.Connected(..) -> adopted
+      case connected {
+        None -> dial(adopted, Confirm(state.known.catalogue, fingerprint, save))
+        Some(_) -> adopted
       }
       |> loop(lifetime)
     },
@@ -195,6 +221,34 @@ pub fn request(link: Link) -> Answer {
 pub fn current(link: Link) -> Option(Endpoint) {
   actor_call.try_call(link.inbox, link.wait, Current)
   |> result.unwrap(None)
+}
+
+/// `run` over the operations the connector serves, run in its process so
+/// the catalogue is not copied to the caller. Error when the connector is
+/// gone, does not answer within 5 s, or `run` crashes.
+pub fn inspect(
+  link: Link,
+  run: fn(List(catalogue.Operation)) -> a,
+) -> Result(a, Nil) {
+  inspect_generation(link, fn(operations, _) { run(operations) })
+}
+
+/// `inspect` with the catalogue's generation, which changes whenever a
+/// check or refresh replaces the catalogue with a different one.
+pub fn inspect_generation(
+  link: Link,
+  run: fn(List(catalogue.Operation), Int) -> a,
+) -> Result(a, Nil) {
+  actor_call.try_call(link.inbox, inspect_ms, fn(reply) {
+    Inspect(fn(operations, generation) {
+      process.send(
+        reply,
+        albedo_protect.attempt(fn() { run(operations, generation) }),
+      )
+    })
+  })
+  |> result.replace_error(Nil)
+  |> result.try(result.replace_error(_, Nil))
 }
 
 /// The client moves to the calling connector. A crash counts as a refusal:
@@ -317,6 +371,13 @@ fn handle_message(state: State, message: Message) -> State {
           }
         None -> state
       }
+    Inspect(run) -> {
+      run(
+        list.take(state.known.catalogue.0, state.limit),
+        state.known.generation,
+      )
+      state
+    }
     Refreshed(attempt, found) -> handle_refreshed(state, attempt, found)
   }
 }
@@ -345,8 +406,12 @@ fn handle_refreshed(
 
 fn refreshed(state: State, found: Option(Catalogue)) -> State {
   case found {
-    Some(catalogue) -> State(..state, known: Known(..state.known, catalogue:))
-    None -> state
+    Some(catalogue) if catalogue != state.known.catalogue ->
+      State(
+        ..state,
+        known: Known(..state.known, catalogue:, generation: ids.unique_int()),
+      )
+    _ -> state
   }
 }
 

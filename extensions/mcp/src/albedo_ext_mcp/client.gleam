@@ -637,7 +637,33 @@ pub fn list(
   key: String,
   timeout: Int,
 ) -> Result(List(Dynamic), Failure) {
-  pages(client, method, key, timeout, None, [], max_pages)
+  use collected <- result.map(
+    fold_pages(client, method, key, timeout, [], fn(collected, items) {
+      Continue([items, ..collected])
+    }),
+  )
+  list.flatten(list.reverse(collected))
+}
+
+/// What a page fold does after a page.
+pub type Fold(acc) {
+  Continue(acc)
+  Stop(acc)
+}
+
+/// `step` over each page of a paginated list such as `tools/list`, in
+/// order, following `nextCursor` until the list ends or `step` stops; no
+/// page is asked for after that. `key` names the items in each page, and
+/// each page has `timeout`.
+pub fn fold_pages(
+  client: Client,
+  method: String,
+  key: String,
+  timeout: Int,
+  initial: acc,
+  step: fn(acc, List(Dynamic)) -> Fold(acc),
+) -> Result(acc, Failure) {
+  pages(client, method, key, timeout, None, initial, step, max_pages)
 }
 
 fn pages(
@@ -646,17 +672,24 @@ fn pages(
   key: String,
   timeout: Int,
   cursor: Option(String),
-  collected: List(List(Dynamic)),
+  acc: acc,
+  step: fn(acc, List(Dynamic)) -> Fold(acc),
   left: Int,
-) -> Result(List(Dynamic), Failure) {
+) -> Result(acc, Failure) {
   let params = protocol.page_params(cursor)
   use page <- result.try(request(client, method, params, timeout))
   case protocol.decode_page(method, key, page, left, max_pages) {
     protocol.PageInvalid(reason) -> Error(Invalid(reason))
     protocol.PageDone(items) ->
-      Ok(list.flatten(list.reverse([items, ..collected])))
+      case step(acc, items) {
+        Stop(acc) | Continue(acc) -> Ok(acc)
+      }
     protocol.PageMore(items, next) ->
-      pages(client, method, key, timeout, next, [items, ..collected], left - 1)
+      case step(acc, items) {
+        Stop(acc) -> Ok(acc)
+        Continue(acc) ->
+          pages(client, method, key, timeout, next, acc, step, left - 1)
+      }
   }
 }
 

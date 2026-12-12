@@ -101,11 +101,39 @@ before opening their transport through discovery and caching, then transfer
 ownership to a connector before preparation returns. The host closes connections
 when the contribution closes. [`bundle.gleam`](src/albedo_ext_mcp/bundle.gleam)
 owns preparation entrypoints, calls, adoption, close, settings and editor
-probes, and in-memory tool definition compilation and lookup
-(`compile_definitions`, `validate_definitions`, `definitions_json`,
-`resolve_name`). Definitions are validated once in `finish_preparation`, and
-`mcp.list` and `mcp.call` serve them from memory without serializing or
-re-parsing the catalogue JSON on every request.
+probes, and the lookups the routes make (`definitions`, `search`, `describe`,
+`call`).
+
+Each server's connector holds its catalogue, and the routes ask it through
+`connection.inspect`, which runs the lookup in the connector's process. The
+route captures only the connectors (`bundle.Servers`), never the operations: the
+composition is copied into each process that holds it, and a captured catalogue
+of 5,000 tools cost about 11 MiB per copy. `<route>.list` takes `schemas: false`
+to leave out each schema and give only the argument names, which `mcp.tools()`
+and kernel-boot minting use. It answers one page,
+`{"operations": [...], "next": cursor}`, of at most 2 MiB with its wrapper and
+cursor (`catalogue.page_bytes`), and takes the `next` cursor back for the
+following page until `next` is null: the kernel refuses a frame over 8 MiB, and
+a whole catalogue at the bounds can exceed 80 MiB. A page holds at least one
+entry, and a tool whose name is over 1 KiB is left out at discovery, so one
+entry stays far under a page. A cursor names a server, an offset into its
+operations, and the generation of the catalogue the offset counts in, a number
+the connector changes whenever a check or refresh replaces its catalogue with a
+different one. A cursor from a replaced catalogue is refused as `changed`, since
+its offset would repeat or skip operations; the binding then lists from the
+start, three times at most, and kernel-boot minting mints nothing from a
+catalogue still changing. `<route>.search` scores the catalogue in the daemon
+(`catalogue.search`) and `<route>.describe` returns one operation with its
+schema. `<route>.list` and `<route>.search` take an optional `server`.
+
+A connector that does not answer a lookup within 5 seconds is a `timeout`, with
+a message naming the server and asking for a retry, never an unknown operation:
+`describe` and `call` answer unknown only when every connector they asked
+answered and none knew the name, and listing or searching one named server times
+out the same way. Listing or searching every server leaves a silent one out. The
+Python binding skips a source answering `unavailable` (a route the session
+lacks), raises a timeout as `McpError`, and prefers a timeout over a name no
+source knows.
 
 Server names, descriptions, and results are untrusted data. An interrupted or
 failed call may still have caused external effects, so inspect state before
@@ -671,11 +699,54 @@ rendering. Keep operations and schemas typed without JSON text round trips
 ([typed Gleam](../../robot-docs/contributing.md#write-gleam-and-keep-values-typed)).
 
 Tool and resource list failures fail discovery, while resource templates and
-prompts become empty on failure. Discovery allows at most 256 selected tools per
-server and 512 total operations across servers, rejecting duplicate advertised
-identifiers. [`param_headers.gleam`](src/albedo_ext_mcp/param_headers.gleam)
-validates `x-mcp-header` annotations (HTTP skips invalid tools with a warning,
-while stdio drops header mirroring).
+prompts become empty on failure. A server that lists one tool name more than
+once keeps the first and logs a warning. No catalogue size fails discovery or
+preparation. Discovery reads each list a page at a time (`client.fold_pages`)
+and stops asking for pages once it has kept what a session may hold of a server,
+so neither a listing nor its kept catalogue grows past these budgets:
+
+- tools: one more than 10,000, so the bounds can tell there were more, and at
+  most 16 MiB of what they cost (`catalogue.cost`: each definition as JSON with
+  its schema, plus its words on the heap; a schema of small objects takes about
+  7 times its JSON there). Past 16 MiB it logs a warning naming the server.
+- resources, resource templates and prompts: 10,000 of each, and 1 MiB of their
+  names and descriptions.
+
+Every session holds its own connectors, so each prepared session holds at most
+these budgets per configured server; the composition holds no catalogue.
+Measured on one connector (`process_info` memory and the binaries it refers to)
+with tools of a short description and a two-property schema: 1,000 tools 1.7
+MiB, 10,000 tools 13.1 MiB; at the budget, with 4 KiB descriptions (3,695 kept)
+16.2 MiB and with 100 KiB schemas of small objects (23 kept) 15.8 MiB.
+
+`catalogue.bounded` keeps at most 10,000 operations per server and 20,000 across
+a bundle's servers, in server order: a server's resource and prompt operations
+first, as far as they fit, then its first tools. It adds a session warning
+naming each server that lost some. The connector keeps the full catalogue for
+change detection and serves its first operations up to what the bounds leave it
+after the servers before it (`catalogue.allowances`), so tools a refresh adds
+can be called before the session prepares again.
+
+A server's context line lists its operation names while it has at most 64; past
+that it gives their count and a `mcp.search(query, server=...)` hint. The first
+32 resources, resource templates and prompts are listed, and past that a
+`moreResources`, `moreResourceTemplates` or `morePrompts` field counts the rest
+and says how to list them: `moreResources` names
+`mcp.resources.list(server=...)` and `moreResourceTemplates`
+`mcp.resources.templates(server=...)`, the resource-subscriptions bindings;
+prompts have no listing call, so `morePrompts` says they are not listed here.
+`catalogue.search` ranks operations for `mcp.search`: a query word found in the
+server and tool names counts 2, one found in the server's own description
+(without the untrusted-tool label) counts 1, a word matches one it equals or,
+from three letters, begins, ignoring the case of ASCII letters, and ties sort by
+`server/tool`. Only the first 32 words in a query's first 4 KiB count, so a huge
+query is cut before it is split (splitting 32 MiB took 9 s). Each is compiled
+once per search and matched against the text, since splitting every description
+into words took 3.8 s for 10,000 operations with 4 KiB descriptions, near the 5
+s lookup deadline; matching takes 0.8 s.
+[`param_headers.gleam`](src/albedo_ext_mcp/param_headers.gleam) validates
+`x-mcp-header` annotations (HTTP skips invalid tools with a warning, while stdio
+drops header mirroring).
 
 `catalogue.encode` and `catalogue.saved` store version 2 external-term caches as
 atom-keyed maps through
@@ -691,8 +762,8 @@ Erlang code here, using the restricted environment in
 ## Preparation and connection ownership
 
 [`preparation.gleam`](src/albedo_ext_mcp/preparation.gleam) separates cached and
-cold discovery and closes cold clients if saving the cache throws. Catalogue
-validation runs before allocating watchers and connectors.
+cold discovery and closes cold clients if saving the cache throws. The catalogue
+bounds and context are worked out before allocating watchers and connectors.
 [`connector.gleam`](src/albedo_ext_mcp/connector.gleam) and
 [`connection.gleam`](src/albedo_ext_mcp/connection.gleam) manage dial, refresh,
 waiters, and monitors. [`watcher.gleam`](src/albedo_ext_mcp/watcher.gleam)
@@ -729,7 +800,8 @@ newer catalogue.
 ## From Python
 
 `await mcp.tools(server=None)` lists operations,
-`await mcp.search(query, server=None, limit=10)` ranks them,
+`await mcp.search(query, server=None, limit=10)` ranks them (at most 50, merged
+across the `mcp` and `editor_mcp` routes by score, then name),
 `await mcp.describe(name)` returns one schema, and
 `await mcp.call(name, arguments=None, *, on_progress=None, **kwargs)` calls an
 advertised name or `server/tool`. Once a call has run five seconds (`QUIET_S`),

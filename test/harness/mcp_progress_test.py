@@ -279,7 +279,8 @@ class Cell:
 
     def __init__(self) -> None:
         def host(method: str, _: object) -> object:
-            return [] if method in ("mcp.list", "editor_mcp.list") else None
+            listing = method in ("mcp.list", "editor_mcp.list")
+            return {"operations": [], "next": None} if listing else None
 
         self.kernel = Kernel(["run", "mcp"], host=host)
 
@@ -381,3 +382,7 @@ def test_updates_every_tenth_of_a_second_for_an_hour_print_under_eighty_lines() 
                 clock[0] = tick / 10
                 progress.report({"progress": tick, "total": None, "message": None})
     assert 20 < len(out.getvalue().splitlines()) <= 80
+
+
+def test_search_score_rejects_bool() -> None:
+    assert binding._score({"score": True}) == 0
