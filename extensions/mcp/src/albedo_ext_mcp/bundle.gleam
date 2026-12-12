@@ -626,7 +626,7 @@ type Heard {
 
 /// Runs the call in a worker this caller kills, closing the server's client
 /// with it, once the worker has gone the operation's timeout without an
-/// answer or progress, or past its deadline: a request the server never
+/// answer or progress, or past the server's ceiling: a request the server never
 /// answered leaves its connection in an unknown state. The client expires the
 /// request itself just before, so this stops a client that stopped answering.
 fn timed_dispatch(
@@ -634,15 +634,14 @@ fn timed_dispatch(
   server: endpoint.Endpoint,
   arguments: Dynamic,
 ) -> Result(Dynamic, client.Failure) {
+  let ceiling = int.max(operation.timeout, servers.call_ceiling(server.config))
   let results = process.new_subject()
   let progressed = process.new_subject()
+  let report = process.send(progressed, _)
   let worker =
     network_context.spawn_unlinked(fn() {
       albedo_protect.attempt(fn() {
-        dispatch.dispatch(operation, server.client, arguments, process.send(
-          progressed,
-          _,
-        ))
+        dispatch.dispatch(operation, server.client, arguments, ceiling, report)
       })
       |> result.unwrap(Error(lost))
       |> process.send(results, _)
@@ -655,8 +654,7 @@ fn timed_dispatch(
     |> process.select_specific_monitor(monitor, fn(_) { WorkerDown })
   let idle = albedo_clock.delay_ms(operation.timeout + 250)
   let deadline =
-    albedo_clock.monotonic_ms()
-    + albedo_clock.delay_ms(dispatch.deadline(operation) + 250)
+    albedo_clock.monotonic_ms() + albedo_clock.delay_ms(ceiling + 250)
   case await_dispatch(selector, idle, deadline) {
     Ok(result) -> {
       process.demonitor_process(monitor)

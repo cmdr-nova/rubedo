@@ -629,7 +629,7 @@
               <span>s</span>
             </label>
             <label class="unit">
-              <span>each call</span>
+              <span>idle call</span>
               <input
                 bind:value={draft.callSeconds}
                 placeholder="60"
@@ -638,9 +638,20 @@
               />
               <span>s</span>
             </label>
+            <label class="unit">
+              <span>longest call</span>
+              <input
+                bind:value={draft.maxCallSeconds}
+                placeholder="3600"
+                inputmode="numeric"
+                autocomplete="off"
+              />
+              <span>s</span>
+            </label>
           </div>
           {@render issue('startupSeconds')}
           {@render issue('callSeconds')}
+          {@render issue('maxCallSeconds')}
         </div>
       </div>
       {#if draft.transport === 'http' && draft.signIn === 'oauth'}

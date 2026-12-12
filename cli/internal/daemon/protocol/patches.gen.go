@@ -147,6 +147,9 @@ func (p MCPDefinitionPatch) MarshalJSON() ([]byte, error) {
 	if p.Headers.present {
 		fields["headers"] = p.Headers
 	}
+	if p.MaxCallTimeoutMs.present {
+		fields["max_call_timeout_ms"] = p.MaxCallTimeoutMs
+	}
 	if p.Oauth.present {
 		fields["oauth"] = p.Oauth
 	}

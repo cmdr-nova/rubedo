@@ -10,32 +10,22 @@ import albedo_model as types
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/int
 import gleam/json
 import gleam/list
 import gleam/string
 
 const max_result_bytes = 4_194_304
 
-/// The longest an operation may run while its server keeps reporting
-/// progress, counted from when it was sent.
-pub const ceiling_ms = 3_600_000
-
-/// How long a call to `operation` may wait in all: its own timeout when that
-/// is longer than the ceiling.
-pub fn deadline(operation: catalogue.Operation) -> Int {
-  int.max(operation.timeout, ceiling_ms)
-}
-
 /// Sends `operation` with `arguments` to its server's client: a tool call,
 /// a resource read by `uri`, or a prompt by `name` with its `arguments`.
 /// Each asks for progress, which goes to `report`, so its timeout is the
-/// longest it may wait without hearing any, up to its `deadline`. `report`
-/// runs in the client's process and must not block.
+/// longest it may wait without hearing any, and `ceiling` the longest it may
+/// run in all. `report` runs in the client's process and must not block.
 pub fn dispatch(
   operation: catalogue.Operation,
   connection: client.Client,
   arguments: Dynamic,
+  ceiling: Int,
   report: fn(progress.Progress) -> Nil,
 ) -> Result(Dynamic, client.Failure) {
   case operation.kind {
@@ -51,7 +41,7 @@ pub fn dispatch(
         ),
         param_headers.values(operation.headers, arguments),
         operation.timeout,
-        deadline(operation),
+        ceiling,
         report,
       )
     catalogue.Resource ->
@@ -62,6 +52,7 @@ pub fn dispatch(
             "resources/read",
             [#("uri", dynamic.string(uri))],
             operation,
+            ceiling,
             report,
           )
         Error(_) -> Error(invalid_arguments)
@@ -77,6 +68,7 @@ pub fn dispatch(
               #("arguments", prompt_arguments),
             ],
             operation,
+            ceiling,
             report,
           )
         Error(_) -> Error(invalid_arguments)
@@ -106,6 +98,7 @@ fn request(
   method: String,
   params: List(#(String, Dynamic)),
   operation: catalogue.Operation,
+  ceiling: Int,
   report: fn(progress.Progress) -> Nil,
 ) -> Result(Dynamic, client.Failure) {
   client.request_with_progress(
@@ -114,7 +107,7 @@ fn request(
     encode(object(params)),
     [],
     operation.timeout,
-    deadline(operation),
+    ceiling,
     report,
   )
 }

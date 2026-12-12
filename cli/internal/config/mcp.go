@@ -17,4 +17,5 @@ type MCPServer struct {
 	DisabledTools     []string                     `json:"disabledTools,omitempty"`
 	StartupTimeoutMs  int                          `json:"startupTimeoutMs,omitempty"`
 	CallTimeoutMs     int                          `json:"callTimeoutMs,omitempty"`
+	MaxCallTimeoutMs  int                          `json:"maxCallTimeoutMs,omitempty"`
 }

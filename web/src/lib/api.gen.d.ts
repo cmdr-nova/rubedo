@@ -3719,6 +3719,8 @@ export interface components {
             disabled_tools: string[];
             startup_timeout_ms: number;
             call_timeout_ms: number;
+            /** @description The longest a call may run while the server reports progress; at least call_timeout_ms, which is how long a call may go without an answer or progress. Null when the saved server names none, which runs calls for at most 3600000. */
+            max_call_timeout_ms: number | null;
             secret_presence: components["schemas"]["SecretPresence"];
             auth: components["schemas"]["MCPAuth"];
         };
@@ -3766,6 +3768,8 @@ export interface components {
             disabled_tools?: string[];
             startup_timeout_ms?: number;
             call_timeout_ms?: number;
+            /** @description The longest a call may run while the server reports progress. A value below the server's call_timeout_ms is refused; null removes the server's own, leaving the default 3600000. */
+            max_call_timeout_ms?: number | null;
             secrets?: components["schemas"]["MCPSecretsPatch"];
         };
         MCPSettings: {

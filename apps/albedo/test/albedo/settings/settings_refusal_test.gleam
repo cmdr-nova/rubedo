@@ -6,8 +6,10 @@ import albedo/settings/composition
 import albedo/settings/settings
 import albedo_env
 import albedo_ext_mcp
+import albedo_ext_mcp/servers
 import albedo_sdk/extension
 import albedo_sdk/key_environment
+import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -276,6 +278,71 @@ pub fn missing_mcp_owner_leaves_malformed_server_settings_opaque_test() -> Nil {
   Nil
 }
 
+/// A server saved without a ceiling reads as null and keeps none through an
+/// unrelated edit, so its saved definition and catalogue fingerprint stay as
+/// they were. A set ceiling is saved, and null removes it again.
+pub fn a_server_without_a_ceiling_keeps_none_through_an_edit_test() -> Nil {
+  use home <- with_home
+  // As a daemon before the setting saved it: a saved edit always writes
+  // `env` and `headers`.
+  write(
+    home,
+    "extensions.json",
+    "{\"mcp\": {\"servers\": {\"local\": {\"type\": \"stdio\", \"command\": \"echo\", \"env\": {}, \"headers\": {}}}}}",
+  )
+  let assert Ok(settings.GroupSnapshot(value, _)) =
+    settings.observe_group(home, "mcp", [], Some(servers(home)))
+  json.parse(
+    value,
+    decode.at(
+      ["definitions", "local", "max_call_timeout_ms"],
+      decode.optional(decode.int),
+    ),
+  )
+  |> should.equal(Ok(None))
+  let before = saved_local(home)
+  edit_local(home, "{\"channel\": true}")
+  let edited = saved_local(home)
+  decode.run(edited, decode.at(["maxCallTimeoutMs"], decode.dynamic))
+  |> should.be_error
+  fingerprint(edited) |> should.equal(fingerprint(before))
+  edit_local(home, "{\"max_call_timeout_ms\": 600000}")
+  decode.run(saved_local(home), decode.at(["maxCallTimeoutMs"], decode.int))
+  |> should.equal(Ok(600_000))
+  edit_local(home, "{\"max_call_timeout_ms\": null}")
+  fingerprint(saved_local(home)) |> should.equal(fingerprint(before))
+}
+
+/// Patches the saved "local" server with `fields`.
+fn edit_local(home: String, fields: String) -> Nil {
+  let assert Ok(current) = etag(home, "mcp")
+  let assert Ok(_) =
+    patch(
+      home,
+      "mcp",
+      current,
+      "{\"definitions\": {\"local\": "
+        <> fields
+        <> "}, \"validate_connection\": false}",
+    )
+  Nil
+}
+
+/// The "local" server as `extensions.json` saves it.
+fn saved_local(home: String) -> Dynamic {
+  let assert Ok(bytes) = read_file(home <> "/extensions.json")
+  let assert Ok(text) = bit_array.to_string(bytes)
+  let assert Ok(server) =
+    json.parse(text, decode.at(["mcp", "servers", "local"], decode.dynamic))
+  server
+}
+
+fn fingerprint(server: Dynamic) -> String {
+  let assert Ok(fingerprint) =
+    servers.fingerprint(server, dynamic.properties([]))
+  fingerprint
+}
+
 pub fn preconditions_and_store_failures_answer_their_refusal_test() -> Nil {
   use home <- with_home
   patch(home, "ui", "", "{\"tools\": true}")
@@ -488,6 +555,9 @@ fn make_dir(path: String) -> Dynamic
 
 @external(erlang, "file", "del_dir_r")
 fn del_dir_r(path: String) -> Dynamic
+
+@external(erlang, "file", "read_file")
+fn read_file(path: String) -> Result(BitArray, Dynamic)
 
 @external(erlang, "file", "write_file")
 fn write_file(path: String, bytes: BitArray) -> Dynamic

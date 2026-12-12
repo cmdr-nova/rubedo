@@ -703,7 +703,7 @@ func (m *CapabilityPageModel) serverDetails(item capabilityItem, asked string, w
 	lines = append(lines, factRows("channel", onOff(server.Channel), width)...)
 	lines = append(lines, scopes...)
 	lines = append(lines, factRows("tools", serverTools(server), width)...)
-	timeouts := fmt.Sprintf("startup %s · call %s", timeoutLabel(server.StartupTimeoutMs), timeoutLabel(server.CallTimeoutMs))
+	timeouts := fmt.Sprintf("startup %s · idle call %s · longest call %s", timeoutLabel(server.StartupTimeoutMs), timeoutLabel(server.CallTimeoutMs), timeoutLabel(server.MaxCallTimeoutMs))
 	lines = append(lines, factRows("timeouts", timeouts, width)...)
 	if server.BearerTokenEnvVar != "" {
 		lines = append(lines, factRows("token env", server.BearerTokenEnvVar, width)...)

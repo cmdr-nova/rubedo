@@ -697,6 +697,7 @@ pub type MCPDefinition {
     disabled_tools: List(String),
     startup_timeout_ms: Int,
     call_timeout_ms: Int,
+    max_call_timeout_ms: option.Option(Int),
     secret_presence: SecretPresence,
     auth: MCPAuth,
   )
@@ -746,6 +747,10 @@ pub fn encode_mcp_definition(value: MCPDefinition) -> json.Json {
       json.int(value.startup_timeout_ms),
     ),
     albedo_wire.required("call_timeout_ms", json.int(value.call_timeout_ms)),
+    albedo_wire.required(
+      "max_call_timeout_ms",
+      json.nullable(value.max_call_timeout_ms, json.int),
+    ),
     albedo_wire.required(
       "secret_presence",
       encode_secret_presence(value.secret_presence),
@@ -910,6 +915,7 @@ pub type MCPDefinitionPatch {
     disabled_tools: option.Option(List(String)),
     startup_timeout_ms: option.Option(Int),
     call_timeout_ms: option.Option(Int),
+    max_call_timeout_ms: albedo_wire.Patch(Int),
     secrets: option.Option(MCPSecretsPatch),
   )
 }
@@ -933,6 +939,7 @@ pub fn mcp_definition_patch_decoder() -> decode.Decoder(MCPDefinitionPatch) {
       "disabled_tools",
       "startup_timeout_ms",
       "call_timeout_ms",
+      "max_call_timeout_ms",
       "secrets",
     ],
     {
@@ -1043,6 +1050,14 @@ pub fn mcp_definition_patch_decoder() -> decode.Decoder(MCPDefinitionPatch) {
           option.Some,
         ),
       )
+      use max_call_timeout_ms <- decode.optional_field(
+        "max_call_timeout_ms",
+        albedo_wire.Keep,
+        albedo_wire.patch_decoder(albedo_wire.integer(
+          minimum: option.Some(1),
+          maximum: option.Some(3_600_000),
+        )),
+      )
       use secrets <- decode.optional_field(
         "secrets",
         option.None,
@@ -1065,6 +1080,7 @@ pub fn mcp_definition_patch_decoder() -> decode.Decoder(MCPDefinitionPatch) {
         disabled_tools: disabled_tools,
         startup_timeout_ms: startup_timeout_ms,
         call_timeout_ms: call_timeout_ms,
+        max_call_timeout_ms: max_call_timeout_ms,
         secrets: secrets,
       ))
     },

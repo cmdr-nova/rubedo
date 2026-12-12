@@ -48,6 +48,7 @@ const server = (over = {}) => ({
   disabled_tools: [],
   startup_timeout_ms: 20000,
   call_timeout_ms: 60000,
+  max_call_timeout_ms: null,
   secret_presence: { bearer_token: false, environment: [], headers: [] },
   auth: {
     state: 'none',
@@ -444,6 +445,14 @@ test('problems: command, token, headers, timeouts', () => {
     startupSeconds: '9999',
   };
   assert.ok(problems(timeout, []).startupSeconds);
+  const shortest = { ...timeout, startupSeconds: '', callSeconds: '120' };
+  assert.ok(problems({ ...shortest, maxCallSeconds: '90' }, []).maxCallSeconds);
+  assert.equal(
+    problems({ ...shortest, maxCallSeconds: '120' }, []).maxCallSeconds,
+    undefined,
+  );
+  // an empty ceiling is the default hour, which covers any idle wait
+  assert.equal(problems(shortest, []).maxCallSeconds, undefined);
 });
 
 // --- patchFor ---
@@ -652,11 +661,13 @@ test('patchFor: tools and timeouts', () => {
     toolList: 'a, b',
     startupSeconds: '30',
     callSeconds: '90',
+    maxCallSeconds: '600',
   };
   const patch = patchFor(d);
   assert.deepEqual(patch.enabled_tools, ['a', 'b']);
   assert.equal(patch.startup_timeout_ms, 30000);
   assert.equal(patch.call_timeout_ms, 90000);
+  assert.equal(patch.max_call_timeout_ms, 600000);
   const except = patchFor({ ...d, tools: 'except' }, undefined);
   assert.deepEqual(except.disabled_tools, ['a', 'b']);
   assert.equal(except.enabled_tools, null);
@@ -671,12 +682,30 @@ test('patchFor: an untouched edit leaves timeouts alone; clearing restores the d
     '1500 ms is not rewritten as 2000',
   );
   assert.equal('call_timeout_ms' in untouched, false);
+  assert.equal('max_call_timeout_ms' in untouched, false);
   const cleared = patchFor(
     { ...draftFor(base), startupSeconds: '', callSeconds: '' },
     base,
   );
   assert.equal(cleared.startup_timeout_ms, 20000);
   assert.equal(cleared.call_timeout_ms, 60000);
+  // a server without its own ceiling keeps none; clearing a set one removes it
+  assert.equal(draftFor(base).maxCallSeconds, '');
+  assert.equal(
+    'max_call_timeout_ms' in
+      patchFor({ ...draftFor(base), channel: true }, base),
+    false,
+  );
+  const shortened = server({ max_call_timeout_ms: 600000 });
+  assert.equal(
+    'max_call_timeout_ms' in patchFor(draftFor(shortened), shortened),
+    false,
+  );
+  assert.equal(
+    patchFor({ ...draftFor(shortened), maxCallSeconds: '' }, shortened)
+      .max_call_timeout_ms,
+    null,
+  );
   assert.equal(
     patchFor({ ...draftFor(base), callSeconds: '120' }, base).call_timeout_ms,
     120000,

@@ -78,6 +78,9 @@ type Server {
     channel: Bool,
     startup_timeout_ms: Int,
     call_timeout_ms: Int,
+    /// None when the settings name no ceiling, so `servers` applies its
+    /// default and a server saved before the setting keeps its fingerprint.
+    max_call_timeout_ms: Option(Int),
   )
 }
 
@@ -138,6 +141,11 @@ fn server_decoder() -> decode.Decoder(Server) {
   use channel <- decode.optional_field("channel", False, decode.bool)
   use startup <- decode.optional_field("startupTimeoutMs", 20_000, decode.int)
   use call <- decode.optional_field("callTimeoutMs", 60_000, decode.int)
+  use max_call <- decode.optional_field(
+    "maxCallTimeoutMs",
+    None,
+    decode.optional(decode.int),
+  )
   case kind {
     "stdio" -> stdio_decoder()
     "socket" -> socket_decoder()
@@ -154,12 +162,24 @@ fn server_decoder() -> decode.Decoder(Server) {
         channel,
         startup,
         call,
+        max_call,
       )
-    case startup > 0 && startup <= 3_600_000 && call > 0 && call <= 3_600_000 {
+    case timeouts_allowed(startup, call, max_call) {
       True -> decode.success(server)
       False -> decode.failure(server, "positive MCP timeouts")
     }
   })
+}
+
+/// Whether a server's timeouts are whole milliseconds up to an hour, with a
+/// ceiling no shorter than its call timeout.
+fn timeouts_allowed(startup: Int, call: Int, max_call: Option(Int)) -> Bool {
+  let within_an_hour = fn(ms) { ms > 0 && ms <= 3_600_000 }
+  let ceiling = option.unwrap(max_call, call)
+  within_an_hour(startup)
+  && within_an_hour(call)
+  && within_an_hour(ceiling)
+  && ceiling >= call
 }
 
 fn stdio_decoder() -> decode.Decoder(Transport) {
@@ -575,6 +595,10 @@ fn encode_server(server: Server) -> Json {
       #("enabledTools", json.array(values, json.string)),
       ..common
     ]
+  }
+  let common = case server.max_call_timeout_ms {
+    None -> common
+    Some(ms) -> [#("maxCallTimeoutMs", json.int(ms)), ..common]
   }
   case server.transport {
     Stdio(command, arguments, cwd, environment) ->

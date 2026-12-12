@@ -19,6 +19,7 @@ export const ENV = /^[A-Za-z_][A-Za-z_0-9]*$/;
 
 export const DEFAULT_STARTUP_MS = 20_000;
 export const DEFAULT_CALL_MS = 60_000;
+export const DEFAULT_MAX_CALL_MS = 3_600_000;
 
 export type Credential =
   | { kind: 'oauth' }
@@ -276,6 +277,7 @@ export type Draft = {
   toolList: string;
   startupSeconds: string;
   callSeconds: string;
+  maxCallSeconds: string;
   clientId: string;
   clientSecret: string;
   clientStored: 'configured' | 'registered' | null;
@@ -305,6 +307,7 @@ export function draftFor(s?: McpServer): Draft {
       toolList: '',
       startupSeconds: '',
       callSeconds: '',
+      maxCallSeconds: '',
       clientId: '',
       clientSecret: '',
       clientStored: null,
@@ -367,6 +370,10 @@ export function draftFor(s?: McpServer): Draft {
       : s.disabled_tools.join(', '),
     startupSeconds: String(Math.round(s.startup_timeout_ms / 1000)),
     callSeconds: String(Math.round(s.call_timeout_ms / 1000)),
+    maxCallSeconds:
+      s.max_call_timeout_ms === null
+        ? ''
+        : String(Math.round(s.max_call_timeout_ms / 1000)),
     clientId: '',
     clientSecret: '',
     clientStored: s.auth.client,
@@ -376,6 +383,7 @@ export function draftFor(s?: McpServer): Draft {
       s.disabled_tools.length > 0 ||
       s.startup_timeout_ms !== DEFAULT_STARTUP_MS ||
       s.call_timeout_ms !== DEFAULT_CALL_MS ||
+      s.max_call_timeout_ms !== null ||
       s.auth.client === 'configured',
   };
 }
@@ -501,6 +509,8 @@ export function problems(
   if (start) out.startupSeconds = start;
   const call = seconds(d.callSeconds, 1, 3600);
   if (call) out.callSeconds = call;
+  const longest = seconds(d.maxCallSeconds, 1, 3600) ?? shorterThanCall(d);
+  if (longest) out.maxCallSeconds = longest;
   if (d.tools !== 'all' && !toolList(d.toolList).length)
     out.toolList =
       d.tools === 'only'
@@ -673,6 +683,7 @@ export function patchFor(d: Draft, editing?: McpServer): McpDefinitionPatch {
       editing?.call_timeout_ms,
       DEFAULT_CALL_MS,
     ),
+    ...ceiling(d.maxCallSeconds, editing?.max_call_timeout_ms),
   };
   if (Object.keys(secrets).length) patch.secrets = secrets;
   // the saved sign-in belongs to the old address, or OAuth was turned off;
@@ -708,6 +719,31 @@ function timeout(
   if (current !== undefined && text === String(Math.round(current / 1000)))
     return {};
   return { [key]: Number(text) * 1000 };
+}
+
+/**
+ * The ceiling's contribution to the patch. A server without its own keeps
+ * none, so untouched or empty sends nothing; clearing a stored one sends
+ * null, which leaves the default hour the placeholder shows.
+ */
+function ceiling(
+  raw: string,
+  current: number | null | undefined,
+): { max_call_timeout_ms?: number | null } {
+  const text = raw.trim();
+  if (!text) return current != null ? { max_call_timeout_ms: null } : {};
+  if (current != null && text === String(Math.round(current / 1000))) return {};
+  return { max_call_timeout_ms: Number(text) * 1000 };
+}
+
+/**
+ * The longest a call may run cannot be shorter than how long it may wait
+ * without an answer or progress; an empty field means its default.
+ */
+function shorterThanCall(d: Draft): string | undefined {
+  const call = Number(d.callSeconds.trim() || DEFAULT_CALL_MS / 1000);
+  const longest = Number(d.maxCallSeconds.trim() || DEFAULT_MAX_CALL_MS / 1000);
+  return longest < call ? 'At least the idle call timeout' : undefined;
 }
 
 /** Deep-equal with `auth` removed: the 412 policy compares this. */

@@ -26,6 +26,11 @@ pub fn server(
   use prior <- result.try(patch.object_or_invalid(prior))
   let public =
     dict.merge(prior, patch.translate(change, settings_view.mcp_fields()))
+  // A server without a ceiling leaves it out, so a null one removes it.
+  let public = case dict.get(public, "maxCallTimeoutMs") == Ok(patch.null()) {
+    True -> dict.delete(public, "maxCallTimeoutMs")
+    False -> public
+  }
   use secret_patch <- result.try(patch.section(change, "secrets"))
   use _ <- result.try(
     patch.fields(secret_patch, [

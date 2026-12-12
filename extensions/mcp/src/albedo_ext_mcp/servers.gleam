@@ -30,6 +30,10 @@ const default_startup_ms = 20_000
 
 const default_call_ms = 60_000
 
+/// How long a call may keep running while its server reports progress, when
+/// the server's settings name no `maxCallTimeoutMs`.
+const default_max_call_ms = 3_600_000
+
 const default_retry_ms = 30_000
 
 /// The probe interval of servers whose settings name none, such as an
@@ -85,6 +89,14 @@ pub fn timeouts(config: Dynamic) -> Result(#(Int, Int), Nil) {
     positive_ms(member(config, "callTimeoutMs", dynamic.int(default_call_ms))),
   )
   Ok(#(startup, call))
+}
+
+/// The longest a call to a server may run while it reports progress: its
+/// `maxCallTimeoutMs`, or the default when the settings name none.
+pub fn call_ceiling(config: Dynamic) -> Int {
+  member(config, "maxCallTimeoutMs", dynamic.int(default_max_call_ms))
+  |> positive_ms
+  |> result.unwrap(default_max_call_ms)
 }
 
 /// Whether `url` is an http or https URL with a host, and with neither user
@@ -168,11 +180,17 @@ fn validate_server(config: Dynamic) -> Result(Nil, Nil) {
     decode.run(get("oauth", dynamic.bool(True)), decode.bool)
     |> result.replace_error(Nil),
   )
-  use _ <- result.try(
-    list.try_each(["startupTimeoutMs", "callTimeoutMs"], fn(key) {
-      positive_ms(get(key, dynamic.int(default_call_ms)))
-    }),
-  )
+  let timeout = fn(key, default) { positive_ms(get(key, dynamic.int(default))) }
+  use _ <- result.try(timeout("startupTimeoutMs", default_startup_ms))
+  use call <- result.try(timeout("callTimeoutMs", default_call_ms))
+  let ceiling_value = get("maxCallTimeoutMs", term.json_null())
+  let ceiling_result = case ceiling_value == term.json_null() {
+    True -> Ok(default_max_call_ms)
+    False -> timeout("maxCallTimeoutMs", default_max_call_ms)
+  }
+  use ceiling <- result.try(ceiling_result)
+  // A call's ceiling may not end it before its own idle wait would.
+  use <- check(ceiling >= call)
   use _ <- result.try(
     list.try_each(["args", "enabledTools", "disabledTools"], fn(key) {
       let value = get(key, dynamic.list([]))

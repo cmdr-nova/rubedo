@@ -2340,6 +2340,9 @@ type MCPDefinition struct {
 	Environment   map[string]ValueSource `json:"environment"`
 	Headers       map[string]ValueSource `json:"headers"`
 
+	// MaxCallTimeoutMs The longest a call may run while the server reports progress; at least call_timeout_ms, which is how long a call may go without an answer or progress. Null when the saved server names none, which runs calls for at most 3600000.
+	MaxCallTimeoutMs *int64 `json:"max_call_timeout_ms" nullable:"true"`
+
 	// Oauth False never signs in with OAuth, so an HTTP server that asks for authorization fails to connect. Stdio and socket servers keep it true.
 	Oauth            bool           `json:"oauth"`
 	SecretPresence   SecretPresence `json:"secret_presence"`
@@ -2364,6 +2367,9 @@ type MCPDefinitionPatch struct {
 	EnabledTools  NullablePatchField[[]string]                `json:"enabled_tools,omitempty" nullable:"true"`
 	Environment   NullablePatchField[map[string]*ValueSource] `json:"environment,omitempty" nullable:"true"`
 	Headers       NullablePatchField[map[string]*ValueSource] `json:"headers,omitempty" nullable:"true"`
+
+	// MaxCallTimeoutMs The longest a call may run while the server reports progress. A value below the server's call_timeout_ms is refused; null removes the server's own, leaving the default 3600000.
+	MaxCallTimeoutMs NullablePatchField[int64] `json:"max_call_timeout_ms,omitempty" nullable:"true"`
 
 	// Oauth False never signs in with OAuth, so an HTTP server that asks for authorization fails to connect. Stdio and socket servers keep it true.
 	Oauth            PatchField[bool]            `json:"oauth,omitempty"`

@@ -69,7 +69,7 @@ func GetSettings(ctx context.Context, conn *Connection) (Settings, error) {
 	for name, server := range wire.MCP.Definitions {
 		enabled := server.Enabled
 		oauth := server.Oauth
-		result.MCP[name] = config.MCPServer{Enabled: &enabled, OAuth: &oauth, Type: server.Transport, Socket: value(server.Socket), Channel: server.Channel, URL: value(server.URL), Command: value(server.Command), Args: server.Arguments, CWD: value(server.Cwd), BearerTokenEnvVar: value(server.BearerTokenEnvVar), Env: sourceValues(server.Environment), Headers: sourceValues(server.Headers), EnabledTools: server.EnabledTools, DisabledTools: server.DisabledTools, StartupTimeoutMs: int(server.StartupTimeoutMs), CallTimeoutMs: int(server.CallTimeoutMs)}
+		result.MCP[name] = config.MCPServer{Enabled: &enabled, OAuth: &oauth, Type: server.Transport, Socket: value(server.Socket), Channel: server.Channel, URL: value(server.URL), Command: value(server.Command), Args: server.Arguments, CWD: value(server.Cwd), BearerTokenEnvVar: value(server.BearerTokenEnvVar), Env: sourceValues(server.Environment), Headers: sourceValues(server.Headers), EnabledTools: server.EnabledTools, DisabledTools: server.DisabledTools, StartupTimeoutMs: int(server.StartupTimeoutMs), CallTimeoutMs: int(server.CallTimeoutMs), MaxCallTimeoutMs: int(value(server.MaxCallTimeoutMs))}
 		result.Credentials.MCP[name] = MCPSecretNames{BearerToken: server.SecretPresence.BearerToken, Headers: server.SecretPresence.Headers, Env: server.SecretPresence.Environment, Auth: mcpAuth(server.Auth)}
 	}
 	result.Capabilities = config.CapabilityPrefs{Global: map[string]map[string]bool{"mcp": {}}, Sessions: map[string]map[string]map[string]bool{}}
@@ -296,18 +296,28 @@ func SaveMCP(ctx context.Context, conn *Connection, session string, request MCPU
 		if len(server.EnabledTools) > 0 {
 			definition.EnabledTools = protocol.SetNullablePatch(server.EnabledTools)
 		}
-		if server.StartupTimeoutMs != 0 {
-			definition.StartupTimeoutMs = protocol.SetPatch(int64(server.StartupTimeoutMs))
-		}
-		if server.CallTimeoutMs != 0 {
-			definition.CallTimeoutMs = protocol.SetPatch(int64(server.CallTimeoutMs))
-		}
+		setTimeouts(definition, server)
 	}
 	var change protocol.MCPSettingsChange
 	err := patchSettingsGroup(ctx, conn, "mcp", request.ETag, protocol.MCPSettingsPatch{
 		Definitions: protocol.SetPatch(map[string]*protocol.MCPDefinitionPatch{request.Name: definition}),
 	}, &change)
 	return applicationResult(change.Application), err
+}
+
+// setTimeouts sends the timeouts a server sets. A server without its own
+// ceiling keeps none: sending the default would save it and change the
+// server's fingerprint.
+func setTimeouts(definition *protocol.MCPDefinitionPatch, server *config.MCPServer) {
+	if server.StartupTimeoutMs != 0 {
+		definition.StartupTimeoutMs = protocol.SetPatch(int64(server.StartupTimeoutMs))
+	}
+	if server.CallTimeoutMs != 0 {
+		definition.CallTimeoutMs = protocol.SetPatch(int64(server.CallTimeoutMs))
+	}
+	if server.MaxCallTimeoutMs != 0 {
+		definition.MaxCallTimeoutMs = protocol.SetNullablePatch(int64(server.MaxCallTimeoutMs))
+	}
 }
 
 // SignOutMCP drops an MCP server's OAuth tokens; the server stays saved and

@@ -6,45 +6,56 @@ import (
 	"testing"
 )
 
+// serveSettings answers GET /settings with two http servers, plain (no OAuth)
+// and hosted, whose saved ceiling is `ceiling` (nil when they name none).
+func serveSettings(t *testing.T, w http.ResponseWriter, ceiling any) {
+	t.Helper()
+	w.Header().Set("Content-Type", "application/json")
+	groups := map[string]any{}
+	for _, name := range []string{"providers", "mcp", "extensions", "extension_settings", "capabilities", "models", "ui"} {
+		groups[name] = map[string]any{"url": "/settings/" + name, "etag": `"` + name + `-1"`}
+	}
+	def := func(url string, oauth bool) map[string]any {
+		return map[string]any{
+			"enabled":              true,
+			"transport":            "http",
+			"socket":               nil,
+			"channel":              false,
+			"command":              nil,
+			"arguments":            []string{},
+			"cwd":                  nil,
+			"url":                  url,
+			"environment":          map[string]any{},
+			"headers":              map[string]any{},
+			"bearer_token_env_var": nil,
+			"oauth":                oauth,
+			"enabled_tools":        nil,
+			"disabled_tools":       []string{},
+			"startup_timeout_ms":   20000,
+			"call_timeout_ms":      60000,
+			"max_call_timeout_ms":  ceiling,
+			"secret_presence":      map[string]any{"bearer_token": false, "environment": []string{}, "headers": []string{}},
+			"auth":                 map[string]any{"state": "none", "account": nil, "expires_at": nil, "scope": nil, "step_up": nil, "reason": nil, "client": nil},
+		}
+	}
+	err := json.NewEncoder(w).Encode(map[string]any{
+		"providers":          map[string]any{"default_profile": nil, "profiles": map[string]any{}},
+		"mcp":                map[string]any{"definitions": map[string]any{"plain": def("https://plain.example/mcp", false), "hosted": def("https://hosted.example/mcp", true)}},
+		"extensions":         map[string]any{"defaults": map[string]bool{}},
+		"extension_settings": map[string]any{"sections": []any{}},
+		"capabilities":       map[string]any{"preferences": map[string]bool{}},
+		"models":             map[string]any{"raised_caps": map[string]bool{}, "compact_at": map[string]int{}},
+		"ui":                 map[string]any{"thinking": false, "tools": false, "dismissed_notices": []string{}, "web_allow": []string{}},
+		"group_resources":    groups,
+	})
+	if err != nil {
+		t.Error(err)
+	}
+}
+
 func TestGetSettingsPropagatesMCPOAuth(t *testing.T) {
 	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		groups := map[string]any{}
-		for _, name := range []string{"providers", "mcp", "extensions", "extension_settings", "capabilities", "models", "ui"} {
-			groups[name] = map[string]any{"url": "/settings/" + name, "etag": `"` + name + `-1"`}
-		}
-		def := func(url string, oauth bool) map[string]any {
-			return map[string]any{
-				"enabled":              true,
-				"transport":            "http",
-				"socket":               nil,
-				"channel":              false,
-				"command":              nil,
-				"arguments":            []string{},
-				"cwd":                  nil,
-				"url":                  url,
-				"environment":          map[string]any{},
-				"headers":              map[string]any{},
-				"bearer_token_env_var": nil,
-				"oauth":                oauth,
-				"enabled_tools":        nil,
-				"disabled_tools":       []string{},
-				"startup_timeout_ms":   20000,
-				"call_timeout_ms":      60000,
-				"secret_presence":      map[string]any{"bearer_token": false, "environment": []string{}, "headers": []string{}},
-				"auth":                 map[string]any{"state": "none", "account": nil, "expires_at": nil, "scope": nil, "step_up": nil, "reason": nil, "client": nil},
-			}
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"providers":          map[string]any{"default_profile": nil, "profiles": map[string]any{}},
-			"mcp":                map[string]any{"definitions": map[string]any{"plain": def("https://plain.example/mcp", false), "hosted": def("https://hosted.example/mcp", true)}},
-			"extensions":         map[string]any{"defaults": map[string]bool{}},
-			"extension_settings": map[string]any{"sections": []any{}},
-			"capabilities":       map[string]any{"preferences": map[string]bool{}},
-			"models":             map[string]any{"raised_caps": map[string]bool{}, "compact_at": map[string]int{}},
-			"ui":                 map[string]any{"thinking": false, "tools": false, "dismissed_notices": []string{}, "web_allow": []string{}},
-			"group_resources":    groups,
-		})
+		serveSettings(t, w, nil)
 	})
 
 	settings, err := GetSettings(t.Context(), conn)
@@ -56,5 +67,43 @@ func TestGetSettingsPropagatesMCPOAuth(t *testing.T) {
 	}
 	if settings.MCP["hosted"].OAuth == nil || !*settings.MCP["hosted"].OAuth {
 		t.Fatalf("expected hosted.OAuth=true, got %v", settings.MCP["hosted"].OAuth)
+	}
+}
+
+// A server saved without a ceiling, read and saved again with an unrelated
+// change, sends none, so its saved definition and fingerprint stay as they
+// were; a ceiling the server set goes back as it was.
+func TestSaveMCPSendsOnlyACeilingTheServerSet(t *testing.T) {
+	for _, ceiling := range []any{nil, 600000} {
+		var sent map[string]any
+		conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPatch {
+				_ = json.NewDecoder(r.Body).Decode(&sent)
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_ = json.NewEncoder(w).Encode(map[string]any{"type": "about:blank", "title": "Recorded", "status": 503, "detail": "the test keeps the patch", "code": "settings_unavailable"})
+				return
+			}
+			serveSettings(t, w, ceiling)
+		})
+		settings, err := GetSettings(t.Context(), conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := settings.MCP["plain"]
+		server.Channel = true
+		_, _ = SaveMCP(t.Context(), conn, "", MCPUpdateRequest{Name: "plain", ETag: `"mcp-1"`, Server: &server})
+		definitions, _ := sent["definitions"].(map[string]any)
+		definition, _ := definitions["plain"].(map[string]any)
+		if definition == nil {
+			t.Fatalf("no definition patch was sent: %v", sent)
+		}
+		got, present := definition["max_call_timeout_ms"]
+		switch {
+		case ceiling == nil && present:
+			t.Fatalf("a server without a ceiling was sent %v", got)
+		case ceiling != nil && got != float64(600000):
+			t.Fatalf("a set ceiling went back as %v", got)
+		}
 	}
 }

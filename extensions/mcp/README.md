@@ -34,7 +34,12 @@ module):
   it permits sessions to subscribe to channel notifications from that configured
   server. `enabledTools` and `disabledTools` filter discovered tools.
 - Startup and call timeouts default to 20,000 and 60,000 milliseconds (both
-  `1..3,600,000`), and `retryMs` defaults to 30,000 (`1..3,600,000`).
+  `1..3,600,000`), and `retryMs` defaults to 30,000 (`1..3,600,000`). The call
+  timeout is an idle wait (see [progress and timeouts](#progress-and-timeouts)).
+  `maxCallTimeoutMs` (`1..3,600,000`, at least `callTimeoutMs`) is the longest a
+  call may run while its server reports progress; a server that names none gets
+  3,600,000 (`servers.call_ceiling`) and keeps its saved configuration and
+  fingerprint unchanged.
 
 ### Validation and secrets
 
@@ -115,9 +120,9 @@ progress with `_meta.progressToken` set to its own JSON-RPC id
 merged into the per-request `_meta` of a 2026-07-28 server. A call's
 `callTimeoutMs` is therefore an idle wait, as the revision's cancellation page
 allows ("Timeouts"): each `notifications/progress` that names a pending call and
-raises its `progress` restarts the wait. A call never waits past its ceiling,
-`dispatch.ceiling_ms` (one hour) from when it was sent, however much progress
-arrives. When either wait ends, the client cancels the call as any timeout does:
+raises its `progress` restarts the wait. A call never waits past its server's
+`maxCallTimeoutMs` from when it was sent, however much progress arrives. When
+either wait ends, the client cancels the call as any timeout does:
 `notifications/cancelled` over stdio, a socket, or a 2025 session, and closing
 the call's stream on a 2026-07-28 HTTP server.
 

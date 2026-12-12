@@ -12752,6 +12752,17 @@ components:
           type: integer
           minimum: 1
           maximum: 3600000
+        max_call_timeout_ms:
+          anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 3600000
+            - type: 'null'
+          description:
+            The longest a call may run while the server reports progress; at
+            least call_timeout_ms, which is how long a call may go without an
+            answer or progress. Null when the saved server names none, which
+            runs calls for at most 3600000.
         secret_presence:
           $ref: '#/components/schemas/SecretPresence'
         auth:
@@ -12774,6 +12785,7 @@ components:
           disabled_tools,
           startup_timeout_ms,
           call_timeout_ms,
+          max_call_timeout_ms,
           secret_presence,
           auth,
         ]
@@ -12921,6 +12933,16 @@ components:
           type: integer
           minimum: 1
           maximum: 3600000
+        max_call_timeout_ms:
+          anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 3600000
+            - type: 'null'
+          description:
+            The longest a call may run while the server reports progress. A
+            value below the server's call_timeout_ms is refused; null removes
+            the server's own, leaving the default 3600000.
         secrets:
           $ref: '#/components/schemas/MCPSecretsPatch'
       description:

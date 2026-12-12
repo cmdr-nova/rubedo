@@ -100,6 +100,7 @@ const definition = (extra = {}) => ({
   disabled_tools: [],
   startup_timeout_ms: 20000,
   call_timeout_ms: 60000,
+  max_call_timeout_ms: null,
   secret_presence: { bearer_token: false, headers: [], environment: [] },
   auth: {
     state: 'none',

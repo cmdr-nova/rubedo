@@ -107,7 +107,9 @@ Each server entry supports these filtering and timeout options:
 - `startupTimeoutMs` (default `20000`) and `callTimeoutMs` (default `60000`).
   Set timeouts in whole milliseconds from `1` to `3600000`. `callTimeoutMs` is
   how long a call may go without an answer or a progress report: a server that
-  keeps reporting progress keeps its call running, for at most an hour.
+  keeps reporting progress keeps its call running.
+- `maxCallTimeoutMs` (default `3600000`). The longest a call may run however
+  much progress its server reports; at least `callTimeoutMs`.
 - `retryMs` (default `30000`). Set the initial backoff before re-probing a
   server that was down when the session prepared.
 

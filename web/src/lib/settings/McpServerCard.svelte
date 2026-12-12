@@ -4,6 +4,7 @@
     address,
     authLine,
     chip,
+    DEFAULT_MAX_CALL_MS,
     joinCommand,
     needsSignIn,
     oauthCapable,
@@ -304,8 +305,10 @@
         <dd>{tools}</dd>
         <dt>timeouts</dt>
         <dd>
-          start {Math.round(server.startup_timeout_ms / 1000)} s · call {Math.round(
+          start {Math.round(server.startup_timeout_ms / 1000)} s · idle call {Math.round(
             server.call_timeout_ms / 1000,
+          )} s · longest call {Math.round(
+            (server.max_call_timeout_ms ?? DEFAULT_MAX_CALL_MS) / 1000,
           )} s
         </dd>
       </dl>

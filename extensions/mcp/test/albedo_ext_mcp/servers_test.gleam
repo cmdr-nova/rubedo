@@ -7,6 +7,7 @@ import albedo_ext_mcp/servers
 import albedo_property
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
@@ -146,9 +147,25 @@ pub fn oauth_validation_and_transport_auth_test() -> Nil {
   assert servers.validate_settings("web", Some(http_default), empty) == Ok(Nil)
   assert servers.validate_settings("web", Some(http_on), empty) == Ok(Nil)
   assert servers.validate_settings("web", Some(http_off), empty) == Ok(Nil)
+  assert servers.validate_settings(
+      "web",
+      Some(input(
+        "{\"type\":\"http\",\"url\":\"https://mcp.example/mcp\",\"oauth\":false,\"protocolVersion\":\"2025-03-26\"}",
+      )),
+      empty,
+    )
+    |> result.is_error
   assert servers.validate_settings("local", Some(stdio_default), empty)
     == Ok(Nil)
   assert servers.validate_settings("local", Some(stdio_on), empty) == Ok(Nil)
+  assert servers.validate_settings(
+      "local",
+      Some(input(
+        "{\"type\":\"stdio\",\"command\":\"mcp-server\",\"protocolVersion\":\"2025-03-26\"}",
+      )),
+      empty,
+    )
+    |> result.is_error
   let assert Error(_) =
     servers.validate_settings("local", Some(stdio_off), empty)
 
@@ -277,4 +294,56 @@ pub fn the_channel_flag_must_be_a_bool_test() -> Nil {
     "invalid MCP name, transport references, or credentials",
   ))
   Nil
+}
+
+pub fn nullable_ceiling_and_nonempty_client_id_are_validated_consistently_test() -> Nil {
+  assert saved(
+      "{\"type\":\"stdio\",\"command\":\"server\",\"maxCallTimeoutMs\":null}",
+    )
+    == Ok(Nil)
+  let client = obj([#("oauthClient", obj([#("clientId", dynamic.string(""))]))])
+  assert result.is_error(servers.validate_settings(
+    "web",
+    Some(input("{\"type\":\"http\",\"url\":\"https://example.com/mcp\"}")),
+    client,
+  ))
+}
+
+/// A saved server's ceiling is accepted exactly when it is whole milliseconds
+/// up to an hour and no shorter than the call timeout, whose default is a
+/// minute; a server without one runs calls for at most the default hour.
+pub fn a_call_ceiling_is_accepted_only_when_it_covers_the_call_timeout_test() -> Nil {
+  let millis =
+    qcheck.from_generators(qcheck.bounded_int(-5, 3_600_005), [
+      qcheck.bounded_int(59_990, 60_010),
+    ])
+  let call =
+    qcheck.from_generators(qcheck.return(None), [
+      qcheck.bounded_int(1, 3_600_000) |> qcheck.map(Some),
+    ])
+  use #(ceiling, call) <- albedo_property.run(200, qcheck.tuple2(millis, call))
+  let call_field = case call {
+    Some(ms) -> ",\"callTimeoutMs\":" <> int.to_string(ms)
+    None -> ""
+  }
+  let config =
+    "{\"type\":\"stdio\",\"command\":\"server\",\"maxCallTimeoutMs\":"
+    <> int.to_string(ceiling)
+    <> call_field
+    <> "}"
+  let covers = ceiling >= option.unwrap(call, 60_000)
+  let expected = ceiling >= 1 && ceiling <= 3_600_000 && covers
+  assert result.is_ok(saved(config)) == expected
+  case expected {
+    True -> {
+      assert servers.call_ceiling(input(config)) == ceiling
+    }
+    False -> Nil
+  }
+}
+
+pub fn a_server_without_a_ceiling_runs_calls_for_at_most_an_hour_test() -> Nil {
+  let config = "{\"type\":\"stdio\",\"command\":\"server\"}"
+  assert saved(config) == Ok(Nil)
+  assert servers.call_ceiling(input(config)) == 3_600_000
 }
