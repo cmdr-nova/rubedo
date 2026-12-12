@@ -2,8 +2,14 @@
   description = "albedo coding agent and terminal client";
 
   nixConfig = {
-    extra-substituters = ["https://albedo.cachix.org"];
-    extra-trusted-public-keys = ["albedo.cachix.org-1:IS9j0mxv++EvWfedcgFRTQFBUBL+H/ahWy0LzK67qJ0="];
+    extra-substituters = [
+      "https://albedo.cachix.org"
+      "https://tg.cachix.org"
+    ];
+    extra-trusted-public-keys = [
+      "albedo.cachix.org-1:IS9j0mxv++EvWfedcgFRTQFBUBL+H/ahWy0LzK67qJ0="
+      "tg.cachix.org-1:e2ux5xNOJcVN2s4iA0+Q1Ptc50scVTx63EDRr8S6B+Q="
+    ];
   };
 
   inputs = {
