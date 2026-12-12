@@ -1189,15 +1189,14 @@ fn ready(state: State, era: Era, opened: Dynamic) -> Result(State, String) {
   }
   let state =
     State(..state, opening: None, era: Some(era), capabilities: capabilities)
-  case era, state.link {
-    Legacy(_), Pipe(_) -> Ok(state)
-    Legacy(_), Wire(_) -> Ok(state)
-    Modern(_), _ ->
-      case protocol.changes(capabilities) {
-        True -> subscribe(state)
-        False -> Ok(state)
-      }
-    Legacy(_), Web(..) -> Ok(listen(state, 0))
+  let web = case state.link {
+    Web(..) -> True
+    Pipe(_) | Wire(_) -> False
+  }
+  case protocol.own_stream(era, web, capabilities) {
+    protocol.NoStream -> Ok(state)
+    protocol.ListChanges -> subscribe(state)
+    protocol.SessionStream -> Ok(listen(state, 0))
   }
 }
 
@@ -1295,22 +1294,15 @@ fn posted(
       probe == id && dict.has_key(state.pending, id)
     _, _ -> False
   }
-  case outcome, id {
-    http.SessionGone, _ -> Error("the MCP server ended the session")
-    _, None -> announced(state, outcome)
-    // A status without a modern JSON-RPC error, or no answer at all: a
-    // server that needs `initialize` (2026-07-28 streamable-http, "Backward
-    // Compatibility").
-    http.Finished, Some(id) | http.Refused(_), Some(id) if probing ->
+  case protocol.evaluate_posted(outcome, id, probing) {
+    protocol.PostSessionGone -> Error("the MCP server ended the session")
+    protocol.PostAnnounced -> announced(state, outcome)
+    protocol.PostFallback(id) ->
       forget(state, id)
       |> update_opening(fn(opening) { Opening(..opening, probe: None) })
       |> handshake
-    http.Finished, Some(id) ->
-      fail(state, id, "the MCP server answered without a response")
-    http.Refused(status), Some(id) | http.Challenged(status, _), Some(id) ->
-      fail(state, id, "the MCP server answered HTTP " <> int.to_string(status))
-    http.TimedOut, Some(id) -> expire(state, id)
-    http.Failed(reason), Some(id) -> fail(state, id, reason)
+    protocol.PostFailed(id, reason) -> fail(state, id, reason)
+    protocol.PostTimedOut(id) -> expire(state, id)
   }
 }
 

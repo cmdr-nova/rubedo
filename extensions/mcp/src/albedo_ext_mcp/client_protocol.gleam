@@ -98,6 +98,28 @@ pub type ListenDecision {
   StreamSessionEnded
 }
 
+/// Next step after an HTTP worker's POST ends.
+pub type PostDecision {
+  /// The server ended the session.
+  PostSessionGone
+  /// The POST carried no request: the announcement, if one waits on it.
+  PostAnnounced
+  /// The `server/discover` probe `id` got no modern answer: `initialize`.
+  PostFallback(id: Int)
+  PostFailed(id: Int, reason: String)
+  PostTimedOut(id: Int)
+}
+
+/// The stream a server that just opened sends its own messages on.
+pub type OwnStream {
+  /// None, or the one byte channel the server already answers on.
+  NoStream
+  /// A modern server's `subscriptions/listen` for its list changes.
+  ListChanges
+  /// A 2025-11-25 HTTP session's GET stream.
+  SessionStream
+}
+
 /// Result of decoding one paginated list response.
 pub type PageStep {
   PageDone(items: List(Dynamic))
@@ -498,7 +520,7 @@ pub fn evaluate_initialize(
 
 /// Whether the server says any of its lists can change, event types
 /// included.
-pub fn changes(capabilities: Dynamic) -> Bool {
+fn changes(capabilities: Dynamic) -> Bool {
   list.any(["tools", "resources", "prompts"], fn(kind) {
     decode.run(capabilities, decode.at([kind, "listChanged"], decode.bool))
     == Ok(True)
@@ -552,7 +574,8 @@ pub fn evaluate_stream_end(
   max_wait_ms: Int,
 ) -> ListenDecision {
   case end {
-    http.Unsupported | http.Closed -> StopListening
+    http.Unsupported | http.StreamChallenged(_, _) | http.Closed ->
+      StopListening
     http.StreamSessionGone -> StreamSessionEnded
     http.Dropped(last_event, retry, heard) -> {
       let failures = case heard {
@@ -571,6 +594,44 @@ pub fn evaluate_stream_end(
         }
       }
     }
+  }
+}
+
+/// What the end of a POST carrying request `id` means; `probing` says it
+/// carried the `server/discover` probe, still unanswered.
+pub fn evaluate_posted(
+  outcome: http.Outcome,
+  id: Option(Int),
+  probing: Bool,
+) -> PostDecision {
+  case outcome, id {
+    http.SessionGone, _ -> PostSessionGone
+    _, None -> PostAnnounced
+    // A status without a modern JSON-RPC error, or no answer at all: a
+    // server that needs `initialize` (2026-07-28 streamable-http, "Backward
+    // Compatibility").
+    http.Finished, Some(id) | http.Refused(_), Some(id) if probing ->
+      PostFallback(id)
+    http.Finished, Some(id) ->
+      PostFailed(id, "the MCP server answered without a response")
+    http.Refused(status), Some(id) | http.Challenged(status, _), Some(id) ->
+      PostFailed(id, "the MCP server answered HTTP " <> int.to_string(status))
+    http.TimedOut, Some(id) -> PostTimedOut(id)
+    http.Failed(reason), Some(id) -> PostFailed(id, reason)
+  }
+}
+
+/// The stream a server opened at `era` sends its own messages on; `web`
+/// says it is reached over HTTP.
+pub fn own_stream(era: Era, web: Bool, capabilities: Dynamic) -> OwnStream {
+  case era, web {
+    Modern(_), _ ->
+      case changes(capabilities) {
+        True -> ListChanges
+        False -> NoStream
+      }
+    Legacy(_), True -> SessionStream
+    Legacy(_), False -> NoStream
   }
 }
 

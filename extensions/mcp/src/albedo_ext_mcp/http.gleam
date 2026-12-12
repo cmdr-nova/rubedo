@@ -71,6 +71,8 @@ pub type StreamEnd {
   /// The server offers no such stream (405, or another refusal).
   Unsupported
   StreamSessionGone
+  /// The server requested authorization before opening the stream.
+  StreamChallenged(status: Int, challenge: String)
   /// The stream closed or broke; it resumes after `last_event`, waiting at
   /// least `retry` ms. `heard` is whether any event arrived.
   Dropped(last_event: String, retry: Option(Int), heard: Bool)
@@ -297,7 +299,7 @@ fn read_listen_body(
 ) -> Read {
   case id {
     Some(_) -> {
-      use _ <- result_read(body(exchange, connection))
+      use _ <- result_read(body(bounded(exchange), connection))
       Answered
     }
     None -> Stopped(Refused(status))
@@ -309,6 +311,8 @@ fn stream_end(read: Read, last_event: String) -> StreamEnd {
     Answered -> Closed
     Stopped(SessionGone) -> StreamSessionGone
     Stopped(Refused(_)) -> Unsupported
+    Stopped(Challenged(status, challenge)) ->
+      StreamChallenged(status, challenge)
     // Tried again later, with whatever token the connection has by then.
     Stopped(_) -> Dropped(last_event, None, False)
     Ended(progress) ->
@@ -379,6 +383,15 @@ fn is_stream(content: String) -> Bool {
   string.contains(content, "text/event-stream")
 }
 
+fn bounded(exchange: Exchange) -> Exchange {
+  Exchange(
+    ..exchange,
+    deadline: Some(
+      albedo_clock.monotonic_ms() + albedo_clock.delay_ms(listen_open_ms),
+    ),
+  )
+}
+
 /// Passes on a JSON-RPC error in a refusal's body, so a 2026-07-28 server's
 /// error reaches its request; any other body is dropped. An authorization
 /// challenge is not an answer, so its body is drained unread.
@@ -399,7 +412,7 @@ fn refused(
   case final {
     True -> Nil
     False -> {
-      let _drained = body(exchange, connection)
+      let _drained = body(bounded(exchange), connection)
       Nil
     }
   }
@@ -421,7 +434,7 @@ fn challenged(
     True -> {
       case final {
         True -> Nil
-        False -> drain(exchange, connection)
+        False -> drain(bounded(exchange), connection)
       }
       Some(Stopped(Challenged(status, challenge)))
     }
