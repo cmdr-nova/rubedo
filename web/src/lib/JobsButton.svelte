@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { serviceEnabled } from './services.svelte';
+  const enabled = $derived(serviceEnabled('run'));
   import type { Job } from './api';
   import { ago } from './format';
   import { headline, outcome, watchJobs } from './jobs.svelte';
@@ -46,8 +48,13 @@
     groups.filter((g) => g.root.state === 'running').length,
   );
 
-  $effect(() =>
-    watchJobs(sessionId, (found) => {
+  $effect(() => {
+    if (!enabled) {
+      jobs = [];
+      heard.clear();
+      return;
+    }
+    return watchJobs(sessionId, (found) => {
       const now = Date.now();
       for (const job of found) {
         const seen = heard.get(job.id);
@@ -58,11 +65,11 @@
           });
       }
       jobs = found;
-    }),
-  );
+    });
+  });
 </script>
 
-{#if jobs.length || inline}
+{#if enabled && (jobs.length || inline)}
   <MenuButton
     label="background jobs"
     count={running}

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { serviceEnabled } from '../services.svelte';
+  const enabled = $derived(serviceEnabled('browser'));
   import { onMount } from 'svelte';
   import { devicePixelRatio } from 'svelte/reactivity/window';
   import { listBrowsers } from '../api';
@@ -92,7 +94,7 @@
 
   /** Asks the session's daemon what browsers it has, and what each is doing. */
   async function refresh() {
-    if (!onScreen()) return;
+    if (!enabled || !onScreen()) return;
     try {
       browsers = await listBrowsers(sessionId);
       problem = '';
@@ -112,7 +114,7 @@
   // Nothing to draw, or the browser went away: look for one while the window
   // is on screen, and stop asking once there is something to connect to.
   $effect(() => {
-    if (chosen) return;
+    if (!enabled || chosen) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const again = async () => {
@@ -131,7 +133,7 @@
   $effect(() => {
     const id = chosen;
     void tries;
-    if (!id) return;
+    if (!enabled || !id) return;
     // A socket's frames count from its own first one, so what the last one
     // left on the canvas is not something this one's frames follow.
     latest = -1;

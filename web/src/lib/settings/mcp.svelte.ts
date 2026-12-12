@@ -8,7 +8,6 @@ import {
   ApiError,
   patchSettingsGroup,
   readSettingsGroup,
-  mcpExtensionEnabled,
   type LoginProvider,
   type SettingsRead,
   type SettingsSaved,
@@ -68,7 +67,6 @@ const inert = (body: Record<string, unknown> | null) => {
 class McpStore {
   servers = $state.raw<McpServer[] | null>(null);
   etag = $state('');
-  extensionOn = $state<boolean | null>(null);
   failure = $state('');
   notice = $state('');
   problem = $state<Problem | null>(null);
@@ -114,7 +112,6 @@ class McpStore {
         const read = await readSettingsGroup<MCPSettings>('mcp');
         if (started === this.#generation) this.#adopt(read);
         this.failure = '';
-        this.extensionOn = await mcpExtensionEnabled().catch(() => null);
       } catch (error) {
         this.failure = this.servers
           ? `Could not refresh MCP servers: ${message(error)}. The list may be out of date.`

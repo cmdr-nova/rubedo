@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { serviceEnabled } from './services.svelte';
+  const enabled = $derived(serviceEnabled('artifacts'));
   import { listArtifacts, type Artifact } from './api';
   import { ago } from './format';
   import MenuButton from './MenuButton.svelte';
@@ -24,18 +26,24 @@
   let listed = $state(false);
 
   $effect(() => {
+    if (!enabled) {
+      made = [];
+      return;
+    }
     void busy;
     void listed;
     const reading = new AbortController();
     listArtifacts({ session: sessionId, signal: reading.signal }).then(
-      (found) => (made = found),
+      (found) => {
+        if (!reading.signal.aborted) made = found;
+      },
       () => {},
     );
     return () => reading.abort();
   });
 </script>
 
-{#if made.length || inline}
+{#if enabled && (made.length || inline)}
   <MenuButton
     label="artifacts this session made"
     count={made.length}

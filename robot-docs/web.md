@@ -1640,6 +1640,14 @@ model display names remain separate (see
 
 ## Settings
 
+[Service availability](../web/src/lib/services.svelte.ts) follows the connected
+daemon's global extension inventory. Chat controls, restored windows, traces,
+and the artifact palette wait for the corresponding service before polling. A
+session's tool preferences do not change which HTTP routes the daemon serves.
+The page refreshes the inventory after global saves, on reconnect, when the page
+becomes visible, and once a minute while visible for changes made by other
+clients.
+
 ### Directory, appearance, and search
 
 In **appearance**, **assistant name** sets the sender label above replies across

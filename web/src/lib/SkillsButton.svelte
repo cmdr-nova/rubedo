@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { serviceEnabled } from './services.svelte';
+  const enabled = $derived(serviceEnabled('skills'));
   import { listSkillLoads, type SkillLoadSummary } from './api';
   import { ago } from './format';
   import MenuButton from './MenuButton.svelte';
@@ -22,18 +24,24 @@
   let listed = $state(false);
 
   $effect(() => {
+    if (!enabled) {
+      loaded = [];
+      return;
+    }
     void busy;
     void listed;
     const reading = new AbortController();
     listSkillLoads(sessionId, reading.signal).then(
-      (found) => (loaded = found),
+      (found) => {
+        if (!reading.signal.aborted) loaded = found;
+      },
       () => {},
     );
     return () => reading.abort();
   });
 </script>
 
-{#if loaded.length || inline}
+{#if enabled && (loaded.length || inline)}
   <MenuButton
     label="skills this session loaded"
     count={loaded.length}

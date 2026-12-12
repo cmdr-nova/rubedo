@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { serviceEnabled } from '../services.svelte';
+  const extensionOn = $derived(serviceEnabled('mcp'));
   import SettingsEmpty from './SettingsEmpty.svelte';
   import SettingsPane from './SettingsPane.svelte';
   import { mcp } from './mcp.svelte';
@@ -100,7 +102,7 @@
   {/if}
 
   {#if mcp.servers !== null}
-    {#if mcp.extensionOn === false && (servers.length || adding)}
+    {#if extensionOn === false && (servers.length || adding)}
       <div class="banner">
         <span>
           <strong>the MCP extension is off.</strong> your servers are still saved.
@@ -144,13 +146,13 @@
 
     {#if servers.length === 0 && !adding}
       <SettingsEmpty
-        title={mcp.extensionOn === false ? 'MCP is off' : 'no MCP servers yet'}
-        description={mcp.extensionOn === false
+        title={extensionOn === false ? 'MCP is off' : 'no MCP servers yet'}
+        description={extensionOn === false
           ? 'You can add servers now. Turn on the MCP extension to use them in a session.'
           : 'Add an HTTP address or a command that starts a server.'}
         action="add server"
         onclick={startAdd}
-        secondary={mcp.extensionOn === false && onopen
+        secondary={extensionOn === false && onopen
           ? { label: 'open extensions', onclick: () => onopen('extensions') }
           : undefined}
       />

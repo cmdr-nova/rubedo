@@ -11,6 +11,7 @@ import {
   type Session,
 } from './api';
 import type { Trace as CallTrace } from './burst';
+import { serviceEnabled } from './services.svelte';
 import { busy } from './live.svelte';
 import { piecewise, ticks } from './scale';
 import { failedTool, jsonField } from './transcript.svelte';
@@ -723,7 +724,9 @@ async function readTraceFrom(
     saved.children = children;
     return children;
   });
-  const jobs = listJobs(session.id, signal).catch((): Job[] => []);
+  const jobs = serviceEnabled('run')
+    ? listJobs(session.id, signal).catch((): Job[] => [])
+    : Promise.resolve([]);
   let started = (_time: number) => {};
   const begun = new Promise<number>((resolve) => (started = resolve)).then(
     (time) => nextRequests(session.id, saved, time - 1000, signal),
@@ -901,7 +904,8 @@ async function agentsOf(
         changed
           ? appendRequests(child.id, saved, span.start, span.end, signal)
           : Promise.resolve(saved.rows),
-        changed || saved.jobs?.some((job) => job.state === 'running')
+        serviceEnabled('run') &&
+        (changed || saved.jobs?.some((job) => job.state === 'running'))
           ? listJobs(child.id, signal)
           : Promise.resolve(saved.jobs ?? []),
       ]);

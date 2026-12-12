@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { serviceEnabled } from './services.svelte';
+  const enabled = $derived(serviceEnabled('browser'));
   import { listBrowsers } from './api';
   import {
     newest,
@@ -33,11 +35,11 @@
   let rows = $state<Listed[] | null>(null);
   let problem = $state('');
 
-  $effect(() => browserPresence.watch());
+  $effect(() => (enabled ? browserPresence.watch() : undefined));
 
   // Asked each time the list opens: tabs come and go while it is shut.
   $effect(() => {
-    if (!open) return;
+    if (!enabled || !open) return;
     const abort = new AbortController();
     problem = '';
     rows = null;
@@ -89,7 +91,7 @@
   }
 </script>
 
-{#if browserPresence.has(sessionId)}
+{#if enabled && browserPresence.has(sessionId)}
   <MenuButton label="the agent's browser" {up} bind:open>
     {#snippet icon()}
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">

@@ -637,6 +637,8 @@ export class Transcript {
   #editAbandoned = false;
   #renewing: Promise<void> | undefined;
   #queueRead = 0;
+  #queueEnabled = false;
+  #queueRequested = false;
   #lease: ReturnType<typeof setTimeout> | undefined;
   #stop: (() => void) | null = null;
   #settle: ReturnType<typeof setTimeout> | undefined;
@@ -1162,6 +1164,8 @@ export class Transcript {
 
   /** Reads the queue again; a read that a later one overtook changes nothing. */
   async refreshQueue() {
+    this.#queueRequested = true;
+    if (!this.#queueEnabled) return;
     const read = ++this.#queueRead;
     try {
       const queue = await readQueue(this.sessionId);
@@ -1170,6 +1174,16 @@ export class Transcript {
       if (read === this.#queueRead)
         this.queueError = String((error as Error).message ?? error);
     }
+  }
+
+  enableQueue(enabled: boolean) {
+    this.#queueEnabled = enabled;
+    if (!enabled) {
+      ++this.#queueRead;
+      this.queue = [];
+      this.queueTotal = 0;
+      this.queueError = null;
+    } else if (this.#queueRequested) void this.refreshQueue();
   }
 
   /** The queue an edit answered with; a send it no longer holds was dropped. */

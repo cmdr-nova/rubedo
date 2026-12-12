@@ -759,16 +759,6 @@ export interface ExtensionChoices {
   globalETag: string;
 }
 
-/** Whether the mcp extension is on globally; null when it is not listed. */
-export async function mcpExtensionEnabled(
-  signal?: AbortSignal,
-): Promise<boolean | null> {
-  const listed = (await listGlobalExtensions(signal)).find(
-    (extension) => extension.id === 'mcp',
-  );
-  return listed ? listed.enabled && !listed.quarantined : null;
-}
-
 /** Every extension candidate in a session's catalog. */
 async function sessionCatalog(
   sessionId: string,
@@ -894,12 +884,14 @@ export async function selectExtensions(
   etag: string,
 ): Promise<unknown> {
   if (scope === 'global') {
-    return unwrap(
+    const change = unwrap(
       await apiClient.PATCH('/settings/extensions', {
         params: { header: { 'If-Match': etag } },
         body: { defaults: choices },
       }),
     );
+    reportSettingsRevision('extensions', change.resource.etag);
+    return change;
   }
   return unwrap(
     await apiClient.PATCH('/sessions/{session_id}/configuration', {

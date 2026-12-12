@@ -7,6 +7,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
+import { setImmediate as settle } from 'node:timers/promises';
+import { compileModule } from 'svelte/compiler';
+import { notifyApiConnected } from '../src/lib/transport.ts';
 
 const typeless = async (path) =>
   stripTypeScriptTypes(
@@ -16,23 +19,22 @@ const typeless = async (path) =>
     ),
     { mode: 'transform' },
   );
-const api = await import(
-  `data:text/javascript;base64,${Buffer.from(
-    (await typeless('../src/lib/api.ts'))
-      .replace(
-        "'openapi-fetch'",
-        JSON.stringify(import.meta.resolve('openapi-fetch')),
-      )
-      .replace(
-        "'./transport'",
-        JSON.stringify(import.meta.resolve('../src/lib/transport.ts')),
-      )
-      .replace(
-        "'./session-filter'",
-        JSON.stringify(import.meta.resolve('../src/lib/session-filter.ts')),
-      ),
-  ).toString('base64')}`
-);
+const apiURL = `data:text/javascript;base64,${Buffer.from(
+  (await typeless('../src/lib/api.ts'))
+    .replace(
+      "'openapi-fetch'",
+      JSON.stringify(import.meta.resolve('openapi-fetch')),
+    )
+    .replace(
+      "'./transport'",
+      JSON.stringify(import.meta.resolve('../src/lib/transport.ts')),
+    )
+    .replace(
+      "'./session-filter'",
+      JSON.stringify(import.meta.resolve('../src/lib/session-filter.ts')),
+    ),
+).toString('base64')}`;
+const api = await import(apiURL);
 
 const inventoryItem = {
   id: 'work',
@@ -106,4 +108,60 @@ test('a failed inventory read surfaces its status', async (t) => {
     () => api.extensionChoices(),
     (error) => error instanceof api.ApiError && error.status === 400,
   );
+});
+
+test('service selection follows global saves and ignores late reads from a previous connection', async (t) => {
+  const compiled = compileModule(
+    await typeless('../src/lib/services.svelte.ts'),
+    {
+      filename: 'services.svelte.js',
+      generate: 'client',
+    },
+  ).js.code;
+  const module = compiled.replace(
+    /from (['"])(.*?)\1/g,
+    (_, _quote, path) =>
+      'from ' +
+      JSON.stringify(
+        path === './api'
+          ? apiURL
+          : import.meta.resolve(
+              path === './transport' ? '../src/lib/transport.ts' : path,
+            ),
+      ),
+  );
+  const { serviceEnabled, watchServices } = await import(
+    `data:text/javascript;base64,${Buffer.from(module).toString('base64')}`
+  );
+  globalThis.document = new EventTarget();
+  const late = Promise.withResolvers();
+  const replies = [
+    response({ inventory: [inventoryItem] }),
+    response({ resource: { etag: '"settings-2"' } }),
+    late.promise,
+    response({ inventory: [{ ...inventoryItem, quarantined: true }] }),
+  ];
+  const requests = stub(t, () => replies.shift());
+  const stop = watchServices();
+  t.after(() => {
+    stop();
+    delete globalThis.document;
+  });
+  await settle();
+  assert.equal(serviceEnabled('work'), true);
+  assert.equal(serviceEnabled('browser'), undefined);
+  await api.selectExtensions(
+    undefined,
+    'global',
+    { work: false },
+    '"settings-1"',
+  );
+  assert.equal(requests.length, 3);
+  notifyApiConnected();
+  assert.equal(serviceEnabled('work'), undefined);
+  await settle();
+  assert.equal(serviceEnabled('work'), false);
+  late.resolve(response({ inventory: [inventoryItem] }));
+  await settle();
+  assert.equal(serviceEnabled('work'), false);
 });

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { serviceEnabled } from '../services.svelte';
+  const enabled = $derived(serviceEnabled('run'));
   import { tick } from 'svelte';
   import { listJobs, stopJob, type Job } from '../api';
   import { Tail, headline, outcome, readable } from '../jobs.svelte';
@@ -32,6 +34,7 @@
   const statusText = $derived(tail.job ? outcome(tail.job, now) : '');
 
   $effect(() => {
+    if (!enabled) return;
     const current = tail;
     current.start();
     return () => current.stop();
@@ -72,7 +75,7 @@
   });
 
   $effect(() => {
-    if (tail.job?.kind !== 'cell' || tail.job.state !== 'running') {
+    if (!enabled || tail.job?.kind !== 'cell' || tail.job.state !== 'running') {
       childJobs = [];
       return;
     }

@@ -108,6 +108,7 @@ export class Tail {
         this.#next,
         abort.signal,
       );
+      if (abort.signal.aborted) return;
       this.problem = null;
       this.#take(page);
       const finished =

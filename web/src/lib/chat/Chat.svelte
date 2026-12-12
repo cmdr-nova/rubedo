@@ -148,6 +148,7 @@
     type Command,
   } from '../commands';
   import { SideQuestions } from '../side-questions.svelte';
+  import { serviceEnabled } from '../services.svelte';
   import { SessionQuestions } from '../questions.svelte';
   import { layout } from '../layout.svelte';
   import { asks } from '../triage';
@@ -353,6 +354,13 @@
   $effect(() => {
     transcript.showHonchoRecall = prefs.showHonchoRecall;
   });
+  // A reset can arrive before the daemon's inventory, or while a service
+  // is disabled. Read the queue and question sets when either becomes available.
+  const mailEnabled = $derived(!!serviceEnabled('mail'));
+  const questionsEnabled = $derived(!!serviceEnabled('questions'));
+  $effect(() => transcript.enableQueue(mailEnabled));
+  $effect(() => userQuestions.setEnabled(questionsEnabled));
+
   // The stream's phase is fresher than the session list's; the list answers until the stream does.
   const view = $derived(
     session && transcript.phase

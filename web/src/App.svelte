@@ -44,6 +44,7 @@
   } from './lib/session-filter';
   import { SessionSearch } from './lib/session-search.svelte';
   import { sessions } from './lib/sessions.svelte';
+  import { serviceEnabled, watchServices } from './lib/services.svelte';
   import { mcp } from './lib/settings/mcp.svelte';
   import { settingsNav } from './lib/settingsNav.svelte';
   import { slotOf, type Board } from './lib/board.svelte';
@@ -146,20 +147,23 @@
         : note,
   );
 
+  $effect(() => {
+    if (sessions.link === 'online') return watchServices();
+  });
+
+  const artifactsEnabled = $derived(serviceEnabled('artifacts'));
   // The palette finds artifacts too, so the list is read whenever it opens.
   $effect(() => {
-    if (!paletteOpen && !gallery) return;
-    let current = true;
     shelf = [];
-    listArtifacts().then(
+    if (!artifactsEnabled || (!paletteOpen && !gallery)) return;
+    const request = new AbortController();
+    listArtifacts({ signal: request.signal }).then(
       (found) => {
-        if (current) shelf = found;
+        if (!request.signal.aborted) shelf = found;
       },
       () => {},
     );
-    return () => {
-      current = false;
-    };
+    return () => request.abort();
   });
 
   // The MCP store stays fresh even with Settings closed, so the gear button
@@ -621,7 +625,7 @@
     {
       category: 'settings',
       label: 'MCP servers',
-      available: () => mcp.extensionOn === true,
+      available: () => serviceEnabled('mcp') === true,
       detail: mcp.attention.length
         ? `${mcp.attention.length} need sign-in`
         : 'add, edit and sign in',
@@ -642,11 +646,17 @@
     { category: 'theme', label: 'dark', run: () => (prefs.theme = 'dark') },
     {
       category: 'artifact',
+      available: () => !!artifactsEnabled,
       label: 'open…',
       hint: 'A',
       run: () => (gallery = 'open'),
     },
-    { category: 'artifact', label: 'delete…', run: () => (gallery = 'delete') },
+    {
+      category: 'artifact',
+      available: () => !!artifactsEnabled,
+      label: 'delete…',
+      run: () => (gallery = 'delete'),
+    },
   ];
 
   /** Opens an artifact beside the chat it came from, when that chat is on the board. */
@@ -682,6 +692,7 @@
       key: `artifact:${artifact.id}`,
       kind: 'artifact',
       category: 'artifact',
+      available: () => !!artifactsEnabled,
       label: deleting ? `delete "${artifact.title}"` : artifact.title,
       detail: [
         artifact.versions > 1 ? `v${artifact.version}` : '',
@@ -1272,7 +1283,7 @@
     else if (event.key === 'b') boards.create();
     else if (event.key === 'w') closeSelected();
     else if (event.key === 'W') boards.active && boards.close(boards.active);
-    else if (event.key === 'a') gallery = 'open';
+    else if (event.key === 'a' && artifactsEnabled) gallery = 'open';
     else if (event.key === 'r') sessions.refresh();
     else if (event.key === '?') help = help === 'keys' ? null : 'keys';
     else if (event.key === 'm') onCanvas((board) => board.toggleMap());
@@ -1577,7 +1588,7 @@
     artifact={deletingArtifact}
     remove={removeArtifact}
     refresh={async () => {
-      shelf = await listArtifacts();
+      if (artifactsEnabled) shelf = await listArtifacts();
     }}
     onclose={() => (deletingArtifact = null)}
   />

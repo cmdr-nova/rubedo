@@ -30,7 +30,6 @@ const apiURL = moduleURL(`
     const reply = replies.reads.shift();
     return typeof reply === 'function' ? reply() : reply;
   }
-  export async function mcpExtensionEnabled() { return true; }
   export function startLogin() { return new Promise(() => {}); }
   export function readLogin(id) { return Promise.reject(new Error('404 not_found')); }
   export async function cancelLogin() {}

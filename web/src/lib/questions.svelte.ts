@@ -70,6 +70,8 @@ export class SessionQuestions {
   error = $state('');
   drafts = $state<Record<string, Record<string, QuestionDraft>>>({});
   #reqGen = 0;
+  #enabled = false;
+  #requested = false;
   #abort: AbortController | null = null;
   #seen = new Set<string>();
 
@@ -163,7 +165,19 @@ export class SessionQuestions {
     this.#setDraft(setId, qId, emptyDraft());
   }
 
+  setEnabled(enabled: boolean) {
+    this.#enabled = enabled;
+    if (!enabled) {
+      ++this.#reqGen;
+      this.#abort?.abort();
+      this.sets = [];
+      this.error = '';
+    } else if (this.#requested) void this.refresh();
+  }
+
   async refresh(forceOpen = false): Promise<void> {
+    this.#requested = true;
+    if (!this.#enabled) return;
     this.#abort?.abort();
     const controller = new AbortController();
     this.#abort = controller;

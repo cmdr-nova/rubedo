@@ -295,7 +295,7 @@ const PRESENCE_EVERY = 3000;
 class BrowserPresence {
   #sessions = $state<ReadonlySet<string>>(new Set());
   #watchers = 0;
-  #running = false;
+  #request: AbortController | undefined;
 
   has(sessionId: string): boolean {
     return this.#sessions.has(sessionId);
@@ -304,31 +304,34 @@ class BrowserPresence {
   /** Starts watching; the returned function stops, for an `$effect` to return. */
   watch(): () => void {
     this.#watchers += 1;
-    if (!this.#running) void this.#loop();
+    if (this.#watchers === 1) {
+      this.#request = new AbortController();
+      void this.#loop(this.#request.signal);
+    }
     return () => {
-      this.#watchers -= 1;
+      if (--this.#watchers === 0) {
+        this.#request?.abort();
+        this.#sessions = new Set();
+      }
     };
   }
 
-  async #loop() {
-    this.#running = true;
-    try {
-      while (this.#watchers > 0) {
-        if (!document.hidden) {
-          try {
-            const found = await listBrowserSessions();
-            const same =
-              found.length === this.#sessions.size &&
-              found.every((id) => this.#sessions.has(id));
-            if (!same) this.#sessions = new Set(found);
-          } catch {
-            // A hiccup: keep what was known and ask again next time.
-          }
+  async #loop(signal: AbortSignal) {
+    while (!signal.aborted) {
+      if (!document.hidden) {
+        try {
+          const found = await listBrowserSessions(signal);
+          if (signal.aborted) return;
+          const same =
+            found.length === this.#sessions.size &&
+            found.every((id) => this.#sessions.has(id));
+          if (!same) this.#sessions = new Set(found);
+        } catch {
+          // A hiccup: keep what was known and ask again next time.
         }
-        await new Promise((done) => setTimeout(done, PRESENCE_EVERY));
       }
-    } finally {
-      this.#running = false;
+      if (!signal.aborted)
+        await new Promise((done) => setTimeout(done, PRESENCE_EVERY));
     }
   }
 }
