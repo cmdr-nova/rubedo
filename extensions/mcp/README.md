@@ -96,13 +96,16 @@ Both extensions prepare an owned-managed contribution, which their startups
 return (`StartedOwnedManaged`) so the prepared routes hold what startup built.
 `"mcp"` caches the last catalogue by server name and configuration fingerprint.
 Unavailable servers warn rather than failing preparation, and sessions refresh
-when catalogues change. Cold clients monitor both the preparer and runtime
-before opening their transport through discovery and caching, then transfer
-ownership to a connector before preparation returns. The host closes connections
-when the contribution closes. [`bundle.gleam`](src/albedo_ext_mcp/bundle.gleam)
-owns preparation entrypoints, calls, adoption, close, settings and editor
-probes, and the lookups the routes make (`definitions`, `search`, `describe`,
-`call`).
+when catalogues change. A server that speaks no protocol version albedo speaks
+is unavailable too; its warning, at the session's start or in a reload's answer,
+names the versions it lists, cut to one short line (2026-07-28 basic/versioning:
+surface an error when no compatible version exists). Cold clients monitor both
+the preparer and runtime before opening their transport through discovery and
+caching, then transfer ownership to a connector before preparation returns. The
+host closes connections when the contribution closes.
+[`bundle.gleam`](src/albedo_ext_mcp/bundle.gleam) owns preparation entrypoints,
+calls, adoption, close, settings and editor probes, and the lookups the routes
+make (`definitions`, `search`, `describe`, `call`).
 
 Each server's connector holds its catalogue, and the routes ask it through
 `connection.inspect`, which runs the lookup in the connector's process. The

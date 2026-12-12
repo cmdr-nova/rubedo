@@ -46,6 +46,8 @@ pub type Owners {
 pub type Refusal {
   Unreachable
   SignIn(reason: String)
+  /// The server speaks no protocol version albedo speaks.
+  Incompatible(reason: String)
 }
 
 /// The lifecycle's points the ownership tests hold or fail: discovery,
@@ -146,6 +148,7 @@ fn start(
     Ok(connection) -> Ok(Endpoint(name, connection, call, config))
     Error(client.NeedsSignIn(reason)) -> Error(SignIn(reason))
     Error(client.Unreachable(_)) -> Error(Unreachable)
+    Error(client.Incompatible(reason)) -> Error(Incompatible(reason))
   }
 }
 

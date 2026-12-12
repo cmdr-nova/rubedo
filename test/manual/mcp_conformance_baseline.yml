@@ -6,12 +6,6 @@
 # fixes it. Each entry's comment gives its classification and reason.
 
 client:
-  # albedo violates spec (2026-07-28 basic/versioning, SHOULD select a mutually
-  # supported version and retry): client_protocol.evaluate_discover gives up
-  # when an UnsupportedProtocolVersionError lists only 2026-07-28, the version
-  # it sent.
-  - request-metadata:sep-2575-client-retry-supported-version
-
   # albedo omits a SHOULD (2026-07-28 and 2025-11-25 authorization
   # client-registration, clients SHOULD support Client ID Metadata Documents):
   # a local daemon has no https URL to host one, so it registers with DCR.

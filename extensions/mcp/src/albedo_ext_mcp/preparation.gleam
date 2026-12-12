@@ -39,6 +39,8 @@ pub type Failure {
   Unavailable
   NeedsSignIn(String)
   Invalid(String)
+  /// The server speaks no protocol version albedo speaks.
+  Incompatible(String)
 }
 
 pub type Offline =
@@ -109,6 +111,10 @@ pub fn overlay(
           close_joined(joined)
           Error("editor MCP servers are invalid")
         }
+        Error(Incompatible(reason)) -> {
+          close_joined(joined)
+          Error("editor MCP server " <> name <> " did not start: " <> reason)
+        }
         Error(_) -> {
           close_joined(joined)
           Error("editor MCP server " <> name <> " did not start")
@@ -170,13 +176,13 @@ fn configured_loop(
 
 /// What a session is told of its servers: how many operations each joined
 /// server may serve, by name, within the catalogue bounds; the context; the
-/// servers offline and those needing a sign-in; and a warning for each server
-/// that lost operations to the bounds.
+/// servers offline, each with why when albedo knows it, and those needing a
+/// sign-in; and a warning for each server that lost operations to the bounds.
 pub type Described {
   Described(
     limits: Dict(String, Int),
     context: String,
-    unavailable: List(String),
+    unavailable: List(#(String, Option(String))),
     sign_in: List(String),
     warnings: List(String),
   )
@@ -207,7 +213,8 @@ pub fn describe(
     list.filter_map(offline, fn(server) {
       case server.2 {
         NeedsSignIn(_) -> Error(Nil)
-        _ -> Ok(server.0)
+        Incompatible(reason) -> Ok(#(server.0, Some(reason)))
+        _ -> Ok(#(server.0, None))
       }
     })
   Described(
@@ -217,6 +224,19 @@ pub fn describe(
     sign_in: list.map(sign_in, fn(server) { server.0 }),
     warnings:,
   )
+}
+
+/// The session's warning for a server that did not connect.
+pub fn unavailable_warning(server: #(String, Option(String))) -> String {
+  let why = case server.1 {
+    Some(reason) -> " (" <> reason <> ")"
+    None -> ""
+  }
+  "MCP server '"
+  <> server.0
+  <> "' is unavailable"
+  <> why
+  <> "; its tools join the session once it connects"
 }
 
 fn sign_in_reasons(offline: List(Offline)) -> List(#(String, String)) {

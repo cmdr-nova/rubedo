@@ -93,7 +93,7 @@ fn number() -> decode.Decoder(Float) {
 /// sequences are gone, with every control, line-separating, or
 /// direction-changing character a space, trimmed. Only the first `scanned`
 /// scalars are read.
-fn one_line(text: String) -> String {
+pub fn one_line(text: String) -> String {
   scalars.take(text, scanned)
   |> string.to_utf_codepoints
   |> list.map(string.utf_codepoint_to_int)

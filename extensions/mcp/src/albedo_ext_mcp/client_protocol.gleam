@@ -4,6 +4,7 @@
 
 import albedo_ext_mcp/http
 import albedo_ext_mcp/jsonrpc.{type Incoming, type Rejection}
+import albedo_ext_mcp/progress
 import albedo_ports
 import albedo_ports/subprocess
 import albedo_ports/unix_socket
@@ -88,8 +89,13 @@ pub type LineStep {
 /// Next step after receiving the answer to `server/discover`.
 pub type DiscoverAction {
   ReadyModern(version: String, opened: Dynamic)
+  /// A modern server refused the probed version and lists `version`.
+  RetryModern(version: String)
   FallbackHandshake
   DiscoverFailed(reason: String)
+  /// The server speaks no protocol version albedo speaks; `reason` names
+  /// the versions it lists.
+  Incompatible(reason: String)
 }
 
 /// Next step after an HTTP server-sent stream ends.
@@ -487,9 +493,9 @@ pub fn append_line(
 /// Reads the `server/discover` probe's answer: a DiscoverResult or an
 /// UnsupportedProtocolVersionError names the versions a modern server
 /// speaks; any other error means a server that needs `initialize`
-/// (2026-07-28 basic/versioning, "Backward Compatibility"). Albedo speaks
-/// one modern version, the one it probed with, so a modern server that
-/// refuses it can only be opened with `initialize`.
+/// (2026-07-28 basic/versioning, "Backward Compatibility"). A modern server
+/// that refuses the probed version is probed again at a modern version it
+/// lists ("Protocol Version Negotiation").
 pub fn evaluate_discover(
   outcome: Result(Dynamic, Rejection),
 ) -> DiscoverAction {
@@ -518,8 +524,7 @@ pub fn evaluate_discover(
         Ok(version) -> ReadyModern(version, opened)
         Error(Nil) -> check_legacy_versions(versions)
       }
-    // A modern server that does not speak albedo's modern version.
-    Some(#(versions, _)), Error(_) -> check_legacy_versions(versions)
+    Some(#(versions, _)), Error(_) -> refused_version(versions)
     None, Error(jsonrpc.Rejection(code:, message:, ..))
       if code == jsonrpc.header_mismatch
       || code == jsonrpc.missing_client_capability
@@ -535,17 +540,38 @@ fn first_shared(
   list.find(ours, list.contains(theirs, _))
 }
 
+/// Answers a modern server that refused the probed version: a modern version
+/// it lists is probed. The refusal says the server is modern, so one listing
+/// no modern version albedo speaks is an error, never a fallback to
+/// `initialize` (2026-07-28 basic/versioning, "Protocol Version Negotiation"
+/// and "Backward Compatibility").
+fn refused_version(versions: List(String)) -> DiscoverAction {
+  case first_shared(modern_versions, versions) {
+    Ok(version) -> RetryModern(version)
+    Error(Nil) ->
+      Incompatible(
+        "the MCP server refused every protocol albedo speaks with it; it lists "
+        <> listed(versions),
+      )
+  }
+}
+
 /// Falls back to `initialize` when the versions a modern server named
 /// include one albedo opens that way.
 fn check_legacy_versions(versions: List(String)) -> DiscoverAction {
   case first_shared(legacy, versions) {
     Ok(_) -> FallbackHandshake
     Error(Nil) ->
-      DiscoverFailed(
+      Incompatible(
         "the MCP server speaks no protocol albedo supports: "
-        <> string.join(versions, ", "),
+        <> listed(versions),
       )
   }
+}
+
+/// The versions a server lists, as the one short line a user is shown.
+fn listed(versions: List(String)) -> String {
+  list.take(versions, 16) |> string.join(", ") |> progress.one_line
 }
 
 pub fn initialize_params() -> String {

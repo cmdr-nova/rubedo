@@ -36,7 +36,7 @@ import gleam/string
 pub opaque type Bundle {
   Bundle(
     links: List(Link),
-    offline: List(String),
+    offline: List(#(String, Option(String))),
     sign_in: List(String),
     warnings: List(String),
     watcher: Watcher,
@@ -239,6 +239,8 @@ pub fn check_candidate(
         }
         Error(endpoint.SignIn(_)) -> Ok(Nil)
         Error(endpoint.Unreachable) -> Error(dispatch.unavailable(name))
+        Error(endpoint.Incompatible(reason)) ->
+          Error(dispatch.unavailable(name) <> ": " <> reason)
       }
   }
 }
@@ -291,6 +293,7 @@ fn join(
       case refusal {
         endpoint.Unreachable -> preparation.Unavailable
         endpoint.SignIn(reason) -> preparation.NeedsSignIn(reason)
+        endpoint.Incompatible(reason) -> preparation.Incompatible(reason)
       }
     })
   }
@@ -628,8 +631,9 @@ pub fn test_servers(links: List(Link)) -> Servers {
   Servers(links)
 }
 
-/// The servers that were configured and enabled but could not be reached.
-pub fn offline(bundle: Bundle) -> List(String) {
+/// The servers that were configured and enabled but could not be reached,
+/// each with why when albedo knows it.
+pub fn offline(bundle: Bundle) -> List(#(String, Option(String))) {
   bundle.offline
 }
 

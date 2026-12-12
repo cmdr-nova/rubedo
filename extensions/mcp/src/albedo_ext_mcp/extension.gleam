@@ -14,6 +14,7 @@ import albedo_ext_mcp/generated/sql/events_sql
 import albedo_ext_mcp/generated/sql/extension_sql
 import albedo_ext_mcp/generated/sql/resources_sql
 import albedo_ext_mcp/identity
+import albedo_ext_mcp/preparation
 import albedo_ext_mcp/progress
 import albedo_ext_mcp/resources_listing
 import albedo_ext_mcp/resources_manager
@@ -442,11 +443,7 @@ fn prepare(
   ))
   let warnings =
     list.append(
-      list.map(bundle.offline(handle), fn(name) {
-        "MCP server '"
-        <> name
-        <> "' is unavailable; its tools join the session once it connects"
-      }),
+      list.map(bundle.offline(handle), preparation.unavailable_warning),
       list.map(bundle.sign_in(handle), fn(name) {
         "MCP server '"
         <> name

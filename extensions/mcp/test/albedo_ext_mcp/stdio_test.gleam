@@ -76,6 +76,31 @@ pub fn a_server_that_ignores_the_probe_gets_a_legacy_initialize_soon_test() -> N
   await_end(client.pid(connection))
 }
 
+/// A modern server that refuses the probed version while listing it is
+/// probed once more (2026-07-28 basic/versioning). One that refuses it again
+/// fails the start rather than being probed until it gives in.
+pub fn a_refused_probe_is_sent_again_once_test() -> Nil {
+  let assert Ok(connection) = start(server("unsupported"), ["1"], startup_ms)
+  client.modern(connection) |> should.be_true
+  client.close(connection)
+  await_end(client.pid(connection))
+
+  assert start(server("unsupported"), ["2"], startup_ms)
+    == Error(client.Incompatible(
+      "the MCP server refused protocol 2026-07-28 though it lists it as supported",
+    ))
+}
+
+/// The same refusal listing only a legacy revision still says the server is
+/// modern, so the start fails rather than falling back to `initialize`, which
+/// this server would accept.
+pub fn a_refusal_listing_only_legacy_versions_is_not_downgraded_test() -> Nil {
+  let reason =
+    "the MCP server refused every protocol albedo speaks with it; it lists 2025-11-25"
+  assert start(server("legacy-listed"), [], startup_ms)
+    == Error(client.Incompatible(reason))
+}
+
 /// A server that refuses `initialize` fails the start, and its stdin is
 /// closed so the program ends instead of outliving the refusal.
 pub fn a_server_that_refuses_to_open_is_left_with_its_stdin_closed_test() -> Nil {
@@ -131,14 +156,19 @@ fn await_end(pid: process.Pid) -> Nil {
 }
 
 /// A server in `mode`, one JSON frame per line: "modern" answers the probe
-/// as a 2026-07-28 server and refuses `initialize`; "silent" ignores the
-/// probe and accepts only a legacy revision; "refuse" refuses both and, once
-/// its stdin ends, writes the file its first argument names.
+/// as a 2026-07-28 server and refuses `initialize`; "unsupported" does too,
+/// after refusing as many probes as its first argument says with an
+/// UnsupportedProtocolVersionError that lists 2026-07-28; "legacy-listed"
+/// refuses every probe with one that lists only 2025-11-25 and accepts a
+/// legacy `initialize`; "silent" ignores the probe and accepts only a legacy
+/// revision; "refuse" refuses both and, once its stdin ends, writes the file
+/// its first argument names.
 fn server(mode: String) -> String {
   [
     "import json, sys",
     "mode = " <> string.inspect(mode),
     "legacy = {'2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'}",
+    "refusals = int(sys.argv[1]) if mode == 'unsupported' else 0",
     "def send(o):",
     "    sys.stdout.write(json.dumps(o) + '\\n')",
     "    sys.stdout.flush()",
@@ -151,13 +181,18 @@ fn server(mode: String) -> String {
     "    if i is None:",
     "        continue",
     "    if method == 'server/discover':",
-    "        if mode == 'modern':",
+    "        if refusals > 0:",
+    "            refusals -= 1",
+    "            send({'jsonrpc': '2.0', 'id': i, 'error': {'code': -32022, 'message': 'Unsupported protocol version', 'data': {'supported': ['2026-07-28'], 'requested': '2026-07-28'}}})",
+    "        elif mode == 'legacy-listed':",
+    "            send({'jsonrpc': '2.0', 'id': i, 'error': {'code': -32022, 'message': 'Unsupported protocol version', 'data': {'supported': ['2025-11-25'], 'requested': '2026-07-28'}}})",
+    "        elif mode in ('modern', 'unsupported'):",
     "            send({'jsonrpc': '2.0', 'id': i, 'result': {'resultType': 'complete', 'supportedVersions': ['2026-07-28'], 'capabilities': {'tools': {}}}})",
     "        elif mode == 'refuse':",
     "            fail(i)",
     "    elif method == 'initialize':",
     "        version = m['params']['protocolVersion']",
-    "        if mode == 'silent' and version in legacy:",
+    "        if mode in ('silent', 'legacy-listed') and version in legacy:",
     "            send({'jsonrpc': '2.0', 'id': i, 'result': {'protocolVersion': version, 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'fake', 'version': '1'}}})",
     "        else:",
     "            fail(i)",

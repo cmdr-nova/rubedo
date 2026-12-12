@@ -574,7 +574,7 @@ fn install_dial(state: State, result: Dial) -> State {
     Refused(refusal) -> {
       answer_waiters(connector.waiters(policy), case refusal {
         endpoint.SignIn(reason) -> NeedsSignIn(reason)
-        endpoint.Unreachable -> Unavailable
+        endpoint.Unreachable | endpoint.Incompatible(_) -> Unavailable
       })
       State(..state, policy: connector.dial_finished(policy))
     }

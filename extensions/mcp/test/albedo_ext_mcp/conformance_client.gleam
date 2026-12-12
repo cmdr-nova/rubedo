@@ -221,7 +221,8 @@ fn connect(
   )
   case client.start_for(transport, startup, process.self(), session) {
     Error(client.NeedsSignIn(reason)) -> Error(SignInNeeded(reason))
-    Error(client.Unreachable(reason)) -> Error(Stopped(reason))
+    Error(client.Unreachable(reason)) | Error(client.Incompatible(reason)) ->
+      Error(Stopped(reason))
     Ok(connection) -> {
       let opened = endpoint.Endpoint(server, connection, call, config)
       case endpoint.discover(opened) {

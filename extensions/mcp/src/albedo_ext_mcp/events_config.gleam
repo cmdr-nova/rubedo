@@ -75,6 +75,7 @@ pub fn open(
     case refusal {
       endpoint.Unreachable -> client.Lost("MCP Events server is unavailable")
       endpoint.SignIn(reason) -> client.Unauthorized(reason)
+      endpoint.Incompatible(reason) -> client.Lost(reason)
     }
   })
 }

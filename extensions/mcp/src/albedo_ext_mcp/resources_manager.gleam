@@ -164,6 +164,7 @@ fn open(
         endpoint.Unreachable -> Unreachable("the MCP server is unavailable")
         endpoint.SignIn(reason) ->
           Unreachable("the MCP server requires a sign-in: " <> reason)
+        endpoint.Incompatible(reason) -> Unreachable(reason)
       }
     }),
   )

@@ -104,6 +104,8 @@ pub type Auth {
 /// Why a client did not start.
 pub type StartError {
   Unreachable(reason: String)
+  /// The server speaks no protocol version albedo speaks.
+  Incompatible(reason: String)
   /// The server wants an OAuth sign-in albedo does not have.
   NeedsSignIn(reason: String)
 }
@@ -243,11 +245,16 @@ type Opening {
     started: Subject(Result(#(Subject(Message), Dynamic, Bool), StartError)),
     /// The `server/discover` probe, while it waits.
     probe: Option(Int),
+    /// Whether the probe was sent again after the server refused its version.
+    reprobed: Bool,
     handshake: Handshake,
     /// Over HTTP, the result `initialize` returned while
     /// `notifications/initialized` waits to be accepted, so no request can
     /// overtake it.
     announcing: Option(Dynamic),
+    /// Why the server cannot be opened, once it named no protocol version
+    /// albedo speaks; `loop` ends the start with it.
+    incompatible: Option(String),
   )
 }
 
@@ -735,7 +742,7 @@ fn run(
           next_id: 0,
           pending: dict.new(),
           watched: client_progress.new(),
-          opening: Some(Opening(started, None, Unsent, None)),
+          opening: Some(Opening(started, None, False, Unsent, None, None)),
           era: None,
           capabilities: dynamic.properties([]),
           notices: client_notices.new(),
@@ -752,7 +759,7 @@ fn run(
           rewatch_generation: 0,
           rewatch_timer: None,
         )
-      case probe(state) {
+      case probe(state, protocol.newest_modern_version) {
         Ok(state) -> loop(state)
         Error(_) ->
           process.send(
@@ -764,10 +771,10 @@ fn run(
   }
 }
 
-/// Sends `server/discover` as the newest modern revision. A stdio server
-/// that stays silent gets `initialize` after `probe_ms`; over HTTP every
-/// server answers, so the probe waits for it.
-fn probe(state: State) -> Result(State, String) {
+/// Sends `server/discover` as `version`. A stdio server that stays silent
+/// gets `initialize` after `probe_ms`; over HTTP every server answers, so the
+/// probe waits for it.
+fn probe(state: State, version: String) -> Result(State, String) {
   let wait = case state.link {
     Pipe(_) | Wire(_) -> int.min(probe_ms, state.startup_ms)
     Web(..) -> state.startup_ms
@@ -782,7 +789,7 @@ fn probe(state: State) -> Result(State, String) {
     [],
     wait,
     None,
-    Some(Modern(protocol.newest_modern_version)),
+    Some(Modern(version)),
   ))
   update_opening(state, fn(opening) { Opening(..opening, probe: Some(id)) })
 }
@@ -826,6 +833,9 @@ fn loop(state: State) -> Nil {
     StreamDenied(reason) -> shut(state, NeedsSignIn(reason))
     message ->
       case handle(state, message) {
+        Ok(
+          State(opening: Some(Opening(incompatible: Some(reason), ..)), ..) as state,
+        ) -> shut(state, Incompatible(reason))
         Ok(state) -> loop(state)
         Error(reason) -> shut(state, Unreachable(reason))
       }
@@ -1515,8 +1525,33 @@ fn discovered(
   case protocol.evaluate_discover(outcome) {
     protocol.ReadyModern(version, opened) ->
       ready(state, Modern(version), opened)
+    protocol.RetryModern(version) -> reprobe(state, version)
     protocol.FallbackHandshake -> handshake(state)
     protocol.DiscoverFailed(reason) -> Error(reason)
+    protocol.Incompatible(reason) -> Ok(incompatible(state, reason))
+  }
+}
+
+fn incompatible(state: State, reason: String) -> State {
+  update_opening(state, fn(opening) {
+    Opening(..opening, incompatible: Some(reason))
+  })
+}
+
+/// Probes again at `version`, once: a server that refuses a version it lists
+/// a second time fails the start rather than being probed until it gives in.
+fn reprobe(state: State, version: String) -> Result(State, String) {
+  case state.opening {
+    Some(Opening(reprobed: False, ..)) ->
+      update_opening(state, fn(opening) { Opening(..opening, reprobed: True) })
+      |> probe(version)
+    _ ->
+      Ok(incompatible(
+        state,
+        "the MCP server refused protocol "
+          <> version
+          <> " though it lists it as supported",
+      ))
   }
 }
 
