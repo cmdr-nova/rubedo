@@ -9,7 +9,9 @@ with the message "drop" breaks its SSE response after the first events and
 finishes it on the GET that resumes with Last-Event-ID. ``get=False`` answers
 GET with 405. ``modern=True`` is a 2026-07-28 server instead: no session, no
 initialize, server/discover, the request headers and ``_meta`` checked on
-every request, and change notifications on a ``subscriptions/listen`` stream.
+every request, and change notifications on a ``subscriptions/listen`` stream;
+``resource_subscribe=True`` also lets a listen watch resource URIs, each on a
+stream of its own.
 ``oauth=AuthServer`` makes it a protected resource (RFC 9728): it publishes
 its metadata at the well-known path, answers a request without a live token
 from that server with 401 and a ``WWW-Authenticate`` challenge, and a call to
@@ -99,6 +101,7 @@ class Server(ThreadingHTTPServer):
         tools: list[dict[str, Any]] | None = None,
         oauth: Any = None,
         resources: dict[str, str] | None = None,
+        resource_subscribe: bool = False,
         events: bool = False,
         event_list_changed: bool = True,
         events_page_size: int = 1,
@@ -113,6 +116,7 @@ class Server(ThreadingHTTPServer):
         self.modern = modern
         self.get = get
         self.resources = resources
+        self.resource_subscribe = resource_subscribe
         self.tools = TOOLS if tools is None else tools
         # The Events extension: off unless asked for, so every earlier case
         # keeps its capabilities byte for byte.
@@ -149,7 +153,11 @@ class Server(ThreadingHTTPServer):
     def capabilities(self) -> dict[str, Any]:
         return {
             **({"tools": {"listChanged": True}} if self.tools else {}),
-            **({"resources": {}} if self.resources is not None else {}),
+            **(
+                {"resources": {"subscribe": True} if self.resource_subscribe else {}}
+                if self.resources is not None
+                else {}
+            ),
             **(
                 {"extensions": {EVENTS: {"listChanged": self.event_list_changed}}}
                 if self.events
@@ -320,23 +328,40 @@ class Handler(BaseHTTPRequestHandler):
         for event_id, message in events:
             self.event(message, event_id)
 
-    def stream(self, prefix: str, tag: Any = None) -> None:
-        """Writes pushed messages until the server stops."""
+    def stream(
+        self, prefix: str, tag: Any = None, asked: dict[str, Any] | None = None
+    ) -> None:
+        """Writes the pushed messages this stream carries until the server
+        stops: a resource stream carries the updates to the URIs it watches
+        and the response that closes it, any other stream the rest."""
         count = 0
-        with self.mcp_server.answered:
-            self.mcp_server.streams += 1
-            self.mcp_server.answered.notify_all()
+        server = self.mcp_server
+        with server.answered:
+            server.streams += 1
+            server.answered.notify_all()
         while True:
-            with self.mcp_server.answered:
-                self.mcp_server.answered.wait_for(
-                    lambda: self.mcp_server.outbox or self.mcp_server.stopping, 1
+            with server.answered:
+                server.answered.wait_for(
+                    lambda: (
+                        any(carries(asked, tag, m) for m in server.outbox)
+                        or server.stopping
+                    ),
+                    1,
                 )
-                if self.mcp_server.stopping:
+                if server.stopping:
                     return
-                messages, self.mcp_server.outbox[:] = list(self.mcp_server.outbox), []
+                messages = [m for m in server.outbox if carries(asked, tag, m)]
+                server.outbox[:] = [
+                    m for m in server.outbox if not carries(asked, tag, m)
+                ]
             for message in messages:
                 count += 1
-                if tag is not None:
+                # A message marked "untagged" goes out as the test wrote it.
+                if (
+                    tag is not None
+                    and "method" in message
+                    and not message.pop("untagged", False)
+                ):
                     params = message.setdefault("params", {})
                     params.setdefault("_meta", {}).setdefault(
                         "io.modelcontextprotocol/subscriptionId", tag
@@ -489,7 +514,7 @@ class Handler(BaseHTTPRequestHandler):
     def _modern_subscriptions_listen(self, id: Any, params: dict[str, Any]) -> None:
         self.start_events()
         asked = params.get("notifications") or {}
-        acknowledged = {"toolsListChanged": True}
+        acknowledged: dict[str, Any] = {"toolsListChanged": True}
         # Only a server that declared events listChanged may echo it.
         if (
             self.mcp_server.events
@@ -497,6 +522,14 @@ class Handler(BaseHTTPRequestHandler):
             and self.mcp_server.event_list_changed
         ):
             acknowledged["eventsListChanged"] = True
+        uris = asked.get("resourceSubscriptions")
+        if uris is not None:
+            # A resource stream; a URI naming "unwatched" is left out.
+            acknowledged = {"resourceSubscriptions": []}
+            if self.mcp_server.resource_subscribe:
+                acknowledged["resourceSubscriptions"] = [
+                    uri for uri in uris if "unwatched" not in uri
+                ]
         if self.mcp_server.acknowledge:
             self.event(
                 {
@@ -508,7 +541,7 @@ class Handler(BaseHTTPRequestHandler):
                     },
                 }
             )
-        return self.stream(prefix="sub", tag=id)
+        return self.stream(prefix="sub", tag=id, asked=acknowledged)
 
     def modern(self, message: dict[str, Any]) -> None:
         method, id = message.get("method"), message.get("id")
@@ -775,6 +808,18 @@ class Handler(BaseHTTPRequestHandler):
             self.event(message)
 
 
+def carries(asked: dict[str, Any] | None, tag: Any, message: dict[str, Any]) -> bool:
+    """Whether a stream that acknowledged `asked` for listen request `tag`
+    carries a pushed message."""
+    watched = (asked or {}).get("resourceSubscriptions")
+    if watched is None:
+        return message.get("method") != "notifications/resources/updated"
+    if "method" not in message:
+        return message.get("id") == tag
+    uri = (message.get("params") or {}).get("uri")
+    return message["method"] == "notifications/resources/updated" and uri in watched
+
+
 def now_ms() -> int:
     return int(time.time() * 1000)
 
@@ -881,6 +926,7 @@ def serve(arguments: Sequence[str] | None) -> None:
     parser.add_argument("--no-get", action="store_true")
     parser.add_argument("--tools")
     parser.add_argument("--resources")
+    parser.add_argument("--resource-subscribe", action="store_true")
     parser.add_argument("--events", action="store_true")
     parser.add_argument("--no-events-list-changed", action="store_true")
     parser.add_argument("--events-page-size", type=int, default=1)
@@ -892,6 +938,7 @@ def serve(arguments: Sequence[str] | None) -> None:
         get=not options.no_get,
         tools=json.loads(options.tools) if options.tools else None,
         resources=json.loads(options.resources) if options.resources else None,
+        resource_subscribe=options.resource_subscribe,
         events=options.events,
         event_list_changed=not options.no_events_list_changed,
         events_page_size=options.events_page_size,

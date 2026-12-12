@@ -568,13 +568,38 @@ pub fn subscription(
 ) -> #(StringTree, List(#(String, String))) {
   let filters =
     list.map(list_flags(capabilities), fn(flag) { #(flag, json.bool(True)) })
-  let params =
-    json.object([#("notifications", json.object(filters))])
-    |> json.to_string
   let extensions = case events_changes(capabilities) {
     True -> [events_extension]
     False -> []
   }
+  listen_request(era, id, filters, extensions, session)
+}
+
+/// The `subscriptions/listen` request `id` that watches `uris` (2026-07-28
+/// server/resources, "Subscriptions"), and its HTTP headers.
+pub fn resource_subscription(
+  era: Option(Era),
+  uris: List(String),
+  id: Int,
+  session: Option(Identity),
+) -> #(StringTree, List(#(String, String))) {
+  let filter = [#("resourceSubscriptions", json.array(uris, json.string))]
+  listen_request(era, id, filter, [], session)
+}
+
+/// The `subscriptions/listen` request `id` asking for the notifications
+/// `filter` names, and its HTTP headers. `extensions` are the ones whose
+/// notifications it asks for.
+fn listen_request(
+  era: Option(Era),
+  id: Int,
+  filter: List(#(String, json.Json)),
+  extensions: List(String),
+  session: Option(Identity),
+) -> #(StringTree, List(#(String, String))) {
+  let params =
+    json.object([#("notifications", json.object(filter))])
+    |> json.to_string
   let #(params, headers) =
     framed(era, "subscriptions/listen", params, [], extensions, session)
   #(jsonrpc.request(id, "subscriptions/listen", params), headers)

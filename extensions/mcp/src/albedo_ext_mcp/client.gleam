@@ -17,7 +17,9 @@ import albedo_ext_mcp/client_protocol.{
   type Channel, type Era, type Frames, Closed, Exited, Frames, Legacy, Line,
   Modern, Other,
 } as protocol
-import albedo_ext_mcp/client_subscriptions.{type Step, type Subscriptions}
+import albedo_ext_mcp/client_subscriptions.{
+  type ResourceNotice, type Step, type Subscriptions,
+}
 import albedo_ext_mcp/http
 import albedo_ext_mcp/jsonrpc.{type Incoming, type Rejection}
 import albedo_http/buffered
@@ -174,6 +176,12 @@ type Message {
   /// Subscription `id`, the `failures`th attempt in a row, should have been
   /// acknowledged by now.
   Unacknowledged(id: Int, failures: Int)
+  /// Watch these resource URIs and tell `notify` what becomes of them.
+  WatchResources(uris: List(String), notify: fn(ResourceNotice) -> Nil)
+  /// The HTTP stream of resource subscription `id` ended.
+  Watched(id: Int, end: http.StreamEnd)
+  /// Ask for the watched resources again after their stream dropped.
+  Rewatch(generation: Int)
 }
 
 type Waiter {
@@ -259,6 +267,9 @@ type State {
     owner_monitors: List(process.Monitor),
     /// POST workers carrying no request id; they end in `shut` too.
     anonymous_workers: List(Pid),
+    /// The generation and timer of the latest resource rewatch backoff.
+    rewatch_generation: Int,
+    rewatch_timer: Option(process.Timer),
   )
 }
 
@@ -424,6 +435,31 @@ pub fn description(client: Client) -> String {
   protocol.description(client.opened)
 }
 
+/// Whether the server declared that clients may subscribe to its resources
+/// (`capabilities.resources.subscribe`).
+pub fn resource_updates(client: Client) -> Bool {
+  decode.run(
+    protocol.declared(client.opened),
+    decode.at(["resources", "subscribe"], decode.bool),
+  )
+  == Ok(True)
+}
+
+/// Has the client watch `uris` and tell `notify` each update and what
+/// becomes of the subscription; asking again replaces both. A 2026-07-28
+/// server watches them on a `subscriptions/listen` request of their own,
+/// opened again whenever the URIs change; the one it replaces is cancelled
+/// once the new one is acknowledged, so no update falls between them. An
+/// older server has no such request: the caller sends `resources/subscribe`
+/// itself, and the updates it sends reach `notify` all the same.
+pub fn watch_resources(
+  client: Client,
+  uris: List(String),
+  notify: fn(ResourceNotice) -> Nil,
+) -> Nil {
+  process.send(client.subject, WatchResources(uris, notify))
+}
+
 /// Has the client call `changed` whenever the server says its tools,
 /// resources, or prompts changed.
 pub fn on_change(client: Client, changed: fn() -> Nil) -> Nil {
@@ -577,10 +613,15 @@ fn run(
           channel_backlog: [],
           listener: Silent,
           last_event: "",
-          subscriptions: client_subscriptions.new(),
+          subscriptions: client_subscriptions.new(
+            max_listen_failures,
+            max_listen_wait_ms,
+          ),
           session:,
           owner_monitors: owner_monitors,
           anonymous_workers: [],
+          rewatch_generation: 0,
+          rewatch_timer: None,
         )
       case probe(state) {
         Ok(state) -> loop(state)
@@ -755,7 +796,26 @@ fn handle(state: State, message: Message) -> Result(State, String) {
     Unacknowledged(id, failures) ->
       client_subscriptions.overdue(state.subscriptions, id, failures)
       |> advance(state, _)
+    WatchResources(uris, notify) -> {
+      let state = clear_rewatch(state)
+      client_subscriptions.watch(state.subscriptions, uris, notify, state.era)
+      |> advance(state, _)
+    }
+    Watched(id, end) ->
+      client_subscriptions.streamed(state.subscriptions, id, end)
+      |> advance(state, _)
+    Rewatch(generation) -> rewatch(state, generation)
   }
+}
+
+/// Asks for the watched resources again, unless a later watch or backoff
+/// replaced the timer that sent `generation`.
+fn rewatch(state: State, generation: Int) -> Result(State, String) {
+  use <- bool.guard(generation != state.rewatch_generation, Ok(state))
+  advance(
+    State(..state, rewatch_timer: None),
+    client_subscriptions.rewatch(state.subscriptions),
+  )
 }
 
 fn apply_session(state: State, id: String) -> State {
@@ -785,10 +845,37 @@ fn advance(
   list.try_fold(steps, State(..state, subscriptions:), step)
 }
 
+/// Cancels the pending rewatch timer; a timer already fired is ignored for
+/// its older generation.
+fn clear_rewatch(state: State) -> State {
+  let _cancelled = option.map(state.rewatch_timer, process.cancel_timer)
+  State(
+    ..state,
+    rewatch_generation: state.rewatch_generation + 1,
+    rewatch_timer: None,
+  )
+}
+
 fn step(state: State, next: Step) -> Result(State, String) {
   case next {
     client_subscriptions.Cancel(id, reason) -> cancel(state, id, reason)
     client_subscriptions.Relist(failures) -> relist(state, failures)
+    client_subscriptions.Watch(uris, failures) ->
+      open_resources(state, uris, failures)
+    client_subscriptions.Rewatch(wait_ms) -> {
+      let state = clear_rewatch(state)
+      let timer =
+        albedo_clock.send_after(
+          state.subject,
+          wait_ms,
+          Rewatch(state.rewatch_generation),
+        )
+      Ok(State(..state, rewatch_timer: Some(timer)))
+    }
+    client_subscriptions.Stop(worker) -> {
+      stop_worker(worker)
+      Ok(state)
+    }
   }
 }
 
@@ -1018,6 +1105,10 @@ fn receive(state: State, message: Incoming) -> Result(State, String) {
       advance(state, client_subscriptions.acknowledged(subscriptions, params))
     jsonrpc.Notification("notifications/cancelled", params) ->
       advance(state, client_subscriptions.cancelled(subscriptions, params))
+    jsonrpc.Notification("notifications/resources/updated", params) -> {
+      client_subscriptions.updated(subscriptions, params)
+      Ok(state)
+    }
     // The Claude Code channel contract: a server pushes one message per
     // notification. Its params are untrusted, so only the bounded event
     // leaves this process.
@@ -1284,7 +1375,7 @@ fn subscription(
 fn listen(state: State, failures: Int) -> State {
   case state.link {
     Pipe(_) | Wire(_) -> state
-    Web(url, base, auth, session, _) -> {
+    Web(..) -> {
       let #(how, headers, state) = case state.era {
         Some(Modern(_)) -> {
           let id = state.next_id
@@ -1293,17 +1384,61 @@ fn listen(state: State, failures: Int) -> State {
         }
         _ -> #(http.Get(state.last_event), [], state)
       }
+      let ended = fn(end) { Listened(process.self(), end) }
+      case stream(state, how, headers, ended) {
+        Some(worker) -> State(..state, listener: Listening(worker, failures))
+        None -> state
+      }
+    }
+  }
+}
+
+/// Opens a resource subscription asking the server to watch `uris`, the
+/// `failures`th attempt in a row: over HTTP on a stream of its own, over
+/// stdio on the one channel.
+fn open_resources(
+  state: State,
+  uris: List(String),
+  failures: Int,
+) -> Result(State, String) {
+  let id = state.next_id
+  let ask = Unacknowledged(id, failures)
+  albedo_clock.send_after(state.subject, acknowledge_ms, ask)
+  let #(frame, headers) =
+    protocol.resource_subscription(state.era, uris, id, state.session)
+  let state = State(..state, next_id: id + 1)
+  let worker = stream(state, http.Subscribe(frame, id), headers, Watched(id, _))
+  let subscriptions =
+    client_subscriptions.opened(state.subscriptions, id, uris, worker)
+  let state = State(..state, subscriptions:)
+  case worker {
+    Some(_) -> Ok(state)
+    None -> send(state, None, frame, [], 10_000)
+  }
+}
+
+/// Over HTTP, starts a worker that holds the stream `how` opens and tells
+/// this client how it `ended`. A byte channel has no streams of its own.
+fn stream(
+  state: State,
+  how: http.Listen,
+  headers: List(#(String, String)),
+  ended: fn(http.StreamEnd) -> Message,
+) -> Option(Pid) {
+  case state.link {
+    Pipe(_) | Wire(_) -> None
+    Web(url, base, auth, session, _) -> {
       let headers = protocol.post_headers(base, session, state.era, headers)
       let in_session = session != None
       let owner = state.subject
       let sink = sink(owner)
-      let worker =
+      Some(
         spawn_routed(fn() {
           let headers = protocol.bearer(headers, current_token(auth))
           let end = http.listen(url, headers, how, in_session, sink)
-          process.send(owner, Listened(process.self(), end))
-        })
-      State(..state, listener: Listening(worker, failures))
+          process.send(owner, ended(end))
+        }),
+      )
     }
   }
 }
@@ -1448,6 +1583,8 @@ fn shut(state: State, failure: StartError) -> Nil {
     }
     _ -> Nil
   }
+  client_subscriptions.streams(state.subscriptions)
+  |> list.each(stop_worker)
   case state.link {
     Web(workers:, ..) ->
       dict.each(workers, fn(_, worker) {

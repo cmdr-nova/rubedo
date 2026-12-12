@@ -7,7 +7,8 @@ capabilities object its open result declares, as JSON.
 
 A listen request is acknowledged with the list flags it asked for that the
 capabilities declare, and with the resource URIs it asked for except those
-containing "unwatched", unless `SUBSCRIPTION_ACKNOWLEDGE` is "never".
+containing "unwatched", unless `SUBSCRIPTION_ACKNOWLEDGE` is "never". One
+asking for a URI containing "unacknowledged" is left for a test to acknowledge.
 `notifications/cancelled` ends one.
 
 `test/seen` answers every message received so far. `test/push` writes each
@@ -48,11 +49,10 @@ def acknowledge(id: object, asked: dict) -> None:
         for flag, kind in FLAGS.items()
         if asked.get(flag) and (capabilities.get(kind) or {}).get("listChanged")
     }
-    uris = [
-        uri
-        for uri in asked.get("resourceSubscriptions") or []
-        if "unwatched" not in uri
-    ]
+    asked_uris = asked.get("resourceSubscriptions") or []
+    if any("unacknowledged" in uri for uri in asked_uris):
+        return
+    uris = [uri for uri in asked_uris if "unwatched" not in uri]
     if uris and (capabilities.get("resources") or {}).get("subscribe"):
         agreed["resourceSubscriptions"] = uris
     write(

@@ -31,6 +31,7 @@ import albedo/workspace/worktree
 import albedo_bytes/term
 import albedo_clock
 import albedo_ext_mcp/client
+import albedo_ext_mcp/client_subscriptions
 import albedo_ext_mcp/events_config
 import albedo_ext_mcp/events_ledger
 import albedo_ext_mcp/events_manager
@@ -690,6 +691,131 @@ pub fn a_listen_never_acknowledged_is_opened_again_test() -> Nil {
   )
   // Closing its stream was the cancellation: nothing else is sent for it.
   assert requests(fake, "notifications/cancelled") == []
+  client.close(opened)
+  stop(fake)
+}
+
+// ---------------------------------------------------------------------------
+// Resource subscriptions (2026-07-28 server/resources, "Subscriptions").
+//
+// Defects these catch: watched URIs sent as anything but a listen request's
+// `resourceSubscriptions`, or without the request's `_meta` and headers; a
+// URI the server left out of its acknowledgement reported as watched; an
+// update on the resource stream not reaching the watcher, or one naming no
+// subscription taken; a changed set not asked for again; the server's
+// closing response not ending the watch.
+
+fn resource_fake() -> Fake {
+  fake([
+    "--modern",
+    "--tools",
+    "[]",
+    "--resources",
+    "{\"file:///a\": \"A\", \"file:///b\": \"B\"}",
+    "--resource-subscribe",
+  ])
+}
+
+fn resource_listens(fake: Fake) -> List(Seen) {
+  requests(fake, "subscriptions/listen")
+  |> list.filter(fn(entry) {
+    let assert Some(message) = entry.message
+    decode.run(
+      message,
+      decode.at(
+        ["params", "notifications", "resourceSubscriptions"],
+        decode.dynamic,
+      ),
+    )
+    |> result.is_ok
+  })
+}
+
+fn resource_updated(uri: String) -> json.Json {
+  json.object([
+    #("jsonrpc", json.string("2.0")),
+    #("method", json.string("notifications/resources/updated")),
+    #("params", json.object([#("uri", json.string(uri))])),
+  ])
+}
+
+pub fn a_stateless_server_watches_resources_on_a_stream_of_their_own_test() -> Nil {
+  let fake = resource_fake()
+  let opened = open(fake)
+  assert client.resource_updates(opened)
+  let notices = process.new_subject()
+  client.watch_resources(
+    opened,
+    ["file:///a", "file:///unwatched"],
+    process.send(notices, _),
+  )
+  let assert Ok(client_subscriptions.Watching(["file:///a"])) =
+    process.receive(notices, 10_000)
+  let assert [listen] = resource_listens(fake)
+  assert listen.version == Some(modern)
+  assert listen.method_header == Some("subscriptions/listen")
+  let assert Some(message) = listen.message
+  let params = field(message, "params", decode.dynamic)
+  assert field(
+      params,
+      "notifications",
+      decode.at(["resourceSubscriptions"], decode.list(decode.string)),
+    )
+    == ["file:///a", "file:///unwatched"]
+  assert field(
+      params,
+      "_meta",
+      decode.at(["io.modelcontextprotocol/protocolVersion"], decode.string),
+    )
+    == modern
+  // Every notification on a 2026-07-28 stream names its subscription: one
+  // that names none is dropped. The fake's stream stamps the rest.
+  let untagged =
+    json.object([
+      #("jsonrpc", json.string("2.0")),
+      #("method", json.string("notifications/resources/updated")),
+      #("params", json.object([#("uri", json.string("file:///a"))])),
+      #("untagged", json.bool(True)),
+    ])
+  let _ = ask(fake, json.object([#("push", untagged)]))
+  let _ = ask(fake, json.object([#("push", resource_updated("file:///a"))]))
+  let assert Ok(client_subscriptions.Updated("file:///a")) =
+    process.receive(notices, 10_000)
+  client.watch_resources(opened, ["file:///a", "file:///b"], process.send(
+    notices,
+    _,
+  ))
+  let assert Ok(client_subscriptions.Watching(["file:///a", "file:///b"])) =
+    process.receive(notices, 10_000)
+  let assert [_, wider] = resource_listens(fake)
+  let assert Some(wider) = wider.message
+  let id = field(wider, "id", decode.int)
+  let _ = ask(fake, json.object([#("push", resource_updated("file:///b"))]))
+  let assert Ok(client_subscriptions.Updated("file:///b")) =
+    process.receive(notices, 10_000)
+  // Closing its stream cancelled the one replaced; over HTTP nothing else
+  // is sent for it.
+  assert requests(fake, "notifications/cancelled") == []
+  let closing =
+    json.object([
+      #("jsonrpc", json.string("2.0")),
+      #("id", json.int(id)),
+      #(
+        "result",
+        json.object([
+          #("resultType", json.string("complete")),
+          #(
+            "_meta",
+            json.object([
+              #("io.modelcontextprotocol/subscriptionId", json.int(id)),
+            ]),
+          ),
+        ]),
+      ),
+    ])
+  let _ = ask(fake, json.object([#("push", closing)]))
+  let assert Ok(client_subscriptions.Unwatched(_, False)) =
+    process.receive(notices, 10_000)
   client.close(opened)
   stop(fake)
 }

@@ -12,10 +12,19 @@
 //// names none, dropped; a closing response or a server's cancellation left
 //// unread, so the ended subscription's notifications still count, or an
 //// invalid cancellation ending one; a listen the server never acknowledges
-//// held for good.
+//// held for good; watched resources not asked for, or a URI the server left
+//// out reported as watched; the subscription a new one replaces cancelled
+//// before the new one is acknowledged, or never, or more than one
+//// replacement waiting at once; a replacement never acknowledged held, or the
+//// old one cancelled with it; a notification on the other kind of
+//// subscription taken; a late response to a cancelled listen ending the
+//// watch; an older server's updates lost.
 
 import albedo_clock
 import albedo_ext_mcp/client
+import albedo_ext_mcp/client_subscriptions.{
+  type ResourceNotice, Unwatched, Updated, Watching,
+}
 import albedo_ext_mcp/subscription_support as fake
 import albedo_protect
 import gleam/dict
@@ -182,6 +191,7 @@ pub fn an_invalid_server_cancellation_is_ignored_test() -> Nil {
 }
 
 pub fn a_listen_never_acknowledged_is_cancelled_and_asked_again_test() -> Nil {
+  // This package runs modules sequentially, so the VM-global test scale is isolated.
   let previous = albedo_clock.scale()
   albedo_clock.set_scale(10)
   use <- albedo_protect.finally(after: fn() { albedo_clock.set_scale(previous) })
@@ -218,4 +228,203 @@ fn eventually(check: fn() -> Bool, tries: Int) -> Bool {
       eventually(check, tries - 1)
     }
   }
+}
+
+fn watching_resources() -> json.Json {
+  json.object([#("resources", json.object([#("subscribe", json.bool(True))]))])
+}
+
+/// A client of a server that offers resource subscriptions, and the subject
+/// its watcher hears on, watching `uris`.
+fn watch(
+  mode: String,
+  uris: List(String),
+) -> #(client.Client, Subject(ResourceNotice)) {
+  let started =
+    client.start(
+      fake.transport(mode, watching_resources()),
+      10_000,
+      process.self(),
+    )
+    |> should.be_ok
+  client.resource_updates(started) |> should.be_true
+  let notices = process.new_subject()
+  client.watch_resources(started, uris, process.send(notices, _))
+  #(started, notices)
+}
+
+fn updated(uri: String, subscription: json.Json) -> json.Json {
+  fake.notification("notifications/resources/updated", subscription, [
+    #("uri", json.string(uri)),
+  ])
+}
+
+pub fn watched_resources_are_asked_for_and_their_updates_heard_test() -> Nil {
+  let #(started, notices) =
+    watch("modern", ["file:///a", "file:///unwatched/b"])
+  // The fake leaves out a URI naming "unwatched", as a server may.
+  process.receive(notices, event_ms)
+  |> should.equal(Ok(Watching(["file:///a"])))
+  let assert [listen] = fake.received(started, "subscriptions/listen")
+  decode.run(
+    listen,
+    decode.at(
+      ["params", "notifications", "resourceSubscriptions"],
+      decode.list(decode.string),
+    ),
+  )
+  |> should.equal(Ok(["file:///a", "file:///unwatched/b"]))
+  fake.push(started, [updated("file:///a/inner", json.string("$0"))])
+  process.receive(notices, event_ms)
+  |> should.equal(Ok(Updated("file:///a/inner")))
+  stop(started)
+}
+
+pub fn a_new_subscription_replaces_the_old_once_acknowledged_test() -> Nil {
+  let #(started, notices) = watch("modern", ["file:///a"])
+  process.receive(notices, event_ms)
+  |> should.equal(Ok(Watching(["file:///a"])))
+  // The fake leaves a URI naming "unacknowledged" for the test to answer.
+  let wider = ["file:///a", "file:///unacknowledged"]
+  client.watch_resources(started, wider, process.send(notices, _))
+  fake.push(started, [updated("file:///a", json.string("$0"))])
+  process.receive(notices, event_ms)
+  |> should.equal(Ok(Updated("file:///a")))
+  fake.received(started, "notifications/cancelled") |> should.equal([])
+  fake.push(started, [
+    fake.notification(
+      "notifications/subscriptions/acknowledged",
+      json.string("$1"),
+      [
+        #(
+          "notifications",
+          json.object([
+            #("resourceSubscriptions", json.array(wider, json.string)),
+          ]),
+        ),
+      ],
+    ),
+  ])
+  process.receive(notices, event_ms) |> should.equal(Ok(Watching(wider)))
+  let assert [first, _] = fake.received(started, "subscriptions/listen")
+  let assert Ok(first) = decode.run(first, decode.at(["id"], decode.int))
+  let assert [cancelled] = fake.received(started, "notifications/cancelled")
+  decode.run(cancelled, decode.at(["params", "requestId"], decode.int))
+  |> should.equal(Ok(first))
+  fake.push(started, [
+    updated("file:///a", json.string("$0")),
+    updated("file:///unacknowledged", json.string("$1")),
+  ])
+  process.receive(notices, event_ms)
+  |> should.equal(Ok(Updated("file:///unacknowledged")))
+  stop(started)
+}
+
+pub fn a_replacement_never_acknowledged_is_cancelled_while_the_old_one_delivers_test() -> Nil {
+  let #(started, notices) = watch("modern", ["file:///a"])
+  process.receive(notices, event_ms)
+  |> should.equal(Ok(Watching(["file:///a"])))
+  // This package runs modules sequentially, so the VM-global test scale is isolated.
+  let previous = albedo_clock.scale()
+  albedo_clock.set_scale(10)
+  use <- albedo_protect.finally(after: fn() { albedo_clock.set_scale(previous) })
+  // The fake never acknowledges a URI naming "unacknowledged". The set
+  // asked for while that one waits is asked for only after it.
+  let rewatch = fn(uri) {
+    client.watch_resources(started, ["file:///a", uri], process.send(notices, _))
+  }
+  rewatch("file:///unacknowledged/b")
+  rewatch("file:///unacknowledged/c")
+  fake.push(started, [updated("file:///a", json.string("$0"))])
+  process.receive(notices, event_ms)
+  |> should.equal(Ok(Updated("file:///a")))
+  let listens = fn() { fake.received(started, "subscriptions/listen") }
+  list.length(listens()) |> should.equal(2)
+  // A second later, scaled to a tenth, the waiting one is cancelled.
+  let assert Ok(Unwatched(_, True)) = process.receive(notices, event_ms)
+  let assert [_, waiting] = list.take(listens(), 2)
+  let assert [cancelled] = fake.received(started, "notifications/cancelled")
+  decode.run(cancelled, decode.at(["params", "requestId"], decode.int))
+  |> should.equal(decode.run(waiting, decode.at(["id"], decode.int)))
+  fake.push(started, [updated("file:///a", json.string("$0"))])
+  process.receive(notices, event_ms)
+  |> should.equal(Ok(Updated("file:///a")))
+  eventually(fn() { list.length(listens()) >= 3 }, 100) |> should.be_true
+  let assert [_, _, latest, ..] = listens()
+  decode.run(
+    latest,
+    decode.at(
+      ["params", "notifications", "resourceSubscriptions"],
+      decode.list(decode.string),
+    ),
+  )
+  |> should.equal(Ok(["file:///a", "file:///unacknowledged/c"]))
+  stop(started)
+}
+
+pub fn a_notification_on_the_other_kind_of_subscription_is_dropped_test() -> Nil {
+  let started =
+    open(fake.transport(
+      "modern",
+      json.object([
+        #("tools", json.object([#("listChanged", json.bool(True))])),
+        #("resources", json.object([#("subscribe", json.bool(True))])),
+      ]),
+    ))
+  let changed = watched(started)
+  let notices = process.new_subject()
+  client.watch_resources(started, ["file:///a"], process.send(notices, _))
+  process.receive(notices, event_ms)
+  |> should.equal(Ok(Watching(["file:///a"])))
+  // The list changes are the first listen, the resources the second.
+  fake.push(started, [
+    updated("file:///a", json.string("$0")),
+    tools_changed(json.string("$1")),
+    updated("file:///a/inner", json.string("$1")),
+  ])
+  heard(started, changed) |> should.equal(0)
+  process.receive(notices, 0)
+  |> should.equal(Ok(Updated("file:///a/inner")))
+  stop(started)
+}
+
+pub fn a_response_to_a_cancelled_listen_is_ignored_test() -> Nil {
+  let #(started, notices) = watch("modern", ["file:///a"])
+  process.receive(notices, event_ms)
+  |> should.equal(Ok(Watching(["file:///a"])))
+  let wider = ["file:///a", "file:///b"]
+  client.watch_resources(started, wider, process.send(notices, _))
+  process.receive(notices, event_ms) |> should.equal(Ok(Watching(wider)))
+  // The first was cancelled once the second was acknowledged; the server
+  // closing it as well changes nothing.
+  fake.push(started, [fake.closed(0), updated("file:///b", json.string("$1"))])
+  process.receive(notices, event_ms)
+  |> should.equal(Ok(Updated("file:///b")))
+  stop(started)
+}
+
+pub fn a_resource_subscription_the_server_closed_is_not_watched_test() -> Nil {
+  let #(started, notices) = watch("modern", ["file:///a"])
+  process.receive(notices, event_ms)
+  |> should.equal(Ok(Watching(["file:///a"])))
+  fake.push(started, [fake.closed(0), updated("file:///a", json.string("$0"))])
+  let assert Ok(Unwatched(_, reopening)) = process.receive(notices, event_ms)
+  reopening |> should.be_false
+  stop(started)
+}
+
+pub fn an_older_server_s_updates_reach_the_watcher_test() -> Nil {
+  let #(started, notices) = watch("legacy", ["file:///a"])
+  fake.push(started, [
+    json.object([
+      #("jsonrpc", json.string("2.0")),
+      #("method", json.string("notifications/resources/updated")),
+      #("params", json.object([#("uri", json.string("file:///a"))])),
+    ]),
+  ])
+  process.receive(notices, event_ms)
+  |> should.equal(Ok(Updated("file:///a")))
+  // An older server has no subscriptions/listen to be asked with.
+  fake.received(started, "subscriptions/listen") |> should.equal([])
+  stop(started)
 }
