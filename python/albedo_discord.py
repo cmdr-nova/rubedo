@@ -25,7 +25,7 @@ from typing import Any, TypedDict
 
 import albedo_proxy
 import albedo_proxy_http
-from albedo_ws import ConnectionClosed, SimpleWebSocketClient
+from albedo_ws import CLOSE_SECONDS, ConnectionClosed, SimpleWebSocketClient
 
 DEFAULT_API = "https://discord.com/api/v10"
 DISCORD_CDN = "https://cdn.discordapp.com"
@@ -53,6 +53,18 @@ CATCH_UP_MAX_PAGES = 20
 TYPING_CHANNELS = 256
 TYPING_WINDOW = 7.0
 BACKOFF_MIN, BACKOFF_MAX = 1.0, 60.0
+# How long a new socket may take to send HELLO, and then READY or RESUMED.
+HELLO_SECONDS = 30.0
+READY_SECONDS = 60.0
+# Discord acks every heartbeat, so a live socket that says nothing for this
+# many heartbeat intervals, plus slack, is gone.
+SILENT_BEATS = 2
+SILENT_SLACK = 10.0
+# An attempt that hears nothing from the gateway for this long is cancelled,
+# whatever it waits on.
+STALL_SECONDS = 300.0
+# How often the helper tells the daemon its event loop still runs.
+ALIVE_SECONDS = 15.0
 AUTH_FAILED = "authentication failed: Discord rejected the bot token"
 FATAL_CLOSES = frozendict(
     {
@@ -149,6 +161,10 @@ class SentMessages(TypedDict):
 
 class CatchUpResult(TypedDict):
     messages: int
+
+
+class GatewayStalled(Exception):
+    """The gateway stopped answering; the message says at which step."""
 
 
 class RestError(Exception):
@@ -576,6 +592,8 @@ class Bot:
         self.seq: int | None = None
         self.state = "connecting"
         self.fatal = False
+        # When the gateway was last heard from, for the attempt watchdog.
+        self.progress = time.monotonic()
         self.dm_channels: set[str] = set()
         self.people: dict[str, dict[str, object]] = {}
         self.heard: dict[str, float] = {}
@@ -641,8 +659,26 @@ class Bot:
             if error.status == 401:
                 self.die(AUTH_FAILED)
             return False, str(error)
-        except (OSError, TimeoutError, ValueError, KeyError) as error:
+        except GatewayStalled as stalled:
+            return False, f"gateway stalled: {stalled}"
+        except Exception as error:  # noqa: BLE001  # one bad attempt must not end the reconnect loop
             return False, f"{type(error).__name__}: {error}"
+
+    async def _watched_attempt(self) -> tuple[bool, str | None]:
+        """One attempt, cancelled once the gateway has said nothing for
+        STALL_SECONDS: every wait in it has its own bound, and this catches
+        one that does not."""
+        self.progress = time.monotonic()
+        attempt = asyncio.create_task(self._run_gateway_attempt())
+        while True:
+            done, _ = await asyncio.wait({attempt}, timeout=STALL_SECONDS / 10)
+            if done:
+                return attempt.result()
+            idle = time.monotonic() - self.progress
+            if idle >= STALL_SECONDS:
+                attempt.cancel()
+                await asyncio.wait({attempt}, timeout=CLOSE_SECONDS)
+                return False, f"gateway stalled: nothing heard for {idle:.3g}s"
 
     async def run_gateway(self) -> None:
         backoff = BACKOFF_MIN
@@ -650,7 +686,7 @@ class Bot:
         while not self.fatal:
             self.status("connecting" if first else "reconnecting", None)
             first = False
-            reached, detail = await self._run_gateway_attempt()
+            reached, detail = await self._watched_attempt()
             if reached:
                 backoff = BACKOFF_MIN
             if self.fatal:
@@ -666,38 +702,71 @@ class Bot:
         READY/RESUMED."""
         beat: asyncio.Task[None] | None = None
         try:
-            hello = json.loads(await ws.recv_message())
+            hello = await self._receive(ws, HELLO_SECONDS, "no HELLO")
             interval = hello["d"]["heartbeat_interval"] / 1000
             acked = {"value": True}
             beat = asyncio.create_task(self.heartbeat(ws, interval, acked))
-            reached = False
             await self.handshake(ws)
-            while True:
-                payload = json.loads(await ws.recv_message())
-                op = payload.get("op")
-                if payload.get("s") is not None:
-                    self.seq = payload["s"]
-                if op == 0:
-                    reached = await self.dispatch(payload["t"], payload["d"]) or reached
-                elif op == 1:
-                    await ws.send(json.dumps({"op": 1, "d": self.seq}))
-                elif op == 11:
-                    acked["value"] = True
-                elif op == 7:
-                    await ws.close(4000, "reconnect requested")
-                    return reached
-                elif op == 9:
-                    if not payload.get("d"):
-                        self.session_id = None
-                        self.seq = None
-                    await asyncio.sleep(random.uniform(1, 5))
-                    await ws.close(4000, "invalid session")
-                    return reached
+            return await self._listen(ws, interval, acked)
         finally:
             if beat is not None:
                 beat.cancel()
                 await asyncio.gather(beat, return_exceptions=True)
             await ws.close()
+
+    async def _listen(
+        self, ws: SimpleWebSocketClient, interval: float, acked: dict[str, bool]
+    ) -> bool:
+        """Handle payloads until the socket should be replaced; True once it
+        reached READY/RESUMED."""
+        reached = False
+        ready_by = time.monotonic() + READY_SECONDS
+        silent = SILENT_BEATS * interval + SILENT_SLACK
+        while True:
+            if reached:
+                payload = await self._receive(ws, silent, "no message")
+            else:
+                left = min(silent, ready_by - time.monotonic())
+                payload = await self._receive(ws, left, "no READY or RESUMED")
+            op = payload.get("op")
+            if payload.get("s") is not None:
+                self.seq = payload["s"]
+            if op == 0:
+                reached = await self.dispatch(payload["t"], payload["d"]) or reached
+            elif op == 1:
+                await ws.send(json.dumps({"op": 1, "d": self.seq}))
+            elif op == 11:
+                acked["value"] = True
+            elif op in (7, 9):
+                await self._leave(ws, payload)
+                return reached
+
+    async def _leave(
+        self, ws: SimpleWebSocketClient, payload: dict[str, object]
+    ) -> None:
+        """Close a socket Discord asked to replace: op 7 to reconnect, op 9 for
+        an invalid session, which a false `d` says cannot be resumed."""
+        if payload.get("op") == 7:
+            await ws.close(4000, "reconnect requested")
+            return
+        if not payload.get("d"):
+            self.session_id = None
+            self.seq = None
+        await asyncio.sleep(random.uniform(1, 5))
+        await ws.close(4000, "invalid session")
+
+    async def _receive(
+        self, ws: SimpleWebSocketClient, seconds: float, missing: str
+    ) -> Any:  # noqa: ANN401  # a gateway payload, as json.loads gives it
+        """The next gateway payload, or GatewayStalled naming `missing`
+        when none arrives within `seconds`."""
+        try:
+            async with asyncio.timeout(max(seconds, 0)):
+                raw = await ws.recv_message()
+        except TimeoutError:
+            raise GatewayStalled(f"{missing} within {seconds:.3g}s") from None
+        self.progress = time.monotonic()
+        return json.loads(raw)
 
     async def handshake(self, ws: SimpleWebSocketClient) -> None:
         if self.session_id and self.seq is not None:
@@ -735,7 +804,7 @@ class Bot:
             acked["value"] = False
             try:
                 await ws.send(json.dumps({"op": 1, "d": self.seq}))
-            except ConnectionClosed:
+            except ConnectionClosed, OSError:
                 return
             # The helper's only steady clock: expired downloads leave memory.
             self.media.prune(time.monotonic())
@@ -1395,6 +1464,14 @@ async def read_commands(bot: Bot, tasks: set[asyncio.Task[None]]) -> None:
         transport.close()
 
 
+async def alive() -> None:
+    """Tell the daemon every ALIVE_SECONDS that the event loop still runs,
+    so it can restart a helper that stopped."""
+    while True:
+        emit({"type": "alive", "every_ms": int(ALIVE_SECONDS * 1000)})
+        await asyncio.sleep(ALIVE_SECONDS)
+
+
 async def main_async() -> int:
     token = os.environ.get("ALBEDO_DISCORD_TOKEN", "")
     if not token:
@@ -1410,11 +1487,12 @@ async def main_async() -> int:
     tasks: set[asyncio.Task[None]] = set()
     gateway = asyncio.create_task(bot.run_gateway())
     stdin = asyncio.create_task(read_commands(bot, tasks))
+    beacon = asyncio.create_task(alive())
     try:
         await asyncio.wait({gateway, stdin}, return_when=asyncio.FIRST_COMPLETED)
         return 2 if bot.fatal else 0
     finally:
-        pending = (gateway, stdin, *tasks)
+        pending = (gateway, stdin, beacon, *tasks)
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)

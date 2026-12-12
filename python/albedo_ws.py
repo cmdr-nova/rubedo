@@ -22,6 +22,8 @@ import albedo_proxy
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 HTTP_READ_LIMIT = 64 * 1024
+# How long closing waits for the peer before dropping the connection.
+CLOSE_SECONDS = 5.0
 TEXT, BINARY, CLOSE, PING, PONG, CONTINUATION = 0x1, 0x2, 0x8, 0x9, 0xA, 0x0
 
 
@@ -225,8 +227,7 @@ class SimpleWebSocketClient:
             with contextlib.suppress(OSError, RuntimeError):
                 self._close_sent = True
                 self.writer.write(frame(CLOSE, b""))
-                await self.writer.drain()
-                self.writer.close()
+                await self._finish(wait_closed=False)
         return ConnectionClosed(code, reason)
 
     async def _check_frame_size(
@@ -302,9 +303,19 @@ class SimpleWebSocketClient:
             with contextlib.suppress(OSError, RuntimeError, struct.error):
                 payload = struct.pack("!H", code) + reason.encode("utf-8")[:123]
                 self.writer.write(frame(CLOSE, payload))
+                await self._finish(wait_closed=True)
+
+    async def _finish(self, *, wait_closed: bool) -> None:
+        """Flush the close frame and close the socket, dropping it instead
+        when a peer that stopped reading holds either up past CLOSE_SECONDS."""
+        try:
+            async with asyncio.timeout(CLOSE_SECONDS):
                 await self.writer.drain()
                 self.writer.close()
-                await self.writer.wait_closed()
+                if wait_closed:
+                    await self.writer.wait_closed()
+        except TimeoutError:
+            self.writer.transport.abort()
 
 
 async def bridge(

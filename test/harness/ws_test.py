@@ -9,7 +9,9 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
+import albedo_ws
 from albedo_ws import SimpleWebSocketClient
 from ws_support import handshake, read_frame, server_frame
 
@@ -143,3 +145,32 @@ def test_stdio_is_copied_both_ways_with_headers_from_the_environment() -> None:
 
 def test_missing_url_fails_with_a_message() -> None:
     asyncio.run(_missing_url_fails_with_a_message())
+
+
+async def _closing_a_peer_that_stopped_reading_gives_up() -> None:
+    stop = asyncio.Event()
+
+    async def handler(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        await handshake(reader, writer)
+        await stop.wait()  # never reads again
+        writer.close()
+
+    server = await asyncio.start_server(handler, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    async with server:
+        client = await SimpleWebSocketClient.connect(f"ws://127.0.0.1:{port}/")
+        # More than the socket buffers hold, so the close frame cannot drain.
+        client.writer.write(b"x" * (64 * 1024 * 1024))
+        try:
+            with patch.object(albedo_ws, "CLOSE_SECONDS", 0.2):
+                await asyncio.wait_for(client.close(), 5)
+        finally:
+            client.writer.transport.abort()
+            stop.set()
+
+
+def test_closing_a_peer_that_stopped_reading_gives_up() -> None:
+    # A reconnect closing a socket whose peer went quiet waited on it for good.
+    asyncio.run(_closing_a_peer_that_stopped_reading_gives_up())

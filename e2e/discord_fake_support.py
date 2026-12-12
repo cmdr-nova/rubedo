@@ -182,6 +182,10 @@ class FakeDiscord:
         self.heartbeats = 0
         self.connections = 0
         self.reject_code: int | None = None
+        # Where new gateway sockets stall: "hello" sends nothing after the
+        # upgrade, "ready" sends HELLO and acks heartbeats but never answers
+        # IDENTIFY or RESUME.
+        self.hold: str | None = None
         self._throttle = 0
         self._throttle_after = 0.1
         self._counter = 0
@@ -516,6 +520,11 @@ class FakeDiscord:
         """Send a raw gateway op, such as 7 (reconnect) or 9 (invalid session)."""
         self._call(lambda: self._gateway and self._gateway.send({"op": op, "d": data}))
 
+    def hold_gateway(self, stage: str | None) -> None:
+        """Stall new gateway sockets at `stage` ("hello" or "ready"), or
+        let them through again with None."""
+        self._call(lambda: setattr(self, "hold", stage))
+
     def reject_token(self) -> None:
         """Answer every IDENTIFY with close 4004, and close a live socket."""
         self._reject(4004)
@@ -635,18 +644,24 @@ class FakeDiscord:
         gateway = Gateway(writer)
         self._gateway = gateway
         self.connections += 1
-        gateway.send(
-            {"op": 10, "d": {"heartbeat_interval": self.heartbeat_interval_ms}}
-        )
+        silent = self.hold == "hello"
+        if not silent:
+            gateway.send(
+                {"op": 10, "d": {"heartbeat_interval": self.heartbeat_interval_ms}}
+            )
         try:
             while True:
                 opcode, data = await ws_read(reader)
                 if opcode == 0x8:
                     break
+                if silent:
+                    continue
                 if opcode == 0x9:
                     writer.write(ws_frame(0xA, data))
                 if opcode in (0x1, 0x2):
-                    self._gateway_message(gateway, json.loads(data))
+                    payload = json.loads(data)
+                    if self.hold != "ready" or payload.get("op") not in (2, 6):
+                        self._gateway_message(gateway, payload)
         except asyncio.IncompleteReadError, ConnectionError:
             pass
         finally:

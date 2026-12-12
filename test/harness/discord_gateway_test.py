@@ -20,7 +20,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable, Generator
 from pathlib import Path
 from typing import Any, Self, override
 from unittest.mock import MagicMock, patch
@@ -306,6 +306,7 @@ def test_connects_and_reports_online_with_user_and_application() -> None:
         assert status["user"]["id"] == gateway.fake.bot["id"]
         assert status["user"]["username"] == "albedo-bot"
         assert status["application_id"] == gateway.fake.application_id
+        assert bot.take(lambda x: x["type"] == "alive")["every_ms"] == 15000
         enabled = gateway.fake.identifies[0]["intents"]
         # bit 11 is guild typing, bit 14 is dm typing.
         for bit in (11, 14):
@@ -882,6 +883,99 @@ def test_token_is_never_printed() -> None:
         bot.online()
         bot.ask("guilds")
         assert gateway.fake.token not in json.dumps(bot.seen)
+
+
+# A gateway that stops answering, run in-process with short bounds.
+
+
+@contextlib.contextmanager
+def quick_gateway() -> Generator[list[dict[str, Any]]]:
+    """Short gateway bounds, and the lines the helper emits."""
+    lines: list[dict[str, Any]] = []
+    with (
+        patch.object(albedo_discord, "emit", lines.append),
+        patch.object(albedo_discord, "log", lambda _: None),
+        patch.object(albedo_discord, "BACKOFF_MIN", 0.05),
+        patch.object(albedo_discord, "HELLO_SECONDS", 0.5),
+        patch.object(albedo_discord, "READY_SECONDS", 0.5),
+        patch.object(albedo_discord, "STALL_SECONDS", 1.5),
+    ):
+        yield lines
+
+
+async def until(predicate: Callable[[], bool], what: str) -> None:
+    deadline = time.monotonic() + 10
+    while not predicate():
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"timed out waiting for {what}")
+        await asyncio.sleep(0.02)
+
+
+def details(lines: list[dict[str, Any]]) -> list[str]:
+    return [x["detail"] for x in lines if x["type"] == "status" and x["detail"]]
+
+
+@contextlib.asynccontextmanager
+async def gateway_task(bot: albedo_discord.Bot) -> AsyncGenerator[None]:
+    task = asyncio.create_task(bot.run_gateway())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize(
+    ("stage", "missing"), [("hello", "no HELLO"), ("ready", "no READY or RESUMED")]
+)
+def test_a_socket_stalled_before_ready_is_dropped_and_the_session_resumes(
+    stage: str, missing: str
+) -> None:
+    # A reconnect that reached a socket which then said nothing waited for
+    # HELLO forever, and the bot stayed offline until the daemon restarted.
+    async def run() -> None:
+        with Gateway() as gateway, quick_gateway() as lines:
+            fake = gateway.fake
+            bot = albedo_discord.Bot(fake.token, fake.api_url, None)
+            async with gateway_task(bot):
+                await until(lambda: bot.state == "online", "online")
+                fake.hold_gateway(stage)
+                fake.drop_connection()
+                await until(lambda: fake.connections >= 3, "a socket after the stall")
+                stalled = f"gateway stalled: {missing} within"
+                assert any(d.startswith(stalled) for d in details(lines))
+                fake.hold_gateway(None)
+                await until(lambda: bool(fake.resumes), "RESUME")
+                await until(lambda: bot.state == "online", "online again")
+            assert len(fake.identifies) == 1
+
+    asyncio.run(run())
+
+
+def test_an_attempt_that_fails_or_hangs_anywhere_is_replaced() -> None:
+    real = albedo_discord.Bot._run_gateway_once
+    calls: list[None] = []
+
+    async def flaky(self: albedo_discord.Bot) -> bool:
+        calls.append(None)
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+        if len(calls) == 2:
+            await asyncio.Event().wait()
+        return await real(self)
+
+    async def run() -> None:
+        with Gateway() as gateway, quick_gateway() as lines:
+            fake = gateway.fake
+            bot = albedo_discord.Bot(fake.token, fake.api_url, None)
+            with patch.object(albedo_discord.Bot, "_run_gateway_once", flaky):
+                async with gateway_task(bot):
+                    await until(lambda: bot.state == "online", "online")
+            first, second = details(lines)[:2]
+            assert first == "RuntimeError: boom"
+            assert second.startswith("gateway stalled: nothing heard for")
+
+    asyncio.run(run())
 
 
 # The kept downloads behind a page burst, with time passed in.
