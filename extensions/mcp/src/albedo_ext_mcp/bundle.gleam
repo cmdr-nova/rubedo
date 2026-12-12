@@ -596,6 +596,25 @@ fn call_link(
   }
 }
 
+/// `name`'s opened server in this bundle, for a request beside its
+/// operations, waiting while its connector dials. `not_found` when the
+/// bundle has no server of that name.
+pub fn server(
+  bundle: Bundle,
+  name: String,
+) -> Result(endpoint.Endpoint, #(String, String)) {
+  case list.find(bundle.links, fn(link) { connection.name(link) == name }) {
+    Error(Nil) -> Error(#("not_found", "unknown MCP server " <> name))
+    Ok(link) ->
+      case connection.request(link) {
+        connection.Available(server) -> Ok(server)
+        connection.NeedsSignIn(reason) ->
+          Error(#("mcp", dispatch.needs_sign_in(name, reason)))
+        connection.Unavailable -> Error(#("mcp", dispatch.unavailable(name)))
+      }
+  }
+}
+
 /// Runs the call in a worker this caller kills at the operation's deadline,
 /// closing the server's client with it: a request the server never answered
 /// leaves its connection in an unknown state.

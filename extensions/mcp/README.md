@@ -115,7 +115,8 @@ in `_meta["sh.albedo/session"]` (`{"id", "name"}`) on every outgoing request,
 notification, and `ping` result across both 2026-07-28 and legacy revisions.
 [`identity.gleam`](src/albedo_ext_mcp/identity.gleam) resolves the session's
 current label through `sessions.label` when a client opens; sessionless probes
-(`check_candidate`, `probe_overlay`) omit the entry.
+(`check_candidate`, `probe_overlay`) and the resource listeners, whose client
+serves every session watching a server, omit the entry.
 
 ### List changes
 
@@ -390,24 +391,50 @@ channel server's job.
 
 ## Resource subscriptions
 
-`"mcp"` lets a session watch a configured server's resources and wakes it when
-one changes
+`"mcp"` lets a session list a server's resources, and watch a configured
+server's resources and be woken when one changes
 ([2026-07-28 server/resources, "Subscriptions"](https://modelcontextprotocol.io/specification/2026-07-28/server/resources#subscriptions)).
 The wake names the server and the URI; the session reads the content itself with
 the server's `read_resource` operation.
 
 ```python
+page = await mcp.resources.list("docs")
+await mcp.resources.list("docs", page.next_cursor)
+await mcp.resources.templates("docs")
 await mcp.resources.subscribe("docs", "file:///project/config.json")
 await mcp.resources.subscriptions()
 await mcp.resources.unsubscribe("docs", "file:///project/config.json")
 ```
+
+### Listing
+
+`mcp.resources.list(server, cursor=None)` and
+`mcp.resources.templates(server, cursor=None)` ask the server for one page of
+`resources/list` or `resources/templates/list` over the session's own connection
+to it (`bundle.server`, the connection `mcp.call` uses), so listing opens
+nothing new. A server whose capabilities declare no `resources` is refused
+without a request. The server's `nextCursor` comes back as `next_cursor` and
+goes out again untouched, as opaque as
+[server/utilities/pagination](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination)
+asks; an empty string is a cursor, not the end. A page answers its items under
+`resources` or `templates`, since a `Record` already has an `items` method.
+[`resources_listing.gleam`](src/albedo_ext_mcp/resources_listing.gleam) keeps of
+each item only the spec's `uri` or `uriTemplate` (2,048 bytes), `name` and
+`title` (512), `description` (2,048), and `mimeType` (256), drops an item
+without its URI, and keeps the reply within 1 MiB: a page larger than that is
+cut, says `truncated`, and the items cut from it cannot be reached by another
+page. A cursor is never cut, so a page whose `nextCursor` alone leaves no room
+within 1 MiB is refused with an error naming its size.
 
 ### Subscriptions
 
 [`resources_rpc.gleam`](src/albedo_ext_mcp/resources_rpc.gleam) refuses a server
 that is not configured and enabled, and
 [`resources_ledger.gleam`](src/albedo_ext_mcp/resources_ledger.gleam) stores
-`(session, server, uri)` in `mcp_resource_subscriptions`, at most 64 a session.
+`(session, server, uri)` in `mcp_resource_subscriptions`, at most 64 a session
+and 4,096 across the daemon. The reads that gather every subscription for the
+listeners and the wakes carry 4,096 rows, and a trigger refuses an insert past
+either limit, so a session moved in from another daemon cannot pass them either.
 A URI is one line of 1 to 2,048 bytes
 ([`resources_wire.gleam`](src/albedo_ext_mcp/resources_wire.gleam)).
 Subscriptions transfer with their session. A session that subscribes to a URI
@@ -423,17 +450,24 @@ server's listening sessions hold (`selection.deliverable`), so sessions share
 one connection to a server; a closed child or peer has its subscriptions
 removed. A worker holds its own client, independent of any session's tool
 bundle, so an update wakes an idle session and watching resumes after a daemon
-restart. A server whose capabilities do not declare `resources.subscribe` is
-reported `unavailable` and not opened again until its definition changes. Opens
-share the manager's eight leases and retry from one second up to a minute.
+restart. Its client serves every session watching the server, so it names no
+session in `_meta`. A server whose capabilities do not declare
+`resources.subscribe` is reported `unavailable` and not opened again until its
+definition changes. Opens share the manager's eight leases and retry from one
+second up to a minute.
 
 - A 2026-07-28 server is asked on a `subscriptions/listen` request of its own
   whose `resourceSubscriptions` is the set of URIs.
-  [`client.gleam`](src/albedo_ext_mcp/client.gleam) opens a new one whenever the
-  set changes and cancels the one it replaces once the new one is acknowledged,
-  over stdio with `notifications/cancelled` and over HTTP by closing its stream,
-  so no update falls between them. A URI the acknowledgement leaves out is
-  reported `unavailable`. A subscription the server ends, with its response or a
+  [`client_subscriptions.gleam`](src/albedo_ext_mcp/client_subscriptions.gleam)
+  has the client open a new one whenever the set changes and cancel the one it
+  replaces once the new one is acknowledged, over stdio with
+  `notifications/cancelled` and over HTTP by closing its stream, so no update
+  falls between them. Only one waits for its acknowledgement at a time: a set
+  changed meanwhile is asked for once it is acknowledged. One not acknowledged
+  within 10 seconds is cancelled, while the one it was replacing keeps
+  delivering, reported `connecting`, and asked for again after the backoff the
+  list stream takes. A URI the acknowledgement leaves out is reported
+  `unavailable`. A subscription the server ends, with its response or a
   cancellation, is reported `unavailable` and asked for again after a minute. An
   HTTP stream that drops is opened again after the backoff the list stream
   takes, and reported `connecting` meanwhile.
@@ -442,7 +476,10 @@ share the manager's eight leases and retry from one second up to a minute.
   stays watched. When the last one goes, the worker stops and closes its
   connection instead, which ends the server's subscriptions with it. A refused
   subscribe is reported `unavailable` with the server's reason, cut at 256
-  scalars.
+  scalars. An unsubscribe the server does not confirm is logged for its URI with
+  the reason, and the worker closes the connection and opens a new one that
+  subscribes only to the URIs still watched, so the server is not left sending
+  updates nobody wants.
 
 Each worker reports `connecting`, `listening`, or `unavailable` with a reason
 for the URIs it watches, which `mcp.resources.subscriptions()` shows.
@@ -453,11 +490,16 @@ An update reaches every subscription to its URI and to the URIs above it, since
 an update "might be a sub-resource of the one that the client actually
 subscribed to" (2026-07-28 schema, `ResourceUpdatedNotificationParams`): a
 subscription to `file:///docs` hears of `file:///docs/a.md`, not of
-`file:///docsy`. An update whose URI is not one albedo keeps, or that no watched
-URI covers, is dropped. The worker gathers updates for a second from the first,
-to at most 256 URIs (`pending_limit`; past it an update is dropped, and the wake
-logs how many), then `resources_ledger.post` wakes each session it reaches once
-per URI, as conversation from `input.Outside("mcp:<server>")`:
+`file:///docsy`. Matching compares the URI strings, not parsed URIs: a
+subscription covers an update with the same URI or one that continues it past a
+`/`. Only path-like URIs therefore match as parents; a query or fragment is
+compared as more of the string. A session is woken only for an update its own
+subscriptions cover, whichever session's subscription had the server send it. An
+update whose URI is not one albedo keeps, or that no watched URI covers, is
+dropped. The worker gathers updates for a second from the first, to at most 256
+URIs (`pending_limit`; past it an update is dropped, and the wake logs how
+many), then `resources_ledger.post` wakes each session it reaches once per URI,
+as conversation from `input.Outside("mcp:<server>")`:
 
     [mcp:<server> uri="<uri>"]
     resource updated

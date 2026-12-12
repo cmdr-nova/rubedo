@@ -217,15 +217,15 @@ class Mcp:
         # Reserved before minting, so no server can shadow these bindings.
         self.events = Events(host)
         self.channels = Channels(host)
-        self.resources = Resources(host)
+        self.resources = Resources(host, self._call)
 
-    async def _call(self, given: dict[str, object]) -> object:
-        """The source that knows the operation answers; one the session lacks,
-        or that does not know the name, defers to the next."""
+    async def _call(self, given: dict[str, object], method: str = "call") -> object:
+        """The source that knows the operation or server answers; one the
+        session lacks, or that does not know the name, defers to the next."""
         failure: Exception | None = None
         for source in SOURCES:
             try:
-                return await self._host(f"{source}.call", given)
+                return await self._host(f"{source}.{method}", given)
             except self._error as error:
                 code = getattr(error, "code", None)
                 if code not in ("unavailable", "not_found", "unknown"):
@@ -497,16 +497,41 @@ class Channels:
 
 
 class Resources:
-    """The resources this session watches. A configured server that offers
-    resource subscriptions wakes the session when a watched resource, or one
-    under it, changes; the wake names the server and the URI, and the content
-    is read with `mcp.call("<server>/read_resource", uri=...)`. The daemon
-    keeps the listener, so an update wakes the session when it is idle, and
-    updates to one URI that arrive together wake it once.
+    """A server's resources, and the ones this session watches. `list()` and
+    `templates()` page through what a server offers, asking it over the
+    session's own connection. A configured server that offers resource
+    subscriptions wakes the session when a watched resource, or one under it,
+    changes; the wake names the server and the URI, and the content is read
+    with `mcp.call("<server>/read_resource", uri=...)`. The daemon keeps the
+    listener, so an update wakes the session when it is idle, and updates to
+    one URI that arrive together wake it once. Everything a server says is
+    untrusted data.
     """
 
-    def __init__(self, host: Host) -> None:
+    def __init__(
+        self, host: Host, sourced: Callable[[dict[str, object], str], Awaitable[object]]
+    ) -> None:
         self._host = host
+        self._sourced = sourced
+
+    async def list(self, server: str, cursor: str | None = None) -> Record:
+        """One page of a server's resources: `resources`, each with the `uri`,
+        `name`, `title`, `description` and `mimeType` the server gave, cut to
+        bounds; `next_cursor` to pass back for the next page, None after the
+        last; and `truncated`, true when a page too large to return whole was
+        cut, which no later page makes up. Raises McpError when the server
+        offers no resources."""
+        given = {"server": server, "cursor": cursor}
+        return _as_record(await self._sourced(given, "resources"), "mcp.resources")
+
+    async def templates(self, server: str, cursor: str | None = None) -> Record:
+        """One page of a server's resource templates, as `list()` pages its
+        resources: `templates`, each with a `uriTemplate` in place of a
+        `uri`."""
+        given = {"server": server, "cursor": cursor}
+        return _as_record(
+            await self._sourced(given, "resource_templates"), "mcp.resource_templates"
+        )
 
     async def subscribe(self, server: str, uri: str) -> Record:
         """Watch one resource of a configured server by its URI. Returns the

@@ -32,11 +32,15 @@ import albedo_bytes/term
 import albedo_clock
 import albedo_ext_mcp/client
 import albedo_ext_mcp/client_subscriptions
+import albedo_ext_mcp/endpoint
 import albedo_ext_mcp/events_config
 import albedo_ext_mcp/events_ledger
 import albedo_ext_mcp/events_manager
 import albedo_ext_mcp/events_rpc
 import albedo_ext_mcp/events_wire
+import albedo_ext_mcp/resources_ledger
+import albedo_ext_mcp/resources_listing
+import albedo_ext_mcp/resources_rpc
 import albedo_model
 import albedo_ports
 import albedo_sdk/host
@@ -820,6 +824,48 @@ pub fn a_stateless_server_watches_resources_on_a_stream_of_their_own_test() -> N
   stop(fake)
 }
 
+pub fn a_server_s_resources_are_listed_with_its_own_cursor_test() -> Nil {
+  let fake = resource_fake()
+  let opened = open(fake)
+  let server = endpoint.Endpoint("fake", opened, 5000, dynamic.nil())
+  let assert Ok(first) =
+    resources_listing.request(server, resources_listing.Resources, None)
+  let first = json_value(first)
+  assert field(first, "resources", decode.list(decode.dynamic))
+    |> list.map(field(_, "uri", decode.string))
+    == ["file:///a"]
+  let cursor = field(first, "next_cursor", decode.string)
+  let assert Ok(second) =
+    resources_listing.request(server, resources_listing.Resources, Some(cursor))
+  let second = json_value(second)
+  let assert [item] = field(second, "resources", decode.list(decode.dynamic))
+  assert field(item, "uri", decode.string) == "file:///b"
+  assert field(item, "mimeType", decode.string) == "text/plain"
+  assert field(second, "next_cursor", decode.optional(decode.string)) == None
+  // The cursor went back exactly as the server gave it.
+  let assert [_, again] = requests(fake, "resources/list")
+  let assert Some(again) = again.message
+  assert field(again, "params", decode.at(["cursor"], decode.string)) == cursor
+  client.close(opened)
+  stop(fake)
+}
+
+pub fn a_server_without_resources_has_none_to_list_test() -> Nil {
+  let fake = fake(["--modern"])
+  let opened = open(fake)
+  let server = endpoint.Endpoint("fake", opened, 5000, dynamic.nil())
+  let assert Error(_) =
+    resources_listing.request(server, resources_listing.Templates, None)
+  assert requests(fake, "resources/templates/list") == []
+  client.close(opened)
+  stop(fake)
+}
+
+fn json_value(value: json.Json) -> Dynamic {
+  let assert Ok(parsed) = json.parse(json.to_string(value), decode.dynamic)
+  parsed
+}
+
 pub fn a_known_resource_is_read_from_a_stateless_server_test() -> Nil {
   let fake =
     fake([
@@ -1519,6 +1565,52 @@ pub fn events_manager_resumes_an_idle_subscription_after_restart_test() -> Nil {
   end_manager(second.pid)
   assert store.close(db) == Ok(Nil)
   stop(fake)
+}
+
+/// The resource routes answer and remove only the calling session's own
+/// subscriptions, and refuse a server that is not configured before storing
+/// anything (the test home configures none).
+pub fn the_resource_routes_keep_to_the_calling_session_test() -> Nil {
+  let #(db, _) = events_store(["route-owner", "route-other"])
+  let scope = storage.new(db, "mcp", resources_ledger.tables)
+  let assert Ok(_) = resources_ledger.initialise(scope)
+  let assert Ok(_) =
+    resources_ledger.subscribe(scope, "route-owner", "docs", "file:///a")
+  let assert Ok(_) =
+    resources_ledger.subscribe(scope, "route-other", "docs", "file:///b")
+  let context = route_context(db, scope, "route-owner")
+  let answer = fn(method: String, fields: List(#(String, json.Json))) {
+    resources_rpc.handle(context, method, args(json.object(fields)))
+    |> result.map(fn(value) { args(value) })
+  }
+  let resource = fn(uri: String) {
+    [#("server", json.string("docs")), #("uri", json.string(uri))]
+  }
+  let assert Ok(listed) = answer("mcp_resources.subscriptions", [])
+  let assert Ok([held]) = decode.run(listed, decode.list(decode.dynamic))
+  assert field(held, "uri", decode.string) == "file:///a"
+  assert field(held, "status", decode.string) == "connecting"
+  assert field(held, "detail", decode.optional(decode.string)) == None
+  let assert Error(#("mcp", _)) =
+    answer("mcp_resources.subscribe", [
+      #("server", json.string("unconfigured")),
+      #("uri", json.string("file:///c")),
+    ])
+  let assert Error(_) =
+    answer("mcp_resources.subscribe", [#("server", json.string("docs"))])
+  let assert Ok(mine) = resources_ledger.list(scope, "route-owner")
+  assert list.length(mine) == 1
+  // Another session's subscription is not this one's to remove.
+  let assert Ok(other) =
+    answer("mcp_resources.unsubscribe", resource("file:///b"))
+  assert decode.run(other, decode.bool) == Ok(False)
+  let assert Ok(own) =
+    answer("mcp_resources.unsubscribe", resource("file:///a"))
+  assert decode.run(own, decode.bool) == Ok(True)
+  assert resources_ledger.list(scope, "route-other")
+    |> result.map(list.length)
+    == Ok(1)
+  assert store.close(db) == Ok(Nil)
 }
 
 /// A store with one idle session for each owner.

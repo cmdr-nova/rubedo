@@ -566,8 +566,7 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(method, str) and method.startswith("events/"):
             return self.events_request(id, method, params)
         if method in ("resources/list", "resources/templates/list"):
-            key = "resources" if method == "resources/list" else "resourceTemplates"
-            return self.json(id, {"resultType": "complete", key: []})
+            return self.json(id, self.resource_listing(method, params.get("cursor")))
         if method == "resources/read":
             return self._modern_resources_read(id, message["params"]["uri"])
         if method == "tools/list":
@@ -589,6 +588,26 @@ class Handler(BaseHTTPRequestHandler):
         return self.json(
             id, error={"code": -32601, "message": "Method not found"}, status=404
         )
+
+    def resource_listing(self, method: str, cursor: str | None) -> dict[str, Any]:
+        """A `resources/list` or `resources/templates/list` answer: no
+        templates, and the resources one a page, in URI order, under a cursor
+        no client could build itself."""
+        if method != "resources/list" or not self.mcp_server.resources:
+            key = "resources" if method == "resources/list" else "resourceTemplates"
+            return {"resultType": "complete", key: []}
+        uris = sorted(self.mcp_server.resources)
+        start = int(cursor.split("·")[1]) if cursor else 0
+        page: dict[str, Any] = {
+            "resultType": "complete",
+            "resources": [
+                {"uri": uri, "name": uri.rsplit("/", 1)[-1], "mimeType": "text/plain"}
+                for uri in uris[start : start + 1]
+            ],
+        }
+        if start + 1 < len(uris):
+            page["nextCursor"] = f"⟨opaque·{start + 1}·cursor⟩"
+        return page
 
     def events_request(self, id: Any, method: str, params: dict[str, Any]) -> None:
         """The poll-only Events extension: list, and stateless poll."""
