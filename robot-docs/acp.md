@@ -203,7 +203,10 @@ fails. See [`resources.go`](../cli/internal/acp/resources.go).
   update replaces the whole plan. The daemon serves the snapshot through
   [`GET /sessions/{session_id}/acp-plan`](../docs/openapi.yaml). The
   [checklist extension](../extensions/checklist/README.md) announces the change
-  after a successful checklist write.
+  after a successful checklist write. The SDK asks the first installed
+  [plan reader](../packages/albedo_sdk/src/albedo_sdk/extension.gleam) for the
+  retained rows even if the session disabled its extension. Without a reader the
+  daemon returns an empty plan.
 
 ## Ownership and recovery
 

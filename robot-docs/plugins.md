@@ -213,6 +213,10 @@ settings section listed by
 The kernel's own tables, startup reconciliation, and session cleanup are not
 plugins. The [runtime owns them](kernel.md#ownership).
 
+The installed `AcpPlanPlugin` reads a
+[retained ACP plan](acp.md#session-snapshots) through its own session-bound
+storage. Session selection controls writes and tool exposure separately.
+
 ### FollowPlugin
 
 `FollowPlugin` keeps an extension's rows in step with core changes that its rows

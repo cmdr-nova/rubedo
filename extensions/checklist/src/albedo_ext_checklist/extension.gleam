@@ -34,6 +34,7 @@ pub fn extension() -> extension.Extension {
     description: "A per-session checklist the model keeps and is reminded of before it stops.",
     requires: [],
     plugins: [
+      extension.AcpPlanPlugin(plan),
       // The Python module `priv/python/albedo_plugins/checklist.py`, and the
       // host route its calls reach. A static declaration: nothing here runs
       // until the kernel loads the module or calls the route.
@@ -208,4 +209,18 @@ fn reminder(open: List(ledger.Item)) -> String {
   "Before you finish, these checklist items are still open:\n"
   <> string.join(lines, "\n")
   <> "\nCheck off what is done with await checklist.check(id), and say why anything else stays open."
+}
+
+/// The retained checklist in creation order, suitable for a replacement plan.
+fn plan(
+  store: storage.Storage,
+  session: String,
+) -> Result(List(json.Json), String) {
+  ledger.items(store, session)
+  |> result.map(fn(items) {
+    items
+    |> list.sort(fn(a, b) { int.compare(a.id, b.id) })
+    |> list.map(ledger.to_json)
+  })
+  |> result.replace_error("could not read the session checklist")
 }

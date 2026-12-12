@@ -9,8 +9,8 @@ example.
 - **Requires**: `[]`
 - **Uses**: `capability.Inbox`, `capability.SessionState`
 - **Tables**: `checklist_items`
-- **Plugins**: `ToolPlugin` (`checklist`), `CommandPlugin` (`/checklist`),
-  `HookPlugin` (`remind`), `CleanPlugin`, `TransferPlugin`
+- **Plugins**: `AcpPlanPlugin`, `ToolPlugin` (`checklist`), `CommandPlugin`
+  (`/checklist`), `HookPlugin` (`remind`), `CleanPlugin`, `TransferPlugin`
 
 [`checklist.py`](../../python/albedo_plugins/checklist.py) exposes
 `checklist.add`, `items`, and `check` over the `checklist` host route.

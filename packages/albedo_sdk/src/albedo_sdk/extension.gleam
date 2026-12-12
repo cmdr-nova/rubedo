@@ -57,6 +57,7 @@ import gleam/http
 import gleam/http/request
 import gleam/http/response
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -817,6 +818,10 @@ pub type Plugin {
   /// host grants this extension's handle that owner, so the library's
   /// functions run their SQL under the owner's handle (`storage.as_owner`).
   FeaturePlugin(owner: storage.Owner)
+  /// Read a retained ACP plan with this extension's session-bound storage.
+  AcpPlanPlugin(
+    read: fn(storage.Storage, String) -> Result(List(json.Json), String),
+  )
   /// A catalog answers only for models and providers it actually lists.
   ModelsPlugin(catalog: ModelCatalog)
   /// A provider turns one tagged saved profile into its upstream.
@@ -3253,6 +3258,27 @@ pub fn resolve_login(
   |> option.from_result
 }
 
+/// The first installed reader owns the retained plan even when the session
+/// disables that extension. Without a reader a replacement plan is empty.
+pub fn acp_plan(
+  installed: List(Extension),
+  ledger: store.Store,
+  session: String,
+) -> Result(List(json.Json), String) {
+  let readers =
+    extension_values(installed, fn(owner, plugin) {
+      case plugin {
+        AcpPlanPlugin(read) -> Ok(#(owner, read))
+        _ -> Error(Nil)
+      }
+    })
+  case readers {
+    [] -> Ok([])
+    [#(owner, read), ..] ->
+      read(session_storage_of(owner, ledger, session), session)
+  }
+}
+
 /// The first installed `McpServersPlugin`, in registry order. Disabled
 /// extensions still answer, because the settings they check are global.
 pub fn mcp_servers(installed: List(Extension)) -> Option(McpServers) {
@@ -3565,6 +3591,7 @@ pub fn plugin_kind(plugin: Plugin) -> String {
     SchedulePlugin(_) -> "schedule"
     McpServersPlugin(_) -> "mcp_servers"
     EditorMcpPlugin(_) -> "editor_mcp"
+    AcpPlanPlugin(_) -> "acp_plan"
     FeaturePlugin(_) -> "feature"
     LinkedSummaryPlugin(_) -> "linked_summary"
     PlatformPlugin(_) -> "platform"

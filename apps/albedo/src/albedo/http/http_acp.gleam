@@ -7,7 +7,6 @@
 import albedo/acp/acp
 import albedo/acp/acp_attachments
 import albedo/acp/acp_session
-import albedo/composition/extensions
 import albedo/http/http_api
 import albedo/refusal
 import albedo/runtime
@@ -135,7 +134,7 @@ pub fn plan(
       None -> Error(not_acp())
     })
     use entries <- result.try(
-      extensions.acp_plan(runtime.installed(host), ledger, id)
+      extension.acp_plan(runtime.installed(host), ledger, id)
       |> result.map_error(refusal.unavailable),
     )
     Ok(sdk_http_api.reply(
