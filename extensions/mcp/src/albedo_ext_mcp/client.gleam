@@ -14,6 +14,7 @@
 import albedo_clock
 import albedo_ext_mcp/channels_wire
 import albedo_ext_mcp/client_notices.{type Notices}
+import albedo_ext_mcp/client_posts.{type Posts}
 import albedo_ext_mcp/client_progress.{type Reporting, Reporting}
 import albedo_ext_mcp/client_protocol.{
   type Channel, type Era, type Frames, Closed, Exited, Frames, Legacy, Line,
@@ -233,7 +234,6 @@ type Link {
     headers: List(#(String, String)),
     auth: Option(Auth),
     session: Option(String),
-    workers: Dict(Int, Pid),
   )
 }
 
@@ -289,8 +289,8 @@ type State {
     subscriptions: Subscriptions,
     session: Option(Identity),
     owner_monitors: List(process.Monitor),
-    /// POST workers carrying no request id; they end in `shut` too.
-    anonymous_workers: List(Pid),
+    /// The workers of HTTP POSTs still running; they end in `shut` too.
+    posts: Posts,
     /// Requests held open.
     held: held_requests.Holds(Failure),
     /// The generation and timer of the latest resource rewatch backoff.
@@ -688,7 +688,7 @@ fn run(
     Socket(path) ->
       unix_socket.connect(path, protocol.line_bytes, startup_ms)
       |> result.map(Wire)
-    Http(url, headers, auth) -> Ok(Web(url, headers, auth, None, dict.new()))
+    Http(url, headers, auth) -> Ok(Web(url, headers, auth, None))
   }
   case link {
     Error(reason) -> process.send(started, Error(Unreachable(reason)))
@@ -714,7 +714,7 @@ fn run(
           ),
           session:,
           owner_monitors: owner_monitors,
-          anonymous_workers: [],
+          posts: client_posts.new(),
           held: held_requests.new(),
           rewatch_generation: 0,
           rewatch_timer: None,
@@ -823,18 +823,7 @@ fn transfer_owner(
 
 /// Retire each POST by its worker identity, including replies without an id.
 fn retire_post(state: State, worker: Pid, id: Option(Int)) -> State {
-  case id, state.link {
-    Some(id), Web(workers:, ..) as web ->
-      State(..state, link: Web(..web, workers: dict.delete(workers, id)))
-    None, _ ->
-      State(
-        ..state,
-        anonymous_workers: list.filter(state.anonymous_workers, fn(active) {
-          active != worker
-        }),
-      )
-    _, _ -> state
-  }
+  State(..state, posts: client_posts.retire(state.posts, worker, id))
 }
 
 /// A request refused for want of a sign-in fails as unauthorized; while the
@@ -1073,7 +1062,7 @@ fn send(
       sent(albedo_ports.send(port, protocol.frame_line(frame)), state)
     Wire(socket) ->
       sent(unix_socket.send(socket, protocol.frame_line(frame)), state)
-    Web(url, base, auth, session, workers) as web -> {
+    Web(url, base, auth, session) -> {
       let owner = state.subject
       let headers = protocol.post_headers(base, session, state.era, headers)
       let resumable = case state.era {
@@ -1104,22 +1093,7 @@ fn send(
             Error(reason) -> Denied(process.self(), id, reason)
           })
         })
-      case id {
-        Some(id) ->
-          Ok(
-            State(
-              ..state,
-              link: Web(..web, workers: dict.insert(workers, id, worker)),
-            ),
-          )
-        None ->
-          Ok(
-            State(..state, anonymous_workers: [
-              worker,
-              ..state.anonymous_workers
-            ]),
-          )
-      }
+      Ok(State(..state, posts: client_posts.add(state.posts, id, worker)))
     }
   }
 }
@@ -1243,19 +1217,7 @@ fn forget(state: State, id: Int) -> State {
 
 /// Stops the HTTP worker still waiting on a request that timed out.
 fn abandon(state: State, id: Int) -> State {
-  case state.link {
-    Web(workers:, ..) as web ->
-      case dict.get(workers, id) {
-        Ok(worker) -> {
-          process.unlink(worker)
-          process.kill(worker)
-          State(..state, link: Web(..web, workers: dict.delete(workers, id)))
-        }
-        Error(Nil) -> state
-      }
-    Pipe(_) -> state
-    Wire(_) -> state
-  }
+  State(..state, posts: client_posts.abandon(state.posts, id))
 }
 
 /// Sends a request that stays open until its result or a cancel. Over HTTP a
@@ -1728,7 +1690,7 @@ fn stream(
 ) -> Option(Pid) {
   case state.link {
     Pipe(_) | Wire(_) -> None
-    Web(url, base, auth, session, _) -> {
+    Web(url, base, auth, session) -> {
       let headers = protocol.post_headers(base, session, state.era, headers)
       let in_session = session != None
       let owner = state.subject
@@ -1895,22 +1857,11 @@ fn shut(state: State, failure: StartError) -> Nil {
   }
   client_subscriptions.streams(state.subscriptions)
   |> list.each(stop_worker)
-  case state.link {
-    Web(workers:, ..) ->
-      dict.each(workers, fn(_, worker) {
-        process.unlink(worker)
-        process.kill(worker)
-      })
-    Pipe(_) | Wire(_) -> Nil
-  }
-  list.each(state.anonymous_workers, fn(worker) {
-    process.unlink(worker)
-    process.kill(worker)
-  })
+  client_posts.stop_all(state.posts)
   case state.link, state.era {
     Pipe(port), _ -> close_port(port)
     Wire(socket), _ -> unix_socket.close(socket)
-    Web(url, headers, auth, Some(session), _), era -> {
+    Web(url, headers, auth, Some(session)), era -> {
       let _deleted =
         buffered.send(
           network_context.connection_options(),
