@@ -14,6 +14,9 @@ servers that push messages of their own. The daemon owns the listeners and
 wakes the session with each message; nothing arrives from a server the
 session did not subscribe to.
 
+`mcp.resources` is the resources this session watches: a configured server
+wakes the session when one changes, and the session reads it itself.
+
 `mcp.events` is this session's poll subscriptions to a configured server's
 event streams. The daemon owns those poll loops and wakes the session when
 something arrives; nothing here polls, and no event is a model tool. A
@@ -214,6 +217,7 @@ class Mcp:
         # Reserved before minting, so no server can shadow these bindings.
         self.events = Events(host)
         self.channels = Channels(host)
+        self.resources = Resources(host)
 
     async def _call(self, given: dict[str, object]) -> object:
         """The source that knows the operation answers; one the session lacks,
@@ -489,6 +493,43 @@ class Channels:
         return _as_record_list(
             await self._host("mcp_channels.subscriptions", {}),
             "mcp_channels.subscriptions",
+        )
+
+
+class Resources:
+    """The resources this session watches. A configured server that offers
+    resource subscriptions wakes the session when a watched resource, or one
+    under it, changes; the wake names the server and the URI, and the content
+    is read with `mcp.call("<server>/read_resource", uri=...)`. The daemon
+    keeps the listener, so an update wakes the session when it is idle, and
+    updates to one URI that arrive together wake it once.
+    """
+
+    def __init__(self, host: Host) -> None:
+        self._host = host
+
+    async def subscribe(self, server: str, uri: str) -> Record:
+        """Watch one resource of a configured server by its URI. Returns the
+        subscription: `server`, `uri`, `status` (connecting, listening,
+        unavailable) and `detail`. Subscribing again returns the one already
+        saved. Raises McpError when the server is not configured."""
+        given = {"server": server, "uri": uri}
+        return _as_record(
+            await self._host("mcp_resources.subscribe", given),
+            "mcp_resources.subscribe",
+        )
+
+    async def unsubscribe(self, server: str, uri: str) -> bool:
+        """Stop watching one resource; True when this session watched it."""
+        given = {"server": server, "uri": uri}
+        return bool(await self._host("mcp_resources.unsubscribe", given))
+
+    async def subscriptions(self) -> builtins.list[Record]:
+        """Session subscriptions, each with the `status` its listener last
+        reported and a `detail` saying why it is not watched."""
+        return _as_record_list(
+            await self._host("mcp_resources.subscriptions", {}),
+            "mcp_resources.subscriptions",
         )
 
 

@@ -9,7 +9,8 @@ A listen request is acknowledged with the list flags it asked for that the
 capabilities declare, and with the resource URIs it asked for except those
 containing "unwatched", unless `SUBSCRIPTION_ACKNOWLEDGE` is "never". One
 asking for a URI containing "unacknowledged" is left for a test to acknowledge.
-`notifications/cancelled` ends one.
+`notifications/cancelled` ends one. `resources/unsubscribe` from a URI
+containing "stuck" is refused.
 
 `test/seen` answers every message received so far. `test/push` writes each
 frame in its `frames` params after it answers; a string "$N" as a frame's
@@ -115,6 +116,14 @@ for line in sys.stdin:
             acknowledge(id, params.get("notifications") or {})
     elif method == "tools/list":
         reply(id, {"tools": []})
+    elif method == "resources/unsubscribe" and "stuck" in params.get("uri", ""):
+        write(
+            {
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": {"code": -32603, "message": "still subscribed"},
+            }
+        )
     elif method in ("resources/subscribe", "resources/unsubscribe"):
         reply(id, {})
     elif method == "test/seen":

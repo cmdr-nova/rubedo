@@ -52,12 +52,22 @@ pub fn initialise(scope: storage.Storage) -> Result(Nil, String) {
 }
 
 fn subscription(row: channels_sql.ChannelRow) -> Subscription {
-  let status = case row.status {
+  Subscription(
+    row.session,
+    row.server,
+    status(row.status),
+    row.detail,
+    row.created_at,
+  )
+}
+
+/// The status a stored name stands for.
+pub fn status(name: String) -> Status {
+  case name {
     "listening" -> Listening
     "unavailable" -> Unavailable
     _ -> Connecting
   }
-  Subscription(row.session, row.server, status, row.detail, row.created_at)
 }
 
 pub fn status_name(status: Status) -> String {

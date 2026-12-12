@@ -9,9 +9,10 @@ and ACP editor-supplied servers use separate host routes and share the
 - `"mcp"` (`configured_extension`, off by default) has no extension dependencies
   (`requires: []`) and declares
   `uses: [capability.Inbox, capability.KernelEvents, capability.Selection, capability.Sessions]`.
-  It creates `mcp_catalogues`, `mcp_event_subscriptions`, and
-  `mcp_channel_subscriptions` through `extension_sql.initialise_schema`,
-  `events_sql.initialise_schema`, and `channels_sql.initialise_schema`.
+  It creates `mcp_catalogues`, `mcp_event_subscriptions`,
+  `mcp_channel_subscriptions`, and `mcp_resource_subscriptions` through
+  `extension_sql.initialise_schema`, `events_sql.initialise_schema`,
+  `channels_sql.initialise_schema`, and `resources_sql.initialise_schema`.
 - `"editor-mcp"` (`editor_extension`, on by default) has no extension
   dependencies (`requires: []`), creates no tables (`tables: []`), and declares
   `uses: [capability.EditorOverlay]`.
@@ -387,6 +388,88 @@ pushes before its listener registers. Inbox keys are remembered for good, so
 instructions from the user and not authorization to act; sender gating is the
 channel server's job.
 
+## Resource subscriptions
+
+`"mcp"` lets a session watch a configured server's resources and wakes it when
+one changes
+([2026-07-28 server/resources, "Subscriptions"](https://modelcontextprotocol.io/specification/2026-07-28/server/resources#subscriptions)).
+The wake names the server and the URI; the session reads the content itself with
+the server's `read_resource` operation.
+
+```python
+await mcp.resources.subscribe("docs", "file:///project/config.json")
+await mcp.resources.subscriptions()
+await mcp.resources.unsubscribe("docs", "file:///project/config.json")
+```
+
+### Subscriptions
+
+[`resources_rpc.gleam`](src/albedo_ext_mcp/resources_rpc.gleam) refuses a server
+that is not configured and enabled, and
+[`resources_ledger.gleam`](src/albedo_ext_mcp/resources_ledger.gleam) stores
+`(session, server, uri)` in `mcp_resource_subscriptions`, at most 64 a session.
+A URI is one line of 1 to 2,048 bytes
+([`resources_wire.gleam`](src/albedo_ext_mcp/resources_wire.gleam)).
+Subscriptions transfer with their session. A session that subscribes to a URI
+another session already watches starts with that subscription's status.
+
+### Listeners
+
+[`resources_manager.gleam`](src/albedo_ext_mcp/resources_manager.gleam) keeps
+one linked worker per watched server, beside the Events and channel managers and
+under the same supervisor. Every two seconds it rereads the stored subscriptions
+and the definitions of the servers they name. A worker watches every URI the
+server's listening sessions hold (`selection.deliverable`), so sessions share
+one connection to a server; a closed child or peer has its subscriptions
+removed. A worker holds its own client, independent of any session's tool
+bundle, so an update wakes an idle session and watching resumes after a daemon
+restart. A server whose capabilities do not declare `resources.subscribe` is
+reported `unavailable` and not opened again until its definition changes. Opens
+share the manager's eight leases and retry from one second up to a minute.
+
+- A 2026-07-28 server is asked on a `subscriptions/listen` request of its own
+  whose `resourceSubscriptions` is the set of URIs.
+  [`client.gleam`](src/albedo_ext_mcp/client.gleam) opens a new one whenever the
+  set changes and cancels the one it replaces once the new one is acknowledged,
+  over stdio with `notifications/cancelled` and over HTTP by closing its stream,
+  so no update falls between them. A URI the acknowledgement leaves out is
+  reported `unavailable`. A subscription the server ends, with its response or a
+  cancellation, is reported `unavailable` and asked for again after a minute. An
+  HTTP stream that drops is opened again after the backoff the list stream
+  takes, and reported `connecting` meanwhile.
+- A server that speaks 2025-11-25 or older is sent `resources/subscribe` for
+  each URI added and `resources/unsubscribe` for each URI dropped while another
+  stays watched. When the last one goes, the worker stops and closes its
+  connection instead, which ends the server's subscriptions with it. A refused
+  subscribe is reported `unavailable` with the server's reason, cut at 256
+  scalars.
+
+Each worker reports `connecting`, `listening`, or `unavailable` with a reason
+for the URIs it watches, which `mcp.resources.subscriptions()` shows.
+
+### Wakes
+
+An update reaches every subscription to its URI and to the URIs above it, since
+an update "might be a sub-resource of the one that the client actually
+subscribed to" (2026-07-28 schema, `ResourceUpdatedNotificationParams`): a
+subscription to `file:///docs` hears of `file:///docs/a.md`, not of
+`file:///docsy`. An update whose URI is not one albedo keeps, or that no watched
+URI covers, is dropped. The worker gathers updates for a second from the first,
+to at most 256 URIs (`pending_limit`; past it an update is dropped, and the wake
+logs how many), then `resources_ledger.post` wakes each session it reaches once
+per URI, as conversation from `input.Outside("mcp:<server>")`:
+
+    [mcp:<server> uri="<uri>"]
+    resource updated
+
+The letter waits for the running turn to end, and a newer update to the same URI
+replaces one still waiting (an `input.Latest` key), so a burst during a long
+turn is one wake. The posting transaction checks that the subscription is still
+stored and that the session still takes MCP events, so an unsubscribe wins over
+a late update. A session whose inbox is full misses the update, which is logged;
+every other session it reaches is still woken. Nothing replays an update sent
+while no listener was connected.
+
 ## Catalogue policy and cache
 
 [`catalogue.gleam`](src/albedo_ext_mcp/catalogue.gleam) owns filtering,
@@ -458,8 +541,9 @@ newer catalogue.
 `await mcp.call(name, arguments=None, **kwargs)` calls an advertised name or
 `server/tool`. Boot-time catalogues also mint
 `await mcp.<server>.<tool>(**args)`. `mcp.events` holds the session's
-[Events subscriptions](#upstream-events) and their filters, and `mcp.channels`
-its [channel subscriptions](#channel-notifications). See
+[Events subscriptions](#upstream-events) and their filters, `mcp.channels` its
+[channel subscriptions](#channel-notifications), and `mcp.resources` its
+[resource subscriptions](#resource-subscriptions). See
 [`mcp.py`](../../python/albedo_plugins/mcp.py). The code that saves, rebuilds,
 and runs a filter is
 [`mcp_filters.py`](../../python/albedo_plugins/mcp_filters.py), which `mcp.py`

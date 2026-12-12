@@ -96,6 +96,7 @@ fn binding_instructions(name: String) -> List(String) {
       mcp.binding_instructions,
       mcp.event_instructions,
       mcp.channel_instructions,
+      mcp.resource_instructions,
     ]
     _ -> []
   }

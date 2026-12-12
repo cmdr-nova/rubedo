@@ -166,6 +166,28 @@ listening, apart from the one the session's tool calls use, so a stdio channel
 server runs twice. If the server cannot run twice (it binds a port, or polls a
 bot account), run it once yourself and connect it as a socket or HTTP server.
 
+## Watch a server's resources
+
+A server that lets clients subscribe to its resources (its capabilities declare
+`resources.subscribe`) can wake a session when one changes, such as a config
+file, a document, or a build status. Nothing needs turning on in the settings.
+Ask the agent, in the session that should hear of it:
+
+> Watch the deploy status resource on the ops server and tell me when it
+> changes.
+
+The agent subscribes with `mcp.resources.subscribe(server, uri)`. Only that
+session is woken, when it is idle or after its running turn, and a burst of
+changes to one resource wakes it once. The wake names the server and the
+resource; the agent reads the new content itself. Ask it to stop watching when
+you are done.
+
+Albedo keeps one connection of its own per server for watching, apart from the
+ones the sessions' tool calls use, so a stdio server runs once more. A stdio
+server that sends a change only to the connection that made it cannot reach the
+watcher's connection; connect such a server over HTTP or a socket, where every
+connection reaches the same server.
+
 ## Use a server's tools
 
 Once a server is connected, describe the task rather than tool names. The agent
