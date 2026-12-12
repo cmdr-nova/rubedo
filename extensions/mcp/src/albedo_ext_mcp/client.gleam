@@ -20,6 +20,7 @@ import albedo_ext_mcp/client_protocol.{
 import albedo_ext_mcp/client_subscriptions.{
   type ResourceNotice, type Step, type Subscriptions,
 }
+import albedo_ext_mcp/held_requests
 import albedo_ext_mcp/http
 import albedo_ext_mcp/jsonrpc.{type Incoming, type Rejection}
 import albedo_http/buffered
@@ -137,6 +138,10 @@ pub type Failure {
   Unauthorized(reason: String)
 }
 
+/// What a held request reports to its listener (see `hold`).
+pub type Streamed =
+  held_requests.Streamed(Failure)
+
 pub opaque type Client {
   /// `opened` is the `server/discover` or `initialize` result; `modern` says
   /// which, because only a 2026-07-28 server negotiates extensions per
@@ -159,17 +164,36 @@ type Message {
   WatchEvents(changed: fn() -> Nil)
   /// Hand each channel event the server pushes to `notify`.
   WatchChannel(notify: fn(channels_wire.Event) -> Nil)
+  /// Hold a request open, handing its stream to `notify`; replies its id.
+  Hold(
+    method: String,
+    params: String,
+    headers: List(#(String, String)),
+    extensions: List(String),
+    intake: held_requests.Intake,
+    notify: fn(Streamed) -> Nil,
+    reply: Subject(Int),
+  )
+  /// The listener of a held request took one notification of `size` bytes.
+  Taken(id: Int, size: Int)
+  /// Cancel a held request, replying once it is.
+  CancelHold(id: Int, reason: String, reply: Subject(Nil))
+  /// A held request's HTTP stream ended.
+  StreamEnded(id: Int, end: http.StreamEnd)
   Transfer(owner: Pid, reply: Subject(Result(Nil, Nil)))
   OwnerDown
   Close
   FromChannel(Channel)
   /// The session id an HTTP response assigned.
   Session(id: String)
-  Received(messages: List(Incoming))
+  /// The messages of one frame, and its size in bytes.
+  Received(messages: List(Incoming), size: Int)
   /// A worker finished its POST; `id` is the request it carried, if any.
   Posted(worker: Pid, id: Option(Int), outcome: http.Outcome)
   /// A worker's POST was refused for want of a sign-in.
   Denied(worker: Pid, id: Option(Int), reason: String)
+  /// A long-lived HTTP stream could not pass its authorization challenge.
+  StreamDenied(reason: String)
   /// The stream `worker` held for the server's own messages ended.
   Listened(worker: Pid, end: http.StreamEnd)
   Relisten
@@ -267,6 +291,8 @@ type State {
     owner_monitors: List(process.Monitor),
     /// POST workers carrying no request id; they end in `shut` too.
     anonymous_workers: List(Pid),
+    /// Requests held open.
+    held: held_requests.Holds(Failure),
     /// The generation and timer of the latest resource rewatch backoff.
     rewatch_generation: Int,
     rewatch_timer: Option(process.Timer),
@@ -532,6 +558,49 @@ fn send_call(
   }
 }
 
+/// Sends one request that stays open, as `events/stream` does, and returns
+/// its id. Unlike `request` it has no timeout: `notify` gets each
+/// notification tagged with the id, then `Ended` once, from the client's own
+/// process, so it should only send a message on. The listener reports each
+/// notification it takes with `taken`; one that falls behind `intake` has
+/// the request cancelled. `cancel_hold` ends it early.
+pub fn hold(
+  client: Client,
+  method: String,
+  params: String,
+  parameters: List(#(String, String)),
+  extensions: List(String),
+  intake: held_requests.Intake,
+  notify: fn(Streamed) -> Nil,
+) -> Result(Int, Failure) {
+  case
+    actor_call.try_call(client.subject, 5000, fn(reply) {
+      Hold(method, params, parameters, extensions, intake, notify, reply)
+    })
+  {
+    Ok(id) -> Ok(id)
+    Error(actor_call.TimedOut) -> Error(Timeout)
+    Error(actor_call.CalleeDown) -> Error(Lost("the MCP connection closed"))
+  }
+}
+
+/// Tells the client that the listener of held request `id` took one
+/// notification of `size` bytes, which makes room for another.
+pub fn taken(client: Client, id: Int, size: Int) -> Nil {
+  process.send(client.subject, Taken(id, size))
+}
+
+/// Cancels a held request: over HTTP by aborting its stream, otherwise with
+/// `notifications/cancelled` giving `reason`. Once this returns, everything
+/// the listener will hear has been sent to it.
+pub fn cancel_hold(client: Client, id: Int, reason: String) -> Nil {
+  let _cancelled =
+    actor_call.try_call(client.subject, 5000, fn(reply) {
+      CancelHold(id, reason, reply)
+    })
+  Nil
+}
+
 /// Every item of a paginated list such as `tools/list`, following
 /// `nextCursor`; `key` names the items in each page. Each page has `timeout`.
 pub fn list(
@@ -620,6 +689,7 @@ fn run(
           session:,
           owner_monitors: owner_monitors,
           anonymous_workers: [],
+          held: held_requests.new(),
           rewatch_generation: 0,
           rewatch_timer: None,
         )
@@ -693,6 +763,7 @@ fn loop(state: State) -> Nil {
         Ok(state) -> loop(state)
         Error(Nil) -> shut(state, NeedsSignIn(reason))
       }
+    StreamDenied(reason) -> shut(state, NeedsSignIn(reason))
     message ->
       case handle(state, message) {
         Ok(state) -> loop(state)
@@ -771,6 +842,25 @@ fn handle(state: State, message: Message) -> Result(State, String) {
         state.era,
       )
     Expired(id) -> expire(state, id)
+    Hold(method, params, headers, extensions, intake, notify, reply) ->
+      hold_request(
+        state,
+        method,
+        params,
+        headers,
+        extensions,
+        intake,
+        notify,
+        reply,
+      )
+    Taken(id, size) ->
+      Ok(State(..state, held: held_requests.took(state.held, id, size)))
+    CancelHold(id, reason, reply) -> {
+      let state = cancel_held(state, id, reason)
+      process.send(reply, Nil)
+      state
+    }
+    StreamEnded(id, end) -> held_ended(state, id, end)
     Watch(changed) -> Ok(State(..state, changed: Some(changed)))
     WatchEvents(changed) -> Ok(State(..state, events_changed: Some(changed)))
     WatchChannel(notify) -> {
@@ -786,11 +876,11 @@ fn handle(state: State, message: Message) -> Result(State, String) {
     FromChannel(Closed) -> Error("the MCP server closed the connection")
     FromChannel(Other) -> Ok(state)
     Session(id) -> Ok(apply_session(state, id))
-    Received(messages) -> list.try_fold(messages, state, receive)
+    Received(messages, size) -> received(state, messages, size)
     Posted(worker, id, outcome) ->
       posted(retire_post(state, worker, id), id, outcome)
     // `loop` answers these itself, since one can end the connection.
-    Denied(..) -> Ok(state)
+    Denied(..) | StreamDenied(_) -> Ok(state)
     Listened(worker, end) -> listened(state, worker, end)
     Relisten -> relisten(state)
     Unacknowledged(id, failures) ->
@@ -977,7 +1067,9 @@ fn current_token(auth: Option(Auth)) -> Option(String) {
 
 fn sink(owner: Subject(Message)) -> http.Sink {
   http.Sink(
-    received: fn(messages) { process.send(owner, Received(messages)) },
+    received: fn(messages, size) {
+      process.send(owner, Received(messages, size))
+    },
     session: fn(id) { process.send(owner, Session(id)) },
   )
 }
@@ -1052,6 +1144,88 @@ fn abandon(state: State, id: Int) -> State {
   }
 }
 
+/// Sends a request that stays open until its result or a cancel. Over HTTP a
+/// worker holds its stream with no deadline, as it holds the server's own.
+fn hold_request(
+  state: State,
+  method: String,
+  params: String,
+  parameters: List(#(String, String)),
+  extensions: List(String),
+  intake: held_requests.Intake,
+  notify: fn(Streamed) -> Nil,
+  reply: Subject(Int),
+) -> Result(State, String) {
+  let id = state.next_id
+  process.send(reply, id)
+  let #(params, headers) =
+    protocol.framed(
+      state.era,
+      method,
+      params,
+      parameters,
+      extensions,
+      state.session,
+    )
+  let frame = jsonrpc.request(id, method, params)
+  let state = State(..state, next_id: id + 1)
+  let how = http.Subscribe(frame, id)
+  let worker =
+    stream(state, how, headers, intake.notice_bytes, StreamEnded(id, _))
+  let held = held_requests.add(state.held, id, notify, worker, intake)
+  let state = State(..state, held:)
+  case worker {
+    Some(_) -> Ok(state)
+    None -> send(state, Some(id), frame, [], 0)
+  }
+}
+
+/// Forgets a held request without telling its listener: over HTTP by ending
+/// its stream's worker, otherwise by telling the server.
+fn cancel_held(state: State, id: Int, reason: String) -> Result(State, String) {
+  let #(held, released) = held_requests.release(state.held, id)
+  let state = State(..state, held:)
+  case released {
+    held_requests.Streaming(worker) -> {
+      held_requests.end_worker(worker)
+      Ok(state)
+    }
+    held_requests.Channelled -> cancel(state, id, reason)
+    held_requests.Unheld -> Ok(state)
+  }
+}
+
+/// A held request's HTTP stream ended. A result it carried has already
+/// reached the listener, so one still held ended without one. A 404 for the
+/// session ends the connection, as it does for any other request.
+fn held_ended(
+  state: State,
+  id: Int,
+  end: http.StreamEnd,
+) -> Result(State, String) {
+  case end {
+    http.StreamSessionGone -> Error("the MCP server ended the session")
+    _ -> {
+      let outcome = Error(Lost(held_requests.ended_reason(end)))
+      Ok(State(..state, held: held_requests.finish(state.held, id, outcome)))
+    }
+  }
+}
+
+/// Hands a notification to the held request it is tagged with. One that
+/// overruns its listener cancels that request.
+fn tagged(
+  state: State,
+  method: String,
+  params: Dynamic,
+  size: Int,
+) -> Result(State, String) {
+  case held_requests.deliver(state.held, method, params, size, Lost) {
+    Ok(held) -> Ok(State(..state, held:))
+    Error(#(id, reason)) -> cancel_held(state, id, reason)
+  }
+}
+
 /// Adds one channel message's bytes to the frame arriving, and decodes the
 /// frame once its newline ends it.
 fn line(
@@ -1062,15 +1236,31 @@ fn line(
   use step <- result.try(protocol.append_line(state.frames, bytes, complete))
   case step {
     protocol.Partial(frames) -> Ok(State(..state, frames:))
-    protocol.Complete(frames, messages) ->
-      list.try_fold(messages, State(..state, frames:), receive)
+    protocol.Complete(frames, messages, size) ->
+      received(State(..state, frames:), messages, size)
   }
 }
 
-fn receive(state: State, message: Incoming) -> Result(State, String) {
+/// Handles the messages of one frame of `size` bytes.
+fn received(
+  state: State,
+  messages: List(Incoming),
+  size: Int,
+) -> Result(State, String) {
+  list.try_fold(messages, state, fn(state, message) {
+    receive(state, message, size)
+  })
+}
+
+fn receive(
+  state: State,
+  message: Incoming,
+  size: Int,
+) -> Result(State, String) {
   let subscriptions = state.subscriptions
   use <- bool.guard(
-    client_subscriptions.foreign(subscriptions, state.era, message),
+    !held_requests.tagged(state.held, message)
+      && client_subscriptions.foreign(subscriptions, state.era, message),
     Ok(state),
   )
   case message {
@@ -1114,7 +1304,7 @@ fn receive(state: State, message: Incoming) -> Result(State, String) {
     // leaves this process.
     jsonrpc.Notification("notifications/claude/channel", params) ->
       Ok(receive_channel(state, params))
-    jsonrpc.Notification(_, _) -> Ok(state)
+    jsonrpc.Notification(method, params) -> tagged(state, method, params, size)
   }
 }
 
@@ -1124,9 +1314,11 @@ fn receive_response(
   outcome: Result(Dynamic, Rejection),
 ) -> Result(State, String) {
   case dict.get(state.pending, id) {
-    Error(Nil) ->
+    Error(Nil) -> {
+      let held = held_requests.finish(state.held, id, completed(outcome))
       client_subscriptions.answered(state.subscriptions, id, outcome)
-      |> advance(state, _)
+      |> advance(State(..state, held:), _)
+    }
     Ok(Pending(Caller(reply), _)) -> {
       process.send(reply, completed(outcome))
       Ok(forget(state, id))
@@ -1385,7 +1577,7 @@ fn listen(state: State, failures: Int) -> State {
         _ -> #(http.Get(state.last_event), [], state)
       }
       let ended = fn(end) { Listened(process.self(), end) }
-      case stream(state, how, headers, ended) {
+      case stream(state, how, headers, http.max_message_bytes, ended) {
         Some(worker) -> State(..state, listener: Listening(worker, failures))
         None -> state
       }
@@ -1407,7 +1599,9 @@ fn open_resources(
   let #(frame, headers) =
     protocol.resource_subscription(state.era, uris, id, state.session)
   let state = State(..state, next_id: id + 1)
-  let worker = stream(state, http.Subscribe(frame, id), headers, Watched(id, _))
+  let how = http.Subscribe(frame, id)
+  let worker =
+    stream(state, how, headers, http.max_message_bytes, Watched(id, _))
   let subscriptions =
     client_subscriptions.opened(state.subscriptions, id, uris, worker)
   let state = State(..state, subscriptions:)
@@ -1417,12 +1611,14 @@ fn open_resources(
   }
 }
 
-/// Over HTTP, starts a worker that holds the stream `how` opens and tells
-/// this client how it `ended`. A byte channel has no streams of its own.
+/// Over HTTP, starts a worker that holds the stream `how` opens, reading
+/// messages of at most `limit` bytes, and tells this client how it `ended`.
+/// A byte channel has no streams of its own.
 fn stream(
   state: State,
   how: http.Listen,
   headers: List(#(String, String)),
+  limit: Int,
   ended: fn(http.StreamEnd) -> Message,
 ) -> Option(Pid) {
   case state.link {
@@ -1434,9 +1630,17 @@ fn stream(
       let sink = sink(owner)
       Some(
         spawn_routed(fn() {
-          let headers = protocol.bearer(headers, current_token(auth))
-          let end = http.listen(url, headers, how, in_session, sink)
-          process.send(owner, ended(end))
+          let auth_callbacks =
+            option.map(auth, fn(auth) { #(auth.token, auth.challenged) })
+          let stream = fn(headers) {
+            http.listen(url, headers, how, in_session, sink, limit)
+          }
+          let result =
+            protocol.authorized_stream(auth_callbacks, headers, stream)
+          process.send(owner, case result {
+            Ok(end) -> ended(end)
+            Error(reason) -> StreamDenied(reason)
+          })
         }),
       )
     }
@@ -1576,6 +1780,7 @@ fn shut(state: State, failure: StartError) -> Nil {
     Some(opening) -> process.send(opening.started, Error(failure))
     None -> Nil
   }
+  held_requests.shut(state.held, Error(Lost(failure.reason)))
   case state.listener {
     Listening(worker, _) -> {
       process.unlink(worker)

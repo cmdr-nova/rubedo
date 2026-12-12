@@ -81,7 +81,8 @@ pub type Frames {
 /// Result of appending one chunk to the arriving byte-channel frame.
 pub type LineStep {
   Partial(frames: Frames)
-  Complete(frames: Frames, messages: List(Incoming))
+  /// `size` is the frame's, in bytes.
+  Complete(frames: Frames, messages: List(Incoming), size: Int)
 }
 
 /// Next step after receiving the answer to `server/discover`.
@@ -294,10 +295,11 @@ fn with_session(params: String, session: Option(Identity)) -> String {
 }
 
 /// What `Mcp-Name` carries: the tool, prompt, or event type name, or the
-/// resource URI. `events/poll` names the event type it subscribes to.
+/// resource URI. `events/poll` and `events/stream` name the event type they
+/// subscribe to.
 fn named(method: String, params: String) -> Option(String) {
   let key = case method {
-    "tools/call" | "prompts/get" | "events/poll" -> Ok("name")
+    "tools/call" | "prompts/get" | "events/poll" | "events/stream" -> Ok("name")
     "resources/read" -> Ok("uri")
     _ -> Error(Nil)
   }
@@ -375,6 +377,56 @@ fn authorized_with(
   }
 }
 
+/// Opens a long-lived stream with the sign-in token. A challenge after a
+/// 401 refreshes once; a remaining challenge records the sign-in reason.
+pub fn authorized_stream(
+  auth: Option(
+    #(
+      fn(Option(String)) -> Result(Option(String), String),
+      fn(Int, String) -> String,
+    ),
+  ),
+  headers: List(#(String, String)),
+  stream: fn(List(#(String, String))) -> http.StreamEnd,
+) -> Result(http.StreamEnd, String) {
+  case auth {
+    None ->
+      case stream(headers) {
+        http.StreamChallenged(_, _) -> Ok(http.Unsupported)
+        end -> Ok(end)
+      }
+    Some(#(token, challenged)) ->
+      authorized_stream_with(token, challenged, headers, stream)
+  }
+}
+
+fn authorized_stream_with(
+  token_fn: fn(Option(String)) -> Result(Option(String), String),
+  challenged_fn: fn(Int, String) -> String,
+  headers: List(#(String, String)),
+  stream: fn(List(#(String, String))) -> http.StreamEnd,
+) -> Result(http.StreamEnd, String) {
+  use token <- result.try(token_fn(None))
+  case stream(bearer(headers, token)), token {
+    http.StreamChallenged(401, _), Some(refused) -> {
+      use fresh <- result.try(token_fn(Some(refused)))
+      unchallenged(stream(bearer(headers, fresh)), challenged_fn)
+    }
+    end, _ -> unchallenged(end, challenged_fn)
+  }
+}
+
+fn unchallenged(
+  end: http.StreamEnd,
+  challenged_fn: fn(Int, String) -> String,
+) -> Result(http.StreamEnd, String) {
+  case end {
+    http.StreamChallenged(status, challenge) ->
+      Error(challenged_fn(status, challenge))
+    end -> Ok(end)
+  }
+}
+
 pub fn bearer(
   headers: List(#(String, String)),
   token: Option(String),
@@ -410,7 +462,7 @@ pub fn append_line(
         Ok(text) -> jsonrpc.decode(text) |> result.unwrap([])
         Error(Nil) -> []
       }
-      Ok(Complete(empty, messages))
+      Ok(Complete(empty, messages, size))
     }
   }
 }

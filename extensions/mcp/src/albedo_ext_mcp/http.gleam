@@ -37,10 +37,11 @@ const max_retry_ms = 30_000
 /// How long the long-lived stream waits for its response headers.
 const listen_open_ms = 10_000
 
-/// Where a worker hands what it read: the messages, and a session id the
-/// server assigned.
+/// Where a worker hands what it read: the messages of one JSON body or SSE
+/// event with that frame's size in bytes, and a session id the server
+/// assigned.
 pub type Sink {
-  Sink(received: fn(List(Incoming)) -> Nil, session: fn(String) -> Nil)
+  Sink(received: fn(List(Incoming), Int) -> Nil, session: fn(String) -> Nil)
 }
 
 pub type Outcome {
@@ -101,6 +102,9 @@ type Exchange {
     /// Absolute monotonic ms, or None for a stream that may stay quiet.
     deadline: Option(Int),
     sink: Sink,
+    /// The most one JSON body or SSE event may take, checked before it is
+    /// decoded.
+    max_bytes: Int,
   )
 }
 
@@ -118,7 +122,8 @@ pub fn post(
   sink: Sink,
 ) -> Outcome {
   let deadline = albedo_clock.monotonic_ms() + albedo_clock.delay_ms(timeout)
-  let exchange = Exchange(url, headers, in_session, Some(deadline), sink)
+  let exchange =
+    Exchange(url, headers, in_session, Some(deadline), sink, max_message_bytes)
   case
     albedo_http.open(
       network_context.connection_options(),
@@ -209,7 +214,7 @@ fn resumed(
     // The server took the resumption but sent nothing: try again.
     _, True -> Ended(Progress(..progress, events: 0))
     _, False ->
-      case events(exchange, connection, id, sse.new(max_message_bytes), 0) {
+      case events(exchange, connection, id, sse.new(exchange.max_bytes), 0) {
         Ended(next) if next.last_event == "" ->
           Ended(Progress(..next, last_event: progress.last_event))
         read -> read
@@ -218,15 +223,17 @@ fn resumed(
 }
 
 /// Opens the stream a server sends its own messages on and reads it until
-/// it ends. It may stay quiet for as long as the connection lives.
+/// it ends. It may stay quiet for as long as the connection lives. A message
+/// over `max_bytes` breaks the stream before it is decoded.
 pub fn listen(
   url: String,
   headers: List(#(String, String)),
   how: Listen,
   in_session: Bool,
   sink: Sink,
+  max_bytes: Int,
 ) -> StreamEnd {
-  let exchange = Exchange(url, headers, in_session, None, sink)
+  let exchange = Exchange(url, headers, in_session, None, sink, max_bytes)
   let #(opened, id, last_event) = case how {
     Get(last_event) -> #(
       albedo_http.open_method(
@@ -285,7 +292,7 @@ fn read_listen(
       refused(exchange, connection, status, final, challenge)
     _, True, _ -> Ended(Progress(last_event, None, 0))
     _, False, True ->
-      events(exchange, connection, id, sse.new(max_message_bytes), 0)
+      events(exchange, connection, id, sse.new(exchange.max_bytes), 0)
     // A JSON body answers the subscription at once; GET must stream.
     _, False, False -> read_listen_body(exchange, connection, id, status)
   }
@@ -344,7 +351,7 @@ fn respond(
     _ if final -> Answered
     _ ->
       case is_stream(content) {
-        True -> events(exchange, connection, id, sse.new(max_message_bytes), 0)
+        True -> events(exchange, connection, id, sse.new(exchange.max_bytes), 0)
         False -> {
           use _ <- result_read(body(exchange, connection))
           Answered
@@ -481,7 +488,7 @@ fn collect(
       let size = size + bit_array.byte_size(bytes)
       let collected = bytes_tree.append(collected, bytes)
       use <- bool.guard(
-        when: size > max_message_bytes,
+        when: size > exchange.max_bytes,
         return: Error(Failed("the MCP response is too large")),
       )
       case final {
@@ -574,7 +581,7 @@ fn deliver(sink: Sink, text: String, id: Option(Int)) -> Bool {
   case jsonrpc.decode(text) {
     Error(Nil) -> False
     Ok(messages) -> {
-      sink.received(messages)
+      sink.received(messages, string.code_unit_size(text))
       list.any(messages, fn(message) {
         case message, id {
           jsonrpc.Response(answered, _), Some(id) -> answered == id

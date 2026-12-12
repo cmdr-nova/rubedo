@@ -7,10 +7,14 @@
 //// results; or losing original params or notification fields.
 
 import albedo_ext_mcp/client_protocol as protocol
+import albedo_ext_mcp/http
 import albedo_property
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/process
+import gleam/int
 import gleam/json
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string_tree
@@ -196,4 +200,37 @@ fn should_reconnect(
   let assert protocol.Reconnect("", got_failures, got_wait) = decision
   assert got_failures == failures
   assert got_wait == wait
+}
+
+pub fn stream_authorization_refreshes_a_refused_token_test() -> Nil {
+  let token_calls = process.new_subject()
+  let stream_calls = process.new_subject()
+  let token_fn = fn(refused) {
+    process.send(token_calls, refused)
+    case refused {
+      None -> Ok(Some("stale"))
+      Some("stale") -> Ok(Some("fresh"))
+      Some(_) -> Ok(None)
+    }
+  }
+  let challenged_fn = fn(status, value) {
+    "challenge " <> int.to_string(status) <> " " <> value
+  }
+  let stream = fn(headers) {
+    process.send(stream_calls, headers)
+    case list.key_find(headers, "authorization") {
+      Ok("Bearer stale") -> http.StreamChallenged(401, "Bearer")
+      Ok("Bearer fresh") -> http.Closed
+      _ -> http.StreamChallenged(401, "Bearer")
+    }
+  }
+  let assert Ok(http.Closed) =
+    protocol.authorized_stream(Some(#(token_fn, challenged_fn)), [], stream)
+  let assert Ok(None) = process.receive(token_calls, 0)
+  let assert Ok(Some("stale")) = process.receive(token_calls, 0)
+  let assert Ok([#("authorization", "Bearer stale")]) =
+    process.receive(stream_calls, 0)
+  let assert Ok([#("authorization", "Bearer fresh")]) =
+    process.receive(stream_calls, 0)
+  Nil
 }
