@@ -1,5 +1,6 @@
 /// A slow first start and a bounded restart are timing races E2E cannot
 /// set up on demand.
+import albedo/http/http_api
 import albedo/http/listener
 import albedo/lifecycle/server
 import albedo_clock
@@ -12,8 +13,9 @@ import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/http/request
 import gleam/http/response
+import gleam/int
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/otp/actor
 import gleam/otp/static_supervisor
 import gleam/result
@@ -412,6 +414,73 @@ pub fn a_request_that_says_close_closes_the_connection_test_() -> albedo_propert
     == Error(atom.to_dynamic(atom.create("closed")))
   let _ = tcp_close(socket)
   process.kill(started.pid)
+}
+
+/// A client that writes its whole body before it reads, as API clients do,
+/// must read the 413 for an oversized body rather than a reset: the server
+/// reads and discards the rest first, whether the body declares its length
+/// or arrives chunked.
+pub fn an_oversized_body_is_answered_after_it_is_discarded_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(60)
+  let port = free_port()
+  let assert Ok(started) =
+    mist.new(oversized)
+    |> mist.bind("127.0.0.1")
+    |> mist.port(port)
+    |> mist.after_start(fn(_, _, _) { Nil })
+    |> mist.start
+  process.unlink(started.pid)
+  let body = <<0:size(8_388_608)-unit(8)>>
+  let fixed =
+    bit_array.concat([
+      <<"POST / HTTP/1.1\r\nhost: x\r\ncontent-length: 8388608\r\n\r\n":utf8>>,
+      body,
+    ])
+  assert string.starts_with(written_then_read(port, fixed), "HTTP/1.1 413")
+  let chunk = <<"100000\r\n":utf8, 0:size(1_048_576)-unit(8), "\r\n":utf8>>
+  let chunked =
+    bit_array.concat([
+      <<
+        "POST / HTTP/1.1\r\nhost: x\r\ntransfer-encoding: chunked\r\n\r\n":utf8,
+      >>,
+      ..list.append(list.repeat(chunk, 8), [<<"0\r\n\r\n":utf8>>])
+    ])
+  assert string.starts_with(written_then_read(port, chunked), "HTTP/1.1 413")
+  process.kill(started.pid)
+}
+
+/// Refuses a body over 1000 bytes with 413 once the rest is discarded.
+fn oversized(
+  req: request.Request(mist.Connection),
+) -> response.Response(mist.ResponseData) {
+  let declared =
+    request.get_header(req, "content-length")
+    |> result.try(int.parse)
+    |> option.from_result
+  let too_large = case declared {
+    Some(length) -> length > 1000
+    None -> http_api.read_chunked(req.body, 1000) == Error(mist.ExcessBody)
+  }
+  case too_large {
+    True -> {
+      http_api.discard(req.body, declared, 64_000_000)
+      response.new(413)
+      |> response.set_header("connection", "close")
+      |> response.set_body(mist.Bytes(bytes_tree.from_string("too large")))
+    }
+    False -> hello(req)
+  }
+}
+
+/// Writes all of `request` before reading, and answers what came back. A
+/// client like httpc fails the whole request when its write fails, so the
+/// write must succeed too.
+fn written_then_read(port: Int, request: BitArray) -> String {
+  let assert Ok(socket) = connect(port)
+  assert tcp_send(socket, request) == atom.to_dynamic(atom.create("ok"))
+  let answer = tcp_recv(socket, 0, 10_000) |> result.map(bit_string)
+  let _ = tcp_close(socket)
+  result.unwrap(answer, "")
 }
 
 fn bit_string(bits: BitArray) -> String {

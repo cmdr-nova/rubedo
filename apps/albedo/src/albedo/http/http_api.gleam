@@ -164,6 +164,41 @@ pub fn read_chunked(
   }
 }
 
+/// Reads and discards the rest of a body the daemon refused: `remaining`
+/// bytes of a body of known length, or, for a chunked one, until the client
+/// pauses for a second. At most `cap` bytes are read, within 30 seconds;
+/// past either the connection closes with the rest unread.
+pub fn discard(
+  connection: mist.Connection,
+  remaining: Option(Int),
+  cap: Int,
+) -> Nil {
+  case body_source(connection) {
+    Error(Nil) -> Nil
+    Ok(#(buffered, receive)) -> {
+      let goal = case remaining {
+        Some(length) -> int.min(length - bit_array.byte_size(buffered), cap)
+        None -> cap
+      }
+      discarding(receive, goal, albedo_clock.monotonic_ms() + 30_000)
+    }
+  }
+}
+
+fn discarding(
+  receive: fn(Int, Int) -> Result(BitArray, Dynamic),
+  goal: Int,
+  deadline: Int,
+) -> Nil {
+  let wait = int.min(1000, deadline - albedo_clock.monotonic_ms())
+  use <- bool.guard(goal <= 0 || wait <= 0, Nil)
+  case receive(0, wait) {
+    Ok(bytes) ->
+      discarding(receive, goal - bit_array.byte_size(bytes), deadline)
+    Error(_) -> Nil
+  }
+}
+
 /// Decode a chunked body of at most `limit` bytes from the bytes already
 /// `buffered` and then `receive(amount, timeout_ms)`, within 15 seconds.
 /// Answers the body and the bytes that followed its trailers. `read_chunked`

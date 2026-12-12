@@ -670,6 +670,10 @@ fn admitted(
   }
   case compressed, parse_body_length(req.headers, admission.body_limit) {
     Error(_), _ -> refuse(refusal.failure(refusal.UnsupportedEncoding))
+    Ok(_), Error(BodyTooLarge) -> {
+      unread(admission, req, declared_length(req.headers))
+      refuse(body_length_failure(BodyTooLarge))
+    }
     Ok(_), Error(reason) -> refuse(body_length_failure(reason))
     Ok(compressed), Ok(length) ->
       admitted_body(admission, req, compressed, length, refuse, next)
@@ -721,8 +725,37 @@ fn admitted_body(
     }
     Error(mist.MalformedBody) ->
       refuse(sdk_http_api.invalid("invalid request body"))
-    Error(mist.ExcessBody) ->
+    Error(mist.ExcessBody) -> {
+      unread(admission, req, None)
       refuse(refusal.failure(refusal.RequestBodyTooLarge))
+    }
+  }
+}
+
+/// Discards the rest of an oversized body sent to a relay route, so a client
+/// that writes its whole body before it reads, as most API clients do, reads
+/// the 413 rather than a reset connection. Other routes close unread.
+fn unread(
+  admission: extension.Admission,
+  req: request.Request(mist.Connection),
+  remaining: Option(Int),
+) -> Nil {
+  case admission {
+    extension.RelayAdmission(body_limit:, ..) ->
+      http_api.discard(req.body, remaining, 4 * body_limit)
+    extension.Admission(..) -> Nil
+  }
+}
+
+/// The Content-Length a request declares, when it declares one number.
+fn declared_length(headers: List(#(String, String))) -> Option(Int) {
+  case
+    list.filter(headers, fn(header) {
+      string.lowercase(header.0) == "content-length"
+    })
+  {
+    [#(_, value)] -> int.parse(string.trim(value)) |> option.from_result
+    _ -> None
   }
 }
 
@@ -855,6 +888,7 @@ fn relay_error(
   sdk_http_api.reply(
     status,
     json.object([
+      #("type", json.string("error")),
       #(
         "error",
         json.object([
