@@ -702,11 +702,13 @@ rendering. Keep operations and schemas typed without JSON text round trips
 ([typed Gleam](../../robot-docs/contributing.md#write-gleam-and-keep-values-typed)).
 
 Tool and resource list failures fail discovery, while resource templates and
-prompts become empty on failure. A server that lists one tool name more than
-once keeps the first and logs a warning. No catalogue size fails discovery or
-preparation. Discovery reads each list a page at a time (`client.fold_pages`)
-and stops asking for pages once it has kept what a session may hold of a server,
-so neither a listing nor its kept catalogue grows past these budgets:
+prompts become empty on failure, unless the server refused them for want of a
+sign-in, which asks for one as a refused tool list does. A server that lists one
+tool name more than once keeps the first and logs a warning. No catalogue size
+fails discovery or preparation. Discovery reads each list a page at a time
+(`client.fold_pages`) and stops asking for pages once it has kept what a session
+may hold of a server, so neither a listing nor its kept catalogue grows past
+these budgets:
 
 - tools: one more than 10,000, so the bounds can tell there were more, and at
   most 16 MiB of what they cost (`catalogue.cost`: each definition as JSON with

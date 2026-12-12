@@ -11,13 +11,6 @@ client:
   # a local daemon has no https URL to host one, so it registers with DCR.
   - auth/basic-cimd:cimd-client-id-used
 
-  # adapter limit: one dial. A 401 during discovery fails it as "discovery
-  # failed" (catalogue.discover drops the Unauthorized), so this dial never
-  # asks for a sign-in; the daemon's next probe does, and a second dial
-  # re-registers with the new authorization server and passes every SEP-2352
-  # check.
-  - auth/authorization-server-migration:sep-2352-reregister-on-as-change
-
   # suite disagrees with spec (2026-07-28 basic/patterns/mrtr, servers MUST NOT
   # send inputRequests the client has not declared): albedo declares no
   # elicitation and never retries an InputRequiredResult, yet the fixture asks

@@ -799,6 +799,64 @@ fn prepare_attempt(
   #(preparer, closer, link, connector)
 }
 
+/// A discovery refused for want of a sign-in reaches the caller: `connect`
+/// returns that refusal after closing the client it opened, and a check
+/// dial answers the call waiting on it with NeedsSignIn, not Unavailable.
+pub fn a_discovery_sign_in_refusal_reaches_the_caller_test() -> Nil {
+  let opened = process.new_subject()
+  let refusing =
+    endpoint.Seams(..endpoint.seams(), discover: fn(server) {
+      process.send(opened, endpoint.pid(server))
+      Error(endpoint.SignIn("sign in again"))
+    })
+  endpoint.connect(
+    "a",
+    server_config(),
+    no_secrets(),
+    endpoint.Owner(process.self()),
+    None,
+    refusing,
+  )
+  |> should.equal(Error(endpoint.SignIn("sign in again")))
+  let assert Ok(client_pid) = process.receive(opened, 5000)
+  assert_down(resources([client_pid]))
+
+  let runtime = mcp_owner_support.start_runtime()
+  let at = process.new_subject()
+  let seams =
+    endpoint.Seams(..endpoint.seams(), discover: fn(server) {
+      hold(at, "discover", [endpoint.pid(server)])
+      Error(endpoint.SignIn("sign in again"))
+    })
+  let preparer =
+    start_preparer(runtime, fn(owner) {
+      bundle.prepare_overlay_with(
+        seams,
+        overlay(["a"], None),
+        "",
+        stale_catalogue,
+        fn(_, _, _) { Nil },
+        owner,
+        None,
+      )
+    })
+  let assert #(Ok(prepared), _) = prepared(preparer)
+  let closer = bundle.closer(prepared)
+  let link = only_link(closer)
+  mcp_owner_support.on_runtime(runtime, fn() { bundle.adopt(closer) })
+  |> should.equal(Ok(Nil))
+  let discovering = held(at, "discover")
+  let reply = process.new_subject()
+  process.send(connection.inbox(link), connection.Request(reply))
+  // A refused adoption is answered after the queued request.
+  worker.adopt_handle(connection.handle(link)) |> should.be_error
+  release(discovering)
+  process.receive(reply, 5000)
+  |> should.equal(Ok(connection.NeedsSignIn("sign in again")))
+  bundle.close(closer)
+  cleanup(preparer, runtime)
+}
+
 type Transfer {
   Accepted
   Rejected

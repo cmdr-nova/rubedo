@@ -227,9 +227,17 @@ fn connect(
       let opened = endpoint.Endpoint(server, connection, call, config)
       case endpoint.discover(opened) {
         Ok(catalogue) -> Ok(#(opened, catalogue))
-        Error(Nil) -> {
+        Error(endpoint.SignIn(reason)) -> {
+          endpoint.close(opened)
+          Error(SignInNeeded(reason))
+        }
+        Error(endpoint.Unreachable) -> {
           endpoint.close(opened)
           Error(Stopped("discovery failed"))
+        }
+        Error(endpoint.Incompatible(reason)) -> {
+          endpoint.close(opened)
+          Error(Stopped(reason))
         }
       }
     }

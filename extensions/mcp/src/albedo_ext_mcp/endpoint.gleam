@@ -55,7 +55,7 @@ pub type Refusal {
 /// `seams()`.
 pub type Seams {
   Seams(
-    discover: fn(Endpoint) -> Result(Catalogue, Nil),
+    discover: fn(Endpoint) -> Result(Catalogue, Refusal),
     transfer: fn(client.Client, Pid) -> Result(Nil, Nil),
     before_link: fn(String) -> Nil,
   )
@@ -65,15 +65,22 @@ pub fn seams() -> Seams {
   Seams(discover:, transfer: client.transfer, before_link: fn(_) { Nil })
 }
 
-/// Discovery through the catalogue's guarded entrypoint. A crash on a
-/// malformed server value fails discovery.
-pub fn discover(endpoint: Endpoint) -> Result(Catalogue, Nil) {
+/// Discovery through the catalogue's guarded entrypoint. A list the server
+/// refused for want of a sign-in is SignIn; any other failure, a crash on a
+/// malformed server value included, is Unreachable.
+pub fn discover(endpoint: Endpoint) -> Result(Catalogue, Refusal) {
   catalogue.discover_guarded(
     endpoint.name,
     endpoint.client,
     endpoint.call_timeout,
     endpoint.config,
   )
+  |> result.map_error(fn(failure) {
+    case failure {
+      client.Unauthorized(reason) -> SignIn(reason)
+      _ -> Unreachable
+    }
+  })
 }
 
 pub fn pid(endpoint: Endpoint) -> Pid {
@@ -152,8 +159,8 @@ fn start(
   }
 }
 
-/// Starts the server and discovers what it offers. A server that does not
-/// answer discovery is closed and Unreachable.
+/// Starts the server and discovers what it offers. A server whose discovery
+/// fails is closed and refused for the reason discovery gave.
 pub fn connect(
   name: String,
   config: Dynamic,
@@ -165,9 +172,9 @@ pub fn connect(
   use endpoint <- result.try(open(name, config, secrets, owners, session))
   case seams.discover(endpoint) {
     Ok(catalogue) -> Ok(#(endpoint, catalogue))
-    Error(Nil) -> {
+    Error(refusal) -> {
       close(endpoint)
-      Error(Unreachable)
+      Error(refusal)
     }
   }
 }

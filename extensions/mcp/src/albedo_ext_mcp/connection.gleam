@@ -441,7 +441,7 @@ fn start_refresh(state: State, server: Endpoint) -> State {
             }
             Error(Nil) -> Error(Nil)
           }
-        Error(Nil) -> Ok(None)
+        Error(_) -> Ok(None)
       }
       // A save that failed ends this worker without a result, which settles
       // the attempt like any other worker death.
@@ -541,7 +541,7 @@ fn dialled(
               Error(Nil)
             }
           }
-        Error(_) -> Ok(Refused(endpoint.Unreachable))
+        Error(refusal) -> Ok(Refused(refusal))
       }
   }
 }

@@ -79,16 +79,21 @@ pub type Summary {
   )
 }
 
-/// Required lists fail discovery. Templates and prompts remain optional, even
-/// when their capability was advertised and listing them fails. Each list is
-/// read a page at a time and kept within its budget (`keep_tools`,
-/// `summary_bytes`), so no listing is held whole.
+/// Why discovery failed when the server listed something albedo cannot use.
+const malformed = client.Invalid("the MCP server listed a malformed catalogue")
+
+/// Required lists fail discovery with the client's failure, so a list refused
+/// for want of a sign-in says so. Templates and prompts remain optional, even
+/// when their capability was advertised and listing them fails, unless the
+/// server refused them for want of a sign-in. Each list is read a page at a
+/// time and kept within its budget (`keep_tools`, `summary_bytes`), so no
+/// listing is held whole.
 fn discover(
   name: String,
   connection: client.Client,
   timeout: Int,
   config: Dynamic,
-) -> Result(#(List(Operation), Summary), Nil) {
+) -> Result(#(List(Operation), Summary), client.Failure) {
   let capabilities = client.capabilities(connection)
   use operations <- result.try(case has(capabilities, "tools") {
     True -> discovered_tools(name, connection, timeout, config)
@@ -97,7 +102,7 @@ fn discover(
   use resources <- result.try(case has(capabilities, "resources") {
     True ->
       item_pages(connection, "resources/list", "resources", "uri", timeout)
-      |> result.replace_error(Nil)
+      |> result.map(result.replace_error(_, malformed))
       |> result.flatten
     False -> Ok([])
   })
@@ -110,13 +115,13 @@ fn discover(
         "uriTemplate",
         timeout,
       )
-      |> result.unwrap(Ok([]))
+      |> optional
     False -> Ok([])
   })
   use prompts <- result.try(case has(capabilities, "prompts") {
     True ->
       item_pages(connection, "prompts/list", "prompts", "name", timeout)
-      |> result.unwrap(Ok([]))
+      |> optional
     False -> Ok([])
   })
   let operations = case has(capabilities, "resources") {
@@ -138,12 +143,24 @@ fn discover(
   ))
 }
 
+/// An optional list's items: none when listing it failed, unless the server
+/// refused it for want of a sign-in.
+fn optional(
+  listed: Result(Result(List(SummaryItem), Nil), client.Failure),
+) -> Result(List(SummaryItem), client.Failure) {
+  case listed {
+    Error(client.Unauthorized(_) as refused) -> Error(refused)
+    Error(_) -> Ok([])
+    Ok(items) -> result.replace_error(items, malformed)
+  }
+}
+
 fn discovered_tools(
   name: String,
   connection: client.Client,
   timeout: Int,
   config: Dynamic,
-) -> Result(List(Operation), Nil) {
+) -> Result(List(Operation), client.Failure) {
   let kept =
     client.fold_pages(
       connection,
@@ -160,7 +177,8 @@ fn discovered_tools(
     )
   case kept {
     Ok(Ok(kept)) -> Ok(kept_operations(name, kept))
-    _ -> Error(Nil)
+    Ok(Error(Nil)) -> Error(malformed)
+    Error(failure) -> Error(failure)
   }
 }
 
@@ -1270,9 +1288,9 @@ pub fn discover_guarded(
   connection: client.Client,
   timeout: Int,
   config: Dynamic,
-) -> Result(#(List(Operation), Summary), Nil) {
+) -> Result(#(List(Operation), Summary), client.Failure) {
   albedo_protect.attempt(fn() { discover(name, connection, timeout, config) })
-  |> result.replace_error(Nil)
+  |> result.replace_error(malformed)
   |> result.flatten
 }
 
