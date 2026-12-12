@@ -92,19 +92,20 @@ settings lock through `credentials.update_section` in
 
 ## Tools and lifecycle
 
-`"mcp"` prepares an `OwnedManagedPlugin` contribution and caches the last
-catalogue by server name and configuration fingerprint. Unavailable servers warn
-rather than failing preparation, and sessions refresh when catalogues change.
-Cold clients monitor both the preparer and runtime before opening their
-transport through discovery and caching, then transfer ownership to a connector
-before preparation returns. The host closes connections when the contribution
-closes. [`bundle.gleam`](src/albedo_ext_mcp/bundle.gleam) owns preparation
-entrypoints, calls, adoption, close, settings and editor probes, and in-memory
-tool definition compilation and lookup (`compile_definitions`,
-`validate_definitions`, `definitions_json`, `resolve_name`). Definitions are
-validated once in `finish_preparation`, and `mcp.list` and `mcp.call` serve them
-from memory without serializing or re-parsing the catalogue JSON on every
-request.
+`"mcp"` prepares an owned-managed contribution, which its startup returns
+(`StartedOwnedManaged`) so the prepared routes hold what startup built, and
+caches the last catalogue by server name and configuration fingerprint.
+Unavailable servers warn rather than failing preparation, and sessions refresh
+when catalogues change. Cold clients monitor both the preparer and runtime
+before opening their transport through discovery and caching, then transfer
+ownership to a connector before preparation returns. The host closes connections
+when the contribution closes. [`bundle.gleam`](src/albedo_ext_mcp/bundle.gleam)
+owns preparation entrypoints, calls, adoption, close, settings and editor
+probes, and in-memory tool definition compilation and lookup
+(`compile_definitions`, `validate_definitions`, `definitions_json`,
+`resolve_name`). Definitions are validated once in `finish_preparation`, and
+`mcp.list` and `mcp.call` serve them from memory without serializing or
+re-parsing the catalogue JSON on every request.
 
 Server names, descriptions, and results are untrusted data. An interrupted or
 failed call may still have caused external effects, so inspect state before

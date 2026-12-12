@@ -251,10 +251,6 @@ pub fn configured_extension() -> extension.Extension {
           },
         ),
       ),
-      extension.OwnedManagedPlugin(fn(preparation) {
-        use config <- result.try(settings.load_section(config_section()))
-        prepare(preparation, config)
-      }),
     ],
     extension.schema_initialise(fn(db) {
       use _ <- result.try(extension_sql.initialise_schema(db: db))
@@ -710,6 +706,10 @@ fn start_listeners(
     ),
   )
   [
+    extension.StartedOwnedManaged(fn(preparation) {
+      use config <- result.try(settings.load_section(config_section()))
+      prepare(preparation, config)
+    }),
     extension.StartedTool(
       extension.ToolContribution(
         ..extension.empty_tool_contribution,
