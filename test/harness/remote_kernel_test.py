@@ -146,22 +146,21 @@ def test_pending_targets_resolve_calls_raced_ahead_of_their_reply() -> None:
                 "type": "invoke",
                 "id": "r1",
                 "name": "run",
-                "args": python(
-                    "import time; print('raced', flush=True); "
-                    "time.sleep(0.3); print('done')"
-                ),
+                "args": python("print('raced')"),
             }
         )
-        # tail() is called before the run reply can exist; the pending target waits
-        raced = case.channel.invoke("r2", target={"pending": "r1"}, name="tail")
+        # Send the method before reading the run reply. The child may already
+        # have printed by the second frame, so ask for its complete output.
+        raced = case.channel.invoke("r2", target={"pending": "r1"}, name="text")
         assert raced["ok"]
-        assert raced["value"] == ""
+        assert raced["value"] == "raced\n"
         reply = case.channel.recv_reply("r1")
         assert reply["ok"]
         done = case.channel.invoke(
             "r3", target={"handle": reply["handle"]}, **{"await": True}
         )
-        assert done["state"]["tail"] == "raced\ndone\n"
+        assert done["ok"]
+        assert done["state"]["tail"] == raced["value"]
 
 
 def test_interrupt_cancels_an_await_without_losing_the_reference() -> None:
