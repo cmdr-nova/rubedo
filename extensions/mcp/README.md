@@ -82,6 +82,11 @@ HTTP OAuth sign-in uses `sign_in.resolve` and `sign_in.keep` (see
 `creds.json` and preserves the prior client registration, and the exchange
 checks the grant's `issuer` against the authorization server.
 
+Albedo registers with the authorization server through Dynamic Client
+Registration, or uses a client the user configured. It does not support Client
+ID Metadata Documents, which 2026-07-28 client registration says clients should
+support, because a local daemon has no https URL to host the document at.
+
 Discovery reads the protected resource metadata a 401 named, else the well-known
 locations in order, and signs in at the authorization server it names. A
 document that fails its check is passed over for the next location. Without
