@@ -24,6 +24,7 @@ import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/set
 import gleam/string
 
 /// Who submitted a turn. Every submission is a row in the session's inbox
@@ -682,12 +683,28 @@ pub fn isolated_event(members: List(Submission)) -> Option(String) {
 /// them. A person's input is stored under its operation id; one saved before
 /// it carried its own id has only that.
 pub fn letters(submissions: List(Submission)) -> List(String) {
-  list.filter_map(submissions, fn(submission) {
-    case submission.source {
-      Mail(id, _) | IsolatedEvent(id) -> Ok(id)
-      _ ->
-        option.or(submission.submission_id, submission.operation_id)
-        |> option.to_result(Nil)
+  list.filter_map(submissions, letter_id)
+}
+
+fn letter_id(submission: Submission) -> Result(String, Nil) {
+  case submission.source {
+    Mail(id, _) | IsolatedEvent(id) -> Ok(id)
+    _ ->
+      option.or(submission.submission_id, submission.operation_id)
+      |> option.to_result(Nil)
+  }
+}
+
+pub fn without_letters(
+  submissions: List(Submission),
+  ids: List(String),
+) -> List(Submission) {
+  use <- bool.guard(ids == [], submissions)
+  let removed = set.from_list(ids)
+  list.filter(submissions, fn(submission) {
+    case letter_id(submission) {
+      Ok(id) -> !set.contains(removed, id)
+      Error(Nil) -> True
     }
   })
 }

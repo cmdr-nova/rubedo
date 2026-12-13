@@ -250,7 +250,12 @@ notes.
 5. The commit that writes a row into the transcript marks it delivered
    (`mail.receive`). A row withdrawn after a new turn took it fails that commit;
    the session then starts the turn again with the rows that still wait, without
-   reporting a blocked inbox (`withdrawn_since_taken`).
+   reporting a blocked inbox (`withdrawn_since_taken`). For a running turn, the
+   [steering commit](../apps/albedo/src/albedo/session/session_worker.gleam)
+   checks the selected rows on the writer just before delivery. It skips rows
+   marked dropped and commits the rest in order. If none remain, the worker
+   receives no new input. Missing or already delivered rows still fail the
+   commit.
 
 Children that fail together land in one turn. A resting parent waits 400 ms
 after a child's failure letter arrives so failure letters from sibling children
@@ -277,9 +282,10 @@ posts the notice as `Once` under that key. The job route also accepts metadata
 from local and remote jobs so kernels can deliver notices across daemon
 upgrades. The kernel watches the notice until everything it names was read,
 awaited, or stopped here, then withdraws it by key (`jobs.withdraw`,
-`cells.withdraw`). A cell awaits `albedo_notices.settle` before it reports its
-result, so a notice made obsolete by the cell is withdrawn before the step can
-end. The kernel never learns row IDs and never polls.
+`cells.withdraw`). A cell awaits `albedo_notices.settle` for local watchers
+before it reports its result. A [remote job](../python/albedo_plugins/remote.py)
+can acknowledge a read asynchronously, so the withdrawal can still race the next
+steering commit. The kernel never learns row IDs and never polls.
 
 A kernel started before notice keys outlives a daemon upgrade and keeps the
 older protocol until it is replaced. Such a kernel sends no key, keeps the key

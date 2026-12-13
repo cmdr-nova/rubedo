@@ -715,6 +715,24 @@ pub fn exists(
   |> result.map(fn(rows) { rows != [] })
 }
 
+/// Only confirmed drops may be omitted from a steering commit. Missing or
+/// delivered letters still have to fail `receive`.
+pub fn dropped(
+  ledger: store.Store,
+  recipient: String,
+  ids: List(String),
+) -> Result(List(String), String) {
+  store.query(ledger, fn(db) {
+    use rows <- result.map(statuses(db, ids))
+    list.filter_map(rows, fn(row) {
+      case row.dropped_at, row.delivered_at {
+        Some(_), None if row.recipient == recipient -> Ok(row.id)
+        _, _ -> Error(Nil)
+      }
+    })
+  })
+}
+
 /// Take `recipient`'s waiting rows stored under `key`, or with that id, out
 /// of its queue; answers whether one waited. A person's input, which carries
 /// its submission, is cancelled through its operation and never withdrawn.

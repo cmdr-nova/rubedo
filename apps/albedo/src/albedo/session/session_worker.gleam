@@ -276,13 +276,21 @@ pub fn handle_drain_steering(
   }
 }
 
+type Steering {
+  Steering(
+    timestamp: Int,
+    dropped: List(String),
+    inputs: List(types.Input),
+    shells: List(#(Int, String)),
+  )
+}
+
 fn commit_drained_steering(
   state: State(message),
   id: String,
   queued: List(Submission),
   answer: Subject(Result(#(Int, List(types.Input)), String)),
 ) -> actor.Next(State(message), message) {
-  let inputs = session_submission.inputs(queued)
   let #(ledger, session, provider, cwd) = #(
     runtime.ledger(state.host),
     state.info.id,
@@ -290,10 +298,6 @@ fn commit_drained_steering(
     state.info.cwd,
   )
   let letters = turn.letters(queued)
-  let commits = session_submission.commits(queued, 0)
-  let shells = session_submission.shells(queued, 0)
-  // The drained rows join the run now; a failed commit leaves them
-  // waiting in the inbox.
   let drained =
     session_state.State(
       ..state,
@@ -302,42 +306,62 @@ fn commit_drained_steering(
   drained
   |> session_state.write_then(
     session_shared.with_boundary(drained, fn() {
-      conversation.commit_operations(
-        ledger,
-        session,
-        inputs,
-        session_info.Model,
-        provider,
-        letters,
-        commits,
-        shells,
-        session_submission.kinds(queued, 0),
-        id,
-        cwd,
-        [],
+      // Both queries run inline on the writer. No withdrawal can land between
+      // this check and delivery, even if it raced the actor's inbox read.
+      use dropped <- result.try(mail.dropped(ledger, session, letters))
+      let kept = turn.without_letters(queued, dropped)
+      use <- bool.guard(kept == [], Ok(Steering(0, dropped, [], [])))
+      let inputs = session_submission.inputs(kept)
+      let shells = session_submission.shells(kept, 0)
+      use timestamp <- result.map(
+        conversation.commit_operations(
+          ledger,
+          session,
+          inputs,
+          session_info.Model,
+          provider,
+          turn.letters(kept),
+          session_submission.commits(kept, 0),
+          shells,
+          session_submission.kinds(kept, 0),
+          id,
+          cwd,
+          [],
+        ),
       )
+      Steering(timestamp, dropped, inputs, shells)
     }),
     fn(state, written) {
-      process.send(
-        answer,
-        result.map(written, fn(outcome) { #(outcome.0, inputs) }),
-      )
+      let release = case written {
+        Error(_) -> letters
+        Ok(#(steering, _)) -> steering.dropped
+      }
+      let state =
+        session_state.State(
+          ..state,
+          active_submissions: turn.without_letters(
+            state.active_submissions,
+            release,
+          ),
+        )
       case written {
-        Error(_) ->
-          session_state.State(
-            ..state,
-            active_submissions: list.filter(
-              state.active_submissions,
-              fn(active) { !list.contains(queued, active) },
-            ),
-          )
-        Ok(#(timestamp, boundary)) ->
+        Error(error) -> {
+          process.send(answer, Error(error))
+          state
+        }
+        Ok(#(Steering(timestamp, dropped, inputs, shells), boundary)) -> {
+          process.send(answer, Ok(#(timestamp, inputs)))
+          let kept = turn.without_letters(queued, dropped)
+          use <- bool.lazy_guard(kept == [], fn() {
+            session_state.queue_changed(state)
+          })
           session_history.remember_committed(state, inputs, timestamp, boundary)
-          |> session_submission.emit(queued, timestamp)
+          |> session_submission.emit(kept, timestamp)
           |> session_submission.membership(id)
           |> session_shell.publish_steered_shells(shells, id, timestamp)
-          |> session_namespace.notice_read(queued)
+          |> session_namespace.notice_read(kept)
           |> session_state.queue_changed
+        }
       }
     },
   )
