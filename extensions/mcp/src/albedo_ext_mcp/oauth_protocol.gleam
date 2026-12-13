@@ -49,11 +49,20 @@ pub type TokenAnswer {
   MetadataInvalid(String)
 }
 
-/// The scope the last sign-in asked for or a challenge named.
+/// The scope the next sign-in asks for: a pending step-up, else the scopes a
+/// 401 challenge named together with those granted before. The challenge's
+/// scopes are authoritative (2026-07-28 basic/authorization, "Scope Selection
+/// Strategy").
 pub fn requested(saved: Object) -> Option(String) {
-  ["stepUp", "scope", "challengeScope"]
-  |> list.find_map(fn(key) { text(saved, key) |> option.to_result(Nil) })
-  |> option.from_result
+  case
+    text(saved, "stepUp"),
+    text(saved, "scope"),
+    text(saved, "challengeScope")
+  {
+    Some(wider), _, _ -> Some(wider)
+    None, None, None -> None
+    None, granted, challenge -> Some(union(granted, challenge))
+  }
 }
 
 /// The words of `first` then those of `second` it lacks.

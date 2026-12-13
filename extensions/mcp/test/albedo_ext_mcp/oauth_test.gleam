@@ -245,10 +245,11 @@ pub fn signed_in_and_keep_preserve_registration_and_reject_malformed_stores_test
       decode.at(["mcp", "docs", "oauth", "registration"], decode.dynamic),
     )
   assert kept_reg == registration
-  let assert Ok("read write") =
+  // The challenge the sign-in answered is spent; the granted scope stays.
+  let assert Error(_) =
     decode.run(
       updated,
-      decode.at(["mcp", "docs", "oauth", "challengeScope"], decode.string),
+      decode.at(["mcp", "docs", "oauth", "challengeScope"], decode.dynamic),
     )
   let assert Ok("new-token") =
     decode.run(

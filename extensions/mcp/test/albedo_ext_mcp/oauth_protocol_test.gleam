@@ -4,6 +4,11 @@
 
 import albedo_ext_mcp/oauth_protocol
 import albedo_property
+import gleam/dict
+import gleam/dynamic
+import gleam/list
+import gleam/option.{None, Some}
+import gleam/string
 import qcheck
 
 fn within(server: String, resource: String) -> Bool {
@@ -56,4 +61,41 @@ pub fn resource_metadata_is_asked_for_with_the_query_first_test() -> Nil {
     == Ok([root])
   assert oauth_protocol.resource_metadata_locations("mcp.example/mcp")
     == Error(Nil)
+}
+
+fn scopes() -> qcheck.Generator(List(String)) {
+  let word =
+    qcheck.from_generators(qcheck.return("read"), [
+      qcheck.return("write"),
+      qcheck.return("admin"),
+      qcheck.return("files:read"),
+    ])
+  qcheck.generic_list(word, length_from: qcheck.bounded_int(0, 3))
+  |> qcheck.map(list.unique)
+}
+
+/// A 401 challenge's scopes are authoritative, so the next sign-in asks for
+/// them together with the scopes granted before (2026-07-28
+/// basic/authorization, "Scope Selection Strategy"). A pending step-up
+/// already holds that union and is asked for as it stands.
+pub fn a_challenges_scopes_are_asked_for_with_the_granted_ones_test() -> Nil {
+  use #(granted, challenge) <- albedo_property.run(
+    50,
+    qcheck.tuple2(scopes(), scopes()),
+  )
+  let saved =
+    [#("scope", granted), #("challengeScope", challenge)]
+    |> list.filter(fn(entry) { entry.1 != [] })
+    |> list.map(fn(entry) {
+      #(entry.0, dynamic.string(string.join(entry.1, " ")))
+    })
+    |> dict.from_list
+  let asked = case oauth_protocol.requested(saved) {
+    Some(scope) -> string.split(scope, " ")
+    None -> []
+  }
+  assert list.sort(asked, string.compare)
+    == list.sort(list.unique(list.append(granted, challenge)), string.compare)
+  let pending = dict.insert(saved, "stepUp", dynamic.string("files:write"))
+  assert oauth_protocol.requested(pending) == Some("files:write")
 }

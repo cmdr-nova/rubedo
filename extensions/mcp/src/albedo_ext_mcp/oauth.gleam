@@ -565,10 +565,10 @@ pub fn url_allowed(url: String) -> Bool {
   protocol.url_allowed(url)
 }
 
-/// The scope to ask for: a pending step-up, else the 401's scope, else the
-/// resource's scopes_supported (2026-07-28 basic/authorization, "Scope
-/// Selection Strategy"), with offline_access when the authorization server
-/// lists it, so a refresh token may come back.
+/// The scope to ask for: a pending step-up, else the 401's scopes with those
+/// granted before, else the resource's scopes_supported (2026-07-28
+/// basic/authorization, "Scope Selection Strategy"), with offline_access when
+/// the authorization server lists it, so a refresh token may come back.
 fn scope(
   saved: Object,
   resource: Object,
@@ -993,7 +993,7 @@ pub fn signed_in(
     decode.run(credential, protocol.object_decoder())
     |> result.replace_error(invalid),
   )
-  let kept = dict.take(previous, ["registration", "challengeScope"])
+  let kept = dict.take(previous, ["registration"])
   use secrets <- result.try(bind_client(secrets, credential))
   let secrets =
     dict.insert(
