@@ -1,14 +1,43 @@
 # Test execution
 
-[test.sh](../test.sh) is the pre-commit gate. It runs the
-[static checks](#static-checks), then the [suites](#the-gate). With no
-arguments, it selects Python end-to-end scenarios affected by the change and
-runs Go end-to-end tests for CLI changes. `./test.sh --full` runs all end-to-end
-scenarios and the web check. Manual tests under `test/manual` are opt-in.
+Run repository scripts from the root inside
+[`nix develop`](../nix/devShells.nix). Use [the gate](#the-gate) before
+committing. Keep the default selection locally unless you need the full CI run.
 
-Run repository scripts from the repository root inside `nix develop`. Run the
-daemon's `gleam test` from `apps/albedo`, or use
-`nix develop -c sh -c 'cd apps/albedo && gleam test'` from the root.
+## Choose checks
+
+Run the affected suites and the checks below. Use `nix fmt` to apply the
+[formatters](../nix/treefmt.nix) if `format` fails.
+
+- For Gleam, run `(cd apps/albedo && gleam check)` and
+  `test/quick.sh format gleam-lint packages`. Select suites such as
+  `./test.sh gleam packages`.
+- For Python, run
+  `test/quick.sh format python-types python-type-lint python-complexity python-dead-code python-layers`.
+- For Go, keep Go and gopls from the same development shell. Run
+  `test/quick.sh go-lint go-deadcode`, `./test.sh go` and
+  [`python3 test/gopls_all.py`](../test/gopls_all.py).
+- For the renderer, run `./test.sh rust`.
+- For prose alone, run `test/quick.sh format docs-links` and `git diff --check`.
+
+For changes to Nix files, dependency manifests or locks, shipments or packaged
+assets, also run the [Nix workflow](../.tangled/workflows/nix.yml) checks before
+committing. Run
+`nix flake check --all-systems --no-build --option allow-import-from-derivation false`,
+`nix-instantiate default.nix -A default --option allow-import-from-derivation false`,
+`nix flake check -L` and `nix build` for the affected packages.
+
+### Model tool reference
+
+When adding, removing or renaming a shipped extension or changing a tool schema,
+Python binding instruction, model-callable command or bundled skill,
+[regenerate the reference](../docs/model-tools.md). Run
+`test/quick.sh model-tools` and compare the changed sections with what the
+session receives. The check compares generated sections, so it cannot detect a
+contribution missing from the
+[generator](../apps/albedo/test/albedo/manual/model_tools.gleam) itself. Include
+contributions added during startup or session preparation. For workspace or MCP
+tools, document how the model discovers names and schemas at runtime.
 
 ## Test tiers
 
@@ -271,25 +300,16 @@ into a named regression test and a fix.
 
 ## Static checks
 
-[test/quick.sh](../test/quick.sh) defines every static check by name, in two
-groups:
+Run [`test/quick.sh --list`](../test/quick.sh) for current checks, groups and
+commands. Run `test/quick.sh` for all checks, name a group (`hygiene` or
+`compliance`), or select checks such as `test/quick.sh go-lint marmot`.
+Formatting runs first because it can rewrite files. The other checks run
+concurrently. See [Gleam lint](gleam-lint.md) for optional review profiles.
 
-- `hygiene` checks formatting, lint, dead code, complexity, lockfiles, and
-  documentation links: `format` (treefmt), `docs-links`, `python-type-lint`,
-  `python-dead-code`, `python-complexity` (complexipy), `uv-lock`,
-  `gomod2nix-lock`, `gleam-lint`, `go-lint`, and `go-deadcode`.
-- `compliance` checks the code against its contracts and policies:
-  `python-types` (ty), `python-layers` (Ruff and import-linter),
-  `property-wrappers`, `marmot` (bindings against fresh production storage),
-  `packages` (each [workspace package](workspace-packages.md) built with
-  warnings as errors), `api-generated`, and `web-generated`.
-
-Run `test/quick.sh` for every check, `test/quick.sh hygiene` or
-`test/quick.sh compliance` for one group, or name checks, as in
-`test/quick.sh go-lint marmot`. `test/quick.sh --list` prints each check's
-command. `format` runs first because it rewrites what it fixes. The other checks
-run side by side, and the script prints the log of each one that fails. See
-[Gleam lint](gleam-lint.md) for lint profiles.
+The [docs check](../test/docs_drift.py) covers relative links in contributor and
+bundled skills as well as the guides. It checks wiki heading structure and
+[index](README.md) coverage. Generated model contributions have a
+[separate check](#model-tool-reference).
 
 The [Python dead-code check](../test/dead_code.py) runs Vulture on production
 modules. It counts literal dictionary keys in the declaring module as uses of
@@ -332,6 +352,12 @@ run one at a time after the others.
 
 `./test.sh` also takes two groups of suites: `units`, every suite but the
 end-to-end ones, and `e2e`, the Go and Python end-to-end suites.
+
+Use the gate's prebuilt daemon and CLI. Never start an end-to-end suite from
+inside `gleam test`, which holds the build lock needed to create the snapshot.
+Pass `-count=1` when running Go end-to-end tests directly to prevent cached
+results. Keep live-provider, PTY and benchmark experiments in
+[test/manual](../test/manual/README.md).
 
 CI splits this work across three workflows that run side by side on pushes and
 pull requests. Spindle cannot order workflows or pass files between them, and

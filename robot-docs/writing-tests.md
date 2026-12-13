@@ -106,17 +106,8 @@ point, or that a row of the table above covers.
 ## Use the property frameworks
 
 Write a test of logic that takes a range of inputs as a property or model test.
-That rule covers pure functions, codecs, parsers, budgets, state machines, and
-wire contracts. Use the project's framework for the language through its
-wrapper:
-
-| Language | Library    | Call it through                                                                |
-| -------- | ---------- | ------------------------------------------------------------------------------ |
-| Gleam    | qcheck     | [`albedo_property.run`](../packages/albedo_property/src/albedo_property.gleam) |
-| Go       | rapid      | [`property.Check`](../cli/internal/property/property.go)                       |
-| Python   | Hypothesis | [`hypothesis_profiles`](../test/hypothesis_profiles.py)                        |
-| Web      | fast-check | `check` from [property.mjs](../web/scripts/property.mjs)                       |
-| Rust     | proptest   | [`property::config`](../native/render/src/property.rs)                         |
+Use the [property framework for the language](testing.md#seeds-and-budgets).
+Choose an independent [oracle](#choose-the-oracle).
 
 Write a hand-picked example only in these cases:
 
@@ -127,11 +118,6 @@ Write a hand-picked example only in these cases:
 
 When you change an area whose tests are lists of examples, replace them with a
 property and keep the regressions among them as named examples.
-
-Call each library through its wrapper.
-[test/property_wrappers.py](../test/property_wrappers.py) refuses a direct call
-or another library. See [seeds and budgets](testing.md#seeds-and-budgets) for
-each wrapper's API.
 
 ## Choose the oracle
 
@@ -280,7 +266,8 @@ Follow these conventions across the test suites:
   context managers, `contextlib.ExitStack`, or plain helper classes, never in
   `conftest.py` or fixtures injected by name, so `ty` and the annotation rules
   check every value. Built-in `tmp_path` and `monkeypatch` are fine. Keep state
-  in locals or helper objects, not module globals.
+  in locals or helper objects, not module globals. Put reusable helpers in
+  `_support.py` modules.
 - Each end-to-end test opens
   `with Provider(...) as provider, Albedo(provider) as app:`, which boots a
   private daemon from the run's snapshot and discards it afterwards. A test may

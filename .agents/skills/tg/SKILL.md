@@ -1,104 +1,20 @@
 ---
 name: tg
-description: Use the tg CLI for Tangled tasks, including repositories, issues, pull requests, and CI.
+description: Use the tg CLI for Tangled repositories, issues, pull requests and CI.
 ---
 
-# tg
+# Work with Tangled
 
-Use `tg` for Tangled operations. Consult `tg <command> --help` for other flags.
-Prefer boolean `--json` for structured results.
+Run `tg` in the target checkout. Check the repository and acting account before
+writing. Consult `tg <command> --help` for syntax and use `--json` for
+structured results. Issue and pull request keys are the final segments of their
+`at://` URIs.
 
-Replace the example repository with the task's target. Replace `<key>` with an
-issue or PR record key, the final segment of its `at://` URI.
+Follow the [publication rules](../../../AGENTS.md#commit-and-publish). Wait for
+the authorized source commit to appear in Tangled's mirror. Use the human
+contributor's own PR body. For forks, specify both repositories and the fetched
+base branch. After a revision, use `tg pr update <key>` to append a patch round.
 
-## Find and clone a repository
-
-Search, inspect, or clone with these commands:
-
-```bash
-tg repo search 'project' --json
-tg repo view alice.example.com/project --json
-tg repo clone alice.example.com/project
-cd project
-```
-
-Run the following recipes inside the checkout. tg detects the repository from
-Git remotes, checking `origin` first.
-
-## Authenticate for writes
-
-If the account is uncertain, check `tg auth status --json`. If login is needed,
-run `tg auth login <handle>`. Select an existing login per command with
-`--account <handle-or-did>`.
-
-## Read and file issues
-
-List open issues, then inspect a returned key:
-
-```bash
-tg issue list --state open --json
-tg issue view <key> --json
-```
-
-To file an issue or comment on one, supply the text explicitly:
-
-```bash
-tg issue create 'Clone fails' --body 'Steps to reproduce...' --json
-tg issue comment <key> --body 'Reproduced on Linux.' --json
-```
-
-For multiline create or comment bodies, use `--body-file <path>`. Pass a real
-file path. `--body-file -` reads a file named `-`.
-
-## Review and submit pull requests
-
-Find a PR and inspect its patch:
-
-```bash
-tg pr list --state open --json
-tg pr view <key> --json
-tg pr diff <key>
-```
-
-Before creating or updating a PR, publish the commits to the intended source
-branch with an authorized push. Wait for that branch to appear in Tangled's Git
-mirror. Reading this skill does not authorize a push.
-
-Write the description to `body.md`, then create the PR:
-
-```bash
-tg pr create --title 'Fix clone failure' --body-file body.md --json
-```
-
-tg submits the published source commits. For forks, set `--repo` to the target
-and `--source-repo` to the fork. Fetch the target branch, then pass that
-remote-tracking branch as `--base`.
-
-After publishing revised commits, run `tg pr update <key>`. It appends a patch
-round from the PR's recorded source branch. For forks, pass `--base` again.
-
-Issue edits, PR edits, and PR updates accept `--repo` to select the target
-repository. Select the acting account separately with `--account`. For edits,
-use `--title` or `--body`.
-
-`tg pr merge <key>` merges the latest round on the knot and records the PR as
-merged. When the patch needs a manual merge, such as a conflict resolved
-locally, push the result to the target branch first, then record it with
-`tg pr mark-merged <key>`. That command changes only the PR's status.
-
-## Inspect CI
-
-Find the pipeline for the intended commit, then inspect its status or logs:
-
-```bash
-tg pipeline list --json
-tg pipeline view <id> --json
-tg pipeline logs <id> --json
-```
-
-Parse logs as one JSON event per line. Without an ID, logs select the default
-branch's latest pipeline. Use `tg pipeline status --json` for that pipeline.
-Failed or timed-out workflows produce output and an unsuccessful exit.
-
-If a write loses its connection, inspect remote state before retrying. The
-server may have accepted the request.
+If a write loses its connection, check remote state before retrying. Inspect the
+pipeline for the intended commit, since the latest default-branch pipeline can
+belong to a different change.

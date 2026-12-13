@@ -6,9 +6,11 @@ describe current behavior and its limits.
 ## Use Marmot for database access
 
 Define each query in a Marmot SQL source beside its owning feature. Use its
-generated operation directly. Put reusable execution behavior in the shared
-store or generator. Do not build per-feature query orchestration. Keep each
-extension's SQL, generated bindings, schema, and migrations in its own package.
+generated operation directly. Reject inline SQL, handwritten binders and row
+decoders, and wrappers that only forward a query or translate its result. Put
+reusable execution behavior in the shared store or generator. Do not build
+per-feature query orchestration. Keep each extension's SQL, generated bindings,
+schema, and migrations in its own package.
 
 Preserve the transaction or snapshot required by the operation. When generation
 cannot express a required operation, address the gap in the shared tooling and
@@ -28,22 +30,13 @@ foreign key to `sessions`, and do not register both for one table.
 
 ## Choose the owning layer
 
-Core modules under `apps/albedo/src/albedo` are grouped by subsystem, and the
-[repository map](../AGENTS.md#find-the-implementation) names their owners. Put
-each kind of logic in its owning subsystem:
-
-- `session` owns session coordination.
-- `history` owns transcript operations.
-- `storage` owns table operations and migrations.
-- `runtime` schedules preparation and kernel work.
-- `composition` builds extension selections.
-- `model_loop` runs model and tool steps.
-- `http` adapts those services to HTTP requests.
-- `lifecycle` owns daemon boot, standby, and build identity.
-- `workspace` owns workspace host services.
-
-Tests under `apps/albedo/test/albedo` follow these owners. Integration tests
-that compose extracted extensions stay in the application's `composition` tests.
+Find the subsystem in the [wiki index](README.md) and the
+[daemon source](../apps/albedo/src/albedo). Mirror its layout under
+[daemon tests](../apps/albedo/test/albedo). Keep integration tests that compose
+extracted extensions in the application's
+[composition tests](../apps/albedo/test/albedo/composition). Keep each
+extension's implementation notes in its `README.md` and user instructions in its
+`guide.md` when it has one.
 
 Add capabilities through typed [plugins](plugins.md). Keep HTTP admission and
 wire encoding in daemon adapters, composition and kernel lifecycle in the
@@ -114,28 +107,22 @@ projection is available.
 
 ## Keep reusable code in workspace packages
 
-Code with no dependency on albedo that other projects could use, such as a wire
-protocol, can live in a [workspace package](workspace-packages.md) under
-`packages/`, organized in [layers](workspace-packages.md#layers). Keep albedo
-policy in the albedo module that calls it. Re-lock a manifest that
-`test/packages.sh check` refuses with `test/packages.sh sync`, never by hand.
-Rebuild before attaching a CLI to test package changes. The
-[build identity](../docs/daemon-lifecycle.md#build-identity) covers every
-runtime application.
+Put reusable libraries in [workspace packages](workspace-packages.md). Keep
+Albedo policy in their callers. Use `gleam add` or `gleam add --dev` for
+dependencies. Follow the [manifest workflow](workspace-packages.md#checks) and
+[package layout](workspace-packages.md#add-a-package). Use the shared
+[Nix builder](workspace-packages.md#nix). Never seed the package under test or
+include dependency tests in production library inputs.
 
-Keep a `package.nix` beside every first-party `gleam.toml`. Call the shared
-`mkGleamPackage` helper and keep package overrides colocated. Discovery imports
-only that filename under `apps`, `packages`, `extensions`, and `tools`. Reuse
-the shared Hex build and production library graph. Never seed the package under
-test or include dependency tests in production library inputs. See
-[workspace Nix builds](workspace-packages.md#nix).
+Pin external flake inputs to canonical repository URLs or versioned release
+tags. Verify changed URLs directly with `git ls-remote` or `curl`. A warm store
+can hide an endpoint that fails on a clean runner.
 
-The SDK is the package `albedo_sdk`, and its modules are `albedo_sdk/*`
-([current packages](workspace-packages.md#current-packages)). A module moved out
-of albedo's `src/` with its name kept leaves a stale beam in albedo's build
-directory. The daemon launchers rebuild it, but a bare `gleam run` or
-`gleam test` loads it, so run `gleam clean` once after pulling such a move
-([how albedo consumes a package](workspace-packages.md#how-albedo-consumes-a-package)).
+Rebuild before attaching a CLI to test package changes. After moving a module
+out of the daemon without renaming it, run `gleam clean` in `apps/albedo` before
+a bare `gleam run` or `gleam test`. The
+[launcher](workspace-packages.md#how-albedo-consumes-a-package) handles stale
+beams when it builds the daemon.
 
 ## Reuse runtime helpers
 
@@ -406,6 +393,12 @@ the shared OpenAI-compatible wire module belongs in
 identity, signing, file handling, and body repair remain provider-owned. Reuse
 shared codecs and transport where they fit.
 
+Keep replay reduction and protocol encoders in shared wire packages. Put gateway
+routing and billing in the extension. Preserve the
+[SDK's route binding](../packages/albedo_sdk/src/albedo_sdk/extension.gleam) for
+`Upstream.count` and `Upstream.stream` so credential acquisition and provider
+calls share the same transport.
+
 Keep credential recovery separate from request encoding. Preserve the error
 variants, cancellation behavior, usage, and account attribution used by
 recovery. Do not add another broad retry loop around the existing model-loop and
@@ -433,24 +426,10 @@ See [saved pastes and uploads](kernel-state.md#saved-pastes-and-uploads) and the
 
 ## Test the observable change
 
-Put each check in the cheapest tier that can observe the defect, as the
-[test policy](writing-tests.md) describes. Plant the defect a test claims to
-catch and confirm it fails. Fix a product bug a test finds rather than weakening
-the test. Use the shared real-daemon harness for wiring that exists only in the
-assembled system. Do not copy daemon startup setup into a test. Keep upgrade
-scenarios while their old formats remain supported. See [testing](testing.md)
-and [migrations](migrations.md).
-
-Write tests of logic as property or model tests, as the
-[property frameworks](writing-tests.md#use-the-property-frameworks) rule
-describes. Keep hand-picked examples for named regressions. Do not add tests
-that only restate constants, static text, or record wiring. Keep live-provider
-experiments under `test/manual`.
-
-Run the relevant checks before submitting a change. Keep generated audit and
-benchmark reports under `/tmp`. Retain a measurement in documentation only with
-its fixture, revision, environment, command, and result artifact. See
-[Gleam checks](gleam-lint.md) and [performance checks](perf.md).
+Follow the [test policy](writing-tests.md) and
+[change-specific checks](testing.md#choose-checks). Keep upgrade coverage while
+the old formats remain supported. See [migrations](migrations.md) and
+[performance checks](perf.md).
 
 ## Related pages
 
@@ -459,11 +438,3 @@ its fixture, revision, environment, command, and result artifact. See
 - [Test execution](testing.md)
 - [Test policy](writing-tests.md)
 - [Workspace packages](workspace-packages.md)
-
-## Share provider wire codecs
-
-Keep protocol encoders and replay reduction in the shared provider wire
-packages. Put gateway routing and billing policy in the extension layer. Run
-`Upstream.count` and `Upstream.stream` under the resolved outbound route so
-credential acquisition and the provider call see the same transport. See
-[provider requests](provider-requests.md).

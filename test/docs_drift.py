@@ -4,8 +4,8 @@ fails here.
 
     python3 test/docs_drift.py
 
-Every relative link in authored Markdown files must reach a file, and its #anchor
-a heading of that page. In the user guides (the pages build-docs.mjs lists under
+Check local Markdown links, wiki heading levels and wiki index coverage.
+In the user guides (the pages build-docs.mjs lists under
 "guide"), every `/command` must be declared somewhere in the daemon or a client,
 every `--flag` of an `albedo` command must be a flag the CLI defines, an extension
 called on or off by default must be so in the registry, and a repository path in
@@ -18,6 +18,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
+WIKI = ROOT / "robot-docs"
+WIKI_INDEX = WIKI / "README.md"
 REGISTRY = ROOT / "apps/albedo/src/albedo/composition/extensions.gleam"
 # Where a slash command or a CLI flag is declared:
 # the daemon, its extensions, and the clients.
@@ -79,12 +81,10 @@ def slug(heading: str) -> str:
 
 def anchors(page: Path) -> set[str]:
     seen: dict[str, int] = {}
-    found = set()
-    fenced = False
-    for line in page.read_text(encoding="utf-8").splitlines():
-        if line.startswith("```"):
-            fenced = not fenced
-        match = None if fenced else re.match(r"#{2,6}\s+(.*)", line)
+    body = prose(page)
+    found = set(re.findall(r'<a id="([^"]+)"></a>', body))
+    for line in body.splitlines():
+        match = re.match(r"#{2,6}\s+(.*)", line)
         if not match:
             continue
         # Links and code in a heading contribute their text only.
@@ -122,7 +122,15 @@ def markdown_files() -> list[Path]:
         candidate = ROOT / root_file
         if candidate.exists():
             found.append(candidate)
-    for directory in ("docs", "extensions", "robot-docs", *COMPONENT_DOC_DIRS):
+    for directory in (
+        "docs",
+        "extensions",
+        "robot-docs",
+        ".agents/skills",
+        "apps/albedo/priv/skills",
+        "apps/albedo/priv/instructions",
+        *COMPONENT_DOC_DIRS,
+    ):
         base = ROOT / directory
         if not base.exists():
             continue
@@ -157,12 +165,16 @@ def default_extensions() -> set[str]:
     return set(re.findall(r'"([a-z0-9-]+)"', lists[-1]))
 
 
-def _check_page_links(page: Path, generated_api_ref: Path, problems: list[str]) -> None:
+def _check_page_links(
+    page: Path, generated_api_ref: Path, problems: list[str]
+) -> set[Path]:
     label = str(page.relative_to(ROOT))
+    links = set()
     for target, anchor in re.findall(r"\]\(([^)#\s]*)(?:#([^)\s]*))?\)", prose(page)):
         if re.match(r"[a-z]+:", target):
             continue
         file = (page.parent / target).resolve() if target else page.resolve()
+        links.add(file)
         if file == generated_api_ref:
             continue
         if not file.exists():
@@ -172,12 +184,31 @@ def _check_page_links(page: Path, generated_api_ref: Path, problems: list[str]) 
                 f"{label}: link to {target or page.name}#{anchor}, "
                 "which has no such heading"
             )
+    return links
+
+
+def _check_wiki_page(page: Path, indexed: set[Path], problems: list[str]) -> None:
+    label = str(page.relative_to(ROOT))
+    if page != WIKI_INDEX and page not in indexed:
+        problems.append(f"{label}: missing from {WIKI_INDEX.relative_to(ROOT)}")
+    levels = [len(h) for h in re.findall(r"^(#{1,6})[ \t]+", prose(page), re.M)]
+    if levels.count(1) != 1:
+        problems.append(f"{label}: expected one top-level heading")
+    previous = 0
+    for level in levels:
+        if level > previous + 1:
+            problems.append(f"{label}: heading jumps from level {previous} to {level}")
+        previous = level
 
 
 def check_links(problems: list[str]) -> None:
     generated_api_ref = (DOCS / "api-reference.html").resolve()
+    indexed = _check_page_links(WIKI_INDEX, generated_api_ref, problems)
     for page in markdown_files():
-        _check_page_links(page, generated_api_ref, problems)
+        if page != WIKI_INDEX:
+            _check_page_links(page, generated_api_ref, problems)
+        if page.is_relative_to(WIKI):
+            _check_wiki_page(page, indexed, problems)
 
 
 def _check_guide_commands(

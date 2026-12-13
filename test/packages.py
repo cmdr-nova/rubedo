@@ -558,6 +558,17 @@ def check_direction(workspace: Workspace, errors: list[str]) -> None:
     _check_daemon_libraries(workspace, errors)
 
 
+def check_package_modules(errors: list[str]) -> None:
+    # The flake discovers package.nix, so a missing module can silently
+    # exclude a new project from both packages and checks.
+    for root in (ROOT / "apps", *WORKSPACES, ROOT / "tools"):
+        for config in sorted(root.glob("*/gleam.toml")):
+            if not config.with_name("package.nix").is_file():
+                errors.append(
+                    f"{rel(config)}: add a sibling package.nix with mkGleamPackage"
+                )
+
+
 def dependency_order(workspace: Workspace, errors: list[str]) -> list[str]:
     edges = {
         name: sorted(
@@ -1198,6 +1209,7 @@ def main() -> int:
     if args.mode == "sync":
         sync(workspace, list(args.packages or refused))
         return 0
+    check_package_modules(errors)
     check_direction(workspace, errors)
     order = dependency_order(workspace, errors)
     if errors:

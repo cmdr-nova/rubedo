@@ -851,6 +851,9 @@ formats packages like the rest of the tree.
 
 The static checks run before any build:
 
+- The [flake](../flake.nix) discovers projects by `package.nix`. The check
+  reports missing modules for Gleam projects directly under `apps/`, `tools/`,
+  `packages/` and `extensions/`. It does not evaluate the module.
 - A package's manifest locks what its `gleam.toml` asks for, and each locked Hex
   version meets every requirement the package and its path dependencies declare.
   A path dependency's own requirements come from its `gleam.toml`. Because Gleam
