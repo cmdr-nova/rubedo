@@ -13,6 +13,7 @@ import albedo/acp_client/keeper.{type Keeper}
 import albedo/acp_client/offers
 import albedo/acp_client/options
 import albedo/acp_client/prompt
+import albedo/acp_client/wire
 import albedo/context/provider_request
 import albedo/history/conversation
 import albedo/kernel/result_view
@@ -227,7 +228,7 @@ fn converse(
     |> result.map_error(RunFailed),
   )
   let before = without(read.entries, list.reverse(turn.inputs)) |> list.reverse
-  let from = handoff(turn, spec, instructions)
+  let from = handoff(turn, spec, instructions, opened.about.pictures)
   use Handed(opened, earlier, shown) <- result.try(handed(from, opened, before))
   let own = list.append(turn.inputs, added)
   let holds = request(from, shown, own)
@@ -354,7 +355,7 @@ pub fn compact(
   use opened <- result.try(
     open(turn, spec) |> result.map_error(loop.failure_message),
   )
-  let from = handoff(turn, spec, instructions)
+  let from = handoff(turn, spec, instructions, opened.about.pictures)
   let entries = list.reverse(history)
   use shown <- result.try(agent_handoff.prepare(
     from.handoff,
@@ -407,7 +408,8 @@ pub fn summarize(
     |> list.map(context_block.render)
     |> string.join("\n\n")
   use #(arguments, system) <- result.try(launch(turn, instructions, context))
-  let from = handoff(turn, spec(turn, arguments, system), instructions)
+  // Its rows are asked about as text, so nothing is rendered for it.
+  let from = handoff(turn, spec(turn, arguments, system), instructions, False)
   agent_handoff.branch(
     from.handoff,
     request_inputs(list.reverse(history)),
@@ -538,7 +540,12 @@ type From {
   )
 }
 
-fn handoff(turn: Turn, spec: keeper.Spec, instructions: String) -> From {
+fn handoff(
+  turn: Turn,
+  spec: keeper.Spec,
+  instructions: String,
+  pictures: Bool,
+) -> From {
   let recorded = fn(kind) {
     fn(asked_ms, answered_ms, used) {
       recorded(turn, kind, asked_ms, answered_ms, used)
@@ -555,12 +562,19 @@ fn handoff(turn: Turn, spec: keeper.Spec, instructions: String) -> From {
       session: turn.session,
       profile: turn.profile,
       model: turn.choice.model,
-      // The history reaches the agent as text, so a strategy that would
-      // render part of it as pictures is shown a route that takes none.
-      upstream: extension.Upstream(
-        ..turn.upstream,
-        images: types.ImageLimits(..turn.upstream.images, max_images: Some(0)),
-      ),
+      // A strategy that renders part of the history as pictures is shown a
+      // route that takes none when the agent takes none in a prompt.
+      upstream: case pictures {
+        True -> turn.upstream
+        False ->
+          extension.Upstream(
+            ..turn.upstream,
+            images: types.ImageLimits(
+              ..turn.upstream.images,
+              max_images: Some(0),
+            ),
+          )
+      },
       instructions:,
       publish: turn.tools.publish,
       compacting: turn.compacting,
@@ -584,7 +598,7 @@ fn open(turn: Turn, spec: keeper.Spec) -> Result(keeper.Opened, Failure) {
 type Handed {
   Handed(
     opened: keeper.Opened,
-    lead: Option(String),
+    lead: List(wire.Block),
     shown: compaction.Prepared,
   )
 }
@@ -611,7 +625,7 @@ fn handed(
       False,
       0,
     )
-  use <- bool.guard(before == [], Ok(Handed(opened, None, unfolded)))
+  use <- bool.guard(before == [], Ok(Handed(opened, [], unfolded)))
   // A fold that failed is not tried again until the conversation has
   // grown: nothing else changed, and trying spends the agent's prompts.
   let weight = fn() { agent_handoff.weight(from.handoff, opened, before) }
@@ -629,7 +643,7 @@ fn handed(
     Ok(_), None -> Nil
   }
   case prepared, opened.fresh {
-    Ok(shown), True -> Ok(Handed(opened, earlier(before, shown), shown))
+    Ok(shown), True -> Ok(Handed(opened, earlier(before, shown, opened), shown))
     Ok(shown), False if shown.compacted -> {
       keeper.retire(turn.keeper, from.spec.ledger, turn.session)
       let _told =
@@ -638,7 +652,7 @@ fn handed(
           "the session's history was folded; its agent goes on in a new conversation that starts from the fold",
         ))
       use opened <- result.map(open(turn, from.spec))
-      Handed(opened, earlier(before, shown), shown)
+      Handed(opened, earlier(before, shown, opened), shown)
     }
     Ok(shown), False -> Ok(Handed(opened, since(before, opened), shown))
     Error(why), _ -> {
@@ -688,37 +702,43 @@ fn kept(
         None,
         None,
       )
-      |> result.map(fn(shown) { Handed(opened, earlier(before, shown), shown) })
+      |> result.map(fn(shown) {
+        Handed(opened, earlier(before, shown, opened), shown)
+      })
       |> result.map_error(RunFailed)
   }
 }
 
-/// The session's earlier turns as its strategy shows them, as text for a
+/// The session's earlier turns as its strategy shows them, for a
 /// conversation that holds none of them.
 fn earlier(
   before: List(transcript.Entry),
   shown: compaction.Prepared,
-) -> Option(String) {
+  opened: keeper.Opened,
+) -> List(wire.Block) {
   provider_request.match_entries(before, shown.inputs)
   |> request_inputs
-  |> prompt.history
+  |> prompt.history(prompt.takes(opened.about))
 }
 
-/// The rows written since the conversation last read the transcript, as
-/// text. None for one saved before turns recorded how far they read.
+/// The rows written since the conversation last read the transcript.
+/// Nothing for one saved before turns recorded how far they read.
 fn since(
   before: List(transcript.Entry),
   opened: keeper.Opened,
-) -> Option(String) {
-  use through <- option.then(opened.through)
-  list.filter(before, fn(entry) {
-    case entry.source {
-      Some(transcript.SourceRef(seq:, ..)) -> seq > through
-      None -> False
-    }
-  })
-  |> request_inputs
-  |> prompt.since
+) -> List(wire.Block) {
+  case opened.through {
+    None -> []
+    Some(through) ->
+      list.filter(before, fn(entry) {
+        case entry.source {
+          Some(transcript.SourceRef(seq:, ..)) -> seq > through
+          None -> False
+        }
+      })
+      |> request_inputs
+      |> prompt.since(prompt.takes(opened.about))
+  }
 }
 
 /// The request albedo would hand a new conversation now: the agent's

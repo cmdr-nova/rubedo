@@ -96,14 +96,17 @@ pub fn a_session_holds_only_the_clip_types_its_agent_takes_test() -> Nil {
 }
 
 pub fn the_earlier_conversation_reads_in_order_with_its_calls_test() -> Nil {
-  let assert Some(text) =
-    prompt.history([
-      types.User("add them"),
-      types.Assistant("on it"),
-      call("c1", "python", "{\"code\":\"1+1\"}"),
-      types.ToolOutput("c1", "2", [picture()]),
-      types.UserImage("and this", [picture(), picture()]),
-    ])
+  let assert [wire.Text(text)] =
+    prompt.history(
+      [
+        types.User("add them"),
+        types.Assistant("on it"),
+        call("c1", "python", "{\"code\":\"1+1\"}"),
+        types.ToolOutput("c1", "2", [picture()]),
+        types.UserImage("and this", [picture(), picture()]),
+      ],
+      prompt.Takes(False, False, False),
+    )
   let assert [_, body, _] = string.split(text, "earlier-conversation>")
   let marks = [
     "add them",
@@ -125,18 +128,53 @@ pub fn the_earlier_conversation_reads_in_order_with_its_calls_test() -> Nil {
 }
 
 pub fn a_session_with_nothing_said_has_no_earlier_conversation_test() -> Nil {
-  assert prompt.history([]) == None
+  assert prompt.history([], prompt.Takes(True, True, True)) == []
+}
+
+// A strategy that renders old turns as pictures, and a tail that holds a
+// clip, reach an agent that takes them as they would reach a model: each
+// after the row it came with, and what the agent does not take is counted.
+pub fn the_earlier_conversations_attachments_follow_their_rows_test() -> Nil {
+  let frame = wire.Image("image/png", json.string("AAAA"))
+  let assert [
+    wire.Text(opening),
+    wire.Image(..) as first,
+    wire.Image(..) as second,
+    wire.Text(middle),
+    wire.Audio("audio/wav", _),
+    wire.Text(closing),
+  ] =
+    prompt.history(
+      [
+        types.UserImage("rendered frames", [picture(), picture()]),
+        types.Assistant("read them"),
+        types.ToolOutput("c1", "played", [clip("audio/wav"), clip("video/mp4")]),
+        types.User("last"),
+      ],
+      prompt.Takes(True, True, False),
+    )
+  assert [first, second] == [frame, frame]
+  assert string.starts_with(opening, "<earlier-conversation>")
+  assert string.ends_with(opening, "[user]\nrendered frames")
+  assert string.starts_with(middle, "[assistant]\nread them")
+  // The video is not sent to an agent that takes no file's bytes.
+  assert string.ends_with(middle, "played\n(1 attachments not shown)")
+  assert closing == "[user]\nlast\n\n</earlier-conversation>"
 }
 
 pub fn what_was_recorded_since_reads_in_order_test() -> Nil {
-  assert prompt.since([]) == None
+  let none = prompt.Takes(False, False, False)
+  assert prompt.since([], none) == []
   // A row with nothing to read says nothing here either.
-  assert prompt.since([types.Assistant("")]) == None
-  let assert Some(text) =
-    prompt.since([
-      types.ToolOutput("c9", "interrupted", []),
-      types.User("the person ran: ls"),
-    ])
+  assert prompt.since([types.Assistant("")], none) == []
+  let assert [wire.Text(text)] =
+    prompt.since(
+      [
+        types.ToolOutput("c9", "interrupted", []),
+        types.User("the person ran: ls"),
+      ],
+      none,
+    )
   let assert [_, body, _] = string.split(text, "since-your-last-turn>")
   let assert Ok(#(first, _)) = string.split_once(body, "the person ran: ls")
   assert string.contains(first, "c9]\ninterrupted")
@@ -160,8 +198,8 @@ pub fn a_summary_of_rows_is_asked_with_all_it_needs_test() -> Nil {
 
 pub fn what_leads_a_prompt_comes_before_it_test() -> Nil {
   let own = [wire.Text("now")]
-  assert prompt.led(None, None, own) == own
+  assert prompt.led(None, [], own) == own
   let assert [wire.Text(instructions), wire.Text("EARLIER"), wire.Text("now")] =
-    prompt.led(Some("RULES"), Some("EARLIER"), own)
+    prompt.led(Some("RULES"), [wire.Text("EARLIER")], own)
   assert string.contains(instructions, "RULES")
 }

@@ -84,7 +84,11 @@ Each turn's worker calls `keeper.open(keeper, spec)`. The keeper then:
    matches and the agent advertises `sessionCapabilities.resume`, sends
    `session/resume` with the MCP address again. An agent that refuses the resume
    gets a new conversation instead.
-5. Opens a new conversation with `session/new` otherwise.
+5. Opens a new conversation with `session/new` otherwise, at the MCP address the
+   process was first given. `agy` keeps a server's name for the first address it
+   came with and gives a second address a name of its own, such as
+   `albedo_f83fbe07`, which the instructions do not name, so a conversation that
+   replaced a folded one could not call python.
 6. Hands the options the agent reported for the conversation to `spec.offered`,
    which records [what the agent offers](models.md#what-the-agent-reported) for
    the profile. This comes before any setting is sent, so a turn whose model the
@@ -253,7 +257,7 @@ other model or agent. A cell that shows a clip elsewhere is told the model does
 not read it.
 
 When the conversation is new and the session already has turns,
-`session_agent.earlier` puts them ahead of the prompt as one text block:
+`session_agent.earlier` puts them ahead of the prompt:
 
 1. It reads the transcript through the turn's opening commit and drops the
    turn's own opening rows.
@@ -264,7 +268,10 @@ When the conversation is new and the session already has turns,
    (`runtime.project_view_scoped`), so folds stand in for the rows they
    replaced.
 4. `prompt.history` writes them oldest first inside `<earlier-conversation>`,
-   without thinking and without attachments.
+   without thinking. Each attachment the agent takes follows the row it came
+   with, as a block of its own, so the frames a strategy such as `snapcompact`
+   rendered reach the agent's model as pictures. An attachment the agent does
+   not take is counted in the row's text.
 
 When the conversation already holds the session's turns, `session_agent` puts
 ahead of the prompt the rows the transcript gained since the conversation last
@@ -447,7 +454,9 @@ and settings as for a model's session:
   `toolCardHeader`), and the web client's
   [`ToolStep`](../web/src/lib/chat/ToolStep.svelte) marks the failure from
   `tool.status`, since such a call has no cell result that says it. A `python`
-  call is an ordinary cell.
+  call is an ordinary cell. A python call the agent announced and then failed
+  itself never reached albedo, so it is stored the same way, as a failed
+  `call_mcp_tool` row with the agent's words.
 - **Usage.** The footer and the context inspector show the tokens the agent
   reported and no cost.
 

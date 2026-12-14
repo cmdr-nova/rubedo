@@ -83,7 +83,8 @@ as its thinking level. Leave effort on automatic to keep the agent's own level.
 
 - The first turn starts the agent and opens a conversation in it. Later turns
   use the same process and conversation. A session that already has history
-  gives it to a new conversation as text ahead of the first prompt.
+  gives it to a new conversation ahead of the first prompt, as text with the
+  pictures and clips the agent takes.
 - The agent is ended when the session unloads or closes. Its next turn starts
   the agent again and resumes the conversation when the agent can.
 - Changing the session's model or effort changes the agent's options at the next

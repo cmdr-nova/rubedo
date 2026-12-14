@@ -93,12 +93,18 @@ pub fn only_an_acp_profile_is_an_agents_test() -> Nil {
 // Antigravity runs. Anywhere else a cell that shows one is told it cannot.
 pub fn only_a_gemini_model_antigravity_runs_holds_clips_test() -> Nil {
   let mine = Some(profile("mine", "acp", Some(agy())))
-  assert acp.clips(mine, "gemini-4-neon") == types.gemini_clips
-  assert acp.clips(mine, "claude-opus-5-5") == []
+  let seen = acp.limits(mine, "gemini-4-neon")
+  assert seen.media == types.gemini_clips
+  // Pictures a strategy renders for it are sized the way Gemini reads them.
+  assert seen.vision == types.gemini_vision
+  assert acp.limits(mine, "claude-opus-5-5") == types.any_images
   let generic = Agent(..agy(), flavor: GenericAgent)
-  assert acp.clips(Some(profile("mine", "acp", Some(generic))), "gemini-4-neon")
-    == []
-  assert acp.clips(None, "gemini-4-neon") == []
+  assert acp.limits(
+      Some(profile("mine", "acp", Some(generic))),
+      "gemini-4-neon",
+    )
+    == types.any_images
+  assert acp.limits(None, "gemini-4-neon") == types.any_images
 }
 
 pub fn the_catalog_lists_what_agent_profiles_name_test() -> Nil {

@@ -83,20 +83,26 @@ fn hears(model: String) -> Bool {
   string.starts_with(model, "gemini-")
 }
 
-/// The clip types a session on `profile` with `model` may hold: Gemini's,
-/// for a Gemini model that Antigravity runs, and none for any other agent,
-/// whose handling of clips nobody has seen.
-pub fn clips(
+/// What a session on `profile` with `model` may hold beside text. A Gemini
+/// model that Antigravity runs sees pictures the way Gemini does and takes
+/// Gemini's clip types. Any other agent takes pictures at albedo's own
+/// bounds and no clip, since nobody has seen how it handles one.
+pub fn limits(
   profile: Option(profiles.Provider),
   model: String,
-) -> List(String) {
+) -> types.ImageLimits {
   let antigravity =
     option.then(profile, fn(profile) { profile.agent })
     |> option.map(fn(agent) { agent.flavor == profiles.Antigravity })
     |> option.unwrap(False)
   case antigravity && hears(model) {
-    True -> types.gemini_clips
-    False -> []
+    True ->
+      types.ImageLimits(
+        ..types.any_images,
+        vision: types.gemini_vision,
+        media: types.gemini_clips,
+      )
+    False -> types.any_images
   }
 }
 
@@ -151,15 +157,12 @@ fn resolve(
       },
       account: fn() { None },
       cache_marks: fn(_) { [] },
-      images: types.ImageLimits(
-        ..types.any_images,
-        media: clips(
-          list.find(saved_profiles(), fn(profile) {
-            profile.name == context.profile
-          })
-            |> option.from_result,
-          context.model,
-        ),
+      images: limits(
+        list.find(saved_profiles(), fn(profile) {
+          profile.name == context.profile
+        })
+          |> option.from_result,
+        context.model,
       ),
       // The agent applies its own output limit.
       output: extension.ProviderCeiling,
