@@ -218,3 +218,25 @@ test('device instructions stay visible when polling reports progress', async () 
   assert.equal(signIn.progress, 'waiting for authorization');
   signIn.stop();
 });
+test('a login that ended as it started says why at once, opening nothing and polling nothing', async () => {
+  const { signIn, done } = flow();
+  signIn.start();
+  await settle();
+  api.calls.starts[0].resolve({
+    ...login('refused'),
+    state: 'failed',
+    url: null,
+    progress: '',
+    failure: {
+      code: 'failed',
+      detail: 'client registration was refused (invalid_client_metadata)',
+    },
+  });
+  await settle();
+  assert.match(signIn.problem, /client registration was refused/);
+  assert.deepEqual(opened, []);
+  assert.equal(api.calls.reads.length, 0, 'an ended login is not polled');
+  assert.deepEqual(done, []);
+  signIn.stop();
+  assert.deepEqual(api.calls.cancels, [], 'an ended login is not cancelled');
+});

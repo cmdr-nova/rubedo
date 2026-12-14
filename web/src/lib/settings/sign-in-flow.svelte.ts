@@ -70,6 +70,8 @@ export class SignInFlow {
       }
       this.#live = login.id;
       this.id = login.id;
+      // A login can end as it starts, as a refused client registration does.
+      if (this.#ended(login)) return;
       this.url = login.url ? safeHref(login.url) : null;
       this.instructions = login.instructions || '';
       this.progress =
@@ -126,22 +128,26 @@ export class SignInFlow {
     }
   }
 
+  /**
+   * Settles a login that ended: done when it completed, else the problem
+   * says why. False while it still runs.
+   */
+  #ended(login: Login): boolean {
+    if (login.state === 'waiting' || login.state === 'exchanging') return false;
+    this.#live = null;
+    if (login.state === 'complete') this.#ondone(login.accounts);
+    else
+      this.problem = `Sign-in ${login.state}${login.failure ? `: ${login.failure.detail}` : ''}`;
+    return true;
+  }
+
   async #follow(mine: number, login: string) {
     for (;;) {
       await new Promise((done) => setTimeout(done, pollMs));
       if (mine !== this.#attempt) return;
       const state = await readLogin(login);
       if (mine !== this.#attempt) return;
-      if (state.state === 'complete') {
-        this.#live = null;
-        this.#ondone(state.accounts);
-        return;
-      }
-      if (state.state !== 'waiting' && state.state !== 'exchanging') {
-        this.#live = null;
-        this.problem = `Sign-in ${state.state}${state.failure ? `: ${state.failure.detail}` : ''}`;
-        return;
-      }
+      if (this.#ended(state)) return;
       if (state.instructions) this.instructions = state.instructions;
       if (state.progress) this.progress = state.progress;
       if (!this.url && state.url) this.url = safeHref(state.url);

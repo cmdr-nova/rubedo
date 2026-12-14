@@ -560,6 +560,23 @@ pub fn an_ended_sign_in_keeps_no_authorization_address_test() -> Nil {
   scratch.cleanup(root)
 }
 
+/// A sign-in that could not start, as one whose callback port is taken,
+/// ends with why and no progress: nothing waits for authorization.
+pub fn a_sign_in_that_could_not_start_reports_no_progress_test() -> Nil {
+  let taken = occupy(0)
+  let #(root, _, home) = scratch.fixture()
+  let #(_, failed) =
+    start(
+      service(),
+      home,
+      fake(oauth.Callback("127.0.0.1", taken.1, "/cb", True)),
+    )
+  assert field(failed, "state") == "failed"
+  assert field(failed, "progress") == ""
+  release(taken)
+  scratch.cleanup(root)
+}
+
 pub fn a_busy_fixed_port_fails_instead_of_moving_test() -> Nil {
   let taken = occupy(0)
   let port = taken.1
