@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,7 +45,10 @@ type SignIns struct {
 	Accounts []Account
 }
 type (
-	StartedSignIn struct{ ID, URL, ETag string }
+	// StartedSignIn is a sign-in the daemon admitted. Failure is the daemon's
+	// reason when it ended as it started, as a refused client registration
+	// does; it then has no URL.
+	StartedSignIn struct{ ID, URL, ETag, Failure string }
 	SignInStatus  struct {
 		State, Message, ETag, Instructions, URL, Provider string
 		Accounts                                          []Account
@@ -199,9 +203,19 @@ func submitSignInAttempt(ctx context.Context, conn *Connection, op operation, id
 		if loginErr != nil {
 			return loginErr
 		}
-		result.URL = status.URL
+		result.URL, result.Failure = status.URL, failureOf(status)
 		return nil
 	})
+}
+
+// failureOf is why a sign-in that ended did not complete, or "" for one
+// still running or complete.
+func failureOf(status SignInStatus) string {
+	switch status.State {
+	case "failed", "cancelled", "expired":
+		return cmp.Or(status.Message, "the sign-in "+status.State)
+	}
+	return ""
 }
 
 func canRetryUncertainSignIn(ctx context.Context, err error) bool {
@@ -217,7 +231,7 @@ func resolveUncertainSignIn(ctx context.Context, conn *Connection, id, provider 
 		if status.Provider != provider {
 			return true, fieldError("login provider")
 		}
-		result.URL, result.ETag = status.URL, status.ETag
+		result.URL, result.ETag, result.Failure = status.URL, status.ETag, failureOf(status)
 		return true, nil
 	}
 	if api, ok := errors.AsType[*APIError](lookupErr); ok && api.StatusCode == http.StatusGone {

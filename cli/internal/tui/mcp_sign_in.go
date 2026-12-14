@@ -66,6 +66,11 @@ func (m *CapabilityPageModel) signInStarted(msg mcpSignInStartedMsg) (Capability
 		m.Error = msg.Err.Error()
 		return *m, nil
 	}
+	if msg.Started.Failure != "" {
+		m.setSignIn(nil)
+		m.Error = "Sign-in failed: " + msg.Started.Failure
+		return *m, nil
+	}
 	m.setSignIn(&mcpSignIn{Server: msg.Server, ID: msg.Started.ID, URL: msg.Started.URL, Message: "waiting for the browser"})
 	url, open := msg.Started.URL, m.openBrowser
 	return *m, tea.Batch(func() tea.Msg {

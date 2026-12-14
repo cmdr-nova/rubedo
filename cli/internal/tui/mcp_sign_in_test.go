@@ -78,3 +78,17 @@ func TestMCPOAuthDisabledDisablesSignIn(t *testing.T) {
 		t.Fatal("ctrl+u prompted sign-out for oauth: false server")
 	}
 }
+
+// A sign-in the daemon ended as it started, as a refused client
+// registration does, shows the daemon's reason at once and runs nothing, so
+// no browser opens.
+func TestASignInThatCouldNotStartSaysWhy(t *testing.T) {
+	item := capabilityItem{ID: "oauth", Title: "oauth", Detail: "http · https://oauth.example/mcp", Server: config.MCPServer{Type: "http", URL: "https://oauth.example/mcp"}}
+	m := capsModel("mcp", 120, 40, []capabilityItem{item}, true, nil)
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'l', Mod: tea.ModCtrl})
+	reason := "client registration was refused (invalid_client_metadata)"
+	m, cmd := m.Update(mcpSignInStartedMsg{Server: "oauth", Started: daemon.StartedSignIn{ID: "login-1", Failure: reason}})
+	if m.SignIn != nil || !strings.Contains(m.Error, reason) || cmd != nil {
+		t.Fatalf("sign-in %+v, error %q, a command ran: %v", m.SignIn, m.Error, cmd != nil)
+	}
+}
