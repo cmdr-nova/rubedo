@@ -99,6 +99,22 @@ pub fn what_was_recorded_since_reads_in_order_test() -> Nil {
   assert string.contains(first, "c9]\ninterrupted")
 }
 
+pub fn a_summary_of_rows_is_asked_with_all_it_needs_test() -> Nil {
+  let asked =
+    prompt.summary("RULES", Some("TASK"), Some("SO FAR"), ["row one", "row two"])
+  let marks = ["RULES", "SO FAR", "row one", "row two", "TASK", "plain text"]
+  let positions =
+    list.map(marks, fn(mark) {
+      let assert Ok(#(before, _)) = string.split_once(asked, mark)
+      string.code_unit_size(before)
+    })
+  assert positions == list.sort(positions, by: int.compare)
+  // Without a summary so far or a task, neither is named.
+  let plain = prompt.summary("RULES", None, None, ["row"])
+  assert !string.contains(plain, "previous-summary")
+  assert string.contains(plain, "<history>\nrow\n</history>")
+}
+
 pub fn what_leads_a_prompt_comes_before_it_test() -> Nil {
   let own = [wire.Text("now")]
   assert prompt.led(None, None, own) == own

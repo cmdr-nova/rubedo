@@ -85,8 +85,17 @@ pub opaque type Keeper {
   Keeper(subject: Subject(Message), pid: Pid)
 }
 
+/// A conversation of its own in the session's agent, for one question
+/// asked apart from the session's: it is given no MCP server, so the agent
+/// has no python tool in it, and it is not saved.
+pub type Scratch {
+  Scratch(agent: Connection, conversation: String)
+}
+
 type Message {
   Open(Spec, Subject(Result(Opened, String)))
+  OpenScratch(Spec, Subject(Result(Scratch, String)))
+  Retire(store.Store, String)
   Told
   Reported(Context)
   Settled(through: Int)
@@ -165,9 +174,18 @@ pub fn living(held: Option(Keeper), owner: Pid) -> Keeper {
 /// Readies the agent for a turn of the calling process, which may be
 /// stopped meanwhile (`turn.select_stop`).
 pub fn open(keeper: Keeper, spec: Spec) -> Result(Opened, Failure) {
+  asked(keeper, Open(spec, _))
+}
+
+/// Sends the keeper a request and waits for its answer, for the keeper's
+/// exit and for the calling worker's stop.
+fn asked(
+  keeper: Keeper,
+  request: fn(Subject(Result(a, String))) -> Message,
+) -> Result(a, Failure) {
   let reply = process.new_subject()
   let gone = process.monitor(keeper.pid)
-  process.send(keeper.subject, Open(spec, reply))
+  process.send(keeper.subject, request(reply))
   let answer =
     process.new_selector()
     |> process.select_map(reply, result.map_error(_, Failed))
@@ -178,6 +196,20 @@ pub fn open(keeper: Keeper, spec: Spec) -> Result(Opened, Failure) {
     |> process.selector_receive_forever
   process.demonitor_process(gone)
   answer
+}
+
+/// Opens a conversation apart from the session's, held to `spec`'s
+/// settings, starting the agent when none runs. The calling process may be
+/// stopped meanwhile, as in `open`.
+pub fn scratch(keeper: Keeper, spec: Spec) -> Result(Scratch, Failure) {
+  asked(keeper, OpenScratch(spec, _))
+}
+
+/// Forgets `session`'s conversation: its saved row, and the one held open.
+/// The session's next `open` begins a new one, which holds none of its
+/// turns. The agent keeps the old conversation; nothing reads it again.
+pub fn retire(keeper: Keeper, ledger: store.Store, session: String) -> Nil {
+  process.send(keeper.subject, Retire(ledger, session))
 }
 
 /// Says the agent took the first prompt a turn sent the conversation `open`
@@ -217,49 +249,72 @@ fn loop(state: State) -> Nil {
   }
   case process.selector_receive_forever(selector) {
     Close | OwnerDown -> stop(state)
-    AgentDown -> loop(State(..state, running: None))
-    Told -> loop(holding(state, fn(held) { saved(Held(..held, saved: True)) }))
+    OpenScratch(spec, reply) -> answered(scratched(state, spec), reply)
+    Open(spec, reply) -> answered(opened(state, spec), reply)
+    told -> loop(noted(state, told))
+  }
+}
+
+/// Sends a request's answer, and goes on unless the owner left while the
+/// agent was being readied: nothing will use the agent then.
+fn answered(
+  outcome: #(State, Result(a, String)),
+  reply: Subject(Result(a, String)),
+) -> Nil {
+  let #(state, outcome) = outcome
+  process.send(reply, outcome)
+  case process.is_alive(state.owner) {
+    True -> loop(state)
+    False -> stop(state)
+  }
+}
+
+/// `state` after a message that asks for no answer.
+fn noted(state: State, told: Message) -> State {
+  case told {
+    AgentDown -> State(..state, running: None)
+    Told -> holding(state, fn(held) { saved(Held(..held, saved: True)) })
     Reported(context) ->
-      loop(
-        holding(state, fn(held) {
+      holding(state, fn(held) {
+        Held(
+          ..held,
+          conversation: Conversation(
+            ..held.conversation,
+            context: Some(context),
+          ),
+        )
+      })
+    Settled(through) ->
+      holding(state, fn(held) {
+        let held =
           Held(
             ..held,
             conversation: Conversation(
               ..held.conversation,
-              context: Some(context),
+              through: Some(through),
             ),
           )
-        }),
-      )
-    Settled(through) ->
-      loop(
-        holding(state, fn(held) {
-          let held =
-            Held(
-              ..held,
-              conversation: Conversation(
-                ..held.conversation,
-                through: Some(through),
-              ),
-            )
-          case held.saved {
-            True -> saved(held)
-            False -> held
-          }
-        }),
-      )
+        case held.saved {
+          True -> saved(held)
+          False -> held
+        }
+      })
     FromAgent(event) -> {
       heard(state, event)
-      loop(state)
+      state
     }
-    Open(spec, reply) -> {
-      let #(state, outcome) = opened(state, spec)
-      process.send(reply, outcome)
-      case process.is_alive(state.owner) {
-        True -> loop(state)
-        False -> stop(state)
-      }
+    Retire(ledger, session) -> {
+      // A row that stays is the old conversation resumed by the next turn,
+      // which is what a failed forget leaves.
+      let _forgotten = agent_conversations.forget(ledger, session)
+      State(
+        ..state,
+        running: option.map(state.running, fn(running) {
+          Running(..running, held: None)
+        }),
+      )
     }
+    Close | OwnerDown | Open(..) | OpenScratch(..) -> state
   }
 }
 
@@ -347,6 +402,55 @@ fn opened(state: State, spec: Spec) -> #(State, Result(Opened, String)) {
           #(State(..state, running: None), Error(why))
         }
       }
+  }
+}
+
+/// A conversation of its own in the running agent, started when none runs,
+/// with no MCP server and at `spec`'s settings.
+fn scratched(state: State, spec: Spec) -> #(State, Result(Scratch, String)) {
+  case started(state, spec) {
+    Error(why) -> #(State(..state, running: None), Error(why))
+    Ok(running) -> {
+      let begun = {
+        use answer <- result.try(
+          connection.call(
+            running.agent,
+            wire.new_session_method,
+            wire.new_session(spec.launch.cwd, [], append(running, spec)),
+          )
+          |> await(state, running.agent, _, conversation_wait_ms)
+          |> result.map_error(explain(
+            "opening a conversation with the agent",
+            _,
+          )),
+        )
+        use wire.Opened(id, options) <- result.try(
+          decode.run(answer, wire.opened())
+          |> result.replace_error(
+            "the agent's new conversation could not be read",
+          ),
+        )
+        settled(
+          state,
+          running,
+          Held(
+            Conversation(spec.profile, id, "", None, None),
+            options,
+            spec.ledger,
+            spec.session,
+            False,
+          ),
+          spec.wanted,
+          list.length(spec.wanted),
+        )
+      }
+      #(
+        State(..state, running: Some(running)),
+        result.map(begun, fn(held) {
+          Scratch(running.agent, held.conversation.id)
+        }),
+      )
+    }
   }
 }
 

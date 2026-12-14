@@ -280,8 +280,44 @@ pub fn isolated() -> Nil {
   keeper.close(heir)
   io.println("replaced")
 
+  // A conversation of its own opens beside the session's in the same
+  // agent, with no MCP server and at the session's settings, and is not
+  // the session's.
+  let fifth = scratch.directory("albedo-keeper-peer-")
+  let solo = keeper.start(process.self())
+  let assert Ok(mine) =
+    keeper.open(solo, spec(host, fifth, resumes, "p", "large"))
+  keeper.told(solo)
+  let assert Ok(aside) =
+    keeper.scratch(solo, spec(host, fifth, resumes, "p", "large"))
+  assert aside.agent == mine.agent
+  assert aside.conversation != mine.conversation
+  let assert [_, #(_, alone)] =
+    agent_peer.heard(fifth)
+    |> list.filter(fn(message) { message.0 == "session/new" })
+  assert decode.run(
+      alone,
+      decode.at(["mcpServers"], decode.list(decode.dynamic)),
+    )
+    == Ok([])
+  let assert Ok(_) = keeper.open(solo, spec(host, fifth, resumes, "p", "large"))
+  let assert Ok(Some(own)) = agent_conversations.load(ledger, "s")
+  assert own.id == mine.conversation
+  // A retired conversation is forgotten: the session's next turn opens a
+  // new one in the same agent, which holds none of its turns.
+  keeper.retire(solo, ledger, "s")
+  let assert Ok(after) =
+    keeper.open(solo, spec(host, fifth, resumes, "p", "large"))
+  assert after.fresh
+  assert after.agent == mine.agent
+  assert after.conversation != mine.conversation
+  assert after.conversation != aside.conversation
+  assert agent_conversations.load(ledger, "s") == Ok(None)
+  keeper.close(solo)
+  io.println("scratch and retire")
+
   runtime.stop(host)
-  list.each([first, second, third, fourth], scratch.cleanup)
+  list.each([first, second, third, fourth, fifth], scratch.cleanup)
 }
 
 fn result_list(address: Result(String, Nil)) -> Result(List(String), Nil) {

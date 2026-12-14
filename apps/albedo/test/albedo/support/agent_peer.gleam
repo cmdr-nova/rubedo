@@ -4,7 +4,11 @@
 //// that starts with `python ` runs the rest through the MCP address its
 //// conversation was given, as a real agent's tool call does. It writes
 //// every request it receives to `log.ndjson` in its directory, and each
-//// tool result it read as a `test/result` entry.
+//// tool result it read as a `test/result` entry. With `PEER_USED_STEP` it
+//// reports each conversation as that many tokens fuller per prompt, in a
+//// window of `PEER_WINDOW`. A prompt whose last block asks for a summary
+//// is answered `SUMMARY-zq`, or refused while a file `fail-summary` is in
+//// its directory.
 
 import albedo/acp_client/connection
 import albedo_file
@@ -40,6 +44,7 @@ def keep(conversations):
     with open(os.path.join(home, 'known.json'), 'w') as kept:
         json.dump(conversations, kept)
 state = {'model': 'small', 'thought_level': 'low', 'mode': 'default'}
+used = {}
 choices = {'model': ['small', 'large'], 'thought_level': ['low', 'high'], 'mode': ['default', 'plan']}
 def options():
     return [{'id': k, 'name': k, 'currentValue': state[k], 'options': [{'value': v, 'name': v} for v in choices[k]]} for k in state]
@@ -67,7 +72,8 @@ for line in sys.stdin:
     elif method == 'session/new':
         conversations = known()
         session = 'conv-%d' % (len(conversations) + 1)
-        conversations[session] = p['mcpServers'][0]['url']
+        servers = p.get('mcpServers') or []
+        conversations[session] = servers[0]['url'] if servers else ''
         keep(conversations)
         result(i, {'sessionId': session, 'configOptions': options()})
     elif method == 'session/resume':
@@ -88,6 +94,18 @@ for line in sys.stdin:
         session = p['sessionId']
         said = [block.get('text', '') for block in p['prompt'] if block['type'] == 'text']
         last = said[-1] if said else ''
+        done = {'stopReason': 'end_turn', 'usage': {'inputTokens': 10, 'outputTokens': 2, 'cachedReadTokens': 5, 'cachedWriteTokens': 0, 'thoughtTokens': 1}}
+        if 'summary' in last.lower():
+            if os.path.exists(os.path.join(home, 'fail-summary')):
+                refuse(i, 'no summary today')
+            else:
+                chunk(session, 'SUMMARY-zq')
+                result(i, done)
+            continue
+        step = int(os.environ.get('PEER_USED_STEP', '0'))
+        if step:
+            used[session] = used.get(session, 0) + step
+            update(session, {'sessionUpdate': 'usage_update', 'used': used[session], 'size': int(os.environ.get('PEER_WINDOW', '1000000'))})
         if last.startswith('python '):
             code = last[len('python '):]
             given = {'ServerName': 'albedo', 'ToolName': 'python', 'Arguments': {'code': code}}
@@ -101,7 +119,7 @@ for line in sys.stdin:
             sys.exit(2)
         else:
             chunk(session, 'heard ' + last)
-        result(i, {'stopReason': 'end_turn', 'usage': {'inputTokens': 10, 'outputTokens': 2, 'cachedReadTokens': 5, 'cachedWriteTokens': 0, 'thoughtTokens': 1}})
+        result(i, done)
 "
 
 /// Writes the program into `directory` and returns its path.

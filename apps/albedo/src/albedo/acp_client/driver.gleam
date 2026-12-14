@@ -759,21 +759,7 @@ fn asked(state: State, inputs: List(types.Input)) -> State {
 
 /// Records the prompt sent at `asked_ms` as a request answered now.
 fn record(state: State, asked_ms: Int, used: wire.Usage) -> Option(Int) {
-  state.turn.recorded(asked_ms, albedo_clock.system_ms(), reported(used))
-}
-
-/// An agent's usage as a provider reports one: its input counts what was
-/// read from and written to the cache.
-fn reported(used: wire.Usage) -> types.Usage {
-  types.Usage(
-    input_tokens: used.input + used.cached_read + used.cached_write,
-    output_tokens: used.output,
-    cached_input_tokens: Some(used.cached_read),
-    cache_creation_tokens: Some(used.cached_write),
-    cache_write_5m_tokens: None,
-    cache_write_1h_tokens: None,
-    reasoning_tokens: Some(used.thought),
-  )
+  state.turn.recorded(asked_ms, albedo_clock.system_ms(), wire.reported(used))
 }
 
 fn answered(
@@ -898,7 +884,7 @@ fn settled(state: State) -> State {
 fn metadata(state: State, used: wire.Usage) -> usage.Metadata {
   usage.from_completion(
     state.turn.model,
-    Some(reported(used)),
+    Some(wire.reported(used)),
     usage.now(),
     None,
     Some(albedo_clock.monotonic_ms() - state.started_ms),

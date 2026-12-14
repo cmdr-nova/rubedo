@@ -3,6 +3,7 @@
 //// may omit read as absent instead of failing the message.
 
 import albedo_json
+import albedo_model as types
 import gleam/dynamic/decode.{type Decoder}
 import gleam/json.{type Json}
 import gleam/option.{type Option, None, Some}
@@ -281,6 +282,20 @@ pub type Usage {
     cached_read: Int,
     cached_write: Int,
     thought: Int,
+  )
+}
+
+/// `used` as a provider reports usage: its input counts what was read from
+/// and written to the cache.
+pub fn reported(used: Usage) -> types.Usage {
+  types.Usage(
+    input_tokens: used.input + used.cached_read + used.cached_write,
+    output_tokens: used.output,
+    cached_input_tokens: Some(used.cached_read),
+    cache_creation_tokens: Some(used.cached_write),
+    cache_write_5m_tokens: None,
+    cache_write_1h_tokens: None,
+    reasoning_tokens: Some(used.thought),
   )
 }
 
