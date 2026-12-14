@@ -71,6 +71,116 @@ pub fn configured_client(
   Ok(#(state, client))
 }
 
+/// The external agent that runs a session's turns, as its profile names it.
+pub type AgentChoice {
+  AgentChoice(
+    /// The path of the agent's program.
+    executable: String,
+    arguments: List(String),
+    /// Variables added to the agent's environment.
+    environment: List(#(String, String)),
+    /// The value of the agent's `mode` option. None keeps the agent's own.
+    mode: option.Option(String),
+    flavor: configuration.AgentFlavor,
+    /// The session's model, the value of the agent's `model` option.
+    model: String,
+    /// The session's effort, one the profile accepts. Its
+    /// `albedo_types.effort_name` is the value of the agent's
+    /// `thought_level` option. None keeps the agent's own.
+    effort: option.Option(albedo_types.Effort),
+    /// The profile for model requests made outside a turn, when the agent's
+    /// profile names one.
+    fallback: option.Option(configuration.Provider),
+  )
+}
+
+/// The agent that runs the turns of `info`'s session. `Ok(None)` when its
+/// profile is an ordinary provider's, or names an agent extension the
+/// session does not enable. An error names what the profile lacks: its agent
+/// command, the program, an environment variable, or a usable fallback.
+pub fn configured_agent(
+  host: runtime.Runtime,
+  home: String,
+  info: session_info.Info,
+) -> Result(option.Option(AgentChoice), String) {
+  use profile <- result.try(
+    case info.provider {
+      "" -> configuration.legacy(home)
+      name -> configuration.named(home, name)
+    }
+    |> result.map_error(configuration.explain),
+  )
+  use launch <- result.try(runtime.agent_launch(host, info.id, profile))
+  case launch {
+    option.None -> Ok(option.None)
+    option.Some(launch) -> {
+      use fallback <- result.try(agent_fallback(host, home, profile))
+      use effort <- result.map(
+        runtime.resolve_effort(
+          host,
+          home,
+          profile.name,
+          profile.extension,
+          info.model,
+          info.effort,
+        )
+        |> result.map_error(runtime.effort_error_text),
+      )
+      let accepted =
+        runtime.profile_efforts(
+          host,
+          home,
+          profile.name,
+          profile.extension,
+          info.model,
+        )
+      option.Some(AgentChoice(
+        executable: launch.executable,
+        arguments: launch.arguments,
+        environment: launch.environment,
+        mode: launch.mode,
+        flavor: launch.flavor,
+        model: info.model,
+        effort: option.then(effort, albedo_types.nearest_effort(_, accepted)),
+        fallback:,
+      ))
+    }
+  }
+}
+
+/// The profile an agent profile falls back to: a usable saved profile whose
+/// extension runs no agent.
+fn agent_fallback(
+  host: runtime.Runtime,
+  home: String,
+  profile: configuration.Provider,
+) -> Result(option.Option(configuration.Provider), String) {
+  case option.then(profile.agent, fn(agent) { agent.fallback }) {
+    option.None -> Ok(option.None)
+    option.Some(name) -> {
+      let unusable = fn(why) {
+        "profile "
+        <> profile.name
+        <> " falls back to profile "
+        <> name
+        <> ", which "
+        <> why
+      }
+      use fallback <- result.try(
+        configuration.named(home, name)
+        |> result.replace_error(unusable("is not a usable saved profile")),
+      )
+      case extension.agent_launch(runtime.installed(host), fallback.extension) {
+        option.None -> Ok(option.Some(fallback))
+        option.Some(_) ->
+          Error(unusable(
+            "runs an agent itself. A fallback is an ordinary provider profile",
+          ))
+      }
+    }
+  }
+}
+
 /// The endpoint a profile is configured with, if any.
 pub fn profile_endpoint(
   home: String,

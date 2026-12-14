@@ -244,6 +244,28 @@ from the saved profiles instead:
   `thought_level` option of `agy acp`. The default effort is unknown, so an
   `inherit` or `default` choice resolves to no effort.
 
+[`session_provider.configured_agent`](../apps/albedo/src/albedo/session/session_provider.gleam)
+resolves the agent of a session from its saved profile. It returns `Ok(None)`
+for an ordinary provider profile, and otherwise an `AgentChoice`:
+
+- The executable's path, its arguments, and its environment with references read
+  come from the extension's `AgentPlugin`, with the profile's `mode` and
+  `flavor`. [`runtime.agent_launch`](../apps/albedo/src/albedo/runtime.gleam)
+  asks only the extensions the session enables, so a session that disables `acp`
+  gets `Ok(None)` and then the usual provider error.
+- `model` is the session's model.
+- `effort` is the session's effort as `runtime.resolve_effort` resolves it,
+  moved to the nearest level the profile accepts (`types.nearest_effort`). Its
+  `types.effort_name` is the value of the agent's `thought_level` option. `None`
+  keeps the agent's own level.
+- `fallback` is the decoded profile that `agent.fallback` names. It must be a
+  usable saved profile whose extension contributes no `AgentPlugin`.
+
+An error names what is missing: the profile's `agent` object, the program, an
+unset environment variable, or a usable fallback. No turn path calls
+`configured_agent` yet. Until one does, a turn on an agent profile reaches the
+extension's upstream, whose `stream` returns `types.Unsupported`.
+
 ## Model lists
 
 [`model_lists`](../packages/albedo_sdk/src/albedo_sdk/model_lists.gleam) exposes

@@ -37,6 +37,7 @@ models and efforts.
   outside a turn, such as clip admission, which reads its image limits.
 
 The agent client itself lives in the daemon under
-[`albedo/acp_client`](../../apps/albedo/src/albedo/acp_client). No turn path
-asks for a profile's agent yet, so a turn on an `acp` profile stops with the
-stub upstream's error.
+[`albedo/acp_client`](../../apps/albedo/src/albedo/acp_client).
+[`session_provider.configured_agent`](../../apps/albedo/src/albedo/session/session_provider.gleam)
+resolves a session's agent, and no turn path calls it yet, so a turn on an `acp`
+profile stops with the stub upstream's error.

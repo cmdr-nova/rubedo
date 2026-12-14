@@ -1624,6 +1624,21 @@ fn profile_endpoint(home: String, profile: String) -> Option(String) {
   |> extension.clean_endpoint
 }
 
+/// How to start the agent of `profile`, when the session enables the
+/// extension it names and that extension runs its profiles through an agent
+/// (`extension.AgentPlugin`). None for an ordinary provider profile.
+pub fn agent_launch(
+  runtime: Runtime,
+  session: String,
+  profile: configuration.Provider,
+) -> Result(Option(extension.AgentLaunch), String) {
+  use selected <- result.try(enabled_for(runtime, session))
+  case extension.agent_launch(selected, profile.extension) {
+    None -> Ok(None)
+    Some(launch) -> launch(profile) |> result.map(Some)
+  }
+}
+
 pub fn profile_efforts(
   runtime: Runtime,
   home: String,

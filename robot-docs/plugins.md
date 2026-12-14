@@ -352,9 +352,11 @@ behavior.
   to its environment, and the profile's `mode` and `flavor`, or an error that
   names what the profile lacks. `extension.agent_launch(extensions, name)`
   returns the launch of the extension named `name` when it is among
-  `extensions`, so the caller chooses whether disabled extensions count. See
-  [agent launch](settings.md#agent-launch-on-a-profile) for the profile's
-  `agent` object.
+  `extensions`, so the caller chooses whether disabled extensions count.
+  `runtime.agent_launch` asks the extensions a session enables, unlike the
+  contracts above. See [agent launch](settings.md#agent-launch-on-a-profile) for
+  the profile's `agent` object and [agent profiles](models.md#agent-profiles)
+  for how a session resolves it.
 - `KeyEnvironmentPlugin` names the environment variables that may hold an API
   key for an endpoint. The [runtime](../apps/albedo/src/albedo/runtime.gleam)
   composes every declared lookup into one `key_environment.KeyEnvironment`. It
