@@ -1372,10 +1372,17 @@ fn failed_record(owner: Owner, record: Record, reason: String) -> Record {
 }
 
 /// A terminal record, retained for a while and then dropped from the live set.
+/// It keeps no authorization address: nothing follows it once the sign-in
+/// ended, and its query can name the resource.
 fn finish(owner: Owner, record: Record) -> Record {
   albedo_clock.send_after(owner.direct, retain_ms, Forget(record.id))
   let now = albedo_clock.system_ms()
-  Record(..record, terminal_at: Some(now), retain_until: Some(now + retain_ms))
+  Record(
+    ..record,
+    url: None,
+    terminal_at: Some(now),
+    retain_until: Some(now + retain_ms),
+  )
 }
 
 const identity_expired = #(

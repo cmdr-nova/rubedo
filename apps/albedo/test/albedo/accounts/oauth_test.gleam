@@ -534,6 +534,32 @@ pub fn a_device_code_flow_publishes_instructions_and_completes_test() -> Nil {
   scratch.cleanup(root)
 }
 
+/// A sign-in that ended keeps no authorization address, whose query can name
+/// the resource it was for: a completed, failed or cancelled record has no
+/// `url`, as clients read it and in oauth-logins.json.
+pub fn an_ended_sign_in_keeps_no_authorization_address_test() -> Nil {
+  let #(root, _, home) = scratch.fixture()
+  let flows = service()
+  let login = ephemeral()
+  let completed = sign_in(flows, home, "good", None)
+  let failed = sign_in(flows, home, "bad", None)
+  let #(id, _) = start(flows, home, login)
+  let assert Ok(cancelled) =
+    oauth_flows.cancel_identified(flows, home, id, [login])
+  let url = fn(flow) {
+    let assert Ok(url) =
+      json.parse(flow, decode.at(["url"], decode.optional(decode.string)))
+    url
+  }
+  assert list.map([completed, failed, cancelled], field(_, "state"))
+    == ["complete", "failed", "cancelled"]
+  assert list.map([completed, failed, cancelled], url) == [None, None, None]
+  let assert Ok(stored) = read_file(home <> "/oauth-logins.json")
+  let assert Ok(stored) = bit_array.to_string(stored)
+  assert !string.contains(stored, "auth.example/authorize")
+  scratch.cleanup(root)
+}
+
 pub fn a_busy_fixed_port_fails_instead_of_moving_test() -> Nil {
   let taken = occupy(0)
   let port = taken.1
