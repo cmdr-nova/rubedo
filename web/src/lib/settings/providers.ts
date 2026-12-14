@@ -26,6 +26,15 @@ export type ConnectOption = {
   optional?: boolean;
   /** Asks for a cloud project and location instead of a key. */
   scoped?: boolean;
+  /**
+   * An external agent runs the setup's turns: its form starts from this, and
+   * asks for no key or endpoint because the agent signs in by itself.
+   */
+  agent?: {
+    command: string[];
+    flavor: 'antigravity' | null;
+    models: string[];
+  };
 };
 
 const labels: Record<string, string> = {
@@ -44,6 +53,7 @@ const labels: Record<string, string> = {
   vertex: 'Google Vertex AI',
   'github-copilot': 'GitHub Copilot',
   'google-ai-studio': 'Google AI Studio',
+  acp: 'Coding agent',
 };
 
 export const providerLabel = (extension: string, declared?: string) =>
@@ -199,7 +209,47 @@ const keyForms: ConnectOption[] = [
   },
 ];
 
-/** Sign-ins first (what most people want), then key forms; service sign-ins are not providers. */
+/**
+ * The external agents a setup can start. agy's model ids are the ones it
+ * listed when this was written: they fill a new setup's list so its first
+ * model can be picked, and the model picker shows what the agent reports
+ * once it has run a turn.
+ */
+const agentForms: ConnectOption[] = [
+  {
+    id: 'agy',
+    label: 'Antigravity CLI',
+    detail: 'agy runs the turns · signs in by itself',
+    extension: 'acp',
+    name: 'agy',
+    protocol: 'responses',
+    agent: {
+      command: ['agy', 'acp'],
+      flavor: 'antigravity',
+      models: [
+        'gemini-4-neon',
+        'gemini-4-carbon',
+        'gemini-4-hydrogen',
+        'gemini-pro-orchestrator-neon',
+        'gemini-pro-orchestrator',
+        'gemini-pro-orchestrator-argon',
+        'claude-opus-5-5',
+        'claude-sonnet-5-5',
+      ],
+    },
+  },
+  {
+    id: 'acp',
+    label: 'ACP agent',
+    detail: 'any agent that speaks the Agent Client Protocol',
+    extension: 'acp',
+    name: 'agent',
+    protocol: 'responses',
+    agent: { command: [], flavor: null, models: [] },
+  },
+];
+
+/** Sign-ins first (what most people want), then key forms, then agents; service sign-ins are not providers. */
 export function connectOptions(providers: LoginProvider[]): ConnectOption[] {
   const signIns = providers
     .filter(
@@ -216,7 +266,7 @@ export function connectOptions(providers: LoginProvider[]): ConnectOption[] {
       login: provider.id,
       protocol: provider.id === 'codex' ? 'responses' : 'chat_completions',
     }));
-  return [...signIns, ...keyForms];
+  return [...signIns, ...keyForms, ...agentForms];
 }
 
 /** The first free profile name starting from `base`: claude, claude-2, … */

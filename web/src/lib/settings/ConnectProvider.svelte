@@ -6,6 +6,8 @@
     ProviderSettings,
     ProviderSettingsPatch,
   } from '../api';
+  import AgentForm from './AgentForm.svelte';
+  import { agentChange, draftModels, fallbacksFor } from './agent';
   import { ConnectFlow } from './connect.svelte';
   import SignIn from './SignIn.svelte';
   import ProviderIcon, { iconFor } from './ProviderIcon.svelte';
@@ -24,6 +26,7 @@
     onclose,
     preset,
     keysOnly = false,
+    agentsOnly = false,
   }: {
     providers: LoginProvider[];
     settings: ProviderSettings;
@@ -37,10 +40,14 @@
     } | null;
     /** Only keys and endpoints: the accounts page signs in on its own rows. */
     keysOnly?: boolean;
+    /** Only the external agents a setup can start. */
+    agentsOnly?: boolean;
   } = $props();
 
   const options = $derived(
-    connectOptions(providers).filter((item) => !keysOnly || !item.login),
+    connectOptions(providers).filter((item) =>
+      agentsOnly ? !!item.agent : !keysOnly || (!item.login && !item.agent),
+    ),
   );
   const flow = new ConnectFlow(
     () => settings,
@@ -72,6 +79,16 @@
       !flow.option.optional,
   );
 
+  const agentModels = $derived(flow.agent ? draftModels(flow.agent) : []);
+
+  /** Moves on from the agent form once it reads as an agent. */
+  function agentReady() {
+    if (!flow.agent) return;
+    const change = agentChange(flow.agent);
+    flow.problem = typeof change === 'string' ? change : '';
+    if (typeof change !== 'string') flow.toModel();
+  }
+
   async function create() {
     const { option, pick, form, account } = flow;
     if (
@@ -81,6 +98,8 @@
       Object.hasOwn(settings.profiles, pick.name)
     )
       return;
+    const agent = flow.agent ? agentChange(flow.agent) : null;
+    if (typeof agent === 'string') return void (flow.problem = agent);
     flow.busy = true;
     const profile: NonNullable<ProviderSettingsPatch['profiles']>[string] = {
       extension: option.extension,
@@ -90,6 +109,7 @@
         'responses' | 'chat_completions',
       ...(option.login ? {} : { endpoint: form.endpoint.trim() || null }),
       ...(option.api ? { api: option.api } : {}),
+      ...(agent ? { agent } : {}),
       ...(option.scoped
         ? {
             project: form.project.trim() || null,
@@ -120,7 +140,9 @@
       {flow.step === 'choose'
         ? keysOnly
           ? 'add an API key or endpoint'
-          : 'connect a provider'
+          : agentsOnly
+            ? 'set up a coding agent'
+            : 'connect a provider'
         : `connect ${flow.option ? flow.option.label : ''}`}
     </h3>
     <button onclick={onclose}>cancel</button>
@@ -150,6 +172,23 @@
         ondone={(accounts) => flow.signedIn(accounts)}
         oncancel={() => flow.back()}
       />
+    {:else if flow.agent}
+      <form
+        class="grid"
+        onsubmit={(event) => {
+          event.preventDefault();
+          agentReady();
+        }}
+      >
+        <AgentForm
+          bind:draft={flow.agent}
+          fallbacks={fallbacksFor(settings.profiles, '')}
+        />
+        <div class="actions">
+          <button class="primary" type="submit">continue</button>
+          <button type="button" onclick={() => flow.back()}>back</button>
+        </div>
+      </form>
     {:else}
       <form
         class="grid"
@@ -230,7 +269,13 @@
       <div class="row">
         <label class="grow">
           <span>model new sessions start with</span>
-          {#if flow.list === undefined}<select disabled>
+          {#if agentModels.length}
+            <select bind:value={flow.pick.model}>
+              {#each agentModels as id (id)}<option value={id}>
+                  {id}
+                </option>{/each}
+            </select>
+          {:else if flow.list === undefined}<select disabled>
               <option>Loading {flow.option.label}'s models…</option>
             </select>
           {:else if flow.list && flow.list.length}
@@ -248,26 +293,30 @@
               placeholder="model id"
             />{/if}
         </label>
-        <label>
-          <span>reasoning</span>
-          <select
-            value={flow.pick.effort || modelDefault || 'inherit'}
-            onchange={(event) => {
-              const level = event.currentTarget.value;
-              flow.pick.effort =
-                level === 'inherit' || level === modelDefault ? '' : level;
-            }}
-          >
-            {#each effortChoices(efforts, flow.pick.effort || 'default', modelDefault) as level (level)}
-              <option value={level}>
-                {level === 'inherit'
-                  ? 'Provider default (level not reported)'
-                  : `${effortName(level)}${level === modelDefault ? ' · Default' : ''}`}
-              </option>
-            {/each}
-          </select>
-        </label>
+        {#if !flow.agent}<label>
+            <span>reasoning</span>
+            <select
+              value={flow.pick.effort || modelDefault || 'inherit'}
+              onchange={(event) => {
+                const level = event.currentTarget.value;
+                flow.pick.effort =
+                  level === 'inherit' || level === modelDefault ? '' : level;
+              }}
+            >
+              {#each effortChoices(efforts, flow.pick.effort || 'default', modelDefault) as level (level)}
+                <option value={level}>
+                  {level === 'inherit'
+                    ? 'Provider default (level not reported)'
+                    : `${effortName(level)}${level === modelDefault ? ' · Default' : ''}`}
+                </option>
+              {/each}
+            </select>
+          </label>{/if}
       </div>
+      {#if flow.agent}<p class="small muted">
+          The model picker lists the agent's own models and reasoning levels
+          once it has run a turn.
+        </p>{/if}
       <label>
         <span>
           name <em>(shown when a provider has more than one setup)</em>
@@ -401,6 +450,9 @@
   }
   .small {
     font-size: calc(var(--type-sm) * var(--ui-scale));
+  }
+  .muted {
+    color: var(--muted);
   }
   button,
   input,

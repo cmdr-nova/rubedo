@@ -30,6 +30,7 @@ const providersURL = moduleURL(
 const imports = new Map([
   ['../api', apiURL],
   ['./providers', providersURL],
+  ['./agent', moduleURL(await typeless('../src/lib/settings/agent.ts'))],
 ]);
 let code = compileModule(
   await typeless('../../../src/lib/settings/connect.svelte.ts'),
@@ -128,4 +129,27 @@ test('closing the wizard drops a pending save and model listing', async () => {
   await settled();
   assert.equal(flow.list, undefined);
   assert.equal(flow.pick.model, '');
+});
+
+test('an agent setup asks for no key and lists no models from the daemon', async () => {
+  const { flow } = wizard();
+  flow.choose(option('agy'));
+  assert.equal(flow.step, 'credentials');
+  assert.equal(flow.agent.command, 'agy acp');
+  assert.equal(flow.agent.flavor, 'antigravity');
+  await flow.toModel();
+  // The choice is among the ids the form lists: the agent's own list is not
+  // known until it has run, and no provider catalog is asked for it.
+  assert.equal(api.listings.length, 0);
+  assert.equal(flow.list, null);
+  assert.equal(flow.pick.model, 'gemini-4-neon');
+  assert.equal(flow.pick.name, 'agy');
+
+  flow.choose(option('acp'));
+  assert.equal(flow.agent.command, '');
+  await flow.toModel();
+  assert.equal(flow.pick.model, '');
+  // Another provider's form starts without the agent's.
+  flow.choose(option('openrouter'));
+  assert.equal(flow.agent, null);
 });

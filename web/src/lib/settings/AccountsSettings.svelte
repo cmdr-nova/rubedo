@@ -58,7 +58,7 @@
   let adding = $state<{ extension: string; again?: string } | null>(null);
   /** The key/endpoint wizard: in the API keys group, or under Advanced with sign-ins too. */
   let connecting = $state<{
-    where: 'keys' | 'advanced';
+    where: 'keys' | 'agents' | 'advanced';
     preset: {
       extension: string;
       account: string;
@@ -130,7 +130,8 @@
             !change ||
             'endpoint' in change ||
             'extension' in change ||
-            'api_key' in change
+            'api_key' in change ||
+            'agent' in change
           )
             catalogs.delete(name);
         for (const [from, to] of Object.entries(patch.renames ?? {})) {
@@ -710,7 +711,8 @@
       </section>
     {/if}
 
-    {#if unconnected.length || !showKeys}
+    <!-- Always shown: a coding agent can be set up whatever is connected. -->
+    {#if base && auth}
       <section class="more" aria-label="Not connected">
         <h4>not connected</h4>
         <div class="actions">
@@ -732,7 +734,23 @@
             >
               {@render keyMark()} API key
             </button>{/if}
+          <button
+            onclick={() => (connecting = { where: 'agents', preset: null })}
+          >
+            Coding agent
+          </button>
         </div>
+        {#if connecting?.where === 'agents'}
+          <ConnectProvider
+            providers={auth.providers}
+            settings={base.value}
+            {save}
+            {reloadAuth}
+            agentsOnly
+            preset={null}
+            onclose={() => (connecting = null)}
+          />
+        {/if}
       </section>
     {/if}
 

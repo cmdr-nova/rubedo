@@ -16,6 +16,13 @@
     modelName,
     profileOverride,
   } from '../ui/modelEffort';
+  import AgentForm from './AgentForm.svelte';
+  import {
+    agentChange,
+    agentDraft,
+    fallbacksFor,
+    type AgentDraft,
+  } from './agent';
   import SignIn from './SignIn.svelte';
   import ProviderIcon, { iconFor } from './ProviderIcon.svelte';
   import {
@@ -63,7 +70,12 @@
   } = $props();
 
   const label = $derived(providerLabel(extension, login?.label));
-  const named = $derived(setups.length > 1 || generic(extension));
+  // An external agent runs these setups: each has a command instead of
+  // accounts, and shows by name because each can be a different agent.
+  const runsAgents = $derived(
+    setups.some((name) => settings.profiles[name].agent),
+  );
+  const named = $derived(setups.length > 1 || generic(extension) || runsAgents);
   const own = $derived(
     accounts.filter((account) => account.provider === extension),
   );
@@ -84,6 +96,7 @@
       }
     >
   >({});
+  let agents = $state<Record<string, AgentDraft>>({});
   let signingIn = $state(false);
   let addingKey = $state<{
     endpoint: string;
@@ -102,6 +115,7 @@
 
   function accountText(name: string): string {
     const p = profile(name);
+    if (p.agent) return p.agent.command.join(' ');
     const use = accountUse(p);
     if (use.kind === 'pin') return accountLabel(use.id);
     if (use.kind === 'rotate')
@@ -244,6 +258,16 @@
       advanced[name].key = '';
       if (change.api_key) await reloadAuth();
     }
+  }
+
+  function openAgent(name: string) {
+    agents = { ...agents, [name]: agentDraft(profile(name).agent) };
+  }
+
+  async function saveAgent(name: string) {
+    const change = agentChange(agents[name], profile(name).agent);
+    if (typeof change === 'string') return onproblem(change);
+    await save({ profiles: { [name]: { agent: change } } });
   }
 
   async function remove() {
@@ -512,7 +536,34 @@
             theirs.
           </p>
 
-          {#if use.kind === 'rotate'}
+          {#if p.agent}
+            <p class="hint">
+              <code>{p.agent.command.join(' ')}</code> runs this setup's turns and
+              signs in by itself.
+            </p>
+            <details
+              ontoggle={(event) => {
+                if (event.currentTarget.open) openAgent(name);
+              }}
+            >
+              <summary>agent</summary>
+              {#if Object.hasOwn(agents, name)}
+                <form
+                  class="grid"
+                  onsubmit={(event) => {
+                    event.preventDefault();
+                    saveAgent(name);
+                  }}
+                >
+                  <AgentForm
+                    bind:draft={agents[name]}
+                    fallbacks={fallbacksFor(settings.profiles, name)}
+                  />
+                  <div class="actions"><button type="submit">save</button></div>
+                </form>
+              {/if}
+            </details>
+          {:else if use.kind === 'rotate'}
             <div class="field">
               <span class="field-label">
                 accounts, in the order they're used
@@ -582,7 +633,7 @@
               </select>
             </label>
           {/if}
-          {#if usable.length > 1 || use.kind === 'rotate'}
+          {#if !p.agent && (usable.length > 1 || use.kind === 'rotate')}
             <label class="check">
               <input
                 type="checkbox"
@@ -594,6 +645,7 @@
           {/if}
 
           <details
+            hidden={!!p.agent}
             ontoggle={(event) => {
               if (event.currentTarget.open) openAdvanced(name);
             }}
@@ -751,194 +803,197 @@
         </div>
       {/each}
 
-      <div class="accounts">
-        <h4>{label} accounts</h4>
-        {#each own as account (account.id)}
-          <div class="account" aria-label={`Account ${account.label}`}>
-            {#if accountRename?.id === account.id}
-              <form
-                class="inline"
-                onsubmit={(event) => {
-                  event.preventDefault();
-                  const { id, value } = accountRename!;
-                  if (value.trim())
-                    accountAction(async () => {
-                      await renameAccount(id, value.trim());
-                      accountRename = null;
-                    });
-                }}
-              >
-                <label class="grow">
-                  <span class="sr">new name for {account.label}</span><input
-                    bind:value={accountRename.value}
-                    maxlength="120"
-                  />
-                </label>
+      {#if !runsAgents}<div class="accounts">
+          <h4>{label} accounts</h4>
+          {#each own as account (account.id)}
+            <div class="account" aria-label={`Account ${account.label}`}>
+              {#if accountRename?.id === account.id}
+                <form
+                  class="inline"
+                  onsubmit={(event) => {
+                    event.preventDefault();
+                    const { id, value } = accountRename!;
+                    if (value.trim())
+                      accountAction(async () => {
+                        await renameAccount(id, value.trim());
+                        accountRename = null;
+                      });
+                  }}
+                >
+                  <label class="grow">
+                    <span class="sr">new name for {account.label}</span><input
+                      bind:value={accountRename.value}
+                      maxlength="120"
+                    />
+                  </label>
+                  <button
+                    class="primary"
+                    type="submit"
+                    disabled={busy || !accountRename.value.trim()}
+                  >
+                    save
+                  </button><button
+                    type="button"
+                    onclick={() => (accountRename = null)}
+                  >
+                    cancel
+                  </button>
+                </form>
+              {:else}
+                <div class="account-line">
+                  <span>
+                    <strong>{account.label}</strong>
+                    <span class="tag">
+                      {account.kind === 'key' ? 'API key' : 'sign-in'}
+                    </span>{#if account.source === 'env'}
+                      <span class="tag">
+                        from environment
+                      </span>{/if}{#if limited(account)}
+                      <span class="tag warn">{limited(account)}</span>{/if}
+                  </span>
+                  {#if account.source !== 'env' || limited(account)}<span
+                      class="actions"
+                    >
+                      {#if limited(account)}<button
+                          disabled={busy}
+                          onclick={() =>
+                            accountAction(() => clearAccountLimit(account.id))}
+                        >
+                          clear limit
+                        </button>{/if}{#if account.source !== 'env'}<button
+                          onclick={() =>
+                            (accountRename = {
+                              id: account.id,
+                              value: account.label,
+                            })}
+                        >
+                          rename
+                        </button><button
+                          onclick={() => (accountRemove = account.id)}
+                        >
+                          remove
+                        </button>{/if}
+                    </span>{/if}
+                </div>
+                <p class="faint small">
+                  {[
+                    account.endpoint,
+                    usedBy(account).length
+                      ? `used by ${usedBy(account).join(', ')}`
+                      : 'not used by a setup',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+                {#if accountRemove === account.id}
+                  <div
+                    class="confirm"
+                    role="group"
+                    aria-label="Confirm account removal"
+                  >
+                    <p>
+                      Remove {account.label}?{usedBy(account).length
+                        ? ` ${usedBy(account).join(', ')} will go back to Automatic.`
+                        : ''}
+                    </p>
+                    <div class="actions">
+                      <button
+                        class="danger"
+                        disabled={busy}
+                        onclick={() =>
+                          accountAction(async () => {
+                            await removeAccount(account.id);
+                            accountRemove = null;
+                          })}
+                      >
+                        remove
+                      </button><button onclick={() => (accountRemove = null)}>
+                        keep
+                      </button>
+                    </div>
+                  </div>
+                {/if}
+              {/if}
+            </div>
+          {:else}
+            <p class="faint small">
+              {setups.some((name) => profile(name).has_key)
+                ? 'This provider uses the key saved on its setup.'
+                : 'No accounts saved.'}
+            </p>
+          {/each}
+          {#if signingIn && login}
+            <SignIn
+              provider={login}
+              ondone={async () => {
+                signingIn = false;
+                await reloadAuth();
+              }}
+              oncancel={() => (signingIn = false)}
+            />
+          {:else if addingKey}
+            <form
+              class="grid"
+              onsubmit={(event) => {
+                event.preventDefault();
+                addKey();
+              }}
+            >
+              <label>
+                <span>endpoint</span><input
+                  bind:value={addingKey.endpoint}
+                  spellcheck="false"
+                />
+              </label>
+              <label>
+                <span>API key</span><input
+                  type="password"
+                  bind:value={addingKey.key}
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+              </label>
+              <label>
+                <span>name <em>(optional)</em></span><input
+                  bind:value={addingKey.label}
+                  maxlength="120"
+                  placeholder="e.g. work key"
+                />
+              </label>
+              <div class="actions">
                 <button
                   class="primary"
                   type="submit"
-                  disabled={busy || !accountRename.value.trim()}
+                  disabled={busy ||
+                    !addingKey.key.trim() ||
+                    !addingKey.endpoint.trim()}
                 >
-                  save
+                  save key
                 </button><button
                   type="button"
-                  onclick={() => (accountRename = null)}
+                  onclick={() => (addingKey = null)}
                 >
                   cancel
                 </button>
-              </form>
-            {:else}
-              <div class="account-line">
-                <span>
-                  <strong>{account.label}</strong>
-                  <span class="tag">
-                    {account.kind === 'key' ? 'API key' : 'sign-in'}
-                  </span>{#if account.source === 'env'}
-                    <span class="tag">
-                      from environment
-                    </span>{/if}{#if limited(account)}
-                    <span class="tag warn">{limited(account)}</span>{/if}
-                </span>
-                {#if account.source !== 'env' || limited(account)}<span
-                    class="actions"
-                  >
-                    {#if limited(account)}<button
-                        disabled={busy}
-                        onclick={() =>
-                          accountAction(() => clearAccountLimit(account.id))}
-                      >
-                        clear limit
-                      </button>{/if}{#if account.source !== 'env'}<button
-                        onclick={() =>
-                          (accountRename = {
-                            id: account.id,
-                            value: account.label,
-                          })}
-                      >
-                        rename
-                      </button><button
-                        onclick={() => (accountRemove = account.id)}
-                      >
-                        remove
-                      </button>{/if}
-                  </span>{/if}
               </div>
-              <p class="faint small">
-                {[
-                  account.endpoint,
-                  usedBy(account).length
-                    ? `used by ${usedBy(account).join(', ')}`
-                    : 'not used by a setup',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </p>
-              {#if accountRemove === account.id}
-                <div
-                  class="confirm"
-                  role="group"
-                  aria-label="Confirm account removal"
-                >
-                  <p>
-                    Remove {account.label}?{usedBy(account).length
-                      ? ` ${usedBy(account).join(', ')} will go back to Automatic.`
-                      : ''}
-                  </p>
-                  <div class="actions">
-                    <button
-                      class="danger"
-                      disabled={busy}
-                      onclick={() =>
-                        accountAction(async () => {
-                          await removeAccount(account.id);
-                          accountRemove = null;
-                        })}
-                    >
-                      remove
-                    </button><button onclick={() => (accountRemove = null)}>
-                      keep
-                    </button>
-                  </div>
-                </div>
-              {/if}
-            {/if}
-          </div>
-        {:else}
-          <p class="faint small">
-            {setups.some((name) => profile(name).has_key)
-              ? 'This provider uses the key saved on its setup.'
-              : 'No accounts saved.'}
-          </p>
-        {/each}
-        {#if signingIn && login}
-          <SignIn
-            provider={login}
-            ondone={async () => {
-              signingIn = false;
-              await reloadAuth();
-            }}
-            oncancel={() => (signingIn = false)}
-          />
-        {:else if addingKey}
-          <form
-            class="grid"
-            onsubmit={(event) => {
-              event.preventDefault();
-              addKey();
-            }}
-          >
-            <label>
-              <span>endpoint</span><input
-                bind:value={addingKey.endpoint}
-                spellcheck="false"
-              />
-            </label>
-            <label>
-              <span>API key</span><input
-                type="password"
-                bind:value={addingKey.key}
-                autocomplete="off"
-                spellcheck="false"
-              />
-            </label>
-            <label>
-              <span>name <em>(optional)</em></span><input
-                bind:value={addingKey.label}
-                maxlength="120"
-                placeholder="e.g. work key"
-              />
-            </label>
+            </form>
+          {:else}
             <div class="actions">
-              <button
-                class="primary"
-                type="submit"
-                disabled={busy ||
-                  !addingKey.key.trim() ||
-                  !addingKey.endpoint.trim()}
-              >
-                save key
-              </button><button type="button" onclick={() => (addingKey = null)}>
-                cancel
-              </button>
+              {#if login}<button onclick={() => (signingIn = true)}>
+                  sign in with {own.length ? 'another' : 'a'}
+                  {label} account
+                </button>{/if}
+              {#if keyAccountExtensions.has(extension)}<button
+                  onclick={() =>
+                    (addingKey = { endpoint: keyEndpoint, key: '', label: '' })}
+                >
+                  add {own.some((account) => account.kind === 'key')
+                    ? 'another'
+                    : 'an'} API key
+                </button>{/if}
             </div>
-          </form>
-        {:else}
-          <div class="actions">
-            {#if login}<button onclick={() => (signingIn = true)}>
-                sign in with {own.length ? 'another' : 'a'}
-                {label} account
-              </button>{/if}
-            {#if keyAccountExtensions.has(extension)}<button
-                onclick={() =>
-                  (addingKey = { endpoint: keyEndpoint, key: '', label: '' })}
-              >
-                add {own.some((account) => account.kind === 'key')
-                  ? 'another'
-                  : 'an'} API key
-              </button>{/if}
-          </div>
-        {/if}
-      </div>
+          {/if}
+        </div>{/if}
     </div>
   {/if}
 </section>

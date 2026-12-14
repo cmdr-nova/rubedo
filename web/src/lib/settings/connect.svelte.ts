@@ -5,6 +5,7 @@ import {
   type Model,
   type ProviderSettings,
 } from '../api';
+import { agentDraft, draftModels, type AgentDraft } from './agent';
 import {
   freeName,
   keyAccountExtensions,
@@ -31,6 +32,8 @@ export class ConnectFlow {
     project: '',
     location: '',
   });
+  /** The agent form, for an option an external agent runs. */
+  agent = $state<AgentDraft | null>(null);
   list = $state<Model[] | null | undefined>(undefined);
   pick = $state({ model: '', effort: '', name: '', start: false });
   busy = $state(false);
@@ -64,6 +67,7 @@ export class ConnectFlow {
       project: '',
       location: '',
     };
+    this.agent = next.agent ? agentDraft(next.agent) : null;
     this.step = 'credentials';
   }
 
@@ -132,6 +136,13 @@ export class ConnectFlow {
       name: freeName(option.name, Object.keys(settings.profiles)),
       start: !settings.default_profile,
     };
+    if (this.agent) {
+      // An agent's own list is known once it has opened a conversation; until
+      // then the choice is among the ids the form lists, or typed.
+      this.list = null;
+      this.pick.model = draftModels(this.agent)[0] ?? '';
+      return;
+    }
     try {
       const models = await providerModels(
         option.extension,
