@@ -65,6 +65,60 @@ class Owner(contextlib.ExitStack):
         )
 
 
+def test_bookkeeping_is_not_an_edit() -> None:
+    with Owner() as owner:
+        trace, done = owner.execute(
+            "spill",
+            """
+import albedo_capture
+from pathlib import Path
+albedo_capture.STATE.spill_dir = str(Path.cwd())
+print("x" * 45_000)
+assert Path(kernel.CELL.get().spill).stat().st_size >= 45_000
+kernel.snapshot(str(Path("checkpoint").absolute()))
+assert Path("checkpoint").exists()
+with kernel.albedo_trace.undiffed():
+    for i in range(20):
+        Path(f"internal-{i}").write_text("internal")
+    Path("internal-0").read_text()
+Path("built.bin").write_bytes(bytes(2))
+Path("built.bin").read_bytes()
+Path("edit.txt").write_text("real edit")
+""",
+        )
+        assert done["status"] == "ok", str(done)[-500:]
+        assert not trace["truncated"]
+        reads = {a["target"] for a in trace["activities"] if a["kind"] == "read"}
+        for name in ("internal-0", "built.bin"):
+            assert f"{owner.channel.workspace}/{name}" in reads
+        assert [change["path"] for change in trace["changes"]] == [
+            f"{owner.channel.workspace}/edit.txt"
+        ]
+
+
+def test_checkpoint_records_user_serialization_side_effect() -> None:
+    with Owner() as owner:
+        trace, done = owner.execute(
+            "hook",
+            """
+from pathlib import Path
+
+class Helper:
+    def __getstate__(self):
+        Path("hooked.txt").write_text("from hook")
+        return {}
+
+helper = Helper()
+kernel.snapshot(str(Path("checkpoint").absolute()))
+assert Path("checkpoint").exists()
+""",
+        )
+        assert done["status"] == "ok", str(done)[-500:]
+        assert [change["path"] for change in trace["changes"]] == [
+            f"{owner.channel.workspace}/hooked.txt"
+        ]
+
+
 def test_nested_seals_before_ack_and_late_task_cannot_refill() -> None:
     with Owner() as owner:
         owner.channel.send(

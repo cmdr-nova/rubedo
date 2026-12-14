@@ -47,6 +47,11 @@ TEXT_ONLY = (
 )
 
 
+def new_spill_file(*, prefix: str, suffix: str) -> tuple[int, str]:
+    with albedo_trace.undiffed():
+        return tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=STATE.spill_dir)
+
+
 def prune_spills(directory: str) -> None:
     """Make `directory` the spill directory, without the files past SPILL_KEEP."""
     STATE.spill_dir = directory
@@ -119,9 +124,7 @@ class Capture:
     def _new_spill_file(self) -> tuple[int, str]:
         readable = re.sub(r"[^a-zA-Z0-9_.-]", "_", self.id)[:40]
         digest = hashlib.sha256(self.id.encode()).hexdigest()[:16]
-        return tempfile.mkstemp(
-            prefix=f"{readable}-{digest}-", suffix=".txt", dir=STATE.spill_dir
-        )
+        return new_spill_file(prefix=f"{readable}-{digest}-", suffix=".txt")
 
     def spills(self) -> bool:
         return self.kind in {"cell", "job"} and STATE.spill_dir is not None
@@ -524,10 +527,9 @@ class Capture:
 
     def _save(self, data: bytes, mime: str, full: str) -> str:
         """Save an overflow attachment without adding it to this cell's result."""
-        fd, path = tempfile.mkstemp(
+        fd, path = new_spill_file(
             prefix="clip-" if image_type(data) is None else "image-",
             suffix=SUFFIXES[mime],
-            dir=STATE.spill_dir,
         )
         try:
             with os.fdopen(fd, "wb") as destination:

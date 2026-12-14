@@ -16,7 +16,6 @@ import types
 from collections.abc import Iterator, Sized
 from pathlib import Path
 from typing import BinaryIO, Protocol, TypeGuard, override
-lazy import tempfile
 
 import albedo_api
 import albedo_capture
@@ -192,9 +191,7 @@ class Paged:
 
 
 def _destination(name: str, suffix: str) -> tuple[BinaryIO, str]:
-    handle, path = tempfile.mkstemp(
-        prefix=f"value-{name}-", suffix=suffix, dir=albedo_capture.STATE.spill_dir
-    )
+    handle, path = albedo_capture.new_spill_file(prefix=f"value-{name}-", suffix=suffix)
     return os.fdopen(handle, "wb"), path
 
 

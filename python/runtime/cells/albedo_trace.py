@@ -20,6 +20,7 @@ lazy import difflib  # 0.2 MB a kernel that edits no file never needs
 import albedo_shell
 
 GUARD = contextvars.ContextVar("albedo_trace_guard", default=False)
+_UNDIFFED = contextvars.ContextVar("albedo_trace_undiffed", default=False)
 LIMIT = 128 * 1024
 SNAPSHOT_BUDGET = 256 * 1024
 ACTIVITY_LIMIT = 64
@@ -30,6 +31,13 @@ DETAIL_LIMIT = 16_000
 class SnapshotState(Enum):
     MISSING = auto()
     UNAVAILABLE = auto()
+
+
+@contextlib.contextmanager
+def undiffed() -> Generator[None]:
+    """Keep activities but don't snapshot writes in this context or its child tasks."""
+    with _UNDIFFED.set(True):
+        yield
 
 
 @contextlib.contextmanager
@@ -77,6 +85,12 @@ def _ignored(*, ok: bool = True, detail: str = "") -> None:  # noqa: ARG001  # i
     return None
 
 
+def _omit(before: str | SnapshotState, after: str | SnapshotState) -> bool:
+    if before is SnapshotState.MISSING and after is SnapshotState.UNAVAILABLE:
+        return True
+    return before == after and before is not SnapshotState.UNAVAILABLE
+
+
 class Trace:
     def __init__(self, *, snapshots: bool = False) -> None:
         self.snapshots = snapshots
@@ -111,7 +125,7 @@ class Trace:
         return done
 
     def renamed(self, source: str, destination: str) -> None:
-        if self.sealed or source == destination:
+        if self.sealed or _UNDIFFED.get() or source == destination:
             return
         # Atomic editors write a temporary file then replace the real target.
         # The temporary file is not an edit; snapshot the destination before rename.
@@ -119,7 +133,7 @@ class Trace:
         self.before.pop(source, None)
 
     def writing(self, path: str) -> None:
-        if self.sealed or path in self.before or scratch(path):
+        if self.sealed or _UNDIFFED.get() or path in self.before or scratch(path):
             return
         if len(self.before) >= CHANGE_LIMIT:
             self.truncated = True
@@ -213,7 +227,7 @@ class Trace:
             budget_spent = False
             for path, before in self.before.items():
                 after = snapshot(path)
-                if before == after and before is not SnapshotState.UNAVAILABLE:
+                if _omit(before, after):
                     continue
                 if (
                     before is SnapshotState.UNAVAILABLE
@@ -397,6 +411,8 @@ def _audit_open(capture: TracedCapture, raw_path: str | bytes, flags: object) ->
     path = os.path.normpath(Path(os.fsdecode(raw_path)).absolute())
     if path == "/proc" or path.startswith("/proc/"):
         # Process supervision is harness bookkeeping, not user exploration.
+        return
+    if path == os.devnull:
         return
     if not isinstance(flags, int):
         raise TypeError("invalid open flags")

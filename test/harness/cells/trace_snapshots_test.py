@@ -2,7 +2,9 @@
 
 ACP editors show a change from the trace's whole-file snapshots. A file whose
 before or after is binary, not UTF-8, or over 128 KiB is reported
-`unavailable` with a reason. Every other change is a diff, and the changes
+`unavailable` with a reason; a *new* file that cannot be snapshotted earns
+no entry at all, like an unchanged file, since claiming its undumped lines as
+a change would bury the edits around it. Every other change is a diff, and the changes
 carry `old_text` and `new_text` in write order until the next pair would pass
 the 256 KiB snapshot budget; from there on no change carries snapshots, so a
 reader never sees a later file's snapshot without an earlier one's.
@@ -50,6 +52,14 @@ class File:
     before: bytes | None
     after: bytes | None
 
+    def omitted(self) -> bool:
+        if self.before is None and not readable(self.after):
+            return True
+        return self.before == self.after and readable(self.before)
+
+    def unavailable(self) -> bool:
+        return not (readable(self.before) and readable(self.after))
+
 
 def readable(content: bytes | None) -> bool:
     if content is None:
@@ -94,10 +104,10 @@ def _expected_changes(paths: list[str], files: list[File]) -> list[ChangeRecord]
     spent = False
     used = 0
     for path, file in zip(paths, files, strict=True):
-        if not (readable(file.before) and readable(file.after)):
-            expected.append((path, "unavailable", None))
+        if file.omitted():
             continue
-        if file.before == file.after:
+        if file.unavailable():
+            expected.append((path, "unavailable", None))
             continue
         old = None if file.before is None else file.before.decode()
         new = "" if file.after is None else file.after.decode()

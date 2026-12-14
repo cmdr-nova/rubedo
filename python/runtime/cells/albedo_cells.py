@@ -204,7 +204,8 @@ def forget_output(id: str) -> None:
 def send(value: dict[str, object]) -> None:
     if value.get("type") in ("job_start", "job", "jobs"):
         STATE.changes += 1
-    _link().send(value)
+    with albedo_trace.undiffed():
+        _link().send(value)
 
 
 def _send_invoked(body: dict[str, object]) -> None:
@@ -569,7 +570,8 @@ def result_images(capture: Capture) -> list[object]:
     carries raw parts."""
     link = STATE.link
     ship = link.send_blob if isinstance(link, albedo_link.SocketLink) else None
-    return capture.encoded_images(ship)
+    with albedo_trace.undiffed():
+        return capture.encoded_images(ship)
 
 
 def resend_clips(done: dict[str, object]) -> None:

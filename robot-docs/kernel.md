@@ -675,6 +675,21 @@ any truthy value to enable trace snapshots. Invalid-frame cases are covered by
 [`protocol_test.py`](../test/harness/kernel/protocol_test.py), because E2E tests
 send only valid frames.
 
+Use [`undiffed()`](../python/runtime/cells/albedo_trace.py) for internal writes.
+It skips snapshots and preserves activities.
+[Capture](../python/runtime/cells/albedo_capture.py) uses it to create spill
+files. The [kernel](../python/runtime/cells/albedo_cells.py) uses it when
+sending frames and clips and saving checkpoints, including job sidecars. An
+explicit `job.save(path)` into a diffable destination still counts as an edit.
+Reserve `unobserved()` for work that should leave no trace.
+
+A cell's trace records a diff for each file it changed, up to sixteen changes. A
+new file that cannot be snapshotted (binary, unreadable, or past 128 KiB) earns
+no diff entry. This does not remove activities such as reads of that file.
+Overwriting an existing file in that state still reports `unavailable`. The
+cases are covered by
+[`trace_snapshots_test.py`](../test/harness/cells/trace_snapshots_test.py).
+
 ## Opening and replacing kernels
 
 [`open_inner`](../apps/albedo/src/albedo/kernel.gleam) reconciles the session's

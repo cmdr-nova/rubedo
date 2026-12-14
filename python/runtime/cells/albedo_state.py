@@ -23,6 +23,8 @@ lazy import weakref
 
 lazy import dill
 
+lazy import albedo_trace
+
 # Saved state is the session's own namespace, written by this kernel into the
 # daemon's home. Loading pickle and replaying definitions share the
 # transcript's trust domain.
@@ -896,7 +898,8 @@ def _write_snapshot(
     log: Callable[[str], None] | None,
 ) -> str | None:
     try:
-        _write_snapshot_atomic(path, snapshot, payload, log)
+        with albedo_trace.undiffed():
+            _write_snapshot_atomic(path, snapshot, payload, log)
     except OSError as error:
         return f"could not write saved state: {error}"
     return None

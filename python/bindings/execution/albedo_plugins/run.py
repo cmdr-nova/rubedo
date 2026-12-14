@@ -943,17 +943,18 @@ def save_jobs(path: str) -> list[_SavedJob]:
         )
     listing.reverse()  # newest first, as job_list answers
     sidecar = Path(path + ".jobs.json")
-    # The first save of a home runs before the state file's own directory exists.
-    sidecar.parent.mkdir(exist_ok=True, parents=True)
-    fd, temporary = tempfile.mkstemp(dir=sidecar.parent, prefix=".jobs.")
-    try:
-        with os.fdopen(fd, "w") as file:
-            json.dump({"jobs": listing[:MAX_LISTED]}, file)
-        Path(temporary).replace(sidecar)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            Path(temporary).unlink()
-        raise
+    with albedo_trace.undiffed():
+        # The first save of a home runs before the state file's own directory exists.
+        sidecar.parent.mkdir(exist_ok=True, parents=True)
+        fd, temporary = tempfile.mkstemp(dir=sidecar.parent, prefix=".jobs.")
+        try:
+            with os.fdopen(fd, "w") as file:
+                json.dump({"jobs": listing[:MAX_LISTED]}, file)
+            Path(temporary).replace(sidecar)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                Path(temporary).unlink()
+            raise
     if unsaved:
         raise PartialSave(book, unsaved)
     return book

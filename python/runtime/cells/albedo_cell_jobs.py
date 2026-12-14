@@ -15,6 +15,7 @@ lazy import tempfile
 import albedo_api
 import albedo_notices
 import albedo_output
+import albedo_trace
 from albedo_capture import Capture
 
 MAX_JOB_SOURCE = 16_384
@@ -190,17 +191,18 @@ def _load_sidecar_jobs(
 
 def _write_sidecar_jobs(sidecar: str, jobs: list[dict[str, object]]) -> None:
     jobs.sort(key=lambda r: int_field(r, "started_at"), reverse=True)
-    sidecar_dir = pathlib.Path(sidecar).parent
-    sidecar_dir.mkdir(exist_ok=True, parents=True)
-    fd, tmp = tempfile.mkstemp(dir=sidecar_dir, prefix=".jobs.")
-    try:
-        with os.fdopen(fd, "w") as handle:
-            json.dump({"jobs": jobs[:100]}, handle)
-        pathlib.Path(tmp).replace(sidecar)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            pathlib.Path(tmp).unlink()
-        raise
+    with albedo_trace.undiffed():
+        sidecar_dir = pathlib.Path(sidecar).parent
+        sidecar_dir.mkdir(exist_ok=True, parents=True)
+        fd, tmp = tempfile.mkstemp(dir=sidecar_dir, prefix=".jobs.")
+        try:
+            with os.fdopen(fd, "w") as handle:
+                json.dump({"jobs": jobs[:100]}, handle)
+            pathlib.Path(tmp).replace(sidecar)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                pathlib.Path(tmp).unlink()
+            raise
 
 
 def save_backgrounded_jobs(
