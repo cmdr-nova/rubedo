@@ -1,10 +1,12 @@
 import albedo/accounts/quota
 import albedo/acp/acp_attachments
+import albedo/acp_client/bridge
 import albedo/composition/extensions
 import albedo/generated/sql/lifecycle/server_sql
 import albedo/http/api_digest
 import albedo/http/http_acp
 import albedo/http/http_active_output
+import albedo/http/http_agent_mcp
 import albedo/http/http_api
 import albedo/http/http_auth
 import albedo/http/http_coding
@@ -203,9 +205,18 @@ fn start(
       intake_route(config, registry, boundary, _),
     ),
   )
+  use agent_target <- result.try(resolve_port(0))
+  use agent_port <- result.try(bind_listener(
+    "agent bridge on 127.0.0.1:",
+    agent_target,
+    bind_attempts,
+    listener.Bounded(intake_restarts, stop_agent_bridge),
+    http_agent_mcp.route,
+  ))
   iroh.supervise(config.home, port, iroh_name, boundary.iroh_ingress)
   startup.finished("services", services_began)
   webhook_intake.publish(intake_port)
+  bridge.publish(agent_port)
   Ok(#(port, intake_port))
 }
 
@@ -342,6 +353,12 @@ fn stop_intake(home: String) -> Nil {
   webhook_intake.clear()
   lifecycle.forget_webhook_port(home)
   log.error("webhook intake stopped; restart the daemon to bring it back")
+}
+
+/// After the agent bridge gives up, agents are given no MCP address.
+fn stop_agent_bridge() -> Nil {
+  bridge.clear()
+  log.error("agent bridge stopped; restart the daemon to bring it back")
 }
 
 /// The intake answers only the signed delivery POST; every other request is
