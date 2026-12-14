@@ -7,6 +7,7 @@ import albedo_bytes/scalars
 import albedo_bytes/term
 import albedo_clock
 import albedo_ext_mcp/oauth_targets as targets
+import albedo_ext_mcp/open_failure
 import albedo_http
 import albedo_http/buffered
 import albedo_model as types
@@ -533,8 +534,9 @@ fn token_type(tokens: Object) -> Result(String, Nil) {
 /// a word or two.
 const max_error_code = 64
 
-/// Why a request failed, in the server's words cut to a bound: its OAuth
-/// `error` code and description, or the status.
+/// Why a request failed, in the server's words cut to a bound on one line
+/// (`open_failure.line`): its OAuth `error` code and description, or the
+/// status.
 pub fn described(what: String, status: Int, answer: Option(Dynamic)) -> String {
   let error =
     option.to_result(answer, Nil)
@@ -555,11 +557,14 @@ pub fn described(what: String, status: Int, answer: Option(Dynamic)) -> String {
         Ok(detail) -> ": " <> scalars.take(detail, 512)
         Error(Nil) -> ""
       }
-      what
-      <> " was refused ("
-      <> scalars.take(error_code, max_error_code)
-      <> detail
-      <> ")"
+      open_failure.line(
+        what
+          <> " was refused ("
+          <> scalars.take(error_code, max_error_code)
+          <> detail
+          <> ")",
+        [],
+      )
     }
     Error(Nil) -> what <> " failed with HTTP " <> int.to_string(status)
   }

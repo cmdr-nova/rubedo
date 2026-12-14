@@ -100,6 +100,35 @@ pub fn a_challenges_scopes_are_asked_for_with_the_granted_ones_test() -> Nil {
   assert oauth_protocol.requested(pending) == Some("files:write")
 }
 
+/// A server's error text reaches terminals and sign-in records as one inert
+/// line: its escape sequences, control characters and direction marks go,
+/// whichever request it refused.
+pub fn a_refusal_is_one_inert_line_test() -> Nil {
+  let field = fn(name, value) { #(dynamic.string(name), dynamic.string(value)) }
+  let refused =
+    oauth_protocol.described(
+      "client registration",
+      400,
+      Some(
+        dynamic.properties([
+          field("error", "invalid_client_metadata\u{1b}[2J"),
+          field(
+            "error_description",
+            "\u{1b}]52;c;cHduZWQ=\u{7}\u{1b}[31mfake\nline\u{202e}",
+          ),
+        ]),
+      ),
+    )
+  assert string.starts_with(
+    refused,
+    "client registration was refused (invalid_client_metadata",
+  )
+  assert !list.any(
+    ["\u{1b}", "\u{7}", "\n", "\u{202e}", "]52;"],
+    string.contains(refused, _),
+  )
+}
+
 /// A server's error text is cut before it reaches a log or a sign-in record:
 /// the `error` code as well as its description.
 pub fn a_refusal_keeps_only_a_bounded_part_of_the_servers_words_test() -> Nil {
