@@ -63,7 +63,8 @@ and be shorter than 104 bytes including the socket address terminator:
 Socket servers do not use OAuth, command arguments, working directories,
 environment variables, or HTTP headers. Set `channel` to `true` only when
 sessions should subscribe to channel notifications from the configured server.
-The setting does not apply to editor-supplied servers.
+For an editor's servers, see
+[listen to a channel server](#listen-to-a-channel-server).
 
 ### HTTP servers and OAuth
 
@@ -202,6 +203,22 @@ idle. Ask it to stop listening when you are done. A message arrives after a
 short quiet window (`channelDebounceMs`, default 1500 ms) so a burst reads as
 one turn.
 
+An editor's server can be a channel too, once you list its name in the `mcp`
+section's `editorChannels`, as Claude Code's `--channels server:<name>` names
+one:
+
+```json
+{
+  "mcp": {
+    "editorChannels": ["chat"]
+  }
+}
+```
+
+Only the name is checked, so any editor's server called `chat`, in any session,
+may push once a session subscribes to it. Without the entry, subscribing is
+refused with a message naming the setting to add.
+
 Anyone who can reach the channel server can put text in front of the agent, so
 use a server that checks its senders. Albedo keeps a connection of its own for
 listening, apart from the one the session's tool calls use, so a stdio channel
@@ -243,7 +260,15 @@ searches connected servers with `mcp.search`, `mcp.tools`, and `mcp.describe`:
 When an editor runs `albedo acp`, editor-advertised MCP servers join the same
 `mcp` Python interface alongside configured servers. An editor's server that
 does not start is warned about and joins once it opens, as a configured one
-does; the session starts with the others.
+does; the session starts with the others. Its events, channel messages and
+resource changes reach the session as a configured server's do. While the editor
+is away and after the daemon restarts, those subscriptions wait and say so, and
+they resume once the editor supplies the server again. A configured server you
+add under the name of an editor's server the session subscribes to is a
+subscription of its own. Turning `editor-mcp` (or `mcp`) off for a session
+leaves its subscriptions listed as unavailable, and it can still unsubscribe
+them. A session moved to another daemon keeps its editor Events subscriptions;
+each binds when that daemon's editor next supplies a server of its name.
 
 The agent sees each tool's title and the server's annotations (such as
 `readOnlyHint`) in `mcp.tools` and `mcp.search`, and its output schema in

@@ -91,13 +91,7 @@ fn binding_instructions(name: String) -> List(String) {
     "honcho" -> [albedo_ext_honcho.instructions]
     "macos-messages" -> [albedo_ext_macos_messages.instructions]
     "photon" -> [albedo_ext_photon.instructions]
-    "editor-mcp" -> [mcp.binding_instructions]
-    "mcp" -> [
-      mcp.binding_instructions,
-      mcp.event_instructions,
-      mcp.channel_instructions,
-      mcp.resource_instructions,
-    ]
+    "editor-mcp" | "mcp" -> [mcp.instructions]
     _ -> []
   }
 }

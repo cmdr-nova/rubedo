@@ -103,6 +103,20 @@ pub fn discord_gateway() -> Key(DiscordGateway) {
   Key("discord.gateway", "discord", ["honcho"])
 }
 
+/// Configured MCP's daemon listeners, as `editor-mcp` tells them of a session
+/// whose editor's servers it prepared.
+pub type McpListeners {
+  McpListeners(
+    /// The session prepared with its editor's servers, which may no longer
+    /// be the ones its Events subscriptions hold open.
+    editor_changed: fn(String) -> Nil,
+  )
+}
+
+pub fn mcp_listeners() -> Key(McpListeners) {
+  Key("mcp.listeners", "mcp", ["editor-mcp"])
+}
+
 pub opaque type Peers {
   Peers(
     register: fn(KeySpec, Dynamic) -> Result(Nil, String),

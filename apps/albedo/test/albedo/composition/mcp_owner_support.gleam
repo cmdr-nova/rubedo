@@ -27,7 +27,7 @@ import albedo_sdk/store
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/json
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 
 pub type Runtime {
   Runtime(pid: Pid, jobs: Subject(fn() -> Nil))
@@ -137,12 +137,53 @@ pub fn prepare_editor(
   frames: Subject(#(String, String, String)),
 ) -> #(extension.Managed, host.Context) {
   let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
-  let editor = albedo_ext_mcp.editor_extension()
   let events =
     kernel.Events(post: fn(session, name, payload) {
       process.send(frames, #(session, name, json.to_string(payload)))
       Ok(Nil)
     })
+  let #(prepared, scope) =
+    prepared_editor(ledger, "caller", Some(overlay), events, None)
+  let assert Some(managed) = prepared
+  let close = fn() {
+    managed.close()
+    let assert Ok(Nil) = store.close(ledger)
+    Nil
+  }
+  #(
+    extension.Managed(..managed, close:),
+    route_context(ledger, scope, "caller"),
+  )
+}
+
+/// What the editor extension prepares for `session` in `ledger` while its
+/// editor supplies `overlay` and the daemon's defaults are `defaults`,
+/// adopted: None when it prepares nothing.
+pub fn prepare_editor_for(
+  ledger: store.Store,
+  session: String,
+  overlay: Option(editor_mcp.Overlay),
+  defaults: List(String),
+) -> Option(extension.Managed) {
+  prepared_editor(
+    ledger,
+    session,
+    overlay,
+    kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    Some(defaults),
+  ).0
+}
+
+/// `defaults` replace the ones installing the editor extension alone
+/// publishes.
+fn prepared_editor(
+  ledger: store.Store,
+  session: String,
+  overlay: Option(editor_mcp.Overlay),
+  events: kernel.Events,
+  defaults: Option(List(String)),
+) -> #(Option(extension.Managed), storage.Storage) {
+  let editor = albedo_ext_mcp.editor_extension()
   let assert Ok(#([installed], [])) =
     extension.install(
       [editor],
@@ -165,15 +206,18 @@ pub fn prepare_editor(
         _ -> Error(Nil)
       }
     })
-  let scope = extension.session_storage_of(installed, ledger, "caller")
+  option.map(defaults, fn(defaults) {
+    let assert Ok(Nil) = store_fixture.publish_defaults(ledger, defaults)
+  })
+  let scope = extension.session_storage_of(installed, ledger, session)
   let preparation =
     extension.Preparation(
       extension.preparation_owner(process.self()),
       [],
       mail.letters(),
-      "caller",
+      session,
       "/tmp",
-      fn() { Ok(Some(overlay)) },
+      fn() { Ok(overlay) },
       fn() { Error(Nil) },
       fn() { Ok(capabilities.unscoped()) },
       fn() { Ok("/tmp") },
@@ -183,19 +227,15 @@ pub fn prepare_editor(
       worktree.origins(),
       scope,
     )
-  let assert Ok(Some(owned)) =
+  let assert Ok(prepared) =
     prepare(extension.gate_preparation(preparation, installed))
-  let managed = extension.owned_value(owned)
-  let assert Ok(Nil) = managed.adopt()
-  let close = fn() {
-    managed.close()
-    let assert Ok(Nil) = store.close(ledger)
-    Nil
-  }
-  #(
-    extension.Managed(..managed, close:),
-    route_context(ledger, scope, "caller"),
-  )
+  let managed =
+    option.map(prepared, fn(owned) {
+      let managed = extension.owned_value(owned)
+      let assert Ok(Nil) = managed.adopt()
+      managed
+    })
+  #(managed, scope)
 }
 
 @external(erlang, "filename", "absname")

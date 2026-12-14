@@ -1,4 +1,5 @@
-"""The `mcp.resources` binding: routes, arguments, page records, reserved name.
+"""The `mcp.resources` binding: routes, arguments, page records, reserved name;
+and how it and `mcp.channels` ask the configured and the editor's routes.
 
 `list` and `templates` ask the session's own MCP route for one page
 (`mcp.resources`, `mcp.resource_templates`) with the cursor as given;
@@ -28,16 +29,23 @@ from albedo_plugins import mcp as binding
 
 @dataclass
 class Stub:
-    """The daemon's routes, answering `answers` and keeping every call."""
+    """The daemon's routes, answering `answers` and keeping every call. A
+    route in `refusing` fails with that code, and one under `absent` as a
+    session without its extension does; by default the session has no
+    editor's subscription routes."""
 
     answers: dict[str, object] = field(default_factory=dict)
     failing: str | None = None
+    refusing: dict[str, str] = field(default_factory=dict)
+    absent: tuple[str, ...] = ("editor_mcp_channels", "editor_mcp_resources")
     calls: list[tuple[str, dict[str, object]]] = field(default_factory=list)
 
     async def __call__(self, route: str, args: dict[str, object]) -> object:
         self.calls.append((route, args))
-        if route == self.failing:
+        if route == self.failing or route.split(".", 1)[0] in self.absent:
             raise HostError("unavailable", f"{route} is unavailable")
+        if route in self.refusing:
+            raise HostError(self.refusing[route], f"{route} refused")
         return self.answers.get(route, {})
 
 
@@ -99,13 +107,39 @@ def test_subscriptions_map_to_their_routes() -> None:
     subscribed = run(resources.subscribe("docs", URI))
     listed = run(resources.subscriptions())
     assert run(resources.unsubscribe("docs", URI)) is True
+    # A session without the editor's routes is asked on them and skips them.
     assert stub.calls == [
         ("mcp_resources.subscribe", {"server": "docs", "uri": URI}),
         ("mcp_resources.subscriptions", {}),
+        ("editor_mcp_resources.subscriptions", {}),
         ("mcp_resources.unsubscribe", {"server": "docs", "uri": URI}),
+        ("editor_mcp_resources.unsubscribe", {"server": "docs", "uri": URI}),
     ]
     assert subscribed.status == "listening"
     assert [row.uri for row in listed] == [URI]
+
+
+def test_a_server_the_configured_route_does_not_know_is_asked_of_the_editors() -> None:
+    stub = Stub(absent=())
+    mcp = binding.Mcp(stub, HostError)
+    editors = {**SUBSCRIPTION, "origin": "editor"}
+    stub.refusing["mcp_resources.subscribe"] = "not_found"
+    stub.answers["editor_mcp_resources.subscribe"] = editors
+    assert run(mcp.resources.subscribe("docs", URI)).origin == "editor"
+    stub.refusing["mcp_channels.subscribe"] = "not_found"
+    stub.answers["editor_mcp_channels.subscribe"] = {"server": "chat", **editors}
+    assert run(mcp.channels.subscribe("chat")).origin == "editor"
+    stub.answers["mcp_channels.subscriptions"] = []
+    stub.answers["editor_mcp_channels.subscriptions"] = [editors]
+    assert [row.origin for row in run(mcp.channels.subscriptions())] == ["editor"]
+    stub.answers["mcp_channels.unsubscribe"] = False
+    stub.answers["editor_mcp_channels.unsubscribe"] = True
+    assert run(mcp.channels.unsubscribe("chat")) is True
+    # Neither route knowing the name is the configured route's refusal.
+    stub.refusing["editor_mcp_channels.subscribe"] = "not_found"
+    with pytest.raises(HostError) as refused:
+        run(mcp.channels.subscribe("nobody"))
+    assert refused.value.code == "not_found"
 
 
 def test_a_host_failure_arrives_as_its_error() -> None:

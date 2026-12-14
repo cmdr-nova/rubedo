@@ -43,18 +43,32 @@ from albedo_plugins import mcp_schema
 PYTHON = Path(__file__).resolve().parents[2] / "python"
 
 
+EDITOR_SUBSCRIPTION_ROUTES = (
+    "editor_mcp_events",
+    "editor_mcp_channels",
+    "editor_mcp_resources",
+)
+
+
 @dataclass
 class Stub:
-    """The daemon's routes, answering `answers` and keeping every call."""
+    """The daemon's routes, answering `answers` and keeping every call. A
+    route in `refusing` fails with that code, and one under `absent` as a
+    session without its extension does; by default the session has no
+    editor's subscription routes."""
 
     answers: dict[str, object] = field(default_factory=dict)
     failing: str | None = None
+    refusing: dict[str, str] = field(default_factory=dict)
+    absent: tuple[str, ...] = EDITOR_SUBSCRIPTION_ROUTES
     calls: list[tuple[str, dict[str, object]]] = field(default_factory=list)
 
     async def __call__(self, route: str, args: dict[str, object]) -> object:
         self.calls.append((route, args))
-        if route == self.failing:
+        if route == self.failing or route.split(".", 1)[0] in self.absent:
             raise HostError("unavailable", f"{route} is unavailable")
+        if route in self.refusing:
+            raise HostError(self.refusing[route], f"{route} refused")
         return self.answers.get(route, {})
 
 
@@ -190,13 +204,51 @@ def test_unsubscribe_subscriptions_and_resume_map_to_their_routes() -> None:
     assert run(events.unsubscribe("sub-1")) is True
     listed = run(events.subscriptions())
     resumed = run(events.resume("sub-1"))
+    # A session without the editor's routes is asked on them and skips them.
     assert stub.calls == [
         ("mcp_events.unsubscribe", {"id": "sub-1"}),
+        ("editor_mcp_events.unsubscribe", {"id": "sub-1"}),
         ("mcp_events.subscriptions", {}),
+        ("editor_mcp_events.subscriptions", {}),
         ("mcp_events.resume", {"id": "sub-1"}),
     ]
     assert resumed.status == "active"
     assert [sub.status for sub in listed] == ["active"]
+
+
+def test_a_server_the_configured_route_does_not_know_is_asked_of_the_editors() -> None:
+    stub = Stub(absent=())
+    events = binding.Mcp(stub, HostError).events
+    stub.refusing["mcp_events.subscribe"] = "not_found"
+    stub.answers["editor_mcp_events.subscribe"] = {**SUBSCRIPTION, "origin": "editor"}
+    subscription = run(events.subscribe("docs", "documents/changed"))
+    assert [route for route, _ in stub.calls] == [
+        "mcp_events.subscribe",
+        "editor_mcp_events.subscribe",
+    ]
+    assert subscription.origin == "editor"
+    # Any other refusal is the answer: the editor's route is not asked.
+    stub.calls.clear()
+    stub.refusing["mcp_events.subscribe"] = "failed"
+    with pytest.raises(HostError):
+        run(events.subscribe("docs", "documents/changed"))
+    assert [route for route, _ in stub.calls] == ["mcp_events.subscribe"]
+
+
+def test_subscriptions_join_both_routes_and_unsubscribe_asks_each() -> None:
+    stub = Stub(absent=())
+    events = binding.Mcp(stub, HostError).events
+    editors = {**SUBSCRIPTION, "id": "sub-2", "origin": "editor"}
+    stub.answers["mcp_events.subscriptions"] = [SUBSCRIPTION]
+    stub.answers["editor_mcp_events.subscriptions"] = [editors]
+    assert [sub.id for sub in run(events.subscriptions())] == ["sub-1", "sub-2"]
+    stub.answers["mcp_events.unsubscribe"] = False
+    stub.answers["editor_mcp_events.unsubscribe"] = True
+    assert run(events.unsubscribe("sub-2")) is True
+    # A session without one of the routes lists and removes through the other.
+    stub.absent = ("mcp_events",)
+    assert [sub.id for sub in run(events.subscriptions())] == ["sub-2"]
+    assert run(events.unsubscribe("sub-2")) is True
 
 
 def test_a_host_failure_arrives_as_mcp_error() -> None:
@@ -266,7 +318,7 @@ def batch(
 # The routes that install and drop a subscription's filter.
 def test_set_filter_saves_the_source_and_then_installs_it() -> None:
     with plugin_state() as stub:
-        events = binding.Events(stub)
+        events = binding.Events(stub, HostError)
         stub.answers["mcp_events.set_filter"] = SUBSCRIPTION
 
         record = run(events.set_filter("sub-1", only_specs))
@@ -294,7 +346,7 @@ def test_a_nested_or_bound_filter_saves_no_source() -> None:
 
 def test_a_filter_python_cannot_quote_saves_no_source() -> None:
     with plugin_state() as stub:
-        events = binding.Events(stub)
+        events = binding.Events(stub, HostError)
         # A builtin has no source: the daemon still filters, and the record it
         # shows has nothing to reinstall from.
         run(events.set_filter("sub-1", cast("Any", len)))
@@ -304,7 +356,7 @@ def test_a_filter_python_cannot_quote_saves_no_source() -> None:
 
 def test_a_refused_filter_installs_nothing() -> None:
     with plugin_state() as stub:
-        events = binding.Events(stub)
+        events = binding.Events(stub, HostError)
         stub.failing = "mcp_events.set_filter"
         with pytest.raises(HostError):
             run(events.set_filter("sub-1", only_specs))
@@ -313,7 +365,7 @@ def test_a_refused_filter_installs_nothing() -> None:
 
 def test_a_filter_that_is_not_callable_is_refused_before_the_daemon() -> None:
     with plugin_state() as stub:
-        events = binding.Events(stub)
+        events = binding.Events(stub, HostError)
         not_callable: Any = "specs"
         with pytest.raises(TypeError):
             run(events.set_filter("sub-1", not_callable))
@@ -323,7 +375,7 @@ def test_a_filter_that_is_not_callable_is_refused_before_the_daemon() -> None:
 
 def test_clear_filter_drops_it_once_the_daemon_answers() -> None:
     with plugin_state() as stub:
-        events = binding.Events(stub)
+        events = binding.Events(stub, HostError)
         stub.answers["mcp_events.clear_filter"] = SUBSCRIPTION
         binding._FILTERS["sub-1"] = only_specs
         record = run(events.clear_filter("sub-1"))
@@ -334,7 +386,7 @@ def test_clear_filter_drops_it_once_the_daemon_answers() -> None:
 
 def test_a_refused_clear_keeps_the_filter_installed() -> None:
     with plugin_state() as stub:
-        events = binding.Events(stub)
+        events = binding.Events(stub, HostError)
         binding._FILTERS["sub-1"] = only_specs
         stub.failing = "mcp_events.clear_filter"
         with pytest.raises(HostError):
@@ -344,7 +396,7 @@ def test_a_refused_clear_keeps_the_filter_installed() -> None:
 
 def test_unsubscribe_drops_the_filter_after_the_daemon_answers() -> None:
     with plugin_state() as stub:
-        events = binding.Events(stub)
+        events = binding.Events(stub, HostError)
         binding._FILTERS["sub-1"] = only_specs
         stub.answers["mcp_events.unsubscribe"] = True
         assert run(events.unsubscribe("sub-1"))
@@ -424,6 +476,26 @@ def test_an_async_filter_is_awaited() -> None:
         binding._FILTERS["sub-1"] = only_documents
         run(binding._handle_batch(batch()))
         assert decided(stub)["keep"] == ["e1", "e2"]
+
+
+def test_a_batch_from_an_editors_server_answers_on_the_editors_route() -> None:
+    with plugin_state(host=True) as stub:
+        stub.absent = ()
+        frame = batch()
+        payload = cast("dict[str, object]", frame["payload"])
+        payload["origin"] = "editor"
+        binding._FILTERS["sub-1"] = only_specs
+        run(binding._handle_batch(frame))
+        assert stub.calls == [
+            (
+                "editor_mcp_events.decide",
+                {"id": "sub-1", "nonce": "n-1", "keep": ["e1"]},
+            )
+        ]
+        binding._FILTERS.clear()
+        stub.calls.clear()
+        run(binding._handle_batch({**frame, "payload": {**payload, "nonce": "n-2"}}))
+        assert [route for route, _ in stub.calls] == ["editor_mcp_events.filter_lost"]
 
 
 def test_a_batch_without_its_filter_is_reported_lost() -> None:
@@ -852,7 +924,7 @@ def test_subscribe_forwards_exactly_what_it_was_given(
     max_age: int | None,
 ) -> None:
     stub = Stub({"mcp_events.subscribe": {"id": "sub-1"}})
-    events = binding.Events(stub)
+    events = binding.Events(stub, HostError)
     run(events.subscribe(server, name, arguments, max_age_ms=max_age))
     assert stub.calls == [
         (

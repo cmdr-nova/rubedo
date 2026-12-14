@@ -257,10 +257,10 @@ provider contracts:
   before the store closes, and calls `peers.retain` after startup to publish the
   survivors' registrations and drop quarantined owners. Extensions with
   `Providers` register under a publisher `peers.Key` and query authorized
-  consumer services (`peers.discord_memory()` and `peers.discord_gateway()`) via
-  `peers.lookup` or `peers.lookup_status` (`peers.Status`: `Present`,
-  `Starting`, `Unavailable`, `NotInstalled`) through `Startup.peers` and
-  `host.Context.peers`.
+  consumer services (`peers.discord_memory()`, `peers.discord_gateway()`, and
+  `peers.mcp_listeners()`) via `peers.lookup` or `peers.lookup_status`
+  (`peers.Status`: `Present`, `Starting`, `Unavailable`, `NotInstalled`) through
+  `Startup.peers` and `host.Context.peers`.
 - [`sdk/kernel`](../packages/albedo_sdk/src/albedo_sdk/kernel.gleam) defines the
   `Kernel` handle carried by a tool context, `command.KernelRead`, and
   `command.KernelEnsure` (which boots a kernel for work outside a turn), the
@@ -1088,11 +1088,11 @@ constant to the constructor as `uses:`, `uses: editor_uses`, or
 `uses: module.uses`. An extension that uses no capability passes `uses: []`.
 Each constructor has its own declaration, even where several extensions share a
 directory and its [`tables`](#extension-storage). `editor-mcp` passes
-`editor_uses` (`[EditorOverlay, KernelEvents, Sessions]`), `mcp` passes `uses`
-(`[Inbox, KernelEvents, Selection, Sessions]`), and an extension with no
-capabilities passes `uses: []`. Set `uses` only in the constructor. A record
-update such as `extension.Extension(..bundled, plugins: ...)` keeps its record's
-declaration.
+`editor_uses` and `mcp` passes `uses`, both
+`[EditorOverlay, Inbox, KernelEvents, Providers, Selection, Sessions]`, and an
+extension with no capabilities passes `uses: []`. Set `uses` only in the
+constructor. A record update such as
+`extension.Extension(..bundled, plugins: ...)` keeps its record's declaration.
 
 | Capability        | Context fields                                                                                                                       |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
@@ -1198,8 +1198,9 @@ registered yet. The host exposes this `peers.Peers` handle on `Startup.peers`
 and `host.Context.peers`, both gated under `capability.Providers`.
 
 Each service is identified by an opaque `peers.Key(id, publisher, consumers)`,
-such as `peers.discord_memory()` (publisher `"honcho"`, consumer `"discord"`)
-and `peers.discord_gateway()` (publisher `"discord"`, consumer `"honcho"`).
+such as `peers.discord_memory()` (publisher `"honcho"`, consumer `"discord"`),
+`peers.discord_gateway()` (publisher `"discord"`, consumer `"honcho"`), and
+`peers.mcp_listeners()` (publisher `"mcp"`, consumer `"editor-mcp"`).
 `DiscordMemory.prepare` runs before Discord enters its writer and reads the
 settings memory capture needs. The capture function it returns runs inside the
 writer and must not read settings. `peers.register` succeeds only on a scoped

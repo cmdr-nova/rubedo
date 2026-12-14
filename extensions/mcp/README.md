@@ -8,14 +8,20 @@ and ACP editor-supplied servers use separate host routes and share the
 
 - `"mcp"` (`configured_extension`, off by default) has no extension dependencies
   (`requires: []`) and declares
-  `uses: [capability.Inbox, capability.KernelEvents, capability.Selection, capability.Sessions]`.
-  It creates `mcp_catalogues`, `mcp_event_subscriptions`,
-  `mcp_channel_subscriptions`, and `mcp_resource_subscriptions` through
+  `uses: [capability.EditorOverlay, capability.Inbox, capability.KernelEvents, capability.Providers, capability.Selection, capability.Sessions]`.
+  It registers `peers.mcp_listeners()` for `editor-mcp`, and creates
+  `mcp_catalogues`, `mcp_event_subscriptions`, `mcp_channel_subscriptions`, and
+  `mcp_resource_subscriptions`, and the editor tables
+  `mcp_editor_event_subscriptions`, `mcp_editor_channel_subscriptions`, and
+  `mcp_editor_resource_subscriptions`, through
   `extension_sql.initialise_schema`, `events_sql.initialise_schema`,
   `channels_sql.initialise_schema`, and `resources_sql.initialise_schema`.
 - `"editor-mcp"` (`editor_extension`, on by default) has no extension
   dependencies (`requires: []`), creates no tables (`tables: []`), and declares
-  `uses: [capability.EditorOverlay, capability.KernelEvents, capability.Sessions]`.
+  `uses: [capability.EditorOverlay, capability.Inbox, capability.KernelEvents, capability.Providers, capability.Selection, capability.Sessions]`.
+  Its subscription routes write the `mcp` editor tables, which share its
+  directory, and it tells `mcp`'s listeners through `peers.mcp_listeners()` of
+  each session it prepares.
 
 ## Configure servers
 
@@ -38,6 +44,9 @@ module):
 - Servers default to enabled. `channel` defaults to false and is a setting only;
   it permits sessions to subscribe to channel notifications from that configured
   server. `enabledTools` and `disabledTools` filter discovered tools.
+- `editorChannels`, a list of names beside `servers`, lets sessions subscribe to
+  channel notifications from an ACP editor's server of each name (see
+  [who hears a channel](#who-hears-a-channel)).
 - Startup and call timeouts default to 20,000 and 60,000 milliseconds (both
   `1..3,600,000`), and `retryMs` defaults to 30,000 (`1..3,600,000`). The call
   timeout is an idle wait (see [progress and timeouts](#progress-and-timeouts)).
@@ -71,7 +80,9 @@ and refuses files that are not regular files, exceed
 grant group or other permissions.
 [`events_config.gleam`](src/albedo_ext_mcp/events_config.gleam) reads configured
 server definitions through `settings.read_extension_section` in
-[`albedo_sdk/settings`](../../packages/albedo_sdk/src/albedo_sdk/settings.gleam).
+[`albedo_sdk/settings`](../../packages/albedo_sdk/src/albedo_sdk/settings.gleam),
+and an editor's through `Startup.editor_servers` (see
+[editor servers over ACP](#editor-servers-over-acp)).
 
 [`settings.gleam`](../../apps/albedo/src/albedo/settings/settings.gleam) calls
 the [patch callback](src/albedo_ext_mcp/settings_patch.gleam) to merge each
@@ -435,8 +446,8 @@ holds each open subscription by its request id:
 `"mcp"` supports push and poll delivery from the
 [Events beta specification](https://github.com/modelcontextprotocol/ext-events/blob/c77b84395eff0ae32f53b0516c2214fe276ed050/specification/beta/events/events.mdx)
 at revision `c77b84395eff0ae32f53b0516c2214fe276ed050` for modern `2026-07-28`
-servers advertising `io.modelcontextprotocol/events`. Webhook delivery and
-editor-supplied Events servers are not supported.
+servers advertising `io.modelcontextprotocol/events`, configured or an ACP
+editor's. Webhook delivery is not supported.
 
 ```python
 event_types = await mcp.events.list("github")
@@ -667,8 +678,7 @@ from the saved cursor. Keep Events policy and SQL here and use the SDK inbox
 server that declares `capabilities.experimental["claude/channel"]` pushes
 `notifications/claude/channel` with `{content, meta?}`, on any protocol
 revision. Reply tools are the server's own operations through `mcp.call`.
-Permission relay (`claude/channel/permission`) is not supported, and editor
-servers cannot be channels.
+Permission relay (`claude/channel/permission`) is not supported.
 
 ```python
 await mcp.channels.subscribe("chat")
@@ -683,12 +693,17 @@ contract's `--channels` opt-in requires:
 
 - The server's saved settings turn `channel` on. The flag is not part of the
   catalogue fingerprint (`servers.fingerprint`), so toggling it never
-  invalidates a saved catalogue.
+  invalidates a saved catalogue. An ACP editor's server is a channel when the
+  `mcp` settings list its name in `editorChannels` (a list of names, as Claude
+  Code's `--channels server:<name>` names one): the person who saves the
+  settings, not the editor, lets a server push into sessions. A name is all it
+  names, so any editor server of that name in any session may push.
 - The session subscribed to that server with `mcp.channels.subscribe`.
   [`channels_rpc.gleam`](src/albedo_ext_mcp/channels_rpc.gleam) refuses a server
-  that is not a configured channel, and
+  that is not a channel, naming what the settings need, and
   [`channels_ledger.gleam`](src/albedo_ext_mcp/channels_ledger.gleam) stores the
-  pair in `mcp_channel_subscriptions`, at most 16 servers a session.
+  pair in `mcp_channel_subscriptions`, or an editor's server in
+  `mcp_editor_channel_subscriptions`, at most 16 servers a session from both.
 
 Subscriptions transfer with their session. Do not deliver a channel to sessions
 that did not subscribe: every delivery starts a model turn, and every listener
@@ -746,12 +761,12 @@ events as a `<channel>` tag with attributes, and those attributes are the
 header's keys.
 
 `channels_ledger.post` stores the event and holds its group
-(`mcp-channel:<server>`) for `channelDebounceMs` (0 to 7000, default 1500) in
-one transaction, through the quiet-window path
-[Discord's ingest](../discord/README.md) uses. The same transaction checks that
-the pair is still stored and that the session still takes MCP events, so an
-unsubscribe wins over a late push. Events wait for the running turn to end. A
-full inbox drops the event, which is logged.
+(`mcp-channel:<server>`, or `mcp-editor-channel:<server>` for an editor's) for
+`channelDebounceMs` (0 to 7000, default 1500) in one transaction, through the
+quiet-window path [Discord's ingest](../discord/README.md) uses. The same
+transaction checks that the pair is still stored and that the session still
+takes MCP events, so an unsubscribe wins over a late push. Events wait for the
+running turn to end. A full inbox drops the event, which is logged.
 
 Nothing acknowledges, deduplicates, or replays a notification: one pushed while
 no listener is connected is lost. A client holds the 32 newest events a server
@@ -800,32 +815,36 @@ within 1 MiB is refused with an error naming its size.
 ### Subscriptions
 
 [`resources_rpc.gleam`](src/albedo_ext_mcp/resources_rpc.gleam) refuses a server
-that is not configured and enabled, and
+that is neither configured and enabled nor supplied by the session's editor, and
 [`resources_ledger.gleam`](src/albedo_ext_mcp/resources_ledger.gleam) stores
-`(session, server, uri)` in `mcp_resource_subscriptions`, at most 64 a session
-and 4,096 across the daemon. The reads that gather every subscription for the
-listeners and the wakes carry 4,096 rows, and a trigger refuses an insert past
-either limit, so a session moved in from another daemon cannot pass them either.
-A URI is one line of 1 to 2,048 bytes
+`(session, server, uri)` in `mcp_resource_subscriptions`, or in
+`mcp_editor_resource_subscriptions` for an editor's server, at most 64 a session
+and 4,096 across the daemon from both. The reads that gather every subscription
+for the listeners and the wakes carry 4,096 rows, and a trigger on each table
+refuses an insert past either limit, so a session moved in from another daemon
+cannot pass them either. The configured table's trigger counts its own rows, as
+builds without editor subscriptions do, and the editor table's counts both. A
+URI is one line of 1 to 2,048 bytes
 ([`resources_wire.gleam`](src/albedo_ext_mcp/resources_wire.gleam)).
 Subscriptions transfer with their session. A session that subscribes to a URI
-another session already watches starts with that subscription's status.
+another session already watches on the same configured server starts with that
+subscription's status.
 
 ### Listeners
 
 [`resources_manager.gleam`](src/albedo_ext_mcp/resources_manager.gleam) keeps
-one linked worker per watched server, beside the Events and channel managers and
-under the same supervisor. Every two seconds it rereads the stored subscriptions
-and the definitions of the servers they name. A worker watches every URI the
-server's listening sessions hold (`selection.deliverable`), so sessions share
-one connection to a server; a closed child or peer has its subscriptions
-removed. A worker holds its own client, independent of any session's tool
-bundle, so an update wakes an idle session and watching resumes after a daemon
-restart. Its client serves every session watching the server, so it names no
-session in `_meta`. A server whose capabilities do not declare
-`resources.subscribe` is reported `unavailable` and not opened again until its
-definition changes. Opens share the manager's eight leases and retry from one
-second up to a minute.
+one linked worker per watched server (an editor's server is its session's
+alone), beside the Events and channel managers and under the same supervisor.
+Every two seconds it rereads the stored subscriptions and the definitions of the
+servers they name. A worker watches every URI the server's listening sessions
+hold (`selection.deliverable`), so sessions share one connection to a server; a
+closed child or peer has its subscriptions removed. A worker holds its own
+client, independent of any session's tool bundle, so an update wakes an idle
+session and watching resumes after a daemon restart. Its client serves every
+session watching the server, so it names no session in `_meta`. A server whose
+capabilities do not declare `resources.subscribe` is reported `unavailable` and
+not opened again until its definition changes. Opens share the manager's eight
+leases and retry from one second up to a minute.
 
 - A 2026-07-28 server is asked on a `subscriptions/listen` request of its own
   whose `resourceSubscriptions` is the set of URIs.
@@ -1010,6 +1029,70 @@ as for configured servers. Only an invalid definition fails the overlay. The
 attach probe keeps the catalogues of the servers that open, and
 `acp_attachments` takes the first catalogue of an overlay server the probe
 missed, never a second configuration of one.
+
+An editor's servers take Events, channel and resource subscriptions as
+configured ones do. `"editor-mcp"` contributes `editor_mcp_events`,
+`editor_mcp_channels` and `editor_mcp_resources` with the editor's binding, so a
+session whose editor supplies servers carries them and their instructions, which
+the configured binding shares word for word and so says once. A session whose
+editor supplies none, because it attached with none or only with names
+configured servers take, keeps the three routes alone, without instructions,
+while it holds subscriptions they serve: one read of six indexed `EXISTS` probes
+at preparation decides, so a session holding none carries nothing. One manager
+and one ledger of each kind serve both sources. A subscription is its session's,
+its source's and its server name's, and the table is the source: configured
+servers' rows stay in `mcp_event_subscriptions`, `mcp_channel_subscriptions` and
+`mcp_resource_subscriptions` exactly as builds without editor subscriptions
+create them, and editors' rows live in `mcp_editor_event_subscriptions`,
+`mcp_editor_channel_subscriptions` and `mcp_editor_resource_subscriptions`. Each
+editor table takes its columns from the same `subscription_columns.sql.inc` as
+its configured table, and creating it is additive, so an older build opens the
+home, never sees an editor row, and a newer build finds the rows again after a
+rollback. A read that needs both sources goes through each kind's
+`sourced.sql.inc`, which unions the two tables with a constant `source`; a write
+names its source's table through the query's identifier slot. The combined
+limits hold on subscribe, where the ledger counts both sources, and for editor
+rows a transfer imports, whose tables' capacity triggers count both; the
+configured tables' triggers count only their own rows, as before, so an import
+of configured rows into a daemon that holds editor rows is checked against the
+configured count alone. A configured server's inbox keys are the ones older
+builds use (`mcp-channel:<server>`, `mcp-resource:<server>:<uri>`), and an
+editor's carry an `mcp-editor-` prefix, so a configured server added under the
+name of an editor's server a session subscribes to is a subscription of its own.
+A transfer carries the editor tables as segments of their own, which a daemon
+without them refuses as `transfer_unsupported` (moves go only from an older
+daemon to a newer one). An editor row is delivered while its session selects
+`editor-mcp`, whatever it chooses for `mcp`. While a session has one source's
+extension off, the other source's routes list that source's rows as
+`unavailable`, naming the extension, and remove them. With both off no route
+serves the session, as on a build without editor servers for a session that
+turns `mcp` off: its rows stay, nothing is delivered, they still count against
+the limits, and turning either extension back on lists and removes the rows of
+both sources. A row keeps the server's name and the keyed fingerprint of its
+endpoint (`acp.endpoints`: the url, or the command and arguments, and the names
+of headers or variables), never a value, so a rotated token keeps the
+subscription and a changed endpoint pauses it as a changed configured server
+does. That fingerprint is keyed by the daemon's own `acp-fingerprint.key`, so a
+session moved to another daemon brings Events subscriptions no endpoint there
+matches: the transfer adapter's `activate` leaves each unbound
+(`events_ledger.unbound`) with a `detail` saying so, and the first pass whose
+editor supplies a server of that name binds it, as a fresh subscribe would save
+it. The listeners read the overlay through `Startup.editor_servers`. While the
+editor supplies no server of that name, as after a daemon restart until it
+attaches again, its subscriptions have no listener and say so in `detail`
+without counting a failure, including one that became active since; once it
+does, they resume from their saved state. Each time `editor-mcp` prepares a
+session, it tells the Events manager through `peers.mcp_listeners()`, which each
+start of the manager registers again, so a restarted one is told too. The
+manager wakes the workers of that session's editor pairs at once, and makes the
+subscriptions that wait for the editor due, starting their pairs. A worker reads
+the server again: one the editor no longer supplies closes, and one it replaced
+closes its connection and pauses every subscription saved against the old
+endpoint, whether due, backing off, or holding a batch for its filter. A
+connection replaced for the same endpoint, as a rotated header value replaces
+it, opens its push streams again at once. The routes answer `not_found` for a
+name their source does not know, so the binding asks the other route, as
+`mcp.call` does; records carry `origin`.
 
 Editors can forward `stdio` or Streamable HTTP servers (HTTP or HTTPS with host,
 no userinfo or fragment, literal headers, outbound `mcp` route, no redirects on

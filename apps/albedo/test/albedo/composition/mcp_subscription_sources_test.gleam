@@ -9,29 +9,38 @@
 //// nor remove once its source's extension is off.
 
 import albedo/composition/mcp_owner_support
+import albedo/composition/selection as composition_selection
 import albedo/history/conversation
 import albedo/session/inbox
 import albedo/storage/core_store
+import albedo/support/scratch
 import albedo/support/store_fixture
 import albedo/transfer/moves
 import albedo/transfer/transfers
+import albedo_ext_mcp
 import albedo_ext_mcp/channels_ledger
 import albedo_ext_mcp/channels_rpc
 import albedo_ext_mcp/events_config
 import albedo_ext_mcp/events_ledger
 import albedo_ext_mcp/events_rpc
 import albedo_ext_mcp/events_wire
+import albedo_ext_mcp/extension as mcp
 import albedo_ext_mcp/origin
 import albedo_ext_mcp/resources_ledger
 import albedo_ext_mcp/resources_rpc
 import albedo_model
+import albedo_protect
 import albedo_sdk/editor_mcp
+import albedo_sdk/extension
+import albedo_sdk/kernel
+import albedo_sdk/peers
 import albedo_sdk/selection
 import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/process
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
@@ -389,6 +398,26 @@ pub fn configured_rows_stay_removable_with_mcp_off_test() -> Nil {
   removable_while_off(origin.Editor, origin.Configured, ["editor-mcp"])
 }
 
+/// The saved selection decides which route lists a source's rows, so while
+/// a session still runs the routes of an extension it turned off, until its
+/// next reload, each row is listed once: by the other source's routes.
+pub fn a_row_has_one_route_while_a_reload_is_pending_test() -> Nil {
+  let #(db, scope) = open(["mcp"], fresh)
+  subscribe_each(scope, origin.Editor)
+  subscribe_each(scope, origin.Configured)
+  list.each(["channels", "resources", "events"], fn(kind) {
+    let origins = fn(source) {
+      call(db, scope, source, kind, "subscriptions", [])
+      |> listed
+      |> list.map(fn(row) { row.0 })
+      |> list.sort(string.compare)
+    }
+    assert origins(origin.Configured) == ["configured", "editor"]
+    assert origins(origin.Editor) == []
+  })
+  assert store.close(db) == Ok(Nil)
+}
+
 /// While both extensions are on, each route lists and removes only its own
 /// source's rows.
 pub fn each_route_keeps_to_its_source_while_both_are_on_test() -> Nil {
@@ -403,4 +432,102 @@ pub fn each_route_keeps_to_its_source_while_both_are_on_test() -> Nil {
     == dynamic.bool(False)
   let assert Ok([_]) = channels_ledger.list(scope, session, origin.Editor)
   assert store.close(db) == Ok(Nil)
+}
+
+/// A session whose editor supplies no server, because it attached with
+/// none or had none before a restart, still gets the subscription
+/// routes while it holds subscriptions they serve: its editor's, and
+/// configured servers' while it has `mcp` off. It gets no instructions and
+/// no route to servers. One holding none of those gets nothing.
+pub fn a_session_without_editor_servers_keeps_the_routes_to_its_subscriptions_test() -> Nil {
+  let subscription_routes = [
+    "editor_mcp_events", "editor_mcp_channels", "editor_mcp_resources",
+  ]
+  let prepared = fn(db, overlay, defaults) {
+    mcp_owner_support.prepare_editor_for(db, session, overlay, defaults)
+    |> option.map(fn(managed: extension.Managed) {
+      #(list.map(managed.routes, fn(route) { route.0 }), managed.instructions)
+    })
+  }
+  let empty =
+    Some(editor_mcp.Overlay([], fn(_, _) { None }, fn(_, _, _) { Nil }))
+  let both = ["mcp", "editor-mcp"]
+  let #(db, scope) = open(both, fresh)
+  assert prepared(db, None, both) == None
+  subscribe_each(scope, origin.Configured)
+  assert prepared(db, None, both) == None
+  subscribe_each(scope, origin.Editor)
+  assert prepared(db, None, both) == Some(#(subscription_routes, ""))
+  assert prepared(db, empty, both) == Some(#(subscription_routes, ""))
+  assert store.close(db) == Ok(Nil)
+
+  let #(db, scope) = open(["editor-mcp"], fresh)
+  subscribe_each(scope, origin.Configured)
+  assert prepared(db, None, ["editor-mcp"]) == Some(#(subscription_routes, ""))
+  assert store.close(db) == Ok(Nil)
+}
+
+/// A session whose editor supplies no servers carries nothing of the editor's
+/// subscriptions: `editor-mcp` installs no tool of routes or instructions.
+/// One whose editor supplies servers carries the three subscription routes
+/// and their instructions with the editor's binding.
+pub fn editor_subscriptions_join_only_a_session_with_editor_servers_test() -> Nil {
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
+  let editor = albedo_ext_mcp.editor_extension()
+  let assert Ok(#([installed], [])) =
+    extension.install(
+      [editor],
+      [editor.name],
+      [],
+      extension.Startup(
+        inbox.extension_inbox(),
+        fn(_, _, _) { Nil },
+        composition_selection.capability([editor], [editor.name]),
+        peers.empty(),
+        extension.unscoped(ledger),
+        kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+        editor_mcp.no_servers(),
+      ),
+    )
+  assert store.close(ledger) == Ok(Nil)
+  assert !list.any(installed.plugins, fn(plugin) {
+    case plugin {
+      extension.ToolPlugin(_) -> True
+      _ -> False
+    }
+  })
+  let control = scratch.directory("albedo-mcp-sources-")
+  let overlay =
+    editor_mcp.Overlay(
+      [mcp_owner_support.fake_editor_server("docs", control)],
+      fn(_, _) { None },
+      fn(_, _, _) { Nil },
+    )
+  let #(managed, _) =
+    mcp_owner_support.prepare_editor(overlay, process.new_subject())
+  use <- albedo_protect.finally(after: fn() {
+    managed.close()
+    scratch.cleanup(control)
+  })
+  let routes = list.map(managed.routes, fn(route) { route.0 })
+  list.each(
+    [
+      "editor_mcp", "editor_mcp_events", "editor_mcp_channels",
+      "editor_mcp_resources",
+    ],
+    fn(name) {
+      assert list.contains(routes, name)
+    },
+  )
+  list.each(
+    [
+      mcp.event_instructions,
+      mcp.channel_instructions,
+      mcp.resource_instructions,
+    ],
+    fn(text) {
+      assert string.contains(managed.instructions, text)
+    },
+  )
+  assert managed.shared_python_modules == ["mcp"]
 }

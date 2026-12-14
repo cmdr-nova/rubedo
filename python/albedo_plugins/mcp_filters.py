@@ -16,8 +16,14 @@ from albedo_plugins import mcp as binding
 NO_FILTER = "no filter installed in this kernel (lost after a kernel restart?)"
 
 
-async def _lost(host: Host, id: str, reason: str) -> None:
-    await host("mcp_events.filter_lost", {"id": id, "reason": reason[:500]})
+def _route(payload: dict[str, object]) -> str:
+    """The Events route of the batch's server: an editor's answers on its
+    own."""
+    return "editor_mcp_events" if payload.get("origin") == "editor" else "mcp_events"
+
+
+async def _lost(host: Host, route: str, id: str, reason: str) -> None:
+    await host(f"{route}.filter_lost", {"id": id, "reason": reason[:500]})
     binding.filter_registry().pop(id, None)
 
 
@@ -40,7 +46,9 @@ async def _kept(fn: Callable[[object], object], events: list[object]) -> list[st
     return keep
 
 
-async def _reinstall(host: Host, id: str) -> Callable[[object], object] | None:
+async def _reinstall(
+    host: Host, route: str, id: str
+) -> Callable[[object], object] | None:
     """The subscription's filter rebuilt from the source the daemon saved, as
     after a kernel restart; None when it saved none. The source is what this
     session's own set_filter sent, never occurrence data, so it runs in the
@@ -48,7 +56,7 @@ async def _reinstall(host: Host, id: str) -> Callable[[object], object] | None:
     namespace = binding.filter_namespace()
     if namespace is None:
         return None
-    subs = await host("mcp_events.subscriptions", {})
+    subs = await host(f"{route}.subscriptions", {})
     if not isinstance(subs, list):
         return None
     saved = next(
@@ -96,6 +104,7 @@ async def decide(host: Host, message: dict[str, object]) -> None:
         or not isinstance(events, list)
     ):
         raise TypeError("malformed mcp_event_batch payload")
+    route = _route(payload)
     inflight = binding.inflight_nonces()
     if nonce in inflight:
         return
@@ -104,21 +113,21 @@ async def decide(host: Host, message: dict[str, object]) -> None:
         fn = binding.filter_registry().get(id)
         if fn is None:
             try:
-                fn = await _within(lambda: _reinstall(host, id))
+                fn = await _within(lambda: _reinstall(host, route, id))
             except Exception as error:  # noqa: BLE001  # user filter rebuild boundary
                 detail = str(error) or type(error).__name__
                 reason = f"reinstalling the saved filter failed: {detail}"
-                await _lost(host, id, reason)
+                await _lost(host, route, id, reason)
                 return
         if fn is None:
-            await _lost(host, id, NO_FILTER)
+            await _lost(host, route, id, NO_FILTER)
             return
         try:
             keep = await _within(lambda: _kept(fn, events))
         except Exception as error:  # noqa: BLE001  # user filter execution boundary
             reason = f"filter failed: {str(error) or type(error).__name__}"
-            await _lost(host, id, reason)
+            await _lost(host, route, id, reason)
             return
-        await host("mcp_events.decide", {"id": id, "nonce": nonce, "keep": keep})
+        await host(f"{route}.decide", {"id": id, "nonce": nonce, "keep": keep})
     finally:
         inflight.discard(nonce)
