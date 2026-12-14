@@ -914,24 +914,38 @@ pub fn summarize_branch(
   summarize(
     state,
     chronological,
-    compaction.SummaryRequest(
+    branch_request(
       state.model,
-      None,
       list.map(chronological, fn(entry) { entry.input }),
-      4096,
-      case extra {
-        Some(wish) ->
-          compaction.branch_summary_instructions
-          <> " The user also asks: "
-          <> wish
-        None -> compaction.branch_summary_instructions
-      },
-      None,
-      compaction.BranchSummary,
+      extra,
     ),
   )
   |> result.map(fn(summary) { summary.text })
   |> result.map_error(fn(error) { error.reason })
+}
+
+/// The summary request for `inputs`, oldest first, which a rewind removes.
+/// `extra` is the user's own wish for what it should keep.
+pub fn branch_request(
+  model: String,
+  inputs: List(types.Input),
+  extra: Option(String),
+) -> compaction.SummaryRequest {
+  compaction.SummaryRequest(
+    model,
+    None,
+    inputs,
+    4096,
+    case extra {
+      Some(wish) ->
+        compaction.branch_summary_instructions
+        <> " The user also asks: "
+        <> wish
+      None -> compaction.branch_summary_instructions
+    },
+    None,
+    compaction.BranchSummary,
+  )
 }
 
 /// One background call: `request` sent exactly as given — never rebuilt

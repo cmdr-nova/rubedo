@@ -382,6 +382,30 @@ pub fn compact(
   Ok(Nil)
 }
 
+/// The summary of the rows a rewind would remove, `history` newest first,
+/// written by the session's agent. It is asked in a conversation of its own
+/// (`agent_handoff.branch`), so the session's conversation never reads the
+/// question, and the agent is started when none runs. `wish` is the user's
+/// own wish for what the summary should keep.
+pub fn summarize(
+  turn: Turn,
+  history: List(transcript.Entry),
+  wish: Option(String),
+) -> Result(String, String) {
+  let instructions = runtime.instructions(turn.tools.prepared)
+  let context =
+    runtime.context(turn.tools.prepared)
+    |> list.map(context_block.render)
+    |> string.join("\n\n")
+  use #(arguments, system) <- result.try(launch(turn, instructions, context))
+  let from = handoff(turn, spec(turn, arguments, system), instructions)
+  agent_handoff.branch(
+    from.handoff,
+    request_inputs(list.reverse(history)),
+    wish,
+  )
+}
+
 /// Says how far the transcript went when the turn left the conversation:
 /// the agent wrote or was sent every row the turn committed.
 fn settle(turn: Turn) -> Nil {

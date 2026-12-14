@@ -953,19 +953,6 @@ pub fn persist_compaction(
   }
 }
 
-/// Refuses a branch summary for a session an external agent runs: the rows
-/// a rewind removes would be summarized by the session's own model, and it
-/// has none. A compaction goes through the agent instead (`compact`).
-fn native_history(state: State(message)) -> Result(Nil, String) {
-  use <- bool.guard(
-    when: session_provider.runs_agent(state.host, state.home, state.info),
-    return: Error(
-      "this session's turns run through an external agent, which does not summarize a branch yet; rewind without a summary",
-    ),
-  )
-  Ok(Nil)
-}
-
 /// Start the worker that summarizes the rows from `checkpoint` on, which must
 /// begin with a user message. Its history is just that tail.
 @internal
@@ -978,11 +965,17 @@ pub fn start_summary(
   signals: Signals(message),
 ) -> actor.Next(State(message), message) {
   let prepared = {
-    use _ <- result.try(
-      native_history(state) |> result.map_error(refusal.Unavailable),
-    )
     use #(state, kernel, client) <- result.try(
       session_shared.prepare_submission(state)
+      |> result.map_error(refusal.Unavailable),
+    )
+    // A session an agent runs has its agent write the summary.
+    use driver <- result.try(
+      session_provider.configured_agent(state.host, state.home, state.info)
+      |> result.map(fn(agent) {
+        option.map(agent, session_run.Agent)
+        |> option.unwrap(session_run.ModelLoop)
+      })
       |> result.map_error(refusal.Unavailable),
     )
     use sources <- result.try(
@@ -1012,11 +1005,11 @@ pub fn start_summary(
         refusal.Unavailable("cannot prepare model history: " <> error)
       }),
     )
-    Ok(#(state, kernel, client, inputs, last))
+    Ok(#(state, kernel, client, driver, inputs, last))
   }
   case prepared {
     Error(error) -> session_shared.answer(state, ack, Error(error))
-    Ok(#(state, kernel, client, inputs, last)) -> {
+    Ok(#(state, kernel, client, driver, inputs, last)) -> {
       process.send(ack, Ok(Nil))
       actor.continue(
         session_run.start(
@@ -1025,7 +1018,7 @@ pub fn start_summary(
           client,
           session_run.Given(inputs),
           turn.Summary(instructions, last, out),
-          session_run.ModelLoop,
+          driver,
           mail.new_id(),
           signals.run_messages,
         )

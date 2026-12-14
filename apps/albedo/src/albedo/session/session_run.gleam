@@ -539,10 +539,13 @@ pub fn start(
     turn.Turn(..) -> session_submission.membership(state, run_id)
     _ -> state
   }
-  // A turn and a compaction reach the agent, which writes the summaries of
-  // the history it holds. A branch summary is refused before it gets here.
+  // A turn, a compaction and a branch summary reach the agent, which
+  // writes the summaries of a session it runs. A background call does not.
   let #(state, agent) = case driver, work {
-    Agent(choice), turn.Turn(..) | Agent(choice), turn.Compaction(..) -> {
+    Agent(choice), turn.Turn(..)
+    | Agent(choice), turn.Compaction(..)
+    | Agent(choice), turn.Summary(..)
+    -> {
       let #(state, keeper) = session_agent.keeper(state)
       #(state, Some(#(choice, keeper)))
     }
@@ -888,11 +891,25 @@ fn execute_work(
     turn.Summary(instructions, last, reply) -> {
       process.send(
         reply,
-        loop.summarize_branch(worker, given, instructions)
+        summarize(worker, agent, given, instructions)
           |> result.map(fn(text) { #(text, last) }),
       )
       Ok(None)
     }
+  }
+}
+
+/// The summary of `given`, newest first, which a rewind removes: written by
+/// the session's agent when one runs its turns, else by its model.
+fn summarize(
+  worker: loop.Loop,
+  agent: Option(session_agent.Turn),
+  given: List(transcript.Entry),
+  instructions: Option(String),
+) -> Result(String, String) {
+  case agent {
+    Some(agent) -> session_agent.summarize(agent, given, instructions)
+    None -> loop.summarize_branch(worker, given, instructions)
   }
 }
 

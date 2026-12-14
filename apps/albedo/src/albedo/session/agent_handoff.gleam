@@ -76,7 +76,7 @@ pub fn prepare(
       profile: from.profile,
       upstream:,
       instructions: from.instructions,
-      summarize: summarize(from, opened, _),
+      summarize: summarize(from, Some(opened), _),
       // The conversation is asked while it holds the turns: there is no
       // cache to outlive, since the agent keeps what it was sent.
       cached: fn() { !opened.fresh },
@@ -88,7 +88,7 @@ pub fn prepare(
           !folding.summarizes,
           Error("this fold writes no summary to steer"),
         )
-        case replayed(opened, "hook", question) {
+        case replayed(Some(opened), "hook", question) {
           Ok(answer) -> Ok(answer.text)
           Error(ask.Stopped) -> Error("cancelled")
           Error(ask.Failed(why)) | Error(ask.Refused(why)) -> Error(why)
@@ -98,6 +98,20 @@ pub fn prepare(
     entries,
     trigger,
   )
+}
+
+/// The summary of `inputs`, oldest first, which a rewind removes: the
+/// session's agent writes it in a conversation opened for it, which holds
+/// only those rows and has no python tool. `wish` is the user's own wish
+/// for what it should keep.
+pub fn branch(
+  from: Handoff,
+  inputs: List(types.Input),
+  wish: Option(String),
+) -> Result(String, String) {
+  summarize(from, None, loop.branch_request(from.model, inputs, wish))
+  |> result.map(fn(summary) { summary.text })
+  |> result.map_error(fn(error) { error.reason })
 }
 
 /// The tokens `entries`, oldest first, weigh as the strategy is shown them
@@ -190,7 +204,7 @@ fn sizing(
 /// a failure that may pass, too.
 fn summarize(
   from: Handoff,
-  opened: keeper.Opened,
+  opened: Option(keeper.Opened),
   request: compaction.SummaryRequest,
 ) -> Result(compaction.Summary, compaction.SummaryError) {
   from.compacting(compaction.CallStarted)
@@ -226,7 +240,7 @@ fn summarize(
 /// it could not run the prompt is a refusal.
 fn asked(
   from: Handoff,
-  opened: keeper.Opened,
+  opened: Option(keeper.Opened),
   request: compaction.SummaryRequest,
 ) -> Result(#(ask.Answer, Option(Int)), ask.Failure) {
   let compaction.SummaryPrompt(instructions, task) =
@@ -262,17 +276,15 @@ fn asked(
 /// note from `origin`. That conversation is retired once the fold is
 /// saved, so what the question leaves in it reaches no later turn.
 fn replayed(
-  opened: keeper.Opened,
+  opened: Option(keeper.Opened),
   origin: String,
   question: String,
 ) -> Result(ask.Answer, ask.Failure) {
-  use <- bool.guard(
-    opened.fresh,
-    Error(ask.Failed("the agent holds none of this conversation yet")),
-  )
-  ask.ask(opened.agent, opened.conversation, [
-    wire.Text(note.wrap(origin, question)),
-  ])
+  case opened {
+    Some(keeper.Opened(fresh: False, agent:, conversation:, ..)) ->
+      ask.ask(agent, conversation, [wire.Text(note.wrap(origin, question))])
+    _ -> Error(ask.Failed("the agent holds none of this conversation yet"))
+  }
 }
 
 /// Asks for a summary of rows in a conversation of its own, which holds

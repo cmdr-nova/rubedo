@@ -49,11 +49,10 @@ its worker runs `session_agent.run` instead of `loop.run`, with a
 `tool_step.ToolStep` made from the same closures (commit, publish, tool
 progress, kernel acquire), the same steering drain and the loop's own `refresh`,
 hook and quiet callbacks. For `Agent` and `turn.Compaction` work it runs
-`session_agent.compact`. See [compaction](#compaction). Other work does not
-reach the agent:
+`session_agent.compact`, and for `Agent` and `turn.Summary` work
+`session_agent.summarize`. See [compaction](#compaction) and
+[branch summaries](#branch-summaries). Other work does not reach the agent:
 
-- A branch summary of a session an agent runs is refused
-  (`session_worker.native_history`). A rewind without a summary works.
 - A background call is refused in `session_turn.start_background`. A background
   call repeats a request a model was sent, and an agent's turns send none of
   Albedo's. The [warmer](../extensions/warm/README.md) therefore never warms
@@ -381,6 +380,17 @@ holds open. ACP has no call that deletes a conversation, and `agy` 1.5.30 still
 lists and resumes one after closing it, so its store keeps them. A conversation
 of a session that was deleted or rewound while its agent was not running is not
 closed.
+
+### Branch summaries
+
+The summary of the rows a [rewind](sessions.md) would remove is written by the
+session's agent (`session_agent.summarize`, `agent_handoff.branch`). It is the
+request a model is sent (`loop.branch_request`), asked as text in a scratch
+conversation that holds only those rows and has no MCP server, and recorded as a
+`summarizer` request. The session's own conversation is not asked, so the agent
+that goes on after the rewind never read the question. The agent is started when
+none runs. The summary is asked a second time when the agent refuses it, as a
+fold's summary is.
 
 ## Requests outside a turn
 

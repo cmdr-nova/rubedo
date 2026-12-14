@@ -507,6 +507,37 @@ pub fn isolated() -> Nil {
   let assert [_, ["hello"]] = prompts(peer)
   assert count(peer, "session/new") == 1
 
+  // The summary of what a rewind would remove is written by the agent, in a
+  // conversation of its own that holds only those rows and has no python
+  // tool. The session's conversation is not asked, and nothing is removed.
+  let assert Ok(sources) = conversation.load_sources(ledger, "a")
+  let assert Ok(greeting) =
+    list.find(sources, fn(row) { row.entry.input == types.User("hello") })
+  let assert Ok(newest) = list.last(sources)
+  assert session.summarize_tail(
+      a.session,
+      greeting.source.seq,
+      Some("keep the greeting"),
+    )
+    == Ok(#("SUMMARY-zq", newest.source.seq))
+  rest(a, 1200)
+  let assert [#("session/new", aside)] =
+    agent_peer.heard(peer)
+    |> list.filter(fn(message) { message.0 == "session/new" })
+    |> list.drop(1)
+  assert decode.run(
+      aside,
+      decode.at(["mcpServers"], decode.list(decode.dynamic)),
+    )
+    == Ok([])
+  let assert Ok([branch]) = list.last(prompts(peer))
+  assert string.contains(branch, "abandoned branch")
+  assert string.contains(branch, "keep the greeting")
+  assert string.contains(branch, "heard hello")
+  assert !string.contains(branch, "print(6*7)")
+  assert list.length(h.transcript(a)) == list.length(sources)
+  io.println("summarized a branch")
+
   // A note that arrives while a python call runs joins the turn. The agent
   // reads it with the call's result, and is sent no prompt for it.
   let _ = h.say(a, "python await asyncio.sleep(2); print(7)")
@@ -515,7 +546,7 @@ pub fn isolated() -> Nil {
   rest(a, 1200)
   let assert Ok(last) = list.last(h.transcript(a))
   assert said(last.input) == "it printed 7"
-  assert list.length(prompts(peer)) == 3
+  assert list.length(prompts(peer)) == 4
   let assert Ok(carried) = list.last(results(peer))
   assert string.contains(carried, "NOTE-zq")
   assert list.any(h.transcript(a), fn(entry) {
@@ -635,7 +666,7 @@ pub fn isolated() -> Nil {
   turn(a, "again")
   assert list.drop(prompts(peer), sent) == [["again"]]
   assert count(peer, "session/resume") == 1
-  assert count(peer, "session/new") == 1
+  assert count(peer, "session/new") == 2
   io.println("restarted")
 
   // A switch to another agent's profile that arrives mid-turn waits for the
@@ -694,7 +725,7 @@ pub fn isolated() -> Nil {
   assert string.contains(earlier, "first")
   assert string.contains(earlier, "native answer")
   assert !string.contains(earlier, "second")
-  assert count(peer, "session/new") == 2
+  assert count(peer, "session/new") == 3
   // A profile change ends the agent's conversation: turns another profile
   // ran are not in it, so coming back opens a new one from the transcript.
   configure(b, "plain", "plain-model")
@@ -703,7 +734,7 @@ pub fn isolated() -> Nil {
   turn(b, "third")
   let assert Ok([_, earlier, "third"]) = list.last(prompts(peer))
   assert string.contains(earlier, "heard second")
-  assert count(peer, "session/new") == 3
+  assert count(peer, "session/new") == 4
 
   session.close(a.session)
   session.close(b.session)
