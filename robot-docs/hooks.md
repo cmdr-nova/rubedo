@@ -28,6 +28,12 @@ to turns and kernel calls.
 - `PostCompact` observes a committed fold before the next request is prepared.
   It cannot stop the request or add model context.
 
+A turn an [external agent](acp-client.md#request-boundaries) runs asks the same
+hooks. `Prompted` is asked before the agent hears of the turn, `Stopping` when a
+prompt of the agent ends with nothing more to send, and the compaction hooks
+around a fold of its history. A PreCompact `ask` is put to the agent, at the end
+of the conversation it holds.
+
 See
 [`hook.Event` and `hook.Call`](../packages/albedo_sdk/src/albedo_sdk/hook.gleam),
 [the model loop](../apps/albedo/src/albedo/model_loop/loop.gleam), and

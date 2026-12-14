@@ -75,12 +75,23 @@ automatic to keep the agent's own level.
   the agent again and resumes the conversation when the agent can.
 - Changing the session's model or effort changes the agent's options at the next
   turn. Changing its profile ends the agent's conversation.
-- A message sent while the agent works steers it, as it steers a model.
+- A message sent while the agent works steers it, as it steers a model. A note
+  or a finished job that arrives meanwhile is read with the next python result.
+- A cell that calls `end_turn()` ends the turn without a reply.
 - Stop cancels the agent's turn and keeps the agent.
 - A turn that a daemon restart interrupted stays interrupted. Send a message to
   go on.
-- `/compact` and cache warming do nothing for the session. The agent keeps its
-  own context.
+- Hooks run around the turn and its python calls, as for a model's turn.
+- The session's compaction strategy folds its history. When the agent reports
+  its conversation over the strategy's trigger, or on `/compact`, the agent
+  writes the summary and the next prompt opens a new conversation that starts
+  from it. `/compact-at` sets the window. Without it the agent's own window
+  counts.
+- Requests show the tokens the agent reported, with no cost. The context
+  inspector shows what a new conversation would be handed and the size the agent
+  reports.
+- Cache warming does nothing for the session, and a rewind cannot keep a summary
+  of what it removes.
 
 With `flavor: "antigravity"` Albedo writes its instructions for the session as a
 custom agent under `acp/agents` in the Albedo home and lists that folder once in

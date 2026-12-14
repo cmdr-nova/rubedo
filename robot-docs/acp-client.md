@@ -24,11 +24,13 @@ the daemon means an editor-attached session.
 | [`agent_file`](../apps/albedo/src/albedo/acp_client/agent_file.gleam)                | The agent definition Antigravity is launched with, and its manifest entry               |
 | [`prompt`](../apps/albedo/src/albedo/acp_client/prompt.gleam)                        | A turn's prompt blocks, and the earlier conversation as text                            |
 | [`driver`](../apps/albedo/src/albedo/acp_client/driver.gleam)                        | One turn: stored rows, live output, python calls, steering, permission answers, stop    |
+| [`ask`](../apps/albedo/src/albedo/acp_client/ask.gleam)                              | One prompt whose answer is only its text, for a summary                                 |
 | [`bridge`](../apps/albedo/src/albedo/acp_client/bridge.gleam)                        | Conversation token to the turn that serves its python calls, and the listener's address |
 | [`mcp_server`](../apps/albedo/src/albedo/acp_client/mcp_server.gleam)                | The MCP server with one tool, `python`                                                  |
 | [`http_agent_mcp`](../apps/albedo/src/albedo/http/http_agent_mcp.gleam)              | The loopback route `POST /mcp/<token>`                                                  |
-| [`session_agent`](../apps/albedo/src/albedo/session/session_agent.gleam)             | The session's keeper, and the turn as its worker runs it                                |
-| [`agent_conversations`](../apps/albedo/src/albedo/storage/agent_conversations.gleam) | The table that keeps a session's conversation id and token                              |
+| [`session_agent`](../apps/albedo/src/albedo/session/session_agent.gleam)             | The session's keeper, and the turn or compaction as its worker runs it                  |
+| [`agent_handoff`](../apps/albedo/src/albedo/session/agent_handoff.gleam)             | The session's history as its compaction strategy prepares it for the agent              |
+| [`agent_conversations`](../apps/albedo/src/albedo/storage/agent_conversations.gleam) | The table that keeps a session's conversation, how far it read and how full it is       |
 
 ## Where a turn forks
 
@@ -43,14 +45,17 @@ becomes `session_run.ModelLoop`.
 builds the worker's closures as for any turn. For `Agent` and `turn.Turn` work
 its worker runs `session_agent.run` instead of `loop.run`, with a
 `tool_step.ToolStep` made from the same closures (commit, publish, tool
-progress, kernel acquire) and the same steering drain. Compaction, summary and
-background work never reach the agent:
+progress, kernel acquire), the same steering drain and the loop's own `refresh`,
+hook and quiet callbacks. For `Agent` and `turn.Compaction` work it runs
+`session_agent.compact`. See [compaction](#compaction). Other work does not
+reach the agent:
 
-- A compaction or a branch summary of a session an agent runs is refused
-  (`session_worker.native_history`). Handing a summary to an agent is not built.
+- A branch summary of a session an agent runs is refused
+  (`session_worker.native_history`). A rewind without a summary works.
 - A background call is refused in `session_turn.start_background`. A background
-  call repeats a request a model was sent, and an agent's turns send none. The
-  [warmer](../extensions/warm/README.md) therefore never warms such a session.
+  call repeats a request a model was sent, and an agent's turns send none of
+  Albedo's. The [warmer](../extensions/warm/README.md) therefore never warms
+  such a session.
 - A title or a side question goes to the profile's fallback. See
   [requests outside a turn](#requests-outside-a-turn).
 
@@ -61,7 +66,8 @@ The session actor holds one
 `State.agent`. `session_agent.keeper` starts it at the session's first agent
 turn, with the actor as its owner. The keeper is a process of its own, so the
 actor never waits on the agent, and a turn's worker can be killed by Stop
-without taking the agent with it.
+without taking the agent with it. A keeper that died is replaced at the next
+turn (`keeper.living`), since its agent went with it.
 
 Each turn's worker calls `keeper.open(keeper, spec)`. The keeper then:
 
@@ -104,10 +110,18 @@ Table `agent_conversations` maps a session to `(profile, conversation, token)`:
 and [transfers](../apps/albedo/src/albedo/transfer/transfer.gleam) exclude the
 table, because the agent keeps the conversation on the machine it ran on.
 
-A new conversation is saved only once a turn has sent it its first prompt
-(`keeper.told`). Until then it holds none of the session's history, so a turn
-that failed or was stopped before prompting finds it new again and sends the
-history again.
+A new conversation is saved only once the agent has taken a turn's first prompt:
+the driver calls `keeper.told` at the agent's first report on the conversation
+or its first answer. Until then the conversation holds none of the session's
+history, so a turn that failed, was stopped, or had its prompt refused finds it
+new again and sends the history again.
+
+The row also keeps `through`, the newest transcript row the agent wrote or was
+sent, and `used` and `size`, the tokens the agent last reported the conversation
+to hold and the window they fill (`usage_update`). A turn's worker tells the
+keeper both as the turn ends (`keeper.reported`, `keeper.caught_up`), and the
+keeper saves them with the row. `upgrade_agent_conversations.sql` adds the three
+columns to a table created before them.
 
 `session_configure` calls `session_agent.release` when a session's profile
 changes. It ends the agent and deletes the row, because turns another profile
@@ -117,6 +131,11 @@ conversation and sets the option at the next turn.
 
 A profile rename does not rename the saved row's profile, so the next turn opens
 a new conversation.
+
+A [rewind](sessions.md) deletes the row in the transaction that removes the rows
+(`history.remove_tail`): the agent's conversation still holds them. The next
+turn opens a new conversation from what is left. A fork copies no row, so the
+branch opens its own.
 
 ## Settings
 
@@ -178,8 +197,8 @@ A turn's prompt is the input that opened it
 ([`prompt.blocks`](../apps/albedo/src/albedo/acp_client/prompt.gleam)): text
 blocks, and image blocks for pictures when the agent advertises
 `promptCapabilities.image`. A clip, a picture with no payload, or a picture for
-an agent that takes none is named in a text block instead. What steers the turn
-later is sent the same way as a further `session/prompt`.
+an agent that takes none is named in a text block instead. Context a `Prompted`
+hook gives is sent after the turn's own blocks.
 
 When the conversation is new and the session already has turns,
 `session_agent.earlier` puts them ahead of the prompt as one text block:
@@ -195,11 +214,116 @@ When the conversation is new and the session already has turns,
 4. `prompt.history` writes them oldest first inside `<earlier-conversation>`,
    without thinking and without attachments.
 
-A real handoff, where the agent's old conversation writes the summary, is not
-built. Do not use an agent's own compaction command for it.
+When the conversation already holds the session's turns, `session_agent` puts
+ahead of the prompt the rows the transcript gained since the conversation last
+read it: every row after the saved `through`, except the turn's own opening
+rows. `prompt.since` writes them inside `<since-your-last-turn>`. That is how
+the agent reads the results of calls a crash cut off, a shell command's receipt
+or a note written while the session rested, a switch note, and a message a hook
+blocked. A turn whose worker was killed before it could say how far it read
+leaves `through` behind, so the next turn repeats that turn's rows there.
 
-Results of calls a crash cut off are committed with the opening input but are
-not part of the prompt. A resumed conversation does not see them.
+## Request boundaries
+
+A model's own loop builds a request at the start of a turn and after each tool
+result. An agent builds its own requests, so the driver treats the same two
+points as boundaries: before the first prompt, and after a python result is
+stored and before the agent reads it.
+
+- **Settings.** `refresh` runs there, as in the model loop. It arms the kernel's
+  rest timer, so a kernel is released while the agent thinks for long and
+  acquired again at the next call. A model switch a parent queued applies there
+  too. While the profile still names the agent, the driver asks for the new
+  `model` with `session/set_config_option` and does not wait for the answer, and
+  the agent reads the switch note with the python result. A switch to another
+  profile ends the agent's part of the turn: the result is answered, the prompt
+  is cancelled, `session_agent.run` returns `Native`, and `session_run` goes on
+  in `loop.run` from the transcript. A switch to another agent profile fails the
+  turn there.
+- **What joined the turn.** After a python result the driver takes every row
+  that joins a running turn. Rows that only ride along (`turn.rides`: a note, a
+  shell receipt, a finished job) are appended to the result's text. Rows that
+  ask for an answer (a person's or an agent's words, an event) become one
+  further `session/prompt`, which steers the agent. After an agent's own tool,
+  and when a prompt ends, only rows that would start a turn are taken
+  (`turn.steering_starters`), because nothing there carries a rider. The others
+  stay in the inbox for the next result or turn.
+- **`end_turn()`.** When a cell raised the quiet slot and nothing that asks for
+  an answer joined, the driver answers the call, sends `session/cancel`, waits
+  for the prompt's answer and ends the turn finished. Text the agent wrote after
+  the result is not stored.
+- **Hooks.** `Prompted` hooks are asked before the agent is contacted
+  (`loop.prompt_hooks`). A block ends the turn with the message kept. `Stopping`
+  hooks are asked when a prompt ends with nothing more to send, and before a
+  quiet end (`loop.stop_hooks`). What they add is the agent's next prompt, at
+  most eight times a turn. Hooks on a python call run as for a model's call.
+
+Each time a prompt ends, its text is stored as a final answer before anything
+else is sent. A turn that goes on stores a further answer.
+
+## Usage and context
+
+Each prompt the agent answers is one `provider_requests` row of kind `turn`
+(`session_agent.recorded`): the profile, provider `acp:<executable>`, the model,
+the prompt's span and the tokens the agent reported. A prompt a later one
+steered is recorded when its early answer arrives. A summary the agent writes is
+a `summarizer` row. An agent names no price, so the rows carry no cost and add
+nothing to the session's spend, while [usage totals](provider-requests.md) count
+their tokens. The answer's row carries the same usage for the footer.
+
+`session_agent` records a [context snapshot](context.md) at the start of each
+turn and again at its end. Its sections are the instructions, the python tool
+and the session's history as the strategy shows it with the turn's rows: what a
+new conversation would be handed, not a copy of what the agent holds. Its size
+is the agent's own report once the agent has made one. A session whose history
+was evicted reads as not prepared until its next turn.
+
+## Compaction
+
+The session's own compaction strategy folds the history of a session an agent
+runs. Do not use an agent's own compaction command. The Albedo session stays the
+same and the agent's conversation rotates.
+
+[`agent_handoff.prepare`](../apps/albedo/src/albedo/session/agent_handoff.gleam)
+calls [`preparation.prepare`](compaction.md#request-preparation) with the agent
+in the model's place:
+
+| Callback    | For an agent                                                                                                                                                                                                             |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `summarize` | A summary that replays the request is asked as the last prompt of the conversation that holds the turns. A summary of rows alone is asked in a conversation opened for it with no MCP server (`keeper.scratch`), as text |
+| `cached`    | True while the agent's conversation holds the session's turns                                                                                                                                                            |
+| `sizing`    | A request that ends with the session's newest row is the conversation as it stands: the agent's reported `used`, plus an estimate of the rows after `through`. Any other request, such as the prompt alone, is estimated |
+| window      | The session's own window first. Then the strategy's. Then the agent's reported `size`, given as the route's model window                                                                                                 |
+| `ask`       | A PreCompact hook's question is asked at the end of the agent's conversation                                                                                                                                             |
+
+`ask.ask` sends such a prompt and keeps only the agent's text. It serves no
+python call, answers a permission request as cancelled and refuses any other
+request. The session's own model and effort are set on a scratch conversation
+before it is asked.
+
+A turn prepares the history before its first prompt, without the turn's own
+opening rows, so a fold happens at a turn's start and never inside one:
+
+1. A conversation that holds none of the session's turns is given the prepared
+   history in `<earlier-conversation>`.
+2. A conversation that holds them goes on when nothing was folded.
+3. When a fold was saved, the conversation is retired (`keeper.retire` deletes
+   its row and forgets it), a new one is opened, and its first prompt carries
+   the fold and the rows kept after it.
+4. A fold that failed leaves the conversation in use, tells the person in a note
+   and logs a warning with the strategy's reason. A new conversation is then
+   given the history as the saved state shows it. The next turn tries the fold
+   again, so a strategy that keeps refusing, such as `rolling` under a window
+   barely larger than the instructions, spends its summary prompts at every turn
+   until the window is raised.
+
+`/compact` works the same way through `session_agent.compact`: it folds now,
+publishes the compaction as the model loop does, and retires the conversation so
+the next turn opens one from the fold. PreCompact and PostCompact
+[hooks](hooks.md) run in both, since `preparation.prepare` asks them.
+
+The agent keeps a retired conversation and a scratch one in its own store.
+Albedo does not delete them.
 
 ## Requests outside a turn
 
@@ -223,14 +347,15 @@ process and resumes the saved conversation.
 
 ## What an agent turn does not do
 
-- It records no provider request, so usage hours, spend and the context
-  inspector show nothing for it. The final row carries the token counts the
-  agent reported for the prompt.
-- It does not call `refresh`, so a model switch queued by a parent applies after
-  the turn, and the kernel is held for the whole turn.
-- `Prompted` and `Stopping` hooks do not run. Hooks on a python call do.
+- It sends no request of Albedo's, so extensions hear no `CallSent`, and its
+  request rows match no request Albedo builds.
+- It answers no input outside the transcript: an isolated external event gets no
+  recorded answer.
+- It does not read history a `/shake` rewrote. The agent keeps what it was sent.
 - Permission requests are answered with the `allow_once` option
   (`driver.allow_once`).
+- Reports of a prompt the agent was cancelled out of can arrive after the wait
+  for its answer ran out, and are then stored by the session's next turn.
 
 ## Check it live
 

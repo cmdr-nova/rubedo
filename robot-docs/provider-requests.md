@@ -27,6 +27,12 @@ bounds HTTP and provider error details to 2,000 text scalars before adding a
 truncation marker. See
 [`Call`, `outcome`, and `record`](../apps/albedo/src/albedo/storage/requests.gleam).
 
+A turn an [external agent](acp-client.md#usage-and-context) runs sends no
+request of Albedo's. Each prompt the agent answers is still one `turn` row, and
+each summary it writes one `summarizer` row, with provider `acp:<executable>`,
+the tokens the agent reported, no cost, and a prefix identity that matches no
+request Albedo builds.
+
 `record` returns a result, so a storage failure can prevent a row from being
 recorded. A row starts with a null transcript sequence. `attach_in` can attach
 it after the transcript row commits. Reported cost contributes to session spend

@@ -46,6 +46,15 @@ plays. The web context meter therefore weighs its images, audio, and video
 slices using these numbers, falling back to its own estimate from the history
 only for a daemon that omits them.
 
+## Sessions an agent runs
+
+A session on an [agent profile](acp-client.md#usage-and-context) sends no
+request of Albedo's. Its snapshot holds what a new agent conversation would be
+handed: the instructions, the python tool, and the history as the compaction
+strategy shows it. The compaction `size` is the agent's own report of what its
+conversation holds, once it has made one, shown as measured from reported usage.
+The agent's conversation itself is not readable from the daemon.
+
 ## Selected prompts
 
 A session uses the resolved [prompt value](prompts.md) captured at creation or

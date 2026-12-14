@@ -24,8 +24,8 @@ call.
   [model facts](../../robot-docs/model-facts.md)).
 
 A session whose turns an [external agent](../../robot-docs/acp-client.md) runs
-is never warmed. Its turns send no provider request, so no call is captured, and
-the session refuses a background call, which ends a ping left over from an
+is never warmed. Its turns send no request of Albedo's, so no call is captured,
+and the session refuses a background call, which ends a ping left over from an
 earlier profile.
 
 ## Scheduling and stopping

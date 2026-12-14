@@ -249,6 +249,13 @@ the selected rows in full:
   refusing or forwarding agent letters and dropping everything else with a
   reason.
 
+A turn an [external agent](acp-client.md#request-boundaries) runs has a step
+only where a python result is stored, since the agent builds its own requests.
+There it takes the steering rows, hands the agent the rows that only ride along
+(`turn.rides`) with the result, and sends the rest as a prompt. Where it has no
+result to carry them, it takes only the rows `turn.steering_starters` picks,
+which would start a turn of their own, and leaves the others waiting.
+
 Each batch takes at most 64 rows and 32 MiB of stored bytes, and the first row
 is always taken. A new turn whose bounds stop short of any row that starts a
 turn takes the first such row too. The rest wait in the inbox for the next step
@@ -374,11 +381,14 @@ rename, and `end_turn` falls back to it if an older daemon refuses
 `cells.end_turn` as unknown.
 
 When the step's tool calls finish, the turn ends without another model request
-unless steering inputs or a `Stopping` hook hold it open. When the turn
-continues onto another step, its quiet state resets for that step, so subsequent
-steps stay active and must call `end_turn()` again if they should also end
-without user-facing output. The optional `reason` stays in the cell and is sent
-nowhere. Without a running turn, the call fails with `"no turn is running"`.
+unless steering inputs or a `Stopping` hook hold it open. A turn an external
+agent runs ends the same way: the agent's prompt is
+[cancelled](acp-client.md#request-boundaries) as it reads the cell's result.
+When the turn continues onto another step, its quiet state resets for that step,
+so subsequent steps stay active and must call `end_turn()` again if they should
+also end without user-facing output. The optional `reason` stays in the cell and
+is sent nowhere. Without a running turn, the call fails with
+`"no turn is running"`.
 
 - The quiet slot belongs to the step that raised it and resets whenever steering
   or a `Stopping` hook continues the turn, and each new turn starts without it.

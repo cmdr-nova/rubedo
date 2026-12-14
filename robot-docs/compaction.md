@@ -30,6 +30,14 @@ fills it with its summarizer, sizing, and cache answer.
 [`context/provider_request`](../apps/albedo/src/albedo/context/provider_request.gleam)
 builds the provider request from the prepared history.
 
+A session whose turns an external agent runs has no request of Albedo's to
+prepare, and its history lives in the agent's conversation. Its turns and
+`/compact` call the same `prepare` through
+[`agent_handoff`](../apps/albedo/src/albedo/session/agent_handoff.gleam), with
+the agent as the summarizer and the agent's own report as the request's size. A
+saved fold ends in a new agent conversation that starts from it. See
+[ACP client compaction](acp-client.md#compaction).
+
 A strategy's capacity comes from
 [`effective_window`](../packages/albedo_sdk/src/albedo_sdk/compaction.gleam).
 The session's own window comes first, then the strategy's configured
