@@ -22,12 +22,14 @@ import albedo_ext_mcp/catalogue
 import albedo_ext_mcp/client
 import albedo_ext_mcp/connector
 import albedo_ext_mcp/endpoint.{type Catalogue, type Endpoint, type Seams}
+import albedo_ext_mcp/open_failure
 import albedo_ext_mcp/preparation
 import albedo_ext_mcp/servers
 import albedo_ext_mcp/watcher.{type Watcher}
 import albedo_process/actor_call
 import albedo_protect
 import albedo_sdk/extension
+import albedo_sdk/mcp_check
 import albedo_sdk/network_context
 import albedo_sdk/worker
 import gleam/dynamic.{type Dynamic}
@@ -554,7 +556,15 @@ fn transfer_dial(state: State, result: Dial) -> Dial {
         Ok(Nil) -> result
         Error(Nil) -> {
           endpoint.close(server)
-          Refused(endpoint.Unreachable)
+          Refused(
+            endpoint.Unavailable(
+              open_failure.new(
+                mcp_check.Unreachable,
+                "the MCP client ended before its connector took it",
+                [],
+              ),
+            ),
+          )
         }
       }
     Refused(_) -> result
@@ -574,7 +584,7 @@ fn install_dial(state: State, result: Dial) -> State {
     Refused(refusal) -> {
       answer_waiters(connector.waiters(policy), case refusal {
         endpoint.SignIn(reason) -> NeedsSignIn(reason)
-        endpoint.Unreachable | endpoint.Incompatible(_) -> Unavailable
+        endpoint.Unavailable(_) -> Unavailable
       })
       State(..state, policy: connector.dial_finished(policy))
     }

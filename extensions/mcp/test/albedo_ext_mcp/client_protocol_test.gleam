@@ -1,4 +1,6 @@
-//// Pure framing of MCP session identity metadata (`_meta["sh.albedo/session"]`).
+//// Pure client protocol decisions: framing of MCP session identity metadata
+//// (`_meta["sh.albedo/session"]`), and the failure kind an opening request's
+//// end is reported as.
 ////
 //// Defects: malformed JSON when injecting `_meta` into empty, populated, or
 //// whitespace-padded params; dropping `sh.albedo/session` or existing
@@ -9,7 +11,10 @@
 
 import albedo_ext_mcp/client_protocol as protocol
 import albedo_ext_mcp/http
+import albedo_ext_mcp/jsonrpc
+import albedo_ext_mcp/open_failure
 import albedo_property
+import albedo_sdk/mcp_check
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -18,6 +23,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 import gleam/string_tree
 import qcheck.{type Generator}
 
@@ -255,4 +261,62 @@ pub fn stream_authorization_refreshes_a_refused_token_test() -> Nil {
   let assert Ok([#("authorization", "Bearer fresh")]) =
     process.receive(stream_calls, 0)
   Nil
+}
+
+/// Each way a POST ends without its response is the failure kind the user
+/// is told: an error status was refused, an answer that is not MCP is
+/// malformed, and a broken exchange is unreachable.
+pub fn a_post_without_its_response_fails_as_its_kind_test() -> Nil {
+  let kind = fn(outcome) {
+    case protocol.evaluate_posted(outcome, Some(1), False) {
+      protocol.PostFailed(1, _, kind) -> Ok(kind)
+      _ -> Error(Nil)
+    }
+  }
+  assert kind(http.Refused(404)) == Ok(mcp_check.Refused)
+  assert kind(http.Challenged(403, "Bearer")) == Ok(mcp_check.Refused)
+  assert kind(http.Finished) == Ok(mcp_check.Malformed)
+  assert kind(http.Unreadable("the MCP response is not UTF-8"))
+    == Ok(mcp_check.Malformed)
+  assert kind(http.Failed("connection failed: econnrefused"))
+    == Ok(mcp_check.Unreachable)
+}
+
+/// `initialize` refused is Refused, answered without a version is
+/// Malformed, and answered with a version albedo does not speak is
+/// Incompatible.
+pub fn a_failed_initialize_names_its_kind_test() -> Nil {
+  let refused =
+    protocol.evaluate_initialize(
+      Error(jsonrpc.Rejection(-32_600, "no", dynamic.nil())),
+    )
+  let assert Error(#(_, mcp_check.Refused)) = refused
+  let assert Ok(unversioned) = json.parse("{}", decode.dynamic)
+  let assert Error(#(_, mcp_check.Malformed)) =
+    protocol.evaluate_initialize(Ok(unversioned))
+  let assert Ok(future) =
+    json.parse("{\"protocolVersion\": \"2099-01-01\"}", decode.dynamic)
+  let assert Error(#(_, mcp_check.Incompatible)) =
+    protocol.evaluate_initialize(Ok(future))
+  Nil
+}
+
+/// Regression: the versions a server lists were cut to one line before the
+/// values it was sent left them, so escape codes ahead of a sent value could
+/// leave its first part in the line a user is shown.
+pub fn a_listed_version_is_not_cut_before_secrets_leave_it_test() -> Nil {
+  let secret = "sk-version-secret-0123456789abcdef"
+  let padding = string.repeat("\u{1B}[m", 5)
+  let versions =
+    list.repeat(padding, 14)
+    |> list.append([secret])
+    |> list.map(json.string)
+  let data = json.object([#("supported", json.preprocessed_array(versions))])
+  let assert Ok(data) = json.parse(json.to_string(data), decode.dynamic)
+  let assert protocol.Incompatible(reason) =
+    protocol.evaluate_discover(
+      Error(jsonrpc.Rejection(jsonrpc.unsupported_protocol_version, "", data)),
+    )
+  let failure = open_failure.new(mcp_check.Incompatible, reason, [secret])
+  assert !string.contains(failure.reason, "sk-version")
 }

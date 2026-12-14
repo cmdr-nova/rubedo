@@ -26,12 +26,14 @@ import albedo_ext_mcp/client_subscriptions.{
 import albedo_ext_mcp/held_requests
 import albedo_ext_mcp/http
 import albedo_ext_mcp/jsonrpc.{type Incoming, type Rejection}
+import albedo_ext_mcp/open_failure
 import albedo_http/buffered
 import albedo_http/route
 import albedo_ports
 import albedo_ports/subprocess
 import albedo_ports/unix_socket
 import albedo_process/actor_call
+import albedo_sdk/mcp_check.{type Kind}
 import albedo_sdk/network
 import albedo_sdk/network_context
 import gleam/bool
@@ -61,6 +63,12 @@ const max_pages = 100
 /// may be sent `events/*`; a client declares it per request to say it
 /// understands them.
 pub const events_extension = protocol.events_extension
+
+const owner_exited = Failed("the MCP client owner exited", mcp_check.Unreachable)
+
+/// Bearer tokens a client remembers having attached: a refresh replaces the
+/// last one, so a few cover a long-lived client.
+const max_attached = 4
 
 /// How long closing an HTTP session waits for its DELETE.
 const delete_ms = 1500
@@ -103,9 +111,8 @@ pub type Auth {
 
 /// Why a client did not start.
 pub type StartError {
-  Unreachable(reason: String)
-  /// The server speaks no protocol version albedo speaks.
-  Incompatible(reason: String)
+  /// The connection did not open, for `reason`, a failure of `kind`.
+  Failed(reason: String, kind: Kind)
   /// The server wants an OAuth sign-in albedo does not have.
   NeedsSignIn(reason: String)
 }
@@ -147,7 +154,14 @@ pub opaque type Client {
   /// `opened` is the `server/discover` or `initialize` result; `modern` says
   /// which, because only a 2026-07-28 server negotiates extensions per
   /// request.
-  Client(subject: Subject(Message), pid: Pid, opened: Dynamic, modern: Bool)
+  Client(
+    subject: Subject(Message),
+    pid: Pid,
+    opened: Dynamic,
+    modern: Bool,
+    /// The values the transport sends, as the client was started with them.
+    sent: List(String),
+  )
 }
 
 type Message {
@@ -214,6 +228,9 @@ type Message {
   Watched(id: Int, end: http.StreamEnd)
   /// Ask for the watched resources again after their stream dropped.
   Rewatch(generation: Int)
+  /// A worker is about to put this bearer token on a request; the reply
+  /// says the client has noted it.
+  Attach(token: String, reply: Subject(Nil))
 }
 
 type Waiter {
@@ -252,9 +269,9 @@ type Opening {
     /// `notifications/initialized` waits to be accepted, so no request can
     /// overtake it.
     announcing: Option(Dynamic),
-    /// Why the server cannot be opened, once it named no protocol version
-    /// albedo speaks; `loop` ends the start with it.
-    incompatible: Option(String),
+    /// When the start gives up, in monotonic ms, taken before the transport
+    /// opened.
+    deadline: Int,
   )
 }
 
@@ -263,7 +280,7 @@ type Handshake {
   Unsent
   Sent(id: Int)
   /// The server refused it while the stdio probe was still open.
-  Declined(reason: String)
+  Declined(failure: StartError)
 }
 
 /// The stream an HTTP server sends its own messages on, or the wait before
@@ -303,6 +320,11 @@ type State {
     /// The generation and timer of the latest resource rewatch backoff.
     rewatch_generation: Int,
     rewatch_timer: Option(process.Timer),
+    /// What the server was sent that a reason must not repeat, as the caller
+    /// gave it, and the last `max_attached` bearer tokens workers attached,
+    /// newest first. An older token, already replaced, is not withheld.
+    withheld: List(String),
+    attached: List(String),
   )
 }
 
@@ -316,7 +338,7 @@ pub fn start(
   startup_ms: Int,
   owner: Pid,
 ) -> Result(Client, StartError) {
-  start_with_owners(transport, startup_ms, [owner], None)
+  start_with_owners(transport, startup_ms, [owner], None, [])
 }
 
 /// Cold preparation watches both owners until transfer to an owned connector.
@@ -326,23 +348,28 @@ pub fn start_owned(
   preparer: Pid,
   runtime: Pid,
   session: Option(Identity),
+  withheld: List(String),
 ) -> Result(Client, StartError) {
   start_with_owners(
     transport,
     startup_ms,
     list.unique([preparer, runtime]),
     session,
+    withheld,
   )
 }
 
-/// `start` for a client that works for `session`.
+/// `start` for a client that works for `session`. Every reason the client
+/// gives, starting or after, leaves out `withheld`, the values the transport
+/// sends, and the bearer tokens the client attached.
 pub fn start_for(
   transport: Transport,
   startup_ms: Int,
   owner: Pid,
   session: Option(Identity),
+  withheld: List(String),
 ) -> Result(Client, StartError) {
-  start_with_owners(transport, startup_ms, [owner], session)
+  start_with_owners(transport, startup_ms, [owner], session, withheld)
 }
 
 fn start_with_owners(
@@ -350,38 +377,98 @@ fn start_with_owners(
   startup_ms: Int,
   owners: List(Pid),
   session: Option(Identity),
+  withheld: List(String),
 ) -> Result(Client, StartError) {
   use route <- result.try(case transport {
     Stdio(..) | Socket(..) -> Ok(route.Direct)
-    Http(..) -> network.resolve(network.Mcp) |> result.map_error(Unreachable)
+    Http(..) ->
+      network.resolve(network.Mcp)
+      |> result.map_error(fn(reason) {
+        finished(Failed(reason, mcp_check.Unreachable), withheld)
+      })
   })
   let started = process.new_subject()
+  let deadline = albedo_clock.monotonic_ms() + albedo_clock.delay_ms(startup_ms)
   let pid =
     network_context.spawn_unlinked(fn() {
       use <- network_context.with_route(route)
-      run(transport, startup_ms, started, owners, session)
+      run(transport, startup_ms, deadline, started, owners, session, withheld)
     })
   let monitor = process.monitor(pid)
   let outcome =
     process.new_selector()
     |> process.select(started)
     |> process.select_specific_monitor(monitor, fn(_) {
-      Error(Unreachable("the MCP client exited"))
+      Error(Failed("the MCP client exited", mcp_check.Unreachable))
     })
     |> process.selector_receive(albedo_clock.delay_ms(startup_ms) + 250)
   case outcome {
     Ok(Ok(#(subject, opened, modern))) -> {
       process.demonitor_process(monitor)
-      Ok(Client(subject, pid, opened, modern))
+      Ok(Client(subject, pid, opened, modern, withheld))
     }
-    Ok(Error(reason)) -> {
+    Ok(Error(failure)) -> {
       stop(pid, monitor, started)
-      Error(reason)
+      Error(failure)
     }
     Error(Nil) -> {
       stop(pid, monitor, started)
-      Error(Unreachable("the MCP server did not initialize in time"))
+      Error(Failed(
+        "the MCP server did not initialize in time",
+        mcp_check.TimedOut,
+      ))
     }
+  }
+}
+
+/// `failure` as its caller shows it: on one bounded line without `withheld`
+/// (`open_failure`).
+fn finished(failure: StartError, withheld: List(String)) -> StartError {
+  case failure {
+    Failed(reason, kind) ->
+      Failed(open_failure.new(kind, reason, withheld).reason, kind)
+    NeedsSignIn(reason) ->
+      NeedsSignIn(signing_in(open_failure.line(reason, withheld)))
+  }
+}
+
+/// `failure` as a caller or listener hears it: on one bounded line without
+/// what the client sent (`withheld_by`), never empty.
+fn told(state: State, failure: Failure) -> Failure {
+  case failure {
+    Timeout -> Timeout
+    Rejected(code, message) ->
+      Rejected(
+        code,
+        told_text(state, message, "the MCP server refused the request"),
+      )
+    Lost(reason) ->
+      Lost(told_text(state, reason, "the MCP connection was lost"))
+    Invalid(reason) ->
+      Invalid(told_text(
+        state,
+        reason,
+        "the MCP server answered in a way albedo cannot use",
+      ))
+    Unauthorized(reason) ->
+      Unauthorized(told_text(state, reason, "the MCP server asks for a sign-in"))
+  }
+}
+
+/// `text` on one bounded line without what the client sent, or `otherwise`
+/// when nothing of it is left.
+fn told_text(state: State, text: String, otherwise: String) -> String {
+  case open_failure.line(text, withheld_by(state)) {
+    "" -> otherwise
+    line -> line
+  }
+}
+
+/// A sign-in reason with nothing of the server's left still says one is due.
+fn signing_in(reason: String) -> String {
+  case reason {
+    "" -> "the MCP server asks for a sign-in"
+    reason -> reason
   }
 }
 
@@ -414,6 +501,12 @@ pub fn transfer(client: Client, owner: Pid) -> Result(Nil, Nil) {
 /// The client's process, for monitoring.
 pub fn pid(client: Client) -> Pid {
   client.pid
+}
+
+/// The values the transport sends, as the client was started with them. Its
+/// own failures already leave them out, and every bearer token it attached.
+pub fn sent_values(client: Client) -> List(String) {
+  client.sent
 }
 
 /// The capabilities the server declared in `server/discover` or
@@ -709,29 +802,32 @@ pub fn close(client: Client) -> Nil {
 fn run(
   transport: Transport,
   startup_ms: Int,
+  deadline: Int,
   started: Subject(Result(#(Subject(Message), Dynamic, Bool), StartError)),
   owners: List(Pid),
   session: Option(Identity),
+  withheld: List(String),
 ) -> Nil {
   let owner_monitors = list.map(owners, process.monitor)
   use <- bool.lazy_guard(
     when: !list.all(owners, process.is_alive),
-    return: fn() {
-      process.send(started, Error(Unreachable("the MCP client owner exited")))
-    },
+    return: fn() { process.send(started, Error(owner_exited)) },
   )
   let subject = process.new_subject()
   let link = case transport {
     Stdio(executable, arguments, environment) ->
       protocol.open_port(executable, arguments, environment)
       |> result.map(Pipe)
+      |> result.map_error(Failed(_, mcp_check.Unstartable))
     Socket(path) ->
       unix_socket.connect(path, protocol.line_bytes, startup_ms)
       |> result.map(Wire)
-    Http(url, headers, auth) -> Ok(Web(url, headers, auth, None))
+      |> result.map_error(unconnected)
+    Http(url, headers, auth) ->
+      Ok(Web(url, headers, option.map(auth, recorded(_, subject)), None))
   }
   case link {
-    Error(reason) -> process.send(started, Error(Unreachable(reason)))
+    Error(failure) -> process.send(started, Error(finished(failure, withheld)))
     Ok(link) -> {
       let state =
         State(
@@ -742,7 +838,7 @@ fn run(
           next_id: 0,
           pending: dict.new(),
           watched: client_progress.new(),
-          opening: Some(Opening(started, None, False, Unsent, None, None)),
+          opening: Some(Opening(started, None, False, Unsent, None, deadline)),
           era: None,
           capabilities: dynamic.properties([]),
           notices: client_notices.new(),
@@ -758,23 +854,55 @@ fn run(
           held: held_requests.new(),
           rewatch_generation: 0,
           rewatch_timer: None,
+          withheld:,
+          attached: [],
         )
       case probe(state, protocol.newest_modern_version) {
         Ok(state) -> loop(state)
-        Error(_) ->
-          process.send(
-            started,
-            Error(Unreachable("the MCP server could not be reached")),
-          )
+        Error(failure) -> shut(state, failure)
       }
     }
   }
 }
 
+fn unconnected(error: unix_socket.ConnectError) -> StartError {
+  case error {
+    unix_socket.TimedOut ->
+      Failed(
+        "the MCP server did not accept the connection in time",
+        mcp_check.TimedOut,
+      )
+    unix_socket.Failed(reason) -> Failed(reason, mcp_check.Unreachable)
+  }
+}
+
+/// `auth` noting with the client each bearer token before a request carries
+/// it, so whatever the client hears after that, from any worker, is told
+/// without it. A client that does not take the note, gone or stuck, gets no
+/// token sent: the request ends there. Its own close needs no note.
+fn recorded(auth: Auth, client: Subject(Message)) -> Auth {
+  Auth(..auth, token: fn(refused) {
+    use token <- result.try(auth.token(refused))
+    case token, process.subject_owner(client) == Ok(process.self()) {
+      Some(token), False ->
+        actor_call.try_call(client, 5000, Attach(token, _))
+        |> result.replace(Some(token))
+        |> result.replace_error("the MCP connection closed")
+      _, _ -> Ok(token)
+    }
+  })
+}
+
+/// Every bearer token the client attached, newest first, and the values
+/// it was started with; no reason repeats any of them.
+fn withheld_by(state: State) -> List(String) {
+  list.append(state.attached, state.withheld)
+}
+
 /// Sends `server/discover` as `version`. A stdio server that stays silent
 /// gets `initialize` after `probe_ms`; over HTTP every server answers, so the
 /// probe waits for it.
-fn probe(state: State, version: String) -> Result(State, String) {
+fn probe(state: State, version: String) -> Result(State, StartError) {
   let wait = case state.link {
     Pipe(_) | Wire(_) -> int.min(probe_ms, state.startup_ms)
     Web(..) -> state.startup_ms
@@ -824,21 +952,33 @@ fn loop(state: State) -> Nil {
     Web(..) -> selector
   }
   case process.selector_receive_forever(selector) {
-    OwnerDown -> shut(state, Unreachable("the MCP client owner exited"))
+    OwnerDown -> shut(state, owner_exited)
     Denied(worker, id, reason) ->
       case denied(retire_post(state, worker, id), id, reason) {
         Ok(state) -> loop(state)
         Error(Nil) -> shut(state, NeedsSignIn(reason))
       }
     StreamDenied(reason) -> shut(state, NeedsSignIn(reason))
+    FromChannel(Line(bytes, complete)) -> go_on(line(state, bytes, complete))
+    Received(request, messages, size) ->
+      list.filter(messages, client_progress.related(_, request))
+      |> received(state, _, size)
+      |> go_on
     message ->
       case handle(state, message) {
-        Ok(
-          State(opening: Some(Opening(incompatible: Some(reason), ..)), ..) as state,
-        ) -> shut(state, Incompatible(reason))
         Ok(state) -> loop(state)
-        Error(reason) -> shut(state, Unreachable(reason))
+        Error(failure) -> shut(state, failure)
       }
+  }
+}
+
+/// Carries on after a frame, or ends the connection with the state the
+/// frame's messages before its failure left, so `shut` stops what they
+/// started.
+fn go_on(outcome: Result(State, #(State, StartError))) -> Nil {
+  case outcome {
+    Ok(state) -> loop(state)
+    Error(#(state, failure)) -> shut(state, failure)
   }
 }
 
@@ -846,7 +986,7 @@ fn transfer_owner(
   state: State,
   new_owner: Pid,
   reply: Subject(Result(Nil, Nil)),
-) -> Result(State, String) {
+) -> Result(State, StartError) {
   // Monitored before the liveness check, so an owner that dies right after
   // is still seen; the previous owner is dropped only once the new one holds.
   let new_monitor = process.monitor(new_owner)
@@ -877,7 +1017,7 @@ fn denied(state: State, id: Option(Int), reason: String) -> Result(State, Nil) {
     None, Some(id) ->
       case dict.get(state.pending, id) {
         Ok(Pending(Caller(reply), _)) -> {
-          process.send(reply, Error(Unauthorized(reason)))
+          process.send(reply, Error(told(state, Unauthorized(reason))))
           Ok(forget(state, id))
         }
         _ -> Ok(state)
@@ -887,7 +1027,7 @@ fn denied(state: State, id: Option(Int), reason: String) -> Result(State, Nil) {
 }
 
 /// Handles one message; an Error ends the connection for that reason.
-fn handle(state: State, message: Message) -> Result(State, String) {
+fn handle(state: State, message: Message) -> Result(State, StartError) {
   case message {
     Call(method, params, headers, extensions, timeout, progress, reply) ->
       send_request(
@@ -942,21 +1082,19 @@ fn handle(state: State, message: Message) -> Result(State, String) {
         ),
       )
     Transfer(new_owner, reply) -> transfer_owner(state, new_owner, reply)
-    OwnerDown -> Error("the MCP client owner exited")
-    Close -> Error("the MCP connection closed")
-    FromChannel(Line(bytes, complete)) -> line(state, bytes, complete)
+    OwnerDown -> Error(lost("the MCP client owner exited"))
+    Close -> Error(lost("the MCP connection closed"))
     FromChannel(Exited(status)) ->
-      Error("the MCP server exited with status " <> int.to_string(status))
-    FromChannel(Closed) -> Error("the MCP server closed the connection")
+      Error(lost("the MCP server exited with status " <> int.to_string(status)))
+    FromChannel(Closed) -> Error(lost("the MCP server closed the connection"))
     FromChannel(Other) -> Ok(state)
     Session(id) -> Ok(apply_session(state, id))
-    Received(request, messages, size) ->
-      list.filter(messages, client_progress.related(_, request))
-      |> received(state, _, size)
     Posted(worker, id, outcome) ->
       posted(retire_post(state, worker, id), id, outcome)
-    // `loop` answers these itself, since one can end the connection.
-    Denied(..) | StreamDenied(_) -> Ok(state)
+    // `loop` answers these itself: one can end the connection, and a frame
+    // ends it with the state its messages left.
+    Denied(..) | StreamDenied(_) | FromChannel(Line(..)) | Received(..) ->
+      Ok(state)
     Listened(worker, end) -> listened(state, worker, end)
     Relisten -> relisten(state)
     Unacknowledged(id, failures) ->
@@ -971,12 +1109,17 @@ fn handle(state: State, message: Message) -> Result(State, String) {
       client_subscriptions.streamed(state.subscriptions, id, end)
       |> advance(state, _)
     Rewatch(generation) -> rewatch(state, generation)
+    Attach(token, reply) -> {
+      let others = list.filter(state.attached, fn(known) { known != token })
+      process.send(reply, Nil)
+      Ok(State(..state, attached: list.take([token, ..others], max_attached)))
+    }
   }
 }
 
 /// Asks for the watched resources again, unless a later watch or backoff
 /// replaced the timer that sent `generation`.
-fn rewatch(state: State, generation: Int) -> Result(State, String) {
+fn rewatch(state: State, generation: Int) -> Result(State, StartError) {
   use <- bool.guard(generation != state.rewatch_generation, Ok(state))
   advance(
     State(..state, rewatch_timer: None),
@@ -995,7 +1138,7 @@ fn apply_session(state: State, id: String) -> State {
   }
 }
 
-fn relisten(state: State) -> Result(State, String) {
+fn relisten(state: State) -> Result(State, StartError) {
   case state.listener {
     Waiting(failures) -> subscribe(State(..state, listener: Silent), failures)
     _ -> Ok(state)
@@ -1006,7 +1149,7 @@ fn relisten(state: State) -> Result(State, String) {
 fn advance(
   state: State,
   moved: #(Subscriptions, List(Step)),
-) -> Result(State, String) {
+) -> Result(State, StartError) {
   let #(subscriptions, steps) = moved
   list.try_fold(steps, State(..state, subscriptions:), step)
 }
@@ -1022,7 +1165,7 @@ fn clear_rewatch(state: State) -> State {
   )
 }
 
-fn step(state: State, next: Step) -> Result(State, String) {
+fn step(state: State, next: Step) -> Result(State, StartError) {
   case next {
     client_subscriptions.Cancel(id, reason) -> cancel(state, id, reason)
     client_subscriptions.Relist(failures) -> relist(state, failures)
@@ -1058,7 +1201,7 @@ fn send_request(
   timeout: Int,
   progress: Option(Reporting),
   era: Option(Era),
-) -> Result(State, String) {
+) -> Result(State, StartError) {
   let id = state.next_id
   // Read before the timers start, so one that fires on time finds its wait
   // has run.
@@ -1099,7 +1242,7 @@ fn send(
   frame: StringTree,
   headers: List(#(String, String)),
   timeout: Int,
-) -> Result(State, String) {
+) -> Result(State, StartError) {
   case state.link {
     Pipe(port) ->
       sent(albedo_ports.send(port, protocol.frame_line(frame)), state)
@@ -1161,12 +1304,12 @@ fn notify(
   state: State,
   method: String,
   fields: List(#(String, json.Json)),
-) -> Result(State, String) {
+) -> Result(State, StartError) {
   let params = protocol.notification_params(fields, state.session)
   send(state, None, jsonrpc.notification(method, params), [], 10_000)
 }
 
-fn expire(state: State, id: Int) -> Result(State, String) {
+fn expire(state: State, id: Int) -> Result(State, StartError) {
   let now = albedo_clock.monotonic_ms()
   case client_progress.still_heard(state.watched, id, now) {
     Some(remaining) -> Ok(wait_again(state, id, remaining))
@@ -1174,10 +1317,12 @@ fn expire(state: State, id: Int) -> Result(State, String) {
   }
 }
 
-/// Starts request `id`'s wait over for the `remaining` monotonic ms.
+/// Starts request `id`'s wait over for the `remaining` monotonic ms, in place
+/// of the wait it had.
 fn wait_again(state: State, id: Int, remaining: Int) -> State {
   case dict.get(state.pending, id) {
     Ok(pending) -> {
+      process.cancel_timer(pending.timer)
       let timer = send_in(state.subject, remaining, Expired(id))
       let pending = dict.insert(state.pending, id, Pending(..pending, timer:))
       State(..state, pending:)
@@ -1186,7 +1331,7 @@ fn wait_again(state: State, id: Int, remaining: Int) -> State {
   }
 }
 
-fn expired(state: State, id: Int) -> Result(State, String) {
+fn expired(state: State, id: Int) -> Result(State, StartError) {
   case dict.get(state.pending, id), state.opening {
     Error(Nil), _ -> Ok(state)
     // A stdio server left the probe unanswered: try `initialize` too.
@@ -1194,8 +1339,15 @@ fn expired(state: State, id: Int) -> Result(State, String) {
       Some(Opening(probe: Some(probe), handshake: Unsent, ..))
       if probe == id
     -> handshake(state)
+    Ok(Pending(Opener, _)),
+      Some(Opening(probe: Some(probe), handshake: Declined(failure), ..))
+      if probe == id
+    -> Error(failure)
     Ok(Pending(Opener, _)), _ ->
-      Error("the MCP server did not initialize in time")
+      Error(Failed(
+        "the MCP server did not initialize in time",
+        mcp_check.TimedOut,
+      ))
     Ok(Pending(Caller(reply), _)), _ ->
       give_up(state, id, reply, Timeout, "timed out")
   }
@@ -1209,13 +1361,13 @@ fn give_up(
   reply: Subject(Result(Dynamic, Failure)),
   failure: Failure,
   reason: String,
-) -> Result(State, String) {
-  process.send(reply, Error(failure))
+) -> Result(State, StartError) {
+  process.send(reply, Error(told(state, failure)))
   cancel(abandon(forget(state, id), id), id, reason)
 }
 
 /// Gives up on the pending request its caller asked for with `key`.
-fn cancel_keyed(state: State, key: String) -> Result(State, String) {
+fn cancel_keyed(state: State, key: String) -> Result(State, StartError) {
   case client_progress.keyed(state.watched, key) {
     Ok(id) ->
       case dict.get(state.pending, id) {
@@ -1228,7 +1380,7 @@ fn cancel_keyed(state: State, key: String) -> Result(State, String) {
 }
 
 /// Tells the server that this client cancelled request `id`.
-fn cancel(state: State, id: Int, reason: String) -> Result(State, String) {
+fn cancel(state: State, id: Int, reason: String) -> Result(State, StartError) {
   case state.era, state.link {
     // Closing its stream was the cancellation (2026-07-28
     // streamable-http, "Cancellation").
@@ -1274,7 +1426,7 @@ fn hold_request(
   intake: held_requests.Intake,
   notify: fn(Streamed) -> Nil,
   reply: Subject(Int),
-) -> Result(State, String) {
+) -> Result(State, StartError) {
   let id = state.next_id
   process.send(reply, id)
   let #(params, headers) =
@@ -1302,7 +1454,11 @@ fn hold_request(
 
 /// Forgets a held request without telling its listener: over HTTP by ending
 /// its stream's worker, otherwise by telling the server.
-fn cancel_held(state: State, id: Int, reason: String) -> Result(State, String) {
+fn cancel_held(
+  state: State,
+  id: Int,
+  reason: String,
+) -> Result(State, StartError) {
   let #(held, released) = held_requests.release(state.held, id)
   let state = State(..state, held:)
   case released {
@@ -1322,11 +1478,11 @@ fn held_ended(
   state: State,
   id: Int,
   end: http.StreamEnd,
-) -> Result(State, String) {
+) -> Result(State, StartError) {
   case end {
-    http.StreamSessionGone -> Error("the MCP server ended the session")
+    http.StreamSessionGone -> Error(lost("the MCP server ended the session"))
     _ -> {
-      let outcome = Error(Lost(held_requests.ended_reason(end)))
+      let outcome = Error(told(state, Lost(held_requests.ended_reason(end))))
       Ok(State(..state, held: held_requests.finish(state.held, id, outcome)))
     }
   }
@@ -1339,8 +1495,9 @@ fn tagged(
   method: String,
   params: Dynamic,
   size: Int,
-) -> Result(State, String) {
-  case held_requests.deliver(state.held, method, params, size, Lost) {
+) -> Result(State, StartError) {
+  let lost = fn(reason) { told(state, Lost(reason)) }
+  case held_requests.deliver(state.held, method, params, size, lost) {
     Ok(held) -> Ok(State(..state, held:))
     Error(#(id, reason)) -> cancel_held(state, id, reason)
   }
@@ -1352,23 +1509,25 @@ fn line(
   state: State,
   bytes: BitArray,
   complete: Bool,
-) -> Result(State, String) {
-  use step <- result.try(protocol.append_line(state.frames, bytes, complete))
-  case step {
-    protocol.Partial(frames) -> Ok(State(..state, frames:))
-    protocol.Complete(frames, messages, size) ->
+) -> Result(State, #(State, StartError)) {
+  case protocol.append_line(state.frames, bytes, complete) {
+    Error(reason) -> Error(#(state, Failed(reason, mcp_check.Malformed)))
+    Ok(protocol.Partial(frames)) -> Ok(State(..state, frames:))
+    Ok(protocol.Complete(frames, messages, size)) ->
       received(State(..state, frames:), messages, size)
   }
 }
 
-/// Handles the messages of one frame of `size` bytes.
+/// Handles the messages of one frame of `size` bytes, stopping at the first
+/// failure with the state the messages before it left.
 fn received(
   state: State,
   messages: List(Incoming),
   size: Int,
-) -> Result(State, String) {
+) -> Result(State, #(State, StartError)) {
   list.try_fold(messages, state, fn(state, message) {
     receive(state, message, size)
+    |> result.map_error(fn(failure) { #(state, failure) })
   })
 }
 
@@ -1376,7 +1535,7 @@ fn receive(
   state: State,
   message: Incoming,
   size: Int,
-) -> Result(State, String) {
+) -> Result(State, StartError) {
   let subscriptions = state.subscriptions
   use <- bool.guard(
     !held_requests.tagged(state.held, message)
@@ -1426,7 +1585,7 @@ fn heard(
   method: String,
   params: Dynamic,
   size: Int,
-) -> Result(State, String) {
+) -> Result(State, StartError) {
   let capabilities = state.capabilities
   case client_notices.heard(state.notices, capabilities, method, params) {
     Ok(notices) -> Ok(State(..state, notices:))
@@ -1469,15 +1628,15 @@ fn receive_response(
   state: State,
   id: Int,
   outcome: Result(Dynamic, Rejection),
-) -> Result(State, String) {
+) -> Result(State, StartError) {
   case dict.get(state.pending, id) {
     Error(Nil) -> {
-      let held = held_requests.finish(state.held, id, completed(outcome))
+      let held = held_requests.finish(state.held, id, completed(state, outcome))
       client_subscriptions.answered(state.subscriptions, id, outcome)
       |> advance(State(..state, held:), _)
     }
     Ok(Pending(Caller(reply), _)) -> {
-      process.send(reply, completed(outcome))
+      process.send(reply, completed(state, outcome))
       Ok(forget(state, id))
     }
     Ok(Pending(Opener, _)) -> opened(forget(state, id), id, outcome)
@@ -1486,10 +1645,14 @@ fn receive_response(
 
 /// A request's answer. Albedo declares only the extensions it understands and
 /// no interactive capability, so a server asking for input (2026-07-28
-/// basic/patterns/mrtr) cannot be served.
-fn completed(outcome: Result(Dynamic, Rejection)) -> Result(Dynamic, Failure) {
+/// basic/patterns/mrtr) cannot be served. A rejection is told as `told` says.
+fn completed(
+  state: State,
+  outcome: Result(Dynamic, Rejection),
+) -> Result(Dynamic, Failure) {
   case outcome {
-    Error(rejection) -> Error(Rejected(rejection.code, rejection.message))
+    Error(rejection) ->
+      Error(told(state, Rejected(rejection.code, rejection.message)))
     Ok(value) ->
       case decode.run(value, decode.at(["resultType"], decode.string)) {
         Ok("input_required") ->
@@ -1504,7 +1667,7 @@ fn opened(
   state: State,
   id: Int,
   outcome: Result(Dynamic, Rejection),
-) -> Result(State, String) {
+) -> Result(State, StartError) {
   case state.opening {
     Some(Opening(probe: Some(probe), ..)) if probe == id -> {
       let state =
@@ -1521,44 +1684,39 @@ fn opened(
 fn discovered(
   state: State,
   outcome: Result(Dynamic, Rejection),
-) -> Result(State, String) {
+) -> Result(State, StartError) {
   case protocol.evaluate_discover(outcome) {
     protocol.ReadyModern(version, opened) ->
       ready(state, Modern(version), opened)
     protocol.RetryModern(version) -> reprobe(state, version)
     protocol.FallbackHandshake -> handshake(state)
-    protocol.DiscoverFailed(reason) -> Error(reason)
-    protocol.Incompatible(reason) -> Ok(incompatible(state, reason))
+    protocol.DiscoverFailed(reason) -> Error(Failed(reason, mcp_check.Refused))
+    protocol.Incompatible(reason) ->
+      Error(Failed(reason, mcp_check.Incompatible))
   }
-}
-
-fn incompatible(state: State, reason: String) -> State {
-  update_opening(state, fn(opening) {
-    Opening(..opening, incompatible: Some(reason))
-  })
 }
 
 /// Probes again at `version`, once: a server that refuses a version it lists
 /// a second time fails the start rather than being probed until it gives in.
-fn reprobe(state: State, version: String) -> Result(State, String) {
+fn reprobe(state: State, version: String) -> Result(State, StartError) {
   case state.opening {
     Some(Opening(reprobed: False, ..)) ->
       update_opening(state, fn(opening) { Opening(..opening, reprobed: True) })
       |> probe(version)
     _ ->
-      Ok(incompatible(
-        state,
+      Error(Failed(
         "the MCP server refused protocol "
           <> version
           <> " though it lists it as supported",
+        mcp_check.Incompatible,
       ))
   }
 }
 
 /// Sends `initialize`, unless it already went out.
-fn handshake(state: State) -> Result(State, String) {
+fn handshake(state: State) -> Result(State, StartError) {
   case state.opening {
-    Some(Opening(handshake: Declined(reason), ..)) -> Error(reason)
+    Some(Opening(handshake: Declined(failure), ..)) -> Error(failure)
     Some(Opening(handshake: Unsent, ..)) -> {
       let params = protocol.initialize_params()
       let id = state.next_id
@@ -1585,16 +1743,19 @@ fn initialized(
   state: State,
   opening: Opening,
   outcome: Result(Dynamic, Rejection),
-) -> Result(State, String) {
+) -> Result(State, StartError) {
   case protocol.evaluate_initialize(outcome), opening.probe {
-    // A stdio probe still open may yet be answered by a modern server.
-    Error(reason), Some(_) ->
-      Ok(
+    // A stdio probe still open may yet be answered by a modern server, until
+    // the start's deadline; then the start fails with this refusal.
+    Error(#(reason, kind)), Some(probe) -> {
+      let state =
         update_opening(state, fn(opening) {
-          Opening(..opening, handshake: Declined(reason))
-        }),
-      )
-    Error(reason), None -> Error(reason)
+          Opening(..opening, handshake: Declined(Failed(reason, kind)))
+        })
+      let left = opening.deadline - albedo_clock.monotonic_ms()
+      Ok(wait_again(state, probe, int.max(0, left)))
+    }
+    Error(#(reason, kind)), None -> Error(Failed(reason, kind))
     Ok(#(version, opened)), probe ->
       finish_initialize(state, version, opened, probe)
   }
@@ -1605,7 +1766,7 @@ fn finish_initialize(
   version: String,
   opened: Dynamic,
   probe: Option(Int),
-) -> Result(State, String) {
+) -> Result(State, StartError) {
   let state = case probe {
     Some(probe) -> forget(state, probe)
     None -> state
@@ -1632,10 +1793,10 @@ fn finish_initialize(
 
 /// Reports the client started, drops the opening request still waiting, and
 /// opens the server's own stream.
-fn ready(state: State, era: Era, opened: Dynamic) -> Result(State, String) {
+fn ready(state: State, era: Era, opened: Dynamic) -> Result(State, StartError) {
   use opening <- result.try(option.to_result(
     state.opening,
-    "the MCP client is not opening",
+    lost("the MCP client is not opening"),
   ))
   let modern = case era {
     Modern(_) -> True
@@ -1668,7 +1829,7 @@ fn ready(state: State, era: Era, opened: Dynamic) -> Result(State, String) {
 /// (2026-07-28 basic/patterns/subscriptions), the `failures`th attempt in a
 /// row. Over stdio the notifications arrive on the one channel; over HTTP a
 /// worker holds the stream.
-fn subscribe(state: State, failures: Int) -> Result(State, String) {
+fn subscribe(state: State, failures: Int) -> Result(State, StartError) {
   case state.link {
     Web(..) -> Ok(listen(state, failures))
     Pipe(_) | Wire(_) -> {
@@ -1727,7 +1888,7 @@ fn open_resources(
   state: State,
   uris: List(String),
   failures: Int,
-) -> Result(State, String) {
+) -> Result(State, StartError) {
   let id = state.next_id
   let ask = Unacknowledged(id, failures)
   albedo_clock.send_after(state.subject, acknowledge_ms, ask)
@@ -1794,7 +1955,7 @@ fn listened(
   state: State,
   worker: Pid,
   end: http.StreamEnd,
-) -> Result(State, String) {
+) -> Result(State, StartError) {
   case state.listener {
     Listening(current, failures) if current == worker -> {
       let subscriptions = client_subscriptions.lists_closed(state.subscriptions)
@@ -1812,7 +1973,7 @@ fn listened(
 
 /// Closes the list-change stream, if one is open, and asks for the list
 /// changes again after the backoff, the `failures`th attempt in a row.
-fn relist(state: State, failures: Int) -> Result(State, String) {
+fn relist(state: State, failures: Int) -> Result(State, StartError) {
   case state.listener {
     Listening(worker, _) -> stop_worker(worker)
     _ -> Nil
@@ -1836,10 +1997,11 @@ fn stop_worker(worker: Pid) -> Nil {
 fn reconnect(
   state: State,
   decision: protocol.ListenDecision,
-) -> Result(State, String) {
+) -> Result(State, StartError) {
   case decision {
     protocol.StopListening -> Ok(State(..state, listener: Silent))
-    protocol.StreamSessionEnded -> Error("the MCP server ended the session")
+    protocol.StreamSessionEnded ->
+      Error(lost("the MCP server ended the session"))
     protocol.Reconnect(last_event, failures, wait) -> {
       albedo_clock.send_after(state.subject, wait, Relisten)
       Ok(State(..state, last_event:, listener: Waiting(failures)))
@@ -1851,71 +2013,77 @@ fn posted(
   state: State,
   id: Option(Int),
   outcome: http.Outcome,
-) -> Result(State, String) {
+) -> Result(State, StartError) {
   let probing = case state.opening, id {
     Some(Opening(probe: Some(probe), ..)), Some(id) ->
       probe == id && dict.has_key(state.pending, id)
     _, _ -> False
   }
   case protocol.evaluate_posted(outcome, id, probing) {
-    protocol.PostSessionGone -> Error("the MCP server ended the session")
+    protocol.PostSessionGone -> Error(lost("the MCP server ended the session"))
     protocol.PostAnnounced -> announced(state, outcome)
     protocol.PostFallback(id) ->
       forget(state, id)
       |> update_opening(fn(opening) { Opening(..opening, probe: None) })
       |> handshake
-    protocol.PostFailed(id, reason) -> fail(state, id, reason)
+    protocol.PostFailed(id, reason, kind) ->
+      fail(state, id, Failed(reason, kind))
     protocol.PostTimedOut(id) -> expire(state, id)
   }
 }
 
 /// Reports the client ready once the server took `notifications/initialized`.
-fn announced(state: State, outcome: http.Outcome) -> Result(State, String) {
+fn announced(state: State, outcome: http.Outcome) -> Result(State, StartError) {
   case state.opening, state.era, outcome {
     Some(Opening(announcing: Some(opened), ..)),
       Some(Legacy(version)),
       http.Finished
     -> ready(state, Legacy(version), opened)
     Some(Opening(announcing: Some(_), ..)), _, http.Finished ->
-      Error("the MCP client lost its legacy protocol version")
+      Error(lost("the MCP client lost its legacy protocol version"))
     Some(Opening(announcing: Some(_), ..)), _, http.TimedOut ->
-      Error("the MCP server timed out")
+      Error(Failed("the MCP server timed out", mcp_check.TimedOut))
     Some(Opening(announcing: Some(_), ..)), _, http.Failed(reason) ->
-      Error(reason)
+      Error(lost(reason))
+    Some(Opening(announcing: Some(_), ..)), _, http.Unreadable(reason) ->
+      Error(Failed(reason, mcp_check.Malformed))
     Some(Opening(announcing: Some(_), ..)), _, http.Refused(status) ->
-      Error(
+      Error(Failed(
         "the MCP server refused notifications/initialized with HTTP "
-        <> int.to_string(status),
-      )
+          <> int.to_string(status),
+        mcp_check.Refused,
+      ))
     _, _, _ -> Ok(state)
   }
 }
 
-/// Fails one request whose POST ended without its response.
-fn fail(state: State, id: Int, reason: String) -> Result(State, String) {
+/// Fails one request whose POST ended without its response for `failure`.
+fn fail(
+  state: State,
+  id: Int,
+  failure: StartError,
+) -> Result(State, StartError) {
   case dict.get(state.pending, id) {
     Error(Nil) -> Ok(state)
     Ok(Pending(Caller(reply), _)) -> {
-      process.send(reply, Error(Lost(reason)))
+      process.send(reply, Error(told(state, Lost(failure.reason))))
       Ok(forget(state, id))
     }
-    Ok(Pending(Opener, _)) -> Error(reason)
+    Ok(Pending(Opener, _)) -> Error(failure)
   }
 }
 
-/// Answers every waiting request and closes the transport.
+/// The connection ended for `reason`, as a broken one does.
+fn lost(reason: String) -> StartError {
+  Failed(reason, mcp_check.Unreachable)
+}
+
+/// Stops every worker, answers every waiting request and closes the
+/// transport. The workers go first: a caller told that the start failed
+/// kills the client, and must not cut its stopping short.
 fn shut(state: State, failure: StartError) -> Nil {
-  dict.each(state.pending, fn(_, pending) {
-    case pending.waiter {
-      Caller(reply) -> process.send(reply, Error(Lost(failure.reason)))
-      Opener -> Nil
-    }
-  })
-  case state.opening {
-    Some(opening) -> process.send(opening.started, Error(failure))
-    None -> Nil
-  }
-  held_requests.shut(state.held, Error(Lost(failure.reason)))
+  let lost = told(state, Lost(failure.reason))
+  held_requests.shut(state.held, Error(lost))
   case state.listener {
     Listening(worker, _) -> {
       process.unlink(worker)
@@ -1926,6 +2094,20 @@ fn shut(state: State, failure: StartError) -> Nil {
   client_subscriptions.streams(state.subscriptions)
   |> list.each(stop_worker)
   client_posts.stop_all(state.posts)
+  dict.each(state.pending, fn(_, pending) {
+    case pending.waiter {
+      Caller(reply) -> process.send(reply, Error(lost))
+      Opener -> Nil
+    }
+  })
+  case state.opening {
+    Some(opening) ->
+      process.send(
+        opening.started,
+        Error(finished(failure, withheld_by(state))),
+      )
+    None -> Nil
+  }
   case state.link, state.era {
     Pipe(port), _ -> close_port(port)
     Wire(socket), _ -> unix_socket.close(socket)
@@ -1949,10 +2131,13 @@ fn shut(state: State, failure: StartError) -> Nil {
 
 /// The connection after a channel took the frame, or ended because its peer
 /// is no longer reading.
-fn sent(written: Result(Nil, String), state: State) -> Result(State, String) {
+fn sent(
+  written: Result(Nil, String),
+  state: State,
+) -> Result(State, StartError) {
   case written {
     Ok(Nil) -> Ok(state)
-    Error(_) -> Error("the MCP server stopped reading")
+    Error(_) -> Error(lost("the MCP server stopped reading"))
   }
 }
 

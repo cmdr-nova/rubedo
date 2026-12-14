@@ -170,10 +170,9 @@ fn open(
     )
     |> result.map_error(fn(refusal) {
       case refusal {
-        endpoint.Unreachable -> Unreachable("the MCP server is unavailable")
+        endpoint.Unavailable(failure) -> Unreachable(failure.reason)
         endpoint.SignIn(reason) ->
           Unreachable("the MCP server requires a sign-in: " <> reason)
-        endpoint.Incompatible(reason) -> Unreachable(reason)
       }
     }),
   )

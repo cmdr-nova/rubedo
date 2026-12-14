@@ -468,6 +468,7 @@ pub fn a_modern_server_is_told_the_session_test() -> Nil {
       10_000,
       process.self(),
       Some(client.identity("s-1", "my session")),
+      [],
     )
   assert tool_names(opened) == ["echo", "shout"]
   let assert Ok(_) =
@@ -499,6 +500,7 @@ pub fn a_legacy_server_is_told_the_session_test() -> Nil {
       10_000,
       process.self(),
       Some(client.identity("s-1", "my session")),
+      [],
     )
   assert tool_names(opened) == ["echo", "shout"]
   let assert Ok(_) = call_echo(opened, "hi", [], 5000)
@@ -2464,6 +2466,7 @@ pub fn a_push_stream_is_confirmed_then_delivers_occurrences_with_their_cursor_te
       10_000,
       process.self(),
       Some(client.identity("s-1", "my session")),
+      [],
     )
   let assert Ok(events) = events_wire.list(opened, 5000)
   let descriptor = event_descriptor(events, "email.received")

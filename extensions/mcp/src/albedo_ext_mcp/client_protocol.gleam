@@ -4,10 +4,10 @@
 
 import albedo_ext_mcp/http
 import albedo_ext_mcp/jsonrpc.{type Incoming, type Rejection}
-import albedo_ext_mcp/progress
 import albedo_ports
 import albedo_ports/subprocess
 import albedo_ports/unix_socket
+import albedo_sdk/mcp_check.{type Kind}
 import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree.{type BytesTree}
@@ -113,7 +113,9 @@ pub type PostDecision {
   PostAnnounced
   /// The `server/discover` probe `id` got no modern answer: `initialize`.
   PostFallback(id: Int)
-  PostFailed(id: Int, reason: String)
+  /// The POST ended without the response to `id`, for `reason`, a failure
+  /// of `kind`.
+  PostFailed(id: Int, reason: String, kind: Kind)
   PostTimedOut(id: Int)
 }
 
@@ -569,9 +571,10 @@ fn check_legacy_versions(versions: List(String)) -> DiscoverAction {
   }
 }
 
-/// The versions a server lists, as the one short line a user is shown.
+/// The first versions a server lists; the reason they go in is cut to one
+/// line where it is shown.
 fn listed(versions: List(String)) -> String {
-  list.take(versions, 16) |> string.join(", ") |> progress.one_line
+  list.take(versions, 16) |> string.join(", ")
 }
 
 pub fn initialize_params() -> String {
@@ -589,25 +592,36 @@ pub fn initialize_params() -> String {
   |> json.to_string
 }
 
+/// The version `initialize` opened and its result, or why it did not open
+/// and what kind of failure that is.
 pub fn evaluate_initialize(
   outcome: Result(Dynamic, Rejection),
-) -> Result(#(String, Dynamic), String) {
+) -> Result(#(String, Dynamic), #(String, Kind)) {
   let decoder = {
     use version <- decode.field("protocolVersion", decode.string)
     decode.success(version)
   }
   case outcome {
     Error(rejection) ->
-      Error("the MCP server refused to initialize: " <> rejection.message)
+      Error(#(
+        "the MCP server refused to initialize: " <> rejection.message,
+        mcp_check.Refused,
+      ))
     Ok(value) ->
       case decode.run(value, decoder) {
         Error(_) ->
-          Error("the MCP server answered initialize without a protocol version")
+          Error(#(
+            "the MCP server answered initialize without a protocol version",
+            mcp_check.Malformed,
+          ))
         Ok(version) ->
           case list.contains(legacy, version) {
             True -> Ok(#(version, value))
             False ->
-              Error("the MCP server speaks unsupported protocol " <> version)
+              Error(#(
+                "the MCP server speaks unsupported protocol " <> version,
+                mcp_check.Incompatible,
+              ))
           }
       }
   }
@@ -738,11 +752,22 @@ pub fn evaluate_posted(
     http.Finished, Some(id) | http.Refused(_), Some(id) if probing ->
       PostFallback(id)
     http.Finished, Some(id) ->
-      PostFailed(id, "the MCP server answered without a response")
+      PostFailed(
+        id,
+        "the MCP server answered without a response",
+        mcp_check.Malformed,
+      )
     http.Refused(status), Some(id) | http.Challenged(status, _), Some(id) ->
-      PostFailed(id, "the MCP server answered HTTP " <> int.to_string(status))
+      PostFailed(
+        id,
+        "the MCP server answered HTTP " <> int.to_string(status),
+        mcp_check.Refused,
+      )
     http.TimedOut, Some(id) -> PostTimedOut(id)
-    http.Failed(reason), Some(id) -> PostFailed(id, reason)
+    http.Failed(reason), Some(id) ->
+      PostFailed(id, reason, mcp_check.Unreachable)
+    http.Unreadable(reason), Some(id) ->
+      PostFailed(id, reason, mcp_check.Malformed)
   }
 }
 

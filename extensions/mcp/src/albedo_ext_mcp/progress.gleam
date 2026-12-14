@@ -19,7 +19,7 @@ pub const message_limit = 256
 
 /// Scalars of a message read for the line it keeps: room for escape
 /// sequences around `message_limit` visible ones.
-const scanned = 4096
+pub const scanned = 4096
 
 /// The largest integer a float holds exactly; a larger one is refused rather
 /// than rounded.
@@ -89,16 +89,20 @@ fn number() -> decode.Decoder(Float) {
   ])
 }
 
-/// The first `message_limit` scalars of `text` once its terminal escape
-/// sequences are gone, with every control, line-separating, or
-/// direction-changing character a space, trimmed. Only the first `scanned`
-/// scalars are read.
+/// `line` of at most `message_limit` scalars.
 pub fn one_line(text: String) -> String {
+  line(text, message_limit)
+}
+
+/// The first `limit` scalars of `text` once its terminal escape sequences
+/// are gone, with every control, line-separating, or direction-changing
+/// character a space, trimmed. Only the first `scanned` scalars are read.
+pub fn line(text: String, limit: Int) -> String {
   scalars.take(text, scanned)
   |> string.to_utf_codepoints
   |> list.map(string.utf_codepoint_to_int)
   |> inert([])
-  |> list.take(message_limit)
+  |> list.take(limit)
   |> list.map(fn(code) {
     case shown(code) {
       True -> code

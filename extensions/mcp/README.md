@@ -154,13 +154,12 @@ Both extensions prepare an owned-managed contribution, which their startups
 return (`StartedOwnedManaged`) so the prepared routes hold what startup built.
 `"mcp"` caches the last catalogue by server name and configuration fingerprint.
 Unavailable servers warn rather than failing preparation, and sessions refresh
-when catalogues change. A server that speaks no protocol version albedo speaks
-is unavailable too; its warning, at the session's start or in a reload's answer,
-names the versions it lists, cut to one short line (2026-07-28 basic/versioning:
-surface an error when no compatible version exists). Cold clients monitor both
-the preparer and runtime before opening their transport through discovery and
-caching, then transfer ownership to a connector before preparation returns. The
-host closes connections when the contribution closes.
+when catalogues change. Each warning, at the session's start or in a reload's
+answer, says why the server did not open
+([why a server is unavailable](#why-a-server-is-unavailable)). Cold clients
+monitor both the preparer and runtime before opening their transport through
+discovery and caching, then transfer ownership to a connector before preparation
+returns. The host closes connections when the contribution closes.
 [`bundle.gleam`](src/albedo_ext_mcp/bundle.gleam) owns preparation entrypoints,
 calls, adoption, close, settings and editor probes, and the lookups the routes
 make (`definitions`, `search`, `describe`, `call`).
@@ -210,6 +209,61 @@ notification, and `ping` result across both 2026-07-28 and legacy revisions.
 current label through `sessions.label` when a client opens; sessionless probes
 (`check_candidate`, `probe_overlay`) and the resource listeners, whose client
 serves every session watching a server, omit the entry.
+
+### Why a server is unavailable
+
+[`endpoint.gleam`](src/albedo_ext_mcp/endpoint.gleam) refuses a server that did
+not open, or did not list what it offers, as `Unavailable` with an
+[`mcp_check.Failure`](../../packages/albedo_sdk/src/albedo_sdk/mcp_check.gleam):
+a kind and a reason. That one reason is the session's warning
+(`preparation.unavailable_warning`), a channel or resource listener's
+`unavailable` status, an Events worker's lost connection, and the settings
+connection check's answer. The kind says where the client stopped:
+
+- `Unstartable`: the definition cannot start on this host (`servers.transport`):
+  a command that is not on the daemon's PATH, not found or not executable, an
+  environment variable the daemon does not set, a header value that cannot be
+  sent, a missing launcher, or a stdio program the port cannot run.
+- `Unreachable`: no route, a name that does not resolve, a refused connection, a
+  failed TLS handshake, a socket nothing answers on, a stdio server that exits
+  or closes its output before it opens, or a connection that breaks or does not
+  answer as HTTP.
+- `TimedOut`: no answer to opening within `startupTimeoutMs`, a socket that does
+  not accept the connection by then, or no answer to a list within
+  `callTimeoutMs`.
+- `Refused`: an HTTP error status other than a sign-in challenge, or a JSON-RPC
+  error to `server/discover`, `initialize`, `notifications/initialized`, or a
+  list.
+- `Malformed`: an answer that is not MCP: a line over 16 MiB, an HTTP body that
+  is not UTF-8 or too large, an event stream framed wrongly or ended before its
+  response, a POST answered without its response, `initialize` without a
+  protocol version, or a list of the wrong shape.
+- `Incompatible`: no protocol version in common. Its reason names the versions
+  the server lists (2026-07-28 basic/versioning: the client "SHOULD select a
+  mutually supported version from the `supported` list and retry the request, or
+  surface an error to the user if no compatible version exists").
+
+A 401 is not a failure: the server asks for a sign-in, which the session and
+settings record as `needs_sign_in`.
+
+A reason can hold text the server sent, so
+[`open_failure.gleam`](src/albedo_ext_mcp/open_failure.gleam) builds every one,
+a sign-in reason's included. It drops terminal escape sequences and makes every
+control character a space (`progress.line`), replaces each value of four bytes
+or more that albedo sent the server with `[redacted]` in one pass, and only then
+cuts the line at 256 scalars. What albedo sent is `servers.sent`, the header
+values with the credential after a scheme like `Bearer`, the environment values,
+and the URL's query values as written and decoded, and the last four bearer
+tokens the client attached to a request, a refreshed one included; an older
+token, already replaced, is not withheld. A worker notes each token with the
+client before a request carries it, and sends none when the client does not take
+the note, gone or stuck. The client tells every failure it hands a caller or a
+listener itself, so a reason that leaves the client never holds one. The
+redaction removes those values as albedo sent them, percent-encoded, with
+control characters as spaces, or in another ASCII case; it cannot remove a value
+the server changed any other way. When the reason is longer than the 4,096
+scalars read, the longest end of what was read that begins one of those values
+goes too, since the read could have split it there.
 
 ### Progress and timeouts
 

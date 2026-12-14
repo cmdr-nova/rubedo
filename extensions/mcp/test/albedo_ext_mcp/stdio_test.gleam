@@ -3,8 +3,10 @@
 //// test's server does over a socket. The opening handshake follows the
 //// server's era: a modern server is opened by the `server/discover` probe
 //// alone, an older one that ignores the probe gets a legacy `initialize`
-//// well inside the startup timeout, and a server that refuses to open is
-//// left with its stdin closed so nothing keeps running. A paginated listing
+//// well inside the startup timeout, and a server that refuses to open fails
+//// the start for its refusal, even one inside a batch, and is left with its
+//// stdin closed so nothing keeps running. A refused `initialize` waits for a
+//// probe still open until the startup timeout. A paginated listing
 //// is read a page at a time and no further than its fold asks.
 
 import albedo_clock
@@ -14,6 +16,8 @@ import albedo_ext_mcp/progress
 import albedo_file
 import albedo_ports
 import albedo_ports/subprocess
+import albedo_protect
+import albedo_sdk/mcp_check
 import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process
@@ -86,8 +90,9 @@ pub fn a_refused_probe_is_sent_again_once_test() -> Nil {
   await_end(client.pid(connection))
 
   assert start(server("unsupported"), ["2"], startup_ms)
-    == Error(client.Incompatible(
+    == Error(client.Failed(
       "the MCP server refused protocol 2026-07-28 though it lists it as supported",
+      mcp_check.Incompatible,
     ))
 }
 
@@ -98,20 +103,97 @@ pub fn a_refusal_listing_only_legacy_versions_is_not_downgraded_test() -> Nil {
   let reason =
     "the MCP server refused every protocol albedo speaks with it; it lists 2025-11-25"
   assert start(server("legacy-listed"), [], startup_ms)
-    == Error(client.Incompatible(reason))
+    == Error(client.Failed(reason, mcp_check.Incompatible))
 }
 
-/// A server that refuses `initialize` fails the start, and its stdin is
-/// closed so the program ends instead of outliving the refusal.
+/// A 2026-07-28 server slow to answer the probe that refuses the fallback
+/// `initialize` meanwhile still opens once it answers the probe.
+pub fn a_slow_modern_server_that_refuses_initialize_still_opens_test() -> Nil {
+  use <- scaled
+  let assert Ok(connection) = start(server("slow-modern"), [], 20_000)
+  client.modern(connection) |> should.be_true
+  client.close(connection)
+  await_end(client.pid(connection))
+}
+
+/// Regression: a refused `initialize` waited for the probe sent again after
+/// a version refusal only as long as that probe's own short timer, which
+/// kept running, so a server slow to answer it failed to open.
+pub fn a_probe_sent_again_is_waited_for_until_the_start_ends_test() -> Nil {
+  use <- scaled
+  let assert Ok(connection) = start(server("reprobe-slow"), [], 20_000)
+  client.modern(connection) |> should.be_true
+  client.close(connection)
+  await_end(client.pid(connection))
+}
+
+/// An error of nothing but escape codes still says what happened.
+pub fn a_refusal_with_nothing_readable_still_says_so_test() -> Nil {
+  let assert Ok(connection) = start(server("escape-error"), [], startup_ms)
+  assert client.request(connection, "tools/list", "{}", call_ms)
+    == Error(client.Rejected(-32_603, "the MCP server refused the request"))
+  client.close(connection)
+  await_end(client.pid(connection))
+}
+
+/// A server that ignores the probe and refuses `initialize` fails the start
+/// when its time is up, for that refusal rather than as a timeout.
+pub fn a_server_that_ignores_the_probe_and_refuses_initialize_is_refused_test() -> Nil {
+  use <- scaled
+  let assert Error(client.Failed(reason, mcp_check.Refused)) =
+    start(server("ignore-refuse"), [], 20_000)
+  assert reason == "the MCP server refused to initialize: no"
+}
+
+/// Regression: a refused probe and an accepted `initialize` in one batch
+/// opened the server, since the refusal was noted and the batch read on.
+pub fn a_batch_that_refuses_the_probe_does_not_open_test() -> Nil {
+  use <- scaled
+  let assert Error(client.Failed(_, mcp_check.Refused)) =
+    start(server("batch"), [], 20_000)
+  Nil
+}
+
+/// A server that refuses `initialize` fails the start as Refused, and its
+/// stdin is closed so the program ends instead of outliving the refusal.
 pub fn a_server_that_refuses_to_open_is_left_with_its_stdin_closed_test() -> Nil {
   let closed =
     "/tmp/albedo-mcp-refused-"
     <> int.to_string(unique_integer([atom.create("positive")]))
   let _ = albedo_file.delete_tree(closed)
-  start(server("refuse"), [closed], startup_ms) |> should.be_error
+  let assert Error(client.Failed(_, mcp_check.Refused)) =
+    start(server("refuse"), [closed], startup_ms)
   wait_file(closed, 10_000) |> should.be_true
   let _ = albedo_file.delete_tree(closed)
   Nil
+}
+
+/// A program that cannot be run is a server that cannot start here, and one
+/// that never answers did not answer in time.
+pub fn a_stdio_server_that_cannot_answer_fails_as_its_kind_test() -> Nil {
+  let assert Error(client.Failed(_, mcp_check.Unstartable)) =
+    client.start(
+      client.Stdio(
+        "/nonexistent/albedo-mcp-server",
+        [],
+        subprocess.exact_environment([], ["PATH"]),
+      ),
+      startup_ms,
+      process.self(),
+    )
+  use <- scaled
+  let assert Error(client.Failed(_, mcp_check.TimedOut)) =
+    start("import sys\nfor line in sys.stdin:\n    pass", [], 1500)
+  Nil
+}
+
+/// Runs `body` with timers ten times faster, so a test of a deadline does not
+/// wait it out.
+fn scaled(body: fn() -> a) -> a {
+  let previous = albedo_clock.scale()
+  albedo_clock.set_scale(10)
+  use <- albedo_protect.finally(after: fn() { albedo_clock.set_scale(previous) })
+  body()
 }
 
 fn start(
@@ -161,12 +243,15 @@ fn await_end(pid: process.Pid) -> Nil {
 /// UnsupportedProtocolVersionError that lists 2026-07-28; "legacy-listed"
 /// refuses every probe with one that lists only 2025-11-25 and accepts a
 /// legacy `initialize`; "silent" ignores the probe and accepts only a legacy
-/// revision; "refuse" refuses both and, once its stdin ends, writes the file
-/// its first argument names.
+/// revision; "ignore-refuse" ignores the probe and refuses `initialize`;
+/// "batch" ignores the probe until `initialize` comes, then refuses the probe
+/// and accepts `initialize` in one batch; "refuse" refuses both and, once its
+/// stdin ends, writes the file its first argument names.
 fn server(mode: String) -> String {
   [
-    "import json, sys",
+    "import json, sys, time",
     "mode = " <> string.inspect(mode),
+    "probes = []",
     "legacy = {'2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'}",
     "refusals = int(sys.argv[1]) if mode == 'unsupported' else 0",
     "def send(o):",
@@ -181,21 +266,40 @@ fn server(mode: String) -> String {
     "    if i is None:",
     "        continue",
     "    if method == 'server/discover':",
+    "        probe = i",
+    "        probes.append(i)",
+    "        if mode == 'slow-modern' or (mode == 'reprobe-slow' and len(probes) == 1):",
+    "            continue",
+    "        if mode == 'reprobe-slow':",
+    "            time.sleep(0.5)",
     "        if refusals > 0:",
     "            refusals -= 1",
     "            send({'jsonrpc': '2.0', 'id': i, 'error': {'code': -32022, 'message': 'Unsupported protocol version', 'data': {'supported': ['2026-07-28'], 'requested': '2026-07-28'}}})",
     "        elif mode == 'legacy-listed':",
     "            send({'jsonrpc': '2.0', 'id': i, 'error': {'code': -32022, 'message': 'Unsupported protocol version', 'data': {'supported': ['2025-11-25'], 'requested': '2026-07-28'}}})",
-    "        elif mode in ('modern', 'unsupported'):",
+    "        elif mode in ('modern', 'unsupported', 'reprobe-slow', 'escape-error'):",
     "            send({'jsonrpc': '2.0', 'id': i, 'result': {'resultType': 'complete', 'supportedVersions': ['2026-07-28'], 'capabilities': {'tools': {}}}})",
     "        elif mode == 'refuse':",
     "            fail(i)",
     "    elif method == 'initialize':",
     "        version = m['params']['protocolVersion']",
-    "        if mode in ('silent', 'legacy-listed') and version in legacy:",
+    "        if mode == 'batch':",
+    "            refused = {'jsonrpc': '2.0', 'id': probe, 'error': {'code': -32020, 'message': 'header mismatch'}}",
+    "            opened = {'jsonrpc': '2.0', 'id': i, 'result': {'protocolVersion': version, 'capabilities': {}, 'serverInfo': {'name': 'fake', 'version': '1'}}}",
+    "            sys.stdout.write(json.dumps([refused, opened]) + '\\n')",
+    "            sys.stdout.flush()",
+    "        elif mode == 'slow-modern':",
+    "            fail(i)",
+    "            send({'jsonrpc': '2.0', 'id': probe, 'result': {'resultType': 'complete', 'supportedVersions': ['2026-07-28'], 'capabilities': {'tools': {}}}})",
+    "        elif mode == 'reprobe-slow':",
+    "            send({'jsonrpc': '2.0', 'id': probe, 'error': {'code': -32022, 'message': 'Unsupported protocol version', 'data': {'supported': ['2026-07-28'], 'requested': '2026-07-28'}}})",
+    "            fail(i)",
+    "        elif mode in ('silent', 'legacy-listed') and version in legacy:",
     "            send({'jsonrpc': '2.0', 'id': i, 'result': {'protocolVersion': version, 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'fake', 'version': '1'}}})",
     "        else:",
     "            fail(i)",
+    "    elif method == 'tools/list' and mode == 'escape-error':",
+    "        send({'jsonrpc': '2.0', 'id': i, 'error': {'code': -32603, 'message': '\\x1b[31m\\x1b[0m'}})",
     "    elif method == 'tools/list':",
     "        send({'jsonrpc': '2.0', 'id': i, 'result': {'tools': []}})",
     "    else:",

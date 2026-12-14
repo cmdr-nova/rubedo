@@ -3,6 +3,7 @@
 //// and a connection that cannot open or that ends reports as stdio's does.
 
 import albedo_ext_mcp/client
+import albedo_sdk/mcp_check
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -127,7 +128,7 @@ pub fn a_frame_larger_than_a_socket_part_is_joined_test() -> Nil {
 /// A path nothing answers on is the start error that names why.
 pub fn refused_socket_connect_is_unreachable_with_the_reason_test() -> Nil {
   let path = socket_path("refused")
-  let assert Error(client.Unreachable(reason)) =
+  let assert Error(client.Failed(reason, mcp_check.Unreachable)) =
     client.start(client.Socket(path), startup_ms, process.self())
   string.contains(reason, "enoent") |> should.be_true
 }

@@ -6,11 +6,13 @@ import albedo_clock
 import albedo_env/log
 import albedo_ext_mcp/catalogue
 import albedo_ext_mcp/client
+import albedo_ext_mcp/open_failure
 import albedo_ext_mcp/secrets
 import albedo_ext_mcp/servers
 import albedo_process
 import albedo_protect
 import albedo_sdk/extension
+import albedo_sdk/mcp_check
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Pid}
 import gleam/option.{type Option}
@@ -44,10 +46,9 @@ pub type Owners {
 
 /// Why a server did not open.
 pub type Refusal {
-  Unreachable
   SignIn(reason: String)
-  /// The server speaks no protocol version albedo speaks.
-  Incompatible(reason: String)
+  /// It did not open, or did not list what it offers.
+  Unavailable(failure: mcp_check.Failure)
 }
 
 /// The lifecycle's points the ownership tests hold or fail: discovery,
@@ -67,7 +68,9 @@ pub fn seams() -> Seams {
 
 /// Discovery through the catalogue's guarded entrypoint. A list the server
 /// refused for want of a sign-in is SignIn; any other failure, a crash on a
-/// malformed server value included, is Unreachable.
+/// malformed server value included, is Unavailable for what went wrong. The
+/// client's failures come told without what it sent; the reason around them
+/// leaves out the values the transport sends.
 pub fn discover(endpoint: Endpoint) -> Result(Catalogue, Refusal) {
   catalogue.discover_guarded(
     endpoint.name,
@@ -76,9 +79,24 @@ pub fn discover(endpoint: Endpoint) -> Result(Catalogue, Refusal) {
     endpoint.config,
   )
   |> result.map_error(fn(failure) {
+    let unavailable = fn(kind, reason) {
+      let sent = client.sent_values(endpoint.client)
+      Unavailable(open_failure.new(kind, reason, sent))
+    }
     case failure {
       client.Unauthorized(reason) -> SignIn(reason)
-      _ -> Unreachable
+      client.Timeout ->
+        unavailable(
+          mcp_check.TimedOut,
+          "the MCP server did not list what it offers in time",
+        )
+      client.Rejected(_, message) ->
+        unavailable(
+          mcp_check.Refused,
+          "the MCP server refused to list what it offers: " <> message,
+        )
+      client.Lost(reason) -> unavailable(mcp_check.Unreachable, reason)
+      client.Invalid(reason) -> unavailable(mcp_check.Malformed, reason)
     }
   })
 }
@@ -87,8 +105,8 @@ pub fn pid(endpoint: Endpoint) -> Pid {
   client.pid(endpoint.client)
 }
 
-/// Starts `name`'s client for `owners`. Any failure to build its transport
-/// is Unreachable.
+/// Starts `name`'s client for `owners`. A definition that cannot start on
+/// this host is Unavailable as Unstartable.
 pub fn open(
   name: String,
   config: Dynamic,
@@ -117,12 +135,19 @@ fn open_with(
   secrets: Dynamic,
   owners: Owners,
   session: Option(client.Identity),
-  make_transport: fn(String, Dynamic, Dynamic) -> Result(client.Transport, Nil),
+  make_transport: fn(String, Dynamic, Dynamic) ->
+    Result(client.Transport, String),
 ) -> Result(Endpoint, Refusal) {
   albedo_protect.attempt(fn() {
     start(name, config, secrets, owners, session, make_transport)
   })
-  |> result.unwrap(Error(Unreachable))
+  |> result.unwrap(
+    Error(unstartable("albedo could not start a client for this definition")),
+  )
+}
+
+fn unstartable(reason: String) -> Refusal {
+  Unavailable(open_failure.new(mcp_check.Unstartable, reason, []))
 }
 
 fn start(
@@ -131,17 +156,20 @@ fn start(
   secrets: Dynamic,
   owners: Owners,
   session: Option(client.Identity),
-  make_transport: fn(String, Dynamic, Dynamic) -> Result(client.Transport, Nil),
+  make_transport: fn(String, Dynamic, Dynamic) ->
+    Result(client.Transport, String),
 ) -> Result(Endpoint, Refusal) {
   use #(startup, call) <- result.try(
-    servers.timeouts(config) |> result.replace_error(Unreachable),
+    servers.timeouts(config)
+    |> result.replace_error(unstartable("the MCP server's timeouts are invalid")),
   )
   use transport <- result.try(
-    make_transport(name, config, secrets)
-    |> result.replace_error(Unreachable),
+    make_transport(name, config, secrets) |> result.map_error(unstartable),
   )
+  let withheld = servers.sent(config, secrets)
   let started = case owners {
-    Owner(owner) -> client.start_for(transport, startup, owner, session)
+    Owner(owner) ->
+      client.start_for(transport, startup, owner, session, withheld)
     Preparing(owner) ->
       client.start_owned(
         transport,
@@ -149,13 +177,14 @@ fn start(
         extension.preparer(owner),
         extension.runtime_owner(owner),
         session,
+        withheld,
       )
   }
   case started {
     Ok(connection) -> Ok(Endpoint(name, connection, call, config))
     Error(client.NeedsSignIn(reason)) -> Error(SignIn(reason))
-    Error(client.Unreachable(_)) -> Error(Unreachable)
-    Error(client.Incompatible(reason)) -> Error(Incompatible(reason))
+    Error(client.Failed(reason, kind)) ->
+      Error(Unavailable(mcp_check.Failure(kind, reason)))
   }
 }
 

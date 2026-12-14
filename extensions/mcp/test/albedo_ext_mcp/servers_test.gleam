@@ -1,9 +1,12 @@
 // MCP URL validation blocks embedded credentials and unsupported schemes even on trusted networks,
 // server fingerprinting ignores volatile fields and rejects non-object inputs,
-// and the `oauth` setting controls validation and HTTP transport auth.
+// the `oauth` setting controls validation and HTTP transport auth, a
+// transport that cannot be built says what it lacks, and what a server is
+// sent is known so its errors can leave it out.
 import albedo_bytes/term
 import albedo_ext_mcp/client
 import albedo_ext_mcp/servers
+import albedo_file
 import albedo_property
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -440,4 +443,93 @@ pub fn a_server_without_a_ceiling_runs_calls_for_at_most_an_hour_test() -> Nil {
   let config = "{\"type\":\"stdio\",\"command\":\"server\"}"
   assert saved(config) == Ok(Nil)
   assert servers.call_ceiling(input(config)) == 3_600_000
+}
+
+/// A definition that cannot start on this host says what it lacks, so the
+/// user sees the command or the variable instead of "unavailable".
+pub fn a_transport_that_cannot_be_built_names_what_is_missing_test() -> Nil {
+  let command = "albedo-test-no-such-command"
+  let assert Error(reason) =
+    servers.transport(
+      "s",
+      input("{\"type\": \"stdio\", \"command\": \"" <> command <> "\"}"),
+      input("{}"),
+    )
+  assert string.contains(reason, command)
+  let variable = "ALBEDO_TEST_UNSET_VARIABLE"
+  let assert Error(reason) =
+    servers.transport(
+      "s",
+      input(
+        "{\"type\": \"http\", \"url\": \"https://mcp.example/mcp\", \"headers\": {\"X-Key\": {\"env\": \""
+        <> variable
+        <> "\"}}}",
+      ),
+      input("{}"),
+    )
+  assert string.contains(reason, variable)
+}
+
+/// What a server is sent, for its errors to leave out: secret and public
+/// header values with the token after a bearer header's scheme, however
+/// spaced, environment values, and the URL's query values as written and
+/// decoded, one that does not decode keeping the rest.
+pub fn what_a_server_is_sent_includes_its_credentials_test() -> Nil {
+  let http =
+    input(
+      "{\"type\": \"http\", \"url\": \"https://mcp.example/mcp?key=query%2Bsecret&bad=%ZZ&plain=plain-secret\", \"headers\": {\"X-Team\": \"team-name\", \"X-Auth\": \"Token\\t\\ttab-secret\"}}",
+    )
+  let sent =
+    servers.sent(
+      http,
+      input(
+        "{\"bearerToken\": \"token-secret\", \"headers\": {\"X-Key\": \"header-secret\"}}",
+      ),
+    )
+  assert list.all(
+    [
+      "token-secret", "header-secret", "team-name", "tab-secret",
+      "query%2Bsecret", "query+secret", "%ZZ", "plain-secret",
+    ],
+    list.contains(sent, _),
+  )
+  assert !list.contains(sent, "Bearer")
+  let stdio = input("{\"type\": \"stdio\", \"command\": \"true\"}")
+  assert list.contains(
+    servers.sent(stdio, input("{\"env\": {\"API_KEY\": \"env-secret\"}}")),
+    "env-secret",
+  )
+}
+
+/// A header value with a carriage return could not be sent, so it is not
+/// saved.
+pub fn a_header_value_that_breaks_a_line_is_refused_test() -> Nil {
+  assert saved(
+      "{\"type\": \"http\", \"url\": \"https://mcp.example/mcp\", \"headers\": {\"X-Key\": \"a\\rb\"}}",
+    )
+    |> result.is_error
+}
+
+/// A command given as a path is looked for as one, and a file without an
+/// execute bit cannot start.
+pub fn a_command_path_that_cannot_run_says_why_test() -> Nil {
+  let assert Error(reason) =
+    servers.transport(
+      "s",
+      input("{\"type\": \"stdio\", \"command\": \"./albedo-test-missing\"}"),
+      input("{}"),
+    )
+  assert reason == "the command ./albedo-test-missing was not found"
+  let path =
+    "/tmp/albedo-mcp-not-executable-"
+    <> int.to_string(int.random(1_000_000_000))
+  let assert Ok(Nil) = albedo_file.write(path, <<"#!/bin/sh\n":utf8>>)
+  let built =
+    servers.transport(
+      "s",
+      input("{\"type\": \"stdio\", \"command\": \"" <> path <> "\"}"),
+      input("{}"),
+    )
+  albedo_file.delete(path)
+  assert built == Error("the command " <> path <> " is not executable")
 }

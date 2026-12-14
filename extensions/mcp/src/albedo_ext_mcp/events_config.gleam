@@ -73,9 +73,8 @@ pub fn open(
   )
   |> result.map_error(fn(refusal) {
     case refusal {
-      endpoint.Unreachable -> client.Lost("MCP Events server is unavailable")
+      endpoint.Unavailable(failure) -> client.Lost(failure.reason)
       endpoint.SignIn(reason) -> client.Unauthorized(reason)
-      endpoint.Incompatible(reason) -> client.Lost(reason)
     }
   })
 }

@@ -54,7 +54,7 @@ pub fn a_peer_that_closes_is_reported_after_what_it_wrote_test() -> Nil {
 }
 
 pub fn a_path_nothing_listens_on_names_why_test() -> Nil {
-  let assert Error(reason) =
+  let assert Error(unix_socket.Failed(reason)) =
     unix_socket.connect(socket_path(), line_bytes, wait_ms)
   assert string.contains(reason, "enoent")
 }

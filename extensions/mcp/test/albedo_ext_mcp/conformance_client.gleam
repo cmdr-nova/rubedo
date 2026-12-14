@@ -230,10 +230,9 @@ fn connect(
     servers.transport(server, config, secrets)
     |> result.replace_error(Stopped("invalid transport")),
   )
-  case client.start_for(transport, startup, process.self(), session) {
+  case client.start_for(transport, startup, process.self(), session, []) {
     Error(client.NeedsSignIn(reason)) -> Error(SignInNeeded(reason))
-    Error(client.Unreachable(reason)) | Error(client.Incompatible(reason)) ->
-      Error(Stopped(reason))
+    Error(client.Failed(reason, _)) -> Error(Stopped(reason))
     Ok(connection) -> {
       let opened = endpoint.Endpoint(server, connection, call, config)
       case endpoint.discover(opened) {
@@ -242,13 +241,9 @@ fn connect(
           endpoint.close(opened)
           Error(SignInNeeded(reason))
         }
-        Error(endpoint.Unreachable) -> {
+        Error(endpoint.Unavailable(failure)) -> {
           endpoint.close(opened)
-          Error(Stopped("discovery failed"))
-        }
-        Error(endpoint.Incompatible(reason)) -> {
-          endpoint.close(opened)
-          Error(Stopped(reason))
+          Error(Stopped(failure.reason))
         }
       }
     }

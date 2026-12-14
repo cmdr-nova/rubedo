@@ -30,15 +30,23 @@ pub type Event {
   Other
 }
 
+/// Why a socket did not connect.
+pub type ConnectError {
+  /// Nothing accepted the connection within the wait.
+  TimedOut
+  /// Any other reason, named as `gen_tcp` names it (`enoent`,
+  /// `econnrefused`, ...).
+  Failed(reason: String)
+}
+
 /// Connects to the socket at `path`, waiting at most `timeout_ms`. A line
 /// longer than `line_bytes` arrives in parts. Nothing arrives before the
-/// first `ready`. The error names why, as `gen_tcp` does (`enoent`,
-/// `econnrefused`, ...).
+/// first `ready`.
 pub fn connect(
   path: String,
   line_bytes: Int,
   timeout_ms: Int,
-) -> Result(Socket, String) {
+) -> Result(Socket, ConnectError) {
   let settings = [
     atom.to_dynamic(atom.create("local")),
     atom.to_dynamic(atom.create("binary")),
@@ -53,8 +61,12 @@ pub fn connect(
     })
   {
     Ok(Ok(socket)) -> Ok(socket)
-    Ok(Error(reason)) -> Error(albedo_protect.describe(reason))
-    Error(crash) -> Error(albedo_protect.describe(crash.reason))
+    Ok(Error(reason)) ->
+      case reason == atom.to_dynamic(atom.create("timeout")) {
+        True -> Error(TimedOut)
+        False -> Error(Failed(albedo_protect.describe(reason)))
+      }
+    Error(crash) -> Error(Failed(albedo_protect.describe(crash.reason)))
   }
 }
 

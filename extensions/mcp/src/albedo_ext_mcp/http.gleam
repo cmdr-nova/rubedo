@@ -57,7 +57,10 @@ pub type Outcome {
   /// `WWW-Authenticate` says `insufficient_scope`, with that header's value.
   Challenged(status: Int, challenge: String)
   TimedOut
+  /// The exchange broke before its answer: the connection failed or closed.
   Failed(reason: String)
+  /// The server answered with bytes that are not an MCP response.
+  Unreadable(reason: String)
 }
 
 /// The stream a server sends its own messages on.
@@ -143,7 +146,7 @@ pub fn post(
         Stopped(outcome) -> outcome
         Ended(progress) if resumable ->
           resume(exchange, deadline, id, progress, 0)
-        Ended(_) -> Failed(ended_early)
+        Ended(_) -> Unreadable(ended_early)
       }
     }
   }
@@ -162,12 +165,13 @@ fn resume(
   let scaled_wait = albedo_clock.delay_ms(wait)
   let remaining = deadline - albedo_clock.monotonic_ms() - scaled_wait
   use <- bool.guard(
-    when: progress.last_event == "" || misses >= max_resumes || remaining <= 0,
-    return: Failed(ended_early),
+    when: progress.last_event == "" || misses >= max_resumes,
+    return: Unreadable(ended_early),
   )
+  use <- bool.guard(when: remaining <= 0, return: TimedOut)
   albedo_clock.sleep(wait)
   let left = deadline - albedo_clock.monotonic_ms()
-  use <- bool.guard(when: left <= 0, return: Failed(ended_early))
+  use <- bool.guard(when: left <= 0, return: TimedOut)
   let headers = stream_headers(exchange.headers, progress.last_event)
   case
     albedo_http.open_method(
@@ -179,6 +183,7 @@ fn resume(
       left,
     )
   {
+    Error(albedo_http.TimedOut) -> TimedOut
     Error(error) -> Failed(describe(error))
     Ok(connection) -> {
       let read = resumed(exchange, connection, id, progress)
@@ -372,7 +377,7 @@ fn headers(
     Error(albedo_http.TimedOut) -> Stopped(TimedOut)
     Error(error) -> Stopped(Failed(describe(error)))
     Ok(albedo_http.Data(..)) ->
-      Stopped(Failed("the MCP server sent data before headers"))
+      Stopped(Unreadable("the MCP server sent data before headers"))
     Ok(albedo_http.Headers(status, headers, final)) -> {
       case list.key_find(headers, "mcp-session-id") {
         Ok(session) -> exchange.sink.session(session)
@@ -483,13 +488,13 @@ fn collect(
   })
   case message {
     albedo_http.Headers(..) ->
-      Error(Failed("the MCP server sent headers twice"))
+      Error(Unreadable("the MCP server sent headers twice"))
     albedo_http.Data(bytes, final) -> {
       let size = size + bit_array.byte_size(bytes)
       let collected = bytes_tree.append(collected, bytes)
       use <- bool.guard(
         when: size > exchange.max_bytes,
-        return: Error(Failed("the MCP response is too large")),
+        return: Error(Unreadable("the MCP response is too large")),
       )
       case final {
         False -> collect(exchange, connection, collected, size)
@@ -506,7 +511,7 @@ fn finish_body(sink: Sink, collected: BytesTree) -> Result(Nil, Outcome) {
       let _answered = deliver(sink, text, None)
       Ok(Nil)
     }
-    Error(Nil) -> Error(Failed("the MCP response is not UTF-8"))
+    Error(Nil) -> Error(Unreadable("the MCP response is not UTF-8"))
   }
 }
 
@@ -528,7 +533,7 @@ fn events(
       }
     }
     Ok(albedo_http.Headers(..)) ->
-      Stopped(Failed("the MCP server sent headers twice"))
+      Stopped(Unreadable("the MCP server sent headers twice"))
     Ok(albedo_http.Data(bytes, final)) ->
       feed_events(exchange, connection, id, parser, count, bytes, final)
   }
@@ -552,7 +557,7 @@ fn feed_events(
     Ok(fed) -> Ok(fed)
   }
   case fed {
-    Error(Nil) -> Stopped(Failed("the MCP event stream is malformed"))
+    Error(Nil) -> Stopped(Unreadable("the MCP event stream is malformed"))
     Ok(#(parser, frames)) -> {
       let count = count + list.length(frames)
       let answered =

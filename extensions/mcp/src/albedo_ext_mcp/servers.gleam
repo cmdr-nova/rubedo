@@ -12,6 +12,7 @@ import albedo_ext_mcp/client
 import albedo_ext_mcp/oauth
 import albedo_ext_mcp/oauth_discovery
 import albedo_file
+import albedo_file/info as file_info
 import albedo_http
 import albedo_ports/subprocess
 import albedo_sdk/priv
@@ -21,11 +22,13 @@ import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import gleam/uri
 
 const default_startup_ms = 20_000
 
@@ -49,6 +52,10 @@ const safe_environment = [
 ]
 
 const invalid_settings = "invalid MCP name, transport references, or credentials"
+
+/// Why no transport is built from a definition without the shape validation
+/// requires, such as one edited by hand.
+const invalid_definition = "the MCP server's saved definition is invalid"
 
 /// Bytes a unix socket path may take, with its NUL. A server's socket meets
 /// the bound the kernel's own sockets meet, the smaller `sun_path` of the
@@ -376,11 +383,13 @@ fn valid_target(field: String, target: String) -> Bool {
 /// of its own may sign in with OAuth, unless its `oauth` is false. A stdio
 /// server runs through the launcher with only the safe daemon variables and
 /// its own. A socket server names no program: the client connects to its path.
+/// The error says why the definition cannot start on this host, such as a
+/// command that is not on PATH or a variable that is not set.
 pub fn transport(
   name: String,
   config: Dynamic,
   secrets: Dynamic,
-) -> Result(client.Transport, Nil) {
+) -> Result(client.Transport, String) {
   transport_with(name, config, secrets, oauth.auth)
 }
 
@@ -389,7 +398,7 @@ pub fn candidate_transport(
   name: String,
   config: Dynamic,
   secrets: Dynamic,
-) -> Result(client.Transport, Nil) {
+) -> Result(client.Transport, String) {
   transport_with(name, config, secrets, oauth.candidate_auth)
 }
 
@@ -398,16 +407,74 @@ fn transport_with(
   config: Dynamic,
   secrets: Dynamic,
   make_auth: fn(String, String, String) -> client.Auth,
-) -> Result(client.Transport, Nil) {
-  use fields <- result.try(object(config))
+) -> Result(client.Transport, String) {
+  use fields <- result.try(defined(object(config)))
   let kind = text(field_or(fields, "type", term.json_null()))
   case kind {
     Ok("http") -> http_transport(name, False, fields, secrets, make_auth)
     Ok("editor_http") -> http_transport(name, True, fields, secrets, make_auth)
     Ok("stdio") -> stdio_transport(fields, secrets)
     Ok("socket") -> socket_transport(fields)
-    _ -> Error(Nil)
+    _ -> Error(invalid_definition)
   }
+}
+
+/// What a server is sent that an error must not repeat: its header values,
+/// with the credential after the scheme of one like `Bearer <token>`, its
+/// environment values, and the query values of its URL as written and
+/// decoded.
+pub fn sent(config: Dynamic, secrets: Dynamic) -> List(String) {
+  let fields = object(config) |> result.unwrap(dict.new())
+  let headers =
+    http_headers(fields, secrets)
+    |> result.unwrap([])
+    |> list.flat_map(fn(header) { [header.1, ..credential(header.1)] })
+  let environment =
+    environment(
+      field_or(fields, "env", dynamic.properties([])),
+      member(secrets, "env", dynamic.properties([])),
+    )
+    |> result.unwrap([])
+    |> list.map(fn(variable) { variable.1 })
+  let query =
+    text(field_or(fields, "url", term.json_null()))
+    |> result.try(uri.parse)
+    |> result.try(fn(url) { option.to_result(url.query, Nil) })
+    |> result.unwrap("")
+    |> string.split("&")
+    |> list.flat_map(query_values)
+  list.flatten([headers, environment, query])
+}
+
+/// What follows a header value's first word, as `Bearer <token>` has it,
+/// whatever spaces or tabs come between.
+fn credential(value: String) -> List(String) {
+  let words =
+    string.replace(value, "\t", " ")
+    |> string.split(" ")
+    |> list.filter(fn(word) { word != "" })
+  case words {
+    [_scheme, _, ..] -> [string.join(list.drop(words, 1), " ")]
+    _ -> []
+  }
+}
+
+/// One query parameter's value as written and, when it decodes, decoded; a
+/// parameter that does not decode keeps the others.
+fn query_values(parameter: String) -> List(String) {
+  let value = case string.split_once(parameter, "=") {
+    Ok(#(_, value)) -> value
+    Error(Nil) -> parameter
+  }
+  case uri.percent_decode(string.replace(value, "+", " ")) {
+    Ok(decoded) if decoded != value -> [value, decoded]
+    _ -> [value]
+  }
+}
+
+/// A shape error as the reason a transport is not built.
+fn defined(value: Result(a, Nil)) -> Result(a, String) {
+  result.replace_error(value, invalid_definition)
 }
 
 fn field_or(
@@ -424,9 +491,14 @@ fn http_transport(
   fields: Dict(String, Dynamic),
   secrets: Dynamic,
   make_auth: fn(String, String, String) -> client.Auth,
-) -> Result(client.Transport, Nil) {
-  use url <- result.try(text(field_or(fields, "url", term.json_null())))
-  use <- check(url != "" && url_allowed(url))
+) -> Result(client.Transport, String) {
+  use url <- result.try(
+    defined(text(field_or(fields, "url", term.json_null()))),
+  )
+  use <- bool.guard(
+    when: url == "" || !url_allowed(url),
+    return: Error(invalid_definition),
+  )
   use headers <- result.try(http_headers(fields, secrets))
   let authorised =
     list.any(headers, fn(header) {
@@ -445,24 +517,28 @@ fn http_transport(
 fn stdio_transport(
   fields: Dict(String, Dynamic),
   secrets: Dynamic,
-) -> Result(client.Transport, Nil) {
-  use command <- result.try(text(field_or(fields, "command", term.json_null())))
-  use <- check(command != "")
+) -> Result(client.Transport, String) {
+  use command <- result.try(
+    defined(text(field_or(fields, "command", term.json_null()))),
+  )
+  use <- bool.guard(when: command == "", return: Error(invalid_definition))
   use arguments <- result.try(
-    strings(field_or(fields, "args", dynamic.list([]))),
+    defined(strings(field_or(fields, "args", dynamic.list([])))),
   )
   let cwd = field_or(fields, "cwd", term.json_null())
   use cwd <- result.try(case cwd == term.json_null() {
     True -> Ok("")
-    False -> text(cwd)
+    False -> defined(text(cwd))
   })
   use given <- result.try(environment(
     field_or(fields, "env", dynamic.properties([])),
     member(secrets, "env", dynamic.properties([])),
   ))
-  use python <- result.try(executable("python3"))
-  use launcher <- result.try(launcher())
   use command <- result.try(executable(command))
+  use python <- result.try(executable("python3"))
+  use launcher <- result.try(
+    launcher() |> result.replace_error("albedo's stdio launcher is missing"),
+  )
   Ok(client.Stdio(
     python,
     [launcher, cwd, command, ..arguments],
@@ -472,9 +548,14 @@ fn stdio_transport(
 
 fn socket_transport(
   fields: Dict(String, Dynamic),
-) -> Result(client.Transport, Nil) {
-  use path <- result.try(text(field_or(fields, "socket", term.json_null())))
-  use <- check(socket_allowed(path))
+) -> Result(client.Transport, String) {
+  use path <- result.try(
+    defined(text(field_or(fields, "socket", term.json_null()))),
+  )
+  use <- bool.guard(
+    when: !socket_allowed(path),
+    return: Error(invalid_definition),
+  )
   Ok(client.Socket(path))
 }
 
@@ -483,10 +564,12 @@ fn socket_transport(
 fn http_headers(
   config: Dict(String, Dynamic),
   secrets: Dynamic,
-) -> Result(List(#(String, String)), Nil) {
-  use raw <- result.try(object(
-    dict.get(config, "headers") |> result.unwrap(dynamic.properties([])),
-  ))
+) -> Result(List(#(String, String)), String) {
+  use raw <- result.try(
+    defined(object(
+      dict.get(config, "headers") |> result.unwrap(dynamic.properties([])),
+    )),
+  )
   use resolved <- result.try(
     dict.fold(raw, Ok([]), fn(headers, name, reference) {
       use headers <- result.try(headers)
@@ -495,12 +578,12 @@ fn http_headers(
     }),
   )
   use saved <- result.try(
-    object(member(secrets, "headers", dynamic.properties([]))),
+    defined(object(member(secrets, "headers", dynamic.properties([])))),
   )
   use headers <- result.try(
     dict.fold(saved, Ok(resolved), fn(headers, name, value) {
       use headers <- result.try(headers)
-      use value <- result.try(text(value))
+      use value <- result.try(defined(text(value)))
       set_header(headers, name, value)
     }),
   )
@@ -510,7 +593,7 @@ fn http_headers(
   case variable == term.json_null(), token == term.json_null() {
     True, True -> Ok(headers)
     False, True -> {
-      use variable <- result.try(text(variable))
+      use variable <- result.try(defined(text(variable)))
       use token <- result.try(required_env(variable))
       set_header(headers, "authorization", "Bearer " <> token)
     }
@@ -518,9 +601,9 @@ fn http_headers(
       case text(token) {
         Ok(token) if token != "" ->
           set_header(headers, "authorization", "Bearer " <> token)
-        _ -> Error(Nil)
+        _ -> Error(invalid_definition)
       }
-    False, False -> Error(Nil)
+    False, False -> Error(invalid_definition)
   }
 }
 
@@ -528,8 +611,11 @@ fn set_header(
   headers: List(#(String, String)),
   name: String,
   value: String,
-) -> Result(List(#(String, String)), Nil) {
-  use <- check(albedo_http.is_field_name(name) && !has_newline(value))
+) -> Result(List(#(String, String)), String) {
+  use <- bool.guard(
+    when: !albedo_http.is_field_name(name) || has_newline(value),
+    return: Error("the header " <> name <> " has a value that cannot be sent"),
+  )
   Ok([#(name, value), ..list.filter(headers, fn(header) { header.0 != name })])
 }
 
@@ -538,9 +624,9 @@ fn set_header(
 fn environment(
   raw: Dynamic,
   saved: Dynamic,
-) -> Result(List(#(String, String)), Nil) {
-  use raw <- result.try(object(raw))
-  use saved <- result.try(object(saved))
+) -> Result(List(#(String, String)), String) {
+  use raw <- result.try(defined(object(raw)))
+  use saved <- result.try(defined(object(saved)))
   use added <- result.try(
     dict.fold(raw, Ok([]), fn(given, target, reference) {
       use given <- result.try(given)
@@ -551,8 +637,11 @@ fn environment(
   use saved <- result.try(
     dict.fold(saved, Ok([]), fn(given, target, value) {
       use given <- result.try(given)
-      use value <- result.try(text(value))
-      use <- check(valid_env_name(target))
+      use value <- result.try(defined(text(value)))
+      use <- bool.guard(
+        when: !valid_env_name(target),
+        return: Error(invalid_definition),
+      )
       Ok([#(target, value), ..given])
     }),
   )
@@ -561,10 +650,10 @@ fn environment(
 
 /// A literal value, or the value of the daemon variable `{"env": name}`
 /// names, which must be set.
-fn reference_value(reference: Dynamic) -> Result(String, Nil) {
+fn reference_value(reference: Dynamic) -> Result(String, String) {
   case environment_name(reference) {
     Ok(name) -> required_env(name)
-    Error(Nil) -> text(reference)
+    Error(Nil) -> defined(text(reference))
   }
 }
 
@@ -579,8 +668,9 @@ fn environment_name(reference: Dynamic) -> Result(String, Nil) {
   }
 }
 
-fn required_env(name: String) -> Result(String, Nil) {
+fn required_env(name: String) -> Result(String, String) {
   variable(name)
+  |> result.replace_error("the daemon's environment does not set " <> name)
 }
 
 fn valid_env_name(name: String) -> Bool {
@@ -592,8 +682,9 @@ fn valid_env_name(name: String) -> Bool {
   }
 }
 
+/// Whether `value` breaks a line, which a header value cannot.
 fn has_newline(value: String) -> Bool {
-  string.contains(value, "\n")
+  string.contains(value, "\n") || string.contains(value, "\r")
 }
 
 fn letter(byte: Int) -> Bool {
@@ -654,16 +745,32 @@ fn stdio_environment(
   subprocess.exact_environment(given, keep)
 }
 
-/// An absolute path to a regular file as given, else the command found on
-/// PATH.
-fn executable(command: String) -> Result(String, Nil) {
-  case string.starts_with(command, "/") {
-    True ->
-      case albedo_file.is_regular(command) {
-        True -> Ok(command)
-        False -> Error(Nil)
+/// An absolute path to an executable file as given, else the command found
+/// on PATH.
+fn executable(command: String) -> Result(String, String) {
+  case string.starts_with(command, "/"), string.contains(command, "/") {
+    True, _ -> runnable(command)
+    False, True ->
+      subprocess.on_path(command)
+      |> result.replace_error("the command " <> command <> " was not found")
+    False, False ->
+      subprocess.on_path(command)
+      |> result.replace_error(
+        "the command " <> command <> " is not on the daemon's PATH",
+      )
+  }
+}
+
+fn runnable(path: String) -> Result(String, String) {
+  case file_info.read(path) {
+    // Without any execute bit no one can run it; which bit applies to the
+    // daemon's user is left to the launcher.
+    Ok(file_info.Info(kind: file_info.Regular, mode:, ..)) ->
+      case int.bitwise_and(mode, 0o111) {
+        0 -> Error("the command " <> path <> " is not executable")
+        _ -> Ok(path)
       }
-    False -> subprocess.on_path(command)
+    _ -> Error(path <> " is not a file")
   }
 }
 

@@ -7,6 +7,7 @@ import albedo_ext_mcp/endpoint.{type Endpoint, type Owners}
 import albedo_ext_mcp/servers
 import albedo_protect
 import albedo_sdk/capabilities
+import albedo_sdk/mcp_check
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -36,11 +37,9 @@ pub type Joined =
   #(String, Dynamic, Dynamic, Catalogue, Start)
 
 pub type Failure {
-  Unavailable
+  Unavailable(mcp_check.Failure)
   NeedsSignIn(String)
   Invalid(String)
-  /// The server speaks no protocol version albedo speaks.
-  Incompatible(String)
 }
 
 pub type Offline =
@@ -111,11 +110,13 @@ pub fn overlay(
           close_joined(joined)
           Error("editor MCP servers are invalid")
         }
-        Error(Incompatible(reason)) -> {
+        Error(Unavailable(failure)) -> {
           close_joined(joined)
-          Error("editor MCP server " <> name <> " did not start: " <> reason)
+          Error(
+            "editor MCP server " <> name <> " did not start: " <> failure.reason,
+          )
         }
-        Error(_) -> {
+        Error(NeedsSignIn(_)) -> {
           close_joined(joined)
           Error("editor MCP server " <> name <> " did not start")
         }
@@ -176,13 +177,13 @@ fn configured_loop(
 
 /// What a session is told of its servers: how many operations each joined
 /// server may serve, by name, within the catalogue bounds; the context; the
-/// servers offline, each with why when albedo knows it, and those needing a
-/// sign-in; and a warning for each server that lost operations to the bounds.
+/// servers offline, each with why, and those needing a sign-in; and a warning
+/// for each server that lost operations to the bounds.
 pub type Described {
   Described(
     limits: Dict(String, Int),
     context: String,
-    unavailable: List(#(String, Option(String))),
+    unavailable: List(#(String, String)),
     sign_in: List(String),
     warnings: List(String),
   )
@@ -212,9 +213,8 @@ pub fn describe(
   let unavailable =
     list.filter_map(offline, fn(server) {
       case server.2 {
-        NeedsSignIn(_) -> Error(Nil)
-        Incompatible(reason) -> Ok(#(server.0, Some(reason)))
-        _ -> Ok(#(server.0, None))
+        Unavailable(failure) -> Ok(#(server.0, failure.reason))
+        NeedsSignIn(_) | Invalid(_) -> Error(Nil)
       }
     })
   Described(
@@ -226,17 +226,13 @@ pub fn describe(
   )
 }
 
-/// The session's warning for a server that did not connect.
-pub fn unavailable_warning(server: #(String, Option(String))) -> String {
-  let why = case server.1 {
-    Some(reason) -> " (" <> reason <> ")"
-    None -> ""
-  }
+/// The session's warning for a server that did not connect, and why.
+pub fn unavailable_warning(server: #(String, String)) -> String {
   "MCP server '"
   <> server.0
-  <> "' is unavailable"
-  <> why
-  <> "; its tools join the session once it connects"
+  <> "' is unavailable ("
+  <> server.1
+  <> "); its tools join the session once it connects"
 }
 
 fn sign_in_reasons(offline: List(Offline)) -> List(#(String, String)) {
