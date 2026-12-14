@@ -491,8 +491,11 @@ pub fn isolated() -> Nil {
   let assert Ok(last) = list.last(h.transcript(a))
   assert last.input == types.User("BLOCK-zq")
   // What a hook adds to a prompt is read right after it.
+  // The agent reads the blocked message too, as something the session
+  // recorded since its last turn: it stays in the transcript.
   turn(a, "CONTEXT-zq")
-  let assert Ok(["CONTEXT-zq", added]) = list.last(prompts(peer))
+  let assert Ok([blocked, "CONTEXT-zq", added]) = list.last(prompts(peer))
+  assert string.contains(blocked, "BLOCK-zq")
   assert string.contains(added, "HOOKED-zq")
   // A hook that holds the turn as it would end gets it one more prompt.
   turn(a, "hold-zq")
@@ -519,6 +522,20 @@ pub fn isolated() -> Nil {
   let assert Ok(last) = list.last(h.transcript(a))
   assert said(last.input) == "it printed 8"
   io.println("switched")
+
+  // What the session records while the agent rests reaches the agent with
+  // its next turn, ahead of the turn's own words, and only once. Here it
+  // is the note of a switch made while the session was idle.
+  assert session.switch_model(a.session, "tester", "agent", "large")
+    == Ok(False)
+  turn(a, "after the switch")
+  let assert Ok([since, "after the switch"]) = list.last(prompts(peer))
+  assert string.contains(since, "since-your-last-turn")
+  assert string.contains(since, "agent/small to agent/large")
+  assert !string.contains(since, "it printed 8")
+  turn(a, "once more")
+  assert list.last(prompts(peer)) == Ok(["once more"])
+  io.println("told since")
 
   // A request outside a turn goes to the fallback profile, as its model.
   let _ = session.generate_title(a.session)

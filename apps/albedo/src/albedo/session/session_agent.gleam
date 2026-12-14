@@ -210,10 +210,9 @@ fn converse(
     Error(keeper.Stopped) -> Error(RunFailed("cancelled"))
     Error(keeper.Failed(why)) -> Error(RunFailed(why))
   })
-  use earlier <- result.try(case opened.fresh {
-    True -> earlier(turn, instructions, upper) |> result.map_error(RunFailed)
-    False -> Ok(None)
-  })
+  use earlier <- result.try(
+    lead(turn, opened, instructions, upper) |> result.map_error(RunFailed),
+  )
   case prompt.blocks(list.append(turn.inputs, added), opened.about.pictures) {
     [] -> Error(RunFailed("the turn opened with nothing to send its agent"))
     said -> {
@@ -368,16 +367,18 @@ fn launch(
   }
 }
 
-/// The session's turns before this one, as text for a conversation that
-/// holds none of them: what the compaction strategy's saved state makes of
-/// the history, without compacting. None for a session that had none.
-fn earlier(
+/// What goes ahead of the turn's own rows. A conversation that holds none
+/// of the session's turns is given them, as the compaction strategy's saved
+/// state makes of the history, without compacting. One that holds them is
+/// given the rows written since it last read the transcript.
+fn lead(
   turn: Turn,
+  opened: keeper.Opened,
   instructions: String,
   upper: Int,
 ) -> Result(Option(String), String) {
   let host = turn.tools.host
-  use opened <- result.try(session_history.opening(
+  use read <- result.try(session_history.opening(
     runtime.ledger(host),
     turn.session,
     turn.profile,
@@ -386,24 +387,44 @@ fn earlier(
     None,
     None,
   ))
-  let before =
-    without(opened.entries, list.reverse(turn.inputs)) |> list.reverse
-  case result_view.request_entries(before, result_view.fresh()).0 {
-    [] -> Ok(None)
-    history ->
-      runtime.project_view_scoped(
-        host,
-        turn.tools.prepared,
-        turn.choice.model,
-        types.protocol_name(turn.protocol) <> "::" <> turn.choice.model,
-        None,
-        instructions,
-        history,
-        None,
-        None,
-      )
-      |> result.map(fn(view) { prompt.history(view.inputs) })
+  let before = without(read.entries, list.reverse(turn.inputs))
+  case opened.fresh, opened.through {
+    True, _ ->
+      case request_inputs(list.reverse(before)) {
+        [] -> Ok(None)
+        history ->
+          runtime.project_view_scoped(
+            host,
+            turn.tools.prepared,
+            turn.choice.model,
+            types.protocol_name(turn.protocol) <> "::" <> turn.choice.model,
+            None,
+            instructions,
+            history,
+            None,
+            None,
+          )
+          |> result.map(fn(view) { prompt.history(view.inputs) })
+      }
+    False, Some(through) ->
+      list.take_while(before, fn(entry) {
+        case entry.source {
+          Some(transcript.SourceRef(seq:, ..)) -> seq > through
+          None -> False
+        }
+      })
+      |> list.reverse
+      |> request_inputs
+      |> prompt.since
+      |> Ok
+    // A conversation saved before turns recorded how far it read.
+    False, None -> Ok(None)
   }
+}
+
+/// `entries`, oldest first, as a request carries them.
+fn request_inputs(entries: List(transcript.Entry)) -> List(types.Input) {
+  result_view.request_entries(entries, result_view.fresh()).0
 }
 
 /// `newest_first` without the turn's own opening rows at its head.

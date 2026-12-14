@@ -85,6 +85,20 @@ pub fn a_session_with_nothing_said_has_no_earlier_conversation_test() -> Nil {
   assert prompt.history([]) == None
 }
 
+pub fn what_was_recorded_since_reads_in_order_test() -> Nil {
+  assert prompt.since([]) == None
+  // A row with nothing to read says nothing here either.
+  assert prompt.since([types.Assistant("")]) == None
+  let assert Some(text) =
+    prompt.since([
+      types.ToolOutput("c9", "interrupted", []),
+      types.User("the person ran: ls"),
+    ])
+  let assert [_, body, _] = string.split(text, "since-your-last-turn>")
+  let assert Ok(#(first, _)) = string.split_once(body, "the person ran: ls")
+  assert string.contains(first, "c9]\ninterrupted")
+}
+
 pub fn what_leads_a_prompt_comes_before_it_test() -> Nil {
   let own = [wire.Text("now")]
   assert prompt.led(None, None, own) == own
