@@ -1908,6 +1908,41 @@ export async function startLogin(
   );
 }
 
+export type EditorServer = components['schemas']['ACPMCPServerState'];
+
+/**
+ * Starts the sign-in of an ACP session's editor MCP server by its name, at a
+ * fresh id, in the browser flow, the only one it offers; the login names the
+ * server by its origin, never its URL.
+ */
+export async function startEditorServerSignIn(
+  sessionId: string,
+  server: string,
+): Promise<Login> {
+  return unwrap(
+    await apiClient.PUT('/sessions/{session_id}/acp-mcp-sign-ins/{login_id}', {
+      params: { path: { session_id: sessionId, login_id: uuidv7() } },
+      body: { server },
+    }),
+  );
+}
+
+/**
+ * Signs out the sign-in an ACP session's editor MCP server uses: its
+ * workspace's, so sessions of that workspace sharing the URL lose it too.
+ */
+export async function signOutEditorServer(
+  sessionId: string,
+  server: string,
+): Promise<void> {
+  unwrap(
+    await apiClient.DELETE(
+      '/sessions/{session_id}/acp-mcp-servers/{name}/sign-in',
+      { params: { path: { session_id: sessionId, name: server } } },
+    ),
+  );
+}
+
 /** Hands the daemon a pasted callback URL or code for a manual sign-in. */
 export async function answerLogin(
   id: string,

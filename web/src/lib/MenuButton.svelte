@@ -5,13 +5,15 @@
   // A title-bar icon that lists things: the session's background jobs, the
   // artifacts it made, the agents it started. The list closes on a pick, a click elsewhere or Escape;
   // `up` opens it above the icon, for the phone's composer; `inline` renders the list
-  // straight into the body of an undocked chip window.
+  // straight into the body of an undocked chip window. `grow` lets rows several lines
+  // tall fill the room the window gives, where other lists stop at 260px and scroll.
   let {
     label,
     count = 0,
     live = false,
     up = false,
     inline = false,
+    grow = false,
     open = $bindable(false),
     icon,
     children,
@@ -21,6 +23,7 @@
     live?: boolean;
     up?: boolean;
     inline?: boolean;
+    grow?: boolean;
     open?: boolean;
     icon: Snippet;
     children: Snippet;
@@ -47,7 +50,16 @@
       {@render icon()}
       {#if count}<span class="count">{count}</span>{/if}
     </button>
-    <Menu bind:open host={element} {label} as="ul" role="list" {up} start={up}>
+    <Menu
+      bind:open
+      host={element}
+      {label}
+      as="ul"
+      role="list"
+      {up}
+      start={up}
+      {grow}
+    >
       {@render children()}
     </Menu>
   </span>

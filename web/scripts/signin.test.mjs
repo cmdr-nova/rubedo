@@ -218,6 +218,39 @@ test('device instructions stay visible when polling reports progress', async () 
   assert.equal(signIn.progress, 'waiting for authorization');
   signIn.stop();
 });
+
+// An editor server's sign-in starts by its session and name, through the
+// flow's `begin`, never PUT /auth/logins; it is followed and cancelled at
+// /auth/logins like any other.
+test('a flow with its own begin starts there and is followed like any other', async () => {
+  api.reset();
+  opened.length = 0;
+  const begun = [];
+  const done = [];
+  const signIn = new SignInFlow(
+    () => ({ id: 'mcp-editor:https://docs.example', flows: ['browser'] }),
+    (accounts) => done.push(accounts),
+    (provider, how) => {
+      begun.push({ provider: provider.id, how });
+      return Promise.resolve(login('editor'));
+    },
+  );
+  signIn.start();
+  await settle();
+  assert.deepEqual(begun, [
+    { provider: 'mcp-editor:https://docs.example', how: 'browser' },
+  ]);
+  assert.deepEqual(api.calls.starts, [], 'it must not start PUT /auth/logins');
+  assert.deepEqual(opened, ['https://sign.in/editor']);
+  api.calls.reads[0].resolve({
+    ...login('editor'),
+    state: 'complete',
+    accounts: [],
+  });
+  await settle();
+  assert.deepEqual(done, [[]]);
+});
+
 test('a login that ended as it started says why at once, opening nothing and polling nothing', async () => {
   const { signIn, done } = flow();
   signIn.start();

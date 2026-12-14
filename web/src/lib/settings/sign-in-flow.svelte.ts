@@ -4,6 +4,7 @@ import {
   readLogin,
   startLogin,
   type Account,
+  type Login,
   type LoginProvider,
 } from '../api';
 import { safeHref } from '../markdown';
@@ -31,13 +32,26 @@ export class SignInFlow {
   #live: string | null = null;
   #provider: () => LoginProvider;
   #ondone: (accounts: Account[]) => void;
+  #begin: (
+    provider: LoginProvider,
+    flow: 'browser' | 'manual',
+  ) => Promise<Login>;
 
+  /**
+   * `begin` starts the daemon's login; by default PUT /auth/logins for the
+   * provider's id, while an editor server's starts by the session and name.
+   */
   constructor(
     provider: () => LoginProvider,
     ondone: (accounts: Account[]) => void,
+    begin: (
+      provider: LoginProvider,
+      flow: 'browser' | 'manual',
+    ) => Promise<Login> = (provider, flow) => startLogin(provider.id, flow),
   ) {
     this.#provider = provider;
     this.#ondone = ondone;
+    this.#begin = begin;
   }
 
   /**
@@ -60,8 +74,8 @@ export class SignInFlow {
     this.problem = '';
     try {
       const provider = this.#provider();
-      const login = await startLogin(
-        provider.id,
+      const login = await this.#begin(
+        provider,
         this.codeAlone ? 'manual' : 'browser',
       );
       if (mine !== this.#attempt) {

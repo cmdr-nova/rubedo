@@ -14,6 +14,7 @@
     start = false,
     float = false,
     wide = false,
+    grow = false,
     onclick,
     children,
   }: {
@@ -27,6 +28,8 @@
     float?: boolean;
     /** for a pane that holds its own content, like a search, rather than rows */
     wide?: boolean;
+    /** for rows several lines tall: grows to the room the window gives, not to 260px */
+    grow?: boolean;
     onclick?: (event: MouseEvent) => void;
     children: Snippet;
   } = $props();
@@ -102,6 +105,7 @@
     class:start
     class:float
     class:wide
+    class:grow
     {role}
     tabindex="-1"
     aria-label={label}
@@ -148,6 +152,9 @@
   .menu-pane.up {
     top: auto;
     bottom: calc(100% + 6px);
+  }
+  .menu-pane.grow {
+    max-height: none;
   }
   .menu-pane.wide {
     width: min(400px, calc(100vw - 24px));

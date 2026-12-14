@@ -14,6 +14,7 @@
   import ArtifactsButton from '../ArtifactsButton.svelte';
   import SkillsButton from '../SkillsButton.svelte';
   import JobsButton from '../JobsButton.svelte';
+  import EditorServersButton from '../EditorServersButton.svelte';
   import { sessions } from '../sessions.svelte';
   import BrowsersButton from '../BrowsersButton.svelte';
   import WindowFrame from './WindowFrame.svelte';
@@ -140,6 +141,16 @@
         up={under}
         onopen={({ browserId, targetId }) =>
           board?.openBrowser(data.sessionId, id, browserId, targetId)}
+      />
+    </span>
+  {/if}
+  {#if under === prefs.compactBars && session?.acp}
+    <span class="chip-slot nodrag">
+      <EditorServersButton
+        sessionId={data.sessionId}
+        acp
+        busy={working}
+        up={under}
       />
     </span>
   {/if}

@@ -1423,6 +1423,43 @@ its level with a colon. IDs and catalog names both remain searchable, and IDs
 appear in model row tooltips. [Models](models.md#reasoning-defaults) owns
 persisted choices and provider resolution.
 
+## Editor MCP servers
+
+[`EditorServersButton.svelte`](../web/src/lib/EditorServersButton.svelte) lists
+the MCP servers an ACP session's editor supplied, read from `acp.mcp_servers` of
+`GET /sessions/{id}` when the session's work stops and when the list opens. It
+shows for an ACP session with at least one such server, in the chat's title bar,
+a canvas window's chips and the phone's chat header, and counts the servers that
+need a sign-in. Its list grows with its rows up to the room the window gives and
+scrolls past that (`MenuButton`'s `grow`; other lists stop at 260 px).
+
+Each row names the server, its kind and its origin (never its URL), then the
+daemon's `availability.reason` word for word when the server is `unavailable` (a
+refused credential, a stdio command that is not a file); `unknown` and `open`
+add nothing. Below that is where its sign-in stands and the workspace it belongs
+to, with home shown as `~`, with the issuer once known
+([`editor-servers.ts`](../web/src/lib/editor-servers.ts)). Every HTTP server
+whose `auth` is neither null nor `unavailable` offers **sign in** (**sign in
+again** once signed in, and **sign out** while albedo keeps its record,
+`auth.stored`); a server the editor gave an `Authorization` header has no `auth`
+and offers neither, and one albedo does not sign in to here says why. Sign in
+starts `PUT /sessions/{id}/acp-mcp-sign-ins/{login_id}` through a `SignInFlow`
+whose `begin` names the session and server, opens the authorization link, and
+follows the login at `/auth/logins/{login_id}` as the settings card does for a
+configured server. A login that ended as it started, as a refused client
+registration does, shows why at once and opens nothing. The row shows its
+progress with a link to open by hand and **cancel**. Sign out is
+`DELETE /sessions/{id}/acp-mcp-servers/{name}/sign-in`, which ends the sign-in
+of that workspace and URL for every session sharing them. A finished sign-in or
+sign-out reads the list again.
+
+`SignIns` in `editor-servers.ts` keeps the running sign-ins by server name and
+origin. A refresh stops the sign-in of a server that left the list, changed
+origin or stopped offering one; another session, or the session leaving ACP,
+stops them all and clears the list, notices and errors; a sign-in left running
+when the view unmounts is cancelled, closing the daemon's callback listener. See
+[ACP](acp.md#mcp-overlays).
+
 ## Menus
 
 [`Menu.svelte`](../web/src/lib/Menu.svelte) is the shared dropdown used for the
@@ -1435,10 +1472,13 @@ navigation, and returning focus to its button. Opening a menu focuses the pane
 rather than a row so a click shows no focus ring unless an inner control already
 took focus.
 
-The `wide` mode gives a pane holding custom content instead of rows, such as the
-desktop model picker's search, the same look without fixed row sizing. Use
-`Menu.svelte` for any new dropdown instead of styling another pane. The fold
-pane of a control row and the phone's model sheet are not menus.
+A list's pane stops at 260 px and scrolls; `grow` (through `MenuButton`) lifts
+that cap for rows several lines tall, and the pane then takes the room its
+clipping window gives. The `wide` mode gives a pane holding custom content
+instead of rows, such as the desktop model picker's search, the same look
+without fixed row sizing. Use `Menu.svelte` for any new dropdown instead of
+styling another pane. The fold pane of a control row and the phone's model sheet
+are not menus.
 
 ## Scrolling tiles
 

@@ -135,6 +135,7 @@
   import ArtifactsButton from '../ArtifactsButton.svelte';
   import SkillsButton from '../SkillsButton.svelte';
   import JobsButton from '../JobsButton.svelte';
+  import EditorServersButton from '../EditorServersButton.svelte';
   import { headline } from '../jobs.svelte';
   import BrowsersButton from '../BrowsersButton.svelte';
   import MenuButton from '../MenuButton.svelte';
@@ -1599,6 +1600,11 @@
             })}
         />
         <SkillsButton {sessionId} busy={running} />
+        <EditorServersButton
+          {sessionId}
+          acp={session?.acp !== undefined}
+          busy={running}
+        />
         <JobsButton
           {sessionId}
           onopen={(job) => {
@@ -2383,6 +2389,12 @@
     up
     onopen={({ browserId, targetId }) =>
       onopen?.({ kind: 'browser', browserId, targetId })}
+  />
+  <EditorServersButton
+    {sessionId}
+    acp={session?.acp !== undefined}
+    busy={running}
+    up
   />
   <JobsButton {sessionId} up onopen={(job) => onopen?.({ kind: 'job', job })} />
   <button
