@@ -3,8 +3,9 @@
 //// It catches the wiring no unit sees: a turn that reaches albedo's own
 //// model loop instead of the agent, rows committed out of order, an agent
 //// started again each turn, history a new conversation is not given, a
-//// restart that resumes what only the agent could continue, and requests
-//// outside a turn that reach the agent's stub instead of the fallback.
+//// restart that resumes what only the agent could continue, requests
+//// outside a turn that reach the agent's stub instead of the fallback, and
+//// an event from outside that gets no recorded answer.
 //// The listener's port and the kernel budget are VM-wide, so it runs in a
 //// VM of its own.
 
@@ -23,6 +24,7 @@ import albedo/session/session_fixture
 import albedo/session/session_provider
 import albedo/session/turn as queued
 import albedo/storage/agent_conversations
+import albedo/storage/mail
 import albedo/support/agent_peer
 import albedo/support/fresh_vm
 import albedo/support/scratch
@@ -37,6 +39,8 @@ import albedo_protect
 import albedo_sdk/extension
 import albedo_sdk/history
 import albedo_sdk/hook
+import albedo_sdk/input
+import albedo_sdk/letter
 import albedo_sdk/message_content
 import albedo_sdk/profiles
 import albedo_sdk/session_info
@@ -118,8 +122,10 @@ fn native(asked: Subject(Asked)) -> extension.Extension {
 }
 
 /// Hooks around a turn: a prompt naming BLOCK-zq is blocked, one naming
-/// CONTEXT-zq gets context, and a reply naming hold-zq is held once.
-fn gate() -> extension.Extension {
+/// CONTEXT-zq gets context, and a reply naming hold-zq is held once. It
+/// also records the answers of turns an outside event opened alone, as an
+/// extension that delivers them would, and reports each to `answers`.
+fn gate(answers: Subject(extension.ExternalAnswer)) -> extension.Extension {
   extension.Extension(
     "gate",
     "hooks for the agent turn test",
@@ -143,6 +149,10 @@ fn gate() -> extension.Extension {
             }
           _ -> hook.proceed
         }
+      }),
+      extension.ExternalAnswerPlugin(fn(_, answer) {
+        process.send(answers, answer)
+        Ok(Nil)
       }),
     ],
     extension.no_initialise,
@@ -384,7 +394,8 @@ pub fn isolated() -> Nil {
       bit_array.from_string(json.to_string(config)),
     )
   let asked = process.new_subject()
-  let installed = [native(asked), albedo_ext_acp.extension(), gate()]
+  let answers = process.new_subject()
+  let installed = [native(asked), albedo_ext_acp.extension(), gate(answers)]
   let assert Ok(host) =
     runtime.start_with_config(
       home <> "/albedo.db",
@@ -491,6 +502,30 @@ pub fn isolated() -> Nil {
     }
   })
   io.println("rode along")
+
+  // An event from outside that opens a turn alone is answered with the
+  // agent's reply, recorded as the turn ends. A person's own turn records
+  // none.
+  assert process.receive(answers, 0) == Error(Nil)
+  let assert Ok(True) =
+    mail.post_input(
+      ledger,
+      input.Input(
+        "a",
+        input.Outside("outside"),
+        letter.Event,
+        "EVENT-zq",
+        "EVENT-zq",
+        letter.Alone,
+        input.Once("letter-zq"),
+      ),
+    )
+  let assert Ok(extension.ExternalAnswer("a", "letter-zq", reply)) =
+    process.receive(answers, 60_000)
+  assert string.starts_with(reply, "heard ")
+    && string.contains(reply, "EVENT-zq")
+  rest(a, 1200)
+  io.println("answered an event")
 
   // A cell that ends the turn (`end_turn()`) ends it: the agent is cancelled
   // as it reads the cell's result, and what it says after is not stored.

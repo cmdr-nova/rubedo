@@ -757,6 +757,7 @@ fn agent_turn(
     profile: state.info.provider,
     protocol: state.info.protocol,
     inputs: session_submission.inputs(state.active_submissions),
+    external_answer: worker.external_answer,
     tools: tool_step.ToolStep(
       host: worker.host,
       prepared: worker.prepared,

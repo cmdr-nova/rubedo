@@ -156,8 +156,9 @@ pub type Boundary {
 
 /// How a turn ended without failing.
 pub type Ended {
-  /// The agent finished it. The text answers an input that asked for one
-  /// outside the transcript, and no turn here has one yet.
+  /// The agent finished it. `answer` is its last reply, for an input that
+  /// asked for one outside the transcript: None when it said nothing, or a
+  /// cell ended the turn without a reply.
   Finished(answer: Option(String))
   /// The session left the agent at a request boundary (`Gone`): the python
   /// result is stored and answered, the agent's prompt is cancelled, and
@@ -820,9 +821,17 @@ fn finished(state: State, used: Option(wire.Usage)) -> Result(Ended, Failure) {
       use state <- result.try(steered(state))
       case state.open {
         True -> loop(state)
-        False -> held(state, reply, fn() { Ok(Finished(None)) })
+        False -> held(state, reply, fn() { Ok(Finished(spoken(reply))) })
       }
     }
+  }
+}
+
+/// `reply` as what a turn answers with, when it says anything.
+fn spoken(reply: String) -> Option(String) {
+  case string.trim(reply) {
+    "" -> None
+    _ -> Some(reply)
   }
 }
 

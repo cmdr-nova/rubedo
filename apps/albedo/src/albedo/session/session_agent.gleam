@@ -90,6 +90,9 @@ pub type Turn {
     protocol: types.Protocol,
     /// What opened the turn.
     inputs: List(types.Input),
+    /// Whether the turn answers an input that came alone from outside the
+    /// transcript, which is given the agent's last reply.
+    external_answer: Bool,
     tools: ToolStep,
     /// Reads the session's settings again where a model's request would be
     /// built (`session_run`'s `refresh_fn`).
@@ -123,7 +126,8 @@ pub type Turn {
 
 /// How an agent's turn ended without failing.
 pub type Ended {
-  /// The agent finished it.
+  /// The agent finished it. `answer` is its last reply, when the turn
+  /// answers an input from outside the transcript.
   Done(answer: Option(String))
   /// A model switch took the session to a profile this agent does not run.
   /// The model loop goes on from `selection`, at `step`: 0 before the turn
@@ -271,7 +275,13 @@ fn converse(
         None -> Nil
       }
       case ended, process.receive(left, 0) {
-        Ok(driver.Finished(answer)), _ -> Ok(Done(answer))
+        Ok(driver.Finished(answer)), _ ->
+          Ok(
+            Done(case turn.external_answer {
+              True -> answer
+              False -> None
+            }),
+          )
         Ok(driver.Left), Ok(selection) -> Ok(Native(selection, 1))
         Ok(driver.Left), Error(Nil) ->
           Error(RunFailed("the session left its agent mid-turn"))

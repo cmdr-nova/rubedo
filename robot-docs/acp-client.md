@@ -291,6 +291,11 @@ stored and before the agent reads it.
 Each time a prompt ends, its text is stored as a final answer before anything
 else is sent. A turn that goes on stores a further answer.
 
+A turn that an event from outside opened alone answers that event with the
+agent's last reply (`driver.Finished`), which the session records through the
+[external answer recorders](plugins.md) as it does a model's reply. A turn a
+cell ended with `end_turn()`, or whose last prompt got no text, records none.
+
 ## Usage and context
 
 Each prompt the agent answers is one `provider_requests` row of kind `turn`
@@ -420,8 +425,6 @@ process and resumes the saved conversation.
 
 - It sends no request of Albedo's, so extensions hear no `CallSent`, and its
   request rows match no request Albedo builds.
-- It answers no input outside the transcript: an isolated external event gets no
-  recorded answer.
 - It does not read history a `/shake` rewrote. The agent keeps what it was sent.
 - Permission requests are answered with the `allow_once` option
   (`driver.allow_once`).
