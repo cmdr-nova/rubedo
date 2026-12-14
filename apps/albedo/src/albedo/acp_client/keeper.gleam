@@ -18,6 +18,7 @@ import albedo/storage/agent_conversations.{
 import albedo_bytes/ids
 import albedo_clock
 import albedo_sdk/store
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
@@ -36,6 +37,8 @@ const initialize_wait_ms = 30_000
 const conversation_wait_ms = 120_000
 
 const option_wait_ms = 30_000
+
+const close_wait_ms = 5000
 
 /// How long an agent that already answered everything may take to say so.
 const quiet_wait_ms = 250
@@ -111,6 +114,7 @@ type Message {
   Open(Spec, Subject(Result(Opened, String)))
   OpenScratch(Spec, Subject(Result(Scratch, String)))
   Retire(store.Store, String)
+  Dismiss(conversation: String)
   Told
   Reported(Context)
   Settled(through: Int)
@@ -142,6 +146,8 @@ type Running {
     launch: connection.Launch,
     about: wire.Agent,
     held: Option(Held),
+    /// Scratch conversations opened in the agent and not dismissed yet.
+    asides: List(String),
   )
 }
 
@@ -226,9 +232,16 @@ pub fn scratch(keeper: Keeper, spec: Spec) -> Result(Scratch, Failure) {
 
 /// Forgets `session`'s conversation: its saved row, and the one held open.
 /// The session's next `open` begins a new one, which holds none of its
-/// turns. The agent keeps the old conversation; nothing reads it again.
+/// turns. A running agent that takes `session/close` is told to close the
+/// old one, since nothing reads it again.
 pub fn retire(keeper: Keeper, ledger: store.Store, session: String) -> Nil {
   process.send(keeper.subject, Retire(ledger, session))
+}
+
+/// Says a scratch conversation was asked what it was opened for, so an
+/// agent that takes `session/close` is told to close it.
+pub fn dismiss(keeper: Keeper, scratch: Scratch) -> Nil {
+  process.send(keeper.subject, Dismiss(scratch.conversation))
 }
 
 /// Says the agent took the first prompt a turn sent the conversation `open`
@@ -329,19 +342,48 @@ fn noted(state: State, told: Message) -> State {
       heard(state, event)
       state
     }
-    Retire(ledger, session) -> {
-      // A row that stays is the old conversation resumed by the next turn,
-      // which is what a failed forget leaves.
-      let _forgotten = agent_conversations.forget(ledger, session)
-      State(
-        ..state,
-        running: option.map(state.running, fn(running) {
-          Running(..running, held: None)
-        }),
-        unfolded: None,
-      )
-    }
+    Retire(ledger, session) -> retired(state, ledger, session)
+    Dismiss(conversation) -> dismissed(state, conversation)
     Close | OwnerDown | Open(..) | OpenScratch(..) -> state
+  }
+}
+
+/// `state` without `session`'s conversation: its row is deleted, and a
+/// running agent is told to close it.
+fn retired(state: State, ledger: store.Store, session: String) -> State {
+  let conversation = case state.running {
+    Some(Running(held: Some(held), ..)) -> Some(held.conversation.id)
+    _ ->
+      agent_conversations.load(ledger, session)
+      |> result.unwrap(None)
+      |> option.map(fn(saved) { saved.id })
+  }
+  // A row that stays is the old conversation resumed by the next turn,
+  // which is what a failed forget leaves.
+  let _forgotten = agent_conversations.forget(ledger, session)
+  case state.running, conversation {
+    Some(running), Some(conversation) -> closed(state, running, conversation)
+    _, _ -> Nil
+  }
+  State(
+    ..state,
+    running: option.map(state.running, fn(running) {
+      Running(..running, held: None)
+    }),
+    unfolded: None,
+  )
+}
+
+/// `state` after a scratch conversation was asked its question.
+fn dismissed(state: State, conversation: String) -> State {
+  case state.running {
+    None -> state
+    Some(running) -> {
+      let #(mine, others) =
+        list.partition(running.asides, fn(aside) { aside == conversation })
+      list.each(mine, closed(state, running, _))
+      State(..state, running: Some(Running(..running, asides: others)))
+    }
   }
 }
 
@@ -393,7 +435,7 @@ fn opened(state: State, spec: Spec) -> #(State, Result(Opened, String)) {
     Some(running) if running.launch != spec.launch -> replaced(state, running)
     Some(running) ->
       case drained(state, running) {
-        True -> state
+        True -> State(..state, running: Some(Running(..running, asides: [])))
         False -> replaced(state, running)
       }
     None -> state
@@ -450,6 +492,9 @@ fn replaced(state: State, running: Running) -> State {
 /// cancelled here. False for an agent that does not answer in time.
 fn drained(state: State, running: Running) -> Bool {
   connection.listen(running.agent, state.events)
+  // A scratch conversation nobody dismissed was being asked by a worker
+  // that died. Closing it stops its prompt.
+  list.each(running.asides, closed(state, running, _))
   let quiet = connection.quiet(running.agent)
   case hushed(state, running, quiet, quiet_wait_ms) {
     True -> True
@@ -549,8 +594,13 @@ fn scratched(state: State, spec: Spec) -> #(State, Result(Scratch, String)) {
           list.length(spec.wanted),
         )
       }
+      // One that could not be held to the settings is asked nothing.
+      let asides = case begun {
+        Ok(held) -> [held.conversation.id, ..running.asides]
+        Error(_) -> running.asides
+      }
       #(
-        State(..state, running: Some(running)),
+        State(..state, running: Some(Running(..running, asides:))),
         result.map(begun, fn(held) {
           Scratch(running.agent, held.conversation.id)
         }),
@@ -596,13 +646,16 @@ fn started(state: State, spec: Spec) -> Result(Running, String) {
       }
       case greeted {
         Ok(about) ->
-          Ok(Running(
-            agent:,
-            down: process.monitor(connection.pid(agent)),
-            launch: spec.launch,
-            about:,
-            held: None,
-          ))
+          Ok(
+            Running(
+              agent:,
+              down: process.monitor(connection.pid(agent)),
+              launch: spec.launch,
+              about:,
+              held: None,
+              asides: [],
+            ),
+          )
         Error(why) -> {
           connection.close(agent)
           Error(why)
@@ -714,6 +767,21 @@ fn begun(state: State, running: Running, spec: Spec) -> Result(Held, String) {
     spec.session,
     False,
   )
+}
+
+/// Tells an agent that takes `session/close` to close `conversation`: the
+/// agent stops what it was doing there and frees what it held open for it.
+/// Nothing depends on the answer.
+fn closed(state: State, running: Running, conversation: String) -> Nil {
+  use <- bool.guard(!running.about.closes, Nil)
+  let _answer =
+    connection.call(
+      running.agent,
+      wire.close_method,
+      wire.close_session(conversation),
+    )
+    |> await(state, running.agent, _, close_wait_ms)
+  Nil
 }
 
 /// `held` with each wanted setting that differed set, one at a time, since

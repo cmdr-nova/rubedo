@@ -204,8 +204,14 @@ For `flavor: "antigravity"`:
 5. The context blocks go in `_meta.antigravity.systemPrompt.append` of
    `session/new` and `session/resume`.
 
-Generated definitions are never deleted. Each distinct set of instructions
-leaves one directory under `<home>/acp/agents`.
+Each distinct set of instructions is one directory under `<home>/acp/agents`.
+Every turn marks the definition it launches with as used, by its file's
+modification time, and then removes the generated definitions no turn was
+launched with for a week (`agent_file.sweep`). The rule needs no record of which
+conversation or running agent uses which definition: a turn writes its
+definition again when it is missing, before the agent is started or reused, so a
+saved conversation whose definition was removed only costs its next turn a file.
+Directories whose names do not start with `albedo-` are left alone.
 
 For any other agent the instructions, the tool paragraph and the context blocks
 are one text. An agent that advertises `_meta.antigravity.systemPrompt.append`
@@ -357,8 +363,15 @@ publishes the compaction as the model loop does, and retires the conversation so
 the next turn opens one from the fold. PreCompact and PostCompact
 [hooks](hooks.md) run in both, since `preparation.prepare` asks them.
 
-The agent keeps a retired conversation and a scratch one in its own store.
-Albedo does not delete them.
+A conversation nothing reads again is closed with `session/close` when the agent
+advertises `sessionCapabilities.close`: a retired one (`keeper.retire`), the one
+a session held when its profile changed (`session_agent.release`), and a scratch
+one once it was asked (`keeper.dismiss`), or at the next turn when the worker
+that asked died first. Closing makes the agent stop work there and free what it
+holds open. ACP has no call that deletes a conversation, and `agy` 1.5.30 still
+lists and resumes one after closing it, so its store keeps them. A conversation
+of a session that was deleted or rewound while its agent was not running is not
+closed.
 
 ## Requests outside a turn
 

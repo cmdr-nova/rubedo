@@ -41,6 +41,7 @@ pub fn initialize_result_names_what_the_agent_takes_test() -> Nil {
       http_mcp: True,
       appends_system_prompt: True,
       resumes: True,
+      closes: True,
       forks: True,
       pictures: True,
       auth_methods: ["oauth-personal", "gemini-api-key", "agent-platform"],
@@ -49,7 +50,7 @@ pub fn initialize_result_names_what_the_agent_takes_test() -> Nil {
 
 pub fn an_agent_that_says_little_reads_as_taking_little_test() -> Nil {
   assert read("{\"protocolVersion\":1}", wire.agent())
-    == wire.Agent(1, "", "", False, False, False, False, False, [])
+    == wire.Agent(1, "", "", False, False, False, False, False, False, [])
 }
 
 pub fn resuming_names_the_conversation_and_gives_the_server_again_test() -> Nil {
@@ -268,6 +269,7 @@ pub fn request_params_carry_the_fields_the_agent_reads_test() -> Nil {
     )
     == Ok(["text", "image"])
   assert text(wire.cancel("s"), ["sessionId"]) == Ok("s")
+  assert text(wire.close_session("s"), ["sessionId"]) == Ok("s")
   assert text(wire.set_option("s", "model", "m"), ["configId"]) == Ok("model")
   assert text(wire.set_option("s", "model", "m"), ["value"]) == Ok("m")
   assert text(wire.selected("once"), ["outcome", "optionId"]) == Ok("once")
@@ -277,11 +279,12 @@ pub fn request_params_carry_the_fields_the_agent_reads_test() -> Nil {
       wire.new_session_method,
       wire.prompt_method,
       wire.cancel_method,
+      wire.close_method,
       wire.set_option_method,
     ]
     == [
       "initialize", "session/new", "session/prompt", "session/cancel",
-      "session/set_config_option",
+      "session/close", "session/set_config_option",
     ]
 }
 

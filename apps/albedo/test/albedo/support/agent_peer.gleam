@@ -71,6 +71,8 @@ for line in sys.stdin:
         takes = {'mcpCapabilities': {'http': os.environ.get('PEER_HTTP', '1') == '1'}, 'promptCapabilities': {'image': True}}
         if os.environ.get('PEER_RESUMES') == '1':
             takes['sessionCapabilities'] = {'resume': {}}
+        if os.environ.get('PEER_CLOSES') == '1':
+            takes.setdefault('sessionCapabilities', {})['close'] = {}
         if os.environ.get('PEER_APPENDS') == '1':
             takes['_meta'] = {'antigravity': {'systemPrompt': {'append': True}}}
         result(i, {'protocolVersion': 1, 'agentCapabilities': takes, 'agentInfo': {'name': 'peer', 'version': '0'}})
@@ -89,6 +91,10 @@ for line in sys.stdin:
             result(i, {'configOptions': options()})
         else:
             refuse(i, 'no such conversation')
+    elif method == 'session/close':
+        if p['sessionId'] in hanging:
+            result(hanging.pop(p['sessionId']), {'stopReason': 'cancelled'})
+        result(i, {})
     elif method == 'session/set_config_option':
         if p['value'] == 'refused':
             refuse(i, 'no such value')
@@ -152,8 +158,9 @@ pub fn install(directory: String) -> String {
 }
 
 /// A launch of the program installed in `directory`, which is also where it
-/// keeps its conversations and its log. `flags` are `PEER_RESUMES` and
-/// `PEER_APPENDS`, each `"1"` to advertise the capability.
+/// keeps its conversations and its log. `flags` are `PEER_RESUMES`,
+/// `PEER_CLOSES` and `PEER_APPENDS`, each `"1"` to advertise the
+/// capability.
 pub fn launch(
   directory: String,
   flags: List(#(String, String)),

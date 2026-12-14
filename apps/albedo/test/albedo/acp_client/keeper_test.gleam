@@ -326,6 +326,8 @@ pub fn isolated() -> Nil {
   let assert Ok(_) = keeper.open(solo, spec(host, fifth, resumes, "p", "large"))
   let assert Ok(Some(own)) = agent_conversations.load(ledger, "s")
   assert own.id == mine.conversation
+  // The agent does not say it closes conversations, so none was closed.
+  assert !list.contains(agent_peer.methods(fifth), "session/close")
   // A fold that failed is remembered from turn to turn.
   assert own.id == mine.conversation && mine.unfolded == None
   keeper.unfolded(solo, Some(backoff.Failed(900, 1)))
@@ -379,6 +381,33 @@ pub fn isolated() -> Nil {
   keeper.close(patient)
   io.println("drained")
 
+  // An agent that closes conversations is told to close the ones nothing
+  // reads again: a scratch conversation once it was asked, one whose worker
+  // died without saying so at the next turn, and a retired conversation.
+  let eighth = scratch.directory("albedo-keeper-peer-")
+  let closing = [#("PEER_CLOSES", "1"), ..resumes]
+  let tidy = keeper.start(process.self())
+  let assert Ok(main) =
+    keeper.open(tidy, spec(host, eighth, closing, "p", "large"))
+  keeper.told(tidy)
+  let assert Ok(asked) =
+    keeper.scratch(tidy, spec(host, eighth, closing, "p", "large"))
+  keeper.dismiss(tidy, asked)
+  let assert Ok(orphan) =
+    keeper.scratch(tidy, spec(host, eighth, closing, "p", "large"))
+  assert closed(eighth) == [asked.conversation]
+  let assert Ok(_) =
+    keeper.open(tidy, spec(host, eighth, closing, "p", "large"))
+  assert closed(eighth) == [asked.conversation, orphan.conversation]
+  keeper.retire(tidy, ledger, "s")
+  let assert Ok(renewed) =
+    keeper.open(tidy, spec(host, eighth, closing, "p", "large"))
+  assert renewed.fresh
+  assert closed(eighth)
+    == [asked.conversation, orphan.conversation, main.conversation]
+  keeper.close(tidy)
+  io.println("closed")
+
   // A profile whose model the agent refuses still learns what the agent
   // offers, since that is reported before any setting is asked for.
   let sixth = scratch.directory("albedo-keeper-peer-")
@@ -392,9 +421,20 @@ pub fn isolated() -> Nil {
 
   runtime.stop(host)
   list.each(
-    [first, second, third, fourth, fifth, sixth, seventh],
+    [first, second, third, fourth, fifth, sixth, seventh, eighth],
     scratch.cleanup,
   )
+}
+
+/// The conversations the peer was told to close, oldest first.
+fn closed(directory: String) -> List(String) {
+  agent_peer.heard(directory)
+  |> list.filter(fn(message) { message.0 == "session/close" })
+  |> list.map(fn(message) {
+    let assert Ok(id) =
+      decode.run(message.1, decode.at(["sessionId"], decode.string))
+    id
+  })
 }
 
 /// The text the agent has reported to `events` so far, oldest first.

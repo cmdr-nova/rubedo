@@ -291,9 +291,13 @@ fn standalone(
   case keeper.scratch(from.keeper, keeper.Spec(..from.spec, system: "")) {
     Error(keeper.Stopped) -> Error(ask.Stopped)
     Error(keeper.Failed(why)) -> Error(ask.Failed(why))
-    Ok(keeper.Scratch(agent, conversation)) ->
-      ask.ask(agent, conversation, [
-        wire.Text(prompt.summary(instructions, task, request.previous, rows)),
-      ])
+    Ok(keeper.Scratch(agent, conversation) as scratch) -> {
+      let answer =
+        ask.ask(agent, conversation, [
+          wire.Text(prompt.summary(instructions, task, request.previous, rows)),
+        ])
+      keeper.dismiss(from.keeper, scratch)
+      answer
+    }
   }
 }

@@ -21,6 +21,8 @@ pub const prompt_method = "session/prompt"
 
 pub const cancel_method = "session/cancel"
 
+pub const close_method = "session/close"
+
 pub const set_option_method = "session/set_config_option"
 
 pub const update_method = "session/update"
@@ -38,6 +40,8 @@ pub type Agent {
     /// Whether `session/new` takes `_meta.antigravity.systemPrompt.append`.
     appends_system_prompt: Bool,
     resumes: Bool,
+    /// Whether the agent takes `session/close`.
+    closes: Bool,
     forks: Bool,
     /// Whether a prompt may carry images.
     pictures: Bool,
@@ -98,6 +102,7 @@ pub fn agent() -> Decoder(Agent) {
     capability(["_meta", "antigravity", "systemPrompt", "append"]),
   )
   use resumes <- decode.then(capability(["sessionCapabilities", "resume"]))
+  use closes <- decode.then(capability(["sessionCapabilities", "close"]))
   use forks <- decode.then(capability(["sessionCapabilities", "fork"]))
   use pictures <- decode.then(capability(["promptCapabilities", "image"]))
   use auth_methods <- decode.optional_field(
@@ -112,6 +117,7 @@ pub fn agent() -> Decoder(Agent) {
     http_mcp:,
     appends_system_prompt:,
     resumes:,
+    closes:,
     forks:,
     pictures:,
     auth_methods:,
@@ -348,6 +354,12 @@ pub fn executor_error(reply: String) -> Option(String) {
     True -> Some(line)
     False -> None
   }
+}
+
+/// `session/close` params: the agent stops what `session` is doing and
+/// frees what it holds open for it.
+pub fn close_session(session: String) -> Json {
+  json.object([#("sessionId", json.string(session))])
 }
 
 /// `session/cancel` notification params.

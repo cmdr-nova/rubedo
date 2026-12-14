@@ -29,6 +29,7 @@ import albedo/session/session_state.{type State}
 import albedo/session/turn
 import albedo/storage/agent_conversations.{Context}
 import albedo/storage/requests
+import albedo_clock
 import albedo_env
 import albedo_env/log
 import albedo_model as types
@@ -59,7 +60,11 @@ pub fn keeper(state: State(message)) -> #(State(message), Keeper) {
 /// transcript.
 pub fn release(state: State(message)) -> State(message) {
   case state.agent {
-    Some(held) -> keeper.close(held)
+    // The keeper has its agent close the conversation before it ends.
+    Some(held) -> {
+      keeper.retire(held, runtime.ledger(state.host), state.info.id)
+      keeper.close(held)
+    }
     None -> Nil
   }
   case agent_conversations.forget(runtime.ledger(state.host), state.info.id) {
@@ -462,11 +467,15 @@ fn launch(
           "HOME is not set, so Antigravity's agent manifest could not be found",
         ),
       )
+      let directory = turn.home <> "/acp/agents"
+      let now = albedo_clock.system_ms() / 1000
       use _ <- result.map(agent_file.install(
-        turn.home <> "/acp/agents",
+        directory,
         home <> "/.gemini/config/agents.json",
         definition,
+        now,
       ))
+      let _removed = agent_file.sweep(directory, definition.name, now)
       #(
         list.append(turn.choice.arguments, ["--agent", definition.name]),
         context,
