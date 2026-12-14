@@ -122,6 +122,11 @@ fn named_authorization_server(
     },
   )
   use _ <- result.try(allowed_endpoint(server, issuer))
+  // RFC 8414 section 2: an issuer "has no query or fragment components".
+  use <- bool.guard(
+    when: result.map(uri.parse(issuer), fn(parsed) { parsed.query }) != Ok(None),
+    return: Error(Failed("the authorization server's issuer has a query")),
+  )
   use candidates <- result.try(metadata_locations(issuer))
   use metadata <- result.try(first_document(
     server,
@@ -254,6 +259,10 @@ fn usable_metadata(
       fn(key) {
         let value = protocol.field(metadata, key)
         case decode.run(value, decode.string) {
+          Ok(endpoint) if key == "authorization_endpoint" -> {
+            use _ <- result.try(allowed_endpoint(server, endpoint))
+            unset(endpoint)
+          }
           Ok(endpoint) -> allowed_endpoint(server, endpoint)
           Error(_) ->
             case key == "registration_endpoint" && value == term.json_null() {
@@ -278,6 +287,36 @@ fn usable_metadata(
         False -> Error(no_pkce)
       }
     Error(Nil) -> Error(no_pkce)
+  }
+}
+
+/// The parameters `oauth.authorize` adds to the authorization endpoint.
+const authorize_parameters = [
+  "response_type", "client_id", "redirect_uri", "state", "code_challenge",
+  "code_challenge_method", "resource", "scope",
+]
+
+/// Refuses an authorization endpoint whose query already holds a parameter
+/// albedo sets, in any case: a server that takes the first of repeated
+/// parameters would read the endpoint's instead (OAuth 2.1 section 3.1).
+fn unset(endpoint: String) -> Result(Nil, Failure) {
+  let names = case uri.parse(endpoint) {
+    Ok(uri.Uri(query: Some(query), ..)) ->
+      uri.parse_query(query)
+      |> result.map(list.map(_, fn(pair) { string.lowercase(pair.0) }))
+    Ok(_) -> Ok([])
+    Error(Nil) -> Error(Nil)
+  }
+  case names {
+    Ok(names) ->
+      case list.any(names, list.contains(authorize_parameters, _)) {
+        False -> Ok(Nil)
+        True ->
+          Error(Failed(
+            "the authorization endpoint already carries a parameter albedo sets",
+          ))
+      }
+    Error(Nil) -> Error(Failed("the authorization server named an invalid URL"))
   }
 }
 

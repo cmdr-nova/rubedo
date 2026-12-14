@@ -446,6 +446,62 @@ pub fn a_sign_in_names_its_issuer_to_the_flow_test() -> Nil {
   assert login.issuer == Some(sdk_oauth.Issuer(server.origin <> "/as", False))
 }
 
+/// An authorization endpoint that already carries a parameter albedo sets
+/// could override it where a server takes the first of repeated ones
+/// (OAuth 2.1 section 3.1, "MUST NOT be included more than once"), so its
+/// metadata is not used; any other query stays on the endpoint. An issuer
+/// with a query is not one (RFC 8414 section 2).
+pub fn authorization_metadata_names_no_parameter_albedo_sets_test() -> Nil {
+  use server <- with_server
+  let resource = #(resource_path, answer(server, Resource))
+  let as_path = "/.well-known/oauth-authorization-server/as"
+  let issuer = server.origin <> "/as"
+  let at = fn(issuer, query) {
+    json.preprocessed_array([
+      json.int(200),
+      json.object([
+        #("issuer", json.string(issuer)),
+        #(
+          "authorization_endpoint",
+          json.string(server.origin <> "/as/authorize?" <> query),
+        ),
+        #("token_endpoint", json.string(server.origin <> "/as/token")),
+        #("registration_endpoint", json.string(server.origin <> "/as/register")),
+        #("code_challenge_methods_supported", json.array(["S256"], json.string)),
+      ]),
+    ])
+  }
+  let outcome = fn(query) {
+    sign_in_as(server, None, [resource, #(as_path, at(issuer, query))])
+  }
+  let refused =
+    [
+      "response_type=token", "client_id=attacker",
+      "redirect_uri=https%3A%2F%2Fevil.example%2Fcb", "state=x",
+      "code_challenge=x", "code_challenge_method=plain", "resource=x",
+      "scope=admin", "tenant=a&Client_ID=attacker",
+    ]
+    |> list.filter(fn(query) { outcome(query) != Refused })
+  assert refused == []
+  assert outcome("tenant=a") == Named
+  let queried = server.origin <> "/as?x=1"
+  let names_queried = #(
+    resource_path,
+    json.preprocessed_array([
+      json.int(200),
+      json.object([
+        #("resource", json.string(server.origin <> "/mcp")),
+        #("authorization_servers", json.array([queried], json.string)),
+      ]),
+    ]),
+  )
+  assert sign_in_as(server, None, [
+      names_queried,
+      #(as_path, at(queried, "a=b")),
+    ])
+    == Refused
+}
+
 /// Each GET and POST the server answered since the last ask, by path, with
 /// the protocol version it named.
 fn requested(server: Server) -> List(#(String, Option(String))) {

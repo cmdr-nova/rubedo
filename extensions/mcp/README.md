@@ -131,23 +131,27 @@ host may reach an address its zone may name, or one that host resolved to when
 the sign-in started when every address it resolved to is in that address's zone,
 so its own name can be neither rebound into a more private zone nor given a more
 private address beside its public one. A server naming its own host with another
-port is not stopped. Without protected resource metadata there is no sign-in,
-except for a server whose settings pin `protocolVersion` to 2025-03-26 or
-2024-11-05 (`oauth_discovery.origin_sign_in_versions`). The version a server
-opens a connection with does not count: it is the server's own claim, and a
-modern server that refuses the modern probe and answers `initialize` as
-2025-03-26 would otherwise open this path. Such a server, when its well-known
-locations all answer 404 Not Found, signs in at its own origin: its RFC 8414
-metadata there, else the 2025-03-26 default endpoints `/authorize`, `/token`,
-and `/register`. Any other answer where no location holds a usable document
-(another status, a body that is not a JSON object, a document that fails its
-check, no answer) stops the sign-in, and so does metadata a 401 named that is
-not usable. The default endpoints inherit the server's scheme, so they are used
-over https, and over plain http only at a loopback address (`localhost`,
-`127.0.0.0/8`, `::1`) where a local server is tested; any other plain-http
-server without metadata is refused. The metadata requests at the origin carry
-`MCP-Protocol-Version` with the pinned version (2025-03-26 "Server Metadata
-Discovery Headers").
+port is not stopped. An issuer with a query is refused (RFC 8414 section 2), and
+so is metadata whose authorization endpoint already carries a parameter albedo
+sets (`response_type`, `client_id`, `redirect_uri`, `state`, `code_challenge`,
+`code_challenge_method`, `resource` or `scope`, in any case), which a server
+that takes the first of repeated parameters would read instead. Without
+protected resource metadata there is no sign-in, except for a server whose
+settings pin `protocolVersion` to 2025-03-26 or 2024-11-05
+(`oauth_discovery.origin_sign_in_versions`). The version a server opens a
+connection with does not count: it is the server's own claim, and a modern
+server that refuses the modern probe and answers `initialize` as 2025-03-26
+would otherwise open this path. Such a server, when its well-known locations all
+answer 404 Not Found, signs in at its own origin: its RFC 8414 metadata there,
+else the 2025-03-26 default endpoints `/authorize`, `/token`, and `/register`.
+Any other answer where no location holds a usable document (another status, a
+body that is not a JSON object, a document that fails its check, no answer)
+stops the sign-in, and so does metadata a 401 named that is not usable. The
+default endpoints inherit the server's scheme, so they are used over https, and
+over plain http only at a loopback address (`localhost`, `127.0.0.0/8`, `::1`)
+where a local server is tested; any other plain-http server without metadata is
+refused. The metadata requests at the origin carry `MCP-Protocol-Version` with
+the pinned version (2025-03-26 "Server Metadata Discovery Headers").
 
 A client the user configured (`oauthClient` in `creds.json`, the settings
 patch's `oauth_client`) is bound to one authorization server by its `issuer`
