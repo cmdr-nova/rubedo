@@ -657,6 +657,26 @@ pub fn a_mix_up_ends_the_sign_in_and_says_so_test() -> Nil {
   scratch.cleanup(root)
 }
 
+/// A callback whose state is not this attempt's is not exchanged: the flow
+/// waits on, and the callback with its own state signs in.
+pub fn a_callback_with_another_state_is_not_exchanged_test() -> Nil {
+  let #(root, _, home) = scratch.fixture()
+  let flows = service()
+  let login = ephemeral()
+  let #(id, flow) = start(flows, home, login)
+  let pairs = query(field(flow, "url"))
+  let assert Ok(redirect) = list.key_find(pairs, "redirect_uri")
+  let assert Ok(state) = list.key_find(pairs, "state")
+  let _ = fetch(redirect <> "?code=forged&state=not-" <> state)
+  assert fetch(redirect <> "?code=cb&state=" <> state)
+    == #(200, oauth_page.completed())
+  let complete = settle(flows, home, id, login, soon())
+  assert field(complete, "state") == "complete"
+  let assert [account] = auth_accounts.accounts(home, login)
+  assert account.label == "cb@example.com"
+  scratch.cleanup(root)
+}
+
 /// Its store writes can outlast eunit's default limit on a loaded CI disk.
 pub fn starting_and_cancelling_sign_ins_creates_no_atoms_test_() -> albedo_property.Timed {
   use <- albedo_property.within(30)
