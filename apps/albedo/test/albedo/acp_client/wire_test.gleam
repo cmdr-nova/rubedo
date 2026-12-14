@@ -52,6 +52,20 @@ pub fn an_agent_that_says_little_reads_as_taking_little_test() -> Nil {
     == wire.Agent(1, "", "", False, False, False, False, False, [])
 }
 
+pub fn resuming_names_the_conversation_and_gives_the_server_again_test() -> Nil {
+  let server = wire.HttpMcp("albedo", "http://127.0.0.1:1/mcp/t", [])
+  let fields = decode.dict(decode.string, decode.dynamic)
+  let assert Ok(opened) =
+    json.parse(json.to_string(wire.new_session("/w", [server], None)), fields)
+  let assert Ok(resumed) =
+    json.parse(
+      json.to_string(wire.resume_session("conv", "/w", [server], None)),
+      fields,
+    )
+  assert dict.get(resumed, "sessionId") == Ok(dynamic.string("conv"))
+  assert dict.delete(resumed, "sessionId") == opened
+}
+
 pub fn new_session_result_carries_its_options_test() -> Nil {
   let opened =
     read(

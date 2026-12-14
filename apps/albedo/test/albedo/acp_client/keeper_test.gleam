@@ -1,0 +1,253 @@
+//// The keeper of a session's agent, against a Python peer that plays one:
+//// when it starts the agent, which conversation it opens, what it asks the
+//// conversation to change, and when the agent ends. The MCP address a
+//// conversation is given comes from the listener's port, which is VM-wide,
+//// so the fixture runs in a VM of its own. A keeper that reused a
+//// conversation it should not, or opened one it need not, shows here as a
+//// request the peer was or was not sent.
+
+import albedo/acp_client/bridge
+import albedo/acp_client/connection
+import albedo/acp_client/keeper
+import albedo/acp_client/options
+import albedo/runtime
+import albedo/session/session_fixture
+import albedo/storage/agent_conversations.{Conversation}
+import albedo/support/agent_peer
+import albedo/support/fresh_vm
+import albedo/support/scratch
+import albedo_property
+import albedo_protect
+import gleam/dynamic/decode
+import gleam/erlang/process
+import gleam/io
+import gleam/list
+import gleam/option.{None, Some}
+
+pub fn a_keeper_holds_one_agent_and_conversation_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(120)
+  let home = scratch.directory("albedo-keeper-")
+  use <- albedo_protect.finally(after: fn() { scratch.cleanup(home) })
+  fresh_vm.run("'albedo@acp_client@keeper_test':isolated()", [
+    #("ALBEDO_HOME", home),
+    #("HOME", home),
+  ])
+}
+
+fn spec(
+  host: runtime.Runtime,
+  directory: String,
+  flags: List(#(String, String)),
+  profile: String,
+  model: String,
+) -> keeper.Spec {
+  keeper.Spec(
+    ledger: runtime.ledger(host),
+    session: "s",
+    profile:,
+    launch: agent_peer.launch(directory, flags),
+    system: "SYSTEM",
+    wanted: options.wanted(model, Some("high"), None),
+  )
+}
+
+fn sets(directory: String) -> List(#(String, String)) {
+  agent_peer.heard(directory)
+  |> list.filter(fn(message) { message.0 == "session/set_config_option" })
+  |> list.map(fn(message) {
+    let assert Ok(set) =
+      decode.run(message.1, {
+        use option <- decode.field("configId", decode.string)
+        use value <- decode.field("value", decode.string)
+        decode.success(#(option, value))
+      })
+    set
+  })
+}
+
+fn given(directory: String, method: String) -> List(String) {
+  agent_peer.heard(directory)
+  |> list.filter(fn(message) { message.0 == method })
+  |> list.map(fn(message) {
+    let assert Ok(url) =
+      decode.run(
+        message.1,
+        decode.at(
+          ["mcpServers"],
+          decode.at([0], decode.at(["url"], decode.string)),
+        ),
+      )
+    url
+  })
+}
+
+/// Waits for `pid` to exit, which closing an agent or its owner brings.
+fn ended(pid: process.Pid) -> Bool {
+  let down = process.monitor(pid)
+  process.new_selector()
+  |> process.select_specific_monitor(down, fn(_) { Nil })
+  |> process.selector_receive(20_000)
+  == Ok(Nil)
+}
+
+/// Runs in the VM `a_keeper_holds_one_agent_and_conversation_test_` starts.
+pub fn isolated() -> Nil {
+  let assert Ok(host) = runtime.start(":memory:")
+  session_fixture.initialise(host)
+  session_fixture.create(host, "s", "/tmp")
+  let ledger = runtime.ledger(host)
+  let resumes = [#("PEER_RESUMES", "1")]
+  let kept = keeper.start(process.self())
+
+  // Without the listener there is no address to give, and nothing is saved.
+  bridge.clear()
+  let first = scratch.directory("albedo-keeper-peer-")
+  let assert Error(keeper.Failed(_)) =
+    keeper.open(kept, spec(host, first, resumes, "p", "large"))
+  assert agent_conversations.load(ledger, "s") == Ok(None)
+  bridge.publish(4321)
+  io.println("no listener: refused")
+
+  // The first turn starts the agent and opens a conversation at the session's
+  // settings. The peer takes no system prompt, so the text is left to say.
+  let assert Ok(opened) =
+    keeper.open(kept, spec(host, first, resumes, "p", "large"))
+  assert opened.fresh
+  assert opened.unsaid == Some("SYSTEM")
+  assert Ok(given(first, "session/new"))
+    == result_list(bridge.address(opened.token))
+  assert sets(first) == [#("model", "large"), #("thought_level", "high")]
+  // A conversation no turn has prompted is not the session's yet: a turn
+  // stopped here must find it new again.
+  assert agent_conversations.load(ledger, "s") == Ok(None)
+  let assert Ok(again) =
+    keeper.open(kept, spec(host, first, resumes, "p", "large"))
+  assert again.fresh
+  assert again.conversation == opened.conversation
+  keeper.told(kept)
+  io.println("opened")
+
+  // Later turns find the same agent and conversation, and ask for nothing
+  // that already holds.
+  let asked = list.length(agent_peer.heard(first))
+  let assert Ok(next) =
+    keeper.open(kept, spec(host, first, resumes, "p", "large"))
+  assert !next.fresh
+  assert next.unsaid == None
+  assert next.agent == opened.agent
+  assert next.conversation == opened.conversation
+  assert list.length(agent_peer.heard(first)) == asked
+  assert agent_conversations.load(ledger, "s")
+    == Ok(Some(Conversation("p", opened.conversation, opened.token)))
+  // A changed model is one request.
+  let assert Ok(_) = keeper.open(kept, spec(host, first, resumes, "p", "small"))
+  assert list.drop(sets(first), 2) == [#("model", "small")]
+  io.println("reused")
+
+  // An agent that died is started again and resumes the saved conversation
+  // at the address it had.
+  connection.close(opened.agent)
+  assert ended(connection.pid(opened.agent))
+  let assert Ok(resumed) =
+    keeper.open(kept, spec(host, first, resumes, "p", "small"))
+  assert !resumed.fresh
+  assert resumed.conversation == opened.conversation
+  assert resumed.agent != opened.agent
+  assert Ok(given(first, "session/resume"))
+    == result_list(bridge.address(opened.token))
+  assert list.length(given(first, "session/new")) == 1
+  io.println("resumed")
+
+  // A changed launch replaces the agent.
+  let appends = [#("PEER_APPENDS", "1"), ..resumes]
+  let assert Ok(relaunched) =
+    keeper.open(kept, spec(host, first, appends, "p", "small"))
+  assert ended(connection.pid(resumed.agent))
+  assert relaunched.conversation == opened.conversation
+  // Another profile's agent does not get this profile's conversation, and
+  // one that takes a system prompt is given it when the conversation opens.
+  let assert Ok(other) =
+    keeper.open(kept, spec(host, first, appends, "q", "small"))
+  assert other.fresh
+  assert other.unsaid == None
+  assert other.conversation != opened.conversation
+  let assert [_, #(_, opening)] =
+    agent_peer.heard(first)
+    |> list.filter(fn(message) { message.0 == "session/new" })
+  assert decode.run(
+      opening,
+      decode.at(
+        ["_meta", "antigravity", "systemPrompt", "append"],
+        decode.string,
+      ),
+    )
+    == Ok("SYSTEM")
+  keeper.told(kept)
+  let assert Ok(_) = keeper.open(kept, spec(host, first, appends, "q", "small"))
+  assert agent_conversations.load(ledger, "s")
+    == Ok(Some(Conversation("q", other.conversation, other.token)))
+  io.println("relaunched")
+
+  // A setting the agent refuses fails the turn, and the next one works.
+  let assert Error(keeper.Failed(_)) =
+    keeper.open(kept, spec(host, first, appends, "q", "refused"))
+  let assert Ok(after) =
+    keeper.open(kept, spec(host, first, appends, "q", "small"))
+  assert after.conversation == other.conversation
+  io.println("refused setting")
+
+  // An agent that no longer has the saved conversation, or cannot resume
+  // one, opens a new one.
+  let second = scratch.directory("albedo-keeper-peer-")
+  let assert Ok(lost) =
+    keeper.open(kept, spec(host, second, resumes, "q", "small"))
+  assert lost.fresh
+  assert agent_peer.methods(second)
+    == [
+      "initialize",
+      "session/resume",
+      "session/new",
+      "session/set_config_option",
+    ]
+  keeper.told(kept)
+  let third = scratch.directory("albedo-keeper-peer-")
+  let assert Ok(plain) = keeper.open(kept, spec(host, third, [], "q", "small"))
+  assert plain.fresh
+  assert agent_peer.methods(third)
+    == ["initialize", "session/new", "session/set_config_option"]
+  io.println("new conversations")
+
+  // An agent that takes no MCP server over HTTP cannot run a session.
+  let fourth = scratch.directory("albedo-keeper-peer-")
+  let assert Error(keeper.Failed(_)) =
+    keeper.open(kept, spec(host, fourth, [#("PEER_HTTP", "0")], "q", "small"))
+
+  // The keeper ends its agent when asked, and with its owner.
+  let assert Ok(last) = keeper.open(kept, spec(host, third, [], "q", "small"))
+  keeper.close(kept)
+  assert ended(connection.pid(last.agent))
+  let owned = process.new_subject()
+  let owner =
+    process.spawn_unlinked(fn() {
+      let mine = keeper.start(process.self())
+      process.send(
+        owned,
+        keeper.open(mine, spec(host, third, [], "q", "small")),
+      )
+      process.sleep_forever()
+    })
+  let assert Ok(Ok(theirs)) = process.receive(owned, 30_000)
+  process.kill(owner)
+  assert ended(connection.pid(theirs.agent))
+  io.println("ended")
+
+  runtime.stop(host)
+  list.each([first, second, third, fourth], scratch.cleanup)
+}
+
+fn result_list(address: Result(String, Nil)) -> Result(List(String), Nil) {
+  case address {
+    Ok(address) -> Ok([address])
+    Error(Nil) -> Error(Nil)
+  }
+}

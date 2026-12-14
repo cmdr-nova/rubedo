@@ -14,6 +14,8 @@ pub const initialize_method = "initialize"
 
 pub const new_session_method = "session/new"
 
+pub const resume_method = "session/resume"
+
 pub const prompt_method = "session/prompt"
 
 pub const cancel_method = "session/cancel"
@@ -128,6 +130,20 @@ pub fn new_session(
   append: Option(String),
 ) -> Json {
   json.object(session_fields(cwd, servers, append))
+}
+
+/// `session/resume` params: `new_session`'s, for the conversation `session`
+/// that the agent kept from an earlier run. It answers `options`.
+pub fn resume_session(
+  session: String,
+  cwd: String,
+  servers: List(McpServer),
+  append: Option(String),
+) -> Json {
+  json.object([
+    #("sessionId", json.string(session)),
+    ..session_fields(cwd, servers, append)
+  ])
 }
 
 fn session_fields(

@@ -1,0 +1,156 @@
+//// A Python program that plays an ACP agent for tests: it answers the
+//// handshake, opens and resumes conversations it remembers in a directory,
+//// takes config options, and answers prompts by their last line. A prompt
+//// that starts with `python ` runs the rest through the MCP address its
+//// conversation was given, as a real agent's tool call does. It writes
+//// every request it receives to `log.ndjson` in its directory.
+
+import albedo/acp_client/connection
+import albedo_file
+import albedo_ports/subprocess
+import gleam/bit_array
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/json
+import gleam/list
+import gleam/string
+
+const source =
+  "
+import json, os, sys, urllib.request
+home = os.environ['PEER_DIR']
+def send(message):
+    sys.stdout.write(json.dumps(message) + '\\n')
+    sys.stdout.flush()
+def result(i, value):
+    send({'jsonrpc': '2.0', 'id': i, 'result': value})
+def refuse(i, message):
+    send({'jsonrpc': '2.0', 'id': i, 'error': {'code': -32000, 'message': message}})
+def note(message):
+    with open(os.path.join(home, 'log.ndjson'), 'a') as log:
+        log.write(json.dumps(message) + '\\n')
+def known():
+    try:
+        with open(os.path.join(home, 'known.json')) as kept:
+            return json.load(kept)
+    except OSError:
+        return {}
+def keep(conversations):
+    with open(os.path.join(home, 'known.json'), 'w') as kept:
+        json.dump(conversations, kept)
+state = {'model': 'small', 'thought_level': 'low', 'mode': 'default'}
+choices = {'model': ['small', 'large'], 'thought_level': ['low', 'high'], 'mode': ['default', 'plan']}
+def options():
+    return [{'id': k, 'name': k, 'currentValue': state[k], 'options': [{'value': v, 'name': v} for v in choices[k]]} for k in state]
+def update(session, body):
+    send({'jsonrpc': '2.0', 'method': 'session/update', 'params': {'sessionId': session, 'update': body}})
+def chunk(session, text):
+    update(session, {'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': text}})
+def python(url, code):
+    body = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'python', 'arguments': {'code': code}}}).encode()
+    request = urllib.request.Request(url, data=body, headers={'Content-Type': 'application/json'})
+    with urllib.request.urlopen(request, timeout=120) as answer:
+        return json.load(answer)['result']['content'][0]['text']
+for line in sys.stdin:
+    m = json.loads(line)
+    method, i, p = m.get('method'), m.get('id'), m.get('params') or {}
+    if method:
+        note(m)
+    if method == 'initialize':
+        takes = {'mcpCapabilities': {'http': os.environ.get('PEER_HTTP', '1') == '1'}, 'promptCapabilities': {'image': True}}
+        if os.environ.get('PEER_RESUMES') == '1':
+            takes['sessionCapabilities'] = {'resume': {}}
+        if os.environ.get('PEER_APPENDS') == '1':
+            takes['_meta'] = {'antigravity': {'systemPrompt': {'append': True}}}
+        result(i, {'protocolVersion': 1, 'agentCapabilities': takes, 'agentInfo': {'name': 'peer', 'version': '0'}})
+    elif method == 'session/new':
+        conversations = known()
+        session = 'conv-%d' % (len(conversations) + 1)
+        conversations[session] = p['mcpServers'][0]['url']
+        keep(conversations)
+        result(i, {'sessionId': session, 'configOptions': options()})
+    elif method == 'session/resume':
+        conversations = known()
+        if p['sessionId'] in conversations:
+            conversations[p['sessionId']] = p['mcpServers'][0]['url']
+            keep(conversations)
+            result(i, {'configOptions': options()})
+        else:
+            refuse(i, 'no such conversation')
+    elif method == 'session/set_config_option':
+        if p['value'] == 'refused':
+            refuse(i, 'no such value')
+        else:
+            state[p['configId']] = p['value']
+            result(i, {'configOptions': options()})
+    elif method == 'session/prompt':
+        session = p['sessionId']
+        said = [block.get('text', '') for block in p['prompt'] if block['type'] == 'text']
+        last = said[-1] if said else ''
+        if last.startswith('python '):
+            code = last[len('python '):]
+            given = {'ServerName': 'albedo', 'ToolName': 'python', 'Arguments': {'code': code}}
+            update(session, {'sessionUpdate': 'tool_call', 'toolCallId': 'c1', 'name': 'call_mcp_tool', 'status': 'in_progress', 'rawInput': given})
+            ran = json.loads(python(known()[session], code))
+            update(session, {'sessionUpdate': 'tool_call_update', 'toolCallId': 'c1', 'name': 'call_mcp_tool', 'status': 'completed', 'rawInput': given, 'rawOutput': 'x'})
+            chunk(session, 'it printed ' + str(ran.get('output', '')).strip())
+        elif last == 'exit':
+            sys.exit(2)
+        else:
+            chunk(session, 'heard ' + last)
+        result(i, {'stopReason': 'end_turn', 'usage': {'inputTokens': 10, 'outputTokens': 2, 'cachedReadTokens': 5, 'cachedWriteTokens': 0, 'thoughtTokens': 1}})
+"
+
+/// Writes the program into `directory` and returns its path.
+pub fn install(directory: String) -> String {
+  let path = directory <> "/peer.py"
+  let assert Ok(Nil) = albedo_file.write(path, bit_array.from_string(source))
+  path
+}
+
+/// A launch of the program installed in `directory`, which is also where it
+/// keeps its conversations and its log. `flags` are `PEER_RESUMES` and
+/// `PEER_APPENDS`, each `"1"` to advertise the capability.
+pub fn launch(
+  directory: String,
+  flags: List(#(String, String)),
+) -> connection.Launch {
+  let assert Ok(python) = subprocess.on_path("python3")
+  connection.Launch(
+    python,
+    [install(directory)],
+    [#("PEER_DIR", directory), ..flags],
+    directory,
+  )
+}
+
+/// Every request and notification the program received, oldest first, as
+/// its method and params.
+pub fn heard(directory: String) -> List(#(String, Dynamic)) {
+  case albedo_file.read(directory <> "/log.ndjson") {
+    Error(Nil) -> []
+    Ok(bytes) -> {
+      let assert Ok(text) = bit_array.to_string(bytes)
+      string.split(text, "\n")
+      |> list.filter(fn(line) { line != "" })
+      |> list.map(fn(line) {
+        let assert Ok(message) =
+          json.parse(line, {
+            use method <- decode.field("method", decode.string)
+            use params <- decode.optional_field(
+              "params",
+              dynamic.nil(),
+              decode.dynamic,
+            )
+            decode.success(#(method, params))
+          })
+        message
+      })
+    }
+  }
+}
+
+/// The methods of `heard`, in order.
+pub fn methods(directory: String) -> List(String) {
+  list.map(heard(directory), fn(message) { message.0 })
+}

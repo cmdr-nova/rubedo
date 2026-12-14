@@ -1,0 +1,518 @@
+//// One session's agent across its turns: the agent's process and the
+//// conversation open in it. A session starts a keeper with itself as owner
+//// and each agent turn asks it to `open`. The keeper starts the agent when
+//// none runs, picks the session's conversation up again or opens a new one,
+//// and holds it to the session's model and mode. A turn that is stopped
+//// leaves the agent as it was, and the keeper ends with its owner.
+
+import albedo/acp_client/agent_file
+import albedo/acp_client/bridge
+import albedo/acp_client/connection.{type Connection}
+import albedo/acp_client/options
+import albedo/acp_client/wire
+import albedo/session/turn
+import albedo/storage/agent_conversations.{type Conversation, Conversation}
+import albedo_bytes/ids
+import albedo_clock
+import albedo_sdk/store
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/erlang/process.{type Monitor, type Pid, type Subject}
+import gleam/int
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+
+/// The version albedo names itself by to an agent.
+const client_version = "1"
+
+const initialize_wait_ms = 30_000
+
+/// A new or resumed conversation connects to its MCP servers before it
+/// answers.
+const conversation_wait_ms = 120_000
+
+const option_wait_ms = 30_000
+
+/// What a turn asks of the session's agent.
+pub type Spec {
+  Spec(
+    ledger: store.Store,
+    /// The albedo session.
+    session: String,
+    /// The saved profile that names the agent.
+    profile: String,
+    /// A launch that differs from the running agent's replaces that agent.
+    launch: connection.Launch,
+    /// System prompt text for a new conversation, when there is any.
+    system: String,
+    wanted: List(options.Wanted),
+  )
+}
+
+/// The agent ready for a turn.
+pub type Opened {
+  Opened(
+    agent: Connection,
+    about: wire.Agent,
+    /// The agent's id for the conversation, and what its MCP address names
+    /// it by.
+    conversation: String,
+    token: String,
+    /// Whether the conversation is new, so the agent holds none of the
+    /// session's earlier turns.
+    fresh: Bool,
+    /// The spec's system text when the conversation is new and the agent
+    /// could not take it as a system prompt.
+    unsaid: Option(String),
+  )
+}
+
+pub type Failure {
+  /// The turn was stopped while the agent was being readied.
+  Stopped
+  Failed(reason: String)
+}
+
+pub opaque type Keeper {
+  Keeper(subject: Subject(Message), pid: Pid)
+}
+
+type Message {
+  Open(Spec, Subject(Result(Opened, String)))
+  Told
+  Close
+  OwnerDown
+  AgentDown
+  FromAgent(connection.Event)
+}
+
+/// A conversation open in the running agent. `unsaved` is where to record a
+/// new one once a turn has sent it its first prompt: until then it holds
+/// none of the session's history, and a later turn must not take it for one
+/// that does.
+type Held {
+  Held(
+    conversation: Conversation,
+    options: List(wire.ConfigOption),
+    unsaved: Option(#(store.Store, String)),
+  )
+}
+
+type Running {
+  Running(
+    agent: Connection,
+    down: Monitor,
+    launch: connection.Launch,
+    about: wire.Agent,
+    held: Option(Held),
+  )
+}
+
+type State {
+  State(
+    subject: Subject(Message),
+    owner: Pid,
+    owner_down: Monitor,
+    events: Subject(connection.Event),
+    running: Option(Running),
+  )
+}
+
+/// Starts a keeper that ends, with its agent, when `owner` exits. It runs
+/// no agent until the first `open`.
+pub fn start(owner: Pid) -> Keeper {
+  let ready = process.new_subject()
+  let pid =
+    process.spawn_unlinked(fn() {
+      let subject = process.new_subject()
+      process.send(ready, subject)
+      loop(State(
+        subject:,
+        owner:,
+        owner_down: process.monitor(owner),
+        events: process.new_subject(),
+        running: None,
+      ))
+    })
+  Keeper(process.receive_forever(ready), pid)
+}
+
+/// Readies the agent for a turn of the calling process, which may be
+/// stopped meanwhile (`turn.select_stop`).
+pub fn open(keeper: Keeper, spec: Spec) -> Result(Opened, Failure) {
+  let reply = process.new_subject()
+  let gone = process.monitor(keeper.pid)
+  process.send(keeper.subject, Open(spec, reply))
+  let answer =
+    process.new_selector()
+    |> process.select_map(reply, result.map_error(_, Failed))
+    |> process.select_specific_monitor(gone, fn(_) {
+      Error(Failed("the session's agent keeper stopped"))
+    })
+    |> turn.select_stop(Error(Stopped))
+    |> process.selector_receive_forever
+  process.demonitor_process(gone)
+  answer
+}
+
+/// Says the turn sent the conversation `open` answered its first prompt, so
+/// a later turn finds it holding the session's earlier turns.
+pub fn told(keeper: Keeper) -> Nil {
+  process.send(keeper.subject, Told)
+}
+
+/// Ends the agent and the keeper.
+pub fn close(keeper: Keeper) -> Nil {
+  process.send(keeper.subject, Close)
+}
+
+fn loop(state: State) -> Nil {
+  let selector =
+    process.new_selector()
+    |> process.select(state.subject)
+    |> process.select_specific_monitor(state.owner_down, fn(_) { OwnerDown })
+    |> process.select_map(state.events, FromAgent)
+  let selector = case state.running {
+    Some(running) ->
+      process.select_specific_monitor(selector, running.down, fn(_) {
+        AgentDown
+      })
+    None -> selector
+  }
+  case process.selector_receive_forever(selector) {
+    Close | OwnerDown -> stop(state)
+    AgentDown -> loop(State(..state, running: None))
+    Told -> loop(State(..state, running: option.map(state.running, saved)))
+    FromAgent(event) -> {
+      heard(state, event)
+      loop(state)
+    }
+    Open(spec, reply) -> {
+      let #(state, outcome) = opened(state, spec)
+      process.send(reply, outcome)
+      case process.is_alive(state.owner) {
+        True -> loop(state)
+        False -> stop(state)
+      }
+    }
+  }
+}
+
+/// `running` with a new conversation recorded as its session's. A failed
+/// write leaves it new, so the next turn sends the history again.
+fn saved(running: Running) -> Running {
+  case running.held {
+    Some(Held(conversation, options, Some(#(ledger, session)))) ->
+      case agent_conversations.save(ledger, session, conversation) {
+        Ok(Nil) ->
+          Running(..running, held: Some(Held(conversation, options, None)))
+        Error(_) -> running
+      }
+    _ -> running
+  }
+}
+
+fn stop(state: State) -> Nil {
+  case state.running {
+    Some(running) -> connection.close(running.agent)
+    None -> Nil
+  }
+}
+
+/// Between turns nothing reads what the agent reports, and a request it
+/// makes is refused so it does not wait.
+fn heard(state: State, event: connection.Event) -> Nil {
+  case event, state.running {
+    connection.Requested(id, method, _), Some(running) ->
+      connection.refuse(
+        running.agent,
+        id,
+        -32_601,
+        "albedo does not serve " <> method <> " outside a turn",
+      )
+    _, _ -> Nil
+  }
+}
+
+fn opened(state: State, spec: Spec) -> #(State, Result(Opened, String)) {
+  let state = case state.running {
+    Some(running) if running.launch != spec.launch -> {
+      process.demonitor_process(running.down)
+      connection.close(running.agent)
+      State(..state, running: None)
+    }
+    _ -> state
+  }
+  case started(state, spec) {
+    Error(why) -> #(State(..state, running: None), Error(why))
+    Ok(running) ->
+      case conversed(state, running, spec) {
+        Ok(held) -> {
+          let fresh = held.unsaved != None
+          let unsaid = case fresh, running.about.appends_system_prompt {
+            True, False if spec.system != "" -> Some(spec.system)
+            _, _ -> None
+          }
+          #(
+            State(..state, running: Some(Running(..running, held: Some(held)))),
+            Ok(Opened(
+              agent: running.agent,
+              about: running.about,
+              conversation: held.conversation.id,
+              token: held.conversation.token,
+              fresh:,
+              unsaid:,
+            )),
+          )
+        }
+        // The agent may be gone or half way through a request it will still
+        // answer, so the next turn starts another.
+        Error(why) -> {
+          process.demonitor_process(running.down)
+          connection.close(running.agent)
+          #(State(..state, running: None), Error(why))
+        }
+      }
+  }
+}
+
+/// The running agent, started and greeted when none runs.
+fn started(state: State, spec: Spec) -> Result(Running, String) {
+  case state.running {
+    Some(running) -> {
+      connection.listen(running.agent, state.events)
+      Ok(running)
+    }
+    None -> {
+      use agent <- result.try(connection.start(
+        spec.launch,
+        process.self(),
+        state.events,
+      ))
+      let greeted = {
+        use answer <- result.try(
+          connection.call(
+            agent,
+            wire.initialize_method,
+            wire.initialize(client_version),
+          )
+          |> await(state, agent, _, initialize_wait_ms)
+          |> result.map_error(explain("the agent's greeting", _)),
+        )
+        use about <- result.try(
+          decode.run(answer, wire.agent())
+          |> result.replace_error("the agent's greeting could not be read"),
+        )
+        case about.http_mcp {
+          True -> Ok(about)
+          False ->
+            Error(
+              "the agent takes no MCP server over HTTP, so it could not reach albedo's python tool",
+            )
+        }
+      }
+      case greeted {
+        Ok(about) ->
+          Ok(Running(
+            agent:,
+            down: process.monitor(connection.pid(agent)),
+            launch: spec.launch,
+            about:,
+            held: None,
+          ))
+        Error(why) -> {
+          connection.close(agent)
+          Error(why)
+        }
+      }
+    }
+  }
+}
+
+/// The session's conversation in the running agent: the one already open,
+/// else the saved one resumed, else a new one.
+fn conversed(
+  state: State,
+  running: Running,
+  spec: Spec,
+) -> Result(Held, String) {
+  use held <- result.try(case running.held {
+    Some(held) if held.conversation.profile == spec.profile -> Ok(held)
+    _ -> {
+      use saved <- result.try(agent_conversations.load(
+        spec.ledger,
+        spec.session,
+      ))
+      use resumed <- result.try(case saved {
+        Some(conversation)
+          if conversation.profile == spec.profile && running.about.resumes
+        -> resumed(state, running, spec, conversation)
+        _ -> Ok(None)
+      })
+      case resumed {
+        Some(held) -> Ok(held)
+        None -> begun(state, running, spec)
+      }
+    }
+  })
+  settled(state, running, held, spec.wanted, list.length(spec.wanted))
+}
+
+fn servers(token: String) -> Result(List(wire.McpServer), String) {
+  case bridge.address(token) {
+    Ok(address) -> Ok([wire.HttpMcp(agent_file.server, address, [])])
+    Error(Nil) ->
+      Error(
+        "albedo's listener for agents is not running, so the agent could not reach the python tool; restart the daemon",
+      )
+  }
+}
+
+fn append(running: Running, spec: Spec) -> Option(String) {
+  case running.about.appends_system_prompt, spec.system {
+    False, _ | _, "" -> None
+    True, text -> Some(text)
+  }
+}
+
+/// The saved conversation, resumed. None when the agent no longer has it.
+fn resumed(
+  state: State,
+  running: Running,
+  spec: Spec,
+  conversation: Conversation,
+) -> Result(Option(Held), String) {
+  use servers <- result.try(servers(conversation.token))
+  let answer =
+    connection.call(
+      running.agent,
+      wire.resume_method,
+      wire.resume_session(
+        conversation.id,
+        spec.launch.cwd,
+        servers,
+        append(running, spec),
+      ),
+    )
+    |> await(state, running.agent, _, conversation_wait_ms)
+  case answer {
+    Ok(result) -> {
+      let options = decode.run(result, wire.options()) |> result.unwrap([])
+      Ok(Some(Held(conversation, options, None)))
+    }
+    Error(connection.Refused(_)) -> Ok(None)
+    Error(other) -> Error(explain("resuming the agent's conversation", other))
+  }
+}
+
+/// A new conversation, not yet recorded as the session's (`saved`).
+fn begun(state: State, running: Running, spec: Spec) -> Result(Held, String) {
+  let token = ids.random_hex(16)
+  use servers <- result.try(servers(token))
+  use answer <- result.try(
+    connection.call(
+      running.agent,
+      wire.new_session_method,
+      wire.new_session(spec.launch.cwd, servers, append(running, spec)),
+    )
+    |> await(state, running.agent, _, conversation_wait_ms)
+    |> result.map_error(explain("opening a conversation with the agent", _)),
+  )
+  use wire.Opened(id, options) <- result.map(
+    decode.run(answer, wire.opened())
+    |> result.replace_error("the agent's new conversation could not be read"),
+  )
+  Held(
+    Conversation(spec.profile, id, token),
+    options,
+    Some(#(spec.ledger, spec.session)),
+  )
+}
+
+/// `held` with each wanted setting that differed set, one at a time, since
+/// one setting can change what another offers. `rounds` bounds an agent
+/// that accepts a value and reports the old one.
+fn settled(
+  state: State,
+  running: Running,
+  held: Held,
+  wanted: List(options.Wanted),
+  rounds: Int,
+) -> Result(Held, String) {
+  case options.changes(held.options, wanted), rounds > 0 {
+    [], _ | _, False -> Ok(held)
+    [#(option, value), ..], True -> {
+      use answer <- result.try(
+        connection.call(
+          running.agent,
+          wire.set_option_method,
+          wire.set_option(held.conversation.id, option, value),
+        )
+        |> await(state, running.agent, _, option_wait_ms)
+        |> result.map_error(explain(
+          "setting the agent's " <> option <> " to " <> value,
+          _,
+        )),
+      )
+      let options = case decode.run(answer, wire.options()) {
+        Ok([_, ..] as reported) -> reported
+        _ -> options.applied(held.options, option, value)
+      }
+      settled(state, running, Held(..held, options:), wanted, rounds - 1)
+    }
+  }
+}
+
+type Awaited {
+  Answered(Result(Dynamic, connection.Failure))
+  Heard(connection.Event)
+  OwnerGone
+}
+
+/// Waits for `reply`, refusing what the agent asks meanwhile. An owner that
+/// exits ends the wait, since nothing will use the answer.
+fn await(
+  state: State,
+  agent: Connection,
+  reply: connection.Reply,
+  timeout_ms: Int,
+) -> Result(Dynamic, connection.Failure) {
+  await_until(state, agent, reply, albedo_clock.monotonic_ms() + timeout_ms)
+}
+
+fn await_until(
+  state: State,
+  agent: Connection,
+  reply: connection.Reply,
+  deadline_ms: Int,
+) -> Result(Dynamic, connection.Failure) {
+  let received =
+    process.new_selector()
+    |> process.select_map(reply, Answered)
+    |> process.select_map(state.events, Heard)
+    |> process.select_specific_monitor(state.owner_down, fn(_) { OwnerGone })
+    |> process.selector_receive(int.max(
+      0,
+      deadline_ms - albedo_clock.monotonic_ms(),
+    ))
+  case received {
+    Error(Nil) -> Error(connection.TimedOut)
+    Ok(Answered(outcome)) -> outcome
+    Ok(OwnerGone) -> Error(connection.Gone("the session ended"))
+    Ok(Heard(connection.Requested(id, method, _))) -> {
+      connection.refuse(agent, id, -32_601, "albedo does not serve " <> method)
+      await_until(state, agent, reply, deadline_ms)
+    }
+    Ok(Heard(_)) -> await_until(state, agent, reply, deadline_ms)
+  }
+}
+
+fn explain(what: String, failure: connection.Failure) -> String {
+  case failure {
+    connection.Refused(rejection) ->
+      what <> " was refused: " <> rejection.message
+    connection.Gone(why) -> why
+    connection.TimedOut -> what <> " went unanswered"
+  }
+}
