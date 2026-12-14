@@ -638,6 +638,12 @@ func init() {
 				ToolTrace: &daemon.ToolTrace{Activities: []daemon.ToolActivity{{Kind: "skill", Target: "complexity-review", Skill: &daemon.SkillActivity{Scope: "built-in", Source: "/nix/store/albedo/priv/skills/complexity-review/SKILL.md"}}}},
 			})
 		}},
+		tuishots.State{Name: "agent-turn", View: func(w, h int) string {
+			return renderTranscriptShot(w, h, nil, shotAgentTurn()...)
+		}},
+		tuishots.State{Name: "agent-turn-verbose", View: func(w, h int) string {
+			return renderAgentTurnShot(w, h, transcript.DisplayFlags{Tools: true, Thinking: true})
+		}},
 		tuishots.State{Name: "empty", View: func(w, h int) string {
 			return renderTranscriptShot(w, h, nil)
 		}},
@@ -749,6 +755,40 @@ func shotSkillConversation() []transcript.Entry {
 		{Kind: transcript.EntryAssistant, Speaker: "albedo", Text: "both stream through `zstd:flush` after each event; the encoder already does.", Timestamp: 3},
 		{Kind: transcript.EntryTurnEnd, Mood: transcript.MoodDone, ElapsedMs: 21000, Tools: 1, TokensPerSecond: 58, Timestamp: 4},
 	}
+}
+
+// shotAgentTurn is a turn an external agent ran, as its rows are stored: what
+// it said before working, a tool of its own that succeeded, a cell it ran
+// through albedo's python tool, a tool of its own that failed, a note that
+// arrived meanwhile, and its answer.
+func shotAgentTurn() []transcript.Entry {
+	return []transcript.Entry{
+		{Kind: transcript.EntryUser, Speaker: "You", Text: "why does the build fail?", Timestamp: 1},
+		{Kind: transcript.EntryThinking, Text: "reading the entry point first, then running the suite, should show where it breaks", Timestamp: 2},
+		{Kind: transcript.EntryAssistant, Speaker: "albedo", Text: "I'll read the entry point and run the tests.", Timestamp: 3},
+		{Kind: transcript.EntryTool, ToolName: "read_file", ToolTitle: "Read src/main.rs", ToolArgs: map[string]any{"path": "src/main.rs"}, ToolResult: "fn main() {\n    println!(\"{}\", total(&[1, 2, 3]));\n}", ToolStatus: "completed", Timestamp: 4},
+		{Kind: transcript.EntryTool, ToolName: "python", ToolTitle: "count the callers of total", ToolArgs: map[string]any{"code": "# count the callers of total\nprint(1)"}, ToolResult: `{"status":"ok","output":"1"}`, ToolStatus: "completed", Timestamp: 5},
+		{Kind: transcript.EntryTool, ToolName: "run_command", ToolTitle: "Run cargo test", ToolArgs: map[string]any{"command": "cargo test"}, ToolResult: "error[E0425]: cannot find function `total` in this scope\n --> src/main.rs:2:20", ToolStatus: "failed", Timestamp: 6},
+		{Kind: transcript.EntryNote, Text: "job finished (exit_code=0, ran 0.7s): make lint", Timestamp: 7},
+		{Kind: transcript.EntryAssistant, Speaker: "albedo", Text: "The build fails before any test runs: `total` is called in `src/main.rs` but never defined.", Timestamp: 8},
+		{Kind: transcript.EntryTurnEnd, Mood: transcript.MoodDone, ElapsedMs: 9000, Tools: 3, TokensPerSecond: 46, Timestamp: 9},
+	}
+}
+
+// renderAgentTurnShot is the agent's turn under flags, with the usage its
+// agent reported in the footer: tokens, and no price.
+func renderAgentTurnShot(width, height int, flags transcript.DisplayFlags) string {
+	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
+	session := &daemon.Session{ID: "s", Workspace: "/Users/dawn/proj/demo", Model: "gemini-4-hydrogen", Provider: "agy"}
+	m := NewChatModel(session, daemon.NewChatClient(conn, session.ID))
+	m.Flags = flags
+	m.Status.Idle = true
+	m.SetSize(width, height)
+	for _, entry := range shotAgentTurn() {
+		m.appendSettledEntry(entry)
+	}
+	m.refreshViewportContent()
+	return m.View()
 }
 
 func shotGlances() []PageGlance {

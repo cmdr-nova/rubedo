@@ -188,6 +188,10 @@ func toolCardHeader(entry Entry, failed bool, inner int) string {
 		name, glyph = "✗ "+name, chrome.DefaultStyles.Error
 	}
 	var facts []string
+	// A cell's title is its first line, which the card shows as code.
+	if entry.ToolName != "python" && entry.ToolTitle != "" {
+		facts = append(facts, OneLine(entry.ToolTitle))
+	}
 	if took := cellDuration(entry); took != "" {
 		facts = append(facts, took)
 	}

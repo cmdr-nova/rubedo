@@ -345,6 +345,10 @@ func (entry *Entry) toolSummary() string {
 	case "read_file", "write_file", "edit_file":
 		return strings.TrimSuffix(entry.ToolName, "_file") + " " + arg("path")
 	default:
+		// A tool of an external agent's own says what it did in its title.
+		if entry.ToolTitle != "" {
+			return entry.ToolName + " · " + entry.ToolTitle
+		}
 		return entry.ToolName
 	}
 }
