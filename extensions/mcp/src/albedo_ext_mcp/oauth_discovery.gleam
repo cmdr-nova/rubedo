@@ -217,7 +217,9 @@ fn loopback(host: String) -> Bool {
 
 fn octet(part: String) -> Bool {
   use <- bool.guard(
-    string.starts_with(part, "+") || string.starts_with(part, "-"),
+    string.starts_with(part, "+")
+      || string.starts_with(part, "-")
+      || { part != "0" && string.starts_with(part, "0") },
     False,
   )
   case int.parse(part) {

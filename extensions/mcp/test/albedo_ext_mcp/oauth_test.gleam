@@ -168,7 +168,8 @@ pub fn candidate_challenge_records_sign_in_before_server_is_saved_test() -> Nil 
 }
 
 /// The 2025-03-26 default endpoints are used over https, and over plain http
-/// only at a loopback address.
+/// only at a loopback address written in its plain form: an octet with a
+/// leading zero, which some resolvers read as octal, is refused.
 pub fn default_endpoints_need_https_or_loopback_test() -> Nil {
   list.each(
     [
@@ -185,7 +186,8 @@ pub fn default_endpoints_need_https_or_loopback_test() -> Nil {
     [
       "http://mcp.example/mcp", "http://10.0.0.1/mcp", "http://0.0.0.0/mcp",
       "http://127.example.com/mcp", "http://127.0.0.256/mcp", "http://[::2]/mcp",
-      "ftp://127.0.0.1/mcp", "not a url",
+      "ftp://127.0.0.1/mcp", "not a url", "http://127.00.0.1/mcp",
+      "http://127.0.0.010/mcp",
     ],
     fn(url) {
       assert !oauth_discovery.default_endpoints_allowed(url)
