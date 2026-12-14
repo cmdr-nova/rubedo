@@ -126,11 +126,38 @@ func TestProxyAnswersOversizedBodiesBeforeClosing(t *testing.T) {
 					w.WriteHeader(http.StatusNoContent)
 				}))
 				defer proxy.Close()
-				proxy.Config.Handler.(*Server).bodyLimit = 1 << 20
+				proxy.Config.Handler.(*Server).LimitBodies(1 << 20)
 				// Past the limit and past what the sockets buffer, within the drain.
 				response := writeThenRead(t, proxy.URL, 3<<20, chunked)
 				defer func() { _ = response.Body.Close() }()
 				assertTooLarge(t, response)
+			})
+		}
+	}
+}
+
+// TestProxyForwardsAnyBodyWithoutALimit checks that a body over the 32 MB the
+// front once capped reaches the daemon whole when no limit is set.
+func TestProxyForwardsAnyBodyWithoutALimit(t *testing.T) {
+	const size = 33_000_000
+	for _, logger := range []bool{false, true} {
+		for _, chunked := range []bool{false, true} {
+			t.Run(fmt.Sprintf("logger=%v/chunked=%v", logger, chunked), func(t *testing.T) {
+				var output io.Writer
+				if logger {
+					output = io.Discard
+				}
+				var received int64
+				proxy := proxyTestServer(t, output, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					received, _ = io.Copy(io.Discard, r.Body)
+					w.WriteHeader(http.StatusNoContent)
+				}))
+				defer proxy.Close()
+				response := writeThenRead(t, proxy.URL, size, chunked)
+				defer func() { _ = response.Body.Close() }()
+				if response.StatusCode != http.StatusNoContent || received < size {
+					t.Fatalf("status = %d, daemon received %d bytes", response.StatusCode, received)
+				}
 			})
 		}
 	}

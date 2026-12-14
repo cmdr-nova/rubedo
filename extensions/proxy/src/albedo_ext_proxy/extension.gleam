@@ -83,8 +83,10 @@ fn admission(path: List(String), method: Method) -> extension.Admission {
   }
 }
 
-/// The largest request body the proxy reads, as the Go front enforces it.
-const body_limit = 32_000_000
+/// The proxy reads a body of any size: a cap is opt-in, at the Go front
+/// (`albedo proxy --max-request-bytes`). Ingress needs a number, so this is
+/// one no body reaches.
+const body_limit = 9_007_199_254_740_991
 
 fn allow_anonymous() -> Bool {
   albedo_env.get("ALBEDO_PROXY_ALLOW_ANONYMOUS") == "1"

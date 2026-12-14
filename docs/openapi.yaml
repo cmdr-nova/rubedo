@@ -12,11 +12,12 @@ info:
     clients. No operation starts or replaces a daemon. JSON bodies and event
     socket frames are at most 1 MiB unless an extension explicitly overrides
     that limit. Ordinary request bodies are at most 64 KiB, input bodies
-    100,200,000 bytes and proxy bodies 32,000,000 bytes. UTF-8 and encoded-byte
-    limits are described with x-max-utf8-bytes/x-max-encoded-bytes; standard
-    schema validation alone does not assert them. Examples use synthetic secrets
-    only. JSON and text responses of at least 1 KiB use Content-Encoding zstd
-    when Accept-Encoding admits it; limits and ETags apply to the decoded
+    100,200,000 bytes; proxy POST bodies have no limit unless `albedo proxy
+    --max-request-bytes` sets one at its front. UTF-8 and encoded-byte limits
+    are described with x-max-utf8-bytes/x-max-encoded-bytes; standard schema
+    validation alone does not assert them. Examples use synthetic secrets only.
+    JSON and text responses of at least 1 KiB use Content-Encoding zstd when
+    Accept-Encoding admits it; limits and ETags apply to the decoded
     representation. When capabilities include zstd_requests, a request body may
     use Content-Encoding zstd as one frame that declares its decoded size.
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
@@ -22595,7 +22596,6 @@ components:
             include_usage:
               type: boolean
           additionalProperties: false
-      x-max-encoded-bytes: 32000000
       required: [model, messages]
       additionalProperties: false
       examples:

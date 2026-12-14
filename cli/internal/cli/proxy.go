@@ -39,6 +39,7 @@ type proxyRunOptions struct {
 	stopServer   bool
 	save         bool
 	service      bool
+	maxBody      int64
 }
 
 func newProxy(deps Dependencies) *cobra.Command {
@@ -55,7 +56,10 @@ proxy's origin.
 
 Use --save with --allow to save networks and install or update the login service.
 Use --save without --allow to clear saved networks and remove the CLI-installed
-login service if present.`, RunE: func(cmd *cobra.Command, _ []string) error {
+login service if present.
+
+Request bodies of any size are forwarded unless --max-request-bytes sets a
+limit; --save keeps it for the login service.`, RunE: func(cmd *cobra.Command, _ []string) error {
 		return runProxy(cmd, deps, opts)
 	}}
 	command.Flags().BoolVar(&opts.service, "service", false, "supervised proxy server")
@@ -72,6 +76,7 @@ login service if present.`, RunE: func(cmd *cobra.Command, _ []string) error {
 	command.Flags().BoolVar(&opts.tailnetHTTPS, "tailnet-https", false, "serve https on your tailnet through tailscale serve, printing its https link")
 	command.MarkFlagsMutuallyExclusive("public-url", "tailnet-https")
 	command.Flags().BoolVar(&opts.quiet, "quiet", false, "omit per-request logs")
+	command.Flags().Int64Var(&opts.maxBody, "max-request-bytes", 0, "refuse request bodies over this many bytes with 413; 0 forwards any size")
 	command.Flags().BoolVar(&opts.newKey, "new-key", false, "replace the proxy API key, revoking the previous key")
 	command.MarkFlagsMutuallyExclusive("stop", "new-key")
 	command.MarkFlagsMutuallyExclusive("save", "foreground", "serve", "stop")
@@ -81,6 +86,9 @@ login service if present.`, RunE: func(cmd *cobra.Command, _ []string) error {
 func runProxy(cmd *cobra.Command, deps Dependencies, opts proxyRunOptions) error {
 	if opts.port < 0 || opts.port > 65535 {
 		return errors.New("port must be between 0 and 65535")
+	}
+	if opts.maxBody < 0 {
+		return errors.New("max-request-bytes must be 0 or more")
 	}
 	networks, parseErr := proxyNetworks(opts.allow)
 	if parseErr != nil {
@@ -95,7 +103,7 @@ func runProxy(cmd *cobra.Command, deps Dependencies, opts proxyRunOptions) error
 		public = origin.String()
 	}
 	if !opts.foreground && !opts.serve {
-		return backgroundProxy(cmd, deps, webui.Options{Port: opts.port, Allow: opts.allow, Public: public, TailnetHTTPS: opts.tailnetHTTPS}, opts.quiet, opts.newKey, opts.stopServer, opts.save)
+		return backgroundProxy(cmd, deps, webui.Options{Port: opts.port, Allow: opts.allow, Public: public, TailnetHTTPS: opts.tailnetHTTPS}, proxyServing{quiet: opts.quiet, maxBody: opts.maxBody}, opts.newKey, opts.stopServer, opts.save)
 	}
 	return serveProxyForeground(cmd, deps, opts, networks, public)
 }
@@ -127,6 +135,7 @@ func serveProxyForeground(cmd *cobra.Command, deps Dependencies, opts proxyRunOp
 	}
 	defer closeLogs()
 	server := proxyserver.New(prepared.Connection, logs)
+	server.LimitBodies(opts.maxBody)
 	bind, addresses, names, tailnet, err := bindProxyNetworks(cmd.Context(), server, allow, networks, opts.tailnetHTTPS)
 	if err != nil {
 		return err
@@ -143,7 +152,7 @@ func serveProxyForeground(cmd *cobra.Command, deps Dependencies, opts proxyRunOp
 	defer release()
 	manifest := proxyManifest{
 		Port: port, Allow: allow, Public: public, TailnetHTTPS: opts.tailnetHTTPS, Names: names, Addresses: addresses, PID: os.Getpid(), URL: webui.Loopback(port).String(),
-		Started: time.Now().UTC(), Quiet: opts.quiet, Providers: prepared.Providers, Unavailable: prepared.Unavailable,
+		Started: time.Now().UTC(), Quiet: opts.quiet, MaxBody: opts.maxBody, Providers: prepared.Providers, Unavailable: prepared.Unavailable,
 	}
 	return runPublishedProxy(cmd, listener, server, key, manifest, opts)
 }
@@ -339,6 +348,7 @@ type proxyManifest struct {
 
 	Started     time.Time           `json:"started"`
 	Quiet       bool                `json:"quiet,omitempty"`
+	MaxBody     int64               `json:"max_request_bytes,omitempty"`
 	Providers   []app.ProxyProvider `json:"providers"`
 	Unavailable []string            `json:"unavailable,omitempty"`
 }
@@ -384,11 +394,30 @@ func writeProxyManifest(manifest proxyManifest) error {
 	return os.Rename(file.Name(), proxyManifestPath())
 }
 
-func backgroundProxy(cmd *cobra.Command, deps Dependencies, options webui.Options, quiet, rotate, stop, save bool) error {
+// proxyServing is how a proxy server answers requests, saved with its
+// listening options.
+type proxyServing struct {
+	quiet   bool
+	maxBody int64
+}
+
+// args are the flags that serve the same way.
+func (s proxyServing) args() []string {
+	var args []string
+	if s.quiet {
+		args = append(args, "--quiet")
+	}
+	if s.maxBody > 0 {
+		args = append(args, "--max-request-bytes", strconv.FormatInt(s.maxBody, 10))
+	}
+	return args
+}
+
+func backgroundProxy(cmd *cobra.Command, deps Dependencies, options webui.Options, serving proxyServing, rotate, stop, save bool) error {
 	if err := os.MkdirAll(config.HomeDir(), 0o700); err != nil {
 		return err
 	}
-	if handled, err := maybeManagedProxy(cmd, deps, options, quiet, rotate, stop, save); handled {
+	if handled, err := maybeManagedProxy(cmd, deps, options, serving, rotate, stop, save); handled {
 		return err
 	}
 	manifest, readErr := readProxyManifest()
@@ -397,7 +426,7 @@ func backgroundProxy(cmd *cobra.Command, deps Dependencies, options webui.Option
 	if stop {
 		return stopBackgroundProxy(cmd, manifest, alive)
 	}
-	if alive && proxyFlagsDiffer(cmd, options, quiet, manifest) {
+	if alive && proxyFlagsDiffer(cmd, options, serving, manifest) {
 		return errors.New("albedo proxy is already serving with different options; run albedo proxy --stop first")
 	}
 	prepared, err := deps.Application.PrepareProxy(cmd.Context())
@@ -413,7 +442,7 @@ func backgroundProxy(cmd *cobra.Command, deps Dependencies, options webui.Option
 		return err
 	}
 	if !alive {
-		manifest, err = startBackgroundProxy(cmd, options, quiet)
+		manifest, err = startBackgroundProxy(cmd, options, serving)
 		if err != nil {
 			return err
 		}
@@ -427,7 +456,7 @@ func backgroundProxy(cmd *cobra.Command, deps Dependencies, options webui.Option
 	return nil
 }
 
-func maybeManagedProxy(cmd *cobra.Command, deps Dependencies, options webui.Options, quiet, rotate, stop, save bool) (bool, error) {
+func maybeManagedProxy(cmd *cobra.Command, deps Dependencies, options webui.Options, serving proxyServing, rotate, stop, save bool) (bool, error) {
 	service, serviceErr := userLoginService("proxy")
 	if serviceErr != nil {
 		if save {
@@ -442,7 +471,7 @@ func maybeManagedProxy(cmd *cobra.Command, deps Dependencies, options webui.Opti
 	if !save && !installed {
 		return false, nil
 	}
-	return true, managedProxy(cmd, deps, service, options, quiet, rotate, stop, save, installed)
+	return true, managedProxy(cmd, deps, service, options, serving, rotate, stop, save, installed)
 }
 
 func stopBackgroundProxy(cmd *cobra.Command, manifest proxyManifest, alive bool) error {
@@ -463,22 +492,21 @@ func stopBackgroundProxy(cmd *cobra.Command, manifest proxyManifest, alive bool)
 	return err
 }
 
-func proxyFlagsDiffer(cmd *cobra.Command, options webui.Options, quiet bool, manifest proxyManifest) bool {
+func proxyFlagsDiffer(cmd *cobra.Command, options webui.Options, serving proxyServing, manifest proxyManifest) bool {
 	return cmd.Flags().Changed("port") && options.Port != manifest.Port ||
 		cmd.Flags().Changed("allow") && !options.SameAllow(manifest.Options) ||
 		cmd.Flags().Changed("public-url") && options.Public != manifest.Public ||
 		cmd.Flags().Changed("tailnet-https") && options.TailnetHTTPS != manifest.TailnetHTTPS ||
-		cmd.Flags().Changed("quiet") && quiet != manifest.Quiet
+		cmd.Flags().Changed("quiet") && serving.quiet != manifest.Quiet ||
+		cmd.Flags().Changed("max-request-bytes") && serving.maxBody != manifest.MaxBody
 }
 
-func startBackgroundProxy(cmd *cobra.Command, options webui.Options, quiet bool) (proxyManifest, error) {
+func startBackgroundProxy(cmd *cobra.Command, options webui.Options, serving proxyServing) (proxyManifest, error) {
 	args := []string{"proxy", "--serve", "--port", strconv.Itoa(options.Port)}
 	for _, network := range options.Allow {
 		args = append(args, "--allow", network)
 	}
-	if quiet {
-		args = append(args, "--quiet")
-	}
+	args = append(args, serving.args()...)
 	if options.TailnetHTTPS {
 		args = append(args, "--tailnet-https")
 	} else if options.Public != "" {
@@ -538,7 +566,7 @@ func printProxySummary(out io.Writer, key string, manifest proxyManifest) {
 	}
 }
 
-func managedProxy(cmd *cobra.Command, deps Dependencies, service loginService, options webui.Options, quiet, rotate, stop, save, installed bool) error {
+func managedProxy(cmd *cobra.Command, deps Dependencies, service loginService, options webui.Options, serving proxyServing, rotate, stop, save, installed bool) error {
 	ctx, out := cmd.Context(), cmd.OutOrStdout()
 	if stop {
 		if err := service.Stop(ctx); err != nil {
@@ -574,7 +602,7 @@ func managedProxy(cmd *cobra.Command, deps Dependencies, service loginService, o
 	if err != nil {
 		return err
 	}
-	if err = startManagedProxyService(ctx, service, options.Port, quiet, save); err != nil {
+	if err = startManagedProxyService(ctx, service, options.Port, serving, save); err != nil {
 		return err
 	}
 	manifest, err = waitForProxyManifest(ctx)
@@ -591,7 +619,7 @@ func managedProxy(cmd *cobra.Command, deps Dependencies, service loginService, o
 
 func validateManagedProxyFlags(cmd *cobra.Command, options webui.Options, save, installed bool) error {
 	if installed && !save {
-		if cmd.Flags().Changed("allow") || cmd.Flags().Changed("port") || cmd.Flags().Changed("quiet") || cmd.Flags().Changed("public-url") || cmd.Flags().Changed("tailnet-https") {
+		if cmd.Flags().Changed("allow") || cmd.Flags().Changed("port") || cmd.Flags().Changed("quiet") || cmd.Flags().Changed("max-request-bytes") || cmd.Flags().Changed("public-url") || cmd.Flags().Changed("tailnet-https") {
 			return errors.New("albedo proxy has a login service; use --save to change its networks or port, or albedo proxy --save to forget it")
 		}
 	}
@@ -620,15 +648,11 @@ func saveProxyServiceConfig(ctx context.Context, conn *daemon.Connection, servic
 	return nil
 }
 
-func startManagedProxyService(ctx context.Context, service loginService, port int, quiet, save bool) error {
+func startManagedProxyService(ctx context.Context, service loginService, port int, serving proxyServing, save bool) error {
 	if !save {
 		return service.Start(ctx)
 	}
-	args := []string{"--port", strconv.Itoa(port)}
-	if quiet {
-		args = append(args, "--quiet")
-	}
-	return service.Install(ctx, args...)
+	return service.Install(ctx, append([]string{"--port", strconv.Itoa(port)}, serving.args()...)...)
 }
 
 func waitForProxyManifest(ctx context.Context) (proxyManifest, error) {

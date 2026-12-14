@@ -28,9 +28,6 @@ import (
 func KeyPath() string { return filepath.Join(config.HomeDir(), "proxy-key") }
 
 const (
-	// bodyLimit is the largest request body the front forwards; the daemon
-	// admits the proxy's POST routes with the same limit.
-	bodyLimit int64 = 32_000_000
 	// An oversized body is read and discarded, up to drainLimit bytes and for
 	// at most drainTimeout, before the 413 goes out: clients that write their
 	// whole body before reading would otherwise see a reset, not the answer.
@@ -108,7 +105,7 @@ type Server struct {
 }
 
 func New(upstream webui.Upstream, output io.Writer) *Server {
-	s := &Server{Access: webui.NewAccess(), upstream: upstream, bodyLimit: bodyLimit}
+	s := &Server{Access: webui.NewAccess(), upstream: upstream}
 	if output != nil {
 		s.logger = log.New(output, "", 0)
 	}
@@ -143,6 +140,10 @@ func New(upstream webui.Upstream, output io.Writer) *Server {
 	}
 	return s
 }
+
+// LimitBodies refuses request bodies over limit bytes with 413. Zero, the
+// default, forwards a body of any size.
+func (s *Server) LimitBodies(limit int64) { s.bodyLimit = limit }
 
 func (s *Server) refresh(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -193,23 +194,29 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.proxy.ServeHTTP(response, r)
 }
 
-// admitBody refuses a body over the limit, and reads whole one of unknown
-// length or one the request log names the model of. Any other streams through
-// to the daemon. It answers the model the body names, or "-".
+// admitBody refuses a body over the limit, if one is set, and reads whole one
+// of unknown length under a limit or one the request log names the model of.
+// Any other streams through to the daemon. It answers the model the body
+// names, or "-".
 func (s *Server) admitBody(w http.ResponseWriter, r *http.Request) (string, bool) {
-	if r.ContentLength > s.bodyLimit {
+	limited := s.bodyLimit > 0
+	if limited && r.ContentLength > s.bodyLimit {
 		s.refuseOversized(w, r)
 		return "", false
 	}
-	if s.logger == nil && r.ContentLength >= 0 {
+	if s.logger == nil && (r.ContentLength >= 0 || !limited) {
 		return "-", true
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, s.bodyLimit+1))
+	var reader io.Reader = r.Body
+	if limited {
+		reader = io.LimitReader(r.Body, s.bodyLimit+1)
+	}
+	body, err := io.ReadAll(reader)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request_error", "could not read request body")
 		return "", false
 	}
-	if int64(len(body)) > s.bodyLimit {
+	if limited && int64(len(body)) > s.bodyLimit {
 		s.refuseOversized(w, r)
 		return "", false
 	}

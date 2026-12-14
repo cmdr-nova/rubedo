@@ -3,7 +3,8 @@
 //// opened to local callers without the daemon's token, and only when the
 //// operator sets ALBEDO_PROXY_ALLOW_ANONYMOUS=1. The defects: an anonymous
 //// route by default, an opt-in that opens the proxy's other routes, or a
-//// body limit that refuses a request carrying images or an upload.
+//// body limit on a POST route: a cap is the Go front's opt-in, so the daemon
+//// refuses no request carrying images or an upload for its size.
 
 import albedo_env
 import albedo_ext_proxy
@@ -54,13 +55,15 @@ pub fn only_the_public_routes_open_and_only_on_opt_in_test() -> Nil {
     Some(value) -> albedo_env.set(anonymous, value)
     None -> albedo_env.unset(anonymous)
   }
+  // The largest integer JSON clients count exactly: no body reaches it.
+  let any_size = 9_007_199_254_740_991
   let routes = fn(authorization) {
     [
       RelayAdmission(authorization, 65_536),
       RelayAdmission(authorization, 65_536),
-      RelayAdmission(authorization, 32_000_000),
-      RelayAdmission(authorization, 32_000_000),
-      RelayAdmission(authorization, 32_000_000),
+      RelayAdmission(authorization, any_size),
+      RelayAdmission(authorization, any_size),
+      RelayAdmission(authorization, any_size),
       RelayAdmission(authorization, 65_536),
       RelayAdmission(authorization, 65_536),
       RelayAdmission(authorization, 65_536),
