@@ -608,12 +608,20 @@ pub fn start(
   })
 }
 
+/// Registers the session and answers whether what it was doing when the
+/// daemon stopped is interrupted for good: a compaction, or, for `foreign`,
+/// a turn an external agent ran.
 fn register_session(
   host: runtime.Runtime,
   id: String,
   self: Session,
+  foreign: Bool,
 ) -> Result(Bool, String) {
   store.query(runtime.ledger(host), fn(db) {
+    use _ <- result.try(case foreign {
+      True -> conversation.interrupt_turn_in(db, id)
+      False -> Ok(Nil)
+    })
     use active <- result.try(operations.active_compaction_in(db, id))
     use _ <- result.try(
       family.open_in(db, id) |> result.map_error(refusal.explain),
@@ -624,7 +632,7 @@ fn register_session(
       session: id,
     ))
     use _ <- result.try(operations.interrupt_compactions_in(db, id))
-    Ok(active)
+    Ok(active || foreign)
   })
 }
 
@@ -742,7 +750,12 @@ fn initialise_session(
   albedo_process.label(atom.create("albedo_session"), info.id)
   // The one write a start waits for: registration is ordered with deletion
   // claims on the writer. Orphaned shell commands end in the same turn.
-  use interrupted <- result.try(register_session(host, info.id, self))
+  // Read before the write: a profile is settings, which the writer must not
+  // wait on.
+  let foreign =
+    conversation.resumable(info.stage)
+    && session_provider.runs_agent(host, home, info)
+  use interrupted <- result.try(register_session(host, info.id, self, foreign))
   let info = case interrupted {
     True -> session_info.Info(..info, stage: session_info.Interrupted)
     False -> info

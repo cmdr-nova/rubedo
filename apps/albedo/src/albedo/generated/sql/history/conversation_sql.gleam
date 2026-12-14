@@ -818,6 +818,26 @@ pub fn interrupt_acp_turns(
   )
 }
 
+/// Generated from src/albedo/history/conversation/sql/interrupt_turn.sql
+pub fn interrupt_turn(
+  db db: sqlight.Connection,
+  interrupted interrupted: String,
+  session session: String,
+  model model: String,
+  tool tool: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "UPDATE sessions SET stage=@interrupted WHERE id=@session AND stage IN (@model,@tool)",
+    on: db,
+    with: [
+      sqlight.text(interrupted),
+      sqlight.text(session),
+      sqlight.text(model),
+      sqlight.text(tool),
+    ],
+  )
+}
+
 /// Generated from src/albedo/history/conversation/sql/known_prompt.sql
 pub type KnownPromptRow {
   KnownPromptRow(instructions: String, context: BitArray, tools: String)

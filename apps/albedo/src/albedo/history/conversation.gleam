@@ -489,6 +489,21 @@ pub fn resumable(stage: Stage) -> Bool {
   stage == Model || stage == Tool
 }
 
+/// Marks `session`'s resumable turn interrupted, for a turn no restart can
+/// pick up: albedo's model loop cannot continue what an external agent ran.
+pub fn interrupt_turn_in(
+  db: sqlight.Connection,
+  session: String,
+) -> Result(Nil, String) {
+  conversation_sql.interrupt_turn(
+    db:,
+    interrupted: session_info.stage_name(Interrupted),
+    session:,
+    model: session_info.stage_name(Model),
+    tool: session_info.stage_name(Tool),
+  )
+}
+
 pub fn initialise(store: store.Store) -> Result(Nil, String) {
   use _ <- result.try(
     store.query(store, fn(db) {

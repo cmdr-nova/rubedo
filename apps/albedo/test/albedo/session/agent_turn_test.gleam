@@ -24,6 +24,7 @@ import albedo/storage/agent_conversations
 import albedo/support/agent_peer
 import albedo/support/fresh_vm
 import albedo/support/scratch
+import albedo/support/store_fixture
 import albedo/support/turn_harness.{type Harness, Harness} as h
 import albedo_env
 import albedo_ext_acp
@@ -45,6 +46,7 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import mist
+import sqlight
 
 pub fn an_agent_profile_runs_its_turns_through_the_agent_test_() -> albedo_property.Timed {
   use <- albedo_property.within(300)
@@ -344,6 +346,25 @@ pub fn isolated() -> Nil {
   assert titled(asked) == "plain-model"
   io.println("titled")
 
+  // A daemon restart that finds the turn unfinished leaves it interrupted:
+  // nothing is sent to the agent, and nothing runs in its stead.
+  session.close(a.session)
+  let assert Ok(Nil) =
+    store_fixture.write(ledger, "UPDATE sessions SET stage='tool' WHERE id=?", [
+      sqlight.text("a"),
+    ])
+  let a = h.reopen(a)
+  rest(a, 1200)
+  assert stage(a) == session_info.Interrupted
+  assert list.length(prompts(peer)) == 2
+  assert native_turns(asked, 0) == 0
+  // The session's next turn resumes the conversation in a new agent process.
+  turn(a, "again")
+  let assert [_, _, ["again"]] = prompts(peer)
+  assert count(peer, "session/resume") == 1
+  assert count(peer, "session/new") == 1
+  io.println("restarted")
+
   // A session that already has history gives it to the conversation the
   // agent opens, ahead of the first prompt.
   let b = begin(host, home, workspace, "b", "plain", "plain-model", None)
@@ -378,5 +399,14 @@ fn titled(asked: Subject(Asked)) -> String {
     Ok(#(True, model)) -> model
     Ok(#(False, _)) -> titled(asked)
     Error(Nil) -> panic as "no title was asked for"
+  }
+}
+
+/// How many requests that are not for a title wait in `asked`.
+fn native_turns(asked: Subject(Asked), seen: Int) -> Int {
+  case process.receive(asked, 0) {
+    Ok(#(False, _)) -> native_turns(asked, seen + 1)
+    Ok(#(True, _)) -> native_turns(asked, seen)
+    Error(Nil) -> seen
   }
 }
