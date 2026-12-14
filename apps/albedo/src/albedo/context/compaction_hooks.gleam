@@ -3,12 +3,13 @@
 //// rewrites, and PostCompact hears what the fold left. Neither can stop the
 //// fold, so a block or halt is shown to the user and dropped.
 
-import albedo/model_loop/model_request
 import albedo/observation/events as view
 import albedo/runtime
+import albedo_bytes/scalars
 import albedo_model/size
 import albedo_sdk/compaction
 import albedo_sdk/hook
+import gleam/bool
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
@@ -49,7 +50,7 @@ pub fn lifecycle(
         ),
       )
       |> string.join("\n\n")
-      |> model_request.bounded(4000, "\n[remainder omitted]")
+      |> bounded
       |> string.trim
       |> fn(text) {
         case text {
@@ -95,6 +96,12 @@ fn tokens(prepared: Option(compaction.Prepared)) -> Option(Int) {
   |> option.then(fn(value) { value.observation })
   |> option.then(fn(value) { value.size })
   |> option.map(size.total_tokens)
+}
+
+/// PreCompact context, cut to the 4000 characters a fold is steered with.
+fn bounded(text: String) -> String {
+  use <- bool.guard(when: scalars.length(text) <= 4000, return: text)
+  scalars.take(text, 4000) <> "\n[remainder omitted]"
 }
 
 fn asked(session: Session, event: hook.Event) -> List(String) {

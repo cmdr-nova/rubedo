@@ -4,12 +4,12 @@ import albedo_env/log
 import albedo_protect
 import albedo_sdk/session_info
 
+import albedo/context/compaction_hooks
 import albedo/context/provider_request.{type Pin, type Prompt, Pinned, Unpinned}
 import albedo/history/conversation
 import albedo/kernel as python
 import albedo/kernel/journal
 import albedo/kernel/result_view as python_view
-import albedo/model_loop/compaction_hooks
 import albedo/model_loop/history_prefix
 import albedo/model_loop/measured
 import albedo/model_loop/model_request
