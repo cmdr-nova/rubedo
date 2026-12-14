@@ -45,10 +45,7 @@ type Owner {
     answer: Subject(Result(#(Int, option.Option(Int)), String)),
     ack: Subject(Nil),
   )
-  Drain(
-    answer: Subject(Result(#(Int, List(types.Input)), String)),
-    ack: Subject(Nil),
-  )
+  Drain(answer: Subject(Result(turn.Joined, String)), ack: Subject(Nil))
   Commits(reply: Subject(Int))
   Unused
 }
@@ -63,7 +60,7 @@ fn messages() -> session_run.Messages(Owner) {
     commit: fn(_, _, _, _, _, _, answer, ack) { Commit(answer, ack) },
     salvage: fn(_, _, _, _) { Unused },
     context: fn(_, _, _, _) { Unused },
-    drain: fn(_, answer, ack) { Drain(answer, ack) },
+    drain: fn(_, _, answer, ack) { Drain(answer, ack) },
     pin: unused_three,
     prefix: unused_three,
     sent: unused_three,
@@ -379,7 +376,7 @@ fn call(
         conversation.no_follow,
       ))
     CallDrain ->
-      ok(session_run.drain_fn(owner, ledger, "run", messages(), waiting:)())
+      ok(session_run.drain_fn(owner, ledger, "run", messages(), waiting:)(True))
   }
 }
 

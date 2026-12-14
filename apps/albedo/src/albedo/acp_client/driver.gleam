@@ -75,7 +75,11 @@ pub type AgentTurn {
     /// to answer that the request was cancelled. `allow_once` is the only
     /// policy today.
     permit: fn(wire.Permission) -> Option(String),
-    drain_steering: fn() -> Result(#(Int, List(types.Input)), String),
+    /// Takes what joined the turn since its last step. Its argument is
+    /// whether the rows that only ride along are taken too
+    /// (`turn.rides`): they are, when a python result is there to carry
+    /// them.
+    drain_steering: fn(Bool) -> Result(turn.Joined, String),
   )
 }
 
@@ -293,10 +297,32 @@ fn serve(
   arguments: String,
   reply: Subject(bridge.Answer),
 ) -> Result(Option(String), Failure) {
-  use #(state, answer) <- result.try(python(state, arguments))
-  process.send(reply, answer)
-  use state <- result.try(steered(state))
-  loop(state)
+  use #(state, served) <- result.try(python(state, arguments))
+  // What joined the turn while the call ran is read with its result, as a
+  // model's next request carries both. Only words that ask for an answer
+  // are a prompt of their own.
+  use #(_, joined) <- result.try(
+    state.turn.drain_steering(True) |> result.map_error(RunFailed),
+  )
+  let #(riding, asking) = list.partition(joined, fn(row) { row.1 })
+  let notes =
+    list.filter_map(riding, fn(row) {
+      case row.0 {
+        types.User(text) | types.UserImage(text, _) -> Ok(text)
+        _ -> Error(Nil)
+      }
+    })
+  process.send(
+    reply,
+    bridge.Answered(bridge.Served(
+      string.join(
+        list.filter([served.text, ..notes], fn(text) { text != "" }),
+        "\n\n",
+      ),
+      served.images,
+    )),
+  )
+  loop(asked(state, list.map(asking, fn(row) { row.0 })))
 }
 
 fn updated(
@@ -546,7 +572,7 @@ fn flush_answer(
 fn python(
   state: State,
   arguments: String,
-) -> Result(#(State, bridge.Answer), Failure) {
+) -> Result(#(State, bridge.Served), Failure) {
   let tools = state.turn.tools
   use state <- result.try(flush(
     state,
@@ -597,18 +623,25 @@ fn python(
           bridge.Served(string.join([body, ..added], "\n\n"), images)
         _ -> bridge.Served(string.join(added, "\n\n"), [])
       }
-      Ok(#(state, bridge.Answered(served)))
+      Ok(#(state, served))
     }
   }
 }
 
-/// Sends what people and other sessions queued for this turn to the agent.
-/// A prompt sent mid-turn steers the agent, and it becomes the prompt whose
-/// answer ends the turn.
+/// Sends the agent what people and other sessions queued for this turn that
+/// asks for an answer. What only rides along stays waiting: nothing here
+/// carries it, and a prompt of its own would get an answer nobody asked for.
 fn steered(state: State) -> Result(State, Failure) {
-  use #(_, inputs) <- result.map(
-    state.turn.drain_steering() |> result.map_error(RunFailed),
+  use #(_, joined) <- result.map(
+    state.turn.drain_steering(False) |> result.map_error(RunFailed),
   )
+  asked(state, list.map(joined, fn(row) { row.0 }))
+}
+
+/// `state` after sending `inputs` as a prompt, when they hold any. A prompt
+/// sent mid-turn steers the agent, and it becomes the prompt whose answer
+/// ends the turn.
+fn asked(state: State, inputs: List(types.Input)) -> State {
   case prompt.blocks(inputs, state.turn.pictures) {
     [] -> state
     blocks ->

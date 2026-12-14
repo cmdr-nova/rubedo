@@ -20,6 +20,7 @@ import albedo/session
 import albedo/session/session_activity
 import albedo/session/session_configuration as config
 import albedo/session/session_fixture
+import albedo/session/turn as queued
 import albedo/storage/agent_conversations
 import albedo/support/agent_peer
 import albedo/support/fresh_vm
@@ -188,6 +189,17 @@ fn prompts(peer: String) -> List(List(String)) {
   })
 }
 
+/// The text of each tool result the peer read, oldest first.
+fn results(peer: String) -> List(String) {
+  agent_peer.heard(peer)
+  |> list.filter(fn(message) { message.0 == "test/result" })
+  |> list.map(fn(message) {
+    let assert Ok(text) =
+      decode.run(message.1, decode.at(["text"], decode.string))
+    text
+  })
+}
+
 fn count(peer: String, method: String) -> Int {
   list.count(agent_peer.methods(peer), fn(heard) { heard == method })
 }
@@ -329,6 +341,7 @@ pub fn isolated() -> Nil {
       "session/set_config_option",
       "session/set_config_option",
       "session/prompt",
+      "test/result",
     ]
   let assert [[instructions, "python print(6*7)"]] = prompts(peer)
   assert string.contains(instructions, "MCP tool `python`")
@@ -362,6 +375,25 @@ pub fn isolated() -> Nil {
   let assert [_, ["hello"]] = prompts(peer)
   assert count(peer, "session/new") == 1
 
+  // A note that arrives while a python call runs joins the turn. The agent
+  // reads it with the call's result, and is sent no prompt for it.
+  let _ = h.say(a, "python await asyncio.sleep(2); print(7)")
+  process.sleep(400)
+  let _ = h.say_from(a, "NOTE-zq", queued.Note("daemon"))
+  rest(a, 1200)
+  let assert Ok(last) = list.last(h.transcript(a))
+  assert said(last.input) == "it printed 7"
+  assert list.length(prompts(peer)) == 3
+  let assert Ok(carried) = list.last(results(peer))
+  assert string.contains(carried, "NOTE-zq")
+  assert list.any(h.transcript(a), fn(entry) {
+    case entry.input {
+      types.User(text) -> string.contains(text, "NOTE-zq")
+      _ -> False
+    }
+  })
+  io.println("rode along")
+
   // A request outside a turn goes to the fallback profile, as its model.
   let _ = session.generate_title(a.session)
   assert titled(asked) == "plain-model"
@@ -377,11 +409,11 @@ pub fn isolated() -> Nil {
   let a = h.reopen(a)
   rest(a, 1200)
   assert stage(a) == session_info.Interrupted
-  assert list.length(prompts(peer)) == 2
+  assert list.length(prompts(peer)) == 3
   assert native_turns(asked, 0) == 0
   // The session's next turn resumes the conversation in a new agent process.
   turn(a, "again")
-  let assert [_, _, ["again"]] = prompts(peer)
+  let assert [_, _, _, ["again"]] = prompts(peer)
   assert count(peer, "session/resume") == 1
   assert count(peer, "session/new") == 1
   io.println("restarted")

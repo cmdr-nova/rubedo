@@ -118,75 +118,88 @@ fn close(scene: Scene) -> Nil {
 fn play(
   scene: Scene,
   prompt: String,
-  steering: List(types.Input),
+  steering: List(#(types.Input, Bool)),
 ) -> #(Result(Option(String), loop.Failure), List(String)) {
   let Scene(host, agent, log) = scene
   let assert Ok(prepared) = runtime.prepare_session(host, "s", "/tmp")
   let steers = process.new_subject()
   process.send(steers, steering)
   let result =
-    driver.run(
-      driver.AgentTurn(
-        agent:,
-        conversation: "conv",
-        token: "tok",
-        server: "albedo",
-        model: "peer",
-        pictures: False,
-        prompt: [wire.Text(prompt)],
-        tools: ToolStep(
-          host:,
-          prepared:,
-          acquire: fn() { Error("no kernel here") },
-          images: types.any_images,
-          generation: "gen",
-          run_id: "run-1",
-          progress_running: fn(_, _, _, _, name) {
-            process.send(log, "running:" <> name)
-            True
-          },
-          progress_finish: fn(id) { process.send(log, "finished:" <> id) },
-          commit: fn(inputs, stage, _thought, tool, follow) {
-            list.each(inputs, fn(input) {
-              process.send(log, row(input, stage, tool, follow))
-            })
-            Ok(#(1, Some(1)))
-          },
-          publish: fn(event) {
-            process.send(log, shown(event))
-            True
-          },
-        ),
-        taken: fn() { process.send(log, "taken") },
-        recorded: fn(asked_ms, answered_ms, used: types.Usage) {
-          process.send(
-            log,
-            "request:"
-              <> int.to_string(used.input_tokens)
-              <> "/"
-              <> int.to_string(used.output_tokens)
-              <> case answered_ms >= asked_ms {
-              True -> ""
-              False -> " answered before it was asked"
-            },
-          )
-          Some(7)
+    driver.run(driver.AgentTurn(
+      agent:,
+      conversation: "conv",
+      token: "tok",
+      server: "albedo",
+      model: "peer",
+      pictures: False,
+      prompt: [wire.Text(prompt)],
+      tools: ToolStep(
+        host:,
+        prepared:,
+        acquire: fn() { Error("no kernel here") },
+        images: types.any_images,
+        generation: "gen",
+        run_id: "run-1",
+        progress_running: fn(_, _, _, _, name) {
+          process.send(log, "running:" <> name)
+          True
         },
-        context: fn(used, size) {
-          process.send(
-            log,
-            "context:" <> int.to_string(used) <> "/" <> int.to_string(size),
-          )
+        progress_finish: fn(id) { process.send(log, "finished:" <> id) },
+        commit: fn(inputs, stage, _thought, tool, follow) {
+          list.each(inputs, fn(input) {
+            process.send(log, row(input, stage, tool, follow))
+          })
+          Ok(#(1, Some(1)))
         },
-        permit: driver.allow_once,
-        drain_steering: fn() {
-          case process.receive(steers, 0) {
-            Ok(inputs) -> Ok(#(2, inputs))
-            Error(Nil) -> Ok(#(2, []))
-          }
+        publish: fn(event) {
+          process.send(log, shown(event))
+          True
         },
       ),
-    )
+      taken: fn() { process.send(log, "taken") },
+      recorded: fn(asked_ms, answered_ms, used: types.Usage) {
+        process.send(
+          log,
+          "request:"
+            <> int.to_string(used.input_tokens)
+            <> "/"
+            <> int.to_string(used.output_tokens)
+            <> case answered_ms >= asked_ms {
+            True -> ""
+            False -> " answered before it was asked"
+          },
+        )
+        Some(7)
+      },
+      context: fn(used, size) {
+        process.send(
+          log,
+          "context:" <> int.to_string(used) <> "/" <> int.to_string(size),
+        )
+      },
+      permit: driver.allow_once,
+      // The session answers a step that takes no riders with the rows
+      // that ask for an answer, and leaves the others waiting.
+      drain_steering: fn(riders) {
+        case process.receive(steers, 0) {
+          Ok(joined) -> {
+            let #(riding, asking) =
+              list.partition(joined, fn(row: #(types.Input, Bool)) { row.1 })
+            case riders, riding {
+              True, _ | False, [] -> Nil
+              False, _ -> process.send(steers, riding)
+            }
+            Ok(
+              #(2, case riders {
+                True -> joined
+                False -> asking
+              }),
+            )
+          }
+          Error(Nil) -> Ok(#(2, []))
+        }
+      },
+    ))
   #(result, drain(log, []))
 }
 
@@ -289,7 +302,11 @@ pub fn a_turn_stores_and_shows_what_the_agent_reports_in_order_test() -> Nil {
   // Steering that arrives during a tool becomes a second prompt, and the
   // first prompt's early answer does not end the turn: it is one request
   // more.
-  let assert #(Ok(None), log) = play(scene, "steer", [types.User("also this")])
+  let assert #(Ok(None), log) =
+    play(scene, "steer", [
+      #(types.User("a note"), True),
+      #(types.User("also this"), False),
+    ])
   assert log
     == [
       "started", "taken", "running:run_command", "finished:gen:run-1:0:1:0",
@@ -308,7 +325,10 @@ pub fn a_python_call_over_the_bridge_is_stored_once_by_the_turn_test() -> Nil {
       process.send(scene.log, "served:" <> served(0))
       connection.notify(scene.agent, "test/continue", json.null())
     })
-  let assert #(Ok(None), log) = play(scene, "python", [])
+  // A note that joined the turn while the call ran is read with its result,
+  // and is no prompt: the peer here would answer one with an error.
+  let assert #(Ok(None), log) =
+    play(scene, "python", [#(types.User("the kernel restarted"), True)])
   assert !process.is_alive(caller)
   // The prompt's request is recorded as the turn ends, the served line as
   // the caller wakes: either may come first.
@@ -330,7 +350,9 @@ pub fn a_python_call_over_the_bridge_is_stored_once_by_the_turn_test() -> Nil {
     "served:" <> text,
   ] = log
   assert string.contains(output, "no kernel here")
+  assert !string.contains(output, "the kernel restarted")
   assert string.contains(text, "no kernel here")
+  assert string.ends_with(text, "\n\nthe kernel restarted")
   assert bridge.python("tok", "{}") == bridge.NoTurn
   close(scene)
 }

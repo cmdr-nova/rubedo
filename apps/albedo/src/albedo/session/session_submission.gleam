@@ -264,6 +264,16 @@ pub fn inputs(submissions: List(Submission)) -> List(types.Input) {
   list.map(rows(submissions), row_input)
 }
 
+/// For each row of `inputs`, whether it only rides along (`turn.rides`).
+pub fn riding(submissions: List(Submission)) -> List(Bool) {
+  list.map(rows(submissions), fn(row) {
+    case row {
+      [first, ..] -> turn.rides(first)
+      [] -> False
+    }
+  })
+}
+
 pub fn membership(
   state: session_state.State(message),
   _id: String,

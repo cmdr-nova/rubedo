@@ -20,6 +20,7 @@ import albedo/runtime
 import albedo/session/session_history
 import albedo/session/session_provider.{type AgentChoice}
 import albedo/session/session_state.{type State}
+import albedo/session/turn
 import albedo/storage/agent_conversations.{Context}
 import albedo/storage/requests
 import albedo_env
@@ -74,7 +75,8 @@ pub type Turn {
     /// What opened the turn.
     inputs: List(types.Input),
     tools: ToolStep,
-    drain_steering: fn() -> Result(#(Int, List(types.Input)), String),
+    /// Takes what joins the turn at a step: `session_run.drain_fn`.
+    drain_steering: fn(Bool) -> Result(turn.Joined, String),
     /// Told what the agent was sent, as it is sent.
     sent: fn(List(types.Input)) -> Nil,
   )
@@ -146,10 +148,10 @@ pub fn run(turn: Turn, upper: Int) -> Result(Option(String), Failure) {
               keeper.reported(turn.keeper, Context(used, size))
             },
             permit: driver.allow_once,
-            drain_steering: fn() {
-              use #(at, inputs) <- result.map(turn.drain_steering())
-              turn.sent(inputs)
-              #(at, inputs)
+            drain_steering: fn(riders) {
+              use #(at, joined) <- result.map(turn.drain_steering(riders))
+              turn.sent(list.map(joined, fn(row) { row.0 }))
+              #(at, joined)
             },
           ),
         )

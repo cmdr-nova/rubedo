@@ -245,21 +245,29 @@ fn salvaged_reply(
   }
 }
 
+/// Takes the rows that join run `id` at this step. `riders` is whether the
+/// step takes the rows that never start a turn too: a step with nothing to
+/// hand them with leaves them waiting.
 @internal
 pub fn handle_drain_steering(
   state: State(message),
   id: String,
-  answer: Subject(Result(#(Int, List(types.Input)), String)),
+  riders: Bool,
+  answer: Subject(Result(turn.Joined, String)),
   ack: Subject(Nil),
 ) -> actor.Next(State(message), message) {
   process.send(ack, Nil)
   let exclusive =
     turn.exclusive(state.active_submissions)
     || turn.isolated_event(state.active_submissions) != None
+  let joining = case riders {
+    True -> turn.steering(_, exclusive)
+    False -> turn.steering_starters(_, exclusive)
+  }
   let #(state, taken) = case turn.live(state.activity, id) {
     False -> #(state, Error(Nil))
     True ->
-      case session_shared.take_queued(state, turn.steering(_, exclusive)) {
+      case session_shared.take_queued(state, joining) {
         Ok(queued) -> #(state, Ok(queued))
         // An unreadable inbox steers nothing this step.
         Error(error) -> #(session_state.emit(state, view.error(error)), Ok([]))
@@ -291,7 +299,7 @@ fn commit_drained_steering(
   state: State(message),
   id: String,
   queued: List(Submission),
-  answer: Subject(Result(#(Int, List(types.Input)), String)),
+  answer: Subject(Result(turn.Joined, String)),
 ) -> actor.Next(State(message), message) {
   let #(ledger, session, provider, cwd) = #(
     runtime.ledger(state.host),
@@ -353,8 +361,11 @@ fn commit_drained_steering(
           state
         }
         Ok(#(Steering(timestamp, settled, inputs, shells), boundary)) -> {
-          process.send(answer, Ok(#(timestamp, inputs)))
           let kept = turn.without_letters(queued, settled)
+          process.send(
+            answer,
+            Ok(#(timestamp, list.zip(inputs, session_submission.riding(kept)))),
+          )
           use <- bool.lazy_guard(kept == [], fn() {
             session_state.queue_changed(state)
           })

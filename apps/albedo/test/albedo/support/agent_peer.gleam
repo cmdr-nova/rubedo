@@ -3,7 +3,8 @@
 //// takes config options, and answers prompts by their last line. A prompt
 //// that starts with `python ` runs the rest through the MCP address its
 //// conversation was given, as a real agent's tool call does. It writes
-//// every request it receives to `log.ndjson` in its directory.
+//// every request it receives to `log.ndjson` in its directory, and each
+//// tool result it read as a `test/result` entry.
 
 import albedo/acp_client/connection
 import albedo_file
@@ -91,7 +92,9 @@ for line in sys.stdin:
             code = last[len('python '):]
             given = {'ServerName': 'albedo', 'ToolName': 'python', 'Arguments': {'code': code}}
             update(session, {'sessionUpdate': 'tool_call', 'toolCallId': 'c1', 'name': 'call_mcp_tool', 'status': 'in_progress', 'rawInput': given})
-            ran = json.loads(python(known()[session], code))
+            read = python(known()[session], code)
+            note({'method': 'test/result', 'params': {'text': read}})
+            ran = json.JSONDecoder().raw_decode(read)[0]
             update(session, {'sessionUpdate': 'tool_call_update', 'toolCallId': 'c1', 'name': 'call_mcp_tool', 'status': 'completed', 'rawInput': given, 'rawOutput': 'x'})
             chunk(session, 'it printed ' + str(ran.get('output', '')).strip())
         elif last == 'exit':

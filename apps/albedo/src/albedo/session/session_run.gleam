@@ -75,11 +75,8 @@ pub type Messages(message) {
     ) -> message,
     context: fn(String, context_snapshot.Snapshot, Bool, Subject(Nil)) ->
       message,
-    drain: fn(
-      String,
-      Subject(Result(#(Int, List(types.Input)), String)),
-      Subject(Nil),
-    ) -> message,
+    drain: fn(String, Bool, Subject(Result(turn.Joined, String)), Subject(Nil)) ->
+      message,
     pin: fn(String, Option(Int), Subject(Nil)) -> message,
     prefix: fn(String, Option(history_prefix.Prefix), Subject(Nil)) -> message,
     sent: fn(String, extension.SentCall, Subject(Nil)) -> message,
@@ -311,20 +308,22 @@ fn salvage_fn(
   }
 }
 
+/// Takes what joins the turn at a step. Its argument is whether the step
+/// takes the rows that only ride along too (`turn.rides`).
 pub fn drain_fn(
   owner: Subject(message),
   ledger: store.Store,
   run_id: String,
   messages: Messages(message),
   waiting timeout: Int,
-) -> fn() -> Result(#(Int, List(types.Input)), String) {
-  fn() {
+) -> fn(Bool) -> Result(turn.Joined, String) {
+  fn(riders) {
     confirm_committed(
       owner,
       ledger,
       "steering",
       waiting: timeout,
-      sending: fn(answer, ack) { messages.drain(run_id, answer, ack) },
+      sending: fn(answer, ack) { messages.drain(run_id, riders, answer, ack) },
     )
   }
 }
@@ -564,9 +563,16 @@ pub fn start(
   let worker = turn_loop(state, prepared, client, run_id, messages, stop, work)
   let agent =
     option.map(agent, fn(agent) {
-      agent_turn(state, worker, agent.0, agent.1, fn(receipts) {
-        report(owner, messages.shell_delivery(run_id, receipts, _))
-      })
+      agent_turn(
+        state,
+        worker,
+        agent.0,
+        agent.1,
+        drain_fn(owner, ledger, run_id, messages, waiting: 10_000),
+        fn(receipts) {
+          report(owner, messages.shell_delivery(run_id, receipts, _))
+        },
+      )
     })
   let opening =
     Opening(protocol, state.held_prefix, fn(prefix) {
@@ -651,7 +657,17 @@ fn turn_loop(
       // the session actor stalls; leave the message queued after the bound.
       report(owner, messages.context(run_id, snapshot, compacted, _))
     },
-    drain_fn(owner, ledger, run_id, messages, waiting: 10_000),
+    // A model request carries every row that joined, each in its place.
+    fn() {
+      use #(at, joined) <- result.map(drain_fn(
+        owner,
+        ledger,
+        run_id,
+        messages,
+        waiting: 10_000,
+      )(True))
+      #(at, list.map(joined, fn(row) { row.0 }))
+    },
     fn(head) { report(owner, messages.pin(run_id, head, _)) },
     fn(call) { report(owner, messages.sent(run_id, call, _)) },
     // Who this session's provider requests are recorded under.
@@ -726,6 +742,7 @@ fn agent_turn(
   worker: loop.Loop,
   choice: session_provider.AgentChoice,
   keeper: keeper.Keeper,
+  drain: fn(Bool) -> Result(turn.Joined, String),
   delivered: fn(List(String)) -> Nil,
 ) -> session_agent.Turn {
   let ledger = runtime.ledger(state.host)
@@ -752,7 +769,7 @@ fn agent_turn(
       commit: worker.commit,
       publish: worker.publish,
     ),
-    drain_steering: worker.drain_steering,
+    drain_steering: drain,
     // A shell command's receipt is delivered once the agent is sent it, as
     // `delivery_client` settles it for a model request.
     sent: fn(inputs) {

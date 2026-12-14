@@ -248,6 +248,22 @@ pub fn a_running_turn_takes_steering_rows_in_bounded_batches_test() -> Nil {
   }
 }
 
+/// A step with no result to carry what only rides along takes the rows that
+/// would start a turn, and leaves the others waiting.
+pub fn a_step_without_a_result_takes_only_rows_that_start_a_turn_test() -> Nil {
+  let generator = qcheck.tuple2(queued(), qcheck.bool())
+  use #(queue, exclusive) <- albedo_property.run(400, generator)
+  let ids = turn.steering_starters(queue, exclusive)
+  case exclusive {
+    True -> check(ids == [])
+    False -> {
+      let starting =
+        list.filter(queue, fn(row) { row.delivery == mail_value.Steer })
+      assert bounded_prefix(rows(queue, ids), starting)
+    }
+  }
+}
+
 // The stored queue, against a list model.
 
 type Op {

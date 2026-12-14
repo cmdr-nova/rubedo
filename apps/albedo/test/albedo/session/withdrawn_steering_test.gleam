@@ -43,7 +43,7 @@ pub fn steering_keeps_only_the_notices_not_withdrawn_before_commit_test() -> Nil
     let answer = process.new_subject()
     process.send(
       harness.session,
-      session.DrainSteering(run, answer, process.new_subject()),
+      session.DrainSteering(run, True, answer, process.new_subject()),
     )
     assert writer_step.queued(gate, "-commit_drained_steering/") == "queued"
     assert writer_step.release(gate) == "released"
@@ -70,7 +70,8 @@ pub fn steering_keeps_only_the_notices_not_withdrawn_before_commit_test() -> Nil
   let withdrawn = post("also read")
   let _ = post("last")
   let assert Ok(#(_, inputs)) = drain(withdrawn)
-  assert inputs == [types.User("first"), types.User("last")]
+  assert list.map(inputs, fn(row) { row.0 })
+    == [types.User("first"), types.User("last")]
   assert mail.queued(ledger, harness.id) == Ok([])
   process.send(release, Nil)
   h.idle(harness, 20_000)

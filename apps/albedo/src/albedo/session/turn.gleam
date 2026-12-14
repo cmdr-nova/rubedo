@@ -590,6 +590,33 @@ pub fn steering(queued: List(Queued), exclusive: Bool) -> List(String) {
   list.map(steering_rows(queued, exclusive), fn(row) { row.id })
 }
 
+/// `steering`, without the rows that never start a turn. A step that has
+/// nothing to hand them with leaves those waiting, as a resting session
+/// does.
+pub fn steering_starters(
+  queued: List(Queued),
+  exclusive: Bool,
+) -> List(String) {
+  list.filter(queued, fn(row) { starts(row.delivery) })
+  |> steering_rows(exclusive)
+  |> list.map(fn(row) { row.id })
+}
+
+/// Rows that joined a running turn at a step: when their commit was
+/// written, and each row with whether it only rides along (`rides`).
+pub type Joined =
+  #(Int, List(#(types.Input, Bool)))
+
+/// Whether a submission is something the daemon tells the model in passing
+/// (a note, a shell command's receipt, a finished job) and not words that
+/// ask for an answer.
+pub fn rides(submission: Submission) -> Bool {
+  case submission.source {
+    Note(_) | Shell(_) | JobWake -> True
+    Chat | Scheduled | Mail(..) | IsolatedEvent(_) | Continue | Acp -> False
+  }
+}
+
 pub fn event_steers(queued: List(Queued)) -> Bool {
   list.any(steering_rows(queued, False), fn(row) { row.event_until != None })
 }

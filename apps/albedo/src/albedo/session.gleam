@@ -449,7 +449,8 @@ pub type Message {
   RefreshRequested(String)
   DrainSteering(
     String,
-    Subject(Result(#(Int, List(types.Input)), String)),
+    Bool,
+    Subject(Result(turn.Joined, String)),
     Subject(Nil),
   )
   ReadContext(Subject(context_snapshot.Snapshot))
@@ -2491,8 +2492,8 @@ fn handle(
     Landed(continue) -> handle_landed(state, continue)
     // The running turn takes what steers it from the inbox at each step; what
     // waits for the turn to end stays there and starts the next one.
-    DrainSteering(id, answer, ack) ->
-      session_worker.handle_drain_steering(state, id, answer, ack)
+    DrainSteering(id, riders, answer, ack) ->
+      session_worker.handle_drain_steering(state, id, riders, answer, ack)
     ReportPin(id, head, reply) ->
       session_worker.handle_report_pin(state, id, head, reply)
     ReportPrefix(id, prefix, reply) ->

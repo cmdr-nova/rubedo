@@ -147,7 +147,7 @@ pub fn main() -> Nil {
         recorded: fn(_, _, _) { option.None },
         context: fn(_, _) { Nil },
         permit: driver.allow_once,
-        drain_steering: fn() { Ok(#(1, [])) },
+        drain_steering: fn(_) { Ok(#(1, [])) },
       ),
     )
   io.println("outcome: " <> string.inspect(outcome))
