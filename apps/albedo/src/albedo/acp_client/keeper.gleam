@@ -119,6 +119,8 @@ type Message {
   Reported(Context)
   Settled(through: Int)
   Unfolded(Option(backoff.Failed))
+  Doubt(option: String)
+  Noticed(List(wire.ConfigOption))
   Close
   OwnerDown
   AgentDown
@@ -261,6 +263,19 @@ pub fn caught_up(keeper: Keeper, through: Int) -> Nil {
   process.send(keeper.subject, Settled(through))
 }
 
+/// Says a turn asked the agent to change `option` and did not wait for its
+/// answer, so what the conversation holds it to is not known: the next
+/// `open` sets it again, whatever the session wants then.
+pub fn doubt(keeper: Keeper, option: String) -> Nil {
+  process.send(keeper.subject, Doubt(option))
+}
+
+/// Keeps the options the agent reported for the conversation while a turn
+/// ran in it, so the next `open` compares the session's settings with them.
+pub fn noticed(keeper: Keeper, options: List(wire.ConfigOption)) -> Nil {
+  process.send(keeper.subject, Noticed(options))
+}
+
 /// Keeps the fold of the session's history that failed, or None once one
 /// was tried and did not fail. Retiring the conversation forgets it too.
 pub fn unfolded(keeper: Keeper, failed: Option(backoff.Failed)) -> Nil {
@@ -311,32 +326,6 @@ fn answered(
 fn noted(state: State, told: Message) -> State {
   case told {
     AgentDown -> State(..state, running: None)
-    Told -> holding(state, fn(held) { saved(Held(..held, saved: True)) })
-    Reported(context) ->
-      holding(state, fn(held) {
-        Held(
-          ..held,
-          conversation: Conversation(
-            ..held.conversation,
-            context: Some(context),
-          ),
-        )
-      })
-    Settled(through) ->
-      holding(state, fn(held) {
-        let held =
-          Held(
-            ..held,
-            conversation: Conversation(
-              ..held.conversation,
-              through: Some(through),
-            ),
-          )
-        case held.saved {
-          True -> saved(held)
-          False -> held
-        }
-      })
     Unfolded(failed) -> State(..state, unfolded: failed)
     FromAgent(event) -> {
       heard(state, event)
@@ -345,6 +334,39 @@ fn noted(state: State, told: Message) -> State {
     Retire(ledger, session) -> retired(state, ledger, session)
     Dismiss(conversation) -> dismissed(state, conversation)
     Close | OwnerDown | Open(..) | OpenScratch(..) -> state
+    Told | Reported(_) | Settled(_) | Doubt(_) | Noticed(_) ->
+      holding(state, learned(_, told))
+  }
+}
+
+/// `held` after a turn said something of the conversation.
+fn learned(held: Held, told: Message) -> Held {
+  case told {
+    Told -> saved(Held(..held, saved: True))
+    Reported(context) ->
+      Held(
+        ..held,
+        conversation: Conversation(..held.conversation, context: Some(context)),
+      )
+    Settled(through) -> {
+      let held =
+        Held(
+          ..held,
+          conversation: Conversation(
+            ..held.conversation,
+            through: Some(through),
+          ),
+        )
+      case held.saved {
+        True -> saved(held)
+        False -> held
+      }
+    }
+    // No value an option may be set to is empty, so the next turn asks.
+    Doubt(option) ->
+      Held(..held, options: options.applied(held.options, option, ""))
+    Noticed(options) -> Held(..held, options:)
+    _ -> held
   }
 }
 

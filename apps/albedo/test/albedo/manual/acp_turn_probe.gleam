@@ -146,6 +146,8 @@ pub fn main() -> Nil {
         taken: fn() { Nil },
         recorded: fn(_, _, _) { option.None },
         context: fn(_, _) { Nil },
+        options: fn(_) { Nil },
+        doubted: fn(_) { Nil },
         permit: driver.allow_once,
         refresh: fn() { Ok(driver.Steady) },
         stopping: fn(_, _) { Ok([]) },

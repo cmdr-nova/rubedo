@@ -174,6 +174,13 @@ conversation to three options:
 An option the agent does not report is left alone. A session whose effort
 resolves to none keeps the agent's own level.
 
+The keeper compares the session's settings with what the agent last reported:
+when the conversation opened, after each setting, and in the
+`config_option_update` reports of a turn (`keeper.noticed`), so a model the
+agent changed by itself is set back at the next turn. A setting a turn asked for
+without reading the answer is in doubt (`keeper.doubt`) and is sent again at the
+next turn whatever the session wants then.
+
 ## System prompt
 
 `session_agent.launch` decides how the agent reads Albedo's instructions
@@ -264,13 +271,14 @@ stored and before the agent reads it.
   acquired again at the next call. A model switch a parent queued applies there
   too. While the profile still names the agent, the driver asks for the new
   `model` with `session/set_config_option` and does not wait for the answer, and
-  the agent reads the switch note with the python result. A switch to a profile
-  a model runs ends the agent's part of the turn: the result is answered, the
-  prompt is cancelled, `session_agent.run` returns `Native`, and `session_run`
-  goes on in `loop.run` from the transcript. A switch to another profile that an
-  agent runs is not applied at a boundary, in a model's turn either
-  (`session_switch.waits_for_turn`): an agent's conversation cannot take over a
-  turn midway. It stays queued, a note says so when it is queued, and the
+  the agent reads the switch note with the python result. The next turn sets the
+  model again, since nobody read whether the agent took it. A switch to a
+  profile a model runs ends the agent's part of the turn: the result is
+  answered, the prompt is cancelled, `session_agent.run` returns `Native`, and
+  `session_run` goes on in `loop.run` from the transcript. A switch to another
+  profile that an agent runs is not applied at a boundary, in a model's turn
+  either (`session_switch.waits_for_turn`): an agent's conversation cannot take
+  over a turn midway. It stays queued, a note says so when it is queued, and the
   session applies it as the turn ends, so the next turn opens a conversation
   with that agent from the transcript.
 - **What joined the turn.** After a python result the driver takes every row

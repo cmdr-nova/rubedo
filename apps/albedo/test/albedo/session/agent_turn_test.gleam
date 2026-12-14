@@ -637,6 +637,14 @@ pub fn isolated() -> Nil {
     == Ok(False)
   turn(a, "after the switch")
   let assert Ok([since, "after the switch"]) = list.last(prompts(peer))
+  // The agent was set to the model of the first switch while it was busy,
+  // and nobody read its answer. This turn sets the model again, so the
+  // agent runs on what the session says.
+  let assert Ok(#("session/set_config_option", set)) =
+    agent_peer.heard(peer)
+    |> list.filter(fn(message) { message.0 == "session/set_config_option" })
+    |> list.last
+  assert decode.run(set, decode.at(["value"], decode.string)) == Ok("large")
   assert string.contains(since, "since-your-last-turn")
   assert string.contains(since, "agent/small to agent/large")
   assert !string.contains(since, "it printed 8")

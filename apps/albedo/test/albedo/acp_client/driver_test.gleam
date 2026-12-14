@@ -86,6 +86,7 @@ while True:
         update({'sessionUpdate': 'tool_call', 'toolCallId': 'c7', 'name': 'call_mcp_tool', 'status': 'in_progress', 'rawInput': mcp})
         asked = read()
         send({'jsonrpc': '2.0', 'id': asked['id'], 'result': {}})
+        update({'sessionUpdate': 'config_option_update', 'configOptions': [{'id': 'model', 'name': 'Model', 'currentValue': asked['params']['value'], 'options': []}]})
         read()
         chunk('on ' + asked['params']['value'])
         done(i)
@@ -213,6 +214,17 @@ fn play(
           "context:" <> int.to_string(used) <> "/" <> int.to_string(size),
         )
       },
+      options: fn(options) {
+        process.send(
+          log,
+          "options:"
+            <> string.join(
+            list.map(options, fn(option) { option.id <> "=" <> option.current }),
+            ",",
+          ),
+        )
+      },
+      doubted: fn(option) { process.send(log, "doubted:" <> option) },
       permit: driver.allow_once,
       refresh: fn() {
         Ok(case prompt {
@@ -477,6 +489,14 @@ pub fn a_request_boundary_follows_the_session_s_settings_test() -> Nil {
     list.find(log, string.starts_with(_, "served:"))
   assert string.ends_with(read, "\n\nswitched to large")
   assert list.contains(log, "Idle assistant:on large| phase=final usage")
+  // The answer to that request is not waited for, so whoever keeps the
+  // conversation's options is told the model is in doubt, and then what
+  // the agent reports it to be.
+  assert list.filter(log, fn(entry) {
+      string.starts_with(entry, "doubted:")
+      || string.starts_with(entry, "options:")
+    })
+    == ["doubted:model", "options:model=large"]
   // A session that left the agent answers the call, stops the agent and
   // ends the agent's part of the turn, keeping nothing it says after.
   call()

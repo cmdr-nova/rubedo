@@ -71,6 +71,11 @@ pub type AgentTurn {
     /// Told each time the agent reports what its conversation holds: the
     /// tokens in it, and the window they fill.
     context: fn(Int, Int) -> Nil,
+    /// Told the conversation's options when the agent reports them.
+    options: fn(List(wire.ConfigOption)) -> Nil,
+    /// Told the id of an option the turn asked the agent to change without
+    /// waiting for its answer (`reset`).
+    doubted: fn(String) -> Nil,
     /// Decides a permission request: the id of the option to pick, or None
     /// to answer that the request was cancelled. `allow_once` is the only
     /// policy today.
@@ -393,8 +398,8 @@ fn serve(
 /// Asks the agent to set one option of the conversation while it waits on
 /// a python result, so its next request is made under it. The answer is not
 /// waited for: an agent that reads one message at a time takes the request
-/// once its prompt ends, and the session's next turn holds it to the value
-/// either way.
+/// once its prompt ends. Whoever keeps the conversation's options is told
+/// this one is in doubt, so the session's next turn sets it again.
 fn reset(state: State, option: #(String, String)) -> Nil {
   let _answer =
     connection.call(
@@ -402,7 +407,7 @@ fn reset(state: State, option: #(String, String)) -> Nil {
       wire.set_option_method,
       wire.set_option(state.turn.conversation, option.0, option.1),
     )
-  Nil
+  state.turn.doubted(option.0)
 }
 
 /// Stops the agent as it reads a python result: a cell ended the turn, or
@@ -462,7 +467,11 @@ fn updated(state: State, update: wire.Update) -> Result(Ended, Failure) {
       state.turn.context(used, size)
       loop(state)
     }
-    wire.OptionsChanged(_) | wire.Titled(_) | wire.Unread(_) -> loop(state)
+    wire.OptionsChanged(options) -> {
+      state.turn.options(options)
+      loop(state)
+    }
+    wire.Titled(_) | wire.Unread(_) -> loop(state)
   }
 }
 

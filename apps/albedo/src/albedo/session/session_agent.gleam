@@ -255,6 +255,8 @@ fn converse(
               keeper.reported(turn.keeper, Context(used, size))
               process.send(reports, Context(used, size))
             },
+            options: keeper.noticed(turn.keeper, _),
+            doubted: keeper.doubt(turn.keeper, _),
             permit: driver.allow_once,
             refresh: fn() { boundary(turn, left) },
             stopping: turn.stopping,

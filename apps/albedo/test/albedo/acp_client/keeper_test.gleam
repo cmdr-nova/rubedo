@@ -167,6 +167,17 @@ pub fn isolated() -> Nil {
   // A changed model is one request.
   let assert Ok(_) = keeper.open(kept, spec(host, first, resumes, "p", "small"))
   assert list.drop(sets(first), 2) == [#("model", "small")]
+  // A setting a turn asked for without waiting for the agent's answer is set
+  // again by the next turn, and one the agent reported meanwhile is what
+  // the next turn compares the session's with.
+  keeper.doubt(kept, "model")
+  let assert Ok(_) = keeper.open(kept, spec(host, first, resumes, "p", "small"))
+  assert list.drop(sets(first), 3) == [#("model", "small")]
+  keeper.noticed(kept, [
+    wire.ConfigOption("model", "Model", "model", "large", both),
+  ])
+  let assert Ok(_) = keeper.open(kept, spec(host, first, resumes, "p", "small"))
+  assert list.drop(sets(first), 4) == [#("model", "small")]
   // What a turn left stays with the conversation: how far it read, and what
   // the agent said it holds.
   keeper.reported(kept, Context(120, 1000))
