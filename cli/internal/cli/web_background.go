@@ -59,8 +59,8 @@ func detachedBackgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.
 }
 
 type detachedWebPlan struct {
-	options     webui.Options
 	launch      gatewayLaunch
+	options     webui.Options
 	upgrade     bool
 	restore     bool
 	restartLive bool
@@ -339,14 +339,27 @@ var errUnprovenListener = errors.New("albedo web cannot prove that the listener 
 // a gateway in a terminal or under a service manager can do even though this
 // command may not replace it.
 func printRunningWebLinks(cmd *cobra.Command, deps Dependencies, manifest webui.Manifest, noOpen bool) error {
-	if manifest.NoAuth {
+	urlOnly, _ := cmd.Flags().GetBool("print-url")
+	if manifest.NoAuth && !urlOnly {
 		return printWebLinks(cmd, deps, "", manifest, noOpen)
 	}
 	if !webui.ProveGatewayContext(cmd.Context(), manifest) {
 		return handStop(errUnprovenListener, manifest)
 	}
-	key, err := os.ReadFile(webui.KeyPath())
-	if err != nil {
+	var key []byte
+	if !manifest.NoAuth {
+		var err error
+		key, err = os.ReadFile(webui.KeyPath())
+		if err != nil {
+			return err
+		}
+	}
+	if urlOnly {
+		listener, err := url.Parse(manifest.URL)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), webui.LaunchLink(listener, string(key)))
 		return err
 	}
 	return printWebLinks(cmd, deps, string(key), manifest, noOpen)

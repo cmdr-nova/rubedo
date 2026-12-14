@@ -104,6 +104,7 @@
         albedo-client = tui;
         albedo-server = mkServer daemon tui;
         albedo-web = web;
+        albedo-desktop = pkgs.callPackage ./desktop.nix {inherit albedo;};
         default = albedo;
       }
       // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {

@@ -1,0 +1,9 @@
+{
+  "name": "albedo-desktop",
+  "desktopName": "systems.albedo.Desktop.desktop",
+  "productName": "Albedo Desktop",
+  "version": "1.0.0",
+  "private": true,
+  "gateway": "albedo-web",
+  "main": "main.js"
+}

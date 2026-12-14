@@ -17,6 +17,8 @@ import (
 )
 
 type webRunOptions struct {
+	publicURL    string
+	allow        []string
 	port         int
 	replacePort  int
 	noOpen       bool
@@ -28,8 +30,6 @@ type webRunOptions struct {
 	newLink      bool
 	tailnetHTTPS bool
 	service      bool
-	allow        []string
-	publicURL    string
 }
 
 func newWeb(deps Dependencies) *cobra.Command {
@@ -82,6 +82,7 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 	addWebGatewayFlags(command.Flags())
 	command.Flags().IntVar(&opts.port, "port", 4317, "port to serve on; 0 picks a free one")
 	command.Flags().BoolVar(&opts.noOpen, "no-open", false, "print the link without opening a browser")
+	command.Flags().Bool("print-url", false, "print only the direct launch URL for this machine, without opening a browser")
 	command.Flags().StringArrayVar(&opts.allow, "allow", nil, "serve devices on this network instead of the tailnet (CIDR, or 10.0.0.0 for 10.0.0.0/8); repeatable")
 	command.Flags().BoolVar(&opts.local, "local", false, "serve this machine only, even on a tailnet")
 	command.MarkFlagsMutuallyExclusive("local", "allow")
@@ -103,6 +104,9 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 	command.MarkFlagsMutuallyExclusive("stop", "new-link")
 	command.MarkFlagsMutuallyExclusive("foreground", "new-link")
 	command.MarkFlagsMutuallyExclusive("save", "foreground", "serve", "stop")
+	for _, name := range []string{"stop", "save", "foreground", "serve"} {
+		command.MarkFlagsMutuallyExclusive("print-url", name)
+	}
 	command.AddCommand(webInstall(deps), webUninstall(), webStatus())
 	return command
 }

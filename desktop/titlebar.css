@@ -1,0 +1,49 @@
+/* In the desktop workspace the board tabs share the native title bar. The
+   overlay reports the space between the window controls even on a Linux
+   desktop with buttons on the left. */
+html[data-desktop] {
+  --caption-left: env(titlebar-area-x, 0px);
+  --caption-right: max(
+    0px,
+    calc(100vw - var(--caption-left) - env(titlebar-area-width, 100vw))
+  );
+}
+html[data-desktop] .topbar {
+  app-region: drag;
+  user-select: none;
+}
+html[data-desktop] .topbar :is(button, input, [role='tab']) {
+  app-region: no-drag;
+}
+html[data-desktop] .shell:not(.right) .start,
+html[data-desktop] .shell.right .end {
+  padding-left: calc(10px + var(--caption-left));
+}
+html[data-desktop] .shell:not(.right) .end,
+html[data-desktop] .shell.right .start {
+  padding-right: calc(8px + var(--caption-right));
+}
+/* A narrow window can switch to a single chat with no workspace toolbar. */
+html[data-desktop] .phone:not(:has(> header)) {
+  padding-top: env(titlebar-area-height, 0px);
+}
+html[data-desktop] .phone:not(:has(> header))::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: env(titlebar-area-height, 0px);
+  background: var(--surface);
+  app-region: drag;
+}
+html[data-desktop] .focus:not(.docked) {
+  top: env(titlebar-area-height, 0px);
+}
+
+html[data-desktop] .phone > header {
+  padding-left: calc(12px + var(--caption-left));
+  padding-right: calc(8px + var(--caption-right));
+  app-region: drag;
+}
+html[data-desktop] .phone > header button {
+  app-region: no-drag;
+}

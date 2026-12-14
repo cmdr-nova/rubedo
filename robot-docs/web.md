@@ -4,6 +4,24 @@ The Svelte client in [`web/`](../web/src/App.svelte) uses either the local web
 gateway or a paired iroh connection to the daemon. It shares session behavior
 with the [terminal client](tui.md).
 
+## Desktop app
+
+The optional [desktop package](../nix/packages/desktop.nix) launches the
+[Electron main process](../desktop/main.js) with its matching gateway CLI.
+`albedo web --print-url` prints one direct listener URL after the listener
+proves it owns the manifest, including for a keyless gateway. The desktop
+process uses it to load the workspace and leaves gateway lifecycle with the CLI.
+See [open the desktop app](../docs/web.md#open-the-desktop-app) for
+installation.
+
+The [isolated preload](../desktop/preload.js) marks the main window for the
+[title-bar styles](../desktop/titlebar.css). Reserve the native window controls
+using the overlay geometry and keep buttons and board tabs outside the drag
+region. The main process allows the client's named pane pop-outs at the
+workspace origin, gives them regular framed windows, and hands external HTTP and
+HTTPS links to the system browser. Keep Electron and Node APIs out of the page
+and its artifact frames.
+
 ## Server and authentication
 
 [`albedo web`](../cli/internal/cli/web.go) runs the `albedo-web` executable

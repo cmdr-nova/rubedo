@@ -130,6 +130,14 @@ func TestBackgroundWebAttachesToTheRecordedOrigin(t *testing.T) {
 			case !test.signed && (strings.Contains(printed, signedPublic) || !strings.Contains(printed, bare) || !strings.Contains(printed, direct) || !slices.Equal(opened, []string{direct})):
 				t.Errorf("printed %q and opened %q, want the public link without the key and the signed direct link", printed, opened)
 			}
+			out.Reset()
+			opened = nil
+			if err = ExecuteComponent(t.Context(), WebRoot, []string{"--print-url"}, deps, streams); err != nil {
+				t.Fatal(err)
+			}
+			if out.String() != direct+"\n" || len(opened) != 0 {
+				t.Fatal("--print-url must emit only the direct sign-in URL and leave the browser closed")
+			}
 		})
 	}
 }

@@ -36,6 +36,27 @@ npm --prefix web ci
 npm --prefix web run build
 ```
 
+## Open the desktop app
+
+From the checkout on Linux or Apple Silicon macOS, run:
+
+```sh
+nix run .#albedo-desktop
+```
+
+To keep it installed, use `nix profile add .#albedo-desktop`. On Linux, open
+**Albedo Desktop** from the applications menu. On macOS, open **Albedo
+Desktop.app** from the profile’s `Applications` directory or run
+`albedo-desktop`. You can also build it with `nix build .#albedo-desktop` and
+open `result/Applications/Albedo Desktop.app`.
+
+The app starts or attaches to your local gateway and opens the same sessions as
+`albedo web`. Boards, theme and notification preferences live in the app’s own
+browser profile. Drag empty space in the tab row to move the window. Popping a
+pane out opens a separate window. Use **Settings…** in the application menu on
+macOS or the File menu on Linux. Quitting leaves your gateway and daemon running
+for other clients.
+
 ## Updating
 
 The gateway reads the built web client from disk on each request, so a new build

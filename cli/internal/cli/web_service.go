@@ -254,8 +254,10 @@ func waitWebLinks(cmd *cobra.Command, deps Dependencies, noOpen bool) error {
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintln(out, "Albedo web is running through its login service.")
-	_, _ = fmt.Fprint(out, loginservice.LingerNote(cmd.Context()))
+	if urlOnly, _ := cmd.Flags().GetBool("print-url"); !urlOnly {
+		_, _ = fmt.Fprintln(out, "Albedo web is running through its login service.")
+		_, _ = fmt.Fprint(out, loginservice.LingerNote(cmd.Context()))
+	}
 	return printRunningWebLinks(cmd, deps, manifest, noOpen)
 }
 
