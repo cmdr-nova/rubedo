@@ -5050,6 +5050,44 @@ export interface components {
         ACPState: {
             /** @enum {string} */
             attachment: "attached" | "detached";
+            /** @description The MCP servers the editor supplied, in its order, while the daemon holds them. Present in a session's own representation, not in listings. */
+            mcp_servers?: components["schemas"]["ACPMCPServerState"][];
+        };
+        /** @description One MCP server an editor supplied. origin is an HTTP server's scheme, host and port, never its path, query or user information. */
+        ACPMCPServerState: {
+            name: string;
+            /** @enum {string} */
+            kind: "stdio" | "http";
+            origin: string | null;
+            /** @description An HTTP server's OAuth sign-in; null for a stdio server and for one the editor gave an Authorization header, which never signs in. */
+            auth: components["schemas"]["ACPMCPServerAuth"] | null;
+            availability: components["schemas"]["ACPMCPServerAvailability"];
+        };
+        ACPMCPSignInRequest: {
+            /** @description The name the session's editor gave the server. */
+            server: string;
+            /**
+             * @description Defaults to browser.
+             * @enum {string}
+             */
+            flow?: "browser" | "manual";
+        };
+        /** @description none until the server asks for a sign-in, needs_sign_in when it asked and albedo has no usable token, signed_in. A sign-in belongs to a workspace and the server's URL. It serves every session of that workspace whose editor supplies the URL, and another workspace signs in for itself. Start one with PUT /sessions/{session_id}/acp-mcp-sign-ins/{login_id} and end it with DELETE /sessions/{session_id}/acp-mcp-servers/{name}/sign-in. Tokens never appear. */
+        ACPMCPServerAuth: {
+            /** @enum {string} */
+            state: "none" | "needs_sign_in" | "signed_in";
+            /** @description The authorization server the server signs in at, once a sign-in found it. */
+            issuer: string | null;
+            reason: string | null;
+            /** @description The workspace the sign-in belongs to, the session's. */
+            workspace: string;
+        };
+        /** @description Whether the server opened at the session's last preparation. unknown until the session prepares with the servers the editor supplied; unavailable names the kind of failure and the session warning's one-line reason, sign_in for a server waiting for a sign-in. */
+        ACPMCPServerAvailability: {
+            /** @enum {string} */
+            state: "unknown" | "open" | "unavailable";
+            kind: ("unstartable" | "unreachable" | "timeout" | "refused" | "malformed" | "incompatible" | "sign_in") | null;
+            reason: string | null;
         };
         ACPAttachRequest: {
             workspace: components["schemas"]["Workspace"];

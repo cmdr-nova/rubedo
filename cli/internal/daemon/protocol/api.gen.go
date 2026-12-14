@@ -126,10 +126,49 @@ type ACPMCPServer struct {
 	URL string `json:"url,omitempty"`
 }
 
+// ACPMCPServerAuth none until the server asks for a sign-in, needs_sign_in when it asked and albedo has no usable token, signed_in. A sign-in belongs to a workspace and the server's URL. It serves every session of that workspace whose editor supplies the URL, and another workspace signs in for itself. Start one with PUT /sessions/{session_id}/acp-mcp-sign-ins/{login_id} and end it with DELETE /sessions/{session_id}/acp-mcp-servers/{name}/sign-in. Tokens never appear.
+type ACPMCPServerAuth struct {
+	// Issuer The authorization server the server signs in at, once a sign-in found it.
+	Issuer *string `json:"issuer" nullable:"true"`
+	Reason *string `json:"reason" nullable:"true"`
+	State  string  `json:"state"`
+
+	// Workspace The workspace the sign-in belongs to, the session's.
+	Workspace string `json:"workspace"`
+}
+
+// ACPMCPServerAvailability Whether the server opened at the session's last preparation. unknown until the session prepares with the servers the editor supplied; unavailable names the kind of failure and the session warning's one-line reason, sign_in for a server waiting for a sign-in.
+type ACPMCPServerAvailability struct {
+	Kind   *string `json:"kind" nullable:"true"`
+	Reason *string `json:"reason" nullable:"true"`
+	State  string  `json:"state"`
+}
+
 // ACPMCPServerIdentity Durable stand-in for an overlay server. The fingerprint is a keyed digest of the transport configuration. The receipt contains only names and fingerprints.
 type ACPMCPServerIdentity struct {
 	Fingerprint string `json:"fingerprint"`
 	Name        string `json:"name"`
+}
+
+// ACPMCPServerState One MCP server an editor supplied. origin is an HTTP server's scheme, host and port, never its path, query or user information.
+type ACPMCPServerState struct {
+	// Auth An HTTP server's OAuth sign-in; null for a stdio server and for one the editor gave an Authorization header, which never signs in.
+	Auth *ACPMCPServerAuth `json:"auth" nullable:"true"`
+
+	// Availability Whether the server opened at the session's last preparation. unknown until the session prepares with the servers the editor supplied; unavailable names the kind of failure and the session warning's one-line reason, sign_in for a server waiting for a sign-in.
+	Availability ACPMCPServerAvailability `json:"availability"`
+	Kind         string                   `json:"kind"`
+	Name         string                   `json:"name"`
+	Origin       *string                  `json:"origin" nullable:"true"`
+}
+
+// ACPMCPSignInRequest defines model for ACPMCPSignInRequest.
+type ACPMCPSignInRequest struct {
+	// Flow Defaults to browser.
+	Flow *string `json:"flow,omitempty"`
+
+	// Server The name the session's editor gave the server.
+	Server string `json:"server"`
 }
 
 // ACPOutputBoundary defines model for ACPOutputBoundary.
@@ -195,6 +234,9 @@ type ACPSessionRequest struct {
 // ACPState Present on ACP-owned sessions. Other clients may read, stop and delete them but not submit input or change execution.
 type ACPState struct {
 	Attachment string `json:"attachment"`
+
+	// MCPServers The MCP servers the editor supplied, in its order, while the daemon holds them. Present in a session's own representation, not in listings.
+	MCPServers []ACPMCPServerState `json:"mcp_servers,omitempty"`
 }
 
 // ACPTextBlock defines model for ACPTextBlock.

@@ -286,7 +286,7 @@ pub fn create(
         )
         use value <- result.try(http_session_resource.encode(
           config.token,
-          runtime.ledger(host),
+          host,
           captured,
           100,
         ))
@@ -589,7 +589,7 @@ fn get_snapshot(
       )
       use value <- result.try(http_session_resource.encode(
         config.token,
-        runtime.ledger(host),
+        host,
         captured,
         tail,
       ))

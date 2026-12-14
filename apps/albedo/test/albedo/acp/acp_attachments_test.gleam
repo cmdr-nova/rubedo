@@ -28,9 +28,12 @@ import albedo/storage/core_store
 import albedo/support/store_fixture
 import albedo_process/pinned
 import albedo_property
+import albedo_protect
 import albedo_sdk/editor_mcp
+import albedo_sdk/extension
 import albedo_sdk/history
 import albedo_sdk/http_api as sdk_http_api
+import albedo_sdk/mcp_check
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sqlite
@@ -39,6 +42,7 @@ import gleam/dict.{type Dict}
 import gleam/dynamic
 import gleam/erlang/process
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/set.{type Set}
@@ -117,6 +121,213 @@ pub fn catalogues_follow_the_accepted_overlay_test() -> Nil {
   process.unlink(started.pid)
   process.kill(started.pid)
   assert store.close(ledger) == Ok(Nil)
+}
+
+/// A session's own representation lists its editor's MCP servers with only
+/// an HTTP server's origin, never its path, query or user information, and
+/// the sign-in of each HTTP server the editor gave no `Authorization` header,
+/// as the installed `EditorMcpPlugin` reads it. A listing names none.
+pub fn a_session_lists_its_editor_servers_with_origins_and_sign_ins_test() -> Nil {
+  let ledger = session_store()
+  let assert Ok(started) = attachments.start()
+  use <- torn_down(started.pid, ledger)
+  let digest = acp.Digest(<<4, 5, 6>>)
+  let assert Ok(Ok(#(_, generation))) =
+    attachments.attach(ledger, "session", digest)
+  let servers = [
+    editor_mcp.McpServer("local", "/local", [], []),
+    editor_mcp.HttpServer(
+      "docs",
+      "https://Docs.Example:8443/mcp/v1?key=query-secret#top",
+      [],
+    ),
+    editor_mcp.HttpServer("keyed", "https://keyed.example/mcp", [
+      editor_mcp.Header("Authorization", "Bearer header-secret"),
+    ]),
+    editor_mcp.HttpServer("fresh", "http://fresh.example/mcp", []),
+  ]
+  let assert Ok(Ok(overlay)) =
+    attachments.publish("session", digest, generation, servers, [], [])
+  let status = fn(workspace, url) {
+    case workspace, string.contains(url, "Docs.Example") {
+      "/work/a", True -> extension.EditorSignedIn(Some("https://auth.example"))
+      _, _ -> extension.EditorNoSignIn
+    }
+  }
+  let installed = [
+    extension.Extension(
+      "editor-mcp",
+      "editor servers",
+      [],
+      [
+        extension.EditorMcpPlugin(
+          fn(_, _) { Ok([]) },
+          extension.EditorSignIns(status:),
+        ),
+      ],
+      fn(_) { Ok(Nil) },
+      tables: [],
+      uses: [],
+    ),
+  ]
+  let listed = fn() {
+    let assert [#("acp", own)] =
+      http_acp.resource_field(installed, "session", "/work/a")
+    json.to_string(own)
+  }
+  let unknown = availability("unknown", json.null(), json.null())
+  let none = auth("none", json.null(), json.null())
+  let signed =
+    auth("signed_in", json.string("https://auth.example"), json.null())
+  assert listed()
+    == expected([
+      server_json("local", "stdio", json.null(), json.null(), unknown),
+      server_json(
+        "docs",
+        "http",
+        json.string("https://docs.example:8443"),
+        signed,
+        unknown,
+      ),
+      server_json(
+        "keyed",
+        "http",
+        json.string("https://keyed.example"),
+        json.null(),
+        unknown,
+      ),
+      server_json(
+        "fresh",
+        "http",
+        json.string("http://fresh.example"),
+        none,
+        unknown,
+      ),
+    ])
+
+  // The session's preparation says which servers did not open, and why.
+  let refused =
+    "the editor's credentials were refused (HTTP 401); update them in the editor"
+  attachments.report("session", overlay.revision, [
+    #(
+      "local",
+      editor_mcp.Unavailable(mcp_check.Failure(
+        mcp_check.Unstartable,
+        "/local is not a file",
+      )),
+    ),
+    #(
+      "keyed",
+      editor_mcp.Unavailable(mcp_check.Failure(mcp_check.Refused, refused)),
+    ),
+    #("fresh", editor_mcp.NeedsSignIn("the server asks you to sign in")),
+    #("docs", editor_mcp.NeedsSignIn("the server asks you to sign in")),
+    #("unknown", editor_mcp.NeedsSignIn("not this overlay's")),
+  ])
+  let asks = json.string("the server asks you to sign in")
+  let own = listed()
+  assert own
+    == expected([
+      server_json(
+        "local",
+        "stdio",
+        json.null(),
+        json.null(),
+        availability(
+          "unavailable",
+          json.string("unstartable"),
+          json.string("/local is not a file"),
+        ),
+      ),
+      // Signed in since that preparation: it opens at the next one.
+      server_json(
+        "docs",
+        "http",
+        json.string("https://docs.example:8443"),
+        signed,
+        availability("unavailable", json.string("sign_in"), asks),
+      ),
+      server_json(
+        "keyed",
+        "http",
+        json.string("https://keyed.example"),
+        json.null(),
+        availability(
+          "unavailable",
+          json.string("refused"),
+          json.string(refused),
+        ),
+      ),
+      server_json(
+        "fresh",
+        "http",
+        json.string("http://fresh.example"),
+        auth("needs_sign_in", json.null(), asks),
+        availability("unavailable", json.string("sign_in"), asks),
+      ),
+    ])
+  assert !string.contains(own, "secret")
+  // A report for an earlier revision changes nothing.
+  attachments.report("session", overlay.revision - 1, [])
+  assert listed() == own
+  let assert [#("acp", listed)] = http_acp.state_field("session")
+  assert json.to_string(listed) == "{\"attachment\":\"attached\"}"
+}
+
+/// Runs `body`, then stops the attachment actor and closes the ledger,
+/// whether or not it passed: the actor's name is the VM's.
+fn torn_down(pid: process.Pid, ledger: store.Store, body: fn() -> Nil) -> Nil {
+  albedo_protect.finally(body, fn() {
+    stop(pid)
+    let _ = store.close(ledger)
+    Nil
+  })
+}
+
+fn expected(servers: List(json.Json)) -> String {
+  json.to_string(
+    json.object([
+      #("attachment", json.string("attached")),
+      #("mcp_servers", json.preprocessed_array(servers)),
+    ]),
+  )
+}
+
+fn auth(state: String, issuer: json.Json, reason: json.Json) -> json.Json {
+  json.object([
+    #("state", json.string(state)),
+    #("issuer", issuer),
+    #("reason", reason),
+    #("workspace", json.string("/work/a")),
+  ])
+}
+
+fn availability(
+  state: String,
+  kind: json.Json,
+  reason: json.Json,
+) -> json.Json {
+  json.object([
+    #("state", json.string(state)),
+    #("kind", kind),
+    #("reason", reason),
+  ])
+}
+
+fn server_json(
+  name: String,
+  kind: String,
+  origin: json.Json,
+  auth: json.Json,
+  availability: json.Json,
+) -> json.Json {
+  json.object([
+    #("name", json.string(name)),
+    #("kind", json.string(kind)),
+    #("origin", origin),
+    #("auth", auth),
+    #("availability", availability),
+  ])
 }
 
 pub fn interrupted_cleanup_releases_its_committed_claim_test() -> Nil {

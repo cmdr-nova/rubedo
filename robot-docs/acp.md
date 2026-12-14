@@ -283,6 +283,18 @@ server the editor does give one never signs in, and a 401 makes it offline until
 the editor's credentials change. See
 [MCP](../extensions/mcp/README.md#editor-servers-over-acp).
 
+`GET /sessions/{id}` lists the editor's servers under `acp.mcp_servers`, each
+with its `name`, `kind`, `origin` (scheme, host and port only, an IPv6 host in
+brackets), `availability` and `auth`. `availability` is `unknown` until the
+session prepares with the overlay, then `open`, or `unavailable` with the kind
+and the one-line reason the session's warning gives, from the preparation's
+report (`editor_mcp.Overlay.report`), so clients and the session say the same.
+`auth` is the sign-in the installed `EditorMcpPlugin` reads for the session's
+`workspace`, which it names, and `needs_sign_in` when the preparation found the
+server asking for one; it is null for a stdio server and for one the editor gave
+an `Authorization` header. Session listings leave the member out, since each
+entry would read `creds.json`.
+
 [`http_acp`](../apps/albedo/src/albedo/http/http_acp.gleam) starts candidates
 with the installed `EditorMcpPlugin`. Both plugins respond while their
 extensions are disabled. Without an `McpServersPlugin`, no names are reserved.

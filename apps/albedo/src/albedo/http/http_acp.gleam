@@ -22,9 +22,11 @@ import albedo_sdk/extension
 import albedo_sdk/history
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/location
+import albedo_sdk/mcp_check
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_wire/sessions as wire_sessions
+import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/http/request
@@ -33,6 +35,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 import mist
 
 fn owned() -> sdk_http_api.Failure {
@@ -146,20 +149,183 @@ pub fn plan(
   http_api.answer(outcome)
 }
 
-/// The `acp` member of a session representation, present only for ACP
-/// sessions.
+/// The `acp` member of a session listing, present only for ACP sessions.
 pub fn state_field(id: String) -> List(#(String, json.Json)) {
-  [#("acp", state(id))]
+  let #(view, _) = acp_attachments.read(id)
+  [#("acp", state(view, None))]
 }
 
-fn state(id: String) -> json.Json {
-  let #(view, _) = acp_attachments.read(id)
-  wire_sessions.encode_acp_state(
-    wire_sessions.ACPState(attachment: case view.attached {
+/// The `acp` member of a session's own representation, present only for ACP
+/// sessions: with the MCP servers its editor supplied, whether each opened
+/// at the session's last preparation and, for an HTTP one the editor gave no
+/// `Authorization` header, where its sign-in for `workspace`, the session's,
+/// stands, which the installed `EditorMcpPlugin` reads.
+pub fn resource_field(
+  installed: List(extension.Extension),
+  id: String,
+  workspace: String,
+) -> List(#(String, json.Json)) {
+  let #(view, overlay) = acp_attachments.read(id)
+  let sign_ins = extension.editor_sign_ins(installed)
+  let servers = case overlay {
+    Some(overlay) ->
+      list.map(overlay.servers, server_state(_, overlay, workspace, sign_ins))
+    None -> []
+  }
+  [#("acp", state(view, Some(servers)))]
+}
+
+fn state(
+  view: acp_attachments.View,
+  servers: Option(List(wire_sessions.ACPMCPServerState)),
+) -> json.Json {
+  wire_sessions.encode_acp_state(wire_sessions.ACPState(
+    attachment: case view.attached {
       True -> wire_sessions.ACPStateAttachmentAttached
       False -> wire_sessions.ACPStateAttachmentDetached
-    }),
-  )
+    },
+    mcp_servers: servers,
+  ))
+}
+
+/// One editor server as clients see it: an HTTP server's origin without its
+/// path, query or user information, whether it opened, and its sign-in
+/// unless the editor gave it an `Authorization` header.
+fn server_state(
+  server: editor_mcp.McpServer,
+  overlay: acp_attachments.Overlay,
+  workspace: String,
+  sign_ins: Option(extension.EditorSignIns),
+) -> wire_sessions.ACPMCPServerState {
+  let unopened =
+    option.then(overlay.unopened, fn(unopened) {
+      dict.get(unopened, server.name) |> option.from_result
+    })
+  let availability = availability(overlay.unopened, unopened)
+  case server {
+    editor_mcp.McpServer(name:, ..) ->
+      wire_sessions.ACPMCPServerState(
+        name:,
+        kind: wire_sessions.ACPMCPServerStateKindStdio,
+        origin: None,
+        auth: None,
+        availability:,
+      )
+    editor_mcp.HttpServer(name:, url:, headers:) ->
+      wire_sessions.ACPMCPServerState(
+        name:,
+        kind: wire_sessions.ACPMCPServerStateKindHttp,
+        origin: editor_mcp.origin(url),
+        auth: case authorised(headers), sign_ins {
+          False, Some(sign_ins) ->
+            Some(server_auth(
+              sign_ins.status(workspace, url),
+              unopened,
+              workspace,
+            ))
+          _, _ -> None
+        },
+        availability:,
+      )
+  }
+}
+
+/// Whether a server opened: unknown before the session prepares with the
+/// overlay, else open unless the preparation said why it did not.
+fn availability(
+  reported: Option(Dict(String, editor_mcp.Unopened)),
+  unopened: Option(editor_mcp.Unopened),
+) -> wire_sessions.ACPMCPServerAvailability {
+  let unavailable = fn(kind, reason) {
+    wire_sessions.ACPMCPServerAvailability(
+      wire_sessions.ACPMCPServerAvailabilityStateUnavailable,
+      Some(kind),
+      Some(scalars.take(reason, 256)),
+    )
+  }
+  case reported, unopened {
+    None, _ ->
+      wire_sessions.ACPMCPServerAvailability(
+        wire_sessions.ACPMCPServerAvailabilityStateUnknown,
+        None,
+        None,
+      )
+    Some(_), None ->
+      wire_sessions.ACPMCPServerAvailability(
+        wire_sessions.ACPMCPServerAvailabilityStateOpen,
+        None,
+        None,
+      )
+    Some(_), Some(editor_mcp.NeedsSignIn(reason)) ->
+      unavailable(wire_sessions.ACPMCPServerAvailabilityKindSignIn, reason)
+    Some(_), Some(editor_mcp.Unavailable(mcp_check.Failure(kind, reason))) ->
+      unavailable(failure_kind(kind), reason)
+  }
+}
+
+fn failure_kind(
+  kind: mcp_check.Kind,
+) -> wire_sessions.ACPMCPServerAvailabilityKind {
+  case kind {
+    mcp_check.Unstartable ->
+      wire_sessions.ACPMCPServerAvailabilityKindUnstartable
+    mcp_check.Unreachable ->
+      wire_sessions.ACPMCPServerAvailabilityKindUnreachable
+    mcp_check.TimedOut -> wire_sessions.ACPMCPServerAvailabilityKindTimeout
+    mcp_check.Refused -> wire_sessions.ACPMCPServerAvailabilityKindRefused
+    mcp_check.Malformed -> wire_sessions.ACPMCPServerAvailabilityKindMalformed
+    mcp_check.Incompatible ->
+      wire_sessions.ACPMCPServerAvailabilityKindIncompatible
+  }
+}
+
+/// A server's sign-in for `workspace`: as its stored sign-in stands, else
+/// needed when the last preparation found it asking for one. A sign-in made
+/// since that preparation is signed in, though the server opens only at the
+/// next.
+fn server_auth(
+  stored: extension.EditorSignIn,
+  unopened: Option(editor_mcp.Unopened),
+  workspace: String,
+) -> wire_sessions.ACPMCPServerAuth {
+  let issuer = case stored {
+    extension.EditorNeedsSignIn(issuer:, ..)
+    | extension.EditorSignedIn(issuer:) -> issuer
+    extension.EditorNoSignIn -> None
+  }
+  case stored, unopened {
+    extension.EditorSignedIn(..), _ ->
+      wire_sessions.ACPMCPServerAuth(
+        wire_sessions.ACPMCPServerAuthStateSignedIn,
+        issuer,
+        None,
+        workspace,
+      )
+    extension.EditorNeedsSignIn(reason:, ..), _
+    | _, Some(editor_mcp.NeedsSignIn(reason))
+    ->
+      wire_sessions.ACPMCPServerAuth(
+        wire_sessions.ACPMCPServerAuthStateNeedsSignIn,
+        issuer,
+        Some(scalars.take(reason, 256)),
+        workspace,
+      )
+    extension.EditorNoSignIn, _ ->
+      wire_sessions.ACPMCPServerAuth(
+        wire_sessions.ACPMCPServerAuthStateNone,
+        None,
+        None,
+        workspace,
+      )
+  }
+}
+
+/// Whether the editor gave a server an `Authorization` header, which
+/// disables its sign-in.
+fn authorised(headers: List(editor_mcp.Header)) -> Bool {
+  list.any(headers, fn(header) {
+    string.lowercase(header.name) == "authorization"
+  })
 }
 
 /// Remove an attachment this request created when installing it failed, so

@@ -7,6 +7,7 @@ import albedo_ext_mcp/channels_ledger
 import albedo_ext_mcp/channels_manager
 import albedo_ext_mcp/channels_rpc
 import albedo_ext_mcp/client
+import albedo_ext_mcp/editor_oauth
 import albedo_ext_mcp/events_config
 import albedo_ext_mcp/events_manager
 import albedo_ext_mcp/events_rpc
@@ -303,7 +304,12 @@ pub fn editor_extension() -> extension.Extension {
           }),
         ])
       }),
-      extension.EditorMcpPlugin(probe_editor),
+      extension.EditorMcpPlugin(
+        probe_editor,
+        extension.EditorSignIns(status: fn(workspace, url) {
+          editor_oauth.status(settings.home(), workspace, url)
+        }),
+      ),
     ],
     fn(_) { Ok(Nil) },
     tables: [],

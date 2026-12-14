@@ -248,13 +248,7 @@ fn open(
       stream.watch(worker, watch_key, notify)
       // Register before capture so racing events still notify the socket.
       let read =
-        stream.read_batch(
-          state.config.token,
-          runtime.ledger(state.host),
-          worker,
-          after,
-          tail,
-        )
+        stream.read_batch(state.config.token, state.host, worker, after, tail)
       case read {
         Error(error) -> {
           stream.close(worker, watch_key)
@@ -400,7 +394,7 @@ fn next_follow_batch(
     Session(worker, watch_key, cursor, tail) -> {
       use read <- result.try(stream.read_batch(
         state.config.token,
-        runtime.ledger(state.host),
+        state.host,
         worker,
         Some(cursor),
         tail,

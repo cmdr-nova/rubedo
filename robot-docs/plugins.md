@@ -382,13 +382,17 @@ its kind and reason, when the server does not open
 `definitions` supplies names and enabled flags for discovery. `view` redacts
 saved data and `patch` merges one server's changes before validation.
 `EditorMcpPlugin` contributes `probe`, which starts an editor's candidate
-servers once and returns their catalogues without publishing them.
+servers once and returns their catalogues without publishing them, and
+`sign_ins`, whose `status` says where the sign-in of an editor HTTP server
+stands for a workspace and a URL, which `GET /sessions/{id}` reports under
+`acp.mcp_servers`.
 
-The daemon looks these up with `extension.mcp_servers` and
-`extension.editor_mcp_probe` over the installed extensions, so a disabled MCP
-extension still answers while a quarantined one does not. The first contribution
-in registry order wins. See [MCP](../extensions/mcp/README.md#configure-servers)
-and [ACP](acp.md#mcp-overlays) for what happens when none is installed.
+The daemon looks these up with `extension.mcp_servers`,
+`extension.editor_mcp_probe` and `extension.editor_sign_ins` over the installed
+extensions, so a disabled MCP extension still answers while a quarantined one
+does not. The first contribution in registry order wins. See
+[MCP](../extensions/mcp/README.md#configure-servers) and
+[ACP](acp.md#mcp-overlays) for what happens when none is installed.
 
 ## HTTP services
 

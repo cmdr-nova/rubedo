@@ -118,7 +118,7 @@ pub fn a_reset_that_cannot_read_history_hands_out_no_cursor_test() -> Nil {
   let assert Error(failure) =
     http_session_stream.read_batch(
       "secret",
-      ledger,
+      harness.host,
       harness.session,
       Some(stale),
       2,
@@ -136,7 +136,6 @@ pub fn a_reset_that_cannot_read_history_hands_out_no_cursor_test() -> Nil {
 
 pub fn a_stopped_session_returns_no_next_batch_test() -> Nil {
   let harness = h.start([], [])
-  let ledger = runtime.ledger(harness.host)
   let old = cursor(harness)
   let assert Ok(pid) = process.subject_owner(harness.session)
   let monitor = process.monitor(pid)
@@ -147,7 +146,7 @@ pub fn a_stopped_session_returns_no_next_batch_test() -> Nil {
     |> process.selector_receive(5000)
   assert http_session_stream.read_batch(
       "secret",
-      ledger,
+      harness.host,
       harness.session,
       Some(old),
       2,

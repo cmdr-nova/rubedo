@@ -67,10 +67,10 @@ const host_only_modules = [
     "schedules", "notes", "folds", "reload_catalogs", "model_info",
     "provider_model_names", "provider_model_names_ready", "service", "searches",
     "worktree_providers", "imagegens", "logins", "resolve_login", "mcp_servers",
-    "editor_mcp_probe", "fast_mode", "cyber_catalog", "cyber_access", "upstream",
-    "declare", "declared", "contribution_routes", "invoke", "recover",
-    "owned_value", "preparation_owner", "rename_session_choices",
-    "session_searches",
+    "editor_mcp_probe", "editor_sign_in", "fast_mode", "cyber_catalog",
+    "cyber_access", "upstream", "declare", "declared", "contribution_routes",
+    "invoke", "recover", "owned_value", "preparation_owner",
+    "rename_session_choices", "session_searches",
   ]),
 ]
 

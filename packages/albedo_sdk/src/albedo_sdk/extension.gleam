@@ -919,9 +919,12 @@ pub type Plugin {
   McpServersPlugin(servers: McpServers)
   /// Starts an ACP editor's candidate MCP servers once, given the session
   /// workspace, and returns their catalogues without publishing them.
+  /// `sign_ins` are the sign-ins of its HTTP servers the editor gave no
+  /// `Authorization` header.
   EditorMcpPlugin(
     probe: fn(List(editor_mcp.McpServer), String) ->
       Result(editor_mcp.Catalogues, String),
+    sign_ins: EditorSignIns,
   )
   /// What this extension tells a session about workspaces that just joined
   /// its workspace's link group, given those workspaces (`sdk/links`). The
@@ -3330,6 +3333,25 @@ pub type EditorSignIn {
   EditorSignedIn(issuer: Option(String))
 }
 
+/// The sign-ins of an ACP editor's HTTP servers, each by the session's
+/// workspace and the server's URL: `status(workspace, url)`.
+pub type EditorSignIns {
+  EditorSignIns(status: fn(String, String) -> EditorSignIn)
+}
+
+/// The first installed editor MCP sign-ins, in registry order, whether or
+/// not its extension is enabled.
+pub fn editor_sign_ins(installed: List(Extension)) -> Option(EditorSignIns) {
+  plugin_values(installed, fn(_, plugin) {
+    case plugin {
+      EditorMcpPlugin(sign_ins:, ..) -> Ok(sign_ins)
+      _ -> Error(Nil)
+    }
+  })
+  |> list.first
+  |> option.from_result
+}
+
 /// The first installed editor MCP probe, in registry order, whether or not
 /// its extension is enabled.
 pub fn editor_mcp_probe(
@@ -3340,7 +3362,7 @@ pub fn editor_mcp_probe(
 ) {
   plugin_values(installed, fn(_, plugin) {
     case plugin {
-      EditorMcpPlugin(probe) -> Ok(probe)
+      EditorMcpPlugin(probe:, ..) -> Ok(probe)
       _ -> Error(Nil)
     }
   })
@@ -3628,7 +3650,7 @@ pub fn plugin_kind(plugin: Plugin) -> String {
     FollowPlugin(_) -> "follow"
     SchedulePlugin(_) -> "schedule"
     McpServersPlugin(_) -> "mcp_servers"
-    EditorMcpPlugin(_) -> "editor_mcp"
+    EditorMcpPlugin(..) -> "editor_mcp"
     AcpPlanPlugin(_) -> "acp_plan"
     FeaturePlugin(_) -> "feature"
     LinkedSummaryPlugin(_) -> "linked_summary"

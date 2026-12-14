@@ -16065,7 +16065,124 @@ components:
         attachment:
           type: string
           enum: [attached, detached]
+        mcp_servers:
+          description:
+            The MCP servers the editor supplied, in its order, while the daemon
+            holds them. Present in a session's own representation, not in
+            listings.
+          type: array
+          items:
+            $ref: '#/components/schemas/ACPMCPServerState'
+          maxItems: 32
       required: [attachment]
+      additionalProperties: false
+    ACPMCPServerState:
+      type: object
+      description:
+        One MCP server an editor supplied. origin is an HTTP server's scheme,
+        host and port, never its path, query or user information.
+      properties:
+        name:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,64}$
+        kind:
+          type: string
+          enum: [stdio, http]
+        origin:
+          anyOf:
+            - type: string
+              maxLength: 256
+            - type: 'null'
+        auth:
+          anyOf:
+            - $ref: '#/components/schemas/ACPMCPServerAuth'
+            - type: 'null'
+          description:
+            An HTTP server's OAuth sign-in; null for a stdio server and for one
+            the editor gave an Authorization header, which never signs in.
+        availability:
+          $ref: '#/components/schemas/ACPMCPServerAvailability'
+      required: [name, kind, origin, auth, availability]
+      additionalProperties: false
+    ACPMCPSignInRequest:
+      type: object
+      properties:
+        server:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: The name the session's editor gave the server.
+        flow:
+          type: string
+          enum: [browser, manual]
+          description: Defaults to browser.
+      required: [server]
+      additionalProperties: false
+    ACPMCPServerAuth:
+      type: object
+      description:
+        none until the server asks for a sign-in, needs_sign_in when it asked
+        and albedo has no usable token, signed_in. A sign-in belongs to a
+        workspace and the server's URL. It serves every session of that
+        workspace whose editor supplies the URL, and another workspace signs in
+        for itself. Start one with PUT
+        /sessions/{session_id}/acp-mcp-sign-ins/{login_id} and end it with
+        DELETE /sessions/{session_id}/acp-mcp-servers/{name}/sign-in. Tokens
+        never appear.
+      properties:
+        state:
+          type: string
+          enum: [none, needs_sign_in, signed_in]
+        issuer:
+          anyOf:
+            - type: string
+              maxLength: 256
+            - type: 'null'
+          description:
+            The authorization server the server signs in at, once a sign-in
+            found it.
+        reason:
+          anyOf:
+            - type: string
+              maxLength: 256
+            - type: 'null'
+        workspace:
+          type: string
+          maxLength: 4096
+          description: The workspace the sign-in belongs to, the session's.
+      required: [state, issuer, reason, workspace]
+      additionalProperties: false
+    ACPMCPServerAvailability:
+      type: object
+      description:
+        Whether the server opened at the session's last preparation. unknown
+        until the session prepares with the servers the editor supplied;
+        unavailable names the kind of failure and the session warning's one-line
+        reason, sign_in for a server waiting for a sign-in.
+      properties:
+        state:
+          type: string
+          enum: [unknown, open, unavailable]
+        kind:
+          anyOf:
+            - type: string
+              enum:
+                [
+                  unstartable,
+                  unreachable,
+                  timeout,
+                  refused,
+                  malformed,
+                  incompatible,
+                  sign_in,
+                ]
+            - type: 'null'
+        reason:
+          anyOf:
+            - type: string
+              maxLength: 256
+            - type: 'null'
+      required: [state, kind, reason]
       additionalProperties: false
     ACPAttachRequest:
       type: object

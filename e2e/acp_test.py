@@ -834,6 +834,22 @@ class AcpMcp(AcpSessionCase):
             == "end_turn"
         )
         heard(second, fresh)
+        # Clients read why it did not open in the words the warning used.
+        with self.app.api(f"/sessions/{fresh}?tail=0") as response:
+            listed = json.load(response)["acp"]["mcp_servers"]
+        assert listed == [
+            {
+                "name": "broken",
+                "kind": "stdio",
+                "origin": None,
+                "auth": None,
+                "availability": {
+                    "state": "unavailable",
+                    "kind": "unstartable",
+                    "reason": "/nonexistent/editor-mcp is not a file",
+                },
+            }
+        ]
 
         # The changed overlay restarted the overlay server.
         def running() -> int | None:

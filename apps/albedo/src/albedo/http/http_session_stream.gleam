@@ -3,10 +3,10 @@
 
 import albedo/http/http_session_resource
 import albedo/refusal
+import albedo/runtime
 import albedo/session
 import albedo_protect
 import albedo_sdk/http_api as sdk_http_api
-import albedo_sdk/store
 import gleam/erlang/process
 import gleam/json
 import gleam/list
@@ -16,7 +16,7 @@ import gleam/string
 
 fn session_batch(
   secret: String,
-  ledger: store.Store,
+  host: runtime.Runtime,
   page: session.Page,
   after: Option(session.Cursor),
   tail: Int,
@@ -37,7 +37,7 @@ fn session_batch(
     Some(capture) -> {
       use snapshot <- result.try(http_session_resource.encode(
         secret,
-        ledger,
+        host,
         capture,
         tail,
       ))
@@ -71,7 +71,7 @@ fn session_batch(
 /// Read a replay batch; a stopped session has no next batch.
 pub fn read_batch(
   secret: String,
-  ledger: store.Store,
+  host: runtime.Runtime,
   worker: session.Session,
   after: Option(session.Cursor),
   tail: Int,
@@ -80,7 +80,7 @@ pub fn read_batch(
     Error(_) | Ok(Ok(None)) -> Ok(None)
     Ok(Error(problem)) -> Error(refusal.failure(problem))
     Ok(Ok(Some(page))) -> {
-      use batch <- result.try(session_batch(secret, ledger, page, after, tail))
+      use batch <- result.try(session_batch(secret, host, page, after, tail))
       Ok(Some(#(page, batch)))
     }
   }
