@@ -11,6 +11,7 @@
 //// themselves are direct bindings to gen_tcp, ssl, inet and public_key.
 
 import albedo_clock
+import albedo_http/address as ip_address
 import albedo_http/proxy
 import albedo_http/route.{type Route, Direct, Proxy}
 import gleam/bool
@@ -32,8 +33,17 @@ pub type Family {
   Ipv6
 }
 
+/// Where a connection goes. TLS verifies `host`. `pinned` holds the
+/// addresses a checked request found for it and may dial; a direct
+/// connection then dials only those, and socks5 hands the proxy the first.
+/// When it is empty the resolver or the proxy reads `host`.
 pub type Endpoint {
-  Endpoint(transport: Transport, host: String, port: Int)
+  Endpoint(
+    transport: Transport,
+    host: String,
+    port: Int,
+    pinned: List(ip_address.Address),
+  )
 }
 
 pub type Socket
@@ -148,13 +158,17 @@ pub fn connect(
   route: Route,
 ) -> Result(Socket, Error) {
   let deadline_ms = albedo_clock.monotonic_ms() + timeout_ms
-  let dialed = case route {
-    Direct -> endpoint.host
-    Proxy(host:, ..) -> host
+  let families = case route, endpoint.pinned {
+    Direct, [] -> families(endpoint.host)
+    Direct, pinned ->
+      list.filter([Ipv4, Ipv6], fn(family) {
+        result.is_ok(pinned_for(pinned, family))
+      })
+    Proxy(host:, ..), _ -> families(host)
   }
   with_coordinator(fn(coordinator) {
     let later =
-      Later(families(dialed), 0, fn(coordinator, family) {
+      Later(families, 0, fn(coordinator, family) {
         start(
           coordinator,
           endpoint,
@@ -418,6 +432,19 @@ fn families(host: String) -> List(Family) {
       }
     Error(_) -> [Ipv4, Ipv6]
   }
+}
+
+// The first pinned address of `family`, as gen_tcp dials it.
+fn pinned_for(
+  pinned: List(ip_address.Address),
+  family: Family,
+) -> Result(Dynamic, Nil) {
+  let size = case family {
+    Ipv4 -> 4
+    Ipv6 -> 8
+  }
+  list.map(pinned, ip_address.to_tuple)
+  |> list.find(fn(tuple) { tuple_size(tuple) == size })
 }
 
 // Runs `run` in a coordinator process and returns its result in the caller.
@@ -738,12 +765,16 @@ fn tunnel_proxy(
   host: String,
   port: Int,
 ) -> Result(Socket, #(Phase, Reason)) {
-  let via = Endpoint(Tcp, host, port)
+  let via = Endpoint(Tcp, host, port, [])
   use socket <- result.try(dial(via, family, options, tls_options, deadline_ms))
   let #(_, tcp): #(Transport, proxy.Socket) = coerce(socket)
   let target = endpoint.host
+  let asked = case endpoint.pinned {
+    [first, ..] -> ip_address.to_string(first)
+    [] -> target
+  }
   case
-    proxy.negotiate(tcp, scheme, target, endpoint.port, deadline_ms),
+    proxy.negotiate(tcp, scheme, asked, endpoint.port, deadline_ms),
     endpoint.transport
   {
     Error(Nil), _ -> {
@@ -803,8 +834,11 @@ fn dial(
     Error(#(Connecting, timeout()))
   })
   let options = coerce([coerce(native), ..coerce(options)])
+  let dialed =
+    pinned_for(endpoint.pinned, family)
+    |> result.unwrap(address_term(address))
   use tcp <- result.try(
-    gen_tcp_connect(address_term(address), endpoint.port, options, wait)
+    gen_tcp_connect(dialed, endpoint.port, options, wait)
     |> result.map_error(fn(reason) { #(Connecting, reason) }),
   )
   mark_bulk(tcp, native)

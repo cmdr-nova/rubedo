@@ -221,18 +221,24 @@ Two packages implement albedo's outbound HTTP client and SSE parser:
 
 - [`albedo_http`](../packages/albedo_http/src/albedo_http.gleam) is a streaming
   HTTP/1.1 client over a socket owned by the calling process. `open`,
-  `open_method`, and `open_once` take `Options` containing `route`, `trust`, and
-  `guard`. `options()` is direct, trusts OTP's store, and checks nothing. For a
-  fresh POST to a server that may take time to generate its response,
-  `open_once_with_timeouts` sets separate connection and response-header
-  timeouts. Use `receive_until` to enforce one deadline across the headers and
-  body.
+  `open_method`, `open_fresh` and `open_once` take `Options` containing `route`,
+  `trust`, `admit` and `guard`. `options()` is direct, trusts OTP's store, and
+  checks nothing. `open_fresh` makes a connection for one request and closes it
+  after: never taken from or given to the pool, never sent twice, and the
+  request says `Connection: close`. For a fresh POST to a server that may take
+  time to generate its response, `open_once_with_timeouts` sets separate
+  connection and response-header timeouts. Use `receive_until` to enforce one
+  deadline across the headers and body. A response header that is not UTF-8
+  makes the response malformed, an error rather than a crash.
   - [`albedo_http/buffered`](../packages/albedo_http/src/albedo_http/buffered.gleam)
     reads a whole response via `send` under the same `Options`. A direct route
     without a guard goes through OTP's httpc, IPv6 first, with verified TLS from
     `trust` on every request so HTTPS redirects are verified too. A proxy route
     or a guarded request goes through the streaming client under one deadline.
-    Failures are `UnsupportedMethod`, `Httpc(reason)`, or `Stream(error)`.
+    `send_fresh` sends one request through `open_fresh` on any route, follows no
+    redirect, and fails with `TooLarge` once the body passes its bound, or
+    before reading it when `Content-Length` already does. Failures are
+    `UnsupportedMethod`, `Httpc(reason)`, `Stream(error)`, or `TooLarge`.
     `locations` resolves redirects concurrently under the options it receives.
     Only the private `exchange` calls httpc.
   - [`albedo_http/route`](../packages/albedo_http/src/albedo_http/route.gleam)
@@ -243,8 +249,22 @@ Two packages implement albedo's outbound HTTP client and SSE parser:
     defines `SystemRoots` (OTP's `public_key:cacerts_get/0`) or `Roots(fn)`,
     read only when an HTTPS connection opens. Hostname and IP-literal
     certificate checks always apply.
+  - `admit` checks where a new connection would go before it is made. On a
+    direct or socks5 route it is told each address the host resolves to, and
+    only those it admits are dialed; before an HTTP or socks5h proxy, which
+    resolves the host itself, it is told `Proxied`. A refused request makes no
+    connection, and a request with `admit` never takes a kept one.
   - `guard` is an admission check run on the connected socket before the first
-    byte. A guarded request is never sent twice.
+    byte, told the `Peer`: `Reached(address)`, the address a direct connection
+    reached or the one albedo resolved and asked a socks5 proxy for, or
+    `Proxied`. A guarded request is never sent twice.
+  - [`albedo_http/address`](../packages/albedo_http/src/albedo_http/address.gleam)
+    reads a literal host as the resolver does (`127.1` and `0x7f.0.0.1` are
+    127.0.0.1), resolves a name (`resolve`, both families under one deadline, a
+    family the resolver fails to answer adding none), and gives an address's
+    `zone`: `Public`, `Private` (RFC 1918, 100.64.0.0/10, fc00::/7), `Loopback`,
+    or `Special` for any other special-purpose range, judging an IPv4 address
+    embedded in IPv6 as itself.
   - [`albedo_http/body`](../packages/albedo_http/src/albedo_http/body.gleam)
     represents a body as iodata that may carry `deferred(size, read)` parts,
     read only while the body is written, and one

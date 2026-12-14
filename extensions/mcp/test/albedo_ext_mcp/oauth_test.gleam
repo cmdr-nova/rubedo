@@ -14,6 +14,7 @@ import albedo_env
 import albedo_ext_mcp/client
 import albedo_ext_mcp/oauth
 import albedo_ext_mcp/oauth_discovery
+import albedo_ext_mcp/oauth_targets
 import albedo_ext_mcp/servers
 import albedo_ext_mcp/sign_in
 import albedo_file
@@ -443,7 +444,7 @@ pub fn a_saved_sign_in_from_another_issuer_is_not_used_test() -> Nil {
 /// stored, the record loses its tokens, and the new binding stays. Without
 /// that move the refreshed tokens are stored and sent.
 pub fn a_refresh_answered_after_the_binding_moved_is_discarded_test() -> Nil {
-  let url = "https://mcp.example/mcp"
+  let url = "http://127.0.0.1/mcp"
   {
     use home <- with_temp_home("refresh_kept")
     use endpoint <- with_token_endpoint(home, "keep")
@@ -463,6 +464,40 @@ pub fn a_refresh_answered_after_the_binding_moved_is_discarded_test() -> Nil {
   let assert Ok(servers) = credentials.mcp_secrets(home)
   let assert Ok(secrets) = dict.get(servers, "docs")
   assert saved_client(secrets) == Some(#("a", Some("https://two.example")))
+}
+
+/// A public server's saved token endpoint at a loopback address is never
+/// asked: a refresh's socket is checked for the address it reached before
+/// its first byte, so the sign-in keeps its tokens and the refused token is
+/// not sent again.
+pub fn a_refresh_reaches_no_private_endpoint_a_public_server_named_test() -> Nil {
+  let url = "https://mcp.example/mcp"
+  use home <- with_temp_home("refresh_private")
+  use endpoint <- with_token_endpoint(home, "keep")
+  write_bound_sign_in(home, url, "https://one.example", 0, endpoint)
+  assert oauth.access(home, "docs", url, Some("token"))
+    == Error("could not refresh the sign-in: " <> oauth_targets.refusal)
+  assert saved_tokens(home)
+    == #(Some("signed_in"), Some("token"), Some("refresh"))
+}
+
+/// An answer the HTTP client cannot read, such as one with a header that is
+/// not UTF-8, fails the refresh like an unreachable server: the caller gets
+/// an error, never a crash, and the refresh token is kept.
+pub fn an_unreadable_answer_fails_the_refresh_without_a_crash_test() -> Nil {
+  let url = "http://127.0.0.1/mcp"
+  use home <- with_temp_home("refresh_latin1")
+  use endpoint <- with_token_endpoint(home, "latin1")
+  write_bound_sign_in(home, url, "https://one.example", 0, endpoint)
+  let assert Ok(Error(reason)) =
+    albedo_protect.rescue(fn() {
+      oauth.access(home, "docs", url, Some("token"))
+    })
+  assert string.starts_with(
+    reason,
+    "could not refresh the sign-in: could not reach",
+  )
+  assert saved_tokens(home).2 == Some("refresh")
 }
 
 /// A token endpoint no request reaches.
@@ -554,7 +589,8 @@ fn saved_tokens(
 /// Runs `body` with the URL of a loopback token endpoint that answers every
 /// POST with the access token "fresh" and refresh token "fresher". In mode
 /// "rebind" it first binds `docs`'s configured client in `home`'s creds.json
-/// to https://two.example.
+/// to https://two.example; in mode "latin1" it answers with a header that is
+/// not UTF-8.
 fn with_token_endpoint(
   home: String,
   mode: String,
@@ -589,6 +625,12 @@ fn token_script() -> String {
     "        pass",
     "    def do_POST(self):",
     "        self.rfile.read(int(self.headers.get('content-length') or 0))",
+    "        if mode == 'latin1':",
+    "            self.send_response(200)",
+    "            self.send_header('x-name', '\\xff')",
+    "            self.send_header('content-length', '2')",
+    "            self.end_headers()",
+    "            return self.wfile.write(b'{}')",
     "        if mode == 'rebind':",
     "            with open(creds) as f:",
     "                document = json.load(f)",

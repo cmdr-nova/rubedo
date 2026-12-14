@@ -91,12 +91,40 @@ support, because a local daemon has no https URL to host the document at.
 
 Discovery reads the protected resource metadata a 401 named, else the well-known
 locations in order, and signs in at the authorization server it names. A
-document that fails its check is passed over for the next location. No OAuth
-request follows a redirect (2026-07-28 security best practices, "Validate
-Redirect Targets"): a location that answers one holds no usable document, and a
-registration or token request answered with one fails. Without protected
-resource metadata there is no sign-in, except for a server whose settings pin
-`protocolVersion` to 2025-03-26 or 2024-11-05
+document that fails its check is passed over for the next location. Each OAuth
+request has a connection of its own, closed after it and never pooled, and reads
+at most 1 MiB of its answer; one that cannot be read fails like an unreachable
+server and never crashes its caller. A metadata request follows at most three
+redirects, each to a URL the rule above allows that the server may name (see
+below), never from https to http and with no credentials (2026-07-28 security
+best practices, "Validate Redirect Targets"); a location whose redirect is not
+followed holds no usable document. A registration or token request follows none
+and fails with a constant reason.
+[`oauth_targets.gleam`](src/albedo_ext_mcp/oauth_targets.gleam) keeps what a
+server names (the resource metadata its 401 points at, its authorization server
+and that server's endpoints) out of a more private zone than the server's own: a
+public server names only public addresses; one on a private network (RFC 1918, a
+tailnet's 100.64.0.0/10, IPv6 unique local) names private ones too; only one on
+loopback names loopback; and link-local (cloud metadata among it) or another
+special-purpose range only the server's own host, where any loopback spelling,
+and a name with a trailing dot, counts as one host. The server's host is
+resolved once when a sign-in or refresh starts, and its zone is the widest of
+the addresses answered: a family the resolver fails to answer for adds none, and
+a host with none is public. Through an HTTP or socks5h proxy, which resolves
+names itself, nothing is resolved locally: a literal host is in its own zone,
+`localhost` on loopback, and any other name public, so a private server known
+only to the proxy names only names. Discovery refuses a named URL whose literal
+host is out of reach, and every OAuth request is checked before it connects and
+again on its connected socket before its first byte: on a direct or socks5 route
+against the address it reaches, so a name that resolves into a more private zone
+is refused without a connection, and through a resolving proxy against the
+literal host alone. A request to the server's own host may reach an address its
+zone may name, or one that host resolved to when the sign-in started when every
+address it resolved to is in that address's zone, so its own name can be neither
+rebound into a more private zone nor given a more private address beside its
+public one. A server naming its own host with another port is not stopped.
+Without protected resource metadata there is no sign-in, except for a server
+whose settings pin `protocolVersion` to 2025-03-26 or 2024-11-05
 (`oauth_discovery.origin_sign_in_versions`). The version a server opens a
 connection with does not count: it is the server's own claim, and a modern
 server that refuses the modern probe and answers `initialize` as 2025-03-26

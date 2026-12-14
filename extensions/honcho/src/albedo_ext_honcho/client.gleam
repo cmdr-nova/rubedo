@@ -79,7 +79,7 @@ fn open_connection(
     network.resolve(network.Extension("honcho")) |> result.map_error(Refused),
   )
   let guard = case request {
-    CreateMessage(claim) | Query(claim) -> Some(claim)
+    CreateMessage(claim) | Query(claim) -> Some(fn(_) { claim() })
   }
   albedo_http.open_once_with_timeouts(
     albedo_http.Options(..network_context.connection_options(), route:, guard:),

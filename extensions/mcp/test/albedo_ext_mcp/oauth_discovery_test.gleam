@@ -15,6 +15,7 @@ import albedo_bytes/ids
 import albedo_env
 import albedo_ext_mcp/client
 import albedo_ext_mcp/oauth
+import albedo_ext_mcp/oauth_targets
 import albedo_file
 import albedo_http/route
 import albedo_model as types
@@ -29,9 +30,11 @@ import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/port.{type Port}
 import gleam/erlang/process
+import gleam/int
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 import gleam/string
 import gleam/uri
 
@@ -207,13 +210,14 @@ pub fn origin_metadata_discovery_names_the_protocol_version_test() -> Nil {
   assert list.key_find(requests, resource_root) == Ok(None)
 }
 
-/// No OAuth request follows a redirect (2026-07-28 security best practices,
-/// "Validate Redirect Targets"): a metadata location that answers one holds
-/// no usable document, and a registration or token endpoint that answers one
-/// fails its step with a constant reason. The server a redirect names is
-/// never asked, whether the redirect would resend a POST as a GET (302) or
-/// with its body (307).
-pub fn no_oauth_request_follows_a_redirect_test() -> Nil {
+/// A metadata request follows at most three redirects, each checked as a
+/// URL the server names is (2026-07-28 security best practices, "Validate
+/// Redirect Targets"); a registration or token request follows none and
+/// fails its step with a constant reason, whether the redirect would resend
+/// a POST as a GET (302) or with its body (307). Defects: a sign-in that
+/// breaks on a server's http to https or trailing-slash redirect, a POST
+/// resent elsewhere, or a redirect to a URL albedo refuses being followed.
+pub fn only_a_metadata_request_follows_a_redirect_and_only_a_checked_one_test() -> Nil {
   use server <- with_server
   use elsewhere <- with_server
   let resource = #(resource_path, answer(server, Resource))
@@ -230,30 +234,78 @@ pub fn no_oauth_request_follows_a_redirect_test() -> Nil {
       #("tokenEndpoint", dynamic.string(server.origin <> "/as/token")),
       #("clientId", dynamic.string("albedo-test")),
     ])
+  let as_metadata = "/.well-known/oauth-authorization-server/as"
   let outcomes = {
     use status <- list.flat_map([302, 307])
-    let away = fn(path) {
+    let to = fn(path, location) {
       #(
         path,
         json.preprocessed_array([
           json.int(status),
           json.string(""),
-          json.object([#("location", json.string(elsewhere.origin <> path))]),
+          json.object([#("location", json.string(location))]),
         ]),
       )
     }
+    let away = fn(path) { to(path, elsewhere.origin <> path) }
+    // `hops` redirects, the last to elsewhere's resource metadata.
+    let chain = fn(hops) {
+      let hop = fn(n) { "/hop" <> int.to_string(n) }
+      // hop n redirects to hop n + 1, and the last hop to the metadata.
+      let steps =
+        list.repeat(Nil, int.max(0, hops - 2))
+        |> list.index_map(fn(_, n) {
+          to(hop(n + 1), elsewhere.origin <> hop(n + 2))
+        })
+      serve(elsewhere, [
+        #(resource_path, answer(server, Resource)),
+        to(hop(hops - 1), elsewhere.origin <> resource_path),
+        ..steps
+      ])
+      case hops {
+        1 -> away(resource_path)
+        _ -> to(resource_path, elsewhere.origin <> hop(1))
+      }
+    }
     let cases = [
-      fn() { sign_in_as(server, None, [away(resource_path)]) == Refused },
-      fn() { sign_in_named(server, [away(named_path)]) == Refused },
+      // Followed: resource metadata and authorization server metadata.
       fn() {
-        let metadata = away("/.well-known/oauth-authorization-server/as")
-        sign_in_as(server, None, [resource, metadata]) == Refused
+        sign_in_as(server, None, [chain(1)]) == Named
+        && list.key_find(requested(elsewhere), resource_path) != Error(Nil)
       },
+      fn() { sign_in_as(server, None, [chain(3)]) == Named },
+      fn() {
+        serve(elsewhere, [
+          #(
+            as_metadata,
+            json.preprocessed_array([
+              json.int(200),
+              metadata(server.origin <> "/as", server.origin <> "/as"),
+            ]),
+          ),
+        ])
+        sign_in_as(server, None, [resource, away(as_metadata)]) == Named
+        && list.key_find(requested(elsewhere), as_metadata) != Error(Nil)
+      },
+      // Not followed: a fourth redirect, and a target albedo refuses.
+      fn() { sign_in_as(server, None, [chain(4)]) == Refused },
+      fn() {
+        let target = elsewhere.origin <> "/a/%2e%2e" <> resource_path
+        let refused = sign_in_as(server, None, [to(resource_path, target)])
+        refused == Refused && requested(elsewhere) == []
+      },
+      fn() {
+        let metadata_service = "http://169.254.169.254" <> resource_path
+        sign_in_as(server, None, [to(resource_path, metadata_service)])
+        == Refused
+      },
+      // A registration or token request follows none.
       fn() {
         use home <- with_home(server, [])
         serve(server, [resource, away("/as/register")])
         let assert Ok(plan) = oauth.discover(home, "web")
         oauth.authorize(plan, grant()) == Error(redirected)
+        && requested(elsewhere) == []
       },
       fn() {
         use home <- with_home(server, unbound_client())
@@ -261,20 +313,88 @@ pub fn no_oauth_request_follows_a_redirect_test() -> Nil {
         let assert Ok(plan) = oauth.discover(home, "web")
         let issuer = Some(server.origin <> "/as")
         oauth.exchange(plan, grant(), "code", issuer) == Error(redirected)
+        && requested(elsewhere) == []
       },
       fn() {
         use home <- with_home(server, [#("oauth", expired)])
         serve(server, [away("/as/token")])
         oauth.access(home, "web", url, Some("saved"))
         == Error("could not refresh the sign-in: " <> redirected)
+        && requested(elsewhere) == []
       },
     ]
     use run, index <- list.index_map(cases)
-    let kept = run()
-    #(status, index, kept, requested(elsewhere))
+    let _ = requested(elsewhere)
+    #(status, index, run())
   }
-  assert list.filter(outcomes, fn(outcome) { !outcome.2 || outcome.3 != [] })
-    == []
+  assert list.filter(outcomes, fn(outcome) { !outcome.2 }) == []
+}
+
+/// What a public server names may not lead to a special-purpose address:
+/// not the resource metadata its 401 points at, its authorization server,
+/// or that server's endpoints, which are refused before any of them is
+/// asked; names stay usable. The fake stands in for every host as the HTTP
+/// proxy every request goes through, so only the URLs decide.
+pub fn a_public_server_names_no_private_address_test() -> Nil {
+  use server <- with_server
+  let assert Ok(uri.Uri(port: Some(port), ..)) = uri.parse(server.origin)
+  let proxy = route.Proxy(route.HttpConnect, "127.0.0.1", port)
+  let remote = Server(..server, origin: "http://mcp.example")
+  let names = fn(issuer) {
+    #(
+      resource_path,
+      json.preprocessed_array([
+        json.int(200),
+        json.object([
+          #("resource", json.string("http://mcp.example/mcp")),
+          #("authorization_servers", json.array([issuer], json.string)),
+        ]),
+      ]),
+    )
+  }
+  let issued = fn(endpoints) {
+    #(
+      "/.well-known/oauth-authorization-server/as",
+      json.preprocessed_array([
+        json.int(200),
+        metadata("http://auth.example/as", endpoints),
+      ]),
+    )
+  }
+  let outcome = fn(record, answers) {
+    use home <- with_home_at(remote, [], record)
+    serve(server, answers)
+    let _ = requested(server)
+    use <- network_context.with_route(proxy)
+    let found = case oauth.discover(home, "web") {
+      Ok(plan) ->
+        oauth.authorize(plan, grant())
+        |> result.map(string.starts_with(_, "http://auth.example/as/authorize?"))
+      Error(reason) -> Error(reason)
+    }
+    #(found, list.map(requested(server), fn(seen) { seen.0 }))
+  }
+  let named =
+    object([
+      #("resource", dynamic.string("http://mcp.example/mcp")),
+      #("state", dynamic.string("needs_sign_in")),
+      #("resourceMetadata", dynamic.string("http://10.0.0.1" <> named_path)),
+    ])
+  let refused = Error(oauth_targets.refusal)
+  assert outcome([#("oauth", named)], []) == #(refused, [])
+  assert outcome([], [names("http://169.254.169.254/as")])
+    == #(refused, [resource_path])
+  assert outcome([], [
+      names("http://auth.example/as"),
+      issued("http://127.0.0.1:1/as"),
+    ])
+    == #(refused, [resource_path, "/.well-known/oauth-authorization-server/as"])
+  let assert #(Ok(True), _) =
+    outcome([], [
+      names("http://auth.example/as"),
+      issued("http://auth.example/as"),
+    ])
+  Nil
 }
 
 /// Each GET and POST the server answered since the last ask, by path, with
@@ -773,4 +893,17 @@ fn script() -> String {
     "        print('ok', flush=True)",
   ]
   |> string.join("\n")
+}
+
+/// A scheme is case-insensitive (RFC 3986 section 3.1): a server configured
+/// as `HTTP://...` signs in like one configured in lowercase, through every
+/// request its sign-in makes.
+pub fn a_server_url_with_an_upper_case_scheme_signs_in_test() -> Nil {
+  use server <- with_server
+  let assert "http://" <> rest = server.origin
+  serve(server, [#(resource_path, answer(server, Resource))])
+  use home <- with_url_home("HTTP://" <> rest <> "/mcp", [], [])
+  let assert Ok(plan) = oauth.discover(home, "web")
+  let assert Ok(_) = oauth.authorize(plan, grant())
+  Nil
 }

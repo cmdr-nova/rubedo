@@ -10,6 +10,7 @@
 
 import albedo_bytes/term
 import albedo_ext_mcp/oauth_protocol.{type Failure, type Object, Broken, Failed} as protocol
+import albedo_ext_mcp/oauth_targets as targets
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -54,11 +55,12 @@ pub const origin_sign_in_versions = ["2025-03-26", "2024-11-05"]
 /// spec's order. None when the server publishes none at the well-known
 /// locations, as a 2025-03-26 server does not.
 pub fn protected_resource(
-  url: String,
+  server: targets.Server,
   named: Dynamic,
 ) -> Result(Option(Object), Failure) {
   use well_known <- result.try(
-    protocol.resource_metadata_locations(url) |> result.replace_error(Broken),
+    protocol.resource_metadata_locations(targets.url(server))
+    |> result.replace_error(Broken),
   )
   let names_servers = fn(document) {
     result.is_ok(protocol.decode_field(
@@ -70,11 +72,12 @@ pub fn protected_resource(
   let missing = Failed("the server publishes no protected resource metadata")
   case decode.run(named, decode.string) {
     Ok(value) -> {
-      use _ <- result.try(allowed_endpoint(url, value))
-      first_document([value], names_servers, missing) |> result.map(Some)
+      use _ <- result.try(allowed_endpoint(server, value))
+      first_document(server, [value], names_servers, missing)
+      |> result.map(Some)
     }
     Error(_) ->
-      case published(well_known, names_servers, []) {
+      case published(server, well_known, names_servers, []) {
         Found(document) -> Ok(Some(document))
         Absent -> Ok(None)
         Unusable -> Error(missing)
@@ -82,24 +85,24 @@ pub fn protected_resource(
   }
 }
 
-/// The authorization server a sign-in to `url` goes to and its metadata: the
+/// The authorization server a sign-in to `server` goes to and its metadata: the
 /// first one `resource` names, or, when it publishes no resource metadata,
 /// the server's own origin if its settings pin a version that signs in there.
 pub fn authorization_server(
-  url: String,
+  server: targets.Server,
   resource: Option(Object),
   pinned: Option(String),
 ) -> Result(#(String, Object), Failure) {
   case resource {
-    Some(resource) -> named_authorization_server(url, resource)
-    None -> origin_authorization_server(url, pinned)
+    Some(resource) -> named_authorization_server(server, resource)
+    None -> origin_authorization_server(server, pinned)
   }
 }
 
 /// The first authorization server the protected resource metadata names,
 /// and its metadata.
 fn named_authorization_server(
-  url: String,
+  server: targets.Server,
   resource: Object,
 ) -> Result(#(String, Object), Failure) {
   let unnamed = Failed("the server names no authorization server")
@@ -116,14 +119,15 @@ fn named_authorization_server(
       _ -> Error(unnamed)
     },
   )
-  use _ <- result.try(allowed_endpoint(url, issuer))
+  use _ <- result.try(allowed_endpoint(server, issuer))
   use candidates <- result.try(metadata_locations(issuer))
   use metadata <- result.try(first_document(
+    server,
     candidates,
     issued_by(issuer),
     no_metadata,
   ))
-  use metadata <- result.try(usable_metadata(url, metadata))
+  use metadata <- result.try(usable_metadata(server, metadata))
   Ok(#(issuer, metadata))
 }
 
@@ -135,24 +139,24 @@ fn named_authorization_server(
 /// in there; for any other, protected resource metadata is required.
 /// Metadata albedo cannot use fails rather than falling back.
 fn origin_authorization_server(
-  url: String,
+  server: targets.Server,
   pinned: Option(String),
 ) -> Result(#(String, Object), Failure) {
   use version <- result.try(
     list.find(origin_sign_in_versions, fn(version) { pinned == Some(version) })
     |> result.replace_error(no_resource_metadata),
   )
-  use #(origin, _, _) <- result.try(located(url))
+  use #(origin, _, _) <- result.try(located(targets.url(server)))
   use candidates <- result.try(metadata_locations(origin))
   // 2025-03-26 basic/authorization, "Server Metadata Discovery Headers".
   let headers = [#("mcp-protocol-version", version)]
-  case published(candidates, issued_by(origin), headers) {
+  case published(server, candidates, issued_by(origin), headers) {
     Found(metadata) -> {
-      use metadata <- result.try(usable_metadata(url, metadata))
+      use metadata <- result.try(usable_metadata(server, metadata))
       Ok(#(origin, metadata))
     }
     Absent ->
-      case default_endpoints_allowed(url) {
+      case default_endpoints_allowed(targets.url(server)) {
         True ->
           Ok(#(
             origin,
@@ -195,7 +199,8 @@ pub fn default_endpoints_allowed(url: String) -> Bool {
 }
 
 fn loopback(host: String) -> Bool {
-  case string.lowercase(host), string.split(host, ".") {
+  let host = targets.canonical_host(host)
+  case host, string.split(host, ".") {
     "localhost", _ | "::1", _ -> True
     _, ["127", second, third, fourth] ->
       list.all([second, third, fourth], octet)
@@ -237,14 +242,17 @@ fn issued_by(issuer: String) -> fn(Object) -> Bool {
 }
 
 /// Metadata whose endpoints albedo may use and that offers PKCE with S256.
-fn usable_metadata(url: String, metadata: Object) -> Result(Object, Failure) {
+fn usable_metadata(
+  server: targets.Server,
+  metadata: Object,
+) -> Result(Object, Failure) {
   use _ <- result.try(
     list.try_each(
       ["authorization_endpoint", "token_endpoint", "registration_endpoint"],
       fn(key) {
         let value = protocol.field(metadata, key)
         case decode.run(value, decode.string) {
-          Ok(endpoint) -> allowed_endpoint(url, endpoint)
+          Ok(endpoint) -> allowed_endpoint(server, endpoint)
           Error(_) ->
             case key == "registration_endpoint" && value == term.json_null() {
               True -> Ok(Nil)
@@ -272,25 +280,28 @@ fn usable_metadata(url: String, metadata: Object) -> Result(Object, Failure) {
 }
 
 fn first_document(
+  server: targets.Server,
   candidates: List(String),
   valid: fn(Object) -> Bool,
   missing: Failure,
 ) -> Result(Object, Failure) {
-  case published(candidates, valid, []) {
+  case published(server, candidates, valid, []) {
     Found(document) -> Ok(document)
     Absent | Unusable -> Error(missing)
   }
 }
 
-/// The first document of `candidates`, read in order, that `valid` accepts.
-/// A document it refuses, or any other answer, does not end the search.
+/// The first document of `candidates`, read in order for the sign-in to
+/// `server`, that `valid` accepts. A document it refuses, or any other answer,
+/// does not end the search.
 fn published(
+  server: targets.Server,
   candidates: List(String),
   valid: fn(Object) -> Bool,
   headers: List(#(String, String)),
 ) -> Published {
   use seen, candidate <- list.fold_until(candidates, Absent)
-  case object_at(candidate, headers) {
+  case object_at(server, candidate, headers) {
     Ok(Some(document)) ->
       case valid(document) {
         True -> list.Stop(Found(document))
@@ -305,10 +316,11 @@ fn published(
 /// the 2025-03-26 discovery flow treats as metadata not published, or Error
 /// for any other answer or none.
 fn object_at(
+  server: targets.Server,
   url: String,
   headers: List(#(String, String)),
 ) -> Result(Option(Object), Nil) {
-  case protocol.fetch_json("get", url, headers, None) {
+  case protocol.fetch_json(server, "get", url, headers, None) {
     Ok(#(200, Some(answer))) ->
       decode.run(answer, protocol.object_decoder())
       |> result.map(Some)
@@ -321,13 +333,21 @@ fn object_at(
 /// Authorization server endpoints must use https (2025-11-25
 /// basic/authorization, "Communication Security"). A server the user reaches
 /// over plain http on a network they trust may name plain http ones too.
-fn allowed_endpoint(url: String, endpoint: String) -> Result(Nil, Failure) {
+/// None may lead to a special-purpose address off the server's own host.
+fn allowed_endpoint(
+  server: targets.Server,
+  endpoint: String,
+) -> Result(Nil, Failure) {
   use <- bool.guard(
     when: !protocol.url_allowed(endpoint),
     return: Error(Failed("the authorization server named an invalid URL")),
   )
+  use <- bool.guard(
+    when: !targets.allowed(server, endpoint),
+    return: Error(Failed(targets.refusal)),
+  )
   let endpoint = string.lowercase(endpoint)
-  let url = string.lowercase(url)
+  let url = string.lowercase(targets.url(server))
   use <- bool.guard(
     when: string.starts_with(endpoint, "https://")
       || string.starts_with(url, "http://"),

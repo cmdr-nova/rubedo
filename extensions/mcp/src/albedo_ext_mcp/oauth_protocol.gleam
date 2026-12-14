@@ -6,8 +6,11 @@
 import albedo_bytes/scalars
 import albedo_bytes/term
 import albedo_clock
+import albedo_ext_mcp/oauth_targets as targets
+import albedo_http
 import albedo_http/buffered
 import albedo_model as types
+import albedo_protect
 import albedo_sdk/network_context
 import albedo_sdk/oauth
 import gleam/bit_array
@@ -347,7 +350,9 @@ fn jwt_claims(token: String) -> Result(Object, Nil) {
   }
 }
 
+/// A token request in the sign-in of `server`.
 pub fn token_request(
+  server: targets.Server,
   client: Object,
   form: List(#(String, String)),
 ) -> TokenAnswer {
@@ -378,7 +383,7 @@ pub fn token_request(
           "application/x-www-form-urlencoded",
           bit_array.from_string(oauth.form_query(form)),
         )
-      case fetch_json("post", endpoint, headers, Some(body)) {
+      case fetch_json(server, "post", endpoint, headers, Some(body)) {
         Ok(#(200, Some(answer))) -> decode_token_response(answer)
         Ok(#(status, answer)) if status >= 400 && status < 500 ->
           Refused(described("the token request", status, answer))
@@ -472,46 +477,112 @@ pub fn described(what: String, status: Int, answer: Option(Dynamic)) -> String {
 const redirected =
   "the authorization server answered with a redirect, which albedo does not follow"
 
-/// The status and decoded JSON body of one request, None for a body that is
-/// not JSON, or why the server could not be asked. A redirect is never
-/// followed and fails with a constant reason, so a metadata location that
-/// answers one holds no usable document.
+/// The most redirects a metadata request follows.
+const max_redirects = 3
+
+/// The status and decoded JSON body of one request in the sign-in of
+/// `server`, None for a body that is not JSON, or why the server could not
+/// be asked. Each request has a connection of its own, closed after it, so
+/// no answer to one can be read as another's; its body is read up to 1 MiB.
+/// A metadata request (a GET) follows at most three redirects, each to an
+/// allowed URL the server may name and never from https to http, with no
+/// credentials; a registration or token request follows none. A redirect
+/// not followed fails with a constant reason, so a metadata location that
+/// answers one holds no usable document. Every request goes only where
+/// `oauth_targets` admits it. A fault reading the answer is a failed
+/// request, never a crash of the caller.
 pub fn fetch_json(
+  server: targets.Server,
   method: String,
   url: String,
   headers: List(#(String, String)),
   body: Option(buffered.Body),
 ) -> Result(#(Int, Option(Dynamic)), String) {
-  case
-    buffered.send(
-      network_context.connection_options(),
-      method,
-      url,
-      [#("accept", "application/json"), ..headers],
-      body,
-      buffered.Timeouts(fetch_ms, fetch_ms),
-      follow_redirects: False,
-    )
-  {
-    Ok(buffered.Response(status, _, _)) if status >= 300 && status < 400 ->
-      Error(redirected)
-    Ok(buffered.Response(status, _, response)) ->
-      case bit_array.byte_size(response) <= max_body {
-        True ->
-          Ok(#(
-            status,
-            json.parse_bits(response, decode.dynamic) |> option.from_result,
-          ))
-        False -> Error("the answer was too large")
-      }
-    Error(_) -> {
-      let host = case uri.parse(url) {
-        Ok(uri.Uri(host: Some(host), ..)) -> host
-        _ -> url
-      }
-      Error("could not reach " <> host)
-    }
+  let hops = case string.lowercase(method) {
+    "get" -> max_redirects
+    _ -> 0
   }
+  let headers = [#("accept", "application/json"), ..headers]
+  albedo_protect.rescue(fn() {
+    fetched(server, method, url, headers, body, hops)
+  })
+  |> result.lazy_unwrap(fn() { Error(unreachable(url)) })
+}
+
+fn fetched(
+  server: targets.Server,
+  method: String,
+  url: String,
+  headers: List(#(String, String)),
+  body: Option(buffered.Body),
+  hops: Int,
+) -> Result(#(Int, Option(Dynamic)), String) {
+  let check = Some(targets.admission(server, url))
+  let options =
+    albedo_http.Options(
+      ..network_context.connection_options(),
+      admit: check,
+      guard: check,
+    )
+  case
+    buffered.send_fresh(options, method, url, headers, body, fetch_ms, max_body)
+  {
+    Ok(buffered.Response(status, answer, _)) if status >= 300 && status < 400 ->
+      case hops > 0, redirect_target(server, url, answer) {
+        True, Ok(next) ->
+          fetched(
+            server,
+            method,
+            next,
+            credential_free(headers),
+            body,
+            hops - 1,
+          )
+        _, _ -> Error(redirected)
+      }
+    Ok(buffered.Response(status, _, response)) ->
+      Ok(#(
+        status,
+        json.parse_bits(response, decode.dynamic) |> option.from_result,
+      ))
+    Error(buffered.TooLarge) -> Error("the answer was too large")
+    Error(buffered.Stream(albedo_http.RequestRefused(reason))) -> Error(reason)
+    Error(_) -> Error(unreachable(url))
+  }
+}
+
+/// Where a redirect from `url` goes, when a metadata request may follow it:
+/// a URL `url_allowed` accepts, that `server` may name, and not from https
+/// to http.
+fn redirect_target(
+  server: targets.Server,
+  url: String,
+  headers: List(#(String, String)),
+) -> Result(String, Nil) {
+  use location <- result.try(list.key_find(headers, "location"))
+  use base <- result.try(uri.parse(url))
+  use target <- result.try(buffered.redirect_target(base, location))
+  let target = uri.to_string(target)
+  case url_allowed(target) && targets.allowed(server, target) {
+    True -> Ok(target)
+    False -> Error(Nil)
+  }
+}
+
+fn credential_free(
+  headers: List(#(String, String)),
+) -> List(#(String, String)) {
+  list.filter(headers, fn(header) {
+    !list.contains(["authorization", "cookie"], string.lowercase(header.0))
+  })
+}
+
+fn unreachable(url: String) -> String {
+  let host = case uri.parse(url) {
+    Ok(uri.Uri(host: Some(host), ..)) -> host
+    _ -> url
+  }
+  "could not reach " <> host
 }
 
 pub fn object_decoder() -> decode.Decoder(Object) {

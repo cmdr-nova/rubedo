@@ -91,7 +91,7 @@ pub fn network_budget_ignores_scaled_clock_test() -> Nil {
 pub fn refused_guard_writes_no_bytes_test() -> Nil {
   let fixture = guard_fixture.start(KeepAlive)
   use <- albedo_protect.finally(after: fn() { guard_fixture.stop(fixture) })
-  let guard = fn() {
+  let guard = fn(_) {
     assert guard_fixture.connected(fixture, 1)
     Error("cancelled before write")
   }
@@ -150,7 +150,7 @@ pub fn post_guard_timeout_and_early_close_test() -> Nil {
     process.kill(server)
     process.demonitor_process(monitor)
   })
-  let guard = fn() { Ok(Nil) }
+  let guard = fn(_) { Ok(Nil) }
   let assert Ok(connection) =
     albedo_http.open_once(
       guarded(guard),
@@ -187,7 +187,9 @@ pub fn post_guard_timeout_and_early_close_test() -> Nil {
 }
 
 /// The client's default options with `guard` as their admission check.
-fn guarded(guard: fn() -> Result(Nil, String)) -> albedo_http.Options {
+fn guarded(
+  guard: fn(albedo_http.Peer) -> Result(Nil, String),
+) -> albedo_http.Options {
   albedo_http.Options(..albedo_http.options(), guard: Some(guard))
 }
 

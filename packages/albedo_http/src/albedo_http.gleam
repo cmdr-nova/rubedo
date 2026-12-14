@@ -17,6 +17,7 @@
 
 import albedo_bytes/text
 import albedo_clock
+import albedo_http/address.{type Address}
 import albedo_http/body as request_body
 import albedo_http/connect.{type Transport, Tcp, Tls}
 import albedo_http/framing.{type Framing}
@@ -70,18 +71,34 @@ pub type Options {
     /// The roots an HTTPS server's certificate must chain to. A kept
     /// connection is reused only for a request that trusts the same roots.
     trust: Trust,
+    /// A check on where a new connection would go, run before it is made.
+    /// On a direct or socks5 route it is told each address the host resolves
+    /// to, and only the addresses it admits are dialed; before a proxy that
+    /// resolves the host itself it is told `Proxied`. A refused request makes
+    /// no connection. A request with one never takes a kept connection, and
+    /// `guard` still checks the socket it gets.
+    admit: Option(fn(Peer) -> Result(Nil, String)),
     /// An admission check run on the connected socket immediately before
-    /// the request's first byte. An error refuses the request with its
-    /// message, which must be safe to show; a check that raises refuses it
-    /// with a constant message. A guarded request may take a kept
-    /// connection but is never sent twice.
-    guard: Option(fn() -> Result(Nil, String)),
+    /// the request's first byte, told where the socket goes. An error
+    /// refuses the request with its message, which must be safe to show; a
+    /// check that raises refuses it with a constant message. A guarded
+    /// request may take a kept connection but is never sent twice.
+    guard: Option(fn(Peer) -> Result(Nil, String)),
   )
+}
+
+/// Where a connection goes, as its admission checks see it.
+pub type Peer {
+  /// The address a direct connection is connected to, or the one a socks5
+  /// proxy is asked for, which albedo resolves.
+  Reached(Address)
+  /// An HTTP or socks5h proxy, which resolves and reaches the host itself.
+  Proxied
 }
 
 /// A direct connection that trusts OTP's store, with no admission check.
 pub fn options() -> Options {
-  Options(route: route.Direct, trust: tls.SystemRoots, guard: None)
+  Options(route: route.Direct, trust: tls.SystemRoots, admit: None, guard: None)
 }
 
 // Socket messages that may queue before the socket pauses; the client
@@ -92,7 +109,7 @@ const no_local_socket =
   "connection failed: this machine could not open a local socket (EADDRNOTAVAIL or EINVAL); its ephemeral ports may be exhausted by another program's connections"
 
 type Guard =
-  fn() -> Result(Nil, String)
+  fn(Peer) -> Result(Nil, String)
 
 type Request {
   Request(
@@ -101,15 +118,19 @@ type Request {
     port: Int,
     target: String,
     method: String,
+    admit: Option(Guard),
     guard: Option(Guard),
     route: Route,
     trust: Trust,
+    /// The address a socks5 proxy was asked for, when albedo resolved it.
+    reached: Option(Address),
   )
 }
 
 // `retry` holds what a pooled connection needs to send its request again
 // while nothing has come back. `body_wait` bounds a body read, and
-// `receive_deadline` every read, for the current receive call only.
+// `receive_deadline` every read, for the current receive call only. A
+// connection `open_fresh` made is not `poolable`.
 type State {
   State(
     socket: Socket,
@@ -118,6 +139,7 @@ type State {
     timeout: Int,
     phase: Phase,
     reusable: Bool,
+    poolable: Bool,
     guard: Option(Guard),
     retry: Option(Retry),
     body_wait: Option(Int),
@@ -220,23 +242,35 @@ pub fn open_method(
   timeout_ms: Int,
 ) -> Result(Connection, Error) {
   use <- valid_request(headers, timeout_ms)
-  case parse_url(url, method, options) {
-    Ok(request) -> {
+  use connection <- result.map(
+    opened(parse_url(url, method, options), fn(request) {
       let #(headers, body) = encode_body(headers, body)
-      case connection(request, headers, body, timeout_ms) {
-        Ok(state) -> {
-          let ref = reference.new()
-          store(ref, state)
-          // Encoding the request left garbage the caller may sit on for the
-          // whole response; drop it before waiting.
-          garbage_collect()
-          Ok(AlbedoHttp(process.self(), ref))
-        }
-        Error(error) -> Error(error)
-      }
-    }
-    Error(Nil) -> Error(InvalidUrl)
-  }
+      connection(request, headers, body, timeout_ms)
+    }),
+  )
+  // Encoding the request left garbage the caller may sit on for the whole
+  // response; drop it before waiting.
+  garbage_collect()
+  connection
+}
+
+/// `open_method` on a connection of its own, made for this request and
+/// closed after it: it is never taken from or given back to the pool, and
+/// the request, which says `Connection: close`, is never sent twice.
+pub fn open_fresh(
+  options: Options,
+  method: String,
+  url: String,
+  headers: List(#(String, String)),
+  body: StringTree,
+  timeout_ms: Int,
+) -> Result(Connection, Error) {
+  use <- valid_request(headers, timeout_ms)
+  use request <- opened(parse_url(url, method, options))
+  let #(headers, body) =
+    encode_body([#("connection", "close"), ..headers], body)
+  use state <- result.map(fresh(request, headers, body, timeout_ms))
+  State(..state, poolable: False)
 }
 
 /// `open` on a fresh connection that is never pooled or replayed, for a
@@ -270,20 +304,23 @@ pub fn open_once_with_timeouts(
   header_ms header_ms: Int,
 ) -> Result(Connection, Error) {
   use <- valid_request(headers, int.min(connect_ms, header_ms))
-  case parse_url(url, "POST", options) {
-    Ok(request) -> {
-      let #(headers, body) = encode_body(headers, body)
-      case fresh(request, headers, body, connect_ms) {
-        Ok(state) -> {
-          let ref = reference.new()
-          store(ref, State(..state, timeout: header_ms))
-          Ok(AlbedoHttp(process.self(), ref))
-        }
-        Error(error) -> Error(error)
-      }
-    }
-    Error(Nil) -> Error(InvalidUrl)
-  }
+  use request <- opened(parse_url(url, "POST", options))
+  let #(headers, body) = encode_body(headers, body)
+  use state <- result.map(fresh(request, headers, body, connect_ms))
+  State(..state, timeout: header_ms)
+}
+
+/// A connection the calling process owns, its state made by `start`, or
+/// `InvalidUrl` for a URL that did not parse.
+fn opened(
+  request: Result(Request, Nil),
+  start: fn(Request) -> Result(State, Error),
+) -> Result(Connection, Error) {
+  use request <- result.try(result.replace_error(request, InvalidUrl))
+  use state <- result.map(start(request))
+  let ref = reference.new()
+  store(ref, state)
+  AlbedoHttp(process.self(), ref)
 }
 
 // Validates before pool checkout or connect, without rewriting signed bytes.
@@ -335,14 +372,20 @@ fn encode_body(
 // A pooled connection first. One the server closed while it sat idle fails
 // its send or closes before answering; an unguarded request goes out again
 // on a new connection (see `closed`). Guarded requests never replay
-// implicitly.
+// implicitly. A request checked before it connects, or a guarded one
+// through socks5, whose checks need the address albedo resolved, always
+// connects anew.
 fn connection(
   request: Request,
   headers: List(#(String, String)),
   body: StringTree,
   timeout_ms: Int,
 ) -> Result(State, Error) {
-  case pool.checkout(key(request)) {
+  let kept = case request.admit, request.guard, request.route {
+    Some(_), _, _ | _, Some(_), route.Proxy(route.Socks5, ..) -> Error(Nil)
+    _, _, _ -> pool.checkout(key(request))
+  }
+  case kept {
     Ok(pooled) ->
       case start(request, pooled, headers, body, timeout_ms, True) {
         Ok(state) -> Ok(state)
@@ -362,7 +405,10 @@ fn fresh(
   body: StringTree,
   timeout_ms: Int,
 ) -> Result(State, Error) {
-  case connect_socket(request, timeout_ms) {
+  let deadline = albedo_clock.monotonic_ms() + timeout_ms
+  use #(request, pinned) <- result.try(admitted(request, timeout_ms))
+  let left = int.max(1, deadline - albedo_clock.monotonic_ms())
+  case connect_socket(request, pinned, left) {
     Ok(connected) -> start(request, connected, headers, body, timeout_ms, False)
     Error(reason) ->
       case atom_named(reason) {
@@ -374,8 +420,63 @@ fn fresh(
   }
 }
 
+// Where a new connection may go. A direct request with `admit`, or a socks5
+// one with either check, resolves the host here: the addresses `admit`
+// allows are the only ones dialed, and socks5 asks its proxy for the first,
+// which its checks are then told. A proxy that resolves the host itself is
+// only asked whether it may be used.
+fn admitted(
+  request: Request,
+  timeout_ms: Int,
+) -> Result(#(Request, List(Address)), Error) {
+  use <- bool.lazy_guard(when: !resolves(request), return: fn() {
+    verdict(request.admit, Proxied)
+    |> result.map_error(RequestRefused)
+    |> result.replace(#(request, []))
+  })
+  let found = address.resolve(request.host, timeout_ms)
+  use <- bool.lazy_guard(when: found == [], return: fn() {
+    Error(TransportError(failure("connection failed", nxdomain())))
+  })
+  let verdicts =
+    list.map(found, fn(found) {
+      #(found, verdict(request.admit, Reached(found)))
+    })
+  let pinned =
+    list.filter_map(verdicts, fn(verdict) {
+      result.replace(verdict.1, verdict.0)
+    })
+  let reached = case request.route {
+    route.Proxy(..) -> option.from_result(list.first(pinned))
+    route.Direct -> None
+  }
+  case pinned, verdicts {
+    [], [#(_, Error(why)), ..] -> Error(RequestRefused(why))
+    _, _ -> Ok(#(Request(..request, reached:), pinned))
+  }
+}
+
+/// Whether albedo resolves the host of `request` before it connects.
+fn resolves(request: Request) -> Bool {
+  case request.route {
+    route.Direct -> option.is_some(request.admit)
+    route.Proxy(route.Socks5, ..) ->
+      option.is_some(request.admit) || option.is_some(request.guard)
+    route.Proxy(..) -> False
+  }
+}
+
+/// What `admit` says of `peer`, which any peer passes without one.
+fn verdict(admit: Option(Guard), peer: Peer) -> Result(Nil, String) {
+  case admit {
+    Some(admit) -> check(admit, peer)
+    None -> Ok(Nil)
+  }
+}
+
 fn connect_socket(
   request: Request,
+  pinned: List(Address),
   timeout_ms: Int,
 ) -> Result(Socket, Dynamic) {
   let options = [
@@ -401,6 +502,7 @@ fn connect_socket(
           request.transport,
           charlist.to_string(host),
           request.port,
+          pinned,
         )
       case
         connect.connect(
@@ -517,6 +619,7 @@ fn start(
             timeout: timeout_ms,
             phase: ReadingHead(<<>>),
             reusable: False,
+            poolable: True,
             guard: request.guard,
             retry: case pooled, request.guard {
               True, None ->
@@ -584,7 +687,7 @@ fn send_prepared(
       length,
     )
   // No HTTP head or body bytes precede this check, including on pool reuse.
-  case check_guard(request.guard) {
+  case check_guard(request, connected) {
     Error(why) -> Error(Refused(why))
     Ok(Nil) ->
       case socket.send(request.transport, connected, head) {
@@ -607,17 +710,33 @@ fn send_prepared(
   }
 }
 
-// The caller supplies only display-safe refusal text. A check that raises
-// never leaks its details into the error.
-fn check_guard(guard: Option(Guard)) -> Result(Nil, String) {
-  case guard {
-    None -> Ok(Nil)
-    Some(guard) ->
-      case protect(guard) {
-        Ok(result) -> result
-        Error(Nil) -> Error("request guard failed")
-      }
+// The caller supplies only display-safe refusal text. A check that raises,
+// or a socket whose peer cannot be read, never leaks its details into the
+// error.
+fn check_guard(request: Request, connected: Socket) -> Result(Nil, String) {
+  let peer = case request.route, request.reached {
+    route.Direct, _ ->
+      socket.peer(request.transport, connected) |> result.map(Reached)
+    route.Proxy(..), Some(reached) -> Ok(Reached(reached))
+    route.Proxy(route.Socks5, ..), None -> Error(Nil)
+    route.Proxy(..), None -> Ok(Proxied)
   }
+  case request.guard, peer {
+    None, _ -> Ok(Nil)
+    Some(guard), Ok(peer) -> check(guard, peer)
+    Some(_), Error(Nil) -> Error("request guard failed")
+  }
+}
+
+fn check(guard: Guard, peer: Peer) -> Result(Nil, String) {
+  case protect(fn() { guard(peer) }) {
+    Ok(result) -> result
+    Error(Nil) -> Error("request guard failed")
+  }
+}
+
+fn nxdomain() -> Dynamic {
+  atom.to_dynamic(atom.create("nxdomain"))
 }
 
 fn key(request: Request) -> pool.Key {
@@ -942,7 +1061,14 @@ fn discard_connection(connection: Connection) -> Nil {
 fn close_finished(connection: Connection, finished: Bool) -> Nil {
   use <- bool.guard(when: connection.owner != process.self(), return: Nil)
   case take(connection.ref) {
-    Some(State(reusable: True, phase: ReadingBody(frame, buffer), ..) as state)
+    Some(
+      State(
+        reusable: True,
+        poolable: True,
+        phase: ReadingBody(frame, buffer),
+        ..,
+      ) as state,
+    )
       if finished || frame == framing.Done
     -> release(state, frame, buffer)
     Some(state) -> socket.discard(state.transport, state.socket)
@@ -989,9 +1115,11 @@ fn parse_url(
     port: parsed.port,
     target: parsed.target,
     method:,
+    admit: options.admit,
     guard: options.guard,
     route: options.route,
     trust: options.trust,
+    reached: None,
   )
 }
 
@@ -1165,10 +1293,15 @@ fn header_name() -> decode.Decoder(String) {
   |> decode.map(lowercase)
 }
 
-/// Header bytes as the server sent them. They are not checked as UTF-8 here;
-/// framing and the wires read the headers they need.
+/// Header bytes as text. A header that is not UTF-8 makes the response
+/// malformed, an error the caller sees rather than one raised by the first
+/// string function that reads it.
 fn raw_text() -> decode.Decoder(String) {
-  decode.map(decode.bit_array, coerce)
+  use bytes <- decode.then(decode.bit_array)
+  case bit_array.to_string(bytes) {
+    Ok(text) -> decode.success(text)
+    Error(Nil) -> decode.failure("", "UTF-8 header")
+  }
 }
 
 /// `ok`, `more` or `error`, the first element of a decode_packet answer.

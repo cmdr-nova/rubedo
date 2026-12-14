@@ -22,6 +22,7 @@ import albedo_ext_mcp/oauth_protocol.{
   type Failure, type Object, Broken, Failed, MetadataInvalid, Refused, Tokens,
   Unasked,
 } as protocol
+import albedo_ext_mcp/oauth_targets as targets
 import albedo_ext_mcp/open_failure
 import albedo_file
 import albedo_http/buffered
@@ -49,6 +50,9 @@ pub opaque type Plan {
     home: String,
     name: String,
     url: String,
+    /// The server as its sign-in's targets are judged, its host resolved
+    /// once when discovery started.
+    server: targets.Server,
     resource: String,
     metadata_url: Dynamic,
     issuer: String,
@@ -309,7 +313,7 @@ fn refresh_with_token(
     #("refresh_token", refresh_token),
     #("resource", resource),
   ]
-  case protocol.token_request(saved, form) {
+  case protocol.token_request(targets.server(url), saved, form) {
     Tokens(tokens) -> {
       let next =
         protocol.with_tokens(saved, tokens, protocol.field(saved, "scope"))
@@ -478,16 +482,17 @@ fn reason(saved: Object) -> String {
 pub fn discover(home: String, name: String) -> Result(Plan, String) {
   answer("could not prepare the sign-in", fn() {
     use #(url, pinned) <- result.try(server_url(home, name))
+    let server = targets.server(url)
     let saved = record(home, name, url) |> option.unwrap(dict.new())
     let named = protocol.field(saved, "resourceMetadata")
-    use found <- result.try(discovery.protected_resource(url, named))
+    use found <- result.try(discovery.protected_resource(server, named))
     let resource = option.unwrap(found, dict.new())
     use parameter <- result.try(resource_parameter(
       url,
       protocol.field(resource, "resource"),
     ))
     use #(issuer, metadata) <- result.try(discovery.authorization_server(
-      url,
+      server,
       found,
       pinned,
     ))
@@ -498,6 +503,7 @@ pub fn discover(home: String, name: String) -> Result(Plan, String) {
       home:,
       name:,
       url:,
+      server:,
       resource: parameter,
       metadata_url: named,
       issuer:,
@@ -838,6 +844,7 @@ fn register(
     request |> dict.from_list |> protocol.to_dynamic |> protocol.encode_json
   case
     protocol.fetch_json(
+      plan.server,
       "post",
       endpoint,
       [],
@@ -946,7 +953,7 @@ pub fn exchange(
       #("code_verifier", grant.verifier),
       #("resource", plan.resource),
     ]
-    case protocol.token_request(client, form) {
+    case protocol.token_request(plan.server, client, form) {
       Tokens(tokens) -> {
         let base =
           client

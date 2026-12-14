@@ -60,6 +60,8 @@ pub type Error {
   Httpc(reason: Dynamic)
   /// The streaming client's error for a routed or guarded request.
   Stream(albedo_http.Error)
+  /// `send_fresh`'s answer was longer than its bound.
+  TooLarge
 }
 
 /// The error's term printed on one line, as `io_lib`'s `~0p` prints it.
@@ -68,6 +70,7 @@ pub fn describe(error: Error) -> String {
     UnsupportedMethod -> term.to_dynamic(UnsupportedMethod)
     Httpc(reason) -> reason
     Stream(error) -> term.to_dynamic(error)
+    TooLarge -> term.to_dynamic(TooLarge)
   }
   text.to_string(format(charlist.from_string("~0p"), [term]))
   |> result.lazy_unwrap(fn() { albedo_protect.describe(term) })
@@ -114,6 +117,88 @@ pub fn send(
       |> result.map_error(Stream)
     }
   }
+}
+
+/// One request on a connection of its own (`albedo_http.open_fresh`), on
+/// any route: never pooled, never sent twice, no redirect followed, under
+/// one deadline. The body may be at most `max_body` bytes: a longer
+/// `Content-Length` fails before any body byte is read, and any other body
+/// as soon as the bytes read pass the bound, closing the connection.
+pub fn send_fresh(
+  options: Options,
+  method: String,
+  url: String,
+  headers: List(#(String, String)),
+  body: Option(Body),
+  timeout_ms: Int,
+  max_body: Int,
+) -> Result(Response, Error) {
+  use method <- result.try(
+    native_method(method) |> result.replace_error(UnsupportedMethod),
+  )
+  let name = method_name(method)
+  let #(sent, bytes) = with_content_type(headers, body)
+  let deadline = albedo_clock.monotonic_ms() + timeout_ms
+  use connection <- result.try(
+    albedo_http.open_fresh(
+      options,
+      name,
+      url,
+      sent,
+      string_tree.from_string(unchecked_text(bytes)),
+      timeout_ms,
+    )
+    |> result.map_error(Stream),
+  )
+  let response =
+    bounded(connection, name == "HEAD", deadline, max_body, 0, [], 0, [])
+  albedo_http.close(connection)
+  response
+}
+
+// `receive` with a running count of the body's bytes.
+fn bounded(
+  connection: albedo_http.Connection,
+  head: Bool,
+  deadline: Int,
+  max_body: Int,
+  status: Int,
+  headers: List(#(String, String)),
+  size: Int,
+  chunks: List(BitArray),
+) -> Result(Response, Error) {
+  let more = fn(status, headers, size, chunks) {
+    bounded(connection, head, deadline, max_body, status, headers, size, chunks)
+  }
+  case albedo_http.receive_until(connection, deadline) {
+    Ok(albedo_http.Headers(status, headers, final)) if final || head ->
+      Ok(Response(status, headers, <<>>))
+    Ok(albedo_http.Headers(status, headers, _)) ->
+      case declared(headers) {
+        Ok(length) if length > max_body -> Error(TooLarge)
+        _ -> more(status, headers, 0, chunks)
+      }
+    Ok(albedo_http.Data(bytes, final)) -> {
+      let size = size + bit_array.byte_size(bytes)
+      case size > max_body, final {
+        True, _ -> Error(TooLarge)
+        False, False -> more(status, headers, size, [bytes, ..chunks])
+        False, True ->
+          Ok(Response(
+            status,
+            headers,
+            bit_array.concat(list.reverse([bytes, ..chunks])),
+          ))
+      }
+    }
+    Error(error) -> Error(Stream(error))
+  }
+}
+
+/// The length a response's `Content-Length` declares.
+fn declared(headers: List(#(String, String))) -> Result(Int, Nil) {
+  list.key_find(headers, "content-length")
+  |> result.try(fn(value) { int.parse(string.trim(value)) })
 }
 
 /// GET over the validated redirect path even for direct connections.
@@ -362,13 +447,7 @@ fn routed(
 ) -> Result(Response, albedo_http.Error) {
   let #(redirects, allowed) = redirect_policy
   let name = method_name(method)
-  let #(sent, bytes) = case body {
-    None -> #(headers, <<>>)
-    Some(Body(content_type, bytes)) -> #(
-      [#("content-type", content_type), ..headers],
-      bytes,
-    )
-  }
+  let #(sent, bytes) = with_content_type(headers, body)
   let left = deadline - albedo_clock.monotonic_ms()
   use <- bool.guard(left <= 0, Error(albedo_http.TimedOut))
   use connection <- result.try(albedo_http.open_method(
@@ -396,6 +475,20 @@ fn routed(
       ))
     }
     _, _ -> Ok(response)
+  }
+}
+
+/// The headers with the body's content type, and the body's bytes.
+fn with_content_type(
+  headers: List(#(String, String)),
+  body: Option(Body),
+) -> #(List(#(String, String)), BitArray) {
+  case body {
+    None -> #(headers, <<>>)
+    Some(Body(content_type, bytes)) -> #(
+      [#("content-type", content_type), ..headers],
+      bytes,
+    )
   }
 }
 

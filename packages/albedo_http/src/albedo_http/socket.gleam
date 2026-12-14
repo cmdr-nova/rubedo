@@ -4,6 +4,7 @@
 //// messages. `active` sockets send
 //// them until the given count, then go passive and say so.
 
+import albedo_http/address.{type Address}
 import albedo_http/connect.{type Transport}
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
@@ -84,6 +85,20 @@ pub fn give(
   |> answer
 }
 
+/// The IP address the socket is connected to.
+pub fn peer(transport: Transport, socket: Socket) -> Result(Address, Nil) {
+  case transport {
+    connect.Tcp -> inet_peername(socket)
+    connect.Tls -> ssl_peername(socket)
+  }
+  |> result.replace_error(Nil)
+  |> result.try(fn(peer) {
+    decode.run(peer, decode.at([0], decode.dynamic))
+    |> result.replace_error(Nil)
+    |> result.try(address.from_tuple)
+  })
+}
+
 pub fn close(transport: Transport, socket: Socket) -> Nil {
   let _closed = case transport {
     connect.Tcp -> gen_tcp_close(socket)
@@ -145,6 +160,12 @@ fn gen_tcp_controlling_process(socket: Socket, owner: Pid) -> Dynamic
 
 @external(erlang, "ssl", "controlling_process")
 fn ssl_controlling_process(socket: Socket, owner: Pid) -> Dynamic
+
+@external(erlang, "inet", "peername")
+fn inet_peername(socket: Socket) -> Result(Dynamic, Dynamic)
+
+@external(erlang, "ssl", "peername")
+fn ssl_peername(socket: Socket) -> Result(Dynamic, Dynamic)
 
 @external(erlang, "gen_tcp", "close")
 fn gen_tcp_close(socket: Socket) -> Dynamic
