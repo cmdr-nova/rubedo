@@ -260,7 +260,7 @@ fn generate(
     |> result.map_error(runtime.upstream_error_text),
   )
   let upstream = session_run.stoppable(upstream, owner, stop)
-  use #(request, _) <- result.try(loop.rebuild(
+  use #(request, _) <- result.try(model_request.rebuild(
     host,
     prepared,
     info.model,

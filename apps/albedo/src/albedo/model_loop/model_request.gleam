@@ -7,6 +7,7 @@ import albedo/kernel/result_view as python_view
 import albedo/kernel/tool as cell_tool
 import albedo/model_loop/repetition
 import albedo/runtime
+import albedo/runtime/clip_cost
 import albedo/session/turn
 import albedo/storage/requests
 import albedo_bytes/scalars
@@ -843,4 +844,101 @@ pub fn summary_inputs(paired: List(types.Input)) -> List(types.Input) {
     Ok(False) -> [types.User(note.wrap("compaction", summary_open)), ..paired]
     _ -> paired
   }
+}
+
+/// The request a turn call sends for `original`, the chronological history,
+/// and its prefix identity, built as a turn builds it but projected under the
+/// strategy's saved state without ever compacting: building it writes
+/// nothing and calls no model. Whether it is the request an earlier call
+/// sent is for the caller to judge, by comparing their prefix identities.
+pub fn rebuild(
+  host: runtime.Runtime,
+  kernel: runtime.Prepared,
+  model: String,
+  effort: Option(types.Effort),
+  pin: Pin,
+  upstream: extension.Upstream,
+  original: List(transcript.Entry),
+) -> Result(#(types.Request, requests.Prefix), String) {
+  rebuild_observed(
+    host,
+    kernel,
+    model,
+    effort,
+    pin,
+    upstream,
+    original,
+    None,
+    None,
+  )
+  |> result.map(fn(rebuilt) { #(rebuilt.0, rebuilt.1) })
+}
+
+/// `rebuild` with what the strategy observed preparing the request, which an
+/// inspector shows beside it. `reported` is the input the provider reported
+/// for the request being rebuilt, when the caller knows it: the observation
+/// then sizes it by that number instead of an estimate.
+pub fn rebuild_observed(
+  host: runtime.Runtime,
+  kernel: runtime.Prepared,
+  model: String,
+  effort: Option(types.Effort),
+  pin: Pin,
+  upstream: extension.Upstream,
+  original_entries: List(transcript.Entry),
+  reported: Option(Int),
+  history_upper: Option(Int),
+) -> Result(
+  #(types.Request, requests.Prefix, Option(compaction.Observation)),
+  String,
+) {
+  let original = list.map(original_entries, fn(entry) { entry.input })
+  let project = fn(sizing) {
+    runtime.project_view_scoped(
+      host,
+      kernel,
+      model,
+      request_source(upstream, model),
+      Some(upstream),
+      prompt_text(prompt_for(pin, kernel)),
+      original,
+      sizing,
+      history_upper,
+    )
+  }
+  use prepared <- result.try(project(None))
+  // The reported input measured the projection that call sent, and nothing
+  // else a strategy sizes while projecting (the prompt alone, a candidate
+  // fold): those stay estimated, so projecting again sizes them apart.
+  use prepared <- result.map(case reported {
+    None -> Ok(prepared)
+    Some(tokens) -> {
+      let estimated =
+        compaction.estimated_sizing(
+          clip_cost.route(upstream.endpoint, model, upstream.images),
+          prompt_text(prompt_for(pin, kernel)),
+          runtime.tools(kernel),
+        )
+      project(Some(
+        compaction.Sizing(..estimated, request: fn(inputs) {
+          case inputs == prepared.inputs {
+            True -> size.total([size.Measured(tokens, size.ReportedUsage)])
+            False -> estimated.request(inputs)
+          }
+        }),
+      ))
+    }
+  })
+  let built =
+    build(
+      model,
+      effort,
+      kernel,
+      upstream.images,
+      prompt_for(settled(pin, original, prepared.inputs), kernel),
+      original_entries,
+      prepared,
+      python_view.fresh(),
+    )
+  #(built.request, built.prefix, prepared.observation)
 }
