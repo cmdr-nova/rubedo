@@ -3,6 +3,7 @@
 
 import albedo/commands/shell_commands
 import albedo/generated/sql/history/history_sql
+import albedo/generated/sql/storage/agent_conversations_sql
 import albedo/history/conversation
 import albedo/refusal.{type Refusal}
 import albedo/session/session_configuration
@@ -416,6 +417,9 @@ fn remove_tail(
     session: id,
     seq: through,
   ))
+  // An agent's conversation still holds the rows this removed, so the next
+  // agent turn opens a new one from what is left.
+  use _ <- result.try(agent_conversations_sql.forget(db, id))
   follow.apply(
     followers,
     follow.Context(db, worktree.origins()),

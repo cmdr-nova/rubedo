@@ -6,7 +6,9 @@
 //// at or after the checkpoint, or loses one before it; a next request that
 //// still carries removed text, or a tool call kept without its output (or
 //// an output without its call), which providers refuse; a session actor
-//// that cannot start again on what is left. Generated conversations of
+//// that cannot start again on what is left; an external agent's
+//// conversation kept after the cut, which still holds what was removed.
+//// Generated conversations of
 //// plain turns and tool rounds, cut at any of their user messages, run on
 //// the in-process harness: the real session actor, store and model loop
 //// with a scripted provider. The tool rounds name a tool the model was not
@@ -15,6 +17,7 @@
 import albedo/history/conversation
 import albedo/runtime
 import albedo/session
+import albedo/storage/agent_conversations.{Conversation}
 import albedo/support/store_fixture
 import albedo/support/turn_harness as h
 import albedo_model as types
@@ -67,6 +70,12 @@ pub fn a_rewind_archives_everything_and_cuts_before_the_message_test_() -> albed
     )
   assert list.length(users) == list.length(turns)
   let assert Ok(checkpoint) = list.drop(users, cut) |> list.first
+  let assert Ok(Nil) =
+    agent_conversations.save(
+      ledger,
+      harness.id,
+      Conversation("agent", "conv", "token", None, None),
+    )
   let archive = h.uuid_v7()
   let assert Ok(rewound) =
     session.rewind(harness.session, archive, checkpoint, None)
@@ -76,6 +85,8 @@ pub fn a_rewind_archives_everything_and_cuts_before_the_message_test_() -> albed
   // before the cut message.
   let assert Ok(archived) = conversation.load_entries(ledger, archive)
   assert list.map(archived, h.describe) == original
+  assert agent_conversations.load(ledger, harness.id) == Ok(None)
+  assert agent_conversations.load(ledger, archive) == Ok(None)
   let harness = h.reopen(harness)
   let kept = before_message(original, message(cut))
   assert list.map(h.transcript(harness), h.describe) == kept
