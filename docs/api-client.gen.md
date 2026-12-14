@@ -719,6 +719,12 @@ Documented HTTP problem codes:
 - `invalid_request`
 - `precondition_required`
 - `precondition_failed`
+- `mcp_server_unstartable`
+- `mcp_server_unreachable`
+- `mcp_server_timeout`
+- `mcp_server_refused`
+- `mcp_server_malformed`
+- `mcp_server_incompatible`
 
 ## getModelSettings
 

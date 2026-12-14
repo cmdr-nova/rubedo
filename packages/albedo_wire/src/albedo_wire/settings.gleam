@@ -1245,7 +1245,7 @@ pub fn encode_mcp_settings(value: MCPSettings) -> json.Json {
   ])
 }
 
-/// Validate candidate connections before atomic commit unless explicitly disabled.
+/// Validate candidate connections before atomic commit unless explicitly disabled. A changed server that fails its check refuses the whole patch with 422.
 ///
 /// The `MCPSettingsPatch` schema.
 pub type MCPSettingsPatch {

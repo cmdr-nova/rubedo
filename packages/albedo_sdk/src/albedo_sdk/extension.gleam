@@ -25,6 +25,7 @@ import albedo_sdk/kernel
 import albedo_sdk/key_environment.{type KeyEnvironment}
 import albedo_sdk/location
 import albedo_sdk/mail
+import albedo_sdk/mcp_check
 import albedo_sdk/migration
 import albedo_sdk/model_lists
 import albedo_sdk/network
@@ -972,8 +973,9 @@ pub type McpServers {
     /// resolves no environment references and starts nothing.
     validate: fn(String, Dynamic, Dynamic) -> Result(Nil, String),
     /// Starts an enabled server once and closes it. A disabled server, or
-    /// one that asks for a sign-in, passes.
-    check: fn(String, Dynamic, Dynamic) -> Result(Nil, String),
+    /// one that asks for a sign-in, passes; one that does not open fails
+    /// with why.
+    check: fn(String, Dynamic, Dynamic) -> Result(Nil, mcp_check.Failure),
     /// Read names and enabled flags from this home for composition discovery.
     definitions: fn(String) -> Result(List(#(String, Bool)), String),
     /// Redact one saved definition and its secrets for the settings group.

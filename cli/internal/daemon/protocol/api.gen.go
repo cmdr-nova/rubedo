@@ -2415,7 +2415,7 @@ type MCPSettingsChange struct {
 	Resource    MCPSettingsResource `json:"resource"`
 }
 
-// MCPSettingsPatch Validate candidate connections before atomic commit unless explicitly disabled.
+// MCPSettingsPatch Validate candidate connections before atomic commit unless explicitly disabled. A changed server that fails its check refuses the whole patch with 422.
 //
 // Examples: {"definitions":{"example":{"enabled":true,"secrets":{"bearer_token":"synthetic-example-token"},"transport":"http","url":"https://tools.example/mcp"}},"validate_connection":true}
 type MCPSettingsPatch struct {

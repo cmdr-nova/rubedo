@@ -9802,6 +9802,15 @@ paths:
           $ref: '#/components/responses/Problem409'
         '412':
           $ref: '#/components/responses/Problem412'
+        '422':
+          description:
+            A changed server failed its connection check, so nothing was saved.
+            The detail names the server and why it did not connect, and the code
+            names the kind of failure.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '428':
           $ref: '#/components/responses/Problem428'
       parameters:
@@ -9819,6 +9828,12 @@ paths:
         - invalid_request
         - precondition_required
         - precondition_failed
+        - mcp_server_unstartable
+        - mcp_server_unreachable
+        - mcp_server_timeout
+        - mcp_server_refused
+        - mcp_server_malformed
+        - mcp_server_incompatible
   /settings/extensions:
     get:
       operationId: getExtensionSettings
@@ -13024,7 +13039,8 @@ components:
           writeOnly: true
       description:
         Validate candidate connections before atomic commit unless explicitly
-        disabled.
+        disabled. A changed server that fails its check refuses the whole patch
+        with 422.
       additionalProperties: false
       examples:
         - validate_connection: true

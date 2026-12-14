@@ -39,11 +39,20 @@ fall into these classes:
   `profile_exists`, `catalog_changed`, or `settings_capacity`.
 - `503 settings_unavailable` with the underlying reason indicates a busy lock or
   a failed recovery.
+- `422` indicates a changed MCP server that failed its connection check. The
+  check's
+  [`mcp_check.Failure`](../packages/albedo_sdk/src/albedo_sdk/mcp_check.gleam)
+  picks the code (`mcp_server_unstartable`, `mcp_server_unreachable`,
+  `mcp_server_timeout`, `mcp_server_refused`, `mcp_server_malformed`, or
+  `mcp_server_incompatible`), and the detail names the server and gives the
+  extension's reason, the one its session warning repeats. Nothing is saved. It
+  is not a 5xx: the daemon knows the outcome, and a client treats a 5xx answer
+  to a change as possibly applied.
 - `503 settings_unavailable` with
   `"Albedo could not complete the settings request."` covers several failures.
-  The daemon may be unable to read a saved document, publish changes, or probe
-  an MCP connection. It also returns this error when a saved section or a patch
-  section such as `profiles` or `definitions` is present but is not an object.
+  The daemon may be unable to read a saved document or publish changes. It also
+  returns this error when a saved section or a patch section such as `profiles`
+  or `definitions` is present but is not an object.
 - `503 mcp_unavailable` occurs when an `mcp` patch saves a server while no
   extension checks MCP servers.
 

@@ -2,8 +2,13 @@ package daemon
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
+
+	"albedo/cli/internal/config"
+	"albedo/cli/internal/daemon/protocol"
+	"albedo/cli/internal/testwire"
 )
 
 // serveSettings answers GET /settings with two http servers, plain (no OAuth)
@@ -111,5 +116,24 @@ func TestSaveMCPSendsOnlyACeilingTheServerSet(t *testing.T) {
 		case ceiling != nil && got != float64(600000):
 			t.Fatalf("a set ceiling went back as %v", got)
 		}
+	}
+}
+
+// A server that fails its connection check is refused with what the daemon
+// said, and as an answer it is sure of: nothing was saved, so the save is not
+// reported as one that may have gone through.
+func TestSaveMCPReportsAFailedCheckAsARefusal(t *testing.T) {
+	detail := "MCP server 'docs' failed its connection check, so nothing was saved: the MCP server exited with status 1"
+	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+		testwire.WriteProblem(w, http.StatusUnprocessableEntity, protocol.ProblemMcpServerUnreachable, detail)
+	})
+	server := config.MCPServer{Type: "stdio", Command: "docs-server"}
+	_, err := SaveMCP(t.Context(), conn, "", MCPUpdateRequest{Name: "docs", ETag: `"mcp-1"`, Server: &server})
+	if _, uncertain := errors.AsType[*UncertainOutcomeError](err); uncertain {
+		t.Fatalf("a refused check was reported as uncertain: %v", err)
+	}
+	refusal, ok := errors.AsType[*APIError](err)
+	if !ok || refusal.Code != protocol.ProblemMcpServerUnreachable || err.Error() != detail {
+		t.Fatalf("SaveMCP returned %#v", err)
 	}
 }

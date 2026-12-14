@@ -10,6 +10,7 @@ import albedo_ext_mcp/servers
 import albedo_file
 import albedo_sdk/extension
 import albedo_sdk/key_environment
+import albedo_sdk/mcp_check
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -176,11 +177,6 @@ pub fn malformed_patches_answer_their_refusal_test() -> Nil {
     ),
     Case(
       "mcp",
-      "{\"definitions\": {\"down\": {\"transport\": \"stdio\", \"command\": \"x\"}}}",
-      unpublished,
-    ),
-    Case(
-      "mcp",
       "{\"definitions\": {\"mutate\": {\"transport\": \"http\", \"url\": \"https://x.test\"}}}",
       #(
         412,
@@ -195,6 +191,47 @@ pub fn malformed_patches_answer_their_refusal_test() -> Nil {
     #(case_.group, case_.patch, patch(home, case_.group, etag, case_.patch))
     |> should_equal(#(case_.group, case_.patch, Error(case_.refusal)))
   })
+}
+
+/// A server named for each failure kind its check can report, with the code
+/// the settings API answers it with.
+const kinds = [
+  #("unstartable", mcp_check.Unstartable, "mcp_server_unstartable"),
+  #("unreachable", mcp_check.Unreachable, "mcp_server_unreachable"),
+  #("timeout", mcp_check.TimedOut, "mcp_server_timeout"),
+  #("refused", mcp_check.Refused, "mcp_server_refused"),
+  #("malformed", mcp_check.Malformed, "mcp_server_malformed"),
+  #("incompatible", mcp_check.Incompatible, "mcp_server_incompatible"),
+]
+
+/// A server that fails its connection check is refused with 422 and the
+/// code for its kind, names the server and why, and leaves the group as it
+/// was: a server the user configured that does not connect is not albedo
+/// being unavailable.
+pub fn a_server_that_fails_its_check_is_refused_for_its_kind_test() -> Nil {
+  use #(name, _, code) <- list.each(kinds)
+  use home <- with_home
+  let assert Ok(etag) = etag(home, "mcp")
+  let before = settings.observe_group(home, "mcp", [], Some(servers(home)))
+  patch(
+    home,
+    "mcp",
+    etag,
+    "{\"definitions\": {\""
+      <> name
+      <> "\": {\"transport\": \"stdio\", \"command\": \"x\"}}}",
+  )
+  |> should_equal(
+    Error(#(
+      422,
+      code,
+      "MCP server '"
+        <> name
+        <> "' failed its connection check, so nothing was saved: why",
+    )),
+  )
+  settings.observe_group(home, "mcp", [], Some(servers(home)))
+  |> should_equal(before)
 }
 
 pub fn socket_servers_round_trip_and_switch_transports_test() -> Nil {
@@ -587,8 +624,9 @@ fn keep_refusal(
   }
 }
 
-/// MCP checks that refuse `invalid`, fail to reach `down`, and change the
-/// saved secrets of `mutate` while it is probed outside the lock.
+/// MCP checks that refuse `invalid`, fail a server named for a failure kind
+/// (`kinds`), and change the saved secrets of `mutate` while it is probed
+/// outside the lock.
 fn servers(home: String) -> extension.McpServers {
   let assert Some(owner) =
     extension.mcp_servers([albedo_ext_mcp.configured_extension()])
@@ -602,9 +640,12 @@ fn servers(home: String) -> extension.McpServers {
       }
     },
     check: fn(name, _, _) {
-      case name {
-        "down" -> Error("unreachable")
-        "mutate" -> {
+      let kind =
+        list.find(kinds, fn(failing) { failing.0 == name })
+        |> result.map(fn(failing) { failing.1 })
+      case kind, name {
+        Ok(kind), _ -> Error(mcp_check.Failure(kind, "why"))
+        Error(Nil), "mutate" -> {
           write(
             home,
             "creds.json",
@@ -616,7 +657,7 @@ fn servers(home: String) -> extension.McpServers {
           )
           Ok(Nil)
         }
-        _ -> Ok(Nil)
+        Error(Nil), _ -> Ok(Nil)
       }
     },
   )

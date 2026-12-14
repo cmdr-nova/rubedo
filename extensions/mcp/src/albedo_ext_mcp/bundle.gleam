@@ -19,6 +19,7 @@ import albedo_protect
 import albedo_sdk/capabilities
 import albedo_sdk/editor_mcp
 import albedo_sdk/extension
+import albedo_sdk/mcp_check
 import albedo_sdk/network_context
 import albedo_sdk/worker
 import gleam/bool
@@ -220,7 +221,7 @@ pub fn check_candidate(
   name: String,
   config: Dynamic,
   secrets: Dynamic,
-) -> Result(Nil, String) {
+) -> Result(Nil, mcp_check.Failure) {
   case decode.run(config, decode.at(["enabled"], decode.bool)) {
     Ok(False) -> Ok(Nil)
     _ ->
@@ -238,8 +239,7 @@ pub fn check_candidate(
           Ok(Nil)
         }
         Error(endpoint.SignIn(_)) -> Ok(Nil)
-        Error(endpoint.Unavailable(failure)) ->
-          Error(dispatch.unavailable(name) <> ": " <> failure.reason)
+        Error(endpoint.Unavailable(failure)) -> Error(failure)
       }
   }
 }

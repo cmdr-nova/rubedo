@@ -264,6 +264,7 @@ the common envelope.
 | 412    | The observed representation or creation precondition no longer holds                 |
 | 413    | Body exceeds its limit                                                               |
 | 415    | Unsupported request media type                                                       |
+| 422    | Content the daemon cannot act on, such as an MCP server that fails its check         |
 | 428    | Required precondition is missing                                                     |
 | 429    | Admission or rate limit. Includes `Retry-After` where a later new intent can succeed |
 | 503    | Owner, storage, or upstream preparation is unavailable                               |
@@ -348,8 +349,12 @@ names, not values, and response-only presence fields are invalid on writes.
 Deleting a profile or MCP definition also removes its associated secrets.
 
 MCP candidate validation runs before persistence, so a failed probe keeps the
-previous definition and secrets. The write-only `validate_connection` control
-can deliberately skip that probe and is not a saved definition field.
+previous definition and secrets. It answers `422` with a code for the kind of
+failure (`mcp_server_unstartable`, `mcp_server_unreachable`,
+`mcp_server_timeout`, `mcp_server_refused`, `mcp_server_malformed`, or
+`mcp_server_incompatible`) and a detail naming the server and why. The
+write-only `validate_connection` control can deliberately skip that probe and is
+not a saved definition field.
 
 Public and secret environment or header maps cannot declare the same name, and
 header names compare without case. A definition cannot combine multiple bearer

@@ -9,7 +9,9 @@
 //// faults reports the same one. A malformed value is
 //// `400 invalid_request` with `invalid settings candidate`. A patch section
 //// that is present but not an object, like a saved section that is not one,
-//// is `503 settings_unavailable`.
+//// is `503 settings_unavailable`. A changed MCP server that fails its
+//// connection check is `422` with the code for what kind of failure it was,
+//// and nothing is saved.
 
 import albedo/settings/projection
 import albedo_json
@@ -20,6 +22,7 @@ import albedo_sdk/credential_store
 import albedo_sdk/extension
 import albedo_sdk/key_accounts
 import albedo_sdk/key_environment.{type KeyEnvironment}
+import albedo_sdk/mcp_check
 import albedo_sdk/oauth
 import albedo_sdk/profiles
 import albedo_sdk/rotation
@@ -282,9 +285,30 @@ fn probe_mcp_server(
     })
   {
     Ok(Ok(Nil)) -> Ok(Nil)
-    Ok(Error(_)) -> Error(patch.unpublished())
+    Ok(Error(failure)) -> Error(unconnected(server.0, failure))
     Error(_) -> Error(patch.invalid())
   }
+}
+
+/// The refusal of server `name`, which failed its connection check for
+/// `failure`: `422` with the code for its kind and the extension's reason.
+fn unconnected(name: String, failure: mcp_check.Failure) -> Refusal {
+  let code = case failure.kind {
+    mcp_check.Unstartable -> "mcp_server_unstartable"
+    mcp_check.Unreachable -> "mcp_server_unreachable"
+    mcp_check.TimedOut -> "mcp_server_timeout"
+    mcp_check.Refused -> "mcp_server_refused"
+    mcp_check.Malformed -> "mcp_server_malformed"
+    mcp_check.Incompatible -> "mcp_server_incompatible"
+  }
+  #(
+    422,
+    code,
+    "MCP server '"
+      <> name
+      <> "' failed its connection check, so nothing was saved: "
+      <> failure.reason,
+  )
 }
 
 /// The saved documents and revisions, once the group's ETag matches `etag`.

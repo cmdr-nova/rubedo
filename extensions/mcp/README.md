@@ -68,7 +68,9 @@ server definitions through `settings.read_extension_section` in
 [`settings.gleam`](../../apps/albedo/src/albedo/settings/settings.gleam) calls
 the [patch callback](src/albedo_ext_mcp/settings_patch.gleam) to merge each
 change, `validate` to check it, and `check` when `validate_connection` is true.
-The patch signs out when `oauth` is null.
+A server the check cannot open refuses the save with `422` and a code for the
+kind of failure ([why a server is unavailable](#why-a-server-is-unavailable)),
+and nothing is saved. The patch signs out when `oauth` is null.
 [Server views](src/albedo_ext_mcp/settings_view.gleam) redact credentials and
 supply the names and enabled flags for discovery. These callbacks remain
 available when a session disables MCP. Without an installed owner the group

@@ -3786,7 +3786,7 @@ export interface components {
             };
         };
         /**
-         * @description Validate candidate connections before atomic commit unless explicitly disabled.
+         * @description Validate candidate connections before atomic commit unless explicitly disabled. A changed server that fails its check refuses the whole patch with 422.
          * @example {
          *       "validate_connection": true,
          *       "definitions": {
@@ -14548,6 +14548,15 @@ export interface operations {
             412: components["responses"]["Problem412"];
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
+            /** @description A changed server failed its connection check, so nothing was saved. The detail names the server and why it did not connect, and the code names the kind of failure. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             428: components["responses"]["Problem428"];
             503: components["responses"]["Problem503"];
         };
