@@ -12,6 +12,7 @@ import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/bool
 import gleam/dict
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 
@@ -55,4 +56,17 @@ pub fn resolve(
       )
     }
   }
+}
+
+/// The servers the session's editor supplies now, each with its endpoint
+/// fingerprint, or None while the daemon holds no overlay for it. It reads
+/// only the attachment actor: `extension.Startup.editor_servers` is this.
+pub fn supplied(session: String) -> Option(List(editor_mcp.Supplied)) {
+  acp_attachments.read(session).1
+  |> option.map(fn(overlay) {
+    list.filter_map(overlay.servers, fn(server) {
+      dict.get(overlay.endpoints, server.name)
+      |> result.map(editor_mcp.Supplied(server, _))
+    })
+  })
 }

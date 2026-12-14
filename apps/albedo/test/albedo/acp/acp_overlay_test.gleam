@@ -11,9 +11,15 @@
 //// the editor reordered it (which would restart a running turn's tools), and
 //// a changed value treated as the same. The end-to-end cases sent one
 //// overlay of each kind through a daemon.
+////
+//// A server's endpoint fingerprint, which an editor server's subscriptions
+//// keep across attaches, holds when only header or variable values change,
+//// so a rotated token pauses nothing, and changes with the url, the command,
+//// its arguments, or a header or variable name.
 
 import albedo/acp/acp
 import albedo/acp/acp_session
+import albedo/support/scratch
 import albedo_property
 import albedo_sdk/editor_mcp.{EnvVariable, Header, HttpServer, McpServer}
 import gleam/int
@@ -225,6 +231,51 @@ pub fn the_same_overlay_ignores_order_and_header_case_only_test() -> Nil {
       let _ = first
       Nil
     }
+  }
+}
+
+pub fn an_endpoint_fingerprint_ignores_values_only_test() -> Nil {
+  let home = scratch.directory("albedo-acp-endpoints-")
+  let endpoint = fn(server) {
+    let assert Ok([acp.Identity(_, fingerprint)]) =
+      acp.endpoints(home, [server])
+    fingerprint
+  }
+  {
+    use #(servers, seed, which) <- albedo_property.run(
+      400,
+      qcheck.tuple3(
+        overlay(),
+        qcheck.bounded_int(0, 7),
+        qcheck.bounded_int(0, 5),
+      ),
+    )
+    list.each(servers, fn(server) {
+      let assert [moved] = rearranged([server], seed)
+      assert endpoint(server) == endpoint(moved)
+      assert endpoint(server) == endpoint(revalued(server))
+      assert endpoint(server) != endpoint(changed(server, which))
+    })
+  }
+  scratch.cleanup(home)
+}
+
+/// `server` with every header and variable value replaced.
+fn revalued(server: editor_mcp.McpServer) -> editor_mcp.McpServer {
+  case server {
+    McpServer(name, command, args, env) ->
+      McpServer(
+        name,
+        command,
+        args,
+        list.map(env, fn(variable) { EnvVariable(variable.name, "rotated") }),
+      )
+    HttpServer(name, url, headers) ->
+      HttpServer(
+        name,
+        url,
+        list.map(headers, fn(header) { Header(header.name, "Bearer rotated") }),
+      )
   }
 }
 

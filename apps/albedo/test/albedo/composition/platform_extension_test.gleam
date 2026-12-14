@@ -2,6 +2,7 @@ import albedo/composition/selection
 import albedo/session/inbox
 import albedo/storage/core_store
 import albedo/support/store_fixture
+import albedo_sdk/editor_mcp
 import albedo_sdk/extension
 import albedo_sdk/kernel
 import albedo_sdk/peers
@@ -24,6 +25,7 @@ fn startup_context(
       registry,
       extension.unscoped(ledger),
       kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+      editor_mcp.no_servers(),
     ),
     stop_peers,
   )

@@ -1,5 +1,6 @@
 //// An embeddable extension runtime with a shared ledger and session-owned Python kernels.
 
+import albedo/acp/acp_overlay
 import albedo/composition/composition
 import albedo/composition/extensions
 import albedo/composition/selection
@@ -325,6 +326,7 @@ pub fn start_with_options(
             peer_registry,
             extension.unscoped(ledger),
             kernel_events.capability(),
+            acp_overlay.supplied,
           ),
         )
       })

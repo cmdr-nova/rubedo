@@ -9,6 +9,7 @@ import albedo_sdk/command
 import albedo_sdk/compaction
 import albedo_sdk/core_tables
 import albedo_sdk/credentials
+import albedo_sdk/editor_mcp
 import albedo_sdk/extension
 import albedo_sdk/history
 import albedo_sdk/hosts
@@ -322,6 +323,7 @@ pub fn host_only_extension_extractors_refuse_declared_handles_test() -> Nil {
       peers.empty(),
       declared,
       kernel.no_events(),
+      editor_mcp.no_servers(),
     )
   let assert Error(_) = extension.install([], [], [], startup)
 
@@ -650,6 +652,7 @@ pub fn install_publishes_defaults_after_the_schema_commits_test() -> Nil {
       peers.empty(),
       storage.host(ledger),
       kernel.no_events(),
+      editor_mcp.no_servers(),
     )
   let assert Ok(#(_, [])) =
     extension.install(
@@ -683,6 +686,7 @@ pub fn extension_migrate_gates_session_choice_renames_test() -> Nil {
       peers.empty(),
       host,
       kernel.no_events(),
+      editor_mcp.no_servers(),
     )
   let assert Ok(#(_, [])) = extension.install([], [], [], startup)
   let assert Ok(Nil) =

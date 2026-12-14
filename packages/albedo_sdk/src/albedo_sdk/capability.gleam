@@ -77,7 +77,9 @@ pub type Capability {
   /// `invalidate` on `Startup`, `Daemon`, `host.Context`, and
   /// `command.Invocation`: announce changes to clients.
   Invalidate
-  /// `Preparation.editor_overlay`: resolve the session's editor MCP overlay.
+  /// `Preparation.editor_overlay`: resolve the session's editor MCP overlay;
+  /// `Startup.editor_servers`: read any session's editor MCP servers, which
+  /// also needs `Sessions`.
   EditorOverlay
   /// `selection` on `command.Invocation` and `Startup`: read which
   /// extensions sessions run by default, and read and change the models
@@ -153,6 +155,9 @@ pub const fields = [
   #("extension.Startup", "kernel_events", KernelEvents),
   // `post` names any session's kernel, whose actor answers for it.
   #("extension.Startup", "kernel_events", Sessions),
+  #("extension.Startup", "editor_servers", EditorOverlay),
+  // It reads any session's overlay.
+  #("extension.Startup", "editor_servers", Sessions),
   #("extension.Setup", "inbox", Inbox),
   #("transfer.BindingsContext", "intake_url", Intake),
   #("transfer.Activation", "inbox", Inbox),

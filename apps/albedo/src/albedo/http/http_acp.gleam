@@ -204,6 +204,7 @@ fn marked(
 /// the session first prepares. A recovered creation never reinstalls them.
 pub fn install_created(
   ledger: store.Store,
+  home: String,
   id: String,
   digest: acp.Digest,
   servers: List(editor_mcp.McpServer),
@@ -212,13 +213,24 @@ pub fn install_created(
   use #(_, generation) <- result.try(take_attachment(ledger, id, digest))
   case servers {
     [] -> Ok(Nil)
-    _ ->
+    _ -> {
+      use endpoints <- result.try(
+        acp.endpoints(home, servers) |> result.map_error(refusal.unavailable),
+      )
       case
-        acp_attachments.publish(id, digest, generation, servers, catalogues)
+        acp_attachments.publish(
+          id,
+          digest,
+          generation,
+          servers,
+          catalogues,
+          endpoints,
+        )
       {
         Ok(Ok(_)) -> Ok(Nil)
         _ -> Error(overlay_failed("the overlay could not be installed"))
       }
+    }
   }
   |> result.map(fn(_) { acp_attachments.reloaded(id) })
   |> abandon_on_error(id, digest, True)

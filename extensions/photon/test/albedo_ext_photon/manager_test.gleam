@@ -13,6 +13,7 @@ import albedo_property
 import albedo_protect
 import albedo_sdk/capability
 import albedo_sdk/core_tables
+import albedo_sdk/editor_mcp
 import albedo_sdk/extension
 import albedo_sdk/extension/grants
 import albedo_sdk/generated/sql/extension_sql
@@ -890,6 +891,7 @@ fn fixture_startup(
     peers: peers.empty(),
     storage: db,
     kernel_events: sdk_kernel.no_events(),
+    editor_servers: editor_mcp.no_servers(),
   )
 }
 

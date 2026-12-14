@@ -40,6 +40,7 @@ import albedo_property
 import albedo_sdk/capabilities
 import albedo_sdk/capability.{type Capability}
 import albedo_sdk/command
+import albedo_sdk/editor_mcp
 import albedo_sdk/extension
 import albedo_sdk/family
 import albedo_sdk/history
@@ -612,6 +613,7 @@ fn startup(world: World) -> extension.Startup {
     world.peers,
     storage.host(world.ledger),
     sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    fn(_) { Some([]) },
   )
 }
 
@@ -702,7 +704,10 @@ fn contexts(
     ),
     #(
       "extension.Startup",
-      ["inbox", "invalidate", "selection", "peers", "storage", "kernel_events"],
+      [
+        "inbox", "invalidate", "selection", "peers", "storage", "kernel_events",
+        "editor_servers",
+      ],
       record_values(startup(world)),
       fn(fixture) {
         record_values(extension.gate_startup(startup(world), fixture))
@@ -1022,6 +1027,12 @@ fn startup_fields(world: World) -> List(Call) {
       "kernel_events",
       [capability.KernelEvents, capability.Sessions],
       fn(s) { outcome(s.kernel_events.post(own, "probe", json.object([]))) },
+    ),
+    on_startup(
+      world,
+      "editor_servers",
+      [capability.EditorOverlay, capability.Sessions],
+      fn(s) { some(s.editor_servers(own)) },
     ),
   ]
 }
@@ -2024,6 +2035,7 @@ pub fn every_entry_point_gates_its_extension_test() -> Nil {
         peers.empty(),
         extension.unscoped(ledger),
         sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+        editor_mcp.no_servers(),
       ),
     )
   assert process.receive(invalidated, 10_000) == Ok(["open"])

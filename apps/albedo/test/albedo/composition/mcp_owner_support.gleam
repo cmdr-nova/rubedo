@@ -155,6 +155,7 @@ pub fn prepare_editor(
         peers.empty(),
         extension.unscoped(ledger),
         events,
+        editor_mcp.no_servers(),
       ),
     )
   let assert Ok(prepare) =

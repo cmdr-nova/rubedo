@@ -13,6 +13,7 @@ import albedo_sdk/capability
 import albedo_sdk/conversation_text
 import albedo_sdk/core_tables
 import albedo_sdk/credentials
+import albedo_sdk/editor_mcp
 import albedo_sdk/extension
 import albedo_sdk/extension/grants
 import albedo_sdk/generated/sql/extension_sql
@@ -503,6 +504,7 @@ fn dummy_startup(
     peers,
     db,
     sdk_kernel.no_events(),
+    editor_mcp.no_servers(),
   )
 }
 

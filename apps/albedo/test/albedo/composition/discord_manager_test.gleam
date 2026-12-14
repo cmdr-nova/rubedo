@@ -27,6 +27,7 @@ import albedo_ext_discord/manager
 import albedo_ext_discord/memory
 import albedo_ext_discord/port
 import albedo_model as types
+import albedo_sdk/editor_mcp
 import albedo_sdk/extension
 import albedo_sdk/kernel as sdk_kernel
 import albedo_sdk/peers
@@ -255,5 +256,6 @@ fn production_hooks(registry: peers.Peers) -> memory.Hooks {
     peers.scope(registry, "discord"),
     storage.new(db, "discord", ledger.tables),
     sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    editor_mcp.no_servers(),
   ))
 }

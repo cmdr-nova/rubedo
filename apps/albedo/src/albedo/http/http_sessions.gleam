@@ -266,7 +266,15 @@ pub fn create(
         use _ <- result.try(case attachment, submitted {
           Some(#(digest, catalogues)),
             session_creation.AcpSession(_, servers, _)
-          -> http_acp.install_created(ledger, id, digest, servers, catalogues)
+          ->
+            http_acp.install_created(
+              ledger,
+              config.home,
+              id,
+              digest,
+              servers,
+              catalogues,
+            )
           _, _ -> Ok(Nil)
         })
         use worker <- result.try(

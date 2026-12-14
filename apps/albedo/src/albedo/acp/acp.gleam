@@ -293,6 +293,52 @@ pub fn identities(
   )
 }
 
+/// Each server's name and the keyed fingerprint of its endpoint: its url, or
+/// its command and arguments, with the names of its headers or environment
+/// variables but none of their values. An editor server's subscriptions keep
+/// this, so a rotated token is no change to them, and nor is another
+/// account's token sent to the same url.
+pub fn endpoints(
+  home: String,
+  servers: List(McpServer),
+) -> Result(List(Identity), String) {
+  use key <- result.try(fingerprint_key(home))
+  Ok(
+    list.map(servers, fn(server) {
+      Identity(
+        server.name,
+        hmac(key, bit_array.from_string(endpoint(server)))
+          |> bit_array.base64_url_encode(False),
+      )
+    }),
+  )
+}
+
+fn endpoint(server: McpServer) -> String {
+  let names = fn(names: List(String)) {
+    list.sort(names, string.compare) |> json.array(json.string)
+  }
+  case server {
+    editor_mcp.McpServer(_, command, args, env) ->
+      json.object([
+        #("endpoint", json.string("stdio")),
+        #("command", json.string(command)),
+        #("args", json.array(args, json.string)),
+        #("env", names(list.map(env, fn(variable) { variable.name }))),
+      ])
+    editor_mcp.HttpServer(_, url, headers) ->
+      json.object([
+        #("endpoint", json.string("http")),
+        #("url", json.string(url)),
+        #(
+          "headers",
+          names(list.map(headers, fn(header) { string.lowercase(header.name) })),
+        ),
+      ])
+  }
+  |> json.to_string
+}
+
 /// Keep the stdio encoding stable for existing durable receipts.
 fn canonical(server: McpServer) -> String {
   case server {

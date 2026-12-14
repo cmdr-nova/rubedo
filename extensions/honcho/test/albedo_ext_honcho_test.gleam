@@ -13,6 +13,7 @@ import albedo_file
 import albedo_sdk/command
 import albedo_sdk/conversation_text
 import albedo_sdk/core_tables
+import albedo_sdk/editor_mcp
 import albedo_sdk/extension
 import albedo_sdk/extension/grants
 import albedo_sdk/follow
@@ -540,6 +541,7 @@ pub fn owner_memory_ledger_fails_closed_when_discord_attachment_is_unavailable_t
       reg,
       host_handle,
       kernel.no_events(),
+      editor_mcp.no_servers(),
     )
   let assert Ok(#([installed], [])) =
     extension.install([albedo_ext_honcho.extension()], ["honcho"], [], startup)
@@ -610,6 +612,7 @@ pub fn honcho_extension_fails_closed_when_discord_is_quarantined_test() -> Nil {
       reg,
       storage.host(db),
       kernel.no_events(),
+      editor_mcp.no_servers(),
     )
   let assert Ok(#([installed], [])) =
     extension.install([albedo_ext_honcho.extension()], ["honcho"], [], startup)
@@ -664,6 +667,7 @@ pub fn honcho_extension_fails_closed_when_discord_is_quarantined_test() -> Nil {
       reg2,
       storage.host(db2),
       kernel.no_events(),
+      editor_mcp.no_servers(),
     )
   let assert Ok(#([installed2], [])) =
     extension.install([albedo_ext_honcho.extension()], ["honcho"], [], startup2)
@@ -804,6 +808,7 @@ fn install_without_worker(
       reg,
       storage.host(db),
       kernel.no_events(),
+      editor_mcp.no_servers(),
     )
   // Without its startup plugin no delivery worker runs, so only this test
   // steps the job.
@@ -865,6 +870,7 @@ pub fn ask_creates_a_missing_remote_session_only_before_the_first_delivery_test(
       reg,
       storage.host(db),
       kernel.no_events(),
+      editor_mcp.no_servers(),
     )
   let assert Ok(#([installed], [])) =
     extension.install([albedo_ext_honcho.extension()], ["honcho"], [], startup)

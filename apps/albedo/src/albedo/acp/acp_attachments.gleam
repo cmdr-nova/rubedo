@@ -57,6 +57,8 @@ pub type Overlay {
     revision: Int,
     servers: List(editor_mcp.McpServer),
     catalogues: Dict(#(String, String), BitArray),
+    /// Each server's endpoint fingerprint by name (`acp.endpoints`).
+    endpoints: Dict(String, String),
   )
 }
 
@@ -103,6 +105,7 @@ pub opaque type Message {
     generation: Int,
     servers: List(editor_mcp.McpServer),
     catalogues: Catalogues,
+    endpoints: List(acp.Identity),
     reply: Subject(Result(Overlay, Nil)),
   )
   Reloaded(session: String)
@@ -239,14 +242,16 @@ pub fn reloaded(session: String) -> Nil {
   process.send(subject(), Reloaded(session))
 }
 
-/// Install `servers` as the overlay, if `digest` still holds the attachment
-/// generation the candidate was prepared under.
+/// Install `servers` as the overlay, with their probed `catalogues` and
+/// endpoint fingerprints, if `digest` still holds the attachment generation
+/// the candidate was prepared under.
 pub fn publish(
   session: String,
   digest: acp.Digest,
   generation: Int,
   servers: List(editor_mcp.McpServer),
   catalogues: Catalogues,
+  endpoints: List(acp.Identity),
 ) -> Result(Result(Overlay, Nil), String) {
   // Publication runs while the session holds its idle boundary and has written
   // durable requirements. A timeout cannot safely release that boundary or roll
@@ -257,6 +262,7 @@ pub fn publish(
     generation,
     servers,
     catalogues,
+    endpoints,
     _,
   ))
   |> result.replace_error(
@@ -296,14 +302,13 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
     Holds(session, digest, reply) ->
       reply_with(state, reply, live(entry(state, session), digest, now) != None)
     Read(session, reply) -> handle_read(state, session, now, reply)
-    Publish(session, digest, generation, servers, catalogues, reply) ->
+    Publish(session, digest, generation, servers, catalogues, endpoints, reply) ->
       handle_publish(
         state,
         session,
         digest,
         generation,
-        servers,
-        catalogues,
+        #(servers, catalogues, endpoints),
         now,
         reply,
       )
@@ -460,11 +465,11 @@ fn handle_publish(
   session: String,
   digest: acp.Digest,
   generation: Int,
-  servers: List(editor_mcp.McpServer),
-  catalogues: Catalogues,
+  candidate: #(List(editor_mcp.McpServer), Catalogues, List(acp.Identity)),
   now: Int,
   reply: Subject(Result(Overlay, Nil)),
 ) -> actor.Next(State, Message) {
+  let #(servers, catalogues, endpoints) = candidate
   let entry = entry(state, session)
   case live(entry, digest, now) {
     Some(held) if held.generation == generation -> {
@@ -477,6 +482,11 @@ fn handle_publish(
             list.map(catalogues, fn(item) {
               let #(server, fingerprint, catalogue) = item
               #(#(server, fingerprint), catalogue)
+            }),
+          ),
+          dict.from_list(
+            list.map(endpoints, fn(identity) {
+              #(identity.name, identity.fingerprint)
             }),
           ),
         )

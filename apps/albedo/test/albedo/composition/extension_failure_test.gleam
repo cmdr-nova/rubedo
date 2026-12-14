@@ -15,6 +15,7 @@ import albedo_ext_webhooks/extension as webhooks
 import albedo/composition/selection
 import albedo/session/family as core_family
 import albedo/storage/core_store
+import albedo_sdk/editor_mcp
 import albedo_sdk/session_info
 import albedo_sqlite
 
@@ -1433,6 +1434,7 @@ fn startup(ledger: store.Store) -> extension.Startup {
     peers.empty(),
     extension.unscoped(ledger),
     sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    editor_mcp.no_servers(),
   )
 }
 

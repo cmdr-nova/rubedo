@@ -18,6 +18,7 @@
 
 import albedo/acp/acp
 import albedo/acp/acp_attachments as attachments
+import albedo/acp/acp_overlay
 import albedo/acp/acp_session
 import albedo/http/http_acp
 import albedo/http/http_api
@@ -59,7 +60,7 @@ pub fn catalogues_follow_the_accepted_overlay_test() -> Nil {
   process.spawn_unlinked(fn() {
     process.send(
       completed,
-      attachments.publish("session", digest, generation, [server], first),
+      attachments.publish("session", digest, generation, [server], first, []),
     )
   })
   // The old finite call failed after five seconds even though installation
@@ -69,7 +70,7 @@ pub fn catalogues_follow_the_accepted_overlay_test() -> Nil {
   delayed |> should.be_error
   let assert Ok(Ok(Ok(old))) = process.receive(completed, 10_000)
   let assert Ok(Ok(_)) =
-    attachments.publish("session", digest, generation, [], [])
+    attachments.publish("session", digest, generation, [], [], [])
   // `missed` did not answer the attach probe, so it has no catalogue yet.
   let missed = editor_mcp.McpServer("missed", "/missed", [], [])
   let current = [#("server", "current", bit_array.from_string("current"))]
@@ -80,6 +81,7 @@ pub fn catalogues_follow_the_accepted_overlay_test() -> Nil {
       generation,
       [server, missed],
       current,
+      [acp.Identity("server", "e1"), acp.Identity("missed", "e2")],
     )
   let save = fn(revision, server, fingerprint, text) {
     attachments.save_catalogue(
@@ -103,6 +105,12 @@ pub fn catalogues_follow_the_accepted_overlay_test() -> Nil {
     #(#("missed", "joined"), bit_array.from_string("joined")),
     #(#("server", "current"), bit_array.from_string("current")),
   ])
+  // Startups read the supplied servers with their endpoint fingerprints.
+  assert acp_overlay.supplied("session")
+    == Some([
+      editor_mcp.Supplied(server, "e1"),
+      editor_mcp.Supplied(missed, "e2"),
+    ])
   attachments.release("session", digest) |> should.be_ok
   let #(_, kept) = attachments.read("session")
   kept |> should.equal(Some(overlay))
@@ -198,11 +206,11 @@ pub fn creation_attaches_and_a_failed_attach_leaves_no_writer_test() -> Nil {
   let creator = acp.Digest(<<1>>)
   let other = acp.Digest(<<2>>)
   let failure = Error(sdk_http_api.Failure(503, "daemon_unavailable", "x"))
-  http_acp.install_created(ledger, "session", creator, [], [])
+  http_acp.install_created(ledger, "/unused", "session", creator, [], [])
   |> should.equal(Ok(Nil))
   assert attachments.holds("session", creator)
   let assert Error(refused) =
-    http_acp.install_created(ledger, "session", other, [], [])
+    http_acp.install_created(ledger, "/unused", "session", other, [], [])
   refused.code |> should.equal("attachment_held")
   assert attachments.holds("session", creator)
   // A reattach by the holder that fails keeps its attachment.
@@ -403,6 +411,11 @@ fn servers(count: Int) -> List(editor_mcp.McpServer) {
 /// The probe's catalogues for `servers(count)`: `y` never answers it.
 fn catalogues(count: Int) -> attachments.Catalogues {
   list.take([#("x", "fx", bit_array.from_string("x0"))], count)
+}
+
+/// The endpoint fingerprints of `servers(count)`.
+fn endpoints(count: Int) -> List(acp.Identity) {
+  list.take([acp.Identity("x", "ex"), acp.Identity("y", "ey")], count)
 }
 
 /// A catalogue's server and fingerprint: `x`'s validated one, `y`'s whose
@@ -687,6 +700,7 @@ fn publish_step(
       offered,
       servers(count),
       catalogues(count),
+      endpoints(count),
     )
   case model_holds(model, session, index) {
     Some(held) if held.generation == offered -> {
@@ -696,6 +710,10 @@ fn publish_step(
       assert overlay.catalogues
         == dict.from_list(
           list.map(catalogues(count), fn(item) { #(#(item.0, item.1), item.2) }),
+        )
+      assert overlay.endpoints
+        == dict.from_list(
+          list.map(endpoints(count), fn(item) { #(item.name, item.fingerprint) }),
         )
       let kept = case count {
         0 -> None
@@ -870,7 +888,12 @@ fn session_publish_step(
       session,
       digest(index),
       offered,
-      acp_session.Candidate(servers(count), catalogues(count), identities),
+      acp_session.Candidate(
+        servers(count),
+        catalogues(count),
+        identities,
+        endpoints(count),
+      ),
     )
   let previous = dict.get(model.markers, session) |> result_unwrap("[]")
   let #(model, recorded) = case

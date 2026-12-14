@@ -1111,7 +1111,7 @@ declaration.
 | `Providers`       | `searches`, `imagegens`, and `peers` on `host.Context`, `Daemon.searches`, and `Startup.peers`                                       |
 | `Worktrees`       | `worktrees` on `host.Context` and `Preparation`, with `Sessions`                                                                     |
 | `Invalidate`      | `invalidate` on `Startup` and `Daemon`                                                                                               |
-| `EditorOverlay`   | `Preparation.editor_overlay`                                                                                                         |
+| `EditorOverlay`   | `Preparation.editor_overlay`, and `Startup.editor_servers` with `Sessions`                                                           |
 | `Selection`       | `selection` on `command.Invocation` and `Startup`                                                                                    |
 | `KernelJobs`      | `Daemon.kernel_jobs`                                                                                                                 |
 | `KernelResources` | `host.Context.kernel_resources`, with `Sessions`                                                                                     |
@@ -1651,6 +1651,15 @@ returned
 captures its catalogue revision in lookup and save callbacks so a stale
 preparation cannot publish into a newer revision. Keep resource adoption with
 the MCP preparation owner. Obtaining this value does not allocate a client.
+
+`extension.Startup.editor_servers` reads the servers any session's editor
+supplies now, for work outside a preparation such as MCP subscriptions. The
+daemon binds it to `acp_overlay.supplied`, which reads only the attachment actor
+and answers None while the daemon holds no overlay for the session. Each
+`editor_mcp.Supplied` carries the keyed fingerprint of the server's endpoint
+(`acp.endpoints`), which a durable record keeps in place of the server: it
+covers the url, or the command and arguments, and the names of headers or
+variables, never their values.
 
 [`sdk/profiles`](../packages/albedo_sdk/src/albedo_sdk/profiles.gleam) owns
 provider-profile validation and decoding, including generic settings reads, and

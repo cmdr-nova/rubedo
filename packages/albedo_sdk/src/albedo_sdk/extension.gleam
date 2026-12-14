@@ -310,6 +310,10 @@ pub type Startup {
     /// (`sdk/kernel.Events`). Its `post` names any session, so the capability
     /// needs `Sessions` beside `KernelEvents`.
     kernel_events: kernel.Events,
+    /// The MCP servers a session's ACP editor supplies now
+    /// (`sdk/editor_mcp.Servers`). It names any session, so the capability
+    /// needs `Sessions` beside `EditorOverlay`.
+    editor_servers: editor_mcp.Servers,
   )
 }
 
@@ -1762,8 +1766,9 @@ pub fn gate_invocation(
   )
 }
 
-/// `startup` with its inbox, `invalidate`, `selection`, `peers`, and
-/// `kernel_events` denied unless `extension` declares them.
+/// `startup` with its inbox, `invalidate`, `selection`, `peers`,
+/// `kernel_events`, and `editor_servers` denied unless `extension` declares
+/// them.
 pub fn gate_startup(startup: Startup, extension: Extension) -> Startup {
   Startup(
     ..startup,
@@ -1772,7 +1777,28 @@ pub fn gate_startup(startup: Startup, extension: Extension) -> Startup {
     selection: gated_selection(extension, startup.selection),
     peers: gated_peers(extension, startup.peers),
     kernel_events: gated_events(extension, startup.kernel_events),
+    editor_servers: gated_editor_servers(extension, startup.editor_servers),
   )
+}
+
+/// `servers` unless `extension` declares both `EditorOverlay` and
+/// `Sessions`: it names any session. Otherwise every read answers None.
+fn gated_editor_servers(
+  extension: Extension,
+  servers: editor_mcp.Servers,
+) -> editor_mcp.Servers {
+  let sessions = {
+    use refusal <- gate(extension, capability.Sessions, servers)
+    fn(_) {
+      let _logged = refusal()
+      None
+    }
+  }
+  use refusal <- gate(extension, capability.EditorOverlay, sessions)
+  fn(_) {
+    let _logged = refusal()
+    None
+  }
 }
 
 fn gated_peers(extension: Extension, value: peers.Peers) -> peers.Peers {

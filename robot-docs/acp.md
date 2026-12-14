@@ -280,7 +280,11 @@ Without an `EditorMcpPlugin`, a non-empty overlay fails with
 [plugins](plugins.md#mcp-settings-and-editor-probes). The daemon stores keyed
 fingerprints of server configuration while the attachment actor holds the live
 overlay. For HTTP, the endpoint and literal header values affect the
-fingerprint, whereas header order and name casing do not.
+fingerprint, whereas header order and name casing do not. The overlay also keeps
+each server's endpoint fingerprint (`acp.endpoints`), keyed the same way but
+over the url, or the command and arguments, and the names of headers or
+variables without their values, which an editor server's MCP subscriptions keep
+so a rotated token does not count as a different server.
 
 [`acp_session.publish`](../apps/albedo/src/albedo/acp/acp_session.gleam)
 publishes at an idle session boundary and restores the previous durable

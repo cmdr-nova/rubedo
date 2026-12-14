@@ -18,6 +18,7 @@ pub type Candidate {
     servers: List(editor_mcp.McpServer),
     catalogues: acp_attachments.Catalogues,
     identities: String,
+    endpoints: List(acp.Identity),
   )
 }
 
@@ -35,14 +36,14 @@ pub fn candidate(
   servers: List(editor_mcp.McpServer),
   catalogues: acp_attachments.Catalogues,
 ) -> Result(Candidate, String) {
-  acp.identities(home, servers)
-  |> result.map(fn(identities) {
-    Candidate(
-      servers,
-      catalogues,
-      acp.encode_identities(identities) |> json.to_string,
-    )
-  })
+  use identities <- result.try(acp.identities(home, servers))
+  use endpoints <- result.map(acp.endpoints(home, servers))
+  Candidate(
+    servers,
+    catalogues,
+    acp.encode_identities(identities) |> json.to_string,
+    endpoints,
+  )
 }
 
 /// What the session actor does with an attach's overlay.
@@ -95,6 +96,7 @@ pub fn publish(
       generation,
       candidate.servers,
       candidate.catalogues,
+      candidate.endpoints,
     )
   {
     Ok(Ok(_)) -> Ok(Nil)

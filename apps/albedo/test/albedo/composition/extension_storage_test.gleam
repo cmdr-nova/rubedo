@@ -36,6 +36,7 @@ import albedo_rolling as rolling
 import albedo_sdk/capability
 import albedo_sdk/command
 import albedo_sdk/compaction
+import albedo_sdk/editor_mcp
 import albedo_sdk/extension
 import albedo_sdk/hook
 import albedo_sdk/host
@@ -126,6 +127,7 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
         peers.empty(),
         extension.unscoped(ledger),
         sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+        editor_mcp.no_servers(),
       ),
     )
   heard(seen) |> should.equal(#("alpha setup", "alpha", ["alpha_items"]))
@@ -422,6 +424,7 @@ pub fn a_dependent_without_the_grant_is_refused_test() -> Nil {
         peers.empty(),
         extension.unscoped(ledger),
         sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+        editor_mcp.no_servers(),
       ),
     )
   string.contains(string.inspect(quarantined), "FeaturePlugin")
@@ -525,6 +528,7 @@ pub fn commands_see_their_own_extensions_handle_bound_to_the_caller_test() -> Ni
         peers.empty(),
         extension.unscoped(ledger),
         sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+        editor_mcp.no_servers(),
       ),
     )
   let composed =
@@ -641,6 +645,7 @@ pub fn hooks_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
         peers.empty(),
         extension.unscoped(ledger),
         sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+        editor_mcp.no_servers(),
       ),
     )
   let composed =
@@ -722,6 +727,7 @@ pub fn hooks_are_asked_in_extension_order_static_or_managed_test() -> Nil {
           peers.empty(),
           extension.unscoped(ledger),
           sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+          editor_mcp.no_servers(),
         ),
       )
     let composed =

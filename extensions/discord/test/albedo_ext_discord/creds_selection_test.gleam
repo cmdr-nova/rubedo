@@ -20,6 +20,7 @@ import albedo_ext_discord/transfer
 import albedo_property
 import albedo_sdk/core_tables
 import albedo_sdk/credentials
+import albedo_sdk/editor_mcp
 import albedo_sdk/extension as sdk_extension
 import albedo_sdk/extension/grants
 import albedo_sdk/generated/sql/extension_sql
@@ -1074,6 +1075,7 @@ pub fn the_registered_allowed_check_never_waits_for_the_settings_lock_test() -> 
       registry,
       storage.host(fix.ledger_store),
       sdk_kernel.no_events(),
+      editor_mcp.no_servers(),
     )
   let assert Ok(#(_, [])) =
     sdk_extension.install(

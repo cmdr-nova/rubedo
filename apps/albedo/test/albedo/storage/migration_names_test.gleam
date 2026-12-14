@@ -11,6 +11,7 @@ import albedo/support/scratch
 import albedo/support/store_fixture
 import albedo_ext_discord/extension as discord
 import albedo_ext_webhooks/extension as webhooks
+import albedo_sdk/editor_mcp
 import albedo_sdk/extension
 import albedo_sdk/kernel as sdk_kernel
 import albedo_sdk/migration
@@ -83,6 +84,7 @@ pub fn a_build_without_credential_references_refuses_the_home_test() -> Nil {
         peers.empty(),
         extension.unscoped(ledger),
         sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+        editor_mcp.no_servers(),
       ),
     )
   assert store.close(ledger) == Ok(Nil)
