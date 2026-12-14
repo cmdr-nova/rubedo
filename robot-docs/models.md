@@ -262,9 +262,13 @@ for an ordinary provider profile, and otherwise an `AgentChoice`:
   usable saved profile whose extension contributes no `AgentPlugin`.
 
 An error names what is missing: the profile's `agent` object, the program, an
-unset environment variable, or a usable fallback. No turn path calls
-`configured_agent` yet. Until one does, a turn on an agent profile reaches the
-extension's upstream, whose `stream` returns `types.Unsupported`.
+unset environment variable, or a usable fallback. A turn asks for the choice
+before it commits its inputs and runs through the agent when there is one. See
+the [ACP client](acp-client.md).
+
+`session_provider.route` answers where the session's requests outside a turn go:
+the fallback profile with its own model, or, without one, the extension's
+upstream, whose `stream` returns `types.Unsupported`.
 
 ## Model lists
 

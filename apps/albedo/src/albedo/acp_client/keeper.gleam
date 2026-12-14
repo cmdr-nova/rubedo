@@ -220,8 +220,10 @@ fn stop(state: State) -> Nil {
   }
 }
 
-/// Between turns nothing reads what the agent reports, and a request it
-/// makes is refused so it does not wait.
+/// What the agent sends while no turn listens: before its first turn, and
+/// while a turn readies it. Nothing reads its reports then, and a request is
+/// refused so the agent does not wait. After a turn its events still go to
+/// that turn's worker, until the next `open` takes them back.
 fn heard(state: State, event: connection.Event) -> Nil {
   case event, state.running {
     connection.Requested(id, method, _), Some(running) ->

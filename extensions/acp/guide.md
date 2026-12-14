@@ -6,8 +6,9 @@ Client Protocol (ACP) over its stdio, such as Google's `agy acp`.
 The `acp` extension is on by default. The agent signs in by itself. For `agy`,
 run `agy login` once in a terminal.
 
-This build reads and checks an agent profile but does not start the agent yet. A
-turn on the profile stops with an error that says so.
+The agent runs each turn of a session on the profile. Albedo keeps the session:
+its transcript, its python kernel, its inbox. The agent reaches Albedo's python
+tool over MCP, and with `agy` it has no other tool.
 
 ## Add an agent profile
 
@@ -52,8 +53,9 @@ Add a profile to `providers` in `config.json` in the Albedo home:
 - **`models`** lists the model ids the agent offers, which the model picker then
   shows. Without it the profile offers only its own `model`.
 - **`fallback`** names another profile of yours, which must be an ordinary
-  provider profile. It is reserved for the model requests Albedo makes outside a
-  turn, such as titles.
+  provider profile. Titles and side questions use it, with its own model.
+  Without one a session on the profile gets no generated title, and a side
+  question fails.
 
 The settings pages do not edit `agent` yet. They keep it when you change the
 profile's other fields.
@@ -63,3 +65,24 @@ profile's other fields.
 Pick any model the profile lists. Reasoning effort is `low`, `medium`, `high`,
 or `xhigh`, which the agent takes as its thinking level. Leave effort on
 automatic to keep the agent's own level.
+
+## What a session on an agent profile does
+
+- The first turn starts the agent and opens a conversation in it. Later turns
+  use the same process and conversation. A session that already has history
+  gives it to a new conversation as text ahead of the first prompt.
+- The agent is ended when the session unloads or closes. Its next turn starts
+  the agent again and resumes the conversation when the agent can.
+- Changing the session's model or effort changes the agent's options at the next
+  turn. Changing its profile ends the agent's conversation.
+- A message sent while the agent works steers it, as it steers a model.
+- Stop cancels the agent's turn and keeps the agent.
+- A turn that a daemon restart interrupted stays interrupted. Send a message to
+  go on.
+- `/compact` and cache warming do nothing for the session. The agent keeps its
+  own context.
+
+With `flavor: "antigravity"` Albedo writes its instructions for the session as a
+custom agent under `acp/agents` in the Albedo home and lists that folder once in
+`~/.gemini/config/agents.json`. `agy` then runs with Albedo's prompt in place of
+its own.

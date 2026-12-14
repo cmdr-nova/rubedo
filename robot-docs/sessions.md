@@ -130,6 +130,13 @@ SDK history fold and the daemon's transcript loader both read bounded pages
 through `transcript_rows.sources`. The stored row format lives in
 [`sdk/transcript_codec`](../packages/albedo_sdk/src/albedo_sdk/transcript_codec.gleam).
 
+A daemon restart resumes a session left at stage `model` or `tool`: the session
+stores a restart notice at the front of its [inbox](inbox.md) and opens a turn.
+Two kinds of session are marked `interrupted` instead and wait for their next
+input: an editor's, whose editor sends a new prompt, and one whose turns an
+[external agent](acp-client.md#restart) runs, since only that agent could
+continue the turn.
+
 ### Transcript writes and followers
 
 Transcript writes stay in
@@ -206,10 +213,12 @@ owns the daemon deletion path. Agent code cannot invoke deletion through
 [`session_naming.gleam`](../apps/albedo/src/albedo/session/session_naming.gleam)
 owns title inference and naming intent inside the session actor. The first
 accepted human message of an unnamed root session starts one tool-free request
-alongside the answer. It uses the session's profile and model, asks for effort
-`none` (so the provider sends the lowest level the model accepts), bounded
-output, and a 30-second deadline. Failed initial requests are not retried, so
-the latest-message fallback remains until someone names the session.
+alongside the answer. It uses the session's profile and model, or the fallback
+profile and its model for a session an
+[agent runs](acp-client.md#requests-outside-a-turn), asks for effort `none` (so
+the provider sends the lowest level the model accepts), bounded output, and a
+30-second deadline. Failed initial requests are not retried, so the
+latest-message fallback remains until someone names the session.
 
 `/retitle` uses `POST /sessions/{id}/title-generation` with `{}` and no required
 `If-Match`. Admission does not change the configuration revision. A successful
@@ -240,4 +249,5 @@ captured input boundary. See [commands](commands.md).
 - [Durable operation admission](operations.md)
 - [Inbox](inbox.md)
 - [ACP adapter](acp.md)
+- [ACP client](acp-client.md)
 - [Plugins](plugins.md)

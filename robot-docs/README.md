@@ -107,6 +107,8 @@ follow [wiki authoring instructions](AGENTS.md) and
   confirmations, and asynchronous requests.
 - [Web client](web.md): browser state and the local web server.
 - [ACP](acp.md): editor attachment, prompts, output, and MCP overlays.
+- [ACP client](acp-client.md): turns run by an external agent, its process,
+  conversation, prompt, and system prompt.
 - [Webhooks](../extensions/webhooks/README.md): signed intake and session
   delivery.
 - [Honcho](../extensions/honcho/README.md): conversation sync and cross-session

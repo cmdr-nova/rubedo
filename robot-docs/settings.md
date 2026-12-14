@@ -124,6 +124,8 @@ reads it into `profiles.Agent` on both `Provider` and `SavedProfile`, and
 - `models` lists the model ids the agent offers, up to 256. See
   [agent profiles](models.md#agent-profiles).
 - `fallback` names another saved profile. It cannot be the profile's own name.
+  The session's [requests outside a turn](acp-client.md#requests-outside-a-turn)
+  go to it.
 
 A profile with an unknown `agent` field or an invalid value is invalid as a
 whole, like one with a bad model. `null` reads as no agent.
