@@ -233,6 +233,22 @@ Recovery: `no-automatic-replay`.
 
 ACP sessions: any client.
 
+## signOutACPMCPServer
+
+`DELETE /sessions/{session_id}/acp-mcp-servers/{name}/sign-in`
+
+Recovery: `repeat-identical-intent`.
+
+ACP sessions: any client.
+
+## startACPMCPSignIn
+
+`PUT /sessions/{session_id}/acp-mcp-sign-ins/{login_id}`
+
+Recovery: `no-automatic-replay`.
+
+ACP sessions: any client.
+
 ## getACPPlan
 
 `GET /sessions/{session_id}/acp-plan`

@@ -1122,8 +1122,15 @@ differences:
   may fetch, at most 2 KiB, and the scope) in memory with the overlay
   (`editor_mcp.Overlay.challenged`), where the next one replaces it and which
   goes with the overlay; that the server needs a sign-in is the preparation's
-  report (`editor_mcp.Overlay.report`), not a stored entry. Only a completed
-  sign-in, and what its refresh or step-up needs, is stored.
+  report (`editor_mcp.Overlay.report`), not a stored entry. A sign-in that
+  starts stores the client it registered, and a completed one its tokens and
+  what its refresh or step-up needs. Once a record exists its challenge, which
+  later 401s and 403s update, is used instead of the overlay's, and a sign-out
+  forgets the overlay's too, in every session of the workspace with a server at
+  that origin, whose views it marks stale. A record without tokens, such as the
+  client a cancelled sign-in registered, sends no token, so the server says
+  whether it needs one, and clients offer to sign out of any record
+  (`auth.stored`).
 - Nothing a challenge says is kept or shown with anything the server was sent:
   the scope loses every word that holds a header value, env value, query value
   or token (`servers.sent`), in any case or percent-encoding, before it reaches
@@ -1140,18 +1147,32 @@ differences:
   client-registration, "Authorization Server Binding": clients "MUST NOT reuse
   client credentials from a different authorization server and MUST re-register
   with the new authorization server").
-- The login's provider is `mcp-editor:<that key>` and it shows as
-  `mcp-editor:<origin>` in every answer and in the daemon log. The URL is at
-  most `editor_mcp.max_url_bytes` (2 KiB), at attach as at sign-in. The sign-in
-  goes to the URL the editor supplied and discovers its authorization server
-  from the overlay's challenge, else the well-known locations. A server over
-  plain http signs in only at a loopback address, since its URL is not the
-  user's choice and its authorization endpoints could then be plain http as
-  well.
+- A sign-in starts only through
+  `PUT /sessions/{id}/acp-mcp-sign-ins/{login_id}`, for a server that session's
+  overlay holds, by name, so no client handles the URL; `PUT /auth/logins`
+  refuses an `mcp-editor:` provider before fetching anything.
+  `DELETE /sessions/{id}/acp-mcp-servers/{name}/sign-in` signs out. The
+  sign-in's identity, intent and capacity are checked before anything is asked
+  of the server (`oauth_flows.has_started`): a repeated start answers the one
+  already started, and only the browser flow is offered, since an editor
+  server's sign-in names its authorization server. The login's provider is
+  `mcp-editor:<that key>` and it shows as `mcp-editor:<origin>` in every answer
+  and in the daemon log. The URL is at most `editor_mcp.max_url_bytes` (2 KiB),
+  at attach as at sign-in. The sign-in goes to the URL the editor supplied and
+  discovers its authorization server from the overlay's challenge, else the
+  well-known locations. A server over plain http signs in only at a loopback
+  address, since its URL is not the user's choice and its authorization
+  endpoints could then be plain http as well. Elsewhere it never uses a sign-in:
+  no saved token is sent, a 401 keeps no challenge, and its `auth.state` is
+  `unavailable`, with the reason, so clients offer no sign-in.
 - The session's note, the context line and a refused call's error name the
   server, its origin, once known its issuer, and the workspace the sign-in is
   for, and tell the user to run `/mcp-sign-in <server>` in the editor
   ([ACP](../../robot-docs/acp.md#mcp-overlays)).
+- The daemon has one user, and every client it authenticates already controls
+  every session, so these routes add no per-session authorization: any
+  authenticated client may start, read, finish or cancel a session's editor
+  sign-in, as it may prompt or stop that session.
 
 A server the editor did give an `Authorization` header never signs in: a 401 or
 403 records nothing, and the server is offline because "the editor's credentials

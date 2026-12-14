@@ -140,6 +140,8 @@ pub opaque type Message {
     server: String,
     challenge: editor_mcp.Challenge,
   )
+  Unchallenged(session: String, server: String)
+  AtOrigin(origin: String, reply: Subject(List(#(String, String))))
 }
 
 /// The attachment actor's registered name. A fixed atom, not a fresh name,
@@ -337,6 +339,11 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       handle_report(state, session, revision, unopened)
     Challenged(session, revision, server, challenge) ->
       handle_challenged(state, session, revision, server, challenge)
+    Unchallenged(session, server) -> handle_unchallenged(state, session, server)
+    AtOrigin(origin, reply) -> {
+      process.send(reply, at_origin_in(state, origin))
+      actor.continue(state)
+    }
     SaveCatalogue(session, revision, server, fingerprint, catalogue) ->
       handle_save_catalogue(
         state,
@@ -552,6 +559,36 @@ pub fn challenged(
   process.send(subject(), Challenged(session, revision, server, challenge))
 }
 
+/// Forget the challenge `server` of the session's current overlay answered
+/// with, as a sign-out does: the next one the server answers with replaces
+/// it.
+pub fn unchallenged(session: String, server: String) -> Nil {
+  process.send(subject(), Unchallenged(session, server))
+}
+
+/// Each session and server name whose overlay holds an HTTP server at
+/// `origin` (`editor_mcp.origin`); none while the actor does not answer.
+pub fn at_origin(origin: String) -> List(#(String, String)) {
+  call(AtOrigin(origin, _)) |> result.unwrap([])
+}
+
+fn at_origin_in(state: State, origin: String) -> List(#(String, String)) {
+  use found, session, entry <- dict.fold(state.entries, [])
+  let servers = case entry.overlay {
+    Some(overlay) -> overlay.servers
+    None -> []
+  }
+  use found, server <- list.fold(servers, found)
+  case server {
+    editor_mcp.HttpServer(name:, url:, ..) ->
+      case editor_mcp.origin(url) == Some(origin) {
+        True -> [#(session, name), ..found]
+        False -> found
+      }
+    editor_mcp.McpServer(..) -> found
+  }
+}
+
 fn handle_report(
   state: State,
   session: String,
@@ -579,6 +616,25 @@ fn handle_challenged(
         challenges: dict.insert(overlay.challenges, server, challenge),
       )
     False -> overlay
+  }
+}
+
+fn handle_unchallenged(
+  state: State,
+  session: String,
+  server: String,
+) -> actor.Next(State, Message) {
+  let entry = entry(state, session)
+  case entry.overlay {
+    Some(overlay) -> {
+      let challenges = dict.delete(overlay.challenges, server)
+      actor.continue(put(
+        state,
+        session,
+        Entry(..entry, overlay: Some(Overlay(..overlay, challenges:))),
+      ))
+    }
+    None -> actor.continue(state)
   }
 }
 

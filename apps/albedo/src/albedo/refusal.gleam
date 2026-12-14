@@ -55,6 +55,11 @@ pub type Refusal {
   OverlayUpdateUncertain
   McpOverlayFailed(detail: String)
   McpOverlayConflict(detail: String)
+  /// The session's editor supplied no MCP server of that name.
+  EditorServerUnknown(name: String)
+  /// The editor's MCP server `name` does not sign in through albedo; `why`
+  /// says so.
+  EditorServerSignsInElsewhere(name: String, why: String)
   AcpOwned
   NotAcpSession
   AttachmentHeld
@@ -385,6 +390,23 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
       sdk_http_api.Failure(409, "mcp_overlay_failed", detail)
     McpOverlayConflict(detail) ->
       sdk_http_api.Failure(409, "mcp_overlay_conflict", detail)
+    EditorServerUnknown(name) ->
+      sdk_http_api.Failure(
+        404,
+        "editor_mcp_server_unknown",
+        "the editor supplied no MCP server named "
+          <> scalars.take(name, 64)
+          <> " to this session",
+      )
+    EditorServerSignsInElsewhere(name, why) ->
+      sdk_http_api.Failure(
+        409,
+        "editor_mcp_server_no_sign_in",
+        "MCP server "
+          <> scalars.take(name, 64)
+          <> " does not sign in here: "
+          <> why,
+      )
     AcpOwned ->
       sdk_http_api.Failure(
         409,

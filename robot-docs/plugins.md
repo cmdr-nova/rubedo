@@ -383,9 +383,11 @@ its kind and reason, when the server does not open
 saved data and `patch` merges one server's changes before validation.
 `EditorMcpPlugin` contributes `probe`, which starts an editor's candidate
 servers once and returns their catalogues without publishing them, and
-`sign_ins`, whose `status` says where the sign-in of an editor HTTP server
-stands for a workspace and a URL, which `GET /sessions/{id}` reports under
-`acp.mcp_servers`.
+`sign_ins`: `status`, where the sign-in of an editor HTTP server stands for a
+workspace and a URL, which `GET /sessions/{id}` reports under `acp.mcp_servers`;
+`start`, which resolves the sign-in
+`PUT /sessions/{id}/acp-mcp-sign-ins/{login_id}` starts; and `sign_out`, which
+`DELETE /sessions/{id}/acp-mcp-servers/{name}/sign-in` calls.
 
 The daemon looks these up with `extension.mcp_servers`,
 `extension.editor_mcp_probe` and `extension.editor_sign_ins` over the installed

@@ -291,9 +291,32 @@ and the one-line reason the session's warning gives, from the preparation's
 report (`editor_mcp.Overlay.report`), so clients and the session say the same.
 `auth` is the sign-in the installed `EditorMcpPlugin` reads for the session's
 `workspace`, which it names, and `needs_sign_in` when the preparation found the
-server asking for one; it is null for a stdio server and for one the editor gave
-an `Authorization` header. Session listings leave the member out, since each
+server asking for one, or `unavailable` with the reason for a server albedo does
+not sign in to here, such as one over plain http on another machine; it is null
+for a stdio server and for one the editor gave an `Authorization` header.
+Session listings leave the member out, since each
 entry would read `creds.json`.
+
+`PUT /sessions/{id}/acp-mcp-sign-ins/{login_id}` with `{"server": name}` starts
+the sign-in of one of them by name, for the session's workspace, without the
+client seeing its URL
+([`http_acp.sign_in`](../apps/albedo/src/albedo/http/http_acp.gleam)). It is the
+only way an editor server's sign-in starts: `PUT /auth/logins` refuses an
+`mcp-editor:` provider before fetching anything. It takes the URL and the last
+challenge from the session's overlay, has the `EditorMcpPlugin` start the
+sign-in, starts that login through `http_auth.start_resolved`, and answers it;
+its provider shows only the server's origin, and the client follows it at
+`/auth/logins/{login_id}`.
+`DELETE /sessions/{id}/acp-mcp-servers/{name}/sign-in` signs out of the same
+server. Both refuse a session not created over ACP (`409 not_acp_session`), one
+whose overlay a restart lost (`409 overlay_reattach_required`), a name the
+editor did not supply (`404 editor_mcp_server_unknown`), and a stdio server or
+one the editor gave an `Authorization` header
+(`409 editor_mcp_server_no_sign_in`). A released attachment keeps its overlay,
+so its servers still sign in. Any client may call them: a sign-in changes no
+session and serves every session of the workspace whose editor supplies that
+URL, and the daemon has one user, whose every authenticated client already
+controls every session.
 
 [`http_acp`](../apps/albedo/src/albedo/http/http_acp.gleam) starts candidates
 with the installed `EditorMcpPlugin`. Both plugins respond while their

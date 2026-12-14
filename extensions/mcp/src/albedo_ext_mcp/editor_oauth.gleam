@@ -42,8 +42,7 @@ const callback_port = 33_418
 
 /// Why an editor server over plain http elsewhere than a loopback address
 /// never signs in: its authorization endpoints could be plain http too.
-const plain_http =
-  "an editor's MCP server signs in over https, or over plain http only at a loopback address"
+const plain_http = "albedo signs in to a plain-http server only on this machine"
 
 /// The client.Auth for the editor server at `url` in `workspace`, which the
 /// editor gave no `Authorization` header. `sent` is everything else the
@@ -74,15 +73,15 @@ pub fn refused() -> client.Auth {
   })
 }
 
-/// The sign-in to start for `target`, shown as `mcp-editor:<origin>` since
-/// the URL's path and query may hold secrets, with how its credential is
-/// kept. Its provider is `mcp-editor:<identity>`, the digest
-/// `oauth_store.editor_key` names, so no login record names the URL. The URL
-/// is bounded and must be one an editor may supply.
+/// The sign-in to start for `target`. Its provider is
+/// `mcp-editor:<identity>`, the digest `oauth_store.editor_key` names, so no
+/// login record names the URL; it is shown as `mcp-editor:<origin>` since
+/// the URL's path and query may hold secrets. The URL is bounded and must be
+/// one an editor may supply. Only `resolve` uses the network.
 pub fn start(
   home: String,
   target: editor_mcp.SignInTarget,
-) -> Result(#(sdk_oauth.Resolved, sdk_oauth.Keep), String) {
+) -> Result(extension.EditorStart, String) {
   let editor_mcp.SignInTarget(workspace:, url:, challenge:) = target
   use <- bool.guard(
     when: bit_array.byte_size(bit_array.from_string(url))
@@ -110,30 +109,35 @@ pub fn start(
     oauth_store.editor_key(store)
     |> result.replace_error("the MCP server URL is invalid"),
   )
-  use plan <- result.map(
-    network_context.routed(network.Mcp, fn() {
-      oauth.discover_with(home, store, challenge)
+  let provider = provider_prefix <> key
+  Ok(
+    extension.EditorStart(provider, fn() {
+      use plan <- result.map(
+        network_context.routed(network.Mcp, fn() {
+          oauth.discover_with(home, store, challenge)
+        }),
+      )
+      let login =
+        sdk_oauth.Login(
+          provider,
+          origin(url),
+          "MCP server from the editor",
+          sdk_oauth.Service,
+          provider,
+          sdk_oauth.Callback("127.0.0.1", callback_port, "/callback", False),
+          fn(grant) { oauth.authorize(plan, grant) },
+          fn(grant, code, _progress) {
+            oauth.exchange(plan, grant, code, grant.issuer)
+          },
+          fn(credential) { account(key, workspace, url, credential) },
+          None,
+          Some(oauth.issuer(plan)),
+        )
+      #(
+        sdk_oauth.Resolved(login, provider_prefix <> origin(url)),
+        fn(creds, credential) { signed_in(creds, key, credential) },
+      )
     }),
-  )
-  let login =
-    sdk_oauth.Login(
-      provider_prefix <> key,
-      origin(url),
-      "MCP server from the editor",
-      sdk_oauth.Service,
-      provider_prefix <> key,
-      sdk_oauth.Callback("127.0.0.1", callback_port, "/callback", False),
-      fn(grant) { oauth.authorize(plan, grant) },
-      fn(grant, code, _progress) {
-        oauth.exchange(plan, grant, code, grant.issuer)
-      },
-      fn(credential) { account(key, workspace, url, credential) },
-      None,
-      Some(oauth.issuer(plan)),
-    )
-  #(
-    sdk_oauth.Resolved(login, provider_prefix <> origin(url)),
-    fn(creds, credential) { signed_in(creds, key, credential) },
   )
 }
 
@@ -207,19 +211,19 @@ pub fn sign_out(
 /// Where the stored sign-in of the editor server at `url` in `workspace`
 /// stands, its reason and issuer each one bounded line. A server that asks
 /// for a sign-in it never had has no stored one: its overlay says so. One
-/// that may not sign in needs a sign-in that cannot start.
+/// that may not sign in has none, and says why.
 pub fn status(
   home: String,
   workspace: String,
   url: String,
 ) -> extension.EditorSignIn {
-  case
-    oauth_store.record(home, Editor(workspace, url), url),
-    discovery.default_endpoints_allowed(url)
-  {
-    None, _ -> extension.EditorNoSignIn
-    Some(_), False -> extension.EditorNeedsSignIn(plain_http, None)
-    Some(record), True -> {
+  use <- bool.guard(
+    !discovery.default_endpoints_allowed(url),
+    extension.EditorSignInUnavailable(plain_http),
+  )
+  case oauth_store.record(home, Editor(workspace, url), url) {
+    None -> extension.EditorNoSignIn
+    Some(record) -> {
       let issuer = protocol.text(record, "issuer") |> option.map(shown)
       case protocol.text(record, "state"), protocol.text(record, "reason") {
         Some("signed_in"), _ -> extension.EditorSignedIn(issuer)

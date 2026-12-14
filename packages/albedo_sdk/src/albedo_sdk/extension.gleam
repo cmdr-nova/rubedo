@@ -3326,17 +3326,34 @@ pub fn mcp_servers(installed: List(Extension)) -> Option(McpServers) {
 
 /// Where an editor HTTP MCP server's stored sign-in stands: none until the
 /// user signs in, then signed in, or needed again for `reason`. `issuer` is
-/// the authorization server it signs in at.
+/// the authorization server it signs in at. A server albedo does not sign in
+/// to here, such as one over plain http on another machine, has no sign-in
+/// for `reason`.
 pub type EditorSignIn {
   EditorNoSignIn
   EditorNeedsSignIn(reason: String, issuer: Option(String))
   EditorSignedIn(issuer: Option(String))
+  EditorSignInUnavailable(reason: String)
 }
 
 /// The sign-ins of an ACP editor's HTTP servers, each by the session's
-/// workspace and the server's URL: `status(workspace, url)`.
+/// workspace and the server's URL: `status(workspace, url)`, `start(target)`,
+/// and `sign_out(workspace, url)`, True when there was a sign-in.
 pub type EditorSignIns {
-  EditorSignIns(status: fn(String, String) -> EditorSignIn)
+  EditorSignIns(
+    status: fn(String, String) -> EditorSignIn,
+    start: fn(editor_mcp.SignInTarget) -> Result(EditorStart, String),
+    sign_out: fn(String, String) -> Result(Bool, String),
+  )
+}
+
+/// A checked editor sign-in: its `provider`, named without the network, and
+/// `resolve`, which discovers its login and how its credential is kept.
+pub type EditorStart {
+  EditorStart(
+    provider: String,
+    resolve: fn() -> Result(#(oauth.Resolved, oauth.Keep), String),
+  )
 }
 
 /// The first installed editor MCP sign-ins, in registry order, whether or

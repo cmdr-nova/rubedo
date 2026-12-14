@@ -4022,6 +4022,145 @@ paths:
       x-albedo-acp-other-clients: allowed
       x-albedo-acp-reason:
         the attachment routes check the attachment token themselves
+  /sessions/{session_id}/acp-mcp-sign-ins/{login_id}:
+    put:
+      operationId: startACPMCPSignIn
+      summary: Start the sign-in of an ACP session's editor MCP server
+      tags:
+        - auth
+      responses:
+        '201':
+          description:
+            Started. Follow it, answer it and cancel it at
+            /auth/logins/{login_id}.
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Login'
+        '200':
+          description: Existing identified flow.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Login'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      description:
+        "Starts the sign-in of the HTTP server the session's editor supplied
+        under that name, for the session's workspace, and answers as PUT
+        /auth/logins/{login_id} does; the client never sees the server's URL.
+        This is the only way an editor server's sign-in starts. 404
+        session_not_found; 409 not_acp_session; 409 overlay_reattach_required
+        when the daemon lost the editor's servers in a restart; 404
+        editor_mcp_server_unknown for a name the editor did not supply; 409
+        editor_mcp_server_no_sign_in for a stdio server or one the editor gave
+        an Authorization header. Requires capability `provider_auth: 1`."
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+        - name: login_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUIDv7'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ACPMCPSignInRequest'
+        description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
+      x-albedo-audience: client
+      x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: allowed
+      x-albedo-acp-reason:
+        a sign-in changes no session; it serves every session of the workspace
+        whose editor supplies the server's URL
+  /sessions/{session_id}/acp-mcp-servers/{name}/sign-in:
+    delete:
+      operationId: signOutACPMCPServer
+      summary: Sign out of an ACP session's editor MCP server
+      tags:
+        - auth
+      responses:
+        '204':
+          description:
+            Signed out, or there was no sign-in. Every session of the workspace
+            whose editor supplies the server's URL needs a sign-in for it again.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      description:
+        "Drops the sign-in the HTTP server the session's editor supplied under
+        that name uses: the one for the session's workspace and the server's
+        URL. 404 session_not_found; 409 not_acp_session; 409
+        overlay_reattach_required when the daemon lost the editor's servers in a
+        restart; 404 editor_mcp_server_unknown for a name the editor did not
+        supply; 409 editor_mcp_server_no_sign_in for a stdio server or one the
+        editor gave an Authorization header. Requires capability `provider_auth:
+        1`."
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^[A-Za-z0-9_-]{1,64}$
+      x-albedo-audience: client
+      x-albedo-recovery: repeat-identical-intent
+      x-albedo-acp-other-clients: allowed
+      x-albedo-acp-reason:
+        a sign-out changes no session; it serves every session of the workspace
+        whose editor supplies the server's URL
   /sessions/{session_id}/active-output/{content_id}:
     get:
       operationId: getActiveOutputContent
@@ -5423,7 +5562,11 @@ paths:
         'UUIDv7 identity. Compare immutable private intent inside the daemon.
         Duplicate returns existing flow, never another browser/exchange. Restart
         turns unfinished flows into retained daemon_restarted failures; a new
-        flow needs a new ID. Requires capability `provider_auth: 1`.'
+        flow needs a new ID. A provider starting `mcp-editor:` is refused with
+        409 sign_in_unavailable before anything is fetched: an editor MCP server
+        signs in only through PUT
+        /sessions/{session_id}/acp-mcp-sign-ins/{login_id}. Requires capability
+        `provider_auth: 1`.'
       parameters:
         - name: login_id
           in: path
@@ -16114,25 +16257,30 @@ components:
           description: The name the session's editor gave the server.
         flow:
           type: string
-          enum: [browser, manual]
-          description: Defaults to browser.
+          enum: [browser]
+          description:
+            Defaults to browser, the only flow an editor server's sign-in
+            offers, since it names its authorization server. A pasted callback
+            address still completes it.
       required: [server]
       additionalProperties: false
     ACPMCPServerAuth:
       type: object
       description:
         none until the server asks for a sign-in, needs_sign_in when it asked
-        and albedo has no usable token, signed_in. A sign-in belongs to a
-        workspace and the server's URL. It serves every session of that
-        workspace whose editor supplies the URL, and another workspace signs in
-        for itself. Start one with PUT
-        /sessions/{session_id}/acp-mcp-sign-ins/{login_id} and end it with
-        DELETE /sessions/{session_id}/acp-mcp-servers/{name}/sign-in. Tokens
-        never appear.
+        and albedo has no usable token, signed_in, or unavailable when albedo
+        does not sign in to it here, such as a plain-http server on another
+        machine; reason says why. A sign-in belongs to a workspace and the
+        server's URL. It serves every session of that workspace whose editor
+        supplies the URL, and another workspace signs in for itself. Start one
+        with PUT /sessions/{session_id}/acp-mcp-sign-ins/{login_id} and, while
+        stored, end it with DELETE
+        /sessions/{session_id}/acp-mcp-servers/{name}/sign-in. Tokens never
+        appear.
       properties:
         state:
           type: string
-          enum: [none, needs_sign_in, signed_in]
+          enum: [none, needs_sign_in, signed_in, unavailable]
         issuer:
           anyOf:
             - type: string
@@ -16150,7 +16298,13 @@ components:
           type: string
           maxLength: 4096
           description: The workspace the sign-in belongs to, the session's.
-      required: [state, issuer, reason, workspace]
+        stored:
+          type: boolean
+          description:
+            Whether albedo keeps a sign-in record for the workspace and the
+            server's URL, which sign-out drops. A cancelled sign-in can leave
+            one without tokens.
+      required: [state, issuer, reason, workspace, stored]
       additionalProperties: false
     ACPMCPServerAvailability:
       type: object

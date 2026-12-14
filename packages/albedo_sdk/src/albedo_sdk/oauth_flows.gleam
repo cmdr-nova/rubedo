@@ -154,6 +154,22 @@ type Join {
   Joins(first: Option(#(String, String)))
 }
 
+/// Whether sign-in `id` for `intent` was started already, with the refusals
+/// `start_identified` would give it. A caller that resolves its login over
+/// the network asks first, and passes no login for a started one.
+pub fn has_started(
+  home: String,
+  id: String,
+  intent: String,
+) -> Result(Bool, Failure) {
+  locked(home, fn() {
+    use all <- result.try(records(home))
+    use current <- result.try(prune(all))
+    use digest <- result.try(intent_digest(home, intent))
+    admits(all, current, id, digest)
+  })
+}
+
 /// Read sign-in `id` as JSON, describing its accounts through `logins`.
 pub fn get_identified(
   service: Service,
@@ -501,6 +517,39 @@ type Admission {
   New(record: Record, login: Login)
 }
 
+/// Whether sign-in `id` exists for the intent `digest`, True, or may start,
+/// False: the identity is fresh and unused and fewer than `capacity` are
+/// active.
+fn admits(
+  all: Dict(String, Dynamic),
+  current: Dict(String, Dynamic),
+  id: String,
+  digest: String,
+) -> Result(Bool, Failure) {
+  case dict.get(current, id) {
+    Ok(stored) -> {
+      use stored <- result.try(decode_record(stored))
+      use <- ensure(stored.intent == digest, #(
+        409,
+        "id_conflict",
+        "Login identity has another intent.",
+      ))
+      Ok(True)
+    }
+    Error(Nil) -> {
+      use <- fresh_identity(id)
+      use <- ensure(!dict.has_key(all, id), identity_expired)
+      use active <- result.try(active_count(current))
+      use <- ensure(active < capacity, #(
+        429,
+        "login_capacity",
+        "Too many provider sign-ins are active.",
+      ))
+      Ok(False)
+    }
+  }
+}
+
 fn create(
   owner: Owner,
   home: String,
@@ -518,48 +567,29 @@ fn create(
       use all <- result.try(records(home))
       use current <- result.try(prune(all))
       use digest <- result.try(intent_digest(home, intent))
-      case dict.get(current, id) {
-        Ok(stored) -> {
-          use stored <- result.try(decode_record(stored))
-          use <- ensure(stored.intent == digest, #(
-            409,
-            "id_conflict",
-            "Login identity has another intent.",
-          ))
-          Ok(Existing)
-        }
-        Error(Nil) -> {
-          use <- fresh_identity(id)
-          use <- ensure(!dict.has_key(all, id), identity_expired)
-          use active <- result.try(active_count(current))
-          use <- ensure(active < capacity, #(
-            429,
-            "login_capacity",
-            "Too many provider sign-ins are active.",
-          ))
-          let unknown = #(400, "provider_unknown", "Unknown sign-in provider.")
-          use login <- result.try(option.to_result(login, unknown))
-          use <- ensure(login.provider == provider, unknown)
-          let record =
-            Record(
-              id:,
-              provider:,
-              shown:,
-              intent: digest,
-              url: None,
-              state: "waiting",
-              progress: "Waiting for authorization.",
-              instructions: "Paste the callback URL if the browser cannot reach the daemon.",
-              expires: albedo_clock.system_ms() + flow_timeout_ms,
-              account_ids: [],
-              failure: None,
-              terminal_at: None,
-              retain_until: None,
-            )
-          write_records(home, dict.insert(current, id, encode_record(record)))
-          Ok(New(record, login))
-        }
-      }
+      use existing <- result.try(admits(all, current, id, digest))
+      use <- bool.guard(when: existing, return: Ok(Existing))
+      let unknown = #(400, "provider_unknown", "Unknown sign-in provider.")
+      use login <- result.try(option.to_result(login, unknown))
+      use <- ensure(login.provider == provider, unknown)
+      let record =
+        Record(
+          id:,
+          provider:,
+          shown:,
+          intent: digest,
+          url: None,
+          state: "waiting",
+          progress: "Waiting for authorization.",
+          instructions: "Paste the callback URL if the browser cannot reach the daemon.",
+          expires: albedo_clock.system_ms() + flow_timeout_ms,
+          account_ids: [],
+          failure: None,
+          terminal_at: None,
+          retain_until: None,
+        )
+      write_records(home, dict.insert(current, id, encode_record(record)))
+      Ok(New(record, login))
     }),
   )
   case admission {

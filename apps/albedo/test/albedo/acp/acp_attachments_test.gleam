@@ -20,12 +20,15 @@ import albedo/acp/acp
 import albedo/acp/acp_attachments as attachments
 import albedo/acp/acp_overlay
 import albedo/acp/acp_session
+import albedo/history/conversation
 import albedo/http/http_acp
 import albedo/http/http_api
+import albedo/observation/bus_queues
 import albedo/refusal
 import albedo/session/family
 import albedo/storage/core_store
 import albedo/support/store_fixture
+import albedo_model as types
 import albedo_process/pinned
 import albedo_property
 import albedo_protect
@@ -34,6 +37,7 @@ import albedo_sdk/extension
 import albedo_sdk/history
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/mcp_check
+import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sqlite
@@ -126,7 +130,9 @@ pub fn catalogues_follow_the_accepted_overlay_test() -> Nil {
 /// A session's own representation lists its editor's MCP servers with only
 /// an HTTP server's origin, never its path, query or user information, and
 /// the sign-in of each HTTP server the editor gave no `Authorization` header,
-/// as the installed `EditorMcpPlugin` reads it. A listing names none.
+/// as the installed `EditorMcpPlugin` reads it, with whether albedo keeps a
+/// record of it, which sign-out drops; one albedo does not sign in to here
+/// says why, whatever its server asked. A listing names none.
 pub fn a_session_lists_its_editor_servers_with_origins_and_sign_ins_test() -> Nil {
   let ledger = session_store()
   let assert Ok(started) = attachments.start()
@@ -145,13 +151,27 @@ pub fn a_session_lists_its_editor_servers_with_origins_and_sign_ins_test() -> Ni
       editor_mcp.Header("Authorization", "Bearer header-secret"),
     ]),
     editor_mcp.HttpServer("fresh", "http://fresh.example/mcp", []),
+    editor_mcp.HttpServer("cancelled", "https://cancelled.example/mcp", []),
+    editor_mcp.HttpServer("plain", "http://plain.example/mcp", []),
   ]
   let assert Ok(Ok(overlay)) =
     attachments.publish("session", digest, generation, servers, [], [])
+  // `cancelled` keeps the record a cancelled sign-in left, without tokens,
+  // and albedo does not sign in to `plain` here.
+  let plain = "albedo signs in to a plain-http server only on this machine"
   let status = fn(workspace, url) {
-    case workspace, string.contains(url, "Docs.Example") {
-      "/work/a", True -> extension.EditorSignedIn(Some("https://auth.example"))
-      _, _ -> extension.EditorNoSignIn
+    case
+      workspace,
+      string.contains(url, "Docs.Example"),
+      string.contains(url, "cancelled"),
+      string.contains(url, "plain")
+    {
+      _, _, _, True -> extension.EditorSignInUnavailable(plain)
+      "/work/a", True, _, _ ->
+        extension.EditorSignedIn(Some("https://auth.example"))
+      "/work/a", _, True, _ ->
+        extension.EditorNeedsSignIn("the server asks you to sign in", None)
+      _, _, _, _ -> extension.EditorNoSignIn
     }
   }
   let installed = [
@@ -162,7 +182,11 @@ pub fn a_session_lists_its_editor_servers_with_origins_and_sign_ins_test() -> Ni
       [
         extension.EditorMcpPlugin(
           fn(_, _) { Ok([]) },
-          extension.EditorSignIns(status:),
+          extension.EditorSignIns(
+            status:,
+            start: fn(_) { Error("unused") },
+            sign_out: fn(_, _) { Ok(False) },
+          ),
         ),
       ],
       fn(_) { Ok(Nil) },
@@ -176,9 +200,17 @@ pub fn a_session_lists_its_editor_servers_with_origins_and_sign_ins_test() -> Ni
     json.to_string(own)
   }
   let unknown = availability("unknown", json.null(), json.null())
-  let none = auth("none", json.null(), json.null())
+  let none = auth("none", json.null(), json.null(), False)
   let signed =
-    auth("signed_in", json.string("https://auth.example"), json.null())
+    auth("signed_in", json.string("https://auth.example"), json.null(), True)
+  let left =
+    auth(
+      "needs_sign_in",
+      json.null(),
+      json.string("the server asks you to sign in"),
+      True,
+    )
+  let elsewhere = auth("unavailable", json.null(), json.string(plain), False)
   assert listed()
     == expected([
       server_json("local", "stdio", json.null(), json.null(), unknown),
@@ -203,6 +235,20 @@ pub fn a_session_lists_its_editor_servers_with_origins_and_sign_ins_test() -> Ni
         none,
         unknown,
       ),
+      server_json(
+        "cancelled",
+        "http",
+        json.string("https://cancelled.example"),
+        left,
+        unknown,
+      ),
+      server_json(
+        "plain",
+        "http",
+        json.string("http://plain.example"),
+        elsewhere,
+        unknown,
+      ),
     ])
 
   // The session's preparation says which servers did not open, and why.
@@ -222,6 +268,7 @@ pub fn a_session_lists_its_editor_servers_with_origins_and_sign_ins_test() -> Ni
     ),
     #("fresh", editor_mcp.NeedsSignIn("the server asks you to sign in")),
     #("docs", editor_mcp.NeedsSignIn("the server asks you to sign in")),
+    #("plain", editor_mcp.NeedsSignIn(plain)),
     #("unknown", editor_mcp.NeedsSignIn("not this overlay's")),
   ])
   let asks = json.string("the server asks you to sign in")
@@ -262,8 +309,22 @@ pub fn a_session_lists_its_editor_servers_with_origins_and_sign_ins_test() -> Ni
         "fresh",
         "http",
         json.string("http://fresh.example"),
-        auth("needs_sign_in", json.null(), asks),
+        auth("needs_sign_in", json.null(), asks, False),
         availability("unavailable", json.string("sign_in"), asks),
+      ),
+      server_json(
+        "cancelled",
+        "http",
+        json.string("https://cancelled.example"),
+        left,
+        availability("open", json.null(), json.null()),
+      ),
+      server_json(
+        "plain",
+        "http",
+        json.string("http://plain.example"),
+        elsewhere,
+        availability("unavailable", json.string("sign_in"), json.string(plain)),
       ),
     ])
   assert !string.contains(own, "secret")
@@ -284,6 +345,34 @@ fn torn_down(pid: process.Pid, ledger: store.Store, body: fn() -> Nil) -> Nil {
   })
 }
 
+/// Creates the idle session `id`, working in `/tmp`.
+fn created(ledger: store.Store, id: String) -> Nil {
+  created_in(ledger, id, "/tmp")
+}
+
+fn created_in(ledger: store.Store, id: String, workspace: String) -> Nil {
+  let assert Ok(Nil) =
+    conversation.create(
+      ledger,
+      session_info.Info(
+        id,
+        id,
+        workspace,
+        "p",
+        "model",
+        types.ChatCompletions,
+        session_info.Idle,
+        None,
+        None,
+        False,
+        None,
+        None,
+        None,
+      ),
+    )
+  Nil
+}
+
 fn expected(servers: List(json.Json)) -> String {
   json.to_string(
     json.object([
@@ -293,12 +382,18 @@ fn expected(servers: List(json.Json)) -> String {
   )
 }
 
-fn auth(state: String, issuer: json.Json, reason: json.Json) -> json.Json {
+fn auth(
+  state: String,
+  issuer: json.Json,
+  reason: json.Json,
+  stored: Bool,
+) -> json.Json {
   json.object([
     #("state", json.string(state)),
     #("issuer", issuer),
     #("reason", reason),
     #("workspace", json.string("/work/a")),
+    #("stored", json.bool(stored)),
   ])
 }
 
@@ -312,6 +407,238 @@ fn availability(
     #("kind", kind),
     #("reason", reason),
   ])
+}
+
+/// Signing out of a session's editor server forgets the challenge its
+/// overlay kept, so the next sign-in follows what the server answers next,
+/// and tells watching clients the session's own representation, whose `acp`
+/// member shows the sign-in, is stale. A sign-out that found no sign-in
+/// marks nothing stale.
+pub fn a_sign_out_forgets_the_challenge_and_marks_the_session_stale_test() -> Nil {
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(Nil) = conversation.initialise(ledger)
+  created(ledger, "signed-out")
+  let assert Ok(Nil) =
+    store_fixture.write(
+      ledger,
+      "UPDATE sessions SET acp = 1, acp_overlay_identities = '[]' WHERE id = 'signed-out'",
+      [],
+    )
+  let assert Ok(started) = attachments.start()
+  use <- torn_down(started.pid, ledger)
+  let digest = acp.Digest(<<7>>)
+  let assert Ok(Ok(#(_, generation))) =
+    attachments.attach(ledger, "signed-out", digest)
+  let url = "https://docs.example/mcp"
+  let assert Ok(Ok(overlay)) =
+    attachments.publish(
+      "signed-out",
+      digest,
+      generation,
+      [editor_mcp.HttpServer("docs", url, [])],
+      [],
+      [],
+    )
+  let challenge = editor_mcp.Challenge(Some("https://docs.example/prm"), None)
+  let kept = fn() {
+    let assert Ok(target) =
+      http_acp.sign_in_target(ledger, "signed-out", "docs")
+    target.challenge
+  }
+  let stale = fn(removed) {
+    attachments.challenged("signed-out", overlay.revision, "docs", challenge)
+    assert kept() == Some(challenge)
+    let asked = process.new_subject()
+    let installed = [
+      extension.Extension(
+        "editor-mcp",
+        "editor servers",
+        [],
+        [
+          extension.EditorMcpPlugin(
+            fn(_, _) { Ok([]) },
+            extension.EditorSignIns(
+              status: fn(_, _) { extension.EditorNoSignIn },
+              start: fn(_) { Error("unused") },
+              sign_out: fn(workspace, url) {
+                process.send(asked, #(workspace, url))
+                Ok(removed)
+              },
+            ),
+          ),
+        ],
+        fn(_) { Ok(Nil) },
+        tables: [],
+        uses: [],
+      ),
+    ]
+    let watching =
+      bus_queues.subscribe_filtered(
+        bus_queues.daemon(),
+        process.self(),
+        fn() { Nil },
+        [],
+      )
+    let assert Ok(Nil) =
+      http_acp.signed_out(ledger, installed, "signed-out", "docs")
+    let assert Ok(#(events, _)) = bus_queues.drain(watching)
+    bus_queues.unsubscribe(watching)
+    assert process.receive(asked, 0) == Ok(#("/tmp", url))
+    assert kept() == None
+    list.any(events, string.contains(_, "\"/sessions/signed-out\""))
+  }
+  assert stale(True)
+  assert !stale(False)
+}
+
+/// The sign-in a session signs out of serves every session of its workspace
+/// whose editor supplies the URL, so those sessions forget their challenge
+/// too and their representations are stale; a session of another workspace,
+/// which signs in for itself, keeps its challenge and is not told.
+pub fn a_sign_out_reaches_the_workspaces_other_sessions_test() -> Nil {
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(Nil) = conversation.initialise(ledger)
+  created(ledger, "signed-out")
+  created(ledger, "sibling")
+  created_in(ledger, "elsewhere", "/other")
+  let assert Ok(Nil) =
+    store_fixture.write(
+      ledger,
+      "UPDATE sessions SET acp = 1, acp_overlay_identities = '[]'",
+      [],
+    )
+  let assert Ok(started) = attachments.start()
+  use <- torn_down(started.pid, ledger)
+  let challenge = editor_mcp.Challenge(Some("https://docs.example/prm"), None)
+  let supply = fn(session, name, url, byte) {
+    let digest = acp.Digest(<<byte>>)
+    let assert Ok(Ok(#(_, generation))) =
+      attachments.attach(ledger, session, digest)
+    let assert Ok(Ok(overlay)) =
+      attachments.publish(
+        session,
+        digest,
+        generation,
+        [editor_mcp.HttpServer(name, url, [])],
+        [],
+        [],
+      )
+    attachments.challenged(session, overlay.revision, name, challenge)
+  }
+  supply("signed-out", "docs", "https://docs.example/mcp", 1)
+  supply("sibling", "wiki", "https://DOCS.example/mcp/", 2)
+  supply("elsewhere", "docs", "https://docs.example/mcp", 3)
+  let kept = fn(session, name) {
+    let assert Ok(target) = http_acp.sign_in_target(ledger, session, name)
+    target.challenge
+  }
+  let installed = [
+    extension.Extension(
+      "editor-mcp",
+      "editor servers",
+      [],
+      [
+        extension.EditorMcpPlugin(
+          fn(_, _) { Ok([]) },
+          extension.EditorSignIns(
+            status: fn(_, _) { extension.EditorNoSignIn },
+            start: fn(_) { Error("unused") },
+            sign_out: fn(_, _) { Ok(True) },
+          ),
+        ),
+      ],
+      fn(_) { Ok(Nil) },
+      tables: [],
+      uses: [],
+    ),
+  ]
+  let watching =
+    bus_queues.subscribe_filtered(
+      bus_queues.daemon(),
+      process.self(),
+      fn() { Nil },
+      [],
+    )
+  let assert Ok(Nil) =
+    http_acp.signed_out(ledger, installed, "signed-out", "docs")
+  let assert Ok(#(events, _)) = bus_queues.drain(watching)
+  bus_queues.unsubscribe(watching)
+  let told = fn(session) {
+    list.any(events, string.contains(_, "\"/sessions/" <> session <> "\""))
+  }
+  assert kept("signed-out", "docs") == None
+  assert kept("sibling", "wiki") == None
+  assert kept("elsewhere", "docs") == Some(challenge)
+  assert told("signed-out") && told("sibling") && !told("elsewhere")
+}
+
+/// The sign-in a client starts for a session's editor server by name: the
+/// session's workspace, the server's exact URL and the last challenge it
+/// answered with, and the refusals: an unknown session, one not created over
+/// ACP, one whose editor servers a restart lost, a name the editor did not
+/// supply, a stdio server, and one the editor gave an `Authorization` header
+/// in any case.
+pub fn a_sign_in_names_the_editor_servers_url_or_is_refused_test() -> Nil {
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(Nil) = conversation.initialise(ledger)
+  list.each(["editor", "lost", "plain"], created(ledger, _))
+  // `lost` supplied a server before a restart lost its overlay.
+  let assert Ok(Nil) =
+    store_fixture.write(
+      ledger,
+      "UPDATE sessions SET acp = 1, acp_overlay_identities = CASE id WHEN 'lost' THEN '[{\"name\":\"docs\"}]' ELSE '[]' END WHERE id IN ('editor', 'lost')",
+      [],
+    )
+  let assert Ok(started) = attachments.start()
+  use <- torn_down(started.pid, ledger)
+  let code = fn(id, name) {
+    case http_acp.sign_in_target(ledger, id, name) {
+      Ok(target) -> string.inspect(target)
+      Error(failure) -> failure.code
+    }
+  }
+  assert code("missing", "docs") == "session_not_found"
+  assert code("plain", "docs") == "not_acp_session"
+  assert code("lost", "docs") == "overlay_reattach_required"
+  assert code("editor", "docs") == "editor_mcp_server_unknown"
+
+  let digest = acp.Digest(<<9>>)
+  let assert Ok(Ok(#(_, generation))) =
+    attachments.attach(ledger, "editor", digest)
+  let url = "https://Docs.Example:8443/mcp/v1?key=query-secret"
+  let servers = [
+    editor_mcp.McpServer("local", "/local", [], []),
+    editor_mcp.HttpServer("docs", url, [
+      editor_mcp.Header("X-Trace", "trace-value"),
+    ]),
+    editor_mcp.HttpServer("keyed", "https://keyed.example/mcp", [
+      editor_mcp.Header("AUTHORIZATION", "Bearer header-secret"),
+    ]),
+  ]
+  let assert Ok(Ok(overlay)) =
+    attachments.publish("editor", digest, generation, servers, [], [])
+  let target = fn(challenge) {
+    string.inspect(editor_mcp.SignInTarget("/tmp", url, challenge))
+  }
+  assert code("editor", "docs") == target(None)
+  assert code("editor", "local") == "editor_mcp_server_no_sign_in"
+  assert code("editor", "keyed") == "editor_mcp_server_no_sign_in"
+  assert code("editor", "Docs") == "editor_mcp_server_unknown"
+  // The overlay keeps the last challenge each of its servers answered with.
+  let challenge =
+    editor_mcp.Challenge(Some("https://docs.example/.well-known/x"), Some("a"))
+  attachments.challenged("editor", overlay.revision, "docs", challenge)
+  attachments.challenged("editor", overlay.revision, "elsewhere", challenge)
+  attachments.challenged(
+    "editor",
+    overlay.revision - 1,
+    "docs",
+    editor_mcp.Challenge(None, Some("stale")),
+  )
+  assert code("editor", "docs") == target(Some(challenge))
+  // A released attachment keeps its overlay, so its servers still sign in.
+  let assert Ok(_) = attachments.release("editor", digest)
+  assert code("editor", "docs") == target(Some(challenge))
 }
 
 fn server_json(

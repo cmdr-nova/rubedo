@@ -310,14 +310,14 @@ pub fn a_record_without_a_token_blocks_no_request_test() -> Nil {
 /// An editor server over plain http elsewhere than a loopback address never
 /// uses a sign-in: a saved one, which only a tampered creds.json can hold,
 /// is not sent, a 401 says why it cannot sign in and keeps no challenge, and
-/// clients read that it needs a sign-in that cannot start, with that reason.
-/// Without a record it has none.
+/// clients read that it has no sign-in albedo can run, with that reason,
+/// whether or not a record exists.
 pub fn a_plain_http_server_elsewhere_never_uses_a_sign_in_test() -> Nil {
   use home <- with_home
   let url = "http://198.51.100.1/mcp"
-  let refusal =
-    "an editor's MCP server signs in over https, or over plain http only at a loopback address"
-  assert editor_oauth.status(home, workspace, url) == extension.EditorNoSignIn
+  let refusal = "albedo signs in to a plain-http server only on this machine"
+  assert editor_oauth.status(home, workspace, url)
+    == extension.EditorSignInUnavailable(refusal)
   write_creds(
     home,
     object([
@@ -334,7 +334,7 @@ pub fn a_plain_http_server_elsewhere_never_uses_a_sign_in_test() -> Nil {
   assert challenged(401, "Bearer") == refusal
   assert drain(remembered, []) == []
   assert editor_oauth.status(home, workspace, url)
-    == extension.EditorNeedsSignIn(refusal, None)
+    == extension.EditorSignInUnavailable(refusal)
 }
 
 /// Once an editor server has a sign-in record, the challenge its overlay
@@ -348,10 +348,7 @@ pub fn a_record_outranks_the_overlays_older_challenge_test() -> Nil {
   let retired =
     editor_mcp.Challenge(Some(server.origin <> "/retired"), Some("old"))
   let assert Ok(_) =
-    editor_oauth.start(
-      home,
-      editor_mcp.SignInTarget(workspace, url, Some(retired)),
-    )
+    resolved(home, editor_mcp.SignInTarget(workspace, url, Some(retired)))
   Nil
 }
 
@@ -440,7 +437,7 @@ pub fn an_editor_sign_in_refusal_names_nothing_it_cannot_change_test() -> Nil {
   let url = server.origin <> "/mcp"
   let refusal = fn() {
     let assert Error(reason) =
-      editor_oauth.start(home, editor_mcp.SignInTarget(workspace, url, None))
+      resolved(home, editor_mcp.SignInTarget(workspace, url, None))
     reason
   }
   tell(server, [#("unpublished", json.bool(True))])
@@ -625,7 +622,7 @@ pub fn no_secret_reaches_a_note_context_line_call_error_or_refusal_test() -> Nil
     assert string.length(text) < 1200
   })
   let assert Error(refusal) =
-    editor_oauth.start(
+    resolved(
       home,
       editor_mcp.SignInTarget(
         workspace,
@@ -641,7 +638,7 @@ pub fn no_secret_reaches_a_note_context_line_call_error_or_refusal_test() -> Nil
       home,
       editor_mcp.SignInTarget(workspace, "http://mcp.invalid/mcp", None),
     )
-  assert string.contains(plain, "loopback")
+  assert string.contains(plain, "only on this machine")
 }
 
 /// 8. The `mcp_editor` section never holds more than `editor_cap` entries,
@@ -705,18 +702,29 @@ fn signed(entry: Dynamic) -> Bool {
 
 /// Signs in to the editor server at `url` in `workspace` as the sign-in
 /// service does, and returns the authorize URL it opened.
+/// The login `target`'s sign-in resolves to, after its checks and discovery.
+fn resolved(
+  home: String,
+  target: editor_mcp.SignInTarget,
+) -> Result(#(sdk_oauth.Resolved, sdk_oauth.Keep), String) {
+  use start <- result.try(editor_oauth.start(home, target))
+  start.resolve()
+}
+
 fn sign_in(home: String, url: String) -> String {
   sign_in_from(home, workspace, url)
 }
 
 fn sign_in_from(home: String, from: String, url: String) -> String {
-  let assert Ok(#(sdk_oauth.Resolved(login:, shown:), keep)) =
-    editor_oauth.start(home, editor_mcp.SignInTarget(from, url, None))
+  let target = editor_mcp.SignInTarget(from, url, None)
+  let assert Ok(start) = editor_oauth.start(home, target)
+  let assert Ok(#(sdk_oauth.Resolved(login:, shown:), keep)) = start.resolve()
   // The login names the sign-in's identity, never the URL, and clients and
   // the log see only the server's origin.
   let assert Ok(identity) =
     oauth_store.editor_key(oauth_store.Editor(from, url))
-  assert login.provider == editor_oauth.provider_prefix <> identity
+  assert start.provider == editor_oauth.provider_prefix <> identity
+  assert login.provider == start.provider
   let assert Ok(origin) = uri.parse(url) |> result.try(uri.origin)
   assert shown == editor_oauth.provider_prefix <> origin
   let assert Ok(authorize) = login.authorize(grant())

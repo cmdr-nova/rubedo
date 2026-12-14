@@ -612,7 +612,9 @@ settings lock instead of storing a provider account. The sign-in's public id is
 its login's `store` key. Keep `keep` pure. A resolver also names the provider
 the sign-in shows (`oauth.Resolved`): the login's `provider` in every answer and
 the log line of a failed sign-in use it, while its record keeps the exact
-provider for `keep`. An editor server's provider is `mcp-editor:<identity>`, the
+provider for `keep`. A caller that resolves a sign-in itself, as the ACP session
+route does for an editor's MCP server, starts it with `http_auth.start_resolved`
+and its own `keep`. An editor server's provider is `mcp-editor:<identity>`, the
 digest of its workspace and canonical URL, and it shows as
 `mcp-editor:<origin>`, since the URL's path and query may hold secrets; its
 record in `oauth-logins.json` (mode `0600`) holds the URL only inside the

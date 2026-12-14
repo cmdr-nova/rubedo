@@ -2339,7 +2339,7 @@ pub fn encode_acpmcp_server_state_kind(
   json.string(acpmcp_server_state_kind_to_string(value))
 }
 
-/// none until the server asks for a sign-in, needs_sign_in when it asked and albedo has no usable token, signed_in. A sign-in belongs to a workspace and the server's URL. It serves every session of that workspace whose editor supplies the URL, and another workspace signs in for itself. Start one with PUT /sessions/{session_id}/acp-mcp-sign-ins/{login_id} and end it with DELETE /sessions/{session_id}/acp-mcp-servers/{name}/sign-in. Tokens never appear.
+/// none until the server asks for a sign-in, needs_sign_in when it asked and albedo has no usable token, signed_in, or unavailable when albedo does not sign in to it here, such as a plain-http server on another machine; reason says why. A sign-in belongs to a workspace and the server's URL. It serves every session of that workspace whose editor supplies the URL, and another workspace signs in for itself. Start one with PUT /sessions/{session_id}/acp-mcp-sign-ins/{login_id} and, while stored, end it with DELETE /sessions/{session_id}/acp-mcp-servers/{name}/sign-in. Tokens never appear.
 ///
 /// The `ACPMCPServerAuth` schema.
 pub type ACPMCPServerAuth {
@@ -2348,6 +2348,7 @@ pub type ACPMCPServerAuth {
     issuer: option.Option(String),
     reason: option.Option(String),
     workspace: String,
+    stored: Bool,
   )
 }
 
@@ -2357,6 +2358,7 @@ pub fn encode_acpmcp_server_auth(value: ACPMCPServerAuth) -> json.Json {
     albedo_wire.required("issuer", json.nullable(value.issuer, json.string)),
     albedo_wire.required("reason", json.nullable(value.reason, json.string)),
     albedo_wire.required("workspace", json.string(value.workspace)),
+    albedo_wire.required("stored", json.bool(value.stored)),
   ])
 }
 
@@ -2364,6 +2366,7 @@ pub type ACPMCPServerAuthState {
   ACPMCPServerAuthStateNone
   ACPMCPServerAuthStateNeedsSignIn
   ACPMCPServerAuthStateSignedIn
+  ACPMCPServerAuthStateUnavailable
 }
 
 pub fn acpmcp_server_auth_state_to_string(
@@ -2373,6 +2376,7 @@ pub fn acpmcp_server_auth_state_to_string(
     ACPMCPServerAuthStateNone -> "none"
     ACPMCPServerAuthStateNeedsSignIn -> "needs_sign_in"
     ACPMCPServerAuthStateSignedIn -> "signed_in"
+    ACPMCPServerAuthStateUnavailable -> "unavailable"
   }
 }
 
@@ -2383,6 +2387,7 @@ pub fn acpmcp_server_auth_state_from_string(
     "none" -> Ok(ACPMCPServerAuthStateNone)
     "needs_sign_in" -> Ok(ACPMCPServerAuthStateNeedsSignIn)
     "signed_in" -> Ok(ACPMCPServerAuthStateSignedIn)
+    "unavailable" -> Ok(ACPMCPServerAuthStateUnavailable)
     _ -> Error(Nil)
   }
 }

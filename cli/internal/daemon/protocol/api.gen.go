@@ -126,12 +126,15 @@ type ACPMCPServer struct {
 	URL string `json:"url,omitempty"`
 }
 
-// ACPMCPServerAuth none until the server asks for a sign-in, needs_sign_in when it asked and albedo has no usable token, signed_in. A sign-in belongs to a workspace and the server's URL. It serves every session of that workspace whose editor supplies the URL, and another workspace signs in for itself. Start one with PUT /sessions/{session_id}/acp-mcp-sign-ins/{login_id} and end it with DELETE /sessions/{session_id}/acp-mcp-servers/{name}/sign-in. Tokens never appear.
+// ACPMCPServerAuth none until the server asks for a sign-in, needs_sign_in when it asked and albedo has no usable token, signed_in, or unavailable when albedo does not sign in to it here, such as a plain-http server on another machine; reason says why. A sign-in belongs to a workspace and the server's URL. It serves every session of that workspace whose editor supplies the URL, and another workspace signs in for itself. Start one with PUT /sessions/{session_id}/acp-mcp-sign-ins/{login_id} and, while stored, end it with DELETE /sessions/{session_id}/acp-mcp-servers/{name}/sign-in. Tokens never appear.
 type ACPMCPServerAuth struct {
 	// Issuer The authorization server the server signs in at, once a sign-in found it.
 	Issuer *string `json:"issuer" nullable:"true"`
 	Reason *string `json:"reason" nullable:"true"`
 	State  string  `json:"state"`
+
+	// Stored Whether albedo keeps a sign-in record for the workspace and the server's URL, which sign-out drops. A cancelled sign-in can leave one without tokens.
+	Stored bool `json:"stored"`
 
 	// Workspace The workspace the sign-in belongs to, the session's.
 	Workspace string `json:"workspace"`
@@ -164,7 +167,7 @@ type ACPMCPServerState struct {
 
 // ACPMCPSignInRequest defines model for ACPMCPSignInRequest.
 type ACPMCPSignInRequest struct {
-	// Flow Defaults to browser.
+	// Flow Defaults to browser, the only flow an editor server's sign-in offers, since it names its authorization server. A pasted callback address still completes it.
 	Flow *string `json:"flow,omitempty"`
 
 	// Server The name the session's editor gave the server.
@@ -6284,6 +6287,9 @@ type AttachACPSessionJSONRequestBody = ACPAttachRequest
 
 // RenewACPSessionJSONRequestBody defines body for RenewACPSession for application/json ContentType.
 type RenewACPSessionJSONRequestBody = EmptyRequest
+
+// StartACPMCPSignInJSONRequestBody defines body for StartACPMCPSignIn for application/json ContentType.
+type StartACPMCPSignInJSONRequestBody = ACPMCPSignInRequest
 
 // PutCompactionJSONRequestBody defines body for PutCompaction for application/json ContentType.
 type PutCompactionJSONRequestBody = CompactionRequest
@@ -12534,6 +12540,101 @@ func NewRenewACPSessionRequestWithBody(server string, sessionID ID, params *Rene
 		req.Header.Set("Albedo-Attachment-Token", headerParam0)
 
 	}
+
+	return req, nil
+}
+
+// NewSignOutACPMCPServerRequest constructs an http.Request for the SignOutACPMCPServer method
+func NewSignOutACPMCPServerRequest(server string, sessionID ID, name string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/sessions/" + pathParam0 + "/acp-mcp-servers/" + pathParam1 + "/sign-in"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewStartACPMCPSignInRequest calls the generic StartACPMCPSignIn builder with application/json body
+func NewStartACPMCPSignInRequest(server string, sessionID ID, loginID UUIDv7, body StartACPMCPSignInJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewStartACPMCPSignInRequestWithBody(server, sessionID, loginID, "application/json", bodyReader)
+}
+
+// NewStartACPMCPSignInRequestWithBody constructs an http.Request for the StartACPMCPSignIn method, with any body, and a specified content type
+func NewStartACPMCPSignInRequestWithBody(server string, sessionID ID, loginID UUIDv7, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "login_id", loginID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/sessions/" + pathParam0 + "/acp-mcp-sign-ins/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }

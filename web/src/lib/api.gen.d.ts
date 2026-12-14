@@ -1188,6 +1188,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/acp-mcp-sign-ins/{login_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Start the sign-in of an ACP session's editor MCP server
+         * @description Starts the sign-in of the HTTP server the session's editor supplied under that name, for the session's workspace, and answers as PUT /auth/logins/{login_id} does; the client never sees the server's URL. This is the only way an editor server's sign-in starts. 404 session_not_found; 409 not_acp_session; 409 overlay_reattach_required when the daemon lost the editor's servers in a restart; 404 editor_mcp_server_unknown for a name the editor did not supply; 409 editor_mcp_server_no_sign_in for a stdio server or one the editor gave an Authorization header. Requires capability `provider_auth: 1`.
+         */
+        put: operations["startACPMCPSignIn"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/acp-mcp-servers/{name}/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Sign out of an ACP session's editor MCP server
+         * @description Drops the sign-in the HTTP server the session's editor supplied under that name uses: the one for the session's workspace and the server's URL. 404 session_not_found; 409 not_acp_session; 409 overlay_reattach_required when the daemon lost the editor's servers in a restart; 404 editor_mcp_server_unknown for a name the editor did not supply; 409 editor_mcp_server_no_sign_in for a stdio server or one the editor gave an Authorization header. Requires capability `provider_auth: 1`.
+         */
+        delete: operations["signOutACPMCPServer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/active-output/{content_id}": {
         parameters: {
             query?: never;
@@ -1582,7 +1622,7 @@ export interface paths {
         get: operations["getLogin"];
         /**
          * Start or recover an identified provider login
-         * @description UUIDv7 identity. Compare immutable private intent inside the daemon. Duplicate returns existing flow, never another browser/exchange. Restart turns unfinished flows into retained daemon_restarted failures; a new flow needs a new ID. Requires capability `provider_auth: 1`.
+         * @description UUIDv7 identity. Compare immutable private intent inside the daemon. Duplicate returns existing flow, never another browser/exchange. Restart turns unfinished flows into retained daemon_restarted failures; a new flow needs a new ID. A provider starting `mcp-editor:` is refused with 409 sign_in_unavailable before anything is fetched: an editor MCP server signs in only through PUT /sessions/{session_id}/acp-mcp-sign-ins/{login_id}. Requires capability `provider_auth: 1`.
          */
         put: operations["createLogin"];
         post?: never;
@@ -5067,20 +5107,22 @@ export interface components {
             /** @description The name the session's editor gave the server. */
             server: string;
             /**
-             * @description Defaults to browser.
+             * @description Defaults to browser, the only flow an editor server's sign-in offers, since it names its authorization server. A pasted callback address still completes it.
              * @enum {string}
              */
-            flow?: "browser" | "manual";
+            flow?: "browser";
         };
-        /** @description none until the server asks for a sign-in, needs_sign_in when it asked and albedo has no usable token, signed_in. A sign-in belongs to a workspace and the server's URL. It serves every session of that workspace whose editor supplies the URL, and another workspace signs in for itself. Start one with PUT /sessions/{session_id}/acp-mcp-sign-ins/{login_id} and end it with DELETE /sessions/{session_id}/acp-mcp-servers/{name}/sign-in. Tokens never appear. */
+        /** @description none until the server asks for a sign-in, needs_sign_in when it asked and albedo has no usable token, signed_in, or unavailable when albedo does not sign in to it here, such as a plain-http server on another machine; reason says why. A sign-in belongs to a workspace and the server's URL. It serves every session of that workspace whose editor supplies the URL, and another workspace signs in for itself. Start one with PUT /sessions/{session_id}/acp-mcp-sign-ins/{login_id} and, while stored, end it with DELETE /sessions/{session_id}/acp-mcp-servers/{name}/sign-in. Tokens never appear. */
         ACPMCPServerAuth: {
             /** @enum {string} */
-            state: "none" | "needs_sign_in" | "signed_in";
+            state: "none" | "needs_sign_in" | "signed_in" | "unavailable";
             /** @description The authorization server the server signs in at, once a sign-in found it. */
             issuer: string | null;
             reason: string | null;
             /** @description The workspace the sign-in belongs to, the session's. */
             workspace: string;
+            /** @description Whether albedo keeps a sign-in record for the workspace and the server's URL, which sign-out drops. A cancelled sign-in can leave one without tokens. */
+            stored: boolean;
         };
         /** @description Whether the server opened at the session's last preparation. unknown until the session prepares with the servers the editor supplied; unavailable names the kind of failure and the session warning's one-line reason, sign_in for a server waiting for a sign-in. */
         ACPMCPServerAvailability: {
@@ -10351,6 +10393,86 @@ export interface operations {
             409: components["responses"]["Problem409"];
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    startACPMCPSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+                login_id: components["schemas"]["UUIDv7"];
+            };
+            cookie?: never;
+        };
+        /** @description UTF-8 JSON; duplicate keys and unknown fields are rejected. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ACPMCPSignInRequest"];
+            };
+        };
+        responses: {
+            /** @description Existing identified flow. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Login"];
+                };
+            };
+            /** @description Started. Follow it, answer it and cancel it at /auth/logins/{login_id}. */
+            201: {
+                headers: {
+                    Location: components["headers"]["Location"];
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Login"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
+            410: components["responses"]["Problem410"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    signOutACPMCPServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out, or there was no sign-in. Every session of the workspace whose editor supplies the server's URL needs a sign-in for it again. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            409: components["responses"]["Problem409"];
             503: components["responses"]["Problem503"];
         };
     };

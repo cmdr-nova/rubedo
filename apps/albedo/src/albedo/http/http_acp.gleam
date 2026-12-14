@@ -8,6 +8,8 @@ import albedo/acp/acp
 import albedo/acp/acp_attachments
 import albedo/acp/acp_session
 import albedo/http/http_api
+import albedo/http/http_auth
+import albedo/observation/bus
 import albedo/refusal
 import albedo/runtime
 import albedo/session
@@ -25,6 +27,7 @@ import albedo_sdk/location
 import albedo_sdk/mcp_check
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_wire/auth as wire_auth
 import albedo_wire/sessions as wire_sessions
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -282,7 +285,8 @@ fn failure_kind(
 /// A server's sign-in for `workspace`: as its stored sign-in stands, else
 /// needed when the last preparation found it asking for one. A sign-in made
 /// since that preparation is signed in, though the server opens only at the
-/// next.
+/// next. Any stored record, with tokens or not, can be signed out of. A
+/// server albedo does not sign in to here says why, whatever it asked.
 fn server_auth(
   stored: extension.EditorSignIn,
   unopened: Option(editor_mcp.Unopened),
@@ -291,15 +295,28 @@ fn server_auth(
   let issuer = case stored {
     extension.EditorNeedsSignIn(issuer:, ..)
     | extension.EditorSignedIn(issuer:) -> issuer
-    extension.EditorNoSignIn -> None
+    extension.EditorNoSignIn | extension.EditorSignInUnavailable(..) -> None
+  }
+  let kept = case stored {
+    extension.EditorNeedsSignIn(..) | extension.EditorSignedIn(..) -> True
+    extension.EditorNoSignIn | extension.EditorSignInUnavailable(..) -> False
   }
   case stored, unopened {
+    extension.EditorSignInUnavailable(reason), _ ->
+      wire_sessions.ACPMCPServerAuth(
+        wire_sessions.ACPMCPServerAuthStateUnavailable,
+        None,
+        Some(scalars.take(reason, 256)),
+        workspace,
+        False,
+      )
     extension.EditorSignedIn(..), _ ->
       wire_sessions.ACPMCPServerAuth(
         wire_sessions.ACPMCPServerAuthStateSignedIn,
         issuer,
         None,
         workspace,
+        kept,
       )
     extension.EditorNeedsSignIn(reason:, ..), _
     | _, Some(editor_mcp.NeedsSignIn(reason))
@@ -309,6 +326,7 @@ fn server_auth(
         issuer,
         Some(scalars.take(reason, 256)),
         workspace,
+        kept,
       )
     extension.EditorNoSignIn, _ ->
       wire_sessions.ACPMCPServerAuth(
@@ -316,7 +334,199 @@ fn server_auth(
         None,
         None,
         workspace,
+        False,
       )
+  }
+}
+
+/// `PUT /sessions/{id}/acp-mcp-sign-ins/{login_id}`: start the sign-in of
+/// the session's editor server the body names, for the session's workspace,
+/// and answer as `PUT /auth/logins` does. The client names the server and
+/// never sees its URL; this is the only way such a sign-in starts.
+pub fn sign_in(
+  config: Config,
+  registry: Subject(Message),
+  id: String,
+  login_id: String,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  let outcome = {
+    use _ <- result.try(http_api.json_parameters(req, []))
+    use asked <- result.try(sdk_http_api.body(
+      req,
+      ["server", "flow"],
+      wire_auth.acpmcp_sign_in_request_decoder(),
+    ))
+    let flow =
+      option.unwrap(asked.flow, wire_auth.ACPMCPSignInRequestFlowBrowser)
+      |> wire_auth.acpmcp_sign_in_request_flow_to_string
+    use host <- result.try(
+      registry.host(registry) |> result.map_error(refusal.failure),
+    )
+    use target <- result.try(sign_in_target(
+      runtime.ledger(host),
+      id,
+      asked.server,
+    ))
+    use sign_ins <- result.try(sign_ins(runtime.installed(host)))
+    let unavailable = fn(reason) {
+      refusal.failure(refusal.SignInUnavailable(reason))
+    }
+    use start <- result.try(
+      sign_ins.start(target) |> result.map_error(unavailable),
+    )
+    http_auth.start_resolved(
+      config,
+      registry,
+      login_id,
+      start.provider,
+      flow,
+      fn() { start.resolve() |> result.map_error(unavailable) },
+    )
+  }
+  http_api.answer(outcome)
+}
+
+/// `DELETE /sessions/{id}/acp-mcp-servers/{name}/sign-in`: drop the sign-in
+/// the session's editor server `name` uses, the one for the session's
+/// workspace and the server's URL.
+pub fn sign_out(
+  registry: Subject(Message),
+  id: String,
+  name: String,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  let outcome = {
+    use _ <- result.try(http_api.json_parameters(req, []))
+    use _ <- result.try(sdk_http_api.empty_body(req))
+    use host <- result.try(
+      registry.host(registry) |> result.map_error(refusal.failure),
+    )
+    use _ <- result.try(signed_out(
+      runtime.ledger(host),
+      runtime.installed(host),
+      id,
+      name,
+    ))
+    Ok(sdk_http_api.no_content())
+  }
+  http_api.answer(outcome)
+}
+
+/// Drops the sign-in of ACP session `id`'s editor server `name`, which
+/// every session of its workspace whose editor supplies that URL shares. The
+/// sessions of the workspace with a server at the URL's origin, a superset
+/// of those, forget the challenge their overlays kept, and their
+/// representations are stale when there was a sign-in. Internal: public for
+/// acp_attachments_test.
+@internal
+pub fn signed_out(
+  ledger: store.Store,
+  installed: List(extension.Extension),
+  id: String,
+  name: String,
+) -> Result(Nil, sdk_http_api.Failure) {
+  use target <- result.try(sign_in_target(ledger, id, name))
+  use sign_ins <- result.try(sign_ins(installed))
+  use removed <- result.try(
+    sign_ins.sign_out(target.workspace, target.url)
+    |> result.map_error(refusal.unavailable),
+  )
+  let sharing = [#(id, name), ..sharing(ledger, id, target)]
+  list.each(sharing, fn(server) {
+    acp_attachments.unchallenged(server.0, server.1)
+  })
+  case removed {
+    True -> {
+      let sessions = list.unique(list.map(sharing, fn(server) { server.0 }))
+      bus.invalidate(
+        list.map(sessions, string.append("/sessions/", _)),
+        sessions,
+        False,
+      )
+    }
+    False -> Nil
+  }
+  Ok(Nil)
+}
+
+/// The other sessions of `target`'s workspace whose editors supply an HTTP
+/// server at its URL's origin, with each server's name.
+fn sharing(
+  ledger: store.Store,
+  id: String,
+  target: editor_mcp.SignInTarget,
+) -> List(#(String, String)) {
+  let host = storage.host(ledger)
+  case editor_mcp.origin(target.url) {
+    None -> []
+    Some(origin) ->
+      acp_attachments.at_origin(origin)
+      |> list.filter(fn(server) {
+        let workspace =
+          session_lookup.info(host, server.0)
+          |> result.map(fn(info) { info.cwd })
+        server.0 != id && workspace == Ok(target.workspace)
+      })
+  }
+}
+
+fn sign_ins(
+  installed: List(extension.Extension),
+) -> Result(extension.EditorSignIns, sdk_http_api.Failure) {
+  extension.editor_sign_ins(installed)
+  |> option.to_result(refusal.unavailable(
+    "no installed extension signs in to editor MCP servers",
+  ))
+}
+
+/// The sign-in of ACP session `id`'s editor server `name`: the session's
+/// workspace, the server's URL and the last challenge it answered with.
+/// Refused for a server the session's editor did not supply, a stdio one, or
+/// one the editor gave an `Authorization` header. Internal: public for
+/// acp_attachments_test.
+@internal
+pub fn sign_in_target(
+  ledger: store.Store,
+  id: String,
+  name: String,
+) -> Result(editor_mcp.SignInTarget, sdk_http_api.Failure) {
+  use identities <- result.try(marked(ledger, id))
+  let #(_, overlay) = acp_attachments.read(id)
+  use #(servers, challenges) <- result.try(case overlay, identities {
+    Some(overlay), _ -> Ok(#(overlay.servers, overlay.challenges))
+    None, "[]" -> Ok(#([], dict.new()))
+    None, _ -> Error(refusal.failure(refusal.OverlayReattachRequired))
+  })
+  use info <- result.try(
+    session_lookup.info(storage.host(ledger), id)
+    |> result.map_error(refusal.failure),
+  )
+  case list.find(servers, fn(server) { server.name == name }) {
+    Error(Nil) -> Error(refusal.failure(refusal.EditorServerUnknown(name)))
+    Ok(editor_mcp.McpServer(..)) ->
+      Error(
+        refusal.failure(refusal.EditorServerSignsInElsewhere(
+          name,
+          "it runs over stdio",
+        )),
+      )
+    Ok(editor_mcp.HttpServer(url:, headers:, ..)) ->
+      case authorised(headers) {
+        True ->
+          Error(
+            refusal.failure(refusal.EditorServerSignsInElsewhere(
+              name,
+              "the editor gives its credentials",
+            )),
+          )
+        False ->
+          Ok(editor_mcp.SignInTarget(
+            info.cwd,
+            url,
+            dict.get(challenges, name) |> option.from_result,
+          ))
+      }
   }
 }
 

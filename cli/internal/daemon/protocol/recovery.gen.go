@@ -259,6 +259,10 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("no-automatic-replay")
 	case "renewACPSession":
 		return RecoveryPolicy("no-automatic-replay")
+	case "signOutACPMCPServer":
+		return RecoveryPolicy("repeat-identical-intent")
+	case "startACPMCPSignIn":
+		return RecoveryPolicy("no-automatic-replay")
 	case "getACPPlan":
 		return RecoveryPolicy("safe-read")
 	case "getActiveOutputContent":

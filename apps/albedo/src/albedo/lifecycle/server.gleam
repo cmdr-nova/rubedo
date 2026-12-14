@@ -1084,6 +1084,10 @@ fn daemon_route(
       http_acp.release(registry, id, req)
     Post, ["sessions", id, "acp-attachment", "renew"] ->
       http_acp.renew(registry, id, req)
+    Put, ["sessions", id, "acp-mcp-sign-ins", login_id] ->
+      http_acp.sign_in(config, registry, id, login_id, req)
+    Delete, ["sessions", id, "acp-mcp-servers", name, "sign-in"] ->
+      http_acp.sign_out(registry, id, name, req)
     Put, ["sessions", id, "visits", visit_id] ->
       http_sessions.visit(config, registry, id, visit_id, req)
     Get, ["sessions", id, "history"] ->
@@ -1319,8 +1323,10 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
     ["sessions", _, "shell-commands", _, "output"] -> Some("GET")
     ["sessions", _, "shell-commands", _, "stop"] -> Some("POST")
     ["sessions", _, "inputs", _] -> Some("GET, PUT")
-    ["sessions", _, "uploads", _] -> Some("PUT")
+    ["sessions", _, "uploads", _] | ["sessions", _, "acp-mcp-sign-ins", _] ->
+      Some("PUT")
     ["sessions", _, "inputs", _, "hold"] -> Some("POST, DELETE")
+    ["sessions", _, "acp-mcp-servers", _, "sign-in"] -> Some("DELETE")
     ["sessions", _, "visits", _] -> Some("PUT")
     ["transfers", "check"]
     | ["server", "shutdown"]

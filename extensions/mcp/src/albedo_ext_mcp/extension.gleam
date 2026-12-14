@@ -306,9 +306,15 @@ pub fn editor_extension() -> extension.Extension {
       }),
       extension.EditorMcpPlugin(
         probe_editor,
-        extension.EditorSignIns(status: fn(workspace, url) {
-          editor_oauth.status(settings.home(), workspace, url)
-        }),
+        extension.EditorSignIns(
+          status: fn(workspace, url) {
+            editor_oauth.status(settings.home(), workspace, url)
+          },
+          start: fn(target) { editor_oauth.start(settings.home(), target) },
+          sign_out: fn(workspace, url) {
+            editor_oauth.sign_out(settings.home(), workspace, url)
+          },
+        ),
       ),
     ],
     fn(_) { Ok(Nil) },
