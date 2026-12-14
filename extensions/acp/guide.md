@@ -60,7 +60,8 @@ The same profile in `providers` in `config.json` in the Albedo home:
   it the agent keeps its own.
 - **`flavor`** is `antigravity` for `agy`. Leave it out for any other agent.
 - **`models`** lists the model ids the picker offers before the agent has run.
-  Without it the profile offers only its own `model` until then.
+  Without it the picker has no list for the profile until the agent's first
+  turn.
 - **`fallback`** names another profile of yours, which must be an ordinary
   provider profile. Titles and side questions use it, with its own model.
   Without one a session on the profile gets no generated title, and a side
@@ -86,7 +87,9 @@ as its thinking level. Leave effort on automatic to keep the agent's own level.
 - The agent is ended when the session unloads or closes. Its next turn starts
   the agent again and resumes the conversation when the agent can.
 - Changing the session's model or effort changes the agent's options at the next
-  turn. Changing its profile ends the agent's conversation.
+  turn. Changing its profile ends the agent's conversation. A parent's switch to
+  another agent's profile that arrives while a turn runs applies when the turn
+  ends.
 - A message sent while the agent works steers it, as it steers a model. A note
   or a finished job that arrives meanwhile is read with the next python result.
 - A cell that calls `end_turn()` ends the turn without a reply.
@@ -98,12 +101,14 @@ as its thinking level. Leave effort on automatic to keep the agent's own level.
   its conversation over the strategy's trigger, or on `/compact`, the agent
   writes the summary and the next prompt opens a new conversation that starts
   from it. `/compact-at` sets the window. Without it the agent's own window
-  counts.
+  counts. A fold that fails leaves the conversation in use and is tried again
+  once the conversation has grown.
+- A rewind that keeps a summary has the agent write it, in a conversation of its
+  own.
 - Requests show the tokens the agent reported, with no cost. The context
   inspector shows what a new conversation would be handed and the size the agent
   reports.
-- Cache warming does nothing for the session, and a rewind cannot keep a summary
-  of what it removes.
+- Cache warming does nothing for the session.
 
 With `flavor: "antigravity"` Albedo writes its instructions for the session as a
 custom agent under `acp/agents` in the Albedo home and lists that folder once in
