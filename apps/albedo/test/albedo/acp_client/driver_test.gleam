@@ -79,6 +79,9 @@ while True:
         done(i, 'cancelled')
     elif text == 'long':
         done(i, 'max_tokens')
+    elif text == 'broken':
+        chunk('\\n⚠ failed to construct executor: no such tool\\n')
+        done(i)
     elif text == 'exit':
         chunk('bye')
         sys.exit(2)
@@ -149,6 +152,7 @@ fn play(
             True
           },
         ),
+        permit: driver.allow_once,
         drain_steering: fn() {
           case process.receive(steers, 0) {
             Ok(inputs) -> Ok(#(2, inputs))
@@ -324,6 +328,9 @@ pub fn a_turn_ends_as_failed_when_the_agent_stops_short_test() -> Nil {
   let scene = scene()
   let assert #(Error(loop.ModelStopped(types.LengthLimit, _)), ["started"]) =
     play(scene, "long", [])
+  // agy reports a turn it could not run as an ordinary reply.
+  let assert #(Error(loop.RunFailed(broken)), _) = play(scene, "broken", [])
+  assert broken == "failed to construct executor: no such tool"
   let assert #(Error(loop.RunFailed(why)), log) = play(scene, "exit", [])
   assert string.contains(why, "exited")
   assert list.contains(log, "Interrupted assistant:bye|")

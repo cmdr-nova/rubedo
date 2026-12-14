@@ -142,6 +142,7 @@ pub fn main() -> Nil {
             True
           },
         ),
+        permit: driver.allow_once,
         drain_steering: fn() { Ok(#(1, [])) },
       ),
     )

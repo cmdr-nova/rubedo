@@ -57,6 +57,10 @@ pub type AgentTurn {
     prompt: List(wire.Block),
     /// The turn's commit, publish, kernel and progress callbacks.
     tools: ToolStep,
+    /// Decides a permission request: the id of the option to pick, or None
+    /// to answer that the request was cancelled. `allow_once` is the only
+    /// policy today.
+    permit: fn(wire.Permission) -> Option(String),
     drain_steering: fn() -> Result(#(Int, List(types.Input)), String),
   )
 }
@@ -375,21 +379,26 @@ fn agent_tool(state: State, call: wire.ToolCall) -> Result(State, Failure) {
   }
 }
 
-/// The agent asked whether a tool call may run. An albedo session runs
-/// unattended, as its own python tool does, so the call is allowed once.
-fn permit(state: State, id: jsonrpc.Id, permission: wire.Permission) -> Nil {
+// The seam for a permission system: when sessions get one, a policy that asks
+// the person replaces this as `AgentTurn.permit`. It may block, since the
+// agent waits on the answer.
+/// Allows the call this once. An albedo session runs unattended, as its own
+/// python tool does, so nothing asks the person yet.
+pub fn allow_once(permission: wire.Permission) -> Option(String) {
   let once =
     list.find(permission.options, fn(option) { option.kind == "allow_once" })
-  let chosen = case once, permission.options {
-    Ok(option), _ -> Some(option)
-    Error(Nil), [first, ..] -> Some(first)
+  case once, permission.options {
+    Ok(option), _ -> Some(option.id)
+    Error(Nil), [first, ..] -> Some(first.id)
     Error(Nil), [] -> None
   }
-  case chosen {
-    Some(option) ->
-      connection.answer(state.turn.agent, id, wire.selected(option.id))
-    None -> connection.answer(state.turn.agent, id, wire.cancelled())
-  }
+}
+
+fn permit(state: State, id: jsonrpc.Id, permission: wire.Permission) -> Nil {
+  connection.answer(state.turn.agent, id, case state.turn.permit(permission) {
+    Some(option) -> wire.selected(option)
+    None -> wire.cancelled()
+  })
 }
 
 /// Stores the call as the assistant row its result attaches to.
@@ -548,15 +557,7 @@ fn answered(
       use state <- result.try(steered(state))
       case state.latest == waiting {
         False -> loop(state)
-        True -> {
-          use _ <- result.map(flush(
-            state,
-            session_info.Idle,
-            Some("final"),
-            option.map(used, metadata(state, _)),
-          ))
-          None
-        }
+        True -> finished(state, used)
       }
     }
     Ok(Ok(wire.Stopped(stop_reason, _))) -> {
@@ -583,6 +584,26 @@ fn answered(
       Error(RunFailed(why))
     }
     Error(connection.TimedOut) -> Error(RunFailed("the agent went silent"))
+  }
+}
+
+/// The agent ended its answer: it is stored with the turn's usage, unless it
+/// is the agent saying it could not run the turn.
+fn finished(
+  state: State,
+  used: Option(wire.Usage),
+) -> Result(Option(String), Failure) {
+  case wire.executor_error(state.text) {
+    Some(failure) -> Error(RunFailed(failure))
+    None -> {
+      use _ <- result.map(flush(
+        state,
+        session_info.Idle,
+        Some("final"),
+        option.map(used, metadata(state, _)),
+      ))
+      None
+    }
   }
 }
 

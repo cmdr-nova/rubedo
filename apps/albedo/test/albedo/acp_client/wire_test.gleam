@@ -278,3 +278,16 @@ pub fn a_set_option_result_lists_the_options_again_test() -> Nil {
       ]),
     ]
 }
+
+pub fn only_a_reply_that_is_an_executor_failure_reads_as_one_test() -> Nil {
+  assert wire.executor_error(
+      "\n⚠ failed to construct executor: failed to resolve components\n",
+    )
+    == Some("failed to construct executor: failed to resolve components")
+  assert wire.executor_error("⚠\u{fe0f} agent executor error: boom")
+    == Some("agent executor error: boom")
+  assert wire.executor_error("failed to construct executor: quoted in prose")
+    == None
+  assert wire.executor_error("done.\n⚠ agent executor error: later") == None
+  assert wire.executor_error("all good") == None
+}

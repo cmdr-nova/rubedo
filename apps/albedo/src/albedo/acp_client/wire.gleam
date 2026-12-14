@@ -6,6 +6,7 @@ import albedo_json
 import gleam/dynamic/decode.{type Decoder}
 import gleam/json.{type Json}
 import gleam/option.{type Option, None, Some}
+import gleam/string
 
 pub const protocol_version = 1
 
@@ -285,6 +286,25 @@ fn usage() -> Decoder(Usage) {
   use cached_write <- count("cachedWriteTokens")
   use thought <- count("thoughtTokens")
   decode.success(Usage(input, output, cached_read, cached_write, thought))
+}
+
+/// The failure an agent reported as its whole reply. agy answers `end_turn`
+/// with a line such as "⚠ failed to construct executor: ..." when it cannot
+/// run the turn at all, so that text is an error, not an answer.
+pub fn executor_error(reply: String) -> Option(String) {
+  let line = case string.trim(reply) {
+    "⚠\u{fe0f}" <> rest -> string.trim(rest)
+    "⚠" <> rest -> string.trim(rest)
+    other -> other
+  }
+  let whole = !string.contains(line, "\n") && line != string.trim(reply)
+  let named =
+    string.starts_with(line, "agent executor error:")
+    || string.starts_with(line, "failed to construct executor:")
+  case whole && named {
+    True -> Some(line)
+    False -> None
+  }
 }
 
 /// `session/cancel` notification params.
