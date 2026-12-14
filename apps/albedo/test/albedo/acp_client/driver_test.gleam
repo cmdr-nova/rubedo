@@ -71,6 +71,11 @@ while True:
         read()
         update({'sessionUpdate': 'tool_call_update', 'toolCallId': 'c2', 'name': 'call_mcp_tool', 'status': 'completed', 'rawInput': mcp, 'rawOutput': 'x'})
         done(i)
+    elif text == 'refused':
+        update({'sessionUpdate': 'tool_call', 'toolCallId': 'c9', 'name': 'call_mcp_tool', 'status': 'in_progress', 'rawInput': mcp})
+        update({'sessionUpdate': 'tool_call_update', 'toolCallId': 'c9', 'name': 'call_mcp_tool', 'status': 'failed', 'rawInput': mcp, 'rawOutput': 'tool python is not enabled for server albedo'})
+        chunk('it was refused')
+        done(i)
     elif text == 'quiet':
         update({'sessionUpdate': 'tool_call', 'toolCallId': 'c5', 'name': 'call_mcp_tool', 'status': 'in_progress', 'rawInput': mcp})
         got = gather(2)
@@ -361,6 +366,19 @@ pub fn a_turn_stores_and_shows_what_the_agent_reports_in_order_test() -> Nil {
       "Tool output:contents tool=Read a.txt/False",
       "tool:read_file=contents/False", "text@run-1:2:0:0:done", "request:15/2",
       "Idle assistant:done| phase=final usage", "stopping:done:0",
+    ])
+
+  // A python call the agent refuses itself never reaches albedo, so the
+  // agent's report of it is all there is to store and show.
+  assert play(scene, "refused", [])
+    == #(Ok(driver.Finished(Some("it was refused"))), [
+      "started", "taken", "running:call_mcp_tool", "finished:gen:run-1:0:1:0",
+      "Tool call:call_mcp_tool:{\"Arguments\":{\"code\":\"1\"},\"ServerName\":\"albedo\",\"ToolName\":\"python\"}",
+      "Tool output:tool python is not enabled for server albedo tool=/True",
+      "tool:call_mcp_tool=tool python is not enabled for server albedo/True",
+      "text@run-1:1:0:0:it was refused", "request:15/2",
+      "Idle assistant:it was refused| phase=final usage",
+      "stopping:it was refused:0",
     ])
 
   // A permission request is answered with the once-only option.

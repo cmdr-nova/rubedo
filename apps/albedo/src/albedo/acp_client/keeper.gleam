@@ -148,6 +148,11 @@ type Running {
     launch: connection.Launch,
     about: wire.Agent,
     held: Option(Held),
+    /// What names the MCP address the process was first given. Each later
+    /// conversation is given the same address: an agent keeps a server's
+    /// name for the first address it came with, and names a second address
+    /// differently from what the instructions call it.
+    token: Option(String),
     /// Scratch conversations opened in the agent and not dismissed yet.
     asides: List(String),
   )
@@ -473,7 +478,16 @@ fn opened(state: State, spec: Spec) -> #(State, Result(Opened, String)) {
             _, _ -> None
           }
           #(
-            State(..state, running: Some(Running(..running, held: Some(held)))),
+            State(
+              ..state,
+              running: Some(
+                Running(
+                  ..running,
+                  held: Some(held),
+                  token: Some(held.conversation.token),
+                ),
+              ),
+            ),
             Ok(Opened(
               agent: running.agent,
               about: running.about,
@@ -675,6 +689,7 @@ fn started(state: State, spec: Spec) -> Result(Running, String) {
               launch: spec.launch,
               about:,
               held: None,
+              token: None,
               asides: [],
             ),
           )
@@ -766,7 +781,7 @@ fn resumed(
 
 /// A new conversation, not yet recorded as the session's (`saved`).
 fn begun(state: State, running: Running, spec: Spec) -> Result(Held, String) {
-  let token = ids.random_hex(16)
+  let token = option.lazy_unwrap(running.token, fn() { ids.random_hex(16) })
   use servers <- result.try(servers(token))
   use answer <- result.try(
     connection.call(

@@ -472,16 +472,7 @@ fn updated(state: State, update: wire.Update) -> Result(Ended, Failure) {
       }
     }
     wire.ToolCalled(call) | wire.ToolChanged(call) ->
-      case ours(state, call), update, state.waiting {
-        True, wire.ToolCalled(_), [] ->
-          loop(State(..state, announced: state.announced + 1))
-        True, wire.ToolCalled(_), _ -> serve_waiting(state)
-        True, _, _ -> loop(state)
-        False, _, _ -> {
-          use state <- result.try(agent_tool(state, call))
-          loop(state)
-        }
-      }
+      tool_reported(state, update, call)
     wire.ContextUsed(used, size) -> {
       state.turn.context(used, size)
       loop(state)
@@ -491,6 +482,36 @@ fn updated(state: State, update: wire.Update) -> Result(Ended, Failure) {
       loop(state)
     }
     wire.Titled(_) | wire.Unread(_) -> loop(state)
+  }
+}
+
+/// The agent reported on a tool call: a python call of albedo's is counted
+/// as announced, and any other call is the agent's own.
+fn tool_reported(
+  state: State,
+  update: wire.Update,
+  call: wire.ToolCall,
+) -> Result(Ended, Failure) {
+  case ours(state, call), update, state.waiting {
+    True, wire.ToolCalled(_), [] ->
+      loop(State(..state, announced: state.announced + 1))
+    True, wire.ToolCalled(_), _ -> serve_waiting(state)
+    // The agent failed a call it announced before the call reached
+    // albedo, so no result of albedo's will show what happened.
+    True, wire.ToolChanged(_), _
+      if call.status == Some(wire.Failed) && state.announced > 0
+    -> {
+      use state <- result.try(agent_tool(
+        State(..state, announced: state.announced - 1),
+        call,
+      ))
+      loop(state)
+    }
+    True, _, _ -> loop(state)
+    False, _, _ -> {
+      use state <- result.try(agent_tool(state, call))
+      loop(state)
+    }
   }
 }
 

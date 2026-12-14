@@ -354,6 +354,9 @@ pub fn isolated() -> Nil {
   assert after.fresh
   assert after.unfolded == None
   assert after.agent == mine.agent
+  // It reaches albedo at the address the first one was given: an agent names
+  // a server at a second address differently from what the instructions say.
+  assert after.token == mine.token
   assert after.conversation != mine.conversation
   assert after.conversation != aside.conversation
   assert agent_conversations.load(ledger, "s") == Ok(None)
