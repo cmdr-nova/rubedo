@@ -655,6 +655,13 @@ limits remain `null`, and metadata retains its source and freshness.
 [Model selection](../robot-docs/models.md) links the owning provider and catalog
 code.
 
+For a profile whose turns an external agent runs, the list is what that agent
+last reported: its models under its own names, each with the reasoning levels
+the agent listed for it. Until the agent has opened a conversation the list is
+the ids the profile's `agent.models` names. No limit, default effort or price is
+known for such a model, so those stay `null`. See
+[agent profiles](../robot-docs/models.md#agent-profiles).
+
 ### Workspaces, files, and checkout changes
 
 `GET /workspaces` without `location` lists recent canonical workspaces with use

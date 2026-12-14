@@ -1824,6 +1824,19 @@ endpoints, and protocols stay under **Advanced**, which reuses
 [`ConnectProvider.svelte`](../web/src/lib/settings/ConnectProvider.svelte). Do
 not show profile or provider wording outside **Advanced**.
 
+**Coding agent**, beside the services not yet connected, opens the same wizard
+with only the [external agents](acp-client.md) a setup can start (`agentForms`
+in `providers.ts`). An agent option replaces the key step with
+[`AgentForm.svelte`](../web/src/lib/settings/AgentForm.svelte) and picks the
+first model among the ids the form lists, since an agent's own list is known
+only once it has run. Under **Advanced** a setup with an agent shows the form in
+place of its accounts, key and endpoint.
+[`agent.ts`](../web/src/lib/settings/agent.ts) turns the form into the
+[`agent` patch](settings.md#agent-launch-on-a-profile) and back: it splits the
+command without a shell, reads `KEY=$VAR` as a reference, and clears a saved
+variable the form no longer names.
+[`agent.test.mjs`](../web/scripts/agent.test.mjs) verifies those rules.
+
 Rotation is configured per service in the UI, while the daemon stores it per
 profile. [`accounts.ts`](../web/src/lib/settings/accounts.ts) owns the mapping,
 reading the order and mode from the service's lead profile (the default profile

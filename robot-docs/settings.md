@@ -121,8 +121,8 @@ reads it into `profiles.Agent` on both `Provider` and `SavedProfile`, and
   its own.
 - `flavor` accepts only `antigravity`, which marks Google's `agy acp`. Without
   it the agent is a generic one.
-- `models` lists the model ids the agent offers, up to 256. See
-  [agent profiles](models.md#agent-profiles).
+- `models` lists the model ids the profile offers before its agent has reported
+  its own, up to 256. See [agent profiles](models.md#agent-profiles).
 - `fallback` names another saved profile. It cannot be the profile's own name.
   The session's [requests outside a turn](acp-client.md#requests-outside-a-turn)
   go to it.
@@ -130,9 +130,29 @@ reads it into `profiles.Agent` on both `Provider` and `SavedProfile`, and
 A profile with an unknown `agent` field or an invalid value is invalid as a
 whole, like one with a bad model. `null` reads as no agent.
 
-Write `agent` in `config.json` by hand. A `providers` patch does not accept the
-field and answers `400 invalid_request`. A patch of the profile's other fields
-keeps the saved object.
+The `providers` settings group reads and writes the object, so the terminal and
+web clients set an agent up without a hand edit of `config.json`:
+
+- `GET /settings/providers` shows a profile's `agent` with every member present,
+  or null. It names the environment `environment`, and each variable is
+  `{"source": "literal" | "env", "value": ...}`
+  ([`projection.agent_value`](../apps/albedo/src/albedo/settings/projection.gleam)).
+- A patch's `agent` is merged into the saved one
+  ([`settings.merged_agent`](../apps/albedo/src/albedo/settings/settings.gleam)):
+  a null member is removed, an array replaces the saved one, and `environment`
+  merges by variable, where a null variable is removed and a null map clears
+  them all. `"agent": null` removes the agent, and a patch without the field
+  keeps what is saved.
+- The merged object is validated by `normalize_profile`, so the rules above hold
+  for a patch as for a hand edit, and a refusal is `400 invalid_request`.
+- A patch that sets `agent.fallback` must name a profile the result holds.
+  Anything else is `409 unknown_profile`. A fallback written by hand is not
+  checked on a later patch, so a dangling one does not block other edits.
+- A rename moves a fallback with its profile: an agent profile that fell back to
+  the renamed one names the new name.
+
+A literal variable is saved in `config.json` and returned by `GET` as written.
+The clients say to write a secret as a reference.
 
 ### Profile renames and deletions
 

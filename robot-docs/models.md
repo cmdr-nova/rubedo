@@ -217,32 +217,72 @@ their origin model can replay. See the
 
 A saved profile of the [`acp` extension](../extensions/acp/README.md) names an
 external agent in its [`agent` object](settings.md#agent-launch-on-a-profile).
-An agent reports its models and options only once it has opened a session, so
-the [extension](../extensions/acp/src/albedo_ext_acp/extension.gleam) answers
-from the saved profiles instead:
+An agent reports its models and options only once it has opened a conversation,
+so two sources answer for a profile.
+
+### What the agent reported
+
+[`offers`](../apps/albedo/src/albedo/acp_client/offers.gleam) keeps what an
+agent told a profile it offers: the choices of its `model` option, and the
+choices of its `thought_level` option under the model the conversation was on at
+the time. The [keeper](acp-client.md#the-agents-process) hands each
+`configOptions` it reads to `Spec.offered` before it sets anything, so a turn
+whose model the agent refuses still learns the list. `session_agent` records it
+with `offers.record`.
+
+The record is one file per profile, `<home>/acp/models/<profile>.json`:
+
+- It survives a restart, so the picker lists the agent's models before the next
+  conversation opens.
+- It is a file of its own per profile, so two sessions that learn about
+  different profiles never overwrite each other. A profile name is a valid file
+  name as it stands.
+- It holds the profile's `agent.command`. A profile whose command changed reads
+  as having learned nothing, since another command is another agent.
+- A renamed profile starts over, and a deleted one leaves its file behind.
+
+[`session_provider.agent_offers`](../apps/albedo/src/albedo/session/session_provider.gleam)
+is the one reader. It answers the recorded offers, or the profile's
+`agent.models` with no levels until a conversation has opened, and `None` for a
+profile no installed extension runs through an agent. Two callers use it:
+
+- `GET /models?provider_profile=<name>`
+  ([`http_resources.catalogue_models`](../apps/albedo/src/albedo/http/http_resources.gleam)),
+  which the terminal `/model` picker and the web picker read. Each model is
+  named as the agent names it and carries no window, default effort or price,
+  because another catalog's facts for the same id belong to another provider.
+  Its efforts are the ones the profile accepts, cut to the levels the agent
+  listed for that model (`offers.efforts`). A model the agent listed no levels
+  for keeps all of them.
+- [`child_models`](../apps/albedo/src/albedo/session/child_models.gleam), so a
+  child or a switched session takes the profile's `model` or an id the agent
+  offers.
+
+A thought level the agent names that is not one of Albedo's efforts cannot be
+chosen.
+
+### What the extension answers
+
+The [extension](../extensions/acp/src/albedo_ext_acp/extension.gleam) answers
+callers that name no profile:
 
 - **Model list.** The catalog lists the `agent.models` of every saved `acp`
   profile, each id once, in profile order. `ModelCatalog.list` receives an
   extension and an endpoint, not a profile, so profiles for different agents
-  list each other's ids. A profile without `models` adds nothing to the list.
+  list each other's ids there. A profile without `models` adds nothing.
 - **Model ids.**
   [`session_configure`](../apps/albedo/src/albedo/session/session_configure.gleam)
-  does not check a session's model against the list, so a session on an agent
+  does not check a session's model against a list, so a session on an agent
   profile accepts any id.
-  [`child_models`](../apps/albedo/src/albedo/session/child_models.gleam) does
-  check it, so a child or a switched session takes the profile's `model` or a
-  listed id.
 - **Model facts.** The catalog answers a lookup at no endpoint for an id that an
   `acp` profile lists or has as its `model`. The answer holds the efforts below
   and no window, output limit, modalities or default effort, because those
-  belong to the agent. A provider's own catalog is asked first, so another
-  catalog's facts for the same id do not reach an agent profile. The extension
-  is registered after every other catalog, so it never answers ahead of a
-  catalog that knows the model.
+  belong to the agent. A provider's own catalog is asked first, and the
+  extension is registered after every other catalog, so it never answers ahead
+  of a catalog that knows the model.
 - **Efforts.** Its `ProfileModelPlugin` accepts `low`, `medium`, `high`, and
   `xhigh` for every model on an `acp` profile. They are the values of the
-  `thought_level` option of `agy acp`. The default effort is unknown, so an
-  `inherit` or `default` choice resolves to no effort.
+  `thought_level` option of `agy acp`.
 
 [`session_provider.configured_agent`](../apps/albedo/src/albedo/session/session_provider.gleam)
 resolves the agent of a session from its saved profile. It returns `Ok(None)`
@@ -254,10 +294,14 @@ for an ordinary provider profile, and otherwise an `AgentChoice`:
   asks only the extensions the session enables, so a session that disables `acp`
   gets `Ok(None)` and then the usual provider error.
 - `model` is the session's model.
-- `effort` is the session's effort as `runtime.resolve_effort` resolves it,
-  moved to the nearest level the profile accepts (`types.nearest_effort`). Its
-  `types.effort_name` is the value of the agent's `thought_level` option. `None`
-  keeps the agent's own level.
+- `effort` is the session's effort as `runtime.decide_effort` resolves it with
+  no catalog default, moved to the nearest level the profile accepts
+  (`types.nearest_effort`). An agent's default level is its own, so an `inherit`
+  or `default` choice resolves to none whatever another catalog says of the same
+  model id. Its `types.effort_name` is the value of the agent's `thought_level`
+  option. `None` keeps the agent's own level.
+- `command` is the profile's `agent.command` as saved, which `offers` keeps
+  beside what the agent reported.
 - `fallback` is the decoded profile that `agent.fallback` names. It must be a
   usable saved profile whose extension contributes no `AgentPlugin`.
 

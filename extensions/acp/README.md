@@ -29,7 +29,10 @@ models and efforts.
   `ModelCatalog.list` receives the extension and an endpoint, not a profile, so
   two `acp` profiles for different agents list each other's ids. A lookup
   answers only for an id an `acp` profile lists or has as its `model`, with the
-  efforts below and no limits. Both read `config.json` in `settings.home()`.
+  efforts below and no limits. Both read `config.json` in `settings.home()`. A
+  caller that names a profile, such as the model picker, gets what that
+  profile's agent reported instead, which the daemon keeps
+  ([agent profiles](../../robot-docs/models.md#what-the-agent-reported)).
 - `ProfileModelPlugin` accepts `low`, `medium`, `high`, and `xhigh` for every
   model, the values of `agy acp`'s `thought_level` option.
 - `ModelProviderPlugin` resolves an upstream whose `stream` fails with

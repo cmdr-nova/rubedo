@@ -12,7 +12,16 @@ tool over MCP, and with `agy` it has no other tool.
 
 ## Add an agent profile
 
-Add a profile to `providers` in `config.json` in the Albedo home:
+In the terminal, open `/accounts` and choose **Coding agent**, then
+**Antigravity CLI** or **ACP agent**. Name the setup, fill in the form, press
+Ctrl+S, and pick the model new sessions start with. In the web client, open
+settings, then **providers**, and choose **Coding agent**. Both list a saved
+setup under **advanced**, where its **agent** form edits it.
+
+The form holds the fields below. Its environment takes `KEY=value` or
+`KEY=$VAR`, which reads `VAR` from the daemon's environment.
+
+The same profile in `providers` in `config.json` in the Albedo home:
 
 ```json
 {
@@ -50,21 +59,24 @@ Add a profile to `providers` in `config.json` in the Albedo home:
 - **`mode`** is the agent's mode, such as `default` or `plan` for `agy`. Without
   it the agent keeps its own.
 - **`flavor`** is `antigravity` for `agy`. Leave it out for any other agent.
-- **`models`** lists the model ids the agent offers, which the model picker then
-  shows. Without it the profile offers only its own `model`.
+- **`models`** lists the model ids the picker offers before the agent has run.
+  Without it the profile offers only its own `model` until then.
 - **`fallback`** names another profile of yours, which must be an ordinary
   provider profile. Titles and side questions use it, with its own model.
   Without one a session on the profile gets no generated title, and a side
   question fails.
 
-The settings pages do not edit `agent` yet. They keep it when you change the
-profile's other fields.
-
 ## Choose a model and reasoning effort
 
-Pick any model the profile lists. Reasoning effort is `low`, `medium`, `high`,
-or `xhigh`, which the agent takes as its thinking level. Leave effort on
-automatic to keep the agent's own level.
+An agent says which models it has when it opens its first conversation. From
+then on the model picker (`/model`, or the picker under the composer in the web
+client) lists the agent's own models under the names it gives them, and each
+model offers the thinking levels the agent listed for it. Albedo remembers the
+list for the profile across restarts. Before the first turn the picker lists the
+profile's `models`.
+
+Reasoning effort is `low`, `medium`, `high`, or `xhigh`, which the agent takes
+as its thinking level. Leave effort on automatic to keep the agent's own level.
 
 ## What a session on an agent profile does
 

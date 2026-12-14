@@ -274,8 +274,22 @@ account, and a service with two or more accounts numbers them and shows its
 rotation mode on the section rule.
 
 With no accounts, keys, or setups, the screen shows first-run choices from the
-daemon's model sign-ins followed by **API key or endpoint**. In `/accounts`,
-**tool sign-ins** opens service accounts when a service is available.
+daemon's model sign-ins followed by **API key or endpoint** and **Coding
+agent**. In `/accounts`, **tool sign-ins** opens service accounts when a service
+is available.
+
+**Coding agent** lists the [external agents](acp-client.md) a setup can start:
+**Antigravity CLI**, which starts from `agy acp` and the model ids in
+`agyModels`, and **ACP agent** for any other program. Both are `customProviders`
+rows with an `Agent`, so they ask for a name and then open
+[`agentForm`](../cli/internal/tui/login_agent.go) (`StepAgent`) instead of an
+endpoint and a key. The form holds the profile's whole
+[`agent` object](settings.md#agent-launch-on-a-profile) on one screen. Ctrl+S
+checks it. A new setup then asks for its model, among the ids the form lists or
+typed when it lists none, and is saved with it. An edited setup is saved as the
+form stands. No step signs in, and the form says the agent does that itself. The
+setups list shows the same two rows under **coding agents**, and editing a saved
+agent setup reopens the form.
 
 Press Enter to start sign-in or renew an account that needs it. The row stays in
 its section while sign-in runs. For a device grant, confirm the displayed code

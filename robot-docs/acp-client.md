@@ -21,6 +21,7 @@ the daemon means an editor-attached session.
 | [`connection`](../apps/albedo/src/albedo/acp_client/connection.gleam)                | One agent process and the JSON-RPC conversation over its stdio                          |
 | [`keeper`](../apps/albedo/src/albedo/acp_client/keeper.gleam)                        | One session's agent across turns: its process, its conversation and its settings        |
 | [`options`](../apps/albedo/src/albedo/acp_client/options.gleam)                      | Which `session/set_config_option` requests a conversation needs                         |
+| [`offers`](../apps/albedo/src/albedo/acp_client/offers.gleam)                        | The models and thought levels an agent reported, kept by profile                        |
 | [`agent_file`](../apps/albedo/src/albedo/acp_client/agent_file.gleam)                | The agent definition Antigravity is launched with, and its manifest entry               |
 | [`prompt`](../apps/albedo/src/albedo/acp_client/prompt.gleam)                        | A turn's prompt blocks, and the earlier conversation as text                            |
 | [`driver`](../apps/albedo/src/albedo/acp_client/driver.gleam)                        | One turn: stored rows, live output, python calls, steering, permission answers, stop    |
@@ -82,9 +83,13 @@ Each turn's worker calls `keeper.open(keeper, spec)`. The keeper then:
    `session/resume` with the MCP address again. An agent that refuses the resume
    gets a new conversation instead.
 4. Opens a new conversation with `session/new` otherwise.
-5. Sends `session/set_config_option` for each setting that differs
+5. Hands the options the agent reported for the conversation to `spec.offered`,
+   which records [what the agent offers](models.md#what-the-agent-reported) for
+   the profile. This comes before any setting is sent, so a turn whose model the
+   agent refuses still learns the list.
+6. Sends `session/set_config_option` for each setting that differs
    (`options.changes`), one at a time, reading the options the agent reports
-   back.
+   back and handing each report to `spec.offered` too.
 
 The keeper ends its agent when the session actor exits (unload, close, deletion
 or daemon drain), when `keeper.close` is called, and when a later launch
@@ -336,6 +341,29 @@ route is the extension's upstream, whose `stream` returns `types.Unsupported`.
 
 `session_provider.configured_client` returns the route's upstream. Clip
 admission and `/shake` read its image limits.
+
+## In the clients
+
+A client needs no code of its own for an agent session. It reads the same rows
+and settings as for a model's session:
+
+- **Setup.** The terminal's `/accounts` and the web client's providers page
+  create and edit an agent profile through the
+  [`providers` settings](settings.md#agent-launch-on-a-profile). See the
+  [terminal accounts screen](tui.md#accounts) and the
+  [web accounts page](web.md#accounts-rotation-and-sign-in).
+- **Model picker.** `GET /models?provider_profile=<name>` answers
+  [what the agent reported](models.md#what-the-agent-reported), so both pickers
+  list the agent's own models and each model's levels.
+- **Tool calls.** A call of the agent's own tool is a tool row under the agent's
+  name for it, with the agent's `title` and a `failed` status when the agent
+  said so. The terminal shows the title beside the name (`toolSummary` and
+  `toolCardHeader`), and the web client's
+  [`ToolStep`](../web/src/lib/chat/ToolStep.svelte) marks the failure from
+  `tool.status`, since such a call has no cell result that says it. A `python`
+  call is an ordinary cell.
+- **Usage.** The footer and the context inspector show the tokens the agent
+  reported and no cost.
 
 ## Restart
 
