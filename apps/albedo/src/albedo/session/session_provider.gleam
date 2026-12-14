@@ -11,6 +11,7 @@ import albedo/runtime
 import albedo/session/session_configuration
 import albedo/session/session_history
 import albedo/session/session_state
+import albedo/storage/agent_conversations
 import albedo_model as albedo_types
 import albedo_sdk/extension
 import albedo_sdk/profiles as configuration
@@ -564,7 +565,18 @@ pub fn read_compact_at(
       state.info.model,
       endpoint,
     )
-  let model_window = selection.window(state.info.model, info)
+  // An agent names its window when it reports on a conversation, which no
+  // catalog knows.
+  let model_window =
+    selection.window(state.info.model, info)
+    |> option.lazy_or(fn() {
+      case agent_conversations.load(runtime.ledger(state.host), state.info.id) {
+        Ok(option.Some(agent_conversations.Conversation(profile:, context:, ..)))
+          if profile == state.info.provider
+        -> option.map(context, fn(context) { context.size })
+        _ -> option.None
+      }
+    })
   let effective = option.or(session_window, model_window)
   let #(source, message) = case session_window, model_window {
     option.Some(tokens), option.Some(default_tokens) -> #(

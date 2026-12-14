@@ -279,6 +279,21 @@ fn turn(harness: Harness, text: String) -> Nil {
   io.println("turn done: " <> text)
 }
 
+/// Whether the inspector shows `wanted` as the request's size while the
+/// session's turn is still running.
+fn running_size(harness: Harness, wanted: size.Total, tries: Int) -> Bool {
+  let assert Ok(inspected) = session.prepared_context(harness.session, None)
+  let shown = context_snapshot.request_size(inspected) == Some(wanted)
+  case h.session_summary(harness).status.phase, shown, tries {
+    session_activity.Idle, _, _ | _, False, 0 -> False
+    _, True, _ -> True
+    _, False, _ -> {
+      process.sleep(50)
+      running_size(harness, wanted, tries - 1)
+    }
+  }
+}
+
 fn rest(harness: Harness, tries: Int) -> Nil {
   case h.session_summary(harness).status.phase, tries {
     session_activity.Idle, _ -> Nil
@@ -600,8 +615,27 @@ pub fn isolated() -> Nil {
   assert !string.contains(earlier, "OLD1-zq")
   io.println("folded before the agent read it")
 
+  // While a cell of a turn still runs, the inspector already shows the size
+  // the agent reported for the turn. Once the turn ends it holds the rows
+  // the turn wrote, the cell's result among them, and the session's window
+  // is the one the agent named.
+  let c = begin(host, home, workspace, "c", "agent", "small")
+  let _ = h.say(c, "python await asyncio.sleep(3); print(7)")
+  assert running_size(c, size.Total(40_000, False, 0, None), 400)
+  rest(c, 1200)
+  let assert Ok(ended) = session.prepared_context(c.session, None)
+  let assert Some([_]) = context_snapshot.retained_tool_calls(ended)
+  let assert Ok(window) = session.read_compact_at(c.session)
+  assert json.parse(
+      json.to_string(window),
+      decode.at(["model_context_tokens"], decode.int),
+    )
+    == Ok(200_000)
+  io.println("inspected mid-turn")
+
   session.close(a.session)
   session.close(b.session)
+  session.close(c.session)
   runtime.stop(host)
   list.each([workspace, peer], scratch.cleanup)
 }

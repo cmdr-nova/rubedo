@@ -231,8 +231,22 @@ fn converse(
   let from = handoff(turn, spec, instructions, opened.about.pictures)
   use Handed(opened, earlier, shown) <- result.try(handed(from, opened, before))
   let own = list.append(turn.inputs, added)
-  let holds = request(from, shown, own)
-  turn.observed(holds, shown.observation, shown.compacted)
+  // A conversation that holds the session's turns was measured by its agent
+  // when it last reported, which a session without a strategy shows.
+  let begun = case shown.observation, opened.fresh, opened.context {
+    None, False, Some(context) -> Some(sized(None, context))
+    observation, _, _ -> observation
+  }
+  turn.observed(request(from, shown, own), begun, shown.compacted)
+  // The request the inspector reads, as the agent's report sizes it: what
+  // the conversation was handed, and the rows the turn has written since.
+  let inspect = fn(context) {
+    turn.observed(
+      request(from, shown, list.append(own, written(turn, upper))),
+      Some(sized(shown.observation, context)),
+      False,
+    )
+  }
   let takes = prompt.takes(opened.about)
   case prompt.blocks(own, takes) {
     [] -> Error(RunFailed("the turn opened with nothing to send its agent"))
@@ -262,6 +276,7 @@ fn converse(
             context: fn(used, size) {
               keeper.reported(turn.keeper, Context(used, size))
               process.send(reports, Context(used, size))
+              inspect(Context(used, size))
             },
             options: keeper.noticed(turn.keeper, _),
             doubted: keeper.doubt(turn.keeper, _),
@@ -278,10 +293,12 @@ fn converse(
           ),
         )
       settle(turn)
-      // The agent's last report is what its conversation holds now.
+      // The agent's last report is what its conversation holds now, with
+      // the rows written after it. This also undoes what the answer's usage
+      // did to the size: an agent counts a prompt's tokens over every request
+      // it made for it, which is no one request's input.
       case newest(reports, None) {
-        Some(context) ->
-          turn.observed(holds, Some(sized(shown.observation, context)), False)
+        Some(context) -> inspect(context)
         None -> Nil
       }
       case ended, process.receive(left, 0) {
@@ -754,7 +771,7 @@ fn request(
     turn.choice.model,
     turn.choice.effort,
     turn.tools.prepared,
-    types.any_images,
+    turn.upstream.images,
     provider_request.kernel_prompt(turn.tools.prepared),
     result_view.fresh(),
     provider_request.stamped_entries(list.append(shown.inputs, own), None),
@@ -766,8 +783,21 @@ fn sized(
   observation: Option(compaction.Observation),
   context: agent_conversations.Context,
 ) -> compaction.Observation {
-  let size = Some(size.total([size.Measured(context.used, size.ReportedUsage)]))
+  let reported = size.total([size.Measured(context.used, size.ReportedUsage)])
+  let size = Some(reported)
   case observation {
+    // The strategy described the size it estimated, which the report
+    // replaces.
+    Some(compaction.Observation(size: Some(estimated), ..) as observation) ->
+      compaction.Observation(
+        ..observation,
+        size:,
+        source: string.replace(
+          observation.source,
+          size.describe_total(estimated),
+          size.describe_total(reported),
+        ),
+      )
     Some(observation) -> compaction.Observation(..observation, size:)
     None ->
       compaction.Observation(
@@ -782,6 +812,23 @@ fn sized(
         after_items: None,
       )
   }
+}
+
+/// The rows the turn has written since it opened at `upper`, as a request
+/// carries them. Nothing when they cannot be read.
+fn written(turn: Turn, upper: Int) -> List(types.Input) {
+  let ledger = runtime.ledger(turn.tools.host)
+  conversation.committed_snapshot(ledger, turn.session)
+  |> result.try(fn(boundary) {
+    conversation.load_entries_between(
+      ledger,
+      turn.session,
+      upper,
+      boundary.upper,
+    )
+  })
+  |> result.map(request_inputs)
+  |> result.unwrap([])
 }
 
 /// The last value waiting on `reports`.

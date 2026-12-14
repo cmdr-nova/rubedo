@@ -343,11 +343,28 @@ nothing to the session's spend, while [usage totals](provider-requests.md) count
 their tokens. The answer's row carries the same usage for the footer.
 
 `session_agent` records a [context snapshot](context.md) at the start of each
-turn and again at its end. Its sections are the instructions, the python tool
-and the session's history as the strategy shows it with the turn's rows: what a
-new conversation would be handed, not a copy of what the agent holds. Its size
-is the agent's own report once the agent has made one. A session whose history
-was evicted reads as not prepared until its next turn.
+turn, again each time the agent reports what its conversation holds
+(`usage_update`), and at the turn's end. Its sections are the instructions, the
+python tool and the session's history as the strategy shows it, with the rows
+the turn has written so far: what a new conversation would be handed, not a copy
+of what the agent holds. So a cell that reads `commands.context()` sees the
+turn's own rows and the size the agent last reported.
+
+- **Size.** The agent's report is the size, as `reported_usage`. A conversation
+  that holds the session's turns starts a turn at its last saved report, and a
+  strategy's description of an estimate is replaced with the report's.
+- **Request tokens.** `provider_input_tokens` stays empty. An agent counts a
+  prompt's tokens over every request it made for it, so no figure is one
+  request's input. The usage an answer carries would otherwise replace the size,
+  which is why the turn's end records the report again.
+- **Media.** Pictures and clips are priced on the route's own limits, so
+  `media_tokens` counts the clips a Gemini model on `agy` is sent.
+- **Window.** `/compact-at` and the snapshot's `window` fall back to the size
+  the agent named for the saved conversation, since no catalog lists an agent's
+  model.
+
+A session whose history was evicted reads as not prepared until its next turn,
+and so does an agent session after a daemon restart.
 
 ## Compaction
 
