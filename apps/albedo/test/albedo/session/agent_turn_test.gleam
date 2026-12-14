@@ -1,0 +1,368 @@
+//// A session on an `acp` profile, with the real runtime, session actor,
+//// store, python kernel and MCP route, and a Python peer for the agent.
+//// It catches the wiring no unit sees: a turn that reaches albedo's own
+//// model loop instead of the agent, rows committed out of order, an agent
+//// started again each turn, history a new conversation is not given, a
+//// restart that resumes what only the agent could continue, and requests
+//// outside a turn that reach the agent's stub instead of the fallback.
+//// The listener's port and the kernel budget are VM-wide, so it runs in a
+//// VM of its own.
+
+import albedo/acp_client/bridge
+import albedo/composition/extensions
+import albedo/history/conversation
+import albedo/http/http_agent_mcp
+import albedo/lifecycle/host_install
+import albedo/lifecycle/host_memory
+import albedo/lifecycle/lifecycle
+import albedo/runtime
+import albedo/session
+import albedo/session/session_activity
+import albedo/session/session_configuration as config
+import albedo/session/session_fixture
+import albedo/storage/agent_conversations
+import albedo/support/agent_peer
+import albedo/support/fresh_vm
+import albedo/support/scratch
+import albedo/support/turn_harness.{type Harness, Harness} as h
+import albedo_env
+import albedo_ext_acp
+import albedo_file
+import albedo_model as types
+import albedo_property
+import albedo_protect
+import albedo_sdk/extension
+import albedo_sdk/history
+import albedo_sdk/message_content
+import albedo_sdk/session_info
+import albedo_sdk/storage
+import gleam/bit_array
+import gleam/dynamic/decode
+import gleam/erlang/process.{type Subject}
+import gleam/io
+import gleam/json
+import gleam/list
+import gleam/option.{None, Some}
+import gleam/string
+import mist
+
+pub fn an_agent_profile_runs_its_turns_through_the_agent_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(300)
+  let home = scratch.directory("albedo-agent-turn-")
+  use <- albedo_protect.finally(after: fn() { scratch.cleanup(home) })
+  fresh_vm.run("'albedo@session@agent_turn_test':isolated()", [
+    #("ALBEDO_HOME", home),
+    #("HOME", home),
+  ])
+}
+
+/// What the fallback provider was asked: whether for a title, and for which
+/// model.
+type Asked =
+  #(Bool, String)
+
+/// An ordinary provider, which answers every request and reports it.
+fn native(asked: Subject(Asked)) -> extension.Extension {
+  let upstream =
+    extension.Upstream(
+      endpoint: "native",
+      protocol: types.Responses,
+      stream: fn(request, on_event) {
+        let title = h.is_title(request)
+        process.send(asked, #(title, request.model))
+        let body = case title {
+          True -> "A title"
+          False -> "native answer"
+        }
+        let _ = on_event(types.TextDelta(0, 0, body))
+        Ok(h.text_turn(body))
+      },
+      explain: fn(_) { None },
+      account: fn() { None },
+      cache_marks: fn(_) { [] },
+      images: types.any_images,
+      output: extension.NoCeiling,
+      resolved_effort: None,
+      model_info: None,
+      count: None,
+      files: None,
+    )
+  extension.Extension(
+    "native",
+    "an ordinary provider for the agent turn test",
+    [],
+    [
+      extension.ModelProviderPlugin(extension.ModelProvider(
+        "native",
+        fn(context) {
+          case context.provider == "native" {
+            True -> Some(Ok(upstream))
+            False -> None
+          }
+        },
+        None,
+      )),
+    ],
+    extension.no_initialise,
+    tables: [],
+    uses: [],
+  )
+}
+
+fn begin(
+  host: runtime.Runtime,
+  home: String,
+  workspace: String,
+  id: String,
+  profile: String,
+  model: String,
+  effort: option.Option(String),
+) -> Harness {
+  let info =
+    session_info.Info(
+      id,
+      "agent turn",
+      workspace,
+      profile,
+      model,
+      types.Responses,
+      session_info.Idle,
+      None,
+      effort,
+      False,
+      None,
+      None,
+      None,
+    )
+  let assert Ok(_) = conversation.create(runtime.ledger(host), info)
+  let assert Ok(worker) = session.start(host, info, home)
+  Harness(host, home, workspace, id, process.new_subject(), worker)
+}
+
+/// Waits for the turn `text` opens to end. It prints as it waits, since the
+/// VM that started this one gives up on a silent one.
+fn turn(harness: Harness, text: String) -> Nil {
+  let _ = h.say(harness, text)
+  rest(harness, 1200)
+  io.println("turn done: " <> text)
+}
+
+fn rest(harness: Harness, tries: Int) -> Nil {
+  case h.session_summary(harness).status.phase, tries {
+    session_activity.Idle, _ -> Nil
+    _, 0 -> panic as "the session did not come to rest"
+    _, _ -> {
+      case tries % 50 {
+        0 -> io.println("waiting")
+        _ -> Nil
+      }
+      process.sleep(100)
+      rest(harness, tries - 1)
+    }
+  }
+}
+
+fn stage(harness: Harness) -> session_info.Stage {
+  let assert Ok(info) =
+    history.get(storage.host(runtime.ledger(harness.host)), harness.id)
+  info.stage
+}
+
+/// The text blocks of each prompt the peer was sent, oldest first.
+fn prompts(peer: String) -> List(List(String)) {
+  agent_peer.heard(peer)
+  |> list.filter(fn(message) { message.0 == "session/prompt" })
+  |> list.map(fn(message) {
+    let assert Ok(blocks) =
+      decode.run(
+        message.1,
+        decode.at(
+          ["prompt"],
+          decode.list(decode.optionally_at(["text"], "", decode.string)),
+        ),
+      )
+    blocks
+  })
+}
+
+fn count(peer: String, method: String) -> Int {
+  list.count(agent_peer.methods(peer), fn(heard) { heard == method })
+}
+
+fn said(entry_input: types.Input) -> String {
+  message_content.visible_assistant_text(entry_input) |> option.unwrap("")
+}
+
+fn configure(harness: Harness, profile: String, model: String) -> Nil {
+  let assert Ok(captured) =
+    conversation.capture(runtime.ledger(harness.host), harness.id)
+  let current = captured.configuration
+  let assert Ok(_) =
+    session.change_configuration(
+      harness.session,
+      config.Version(current.revision, current.family.revision),
+      config.Patch(
+        name: None,
+        provider_profile: Some(profile),
+        model: Some(model),
+        effort: None,
+        fast: None,
+        cyber_access: None,
+        context_window: None,
+        pinned: None,
+        archived: None,
+        pin_before: None,
+        selection: config.SelectionPatch(None, None, None, None),
+        catalog_revision: None,
+        prompts: None,
+        assistant_name: None,
+      ),
+      None,
+    )
+  Nil
+}
+
+fn profile(fields: List(#(String, json.Json))) -> json.Json {
+  json.object([#("protocol", json.string("responses")), ..fields])
+}
+
+/// Runs in the VM `an_agent_profile_runs_its_turns_through_the_agent_test_`
+/// starts.
+pub fn isolated() -> Nil {
+  host_install.install()
+  let home = albedo_env.get("ALBEDO_HOME")
+  let workspace = scratch.directory("albedo-agent-workspace-")
+  let peer = scratch.directory("albedo-agent-peer-")
+  host_memory.set_kernel_budget(256 * 1024)
+  let assert Ok(Nil) = albedo_file.ensure_directory(home <> "/kernels")
+  let launch = agent_peer.launch(peer, [])
+  let config =
+    json.object([
+      #("active", json.string("agent")),
+      #(
+        "providers",
+        json.object([
+          #(
+            "agent",
+            profile([
+              #("extension", json.string("acp")),
+              #("model", json.string("small")),
+              #(
+                "agent",
+                json.object([
+                  #(
+                    "command",
+                    json.array(
+                      [launch.executable, ..launch.arguments],
+                      json.string,
+                    ),
+                  ),
+                  #(
+                    "env",
+                    json.object([
+                      #("PEER_DIR", json.string(peer)),
+                      #("PEER_RESUMES", json.string("1")),
+                    ]),
+                  ),
+                  #("models", json.array(["small", "large"], json.string)),
+                  #("fallback", json.string("plain")),
+                ]),
+              ),
+            ]),
+          ),
+          #(
+            "plain",
+            profile([
+              #("extension", json.string("native")),
+              #("model", json.string("plain-model")),
+            ]),
+          ),
+        ]),
+      ),
+    ])
+  let assert Ok(Nil) =
+    albedo_file.write_private(
+      home <> "/config.json",
+      bit_array.from_string(json.to_string(config)),
+    )
+  let asked = process.new_subject()
+  let installed = [native(asked), albedo_ext_acp.extension()]
+  let assert Ok(host) =
+    runtime.start_with_config(
+      home <> "/albedo.db",
+      extensions.Config(installed, ["native", "acp"]),
+    )
+  session_fixture.initialise(host)
+  let ledger = runtime.ledger(host)
+  let assert Ok(port) = lifecycle.free_port()
+  let assert Ok(_) =
+    mist.new(http_agent_mcp.route)
+    |> mist.bind("127.0.0.1")
+    |> mist.port(port)
+    |> mist.start
+  bridge.publish(port)
+
+  // A turn goes to the agent, whose python call runs in the session's
+  // kernel, and its rows land in the order they happened.
+  let a = begin(host, home, workspace, "a", "agent", "large", Some("high"))
+  turn(a, "python print(6*7)")
+  let assert [
+    types.User("python print(6*7)"),
+    types.Replay(_) as called,
+    types.ToolOutput(_, output, _),
+    answer,
+  ] = list.map(h.transcript(a), fn(entry) { entry.input })
+  let assert [types.ToolCall(_, "python", _)] = message_content.calls(called)
+  assert string.contains(output, "42")
+  assert said(answer) == "it printed 42"
+  assert stage(a) == session_info.Idle
+  // The agent was started once, held to the session's model and effort, and
+  // told albedo's instructions ahead of the prompt, since it takes no
+  // system prompt. A new session has no earlier conversation to give.
+  assert agent_peer.methods(peer)
+    == [
+      "initialize",
+      "session/new",
+      "session/set_config_option",
+      "session/set_config_option",
+      "session/prompt",
+    ]
+  let assert [[instructions, "python print(6*7)"]] = prompts(peer)
+  assert string.contains(instructions, "MCP tool `python`")
+  let assert Ok(Some(kept)) = agent_conversations.load(ledger, "a")
+  assert kept.profile == "agent"
+
+  // The next turn is one more prompt in the same conversation.
+  turn(a, "hello")
+  let assert Ok(last) = list.last(h.transcript(a))
+  assert said(last.input) == "heard hello"
+  let assert [_, ["hello"]] = prompts(peer)
+  assert count(peer, "session/new") == 1
+
+  // A session that already has history gives it to the conversation the
+  // agent opens, ahead of the first prompt.
+  let b = begin(host, home, workspace, "b", "plain", "plain-model", None)
+  turn(b, "first")
+  configure(b, "agent", "small")
+  turn(b, "second")
+  let assert Ok([_, earlier, "second"]) = list.last(prompts(peer))
+  assert string.contains(earlier, "earlier-conversation")
+  assert string.contains(earlier, "first")
+  assert string.contains(earlier, "native answer")
+  assert !string.contains(earlier, "second")
+  assert count(peer, "session/new") == 2
+  // A profile change ends the agent's conversation: turns another profile
+  // ran are not in it, so coming back opens a new one from the transcript.
+  configure(b, "plain", "plain-model")
+  assert agent_conversations.load(ledger, "b") == Ok(None)
+  configure(b, "agent", "small")
+  turn(b, "third")
+  let assert Ok([_, earlier, "third"]) = list.last(prompts(peer))
+  assert string.contains(earlier, "heard second")
+  assert count(peer, "session/new") == 3
+
+  session.close(a.session)
+  session.close(b.session)
+  runtime.stop(host)
+  list.each([workspace, peer], scratch.cleanup)
+}

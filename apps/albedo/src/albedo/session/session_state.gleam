@@ -1,5 +1,6 @@
 //// Actor-owned session data and its bounded event stream.
 
+import albedo/acp_client/keeper
 import albedo/commands/shell_commands
 import albedo/composition/selection
 import albedo/context/provider_request
@@ -116,6 +117,9 @@ pub type State(message) {
     finishing: Bool,
     /// Agent close waits for cancellation and durable turn completion.
     pending_agent_close: Option(message),
+    /// The external agent that runs this session's turns, once a turn
+    /// needed one (`session_agent`).
+    agent: Option(keeper.Keeper),
     active_submissions: List(Submission),
     sequence: Int,
     events: event_buffer.Buffer,

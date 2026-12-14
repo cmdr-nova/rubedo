@@ -196,6 +196,7 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
     admitting: 0,
     finishing: False,
     pending_agent_close: None,
+    agent: None,
     active_submissions: [],
     sequence: 0,
     events: event_buffer.new(),

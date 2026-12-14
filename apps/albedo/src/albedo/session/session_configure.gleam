@@ -8,6 +8,7 @@ import albedo/history/conversation
 import albedo/observation/bus
 import albedo/refusal.{type Refusal}
 import albedo/runtime
+import albedo/session/session_agent
 import albedo/session/session_configuration as config
 import albedo/session/session_configure_choices
 import albedo/session/session_extensions
@@ -370,6 +371,11 @@ fn apply_saved_configuration(
         state.info.provider,
       ))
     False -> state.history
+  }
+  // An agent holds a conversation only for the profile that names it.
+  let state = case saved.provider_profile == state.info.provider {
+    True -> state
+    False -> session_agent.release(state)
   }
   let state =
     session_state.State(

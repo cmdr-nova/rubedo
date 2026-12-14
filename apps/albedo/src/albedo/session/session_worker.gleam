@@ -739,6 +739,7 @@ fn compact(
           reply,
           turn.CompactionReport(..report, effective_strategy: Some(strategy)),
         ),
+        session_run.ModelLoop,
         run_id,
         signals,
       ))
@@ -980,6 +981,7 @@ pub fn start_summary(
           client,
           session_run.Given(inputs),
           turn.Summary(instructions, last, out),
+          session_run.ModelLoop,
           mail.new_id(),
           signals.run_messages,
         )

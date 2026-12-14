@@ -846,6 +846,7 @@ fn initialise_session(
       admitting: 0,
       finishing: False,
       pending_agent_close: None,
+      agent: None,
       active_submissions: [],
       sequence: 0,
       events: event_buffer.new(),

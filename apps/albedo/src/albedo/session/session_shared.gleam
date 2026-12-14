@@ -536,6 +536,7 @@ pub fn start_worker(
   client: extension.Upstream,
   history: session_run.History,
   work: turn.Work,
+  driver: session_run.Driver,
   run_id: String,
   signals: Signals(message),
 ) -> State(message) {
@@ -551,6 +552,7 @@ pub fn start_worker(
     client,
     history,
     work,
+    driver,
     run_id,
     signals.run_messages,
   )

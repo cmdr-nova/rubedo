@@ -1,14 +1,18 @@
 //// The worker executes model/tool work; the session actor owns its protocol.
 
+import albedo/acp_client/keeper
 import albedo/history/conversation
 import albedo/kernel/result_view
 import albedo/model_loop/history_prefix
 import albedo/model_loop/loop
 import albedo/model_loop/repetition
+import albedo/model_loop/tool_step
 import albedo/observation/context_snapshot
 import albedo/observation/events
 import albedo/runtime
+import albedo/session/session_agent
 import albedo/session/session_history
+import albedo/session/session_provider
 import albedo/session/session_state
 import albedo/session/session_submission
 import albedo/session/turn
@@ -504,6 +508,14 @@ fn delivery_client(
   })
 }
 
+/// Who runs a turn's work.
+pub type Driver {
+  /// Albedo's own model loop, through the session's provider.
+  ModelLoop
+  /// The external agent the session's profile names.
+  Agent(session_provider.AgentChoice)
+}
+
 /// What a run's worker sends the model as history.
 pub type History {
   /// Entries the session projected before starting it.
@@ -519,12 +531,22 @@ pub fn start(
   client: extension.Upstream,
   history: History,
   work: turn.Work,
+  driver: Driver,
   run_id: String,
   messages: Messages(message),
 ) -> session_state.State(message) {
   let state = case work {
     turn.Turn(..) -> session_submission.membership(state, run_id)
     _ -> state
+  }
+  // Only a turn reaches the agent: a compaction or a summary is albedo's own
+  // request, whoever runs the turns.
+  let #(state, agent) = case driver, work {
+    Agent(choice), turn.Turn(..) -> {
+      let #(state, keeper) = session_agent.keeper(state)
+      #(state, Some(#(choice, keeper)))
+    }
+    _, _ -> #(state, None)
   }
   let owner = state.self
   let ledger = runtime.ledger(state.host)
@@ -540,6 +562,12 @@ pub fn start(
   // copies everything its closure references, and the session state carries
   // the loaded transcript.
   let worker = turn_loop(state, prepared, client, run_id, messages, stop, work)
+  let agent =
+    option.map(agent, fn(agent) {
+      agent_turn(state, worker, agent.0, agent.1, fn(receipts) {
+        report(owner, messages.shell_delivery(run_id, receipts, _))
+      })
+    })
   let opening =
     Opening(protocol, state.held_prefix, fn(prefix) {
       report(owner, messages.prefix(run_id, prefix, _))
@@ -551,7 +579,7 @@ pub fn start(
         owner,
         messages.finished(
           run_id,
-          execute_work(worker, work, history, stop, opening),
+          execute_work(worker, work, history, stop, opening, agent),
         ),
       )
     })
@@ -691,12 +719,67 @@ type Opening {
   )
 }
 
+/// What an agent turn's worker runs on. Like `turn_loop`'s closures it
+/// captures fields, never `state`.
+fn agent_turn(
+  state: session_state.State(message),
+  worker: loop.Loop,
+  choice: session_provider.AgentChoice,
+  keeper: keeper.Keeper,
+  delivered: fn(List(String)) -> Nil,
+) -> session_agent.Turn {
+  let ledger = runtime.ledger(state.host)
+  let session = state.info.id
+  session_agent.Turn(
+    choice:,
+    keeper:,
+    home: state.home,
+    session:,
+    cwd: state.info.cwd,
+    profile: state.info.provider,
+    protocol: state.info.protocol,
+    inputs: session_submission.inputs(state.active_submissions),
+    tools: tool_step.ToolStep(
+      host: worker.host,
+      prepared: worker.prepared,
+      acquire: worker.acquire,
+      // The agent reads a result's pictures itself, at any size.
+      images: types.any_images,
+      generation: worker.generation,
+      run_id: worker.run_id,
+      progress_running: worker.progress_running,
+      progress_finish: worker.progress_finish,
+      commit: worker.commit,
+      publish: worker.publish,
+    ),
+    drain_steering: worker.drain_steering,
+    // A shell command's receipt is delivered once the agent is sent it, as
+    // `delivery_client` settles it for a model request.
+    sent: fn(inputs) {
+      let receipts =
+        conversation.pending_shell_receipts(ledger, session)
+        |> result.unwrap([])
+        |> list.filter_map(fn(receipt) {
+          case list.contains(inputs, types.User(receipt.0)) {
+            True -> Ok(receipt.1)
+            False -> Error(Nil)
+          }
+        })
+      case receipts {
+        [] -> Nil
+        _ -> delivered(receipts)
+      }
+    },
+  )
+}
+
 fn execute_work(
   worker: loop.Loop,
   work: turn.Work,
   history: History,
   stop: turn.Latch,
   opening: Opening,
+  agent: Option(session_agent.Turn),
 ) -> Result(Option(String), loop.Failure) {
   let given = case history {
     Given(inputs) -> inputs
@@ -710,9 +793,11 @@ fn execute_work(
     // The session opens the turn once its inputs are committed; the
     // history read then is at least that commit's.
     turn.Turn(..) ->
-      case turn.await_open(stop), history {
-        Some(_), Given(inputs) -> loop.run(worker, worker.run_id, inputs, 0)
-        Some(upper), ThroughOpening -> {
+      case turn.await_open(stop), history, agent {
+        Some(upper), _, Some(agent) -> session_agent.run(agent, upper)
+        Some(_), Given(inputs), None ->
+          loop.run(worker, worker.run_id, inputs, 0)
+        Some(upper), ThroughOpening, None -> {
           // Without a horizon the turn reads the whole history, as it would
           // anyway: a failed read of one costs only that.
           let cut =
@@ -744,7 +829,7 @@ fn execute_work(
             0,
           )
         }
-        None, _ -> Error(loop.RunFailed("cancelled before the turn began"))
+        None, _, _ -> Error(loop.RunFailed("cancelled before the turn began"))
       }
     // A background call never starts here; start_background owns it.
     turn.Background(_) ->
