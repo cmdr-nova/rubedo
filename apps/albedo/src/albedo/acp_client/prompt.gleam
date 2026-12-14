@@ -10,10 +10,30 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
 
-/// The blocks of `inputs`. `pictures` is whether the agent takes images; a
-/// clip, a picture with no payload, or any picture for an agent that takes
-/// none, is named in text instead.
-pub fn blocks(inputs: List(types.Input), pictures: Bool) -> List(wire.Block) {
+/// What an agent takes in a prompt beside text. Video has no block of its
+/// own, so it goes as an embedded resource.
+pub type Takes {
+  Takes(pictures: Bool, audio: Bool, embedded: Bool)
+}
+
+pub fn takes(about: wire.Agent) -> Takes {
+  Takes(about.pictures, about.audio, about.embedded)
+}
+
+/// The clip types of `media` an agent that `takes` these can be sent.
+pub fn readable(media: List(String), takes: Takes) -> List(String) {
+  list.filter(media, fn(mime_type) {
+    case mime_type {
+      "audio/" <> _ -> takes.audio
+      "video/" <> _ -> takes.embedded
+      _ -> False
+    }
+  })
+}
+
+/// The blocks of `inputs`. An attachment with no payload, or of a kind the
+/// agent does not take, is named in text instead.
+pub fn blocks(inputs: List(types.Input), takes: Takes) -> List(wire.Block) {
   list.flat_map(inputs, fn(input) {
     case input {
       types.User(text) -> [wire.Text(text)]
@@ -22,20 +42,55 @@ pub fn blocks(inputs: List(types.Input), pictures: Bool) -> List(wire.Block) {
           "" -> []
           _ -> [wire.Text(text)]
         }
-        list.append(said, list.map(images, shown(_, pictures)))
+        list.append(said, list.map(images, shown(_, takes)))
       }
       types.Assistant(_) | types.ToolOutput(..) | types.Replay(_) -> []
     }
   })
 }
 
-fn shown(image: types.Image, pictures: Bool) -> wire.Block {
+/// The prompt that carries the audio and video among a python result's
+/// `images`, or nothing when it holds none. An agent keeps a clip of an MCP
+/// result in a file its model is not shown, and a clip of a prompt reaches
+/// the model.
+pub fn clips(images: List(types.Image), takes: Takes) -> List(wire.Block) {
+  case list.filter(images, clip) {
+    [] -> []
+    found -> [
+      wire.Text(types.attached_label(found)),
+      ..list.map(found, shown(_, takes))
+    ]
+  }
+}
+
+/// Whether `image` is audio or video.
+pub fn clip(image: types.Image) -> Bool {
+  types.media_kind(image) != types.Picture
+}
+
+fn shown(image: types.Image, takes: Takes) -> wire.Block {
   let mime_type = types.image_meta(image).0
-  case pictures, types.media_kind(image), types.image_data(image) {
-    True, types.Picture, types.InlineData(_) as data
-    | True, types.Picture, types.StoredData(..) as data
-    -> wire.Image(mime_type, types.base64_string(data))
-    _, _, _ ->
+  let sent = fn(data) {
+    case types.media_kind(image) {
+      types.Picture if takes.pictures -> Ok(wire.Image(mime_type, data))
+      types.Audio if takes.audio -> Ok(wire.Audio(mime_type, data))
+      types.Video if takes.embedded ->
+        Ok(wire.Embedded(
+          "clip." <> string.replace(mime_type, "video/", ""),
+          mime_type,
+          data,
+        ))
+      _ -> Error(Nil)
+    }
+  }
+  let read = case types.image_data(image) {
+    types.InlineData(_) as data | types.StoredData(..) as data ->
+      sent(types.base64_string(data))
+    types.HeldData(_) -> Error(Nil)
+  }
+  case read {
+    Ok(block) -> block
+    Error(Nil) ->
       wire.Text("(an attachment this agent was not sent: " <> mime_type <> ")")
   }
 }

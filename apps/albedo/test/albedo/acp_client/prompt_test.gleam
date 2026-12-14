@@ -39,7 +39,7 @@ pub fn a_turn_opens_with_what_was_said_and_shown_test() -> Nil {
     types.Assistant("mine"),
     types.ToolOutput("c", "out", []),
   ]
-  assert prompt.blocks(inputs, True)
+  assert prompt.blocks(inputs, prompt.Takes(True, False, False))
     == [
       wire.Text("first"),
       wire.Text("look"),
@@ -48,8 +48,51 @@ pub fn a_turn_opens_with_what_was_said_and_shown_test() -> Nil {
     ]
   // An agent that takes no pictures is told one was there.
   let assert [wire.Text("first"), wire.Text("look"), wire.Text(named), _] =
-    prompt.blocks(inputs, False)
+    prompt.blocks(inputs, prompt.Takes(False, False, False))
   assert string.contains(named, "image/png")
+}
+
+fn clip(mime_type: String) -> types.Image {
+  let assert Ok(image) = types.image(mime_type, "AAAA", 0, 0, 3)
+  image
+}
+
+pub fn audio_and_video_go_as_blocks_the_agent_takes_test() -> Nil {
+  let inputs = [
+    types.UserImage("listen", [clip("audio/wav"), clip("video/mp4")]),
+  ]
+  // Audio has a block of its own, and video goes as a file's bytes.
+  assert prompt.blocks(inputs, prompt.Takes(False, True, True))
+    == [
+      wire.Text("listen"),
+      wire.Audio("audio/wav", json.string("AAAA")),
+      wire.Embedded("clip.mp4", "video/mp4", json.string("AAAA")),
+    ]
+  // An agent that takes neither is told what it was not sent.
+  let assert [_, wire.Text(sound), wire.Text(film)] =
+    prompt.blocks(inputs, prompt.Takes(True, False, False))
+  assert string.contains(sound, "audio/wav")
+  assert string.contains(film, "video/mp4")
+}
+
+pub fn a_results_clips_become_a_prompt_and_its_pictures_do_not_test() -> Nil {
+  let takes = prompt.Takes(True, True, True)
+  // Pictures ride in the result itself, so they make no prompt.
+  assert prompt.clips([picture()], takes) == []
+  assert prompt.clips([picture(), clip("audio/mpeg")], takes)
+    == [
+      wire.Text("Tool result media:"),
+      wire.Audio("audio/mpeg", json.string("AAAA")),
+    ]
+  assert list.map([picture(), clip("audio/wav")], prompt.clip) == [False, True]
+}
+
+pub fn a_session_holds_only_the_clip_types_its_agent_takes_test() -> Nil {
+  let media = ["audio/wav", "video/mp4"]
+  assert prompt.readable(media, prompt.Takes(True, True, True)) == media
+  assert prompt.readable(media, prompt.Takes(True, True, False))
+    == ["audio/wav"]
+  assert prompt.readable(media, prompt.Takes(True, False, False)) == []
 }
 
 pub fn the_earlier_conversation_reads_in_order_with_its_calls_test() -> Nil {

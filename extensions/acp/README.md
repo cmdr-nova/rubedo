@@ -38,7 +38,11 @@ models and efforts.
 - `ModelProviderPlugin` resolves an upstream whose `stream` fails with
   `types.Unsupported`. No turn reaches it. It answers the callers that read a
   session's upstream outside a turn when the profile names no `fallback`, such
-  as clip admission, which reads its image limits.
+  as clip admission, which reads its image limits. Those name Gemini's clip
+  types for a `gemini-` model on a profile whose `flavor` is `antigravity`, the
+  one pairing where clips were seen to reach the model, and no clip type
+  otherwise. The lookup says such a model reads audio and video, since the
+  runtime keeps only the clip types a model's catalog entry reads.
 
 The agent client itself lives in the daemon. See the
 [ACP client](../../robot-docs/acp-client.md) for how a turn reaches the agent,

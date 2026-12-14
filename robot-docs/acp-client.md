@@ -231,10 +231,26 @@ that change later reach the agent only in a new conversation.
 
 A turn's prompt is the input that opened it
 ([`prompt.blocks`](../apps/albedo/src/albedo/acp_client/prompt.gleam)): text
-blocks, and image blocks for pictures when the agent advertises
-`promptCapabilities.image`. A clip, a picture with no payload, or a picture for
-an agent that takes none is named in a text block instead. Context a `Prompted`
-hook gives is sent after the turn's own blocks.
+blocks, image blocks for pictures when the agent advertises
+`promptCapabilities.image`, audio blocks for audio when it advertises
+`promptCapabilities.audio`, and an embedded resource for video when it
+advertises `promptCapabilities.embeddedContext`, since the protocol has no video
+block. An attachment with no payload, or of a kind the agent does not take, is
+named in a text block instead. Context a `Prompted` hook gives is sent after the
+turn's own blocks.
+
+A python result's pictures ride in the MCP result. Its audio and video do not:
+`agy` keeps a clip of an MCP result in a file and shows its model only the path,
+and it drops MCP audio content. The driver sends them as a prompt
+(`prompt.clips`) before it answers the call, so the prompt steers the agent and
+its model reads the result and the clips together.
+
+The clip types a session may hold come from the profile's route
+(`Upstream.images.media`), narrowed to what the agent's prompt capabilities
+carry (`prompt.readable`). The `acp` extension names Gemini's clip types for a
+`gemini-` model on a profile whose `flavor` is `antigravity`, and none for any
+other model or agent. A cell that shows a clip elsewhere is told the model does
+not read it.
 
 When the conversation is new and the session already has turns,
 `session_agent.earlier` puts them ahead of the prompt as one text block:

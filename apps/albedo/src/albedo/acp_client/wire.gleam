@@ -45,6 +45,10 @@ pub type Agent {
     forks: Bool,
     /// Whether a prompt may carry images.
     pictures: Bool,
+    /// Whether a prompt may carry audio.
+    audio: Bool,
+    /// Whether a prompt may carry a file's bytes as an embedded resource.
+    embedded: Bool,
     auth_methods: List(String),
   )
 }
@@ -105,6 +109,10 @@ pub fn agent() -> Decoder(Agent) {
   use closes <- decode.then(capability(["sessionCapabilities", "close"]))
   use forks <- decode.then(capability(["sessionCapabilities", "fork"]))
   use pictures <- decode.then(capability(["promptCapabilities", "image"]))
+  use audio <- decode.then(capability(["promptCapabilities", "audio"]))
+  use embedded <- decode.then(
+    capability(["promptCapabilities", "embeddedContext"]),
+  )
   use auth_methods <- decode.optional_field(
     "authMethods",
     [],
@@ -120,6 +128,8 @@ pub fn agent() -> Decoder(Agent) {
     closes:,
     forks:,
     pictures:,
+    audio:,
+    embedded:,
     auth_methods:,
   ))
 }
@@ -249,6 +259,10 @@ fn choice() -> Decoder(Choice) {
 pub type Block {
   Text(String)
   Image(mime_type: String, data: Json)
+  Audio(mime_type: String, data: Json)
+  /// A file's bytes, for a type the protocol has no block of its own for,
+  /// such as video. `name` is the last segment of the URI it is given.
+  Embedded(name: String, mime_type: String, data: Json)
 }
 
 pub fn prompt(session: String, blocks: List(Block)) -> Json {
@@ -262,13 +276,29 @@ fn block(block: Block) -> Json {
   case block {
     Text(text) ->
       json.object([#("type", json.string("text")), #("text", json.string(text))])
-    Image(mime_type, data) ->
+    Image(mime_type, data) -> media("image", mime_type, data)
+    Audio(mime_type, data) -> media("audio", mime_type, data)
+    Embedded(name, mime_type, data) ->
       json.object([
-        #("type", json.string("image")),
-        #("mimeType", json.string(mime_type)),
-        #("data", data),
+        #("type", json.string("resource")),
+        #(
+          "resource",
+          json.object([
+            #("uri", json.string("file:///" <> name)),
+            #("mimeType", json.string(mime_type)),
+            #("blob", data),
+          ]),
+        ),
       ])
   }
+}
+
+fn media(kind: String, mime_type: String, data: Json) -> Json {
+  json.object([
+    #("type", json.string(kind)),
+    #("mimeType", json.string(mime_type)),
+    #("data", data),
+  ])
 }
 
 pub type StopReason {

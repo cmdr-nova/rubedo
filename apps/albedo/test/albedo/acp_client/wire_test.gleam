@@ -44,13 +44,28 @@ pub fn initialize_result_names_what_the_agent_takes_test() -> Nil {
       closes: True,
       forks: True,
       pictures: True,
+      audio: True,
+      embedded: True,
       auth_methods: ["oauth-personal", "gemini-api-key", "agent-platform"],
     )
 }
 
 pub fn an_agent_that_says_little_reads_as_taking_little_test() -> Nil {
   assert read("{\"protocolVersion\":1}", wire.agent())
-    == wire.Agent(1, "", "", False, False, False, False, False, False, [])
+    == wire.Agent(
+      1,
+      "",
+      "",
+      False,
+      False,
+      False,
+      False,
+      False,
+      False,
+      False,
+      False,
+      [],
+    )
 }
 
 pub fn resuming_names_the_conversation_and_gives_the_server_again_test() -> Nil {
@@ -260,6 +275,8 @@ pub fn request_params_carry_the_fields_the_agent_reads_test() -> Nil {
       wire.prompt("s", [
         wire.Text("hello"),
         wire.Image("image/png", json.string("AAAA")),
+        wire.Audio("audio/wav", json.string("BBBB")),
+        wire.Embedded("clip.mp4", "video/mp4", json.string("CCCC")),
       ]),
     )
   assert json.parse(prompt, decode.at(["sessionId"], decode.string)) == Ok("s")
@@ -267,7 +284,25 @@ pub fn request_params_carry_the_fields_the_agent_reads_test() -> Nil {
       prompt,
       decode.at(["prompt"], decode.list(decode.at(["type"], decode.string))),
     )
-    == Ok(["text", "image"])
+    == Ok(["text", "image", "audio", "resource"])
+  // Audio is carried as a picture is, and a file's bytes as a resource's blob.
+  assert json.parse(
+      prompt,
+      decode.at(["prompt"], decode.at([2], decode.at(["data"], decode.string))),
+    )
+    == Ok("BBBB")
+  let resource = fn(field) {
+    json.parse(
+      prompt,
+      decode.at(
+        ["prompt"],
+        decode.at([3], decode.at(["resource", field], decode.string)),
+      ),
+    )
+  }
+  assert resource("blob") == Ok("CCCC")
+  assert resource("mimeType") == Ok("video/mp4")
+  assert resource("uri") == Ok("file:///clip.mp4")
   assert text(wire.cancel("s"), ["sessionId"]) == Ok("s")
   assert text(wire.close_session("s"), ["sessionId"]) == Ok("s")
   assert text(wire.set_option("s", "model", "m"), ["configId"]) == Ok("model")

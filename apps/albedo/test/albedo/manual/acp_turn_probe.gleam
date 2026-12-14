@@ -5,10 +5,12 @@
 //// process's MCP address and a system prompt append, and drives the turn
 //// with `driver.run`, printing every row the turn would store and every
 //// event it would show. No session actor is involved.
+//// `ALBEDO_PROBE_PROMPT` replaces the prompt, to try a cell that shows a clip.
 
 import albedo/acp_client/bridge
 import albedo/acp_client/connection
 import albedo/acp_client/driver
+import albedo/acp_client/prompt
 import albedo/acp_client/wire
 import albedo/http/http_agent_mcp
 import albedo/lifecycle/host_install
@@ -17,6 +19,7 @@ import albedo/model_loop/tool_step.{ToolStep}
 import albedo/observation/events as view
 import albedo/runtime
 import albedo/session/session_fixture
+import albedo_env
 import albedo_model as types
 import albedo_ports
 import gleam/dynamic/decode
@@ -88,17 +91,22 @@ pub fn main() -> Nil {
         token:,
         server: "albedo",
         model: "gemini-4-hydrogen",
-        pictures: False,
+        takes: prompt.takes(about),
         prompt: [
-          wire.Text(
-            "Use the albedo python tool to compute 6*7 with print, then tell me the number in one short sentence.",
-          ),
+          wire.Text(case albedo_env.get("ALBEDO_PROBE_PROMPT") {
+            "" ->
+              "Use the albedo python tool to compute 6*7 with print, then tell me the number in one short sentence."
+            asked -> asked
+          }),
         ],
         tools: ToolStep(
           host:,
           prepared:,
           acquire: fn() { Ok(kernel) },
-          images: types.any_images,
+          images: types.ImageLimits(
+            ..types.any_images,
+            media: types.gemini_clips,
+          ),
           generation: "gen",
           run_id: "run-1",
           progress_running: fn(_, _, _, _, name) {

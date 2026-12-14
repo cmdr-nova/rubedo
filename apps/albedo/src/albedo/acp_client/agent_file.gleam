@@ -51,7 +51,7 @@ pub fn tool_note(antigravity: Bool) -> String {
   <> server
   <> "`."
   <> call
-  <> " Wherever these instructions speak of the python tool or of a python cell, make that call."
+  <> " Wherever these instructions speak of the python tool or of a python cell, make that call. Audio or video a cell returns comes in the message right after its result."
 }
 
 /// The definition whose system prompt is `instructions`. Its name is a hash

@@ -45,6 +45,12 @@ const cancel_wait_ms = 2000
 /// that announces nothing is served after this much quiet.
 const announce_wait_ms = 250
 
+/// How long a python result waits for the agent to take the prompt that
+/// carries its clips. An agent answers the prompt it was working on as soon as
+/// it takes a later one, and a result returned before that is read without
+/// the clips, which the model then hears only after it has answered.
+const steered_wait_ms = 3000
+
 /// What an agent turn takes from whoever starts it.
 pub type AgentTurn {
   AgentTurn(
@@ -56,8 +62,8 @@ pub type AgentTurn {
     /// The name the agent knows albedo's MCP server by.
     server: String,
     model: String,
-    /// Whether the agent takes pictures in a prompt.
-    pictures: Bool,
+    /// What the agent takes in a prompt beside text.
+    takes: prompt.Takes,
     prompt: List(wire.Block),
     /// The turn's commit, publish, kernel and progress callbacks.
     tools: ToolStep,
@@ -367,17 +373,30 @@ fn serve(
     }
     Steady | Gone -> []
   }
+  let asking = list.map(asking, fn(row) { row.0 })
+  let quiet = state.turn.quieted()
+  // A clip goes to the agent as a prompt, ahead of the result: sent while
+  // the call is still open it steers the agent, whose model then reads the
+  // result and the clip together.
+  let #(clips, pictures) = list.partition(served.images, prompt.clip)
+  let state = case boundary, quiet, asking {
+    Gone, _, _ | _, True, [] -> state
+    _, _, _ ->
+      case prompt.clips(clips, state.turn.takes) {
+        [] -> state
+        blocks -> prompted(state, blocks) |> steered_by
+      }
+  }
   process.send(
     reply,
     bridge.Answered(bridge.Served(
       list.flatten([[served.text], notes, noted])
         |> list.filter(fn(text) { text != "" })
         |> string.join("\n\n"),
-      served.images,
+      pictures,
     )),
   )
-  let asking = list.map(asking, fn(row) { row.0 })
-  case boundary, state.turn.quieted(), asking {
+  case boundary, quiet, asking {
     Gone, _, _ -> {
       cancel(state)
       Ok(Left)
@@ -750,7 +769,25 @@ fn steered(state: State) -> Result(State, Failure) {
 /// sent mid-turn steers the agent, and it becomes the prompt whose answer
 /// ends the turn.
 fn asked(state: State, inputs: List(types.Input)) -> State {
-  case prompt.blocks(inputs, state.turn.pictures) {
+  prompted(state, prompt.blocks(inputs, state.turn.takes))
+}
+
+/// `state` once the agent has answered the prompt its newest one steered, or
+/// `steered_wait_ms` have passed.
+fn steered_by(state: State) -> State {
+  case state.superseded {
+    [] -> state
+    [#(earlier, _), ..] ->
+      case process.receive(earlier, steered_wait_ms) {
+        Ok(outcome) -> superseded(state, earlier, outcome)
+        Error(Nil) -> state
+      }
+  }
+}
+
+/// `state` after sending `blocks` as a prompt, when there are any.
+fn prompted(state: State, blocks: List(wire.Block)) -> State {
+  case blocks {
     [] -> state
     blocks ->
       State(

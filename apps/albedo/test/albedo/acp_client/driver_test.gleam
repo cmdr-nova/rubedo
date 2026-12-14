@@ -5,6 +5,7 @@
 import albedo/acp_client/bridge
 import albedo/acp_client/connection.{type Connection}
 import albedo/acp_client/driver
+import albedo/acp_client/prompt
 import albedo/acp_client/wire
 import albedo/history/conversation
 import albedo/model_loop/loop
@@ -168,7 +169,7 @@ fn play(
       token: "tok",
       server: "albedo",
       model: "peer",
-      pictures: False,
+      takes: prompt.Takes(False, False, False),
       prompt: [wire.Text(prompt)],
       tools: ToolStep(
         host:,

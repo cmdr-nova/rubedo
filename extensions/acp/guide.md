@@ -93,6 +93,9 @@ as its thinking level. Leave effort on automatic to keep the agent's own level.
 - A message sent while the agent works steers it, as it steers a model. A note
   or a finished job that arrives meanwhile is read with the next python result.
 - A cell that calls `end_turn()` ends the turn without a reply.
+- Pictures reach the agent's model from a message or a cell. Audio and video do
+  too on a Gemini model that `agy` runs. Other models and agents are sent a note
+  naming the attachment.
 - Stop cancels the agent's turn and keeps the agent.
 - A turn that a daemon restart interrupted stays interrupted. Send a message to
   go on.

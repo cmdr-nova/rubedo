@@ -122,6 +122,22 @@ pub fn isolated() -> Nil {
       fn(_) { types.Continue },
     )
 
+  let media = fn(profile, model) {
+    runtime.upstream(
+      host,
+      "",
+      home,
+      profile,
+      "acp",
+      model,
+      types.Responses,
+      Some("inherit"),
+      False,
+      None,
+    )
+    |> result.map(fn(upstream) { upstream.images.media })
+  }
+
   let failed =
     [
       #(
@@ -183,6 +199,18 @@ pub fn isolated() -> Nil {
       #(
         "the upstream keeps image limits",
         upstream.images.max_edge == types.any_images.max_edge,
+      ),
+      #(
+        "a Gemini model Antigravity runs holds Gemini's clips",
+        media("agy", "gemini-4-neon") == Ok(types.gemini_clips),
+      ),
+      #(
+        "another model Antigravity runs holds no clips",
+        media("agy", "claude-opus-5-5") == Ok([]),
+      ),
+      #(
+        "another agent's model holds no clips",
+        media("other", "local-model") == Ok([]),
       ),
       #("the upstream streams nothing", case streamed {
         Error(types.Unsupported(_) as refused) ->

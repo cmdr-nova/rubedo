@@ -19,6 +19,7 @@ import gleam/bool
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 
 const provider_name = "acp"
 
@@ -68,8 +69,35 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
       ..extension.blank_model(id, provider_name),
       source: "acp profile",
       efforts: thought_levels,
+      input_modalities: case hears(id) {
+        True -> ["text", "image", "audio", "video"]
+        False -> []
+      },
     ),
   )
+}
+
+/// Whether `model` is one of Gemini's, which read audio and video. An agent
+/// says nothing about what its models read, so the id has to.
+fn hears(model: String) -> Bool {
+  string.starts_with(model, "gemini-")
+}
+
+/// The clip types a session on `profile` with `model` may hold: Gemini's,
+/// for a Gemini model that Antigravity runs, and none for any other agent,
+/// whose handling of clips nobody has seen.
+pub fn clips(
+  profile: Option(profiles.Provider),
+  model: String,
+) -> List(String) {
+  let antigravity =
+    option.then(profile, fn(profile) { profile.agent })
+    |> option.map(fn(agent) { agent.flavor == profiles.Antigravity })
+    |> option.unwrap(False)
+  case antigravity && hears(model) {
+    True -> types.gemini_clips
+    False -> []
+  }
 }
 
 fn list_models(
@@ -123,7 +151,16 @@ fn resolve(
       },
       account: fn() { None },
       cache_marks: fn(_) { [] },
-      images: types.any_images,
+      images: types.ImageLimits(
+        ..types.any_images,
+        media: clips(
+          list.find(saved_profiles(), fn(profile) {
+            profile.name == context.profile
+          })
+            |> option.from_result,
+          context.model,
+        ),
+      ),
       // The agent applies its own output limit.
       output: extension.ProviderCeiling,
       resolved_effort: None,

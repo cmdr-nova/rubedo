@@ -232,7 +232,8 @@ fn converse(
   let own = list.append(turn.inputs, added)
   let holds = request(from, shown, own)
   turn.observed(holds, shown.observation, shown.compacted)
-  case prompt.blocks(own, opened.about.pictures) {
+  let takes = prompt.takes(opened.about)
+  case prompt.blocks(own, takes) {
     [] -> Error(RunFailed("the turn opened with nothing to send its agent"))
     said -> {
       turn.sent(turn.inputs)
@@ -246,9 +247,15 @@ fn converse(
             token: opened.token,
             server: agent_file.server,
             model: turn.choice.model,
-            pictures: opened.about.pictures,
+            takes:,
             prompt: prompt.led(opened.unsaid, earlier, said),
-            tools: turn.tools,
+            tools: tool_step.ToolStep(
+              ..turn.tools,
+              images: types.ImageLimits(
+                ..turn.tools.images,
+                media: prompt.readable(turn.tools.images.media, takes),
+              ),
+            ),
             taken: fn() { keeper.told(turn.keeper) },
             recorded: from.recorded(requests.Turn),
             context: fn(used, size) {

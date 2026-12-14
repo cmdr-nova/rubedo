@@ -765,8 +765,12 @@ fn agent_turn(
       host: worker.host,
       prepared: worker.prepared,
       acquire: worker.acquire,
-      // The agent reads a result's pictures itself, at any size.
-      images: types.any_images,
+      // The agent reads a result's pictures itself, at any size. Its clips
+      // are the types the profile's route says its model reads.
+      images: types.ImageLimits(
+        ..types.any_images,
+        media: worker.upstream.images.media,
+      ),
       generation: worker.generation,
       run_id: worker.run_id,
       progress_running: worker.progress_running,
