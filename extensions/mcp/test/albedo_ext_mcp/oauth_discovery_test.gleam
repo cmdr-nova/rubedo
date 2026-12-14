@@ -207,8 +207,78 @@ pub fn origin_metadata_discovery_names_the_protocol_version_test() -> Nil {
   assert list.key_find(requests, resource_root) == Ok(None)
 }
 
-/// Each GET the server answered since the last ask, by path, with the
-/// protocol version it named.
+/// No OAuth request follows a redirect (2026-07-28 security best practices,
+/// "Validate Redirect Targets"): a metadata location that answers one holds
+/// no usable document, and a registration or token endpoint that answers one
+/// fails its step with a constant reason. The server a redirect names is
+/// never asked, whether the redirect would resend a POST as a GET (302) or
+/// with its body (307).
+pub fn no_oauth_request_follows_a_redirect_test() -> Nil {
+  use server <- with_server
+  use elsewhere <- with_server
+  let resource = #(resource_path, answer(server, Resource))
+  let redirected =
+    "the authorization server answered with a redirect, which albedo does not follow"
+  let url = server.origin <> "/mcp"
+  let expired =
+    object([
+      #("resource", dynamic.string(url)),
+      #("state", dynamic.string("signed_in")),
+      #("access", dynamic.string("saved")),
+      #("expires", dynamic.int(0)),
+      #("refresh", dynamic.string("refresh")),
+      #("tokenEndpoint", dynamic.string(server.origin <> "/as/token")),
+      #("clientId", dynamic.string("albedo-test")),
+    ])
+  let outcomes = {
+    use status <- list.flat_map([302, 307])
+    let away = fn(path) {
+      #(
+        path,
+        json.preprocessed_array([
+          json.int(status),
+          json.string(""),
+          json.object([#("location", json.string(elsewhere.origin <> path))]),
+        ]),
+      )
+    }
+    let cases = [
+      fn() { sign_in_as(server, None, [away(resource_path)]) == Refused },
+      fn() { sign_in_named(server, [away(named_path)]) == Refused },
+      fn() {
+        let metadata = away("/.well-known/oauth-authorization-server/as")
+        sign_in_as(server, None, [resource, metadata]) == Refused
+      },
+      fn() {
+        use home <- with_home(server, [])
+        serve(server, [resource, away("/as/register")])
+        let assert Ok(plan) = oauth.discover(home, "web")
+        oauth.authorize(plan, grant()) == Error(redirected)
+      },
+      fn() {
+        use home <- with_home(server, unbound_client())
+        serve(server, [resource, away("/as/token")])
+        let assert Ok(plan) = oauth.discover(home, "web")
+        let issuer = Some(server.origin <> "/as")
+        oauth.exchange(plan, grant(), "code", issuer) == Error(redirected)
+      },
+      fn() {
+        use home <- with_home(server, [#("oauth", expired)])
+        serve(server, [away("/as/token")])
+        oauth.access(home, "web", url, Some("saved"))
+        == Error("could not refresh the sign-in: " <> redirected)
+      },
+    ]
+    use run, index <- list.index_map(cases)
+    let kept = run()
+    #(status, index, kept, requested(elsewhere))
+  }
+  assert list.filter(outcomes, fn(outcome) { !outcome.2 || outcome.3 != [] })
+    == []
+}
+
+/// Each GET and POST the server answered since the last ask, by path, with
+/// the protocol version it named.
 fn requested(server: Server) -> List(#(String, Option(String))) {
   albedo_ports.command(server.port, <<"\"seen\"\n":utf8>>)
   let request = {
@@ -622,12 +692,13 @@ fn read_line(port: Port) -> String {
   }
 }
 
-/// An HTTP server that prints its origin, answers each GET from the table
-/// the last line on stdin set (a path to `[status, body]`, 404 for any
-/// other), registers a client for every POST to a path ending in
-/// `/register` and hands out a token for every POST to one ending in
-/// `/token`, and acknowledges each table with "ok". The line "seen" asks
-/// for the path and `MCP-Protocol-Version` of every GET since the last ask.
+/// An HTTP server that prints its origin, answers each GET and POST from
+/// the table the last line on stdin set (a path to `[status, body]` or
+/// `[status, body, headers]`), else a GET with 404, registers a client for
+/// a POST to a path ending in `/register` and hands out a token for a POST
+/// to one ending in `/token`, and acknowledges each table with "ok". The
+/// line "seen" asks for the path and `MCP-Protocol-Version` of every GET
+/// and POST since the last ask.
 /// POSTs to `/mcp` meet an MCP server that refuses the 2026-07-28 probe with
 /// a plain 400, opens with `initialize` as 2025-03-26 and refuses every
 /// request after that with 401; GETs there answer 405. A CONNECT is answered
@@ -642,12 +713,14 @@ fn script() -> String {
     "class Handler(BaseHTTPRequestHandler):",
     "    def log_message(self, *args):",
     "        pass",
-    "    def send(self, status, body):",
+    "    def send(self, status, body, headers={}):",
     "        text = isinstance(body, str)",
     "        data = body.encode() if text else json.dumps(body).encode()",
     "        self.send_response(status)",
     "        self.send_header('content-type', 'text/html' if text else 'application/json')",
     "        self.send_header('content-length', str(len(data)))",
+    "        for name, value in headers.items():",
+    "            self.send_header(name, value)",
     "        self.end_headers()",
     "        self.wfile.write(data)",
     "    def refuse(self):",
@@ -678,7 +751,10 @@ fn script() -> String {
     "        body = self.rfile.read(int(self.headers.get('content-length') or 0))",
     "        if self.path == '/mcp':",
     "            return self.mcp(json.loads(body))",
-    "        if self.path.endswith('/register'):",
+    "        seen.append([self.path, self.headers.get('mcp-protocol-version')])",
+    "        if self.path in answers:",
+    "            self.send(*answers[self.path])",
+    "        elif self.path.endswith('/register'):",
     "            self.send(201, {'client_id': 'albedo-test'})",
     "        elif self.path.endswith('/token'):",
     "            self.send(200, {'access_token': 'token', 'token_type': 'Bearer'})",

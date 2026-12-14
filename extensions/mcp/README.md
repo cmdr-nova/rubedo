@@ -91,9 +91,12 @@ support, because a local daemon has no https URL to host the document at.
 
 Discovery reads the protected resource metadata a 401 named, else the well-known
 locations in order, and signs in at the authorization server it names. A
-document that fails its check is passed over for the next location. Without
-protected resource metadata there is no sign-in, except for a server whose
-settings pin `protocolVersion` to 2025-03-26 or 2024-11-05
+document that fails its check is passed over for the next location. No OAuth
+request follows a redirect (2026-07-28 security best practices, "Validate
+Redirect Targets"): a location that answers one holds no usable document, and a
+registration or token request answered with one fails. Without protected
+resource metadata there is no sign-in, except for a server whose settings pin
+`protocolVersion` to 2025-03-26 or 2024-11-05
 (`oauth_discovery.origin_sign_in_versions`). The version a server opens a
 connection with does not count: it is the server's own claim, and a modern
 server that refuses the modern probe and answers `initialize` as 2025-03-26

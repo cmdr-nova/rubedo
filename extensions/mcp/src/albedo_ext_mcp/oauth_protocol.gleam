@@ -8,7 +8,7 @@ import albedo_bytes/term
 import albedo_clock
 import albedo_http/buffered
 import albedo_model as types
-import albedo_sdk/http
+import albedo_sdk/network_context
 import albedo_sdk/oauth
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -469,8 +469,13 @@ pub fn described(what: String, status: Int, answer: Option(Dynamic)) -> String {
   }
 }
 
+const redirected =
+  "the authorization server answered with a redirect, which albedo does not follow"
+
 /// The status and decoded JSON body of one request, None for a body that is
-/// not JSON, or why the server could not be asked.
+/// not JSON, or why the server could not be asked. A redirect is never
+/// followed and fails with a constant reason, so a metadata location that
+/// answers one holds no usable document.
 pub fn fetch_json(
   method: String,
   url: String,
@@ -478,14 +483,18 @@ pub fn fetch_json(
   body: Option(buffered.Body),
 ) -> Result(#(Int, Option(Dynamic)), String) {
   case
-    http.request(
+    buffered.send(
+      network_context.connection_options(),
       method,
       url,
       [#("accept", "application/json"), ..headers],
       body,
       buffered.Timeouts(fetch_ms, fetch_ms),
+      follow_redirects: False,
     )
   {
+    Ok(buffered.Response(status, _, _)) if status >= 300 && status < 400 ->
+      Error(redirected)
     Ok(buffered.Response(status, _, response)) ->
       case bit_array.byte_size(response) <= max_body {
         True ->
