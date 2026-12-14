@@ -82,6 +82,12 @@ while True:
         done(i)
         chunk('heard: ' + steer['params']['prompt'][0]['text'])
         done(steer['id'])
+    elif text == 'held':
+        chunk('first')
+        done(i)
+        more = read()
+        chunk('then ' + more['params']['prompt'][0]['text'])
+        done(more['id'])
     elif text == 'steer':
         update({'sessionUpdate': 'tool_call', 'toolCallId': 'c3', 'name': 'run_command', 'status': 'in_progress', 'rawInput': {'cmd': 'ls'}})
         update({'sessionUpdate': 'tool_call_update', 'toolCallId': 'c3', 'status': 'failed', 'rawOutput': 'no'})
@@ -196,6 +202,13 @@ fn play(
         )
       },
       permit: driver.allow_once,
+      stopping: fn(reply, held) {
+        process.send(log, "stopping:" <> reply <> ":" <> int.to_string(held))
+        Ok(case prompt, held {
+          "held", 0 -> [types.User("keep going")]
+          _, _ -> []
+        })
+      },
       quieted: fn() { string.starts_with(prompt, "quiet") },
       unquiet: fn() { process.send(log, "unquiet") },
       // The session answers a step that takes no riders with the rows
@@ -300,7 +313,7 @@ pub fn a_turn_stores_and_shows_what_the_agent_reports_in_order_test() -> Nil {
     == #(Ok(None), [
       "started", "taken", "responding", "thinking:hm", "text@run-1:0:0:0:hel",
       "text@run-1:0:0:0:lo", "context:1200/4000", "request:15/2",
-      "Idle assistant:hello|hm phase=final usage",
+      "Idle assistant:hello|hm phase=final usage", "stopping:hello:0",
     ])
 
   // The agent's own tool: text before it is stored first, then the call and
@@ -312,12 +325,24 @@ pub fn a_turn_stores_and_shows_what_the_agent_reports_in_order_test() -> Nil {
       "finished:gen:run-1:1:1:0", "Tool call:read_file:{\"path\":\"a.txt\"}",
       "Tool output:contents tool=Read a.txt/False",
       "tool:read_file=contents/False", "text@run-1:2:0:0:done", "request:15/2",
-      "Idle assistant:done| phase=final usage",
+      "Idle assistant:done| phase=final usage", "stopping:done:0",
     ])
 
   // A permission request is answered with the once-only option.
   let assert #(Ok(None), log) = play(scene, "ask", [])
   assert list.contains(log, "text@run-1:0:0:0:chose once")
+
+  // A `Stopping` hook that adds something keeps the turn going: the answer
+  // so far is stored, and what the hook added is the agent's next prompt.
+  let assert #(Ok(None), log) = play(scene, "held", [])
+  assert list.drop(log, 3)
+    == [
+      "text@run-1:0:0:0:first", "request:15/2",
+      "Idle assistant:first| phase=final usage", "stopping:first:0", "unquiet",
+      "text@run-1:1:0:0:then keep going", "request:15/2",
+      "Idle assistant:then keep going| phase=final usage",
+      "stopping:then keep going:1",
+    ]
 
   // Steering that arrives during a tool becomes a second prompt, and the
   // first prompt's early answer does not end the turn: it is one request
@@ -334,6 +359,7 @@ pub fn a_turn_stores_and_shows_what_the_agent_reports_in_order_test() -> Nil {
       "tool:run_command=no/True", "request:15/2",
       "text@run-1:1:0:0:heard: also this", "request:15/2",
       "Idle assistant:heard: also this| phase=final usage",
+      "stopping:heard: also this:0",
     ]
   close(scene)
 }
@@ -353,7 +379,11 @@ pub fn a_python_call_over_the_bridge_is_stored_once_by_the_turn_test() -> Nil {
   // The prompt's request is recorded as the turn ends, the served line as
   // the caller wakes: either may come first.
   assert list.contains(log, "request:15/2")
-  let log = list.filter(log, fn(entry) { entry != "request:15/2" })
+  assert list.contains(log, "stopping::0")
+  let log =
+    list.filter(log, fn(entry) {
+      entry != "request:15/2" && entry != "stopping::0"
+    })
   // The kernel is refused here, so the result is the refusal the model
   // would read; the agent's own report of the same call stores nothing.
   let assert [
@@ -396,8 +426,10 @@ pub fn a_cell_that_ends_the_turn_stops_the_agent_and_keeps_nothing_after_test() 
   let assert #(Ok(None), log) =
     play(scene, "quiet then asked", [#(types.User("one more thing"), False)])
   assert list.contains(log, "unquiet")
-  assert list.last(log)
-    == Ok("Idle assistant:heard: one more thing| phase=final usage")
+  assert list.contains(
+    log,
+    "Idle assistant:heard: one more thing| phase=final usage",
+  )
   close(scene)
 }
 

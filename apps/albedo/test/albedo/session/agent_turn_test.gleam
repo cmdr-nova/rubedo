@@ -35,6 +35,7 @@ import albedo_property
 import albedo_protect
 import albedo_sdk/extension
 import albedo_sdk/history
+import albedo_sdk/hook
 import albedo_sdk/message_content
 import albedo_sdk/session_info
 import albedo_sdk/storage
@@ -106,6 +107,40 @@ fn native(asked: Subject(Asked)) -> extension.Extension {
         },
         None,
       )),
+    ],
+    extension.no_initialise,
+    tables: [],
+    uses: [],
+  )
+}
+
+/// Hooks around a turn: a prompt naming BLOCK-zq is blocked, one naming
+/// CONTEXT-zq gets context, and a reply naming hold-zq is held once.
+fn gate() -> extension.Extension {
+  extension.Extension(
+    "gate",
+    "hooks for the agent turn test",
+    [],
+    [
+      extension.hook_plugin(fn(_, event) {
+        case event {
+          hook.Prompted(text:, ..) ->
+            case
+              string.contains(text, "BLOCK-zq"),
+              string.contains(text, "CONTEXT-zq")
+            {
+              True, _ -> hook.Verdict(..hook.proceed, block: Some("no"))
+              _, True -> hook.Verdict(..hook.proceed, context: ["HOOKED-zq"])
+              _, _ -> hook.proceed
+            }
+          hook.Stopping(reply:, held: 0, ..) ->
+            case string.contains(reply, "hold-zq") {
+              True -> hook.Verdict(..hook.proceed, context: ["GO-ON-zq"])
+              False -> hook.proceed
+            }
+          _ -> hook.proceed
+        }
+      }),
     ],
     extension.no_initialise,
     tables: [],
@@ -314,11 +349,11 @@ pub fn isolated() -> Nil {
       bit_array.from_string(json.to_string(config)),
     )
   let asked = process.new_subject()
-  let installed = [native(asked), albedo_ext_acp.extension()]
+  let installed = [native(asked), albedo_ext_acp.extension(), gate()]
   let assert Ok(host) =
     runtime.start_with_config(
       home <> "/albedo.db",
-      extensions.Config(installed, ["native", "acp"]),
+      extensions.Config(installed, ["native", "acp", "gate"]),
     )
   session_fixture.initialise(host)
   let ledger = runtime.ledger(host)
@@ -416,6 +451,25 @@ pub fn isolated() -> Nil {
   assert heard_within(peer, "session/cancel", 100)
   io.println("ended quietly")
 
+  // The hooks around a turn are asked for an agent's turn too. A blocked
+  // prompt stays in the transcript and never reaches the agent.
+  let sent = list.length(prompts(peer))
+  turn(a, "BLOCK-zq")
+  assert list.length(prompts(peer)) == sent
+  let assert Ok(last) = list.last(h.transcript(a))
+  assert last.input == types.User("BLOCK-zq")
+  // What a hook adds to a prompt is read right after it.
+  turn(a, "CONTEXT-zq")
+  let assert Ok(["CONTEXT-zq", added]) = list.last(prompts(peer))
+  assert string.contains(added, "HOOKED-zq")
+  // A hook that holds the turn as it would end gets it one more prompt.
+  turn(a, "hold-zq")
+  let assert [["hold-zq"], [held]] = list.drop(prompts(peer), sent + 1)
+  assert string.contains(held, "GO-ON-zq")
+  let assert Ok(last) = list.last(h.transcript(a))
+  assert string.contains(said(last.input), "GO-ON-zq")
+  io.println("hooked")
+
   // A request outside a turn goes to the fallback profile, as its model.
   let _ = session.generate_title(a.session)
   assert titled(asked) == "plain-model"
@@ -428,14 +482,15 @@ pub fn isolated() -> Nil {
     store_fixture.write(ledger, "UPDATE sessions SET stage='tool' WHERE id=?", [
       sqlight.text("a"),
     ])
+  let sent = list.length(prompts(peer))
   let a = h.reopen(a)
   rest(a, 1200)
   assert stage(a) == session_info.Interrupted
-  assert list.length(prompts(peer)) == 4
+  assert list.length(prompts(peer)) == sent
   assert native_turns(asked, 0) == 0
   // The session's next turn resumes the conversation in a new agent process.
   turn(a, "again")
-  let assert [_, _, _, _, ["again"]] = prompts(peer)
+  assert list.drop(prompts(peer), sent) == [["again"]]
   assert count(peer, "session/resume") == 1
   assert count(peer, "session/new") == 1
   io.println("restarted")

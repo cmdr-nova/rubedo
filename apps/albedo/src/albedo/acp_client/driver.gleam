@@ -75,6 +75,10 @@ pub type AgentTurn {
     /// to answer that the request was cancelled. `allow_once` is the only
     /// policy today.
     permit: fn(wire.Permission) -> Option(String),
+    /// Asks the `Stopping` hooks as the turn would end with the agent's
+    /// reply, having held it this many times already. What they add is
+    /// committed, and keeps the turn going as the agent's next prompt.
+    stopping: fn(String, Int) -> Result(List(types.Input), String),
     /// Whether a cell ended the turn without a reply (`end_turn()`), asked
     /// once the cell's result is stored.
     quieted: fn() -> Bool,
@@ -110,8 +114,12 @@ type State {
     /// The prompt whose answer ends the turn. A prompt sent while another
     /// runs steers it, and the earlier one then answers `end_turn` at once.
     latest: connection.Reply,
+    /// Whether `latest` still waits for its answer.
+    open: Bool,
     /// When `latest` was sent, on the clock request rows use.
     asked_ms: Int,
+    /// How often a `Stopping` hook kept the turn going.
+    held: Int,
     /// Earlier prompts not yet answered, each with when it was sent. Their
     /// answers end nothing, and are read for the usage they report.
     superseded: List(#(connection.Reply, Int)),
@@ -144,7 +152,9 @@ pub fn run(turn: AgentTurn) -> Result(Option(String), Failure) {
       events:,
       calls:,
       latest: send(turn, turn.prompt),
+      open: True,
       asked_ms: albedo_clock.system_ms(),
+      held: 0,
       superseded: [],
       step: 0,
       text: "",
@@ -329,7 +339,7 @@ fn serve(
   )
   let asking = list.map(asking, fn(row) { row.0 })
   case state.turn.quieted(), asking {
-    True, [] -> hush(state)
+    True, [] -> held(state, "", fn() { hush(state) })
     True, _ -> {
       state.turn.unquiet()
       loop(asked(state, asking))
@@ -683,8 +693,13 @@ fn asked(state: State, inputs: List(types.Input)) -> State {
       State(
         ..state,
         latest: send(state.turn, blocks),
+        open: True,
         asked_ms: albedo_clock.system_ms(),
-        superseded: [#(state.latest, state.asked_ms), ..state.superseded],
+        // A prompt the agent already answered reports nothing more.
+        superseded: case state.open {
+          True -> [#(state.latest, state.asked_ms), ..state.superseded]
+          False -> state.superseded
+        },
       )
   }
 }
@@ -717,15 +732,8 @@ fn answered(
     Error(_) -> state
   }
   case outcome |> result.map(decode.run(_, wire.stopped())) {
-    Ok(Ok(wire.Stopped(wire.EndTurn, used))) -> {
-      // What arrived as the agent finished still belongs to this turn.
-      let waiting = state.latest
-      use state <- result.try(steered(state))
-      case state.latest == waiting {
-        False -> loop(state)
-        True -> finished(state, used)
-      }
-    }
+    Ok(Ok(wire.Stopped(wire.EndTurn, used))) ->
+      finished(State(..state, open: False), used)
     Ok(Ok(wire.Stopped(stop_reason, used))) -> {
       let _row = option.then(used, record(state, state.asked_ms, _))
       use _ <- result.try(flush(state, session_info.Interrupted, None, None))
@@ -754,8 +762,10 @@ fn answered(
   }
 }
 
-/// The agent ended its answer: it is stored with the turn's usage, unless it
-/// is the agent saying it could not run the turn.
+/// The agent ended its answer: it is stored with the prompt's usage, unless
+/// it is the agent saying it could not run the turn. The turn ends there
+/// unless something still asks for an answer: words that arrived as the
+/// agent finished, or a `Stopping` hook.
 fn finished(
   state: State,
   used: Option(wire.Usage),
@@ -763,14 +773,40 @@ fn finished(
   case wire.executor_error(state.text) {
     Some(failure) -> Error(RunFailed(failure))
     None -> {
-      use _ <- result.map(flush_answer(
+      let reply = state.text
+      use state <- result.try(flush_answer(
         state,
         session_info.Idle,
         Some("final"),
         option.map(used, metadata(state, _)),
         option.then(used, record(state, state.asked_ms, _)),
       ))
-      None
+      use state <- result.try(steered(state))
+      case state.open {
+        True -> loop(state)
+        False -> held(state, reply, fn() { Ok(None) })
+      }
+    }
+  }
+}
+
+/// Asks the `Stopping` hooks as the turn would end with `reply`. What they
+/// add is the agent's next prompt; with nothing added the turn ends as
+/// `otherwise` ends it.
+fn held(
+  state: State,
+  reply: String,
+  otherwise: fn() -> Result(Option(String), Failure),
+) -> Result(Option(String), Failure) {
+  use added <- result.try(
+    state.turn.stopping(reply, state.held) |> result.map_error(RunFailed),
+  )
+  let asking = asked(State(..state, held: state.held + 1), added)
+  case asking.latest == state.latest {
+    True -> otherwise()
+    False -> {
+      state.turn.unquiet()
+      loop(asking)
     }
   }
 }

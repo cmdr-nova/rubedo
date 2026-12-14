@@ -1064,30 +1064,33 @@ fn prompted(
     0, [transcript.Entry(input: types.User(text), ..), ..]
     | 0, [transcript.Entry(input: types.UserImage(text, _), ..), ..]
     -> {
-      use hook.Answer(verdict, _, given) <- result.try(hooked(
-        state,
-        hook.Prompted(text, state.human_prompt),
-      ))
-      case verdict.block {
-        Some(reason) -> {
-          state.publish(view.note(
-            "hook",
-            "prompt blocked by a hook: " <> reason,
-          ))
-          Ok(None)
-        }
-        None -> {
-          let added = list.map(given, tool_step.given_told)
-          use added <- result.try(commit_hooked(
-            state,
-            added,
-            session_info.Model,
-          ))
-          Ok(Some(model_request.unshift(inputs, [added])))
-        }
-      }
+      use added <- result.map(prompt_hooks(state, text))
+      option.map(added, fn(added) { model_request.unshift(inputs, [added]) })
     }
     _, _ -> Ok(Some(inputs))
+  }
+}
+
+/// Asks the `Prompted` hooks about `text`, a turn's newest user message,
+/// and commits the context they give: the rows to read after it. None when
+/// a hook blocked the prompt, once the user was told why.
+pub fn prompt_hooks(
+  state: Loop,
+  text: String,
+) -> Result(Option(List(transcript.Entry)), String) {
+  use hook.Answer(verdict, _, given) <- result.try(hooked(
+    state,
+    hook.Prompted(text, state.human_prompt),
+  ))
+  case verdict.block {
+    Some(reason) -> {
+      state.publish(view.note("hook", "prompt blocked by a hook: " <> reason))
+      Ok(None)
+    }
+    None ->
+      list.map(given, tool_step.given_told)
+      |> commit_hooked(state, _, session_info.Model)
+      |> result.map(Some)
   }
 }
 
@@ -1098,12 +1101,21 @@ fn stopping(
   state: Loop,
   output: List(types.ReplayItem),
 ) -> Result(List(transcript.Entry), String) {
+  output
+  |> list.map(message_content.output_text)
+  |> list.filter(fn(text) { text != "" })
+  |> string.join("\n\n")
+  |> stop_hooks(state, _)
+}
+
+/// Asks the `Stopping` hooks as a turn ends with `reply`, and commits what
+/// they add: rows that keep the turn going. `state.held` is how often they
+/// already held this turn, and after `max_held` times they are not asked.
+pub fn stop_hooks(
+  state: Loop,
+  reply: String,
+) -> Result(List(transcript.Entry), String) {
   use <- bool.guard(when: state.held >= max_held, return: Ok([]))
-  let reply =
-    output
-    |> list.map(message_content.output_text)
-    |> list.filter(fn(text) { text != "" })
-    |> string.join("\n\n")
   let awaiting = case
     runtime.observe_loaded(state.host, state.session, waiting: 5000)
   {

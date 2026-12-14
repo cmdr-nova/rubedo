@@ -75,6 +75,13 @@ pub type Turn {
     /// What opened the turn.
     inputs: List(types.Input),
     tools: ToolStep,
+    /// Asks the `Prompted` hooks about the turn's newest message: what they
+    /// add for the agent to read after it, or None when one blocked it
+    /// (`loop.prompt_hooks`).
+    prompted: fn(String) -> Result(Option(List(types.Input)), String),
+    /// Asks the `Stopping` hooks as the agent ends an answer, having held
+    /// the turn this many times: what they add (`loop.stop_hooks`).
+    stopping: fn(String, Int) -> Result(List(types.Input), String),
     /// Whether a cell ended the turn without a reply, and how to clear that
     /// (`turn.quieted`, `turn.unquiet`).
     quieted: fn() -> Bool,
@@ -89,6 +96,26 @@ pub type Turn {
 /// Runs the turn to its end in the calling worker. `upper` is the
 /// transcript's newest seq right after the turn's opening commit.
 pub fn run(turn: Turn, upper: Int) -> Result(Option(String), Failure) {
+  // The hooks hear the turn's newest message before the agent does. A
+  // block ends the turn there, with the message kept in the transcript.
+  use added <- result.try(case list.last(turn.inputs) {
+    Ok(types.User(text)) | Ok(types.UserImage(text, _)) ->
+      turn.prompted(text) |> result.map_error(RunFailed)
+    _ -> Ok(Some([]))
+  })
+  case added {
+    None -> Ok(None)
+    Some(added) -> converse(turn, upper, added)
+  }
+}
+
+/// The turn, once its hooks let it start: `added` is what they gave the
+/// agent to read after the turn's own rows.
+fn converse(
+  turn: Turn,
+  upper: Int,
+  added: List(types.Input),
+) -> Result(Option(String), Failure) {
   let prepared = turn.tools.prepared
   let instructions = runtime.instructions(prepared)
   let context =
@@ -129,7 +156,7 @@ pub fn run(turn: Turn, upper: Int) -> Result(Option(String), Failure) {
     True -> earlier(turn, instructions, upper) |> result.map_error(RunFailed)
     False -> Ok(None)
   })
-  case prompt.blocks(turn.inputs, opened.about.pictures) {
+  case prompt.blocks(list.append(turn.inputs, added), opened.about.pictures) {
     [] -> Error(RunFailed("the turn opened with nothing to send its agent"))
     said -> {
       turn.sent(turn.inputs)
@@ -152,6 +179,7 @@ pub fn run(turn: Turn, upper: Int) -> Result(Option(String), Failure) {
               keeper.reported(turn.keeper, Context(used, size))
             },
             permit: driver.allow_once,
+            stopping: turn.stopping,
             quieted: turn.quieted,
             unquiet: turn.unquiet,
             drain_steering: fn(riders) {

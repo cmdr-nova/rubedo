@@ -769,6 +769,14 @@ fn agent_turn(
       commit: worker.commit,
       publish: worker.publish,
     ),
+    prompted: fn(text) {
+      loop.prompt_hooks(worker, text)
+      |> result.map(option.map(_, list.map(_, fn(entry) { entry.input })))
+    },
+    stopping: fn(reply, held) {
+      loop.stop_hooks(loop.Loop(..worker, held:), reply)
+      |> result.map(list.map(_, fn(entry: transcript.Entry) { entry.input }))
+    },
     quieted: worker.quieted,
     unquiet: worker.unquiet,
     drain_steering: drain,
