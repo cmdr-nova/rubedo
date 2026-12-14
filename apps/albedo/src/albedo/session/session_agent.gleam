@@ -123,7 +123,6 @@ pub fn run(turn: Turn, upper: Int) -> Result(Option(String), Failure) {
   case prompt.blocks(turn.inputs, opened.about.pictures) {
     [] -> Error(RunFailed("the turn opened with nothing to send its agent"))
     said -> {
-      keeper.told(turn.keeper)
       turn.sent(turn.inputs)
       driver.run(
         driver.AgentTurn(
@@ -135,6 +134,7 @@ pub fn run(turn: Turn, upper: Int) -> Result(Option(String), Failure) {
           pictures: opened.about.pictures,
           prompt: prompt.led(opened.unsaid, earlier, said),
           tools: turn.tools,
+          taken: fn() { keeper.told(turn.keeper) },
           permit: driver.allow_once,
           drain_steering: fn() {
             use #(at, inputs) <- result.map(turn.drain_steering())

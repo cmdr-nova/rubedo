@@ -79,6 +79,8 @@ while True:
         done(i, 'cancelled')
     elif text == 'long':
         done(i, 'max_tokens')
+    elif text == 'refuse':
+        send({'jsonrpc': '2.0', 'id': i, 'error': {'code': -32000, 'message': 'out of quota'}})
     elif text == 'broken':
         chunk('\\n⚠ failed to construct executor: no such tool\\n')
         done(i)
@@ -153,6 +155,7 @@ fn play(
             True
           },
         ),
+        taken: fn() { process.send(log, "taken") },
         permit: driver.allow_once,
         drain_steering: fn() {
           case process.receive(steers, 0) {
@@ -240,7 +243,7 @@ pub fn a_turn_stores_and_shows_what_the_agent_reports_in_order_test() -> Nil {
   // Text and thinking stream live, then become one final stored message.
   assert play(scene, "plain", [])
     == #(Ok(None), [
-      "started", "responding", "thinking:hm", "text@run-1:0:0:0:hel",
+      "started", "taken", "responding", "thinking:hm", "text@run-1:0:0:0:hel",
       "text@run-1:0:0:0:lo", "Idle assistant:hello|hm phase=final usage",
     ])
 
@@ -248,7 +251,7 @@ pub fn a_turn_stores_and_shows_what_the_agent_reports_in_order_test() -> Nil {
   // its result, and the answer after it is a new message.
   assert play(scene, "tool", [])
     == #(Ok(None), [
-      "started", "responding", "text@run-1:0:0:0:looking",
+      "started", "taken", "responding", "text@run-1:0:0:0:looking",
       "Tool assistant:looking| phase=commentary", "running:read_file",
       "finished:gen:run-1:1:1:0", "Tool call:read_file:{\"path\":\"a.txt\"}",
       "Tool output:contents tool=Read a.txt/False",
@@ -265,7 +268,7 @@ pub fn a_turn_stores_and_shows_what_the_agent_reports_in_order_test() -> Nil {
   let assert #(Ok(None), log) = play(scene, "steer", [types.User("also this")])
   assert log
     == [
-      "started", "running:run_command", "finished:gen:run-1:0:1:0",
+      "started", "taken", "running:run_command", "finished:gen:run-1:0:1:0",
       "Tool call:run_command:{\"cmd\":\"ls\"}", "Tool output:no tool=/True",
       "tool:run_command=no/True", "text@run-1:1:0:0:heard: also this",
       "Idle assistant:heard: also this| phase=final usage",
@@ -286,6 +289,7 @@ pub fn a_python_call_over_the_bridge_is_stored_once_by_the_turn_test() -> Nil {
   // would read; the agent's own report of the same call stores nothing.
   let assert [
     "started",
+    "taken",
     "responding",
     "text@run-1:0:0:0:running",
     "Tool assistant:running| phase=commentary",
@@ -327,8 +331,15 @@ pub fn a_stopped_turn_cancels_the_agent_and_keeps_its_text_test() -> Nil {
 
 pub fn a_turn_ends_as_failed_when_the_agent_stops_short_test() -> Nil {
   let scene = scene()
-  let assert #(Error(loop.ModelStopped(types.LengthLimit, _)), ["started"]) =
-    play(scene, "long", [])
+  let assert #(
+    Error(loop.ModelStopped(types.LengthLimit, _)),
+    ["started", "taken"],
+  ) = play(scene, "long", [])
+  // A prompt the agent refused is not in its conversation, so the turn does
+  // not say it was taken: the next one must send the session's history again.
+  let assert #(Error(loop.RunFailed(refused)), ["started"]) =
+    play(scene, "refuse", [])
+  assert string.contains(refused, "out of quota")
   // agy reports a turn it could not run as an ordinary reply.
   let assert #(Error(loop.RunFailed(broken)), _) = play(scene, "broken", [])
   assert broken == "failed to construct executor: no such tool"

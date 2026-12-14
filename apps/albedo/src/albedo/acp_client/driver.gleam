@@ -20,6 +20,7 @@ import albedo_clock
 import albedo_model as types
 import albedo_sdk/projection
 import albedo_sdk/session_info
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
@@ -60,6 +61,9 @@ pub type AgentTurn {
     prompt: List(wire.Block),
     /// The turn's commit, publish, kernel and progress callbacks.
     tools: ToolStep,
+    /// Called once, when the agent first reports on the conversation or
+    /// answers a prompt: from then on it holds what the turn sent it.
+    taken: fn() -> Nil,
     /// Decides a permission request: the id of the option to pick, or None
     /// to answer that the request was cancelled. `allow_once` is the only
     /// policy today.
@@ -97,6 +101,8 @@ type State {
     announced: Int,
     /// Python calls that arrived over MCP ahead of their announcement.
     waiting: List(#(String, Subject(bridge.Answer))),
+    /// Whether `turn.taken` was called.
+    taken: Bool,
     started_ms: Int,
   )
 }
@@ -121,6 +127,7 @@ pub fn run(turn: AgentTurn) -> Result(Option(String), Failure) {
       running: dict.new(),
       announced: 0,
       waiting: [],
+      taken: False,
       started_ms: albedo_clock.monotonic_ms(),
     ))
   bridge.retire(turn.token)
@@ -178,9 +185,12 @@ fn received_message(
   message: Message,
 ) -> Result(Option(String), Failure) {
   case message {
+    // An agent holds other conversations too, and reports on each.
     FromAgent(connection.Notified(method, params)) ->
       case method == wire.update_method, decode.run(params, wire.update()) {
-        True, Ok(#(_, update)) -> updated(state, update)
+        True, Ok(#(conversation, update))
+          if conversation == state.turn.conversation
+        -> updated(took(state), update)
         _, _ -> loop(state)
       }
     FromAgent(connection.Requested(id, method, params)) -> {
@@ -283,6 +293,13 @@ fn updated(
     | wire.Titled(_)
     | wire.Unread(_) -> loop(state)
   }
+}
+
+/// Says the agent took the turn's prompt, once.
+fn took(state: State) -> State {
+  use <- bool.guard(when: state.taken, return: state)
+  state.turn.taken()
+  State(..state, taken: True)
 }
 
 /// Tells the session the agent has begun answering, once.
@@ -545,6 +562,10 @@ fn answered(
   state: State,
   outcome: Result(decode.Dynamic, connection.Failure),
 ) -> Result(Option(String), Failure) {
+  let state = case outcome {
+    Ok(_) -> took(state)
+    Error(_) -> state
+  }
   case outcome |> result.map(decode.run(_, wire.stopped())) {
     Ok(Ok(wire.Stopped(wire.EndTurn, used))) -> {
       // What arrived as the agent finished still belongs to this turn.
