@@ -126,6 +126,11 @@ func init() {
 		tuishots.State{Name: "mcp-form-socket", View: capsShot("mcp", servers, true, nil, socket...)},
 		tuishots.State{Name: "mcp-needs-sign-in", View: capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "needs_sign_in", Reason: "the server asks you to sign in"}), true, nil)},
 		tuishots.State{Name: "mcp-signed-out", View: capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_out"}), true, nil)},
+		tuishots.State{Name: "mcp-failure-text", View: func(w, h int) string {
+			m := capsModel("mcp", w, h, servers, true, nil)
+			m.Error = "Sign-in failed: refused \x1b]8;;https://evil.example\x07click here\x1b]8;;\x07 \x1b[31mred\u202etxt.exe\rback"
+			return m.View()
+		}},
 		tuishots.State{Name: "mcp-signing-in", View: func(w, h int) string {
 			m := capsModel("mcp", w, h, capsOAuthServers(daemon.MCPAuth{State: "needs_sign_in", Reason: "the server asks you to sign in"}), true, nil, chord('l'))
 			m, _ = m.Update(mcpSignInStartedMsg{Server: "docs", Started: daemon.StartedSignIn{ID: "login-1", URL: "https://auth.docs.example/authorize?response_type=code&client_id=client-1&resource=https%3A%2F%2Fdocs.example%2Fmcp"}})

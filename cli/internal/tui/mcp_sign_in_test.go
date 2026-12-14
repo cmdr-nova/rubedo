@@ -8,6 +8,7 @@ import (
 	"albedo/cli/internal/daemon"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestMCPOAuthDisabledDisablesSignIn(t *testing.T) {
@@ -90,5 +91,21 @@ func TestASignInThatCouldNotStartSaysWhy(t *testing.T) {
 	m, cmd := m.Update(mcpSignInStartedMsg{Server: "oauth", Started: daemon.StartedSignIn{ID: "login-1", Failure: reason}})
 	if m.SignIn != nil || !strings.Contains(m.Error, reason) || cmd != nil {
 		t.Fatalf("sign-in %+v, error %q, a command ran: %v", m.SignIn, m.Error, cmd != nil)
+	}
+}
+
+// A failure the daemon reports reaches the terminal as text: its escape
+// sequences, control characters and direction marks are not written.
+func TestAPageFailureWritesNoEscapes(t *testing.T) {
+	m := capsModel("mcp", 120, 40, []capabilityItem{{ID: "docs", Title: "docs", Detail: "http · https://docs.example/mcp"}}, true, nil)
+	m.Error = "refused \x1b]52;c;aGk=\a\x1b[31mred\u202eevil\rback"
+	view := m.View()
+	for _, hidden := range []string{"\x1b]52", "\a", "\u202e", "\r", "\x1b[31mred"} {
+		if strings.Contains(view, hidden) {
+			t.Fatalf("the page wrote %q: %q", hidden, view)
+		}
+	}
+	if !strings.Contains(ansi.Strip(view), "refused") {
+		t.Fatalf("the failure is not shown: %q", ansi.Strip(view))
 	}
 }

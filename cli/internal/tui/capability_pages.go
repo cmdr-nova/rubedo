@@ -839,9 +839,10 @@ func (m *CapabilityPageModel) footer(render chrome.FooterRenderer, width int) st
 
 // errorRows is the last failure above `keys`, read whole: why a server did
 // not connect ends it. A terminal too short for all of it keeps its last
-// rows, under the header and over one row of the page.
+// rows, under the header and over one row of the page. The failure is shown
+// as text, without its escape sequences or control characters.
 func (m *CapabilityPageModel) errorRows(width int, keys string) string {
-	rows := strings.Split(ansi.Wrap(m.Error, max(1, width-3), " "), "\n")
+	rows := strings.Split(ansi.Wrap(sessionText(m.Error), max(1, width-3), " "), "\n")
 	room := max(1, m.Height-m.headerRows()-2-strings.Count(keys, "\n"))
 	if len(rows) > room {
 		rows = rows[len(rows)-room:]
