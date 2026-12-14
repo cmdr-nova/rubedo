@@ -59,6 +59,7 @@ const (
 	sectionProviders = "setups"
 	sectionAccounts  = "accounts"
 	sectionNew       = "new setup"
+	sectionAgents    = "coding agents"
 	sectionSignIn    = "sign in"
 )
 
@@ -128,14 +129,22 @@ func (m *Model) buildAdvancedPicker() {
 			note:  "enter names a new setup, then picks the account it signs in with",
 		})
 	}
+	var agents []loginItem
 	for _, p := range customProviders {
-		items = append(items, loginItem{
+		item := loginItem{
 			ID: p.ID, Label: p.Label, Detail: p.Detail, section: sectionKeys,
 			lead:  chrome.DefaultStyles.Muted.Render("+"),
 			facts: p.facts(),
 			note:  "enter names a new setup, or updates the one you name",
-		})
+		}
+		if p.Agent != nil {
+			item.section = sectionAgents
+			agents = append(agents, item)
+			continue
+		}
+		items = append(items, item)
 	}
+	items = append(items, agents...)
 	items = append(items, services...)
 	initial := "use:" + m.Profiles.Active
 	if row, ok := m.ChoosePicker.HighlightedListRow(); ok && slices.ContainsFunc(items, func(item loginItem) bool { return item.ID == row.Key }) {
@@ -148,6 +157,9 @@ func (m *Model) buildAdvancedPicker() {
 // authenticates.
 func (m *Model) profileDetail(settings config.Settings, extension string) string {
 	detail := cmp.Or(settings.Model, "no model yet") + " · " + extension
+	if settings.Agent != nil && len(settings.Agent.Command) > 0 {
+		return detail + " · " + settings.Agent.Command[0]
+	}
 	if _, signIn := m.signInFor(extension); signIn && hasKey(settings) {
 		return detail + " · API key"
 	}
@@ -160,6 +172,14 @@ func (m *Model) profileDetail(settings config.Settings, extension string) string
 // profileFacts are what a profile's pane says: what it sends, with what, and
 // where its credentials stand.
 func (m *Model) profileFacts(settings config.Settings, extension string) []loginFact {
+	if settings.Agent != nil && len(settings.Agent.Command) > 0 {
+		return agentFacts(*settings.Agent)
+	}
+	return m.credentialFacts(settings, extension)
+}
+
+// credentialFacts are the facts of a profile that sends its own requests.
+func (m *Model) credentialFacts(settings config.Settings, extension string) []loginFact {
 	var facts []loginFact
 	_, signIn := m.signInFor(extension)
 	switch {

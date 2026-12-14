@@ -139,6 +139,10 @@ func (m *Model) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 		p := m.pickerFor()
 		return p.ListFrame(title, right, footer, cmp.Or(p.empty, "nothing to choose"))
 	}
+	if m.Step == StepAgent {
+		pick := &terminalui.RowPick{}
+		return terminalui.Page{Pick: pick, Title: title, Meta: right, List: func(w, h int) []string { return m.agentList(w, h, pick) }, Footer: footer}
+	}
 	return terminalui.Page{
 		Title:  title,
 		Meta:   right,
@@ -253,7 +257,7 @@ func (m *Model) body(width int) []string {
 	case StepChoose, StepName, StepBaseURL, StepAPIKey, StepProject, StepLocation,
 		StepProtocol, StepModel, StepRemove, StepAccountProfile, StepOAuthFlow,
 		StepOAuthFields, StepProfileName, StepRename, StepCredential,
-		StepRotationPrompt, StepAdvanced, StepAddKey:
+		StepRotationPrompt, StepAdvanced, StepAddKey, StepAgent:
 	}
 	_, notes := m.question()
 	var lines []string
@@ -287,12 +291,15 @@ func (m *Model) question() (string, []string) {
 	case StepLocation:
 		return "Vertex location", nil
 	case StepModel:
+		if m.Draft.Agent != nil {
+			return "model ID", []string{"the model the profile starts on; /model lists the agent's own models once it has run a turn"}
+		}
 		return "model ID", nil
 	case StepOAuthFields:
 		return m.oauthFieldQuestion()
 	case StepChoose, StepProtocol, StepModels, StepOAuth, StepOAuthModels, StepRemove,
 		StepSaving, StepAccountProfile, StepOAuthFlow, StepCredential,
-		StepRotationPrompt, StepAdvanced, StepAddKey:
+		StepRotationPrompt, StepAdvanced, StepAddKey, StepAgent:
 		return "", nil
 	}
 	return "", nil
@@ -422,7 +429,7 @@ func (m *Model) enterVerb() string {
 	case StepChoose, StepName, StepBaseURL, StepAPIKey, StepProject, StepLocation,
 		StepProtocol, StepModel, StepOAuth, StepRemove, StepSaving,
 		StepOAuthFields, StepProfileName, StepRename, StepRotationPrompt,
-		StepAdvanced, StepAddKey:
+		StepAdvanced, StepAddKey, StepAgent:
 		return "choose"
 	}
 	return "choose"
@@ -503,6 +510,9 @@ func (m *Model) footer(render chrome.FooterRenderer, width int) string {
 	}
 	if m.Step == StepRemove {
 		return m.confirm.RenderFooter(render, width, m.Error)
+	}
+	if m.Step == StepAgent {
+		return m.agentFooter(render, width)
 	}
 	if m.Error != "" {
 		return render(width, m.hints(), chrome.DefaultStyles.Error.Render(m.Error), true)

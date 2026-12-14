@@ -85,6 +85,28 @@ func init() {
 			m.Draft, m.Name = p.draft(), p.DefaultName
 			m.askAPIKey()
 		})},
+		tuishots.State{Name: "agent-add-row", View: loginShot(func(m *Model) { focusLoginRow(m, "add-agy") })},
+		tuishots.State{Name: "agent-form-new", View: loginShot(agentShot("add-agy", nil))},
+		tuishots.State{Name: "agent-form-other", View: loginShot(agentShot("add-acp", nil), tea.KeyPressMsg{Code: tea.KeyDown}, tea.KeyPressMsg{Code: tea.KeyDown})},
+		tuishots.State{Name: "agent-form-fallback", View: loginShot(agentShot("add-agy", func(m *Model) {
+			m.Agent.Focus = len(agentFields) - 1
+			m.Agent.FocusField(m.Agent.current())
+		}), tea.KeyPressMsg{Code: tea.KeyRight})},
+		tuishots.State{Name: "agent-form-error", View: loginShot(agentShot("add-acp", nil), tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})},
+		tuishots.State{Name: "agent-model", View: loginShot(agentShot("add-agy", nil), tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})},
+		tuishots.State{Name: "agent-model-typed", View: loginShot(agentShot("add-acp", func(m *Model) {
+			m.Agent.Inputs[agentCommand].SetValue("opencode acp")
+		}), tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})},
+		tuishots.State{Name: "agent-profile-pane", View: loginShot(func(m *Model) {
+			agentProfile(m)
+			m.buildChoosePicker()
+			focusLoginRow(m, "use:agy")
+		})},
+		tuishots.State{Name: "agent-form-edit", View: loginShot(func(m *Model) {
+			agentProfile(m)
+			m.buildChoosePicker()
+			focusLoginRow(m, "use:agy")
+		}, tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl})},
 		tuishots.State{Name: "base-url", View: loginShot(func(m *Model) { m.Name = "work"; m.askEndpoint() })},
 		tuishots.State{Name: "project", View: loginShot(func(m *Model) {
 			m.Draft.Extension = "vertex"
@@ -282,6 +304,27 @@ func loginShot(setup func(*Model), keys ...tea.Msg) func(width, height int) stri
 		}
 		return m.View()
 	}
+}
+
+// agentShot opens the agent form the way picking row and naming the setup
+// does, then applies then to it.
+func agentShot(row string, then func(*Model)) func(*Model) {
+	return func(m *Model) {
+		p, _ := customProviderByID(row)
+		m.Draft, m.Name = p.draft(), p.DefaultName
+		m.askEndpoint()
+		if then != nil {
+			then(m)
+		}
+	}
+}
+
+// agentProfile saves a setup whose turns agy runs.
+func agentProfile(m *Model) {
+	m.Profiles.Providers["agy"] = config.Settings{Extension: "acp", Model: "gemini-4-hydrogen", Protocol: "responses", Agent: &config.Agent{
+		Command: []string{"agy", "acp"}, Flavor: config.AgentAntigravity, Mode: "plan", Fallback: "claude", Models: agyModels,
+		Env: map[string]*config.AgentValue{"GEMINI_API_KEY": {Value: "GEMINI_API_KEY", FromEnv: true}},
+	}}
 }
 
 func loginKeyAccounts(m *Model) {

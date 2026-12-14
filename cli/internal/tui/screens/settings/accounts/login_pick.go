@@ -102,7 +102,7 @@ func (m *Model) pickerFor() *loginPick {
 	case StepChoose, StepName, StepBaseURL, StepAPIKey, StepProject, StepLocation,
 		StepModel, StepOAuth, StepRemove, StepSaving, StepAccountProfile,
 		StepOAuthFlow, StepOAuthFields, StepProfileName, StepRename,
-		StepCredential, StepRotationPrompt, StepAdvanced, StepAddKey:
+		StepCredential, StepRotationPrompt, StepAdvanced, StepAddKey, StepAgent:
 		return &m.ChoosePicker
 	}
 	return &m.ChoosePicker
@@ -119,7 +119,8 @@ func (m *Model) listing() bool {
 	case StepOAuthFields:
 		return m.choiceField()
 	case StepName, StepBaseURL, StepAPIKey, StepProject, StepLocation, StepModel,
-		StepOAuth, StepRemove, StepSaving, StepProfileName, StepRename, StepRotationPrompt:
+		StepOAuth, StepRemove, StepSaving, StepProfileName, StepRename, StepRotationPrompt,
+		StepAgent:
 		return false
 	}
 	return false

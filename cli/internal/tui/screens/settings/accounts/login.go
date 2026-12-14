@@ -54,6 +54,8 @@ const (
 	StepAdvanced
 	// StepAddKey lists the providers an API key or endpoint is set up for.
 	StepAddKey
+	// StepAgent is the form for the external agent that runs a profile.
+	StepAgent
 )
 
 // signInPollInterval is how often the daemon is asked about a running sign-in.
@@ -69,6 +71,8 @@ type removal struct {
 }
 
 type Model struct {
+	// Agent is the form StepAgent shows.
+	Agent       *agentForm
 	destination Destination
 	toolOwner   string
 	termsLogin  daemon.SignIn
@@ -244,6 +248,11 @@ func (m *Model) handleModelsLoaded(msg loginModelsLoadedMsg) (Model, tea.Cmd) {
 }
 
 func (m *Model) handleFallback(msg tea.Msg) (Model, tea.Cmd) {
+	// A paste into the agent form goes to its focused field.
+	if m.Step == StepAgent {
+		_, cmd := m.Agent.update(msg)
+		return *m, cmd
+	}
 	// A picker step routes everything to its picker; the rest to the input.
 	if m.Step == StepOAuthFields && m.LoginFieldIndex < len(m.LoginFields) {
 		field := m.LoginFields[m.LoginFieldIndex]
@@ -558,6 +567,8 @@ func (m *Model) handleStepKey(msg tea.KeyPressMsg, key string) (Model, tea.Cmd, 
 			m.Error = ""
 			return *m, m.backToChoose(), true
 		}
+	case StepAgent:
+		return *m, m.agentKey(msg), true
 	case StepChoose, StepName, StepBaseURL, StepAPIKey, StepProject, StepLocation,
 		StepProtocol, StepModels, StepModel, StepOAuth, StepOAuthModels, StepSaving,
 		StepAccountProfile, StepOAuthFlow, StepOAuthFields, StepAddKey:
@@ -701,7 +712,8 @@ func (m *Model) handlePickerSelect(msg pickSelectMsg) (Model, tea.Cmd, bool) {
 		cmd, handled := m.selectModelOption(msg.ID)
 		return *m, cmd, handled
 	case StepName, StepBaseURL, StepAPIKey, StepProject, StepLocation, StepModel,
-		StepOAuth, StepRemove, StepSaving, StepProfileName, StepRename, StepRotationPrompt:
+		StepOAuth, StepRemove, StepSaving, StepProfileName, StepRename, StepRotationPrompt,
+		StepAgent:
 	}
 	return *m, nil, false
 }
@@ -781,6 +793,11 @@ func (m *Model) handlePickerCancel() (Model, tea.Cmd, bool) {
 		return *m, m.promptInput("", true), true
 	case StepModels:
 		m.Generation = screenstate.NextGeneration()
+		if m.Draft.Agent != nil {
+			// The form is as it was left, so esc goes back to it.
+			m.Step = StepAgent
+			return *m, nil, true
+		}
 		if p, _ := m.custom(); p.Scoped {
 			return *m, m.askLocation(), true
 		}
@@ -791,7 +808,8 @@ func (m *Model) handlePickerCancel() (Model, tea.Cmd, bool) {
 		m.Step = StepBaseURL
 		return *m, m.promptInput(m.Draft.BaseURL, false), true
 	case StepName, StepBaseURL, StepAPIKey, StepProject, StepLocation, StepModel,
-		StepOAuth, StepRemove, StepSaving, StepProfileName, StepRename, StepRotationPrompt:
+		StepOAuth, StepRemove, StepSaving, StepProfileName, StepRename, StepRotationPrompt,
+		StepAgent:
 	}
 	return *m, nil, false
 }
@@ -803,7 +821,7 @@ func (m *Model) routesToPicker() bool {
 		return true
 	case StepName, StepBaseURL, StepAPIKey, StepProject, StepLocation, StepModel,
 		StepOAuth, StepRemove, StepSaving, StepOAuthFields, StepProfileName,
-		StepRename, StepRotationPrompt:
+		StepRename, StepRotationPrompt, StepAgent:
 		return false
 	}
 	return false
@@ -846,7 +864,7 @@ func (m *Model) handleInputEnter() (Model, tea.Cmd, bool) {
 		return next, cmd, true
 	case StepChoose, StepProtocol, StepModels, StepOAuthModels, StepRemove, StepSaving,
 		StepAccountProfile, StepOAuthFlow, StepCredential, StepRotationPrompt,
-		StepAdvanced, StepAddKey:
+		StepAdvanced, StepAddKey, StepAgent:
 	}
 	return *m, nil, false
 }
@@ -893,6 +911,9 @@ func (m *Model) submitName() (Model, tea.Cmd) {
 	flow := m.Draft.Extension
 	extension := name
 	saved, known := m.Profiles.Providers[name]
+	if m.Draft.Agent != nil && known && saved.Agent == nil {
+		return m.fail(name + " is already a profile for " + cmp.Or(saved.Extension, "openai") + "; choose another name")
+	}
 	if known {
 		extension = saved.Extension
 		m.Draft = saved

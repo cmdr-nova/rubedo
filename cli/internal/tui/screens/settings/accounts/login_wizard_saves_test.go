@@ -9,6 +9,8 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -339,5 +341,131 @@ func TestLoginWizardEditingAnEndpointlessSetupSavesTheKeyAtTheNativeEndpoint(t *
 	profile, _ := fake.patches[0]["profiles"].(map[string]any)["studio"].(map[string]any)
 	if profile["endpoint"] != native || profile["account_id"] != "saved-key" || profile["model"] != "gemini-fixture" {
 		t.Fatalf("the edited setup was saved as %+v", profile)
+	}
+}
+
+// agentPatch is the agent the wizard's last save sent for profile name.
+func (d *wizardDaemon) agentPatch(t *testing.T, name string) map[string]any {
+	t.Helper()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.patches) == 0 {
+		t.Fatal("the wizard saved nothing")
+	}
+	profile, _ := d.patches[len(d.patches)-1]["profiles"].(map[string]any)[name].(map[string]any)
+	agent, ok := profile["agent"].(map[string]any)
+	if !ok {
+		t.Fatalf("%s was saved without an agent: %+v", name, profile)
+	}
+	return agent
+}
+
+var saveForm = tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}
+
+// The agy row asks for no key or endpoint: its form starts from agy's
+// command, and the model is picked from the ids the form lists.
+func TestLoginWizardAgyRowSavesAnAgentProfile(t *testing.T) {
+	fake, conn := newWizardDaemon(t)
+	run := newWizardRun(t, conn, "")
+	run.pick(StepChoose, rowAgents)
+	run.pick(StepAddKey, "add-agy")
+	run.answer(StepName, "agy")
+	run.expect(StepAgent)
+	form := run.m.Agent
+	if got := form.Inputs[agentCommand].Value(); got != "agy acp" || form.Flavor != config.AgentAntigravity {
+		t.Fatalf("the form starts from command %q, flavor %q", got, form.Flavor)
+	}
+	if !slices.Equal(form.Fallbacks, []string{"work"}) {
+		t.Fatalf("the form offers fallbacks %v", form.Fallbacks)
+	}
+	form.Inputs[agentEnv].SetValue("GEMINI_API_KEY=$GEMINI_KEY 'NOTE=two words'")
+	form.Inputs[agentMode].SetValue("plan")
+	form.Focus = slices.Index(agentFields, agentFallback)
+	run.step(tea.KeyPressMsg{Code: tea.KeyRight})
+	run.step(saveForm)
+	run.pick(StepModels, "model:gemini-4-hydrogen")
+
+	got := run.result()
+	want := &config.Agent{
+		Command: []string{"agy", "acp"}, Mode: "plan", Flavor: config.AgentAntigravity, Models: agyModels, Fallback: "work",
+		Env: map[string]*config.AgentValue{"GEMINI_API_KEY": {Value: "GEMINI_KEY", FromEnv: true}, "NOTE": {Value: "two words"}},
+	}
+	if run.saved.Name != "agy" || got.Extension != "acp" || got.Model != "gemini-4-hydrogen" || got.Protocol != "responses" || hasKey(got) || !reflect.DeepEqual(got.Agent, want) {
+		t.Fatalf("saved %q as %+v with agent %+v", run.saved.Name, got, got.Agent)
+	}
+	sent := fake.agentPatch(t, "agy")
+	if !reflect.DeepEqual(sent["command"], []any{"agy", "acp"}) || sent["flavor"] != "antigravity" || sent["fallback"] != "work" || sent["mode"] != "plan" {
+		t.Fatalf("the daemon was sent agent %+v", sent)
+	}
+	if env := sent["environment"].(map[string]any); !reflect.DeepEqual(env["GEMINI_API_KEY"], map[string]any{"source": "env", "value": "GEMINI_KEY"}) ||
+		!reflect.DeepEqual(env["NOTE"], map[string]any{"source": "literal", "value": "two words"}) {
+		t.Fatalf("the daemon was sent environment %+v", env)
+	}
+}
+
+// Any other agent lists no models, so its first model is typed. A form
+// without a command stays open and says why.
+func TestLoginWizardAgentRowAsksForACommandAndAModel(t *testing.T) {
+	_, conn := newWizardDaemon(t)
+	run := newWizardRun(t, conn, "")
+	run.pick(StepChoose, rowAgents)
+	run.pick(StepAddKey, "add-acp")
+	// A profile of another provider is not turned into an agent's.
+	run.answer(StepName, "work")
+	run.expect(StepName)
+	if run.m.Error == "" {
+		t.Fatal("naming a profile of another provider was accepted")
+	}
+	run.answer(StepName, "helper")
+	run.expect(StepAgent)
+	run.step(saveForm)
+	run.expect(StepAgent)
+	if run.m.Error == "" || run.saved != nil {
+		t.Fatalf("a form without a command saved or said nothing: %q", run.m.Error)
+	}
+	run.m.Agent.Inputs[agentCommand].SetValue(`/opt/helper --acp "a b"`)
+	run.step(saveForm)
+	run.answer(StepModel, "helper-large")
+	got := run.result()
+	want := &config.Agent{Command: []string{"/opt/helper", "--acp", "a b"}}
+	if got.Extension != "acp" || got.Model != "helper-large" || !reflect.DeepEqual(got.Agent, want) {
+		t.Fatalf("saved %+v with agent %+v", got, got.Agent)
+	}
+}
+
+// Editing an agent setup opens its form on what is saved and saves the
+// change without asking for a model. A variable the form no longer names is
+// removed.
+func TestLoginWizardEditingAnAgentSetupSavesItsForm(t *testing.T) {
+	fake, conn := newWizardDaemon(t)
+	saved := config.Settings{Extension: "acp", Model: "gemini-4-neon", Protocol: "responses", Agent: &config.Agent{
+		Command: []string{"agy", "acp"}, Flavor: config.AgentAntigravity, Fallback: "work", Models: []string{"gemini-4-neon"},
+		Env: map[string]*config.AgentValue{"KEY": {Value: "AGY_KEY", FromEnv: true}, "OLD": {Value: "1"}},
+	}}
+	run := newWizardRun(t, conn, "", map[string]config.Settings{"agy": saved})
+	run.m.advanced = true
+	run.m.backToChoose()
+	run.m.editCredential("agy")
+	run.expect(StepAgent)
+	form := run.m.Agent
+	if got := form.Inputs[agentEnv].Value(); got != "KEY=$AGY_KEY OLD=1" || form.Fallback != "work" || !form.Editing {
+		t.Fatalf("the form opened on environment %q, fallback %q", got, form.Fallback)
+	}
+	form.Inputs[agentEnv].SetValue("KEY=$AGY_KEY")
+	form.Focus = slices.Index(agentFields, agentKind)
+	run.step(tea.KeyPressMsg{Code: tea.KeyRight})
+	run.step(saveForm)
+	sent := fake.agentPatch(t, "agy")
+	env := sent["environment"].(map[string]any)
+	if old, present := env["OLD"]; !present || old != nil || env["KEY"] == nil {
+		t.Fatalf("the dropped variable was not removed: %+v", env)
+	}
+	if sent["flavor"] != nil || sent["fallback"] != "work" || !reflect.DeepEqual(sent["models"], []any{"gemini-4-neon"}) {
+		t.Fatalf("the edit was saved as %+v", sent)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if profile := fake.patches[len(fake.patches)-1]["profiles"].(map[string]any)["agy"].(map[string]any); profile["model"] != "gemini-4-neon" || fake.patches[len(fake.patches)-1]["default_profile"] != nil {
+		t.Fatalf("the edit changed the model or the default: %+v", fake.patches[len(fake.patches)-1])
 	}
 }

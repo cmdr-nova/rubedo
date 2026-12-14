@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strings"
 
 	"albedo/cli/internal/tui/screens/screenstate"
 
@@ -14,6 +15,9 @@ import (
 )
 
 type customProvider struct {
+	// Agent makes the row an external agent's: the form starts from it and
+	// asks for no endpoint or key, since the agent signs in by itself.
+	Agent         *config.Agent
 	ID            string
 	Label         string
 	Detail        string
@@ -34,6 +38,14 @@ type customProvider struct {
 	// Optional lets the base url and api key stay blank, so the extension
 	// falls back to the daemon host's own environment.
 	Optional bool
+}
+
+// agyModels are the ids agy listed when this was written. They fill a new
+// profile's list so its first model can be picked; the model picker lists
+// what the agent reports once it has run a turn.
+var agyModels = []string{
+	"gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-pro-orchestrator-neon",
+	"gemini-pro-orchestrator", "gemini-pro-orchestrator-argon", "claude-opus-5-5", "claude-sonnet-5-5",
 }
 
 var customProviders = []customProvider{
@@ -174,12 +186,36 @@ var customProviders = []customProvider{
 		Extension:  "openai",
 		DefaultURL: "https://api.openai.com/v1",
 	},
+	{
+		ID:            "add-agy",
+		Label:         "Antigravity CLI",
+		Detail:        "agy runs the turns",
+		Extension:     "acp",
+		DefaultName:   "agy",
+		FixedProtocol: "responses",
+		Agent:         &config.Agent{Command: []string{"agy", "acp"}, Flavor: config.AgentAntigravity, Models: agyModels},
+	},
+	{
+		ID:            "add-acp",
+		Label:         "ACP agent",
+		Detail:        "any agent that speaks the Agent Client Protocol",
+		Extension:     "acp",
+		DefaultName:   "agent",
+		FixedProtocol: "responses",
+		Agent:         &config.Agent{},
+	},
 }
 
 // facts are what an add row's pane says: which extension it configures, where
 // it sends by default, and what it will ask for.
 func (p customProvider) facts() []loginFact {
 	facts := []loginFact{{"extension", p.Extension}}
+	if p.Agent != nil {
+		if len(p.Agent.Command) > 0 {
+			facts = append(facts, loginFact{"command", strings.Join(p.Agent.Command, " ")})
+		}
+		return append(facts, loginFact{"auth", "the agent signs in by itself"}, loginFact{"asks for", "its command, and a profile for titles"})
+	}
 	switch {
 	case p.DefaultURL != "":
 		facts = append(facts, loginFact{"endpoint", p.DefaultURL})
@@ -208,7 +244,12 @@ func (p customProvider) facts() []loginFact {
 // draft is a new profile as this row starts it: its extension, API, default
 // endpoint and protocol.
 func (p customProvider) draft() config.Settings {
-	return config.Settings{Extension: p.Extension, API: p.FixedAPI, BaseURL: p.DefaultURL, Protocol: cmp.Or(p.FixedProtocol, p.DefaultProtocol, "responses")}
+	draft := config.Settings{Extension: p.Extension, API: p.FixedAPI, BaseURL: p.DefaultURL, Protocol: cmp.Or(p.FixedProtocol, p.DefaultProtocol, "responses")}
+	if p.Agent != nil {
+		agent := *p.Agent
+		draft.Agent = &agent
+	}
+	return draft
 }
 
 func customProviderByID(id string) (customProvider, bool) {
@@ -250,6 +291,9 @@ func (m *Model) isFixedProtocol() bool {
 // askEndpoint asks for the base url, or straight for the api key when the
 // extension has a fixed endpoint.
 func (m *Model) askEndpoint() tea.Cmd {
+	if m.Draft.Agent != nil {
+		return m.askAgent()
+	}
 	p, _ := m.custom()
 	switch {
 	case p.Scoped:

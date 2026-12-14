@@ -37,6 +37,9 @@ var accountServices = []accountService{
 // keyBlurb is what the API key group can reach.
 const keyBlurb = "OpenRouter, Mistral, Bedrock…"
 
+// agentBlurb is what the coding agent row sets up.
+const agentBlurb = "Antigravity CLI, any ACP agent"
+
 // rotationModes are how a service's accounts take turns, in the order tab
 // cycles them.
 var rotationModes = []struct{ ID, Label, Detail string }{
@@ -72,6 +75,7 @@ const (
 	rowMore     = "more:"
 	rowTool     = "tool:"
 	rowKeys     = "keys"
+	rowAgents   = "agents"
 	rowAdvanced = "advanced"
 	rowPending  = "pending"
 )
@@ -449,10 +453,9 @@ func (m *Model) modelAccountRows(titles map[string]func(int) string) []widgets.L
 	if m.destination == "" {
 		rows = append(rows, m.toolRows()...)
 	}
-	if len(more) > 0 {
-		titles[sectionMore] = func(width int) string { return accountsRule(sectionMore, -1, "", width) }
-		rows = append(rows, more...)
-	}
+	more = append(more, m.moreRow(rowAgents, "Coding agent", agentBlurb, m.agentsPane()))
+	titles[sectionMore] = func(width int) string { return accountsRule(sectionMore, -1, "", width) }
+	rows = append(rows, more...)
 	titles[sectionAdvanced] = func(width int) string { return accountsRule(sectionAdvanced, -1, "", width) }
 	return append(rows, m.advancedSetupRow())
 }
@@ -710,6 +713,18 @@ func (m *Model) keysPane() func(int) []string {
 	}
 }
 
+// agentRowNote is what enter does with an agent row.
+const agentRowNote = "enter names the setup, then asks how to start the agent"
+
+func (m *Model) agentsPane() func(int) []string {
+	return func(width int) []string {
+		lines := widgets.PaneTitle("Coding agent", agentBlurb, width)
+		lines = append(lines, widgets.PaneNote("An external agent runs each turn of a session and reaches albedo's python tool. It signs in by itself: for agy, run `agy login` once.", width)...)
+		lines = append(lines, "")
+		return append(lines, widgets.PaneNote("Enter lists the agents a setup can start.", width)...)
+	}
+}
+
 func (m *Model) advancedPane(width int) []string {
 	lines := widgets.PaneTitle("Setups", "advanced", width)
 	return append(lines, widgets.PaneNote("Press enter to view your named setups. View starting models, endpoints, protocols, keys, and accounts pinned to a setup.", width)...)
@@ -772,7 +787,7 @@ func (m *Model) accountsHints() []chrome.Hint {
 	if !isAccount {
 		verb := "sign in"
 		switch row.Key {
-		case rowKeys:
+		case rowKeys, rowAgents:
 			verb = "choose"
 		case rowAdvanced:
 			verb = "open"
@@ -1000,6 +1015,8 @@ func (m *Model) chooseAccountsRow(id string) tea.Cmd {
 		return m.backToChoose()
 	case id == rowKeys:
 		return m.chooseKeyProvider()
+	case id == rowAgents:
+		return m.chooseAgentProvider()
 	case strings.HasPrefix(id, rowAdd), strings.HasPrefix(id, rowMore), strings.HasPrefix(id, rowTool):
 		provider := id[strings.IndexByte(id, ':')+1:]
 		return m.signInInline(provider, "")
@@ -1073,10 +1090,26 @@ func (m *Model) signedIn(account daemon.Account) tea.Cmd {
 func (m *Model) chooseKeyProvider() tea.Cmd {
 	items := make([]loginItem, 0, len(customProviders))
 	for _, p := range customProviders {
-		items = append(items, loginItem{ID: p.ID, Label: p.Label, Detail: p.Detail, facts: p.facts(), note: "enter names the setup, then asks for its endpoint and key"})
+		if p.Agent == nil {
+			items = append(items, loginItem{ID: p.ID, Label: p.Label, Detail: p.Detail, facts: p.facts(), note: "enter names the setup, then asks for its endpoint and key"})
+		}
 	}
 	m.Step = StepAddKey
 	m.ChoosePicker = newLoginPick("API key or endpoint", items, "", m.Width, m.Height)
+	return m.ChoosePicker.Init()
+}
+
+// chooseAgentProvider lists the external agents a profile can be set up
+// for. Their rows are chosen like a key provider's.
+func (m *Model) chooseAgentProvider() tea.Cmd {
+	var items []loginItem
+	for _, p := range customProviders {
+		if p.Agent != nil {
+			items = append(items, loginItem{ID: p.ID, Label: p.Label, Detail: p.Detail, facts: p.facts(), note: agentRowNote})
+		}
+	}
+	m.Step = StepAddKey
+	m.ChoosePicker = newLoginPick("coding agent", items, "", m.Width, m.Height)
 	return m.ChoosePicker.Init()
 }
 
@@ -1087,7 +1120,7 @@ func (m *Model) firstRunRows() []loginItem {
 	for _, service := range m.offeredModelServices() {
 		rows = append(rows, loginItem{ID: rowMore + service.Extension, Label: service.Label, Detail: joinDetail(service.Plans, service.Blurb)})
 	}
-	rows = append(rows, loginItem{ID: rowKeys, Label: "API key or endpoint", Detail: keyBlurb})
+	rows = append(rows, loginItem{ID: rowKeys, Label: "API key or endpoint", Detail: keyBlurb}, loginItem{ID: rowAgents, Label: "Coding agent", Detail: agentBlurb})
 	if m.destination == "" && (slices.ContainsFunc(m.SignIns, func(s daemon.SignIn) bool { return s.Kind == "service" }) || slices.ContainsFunc(m.Accounts, func(a daemon.Account) bool { return a.Kind == "service" })) {
 		rows = append(rows, loginItem{ID: sectionTools, Label: sectionTools, Detail: "accounts used by extensions"})
 	}
