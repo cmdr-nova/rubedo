@@ -31,6 +31,7 @@ import albedo_sdk/credentials
 import albedo_sdk/oauth
 import albedo_sdk/settings
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -482,6 +483,10 @@ fn reason(saved: Object) -> String {
 pub fn discover(home: String, name: String) -> Result(Plan, String) {
   answer("could not prepare the sign-in", fn() {
     use #(url, pinned) <- result.try(server_url(home, name))
+    use <- bool.guard(
+      when: !protocol.url_allowed(url),
+      return: Error(Failed(protocol.url_refusal)),
+    )
     let server = targets.server(url)
     let saved = record(home, name, url) |> option.unwrap(dict.new())
     let named = protocol.field(saved, "resourceMetadata")
@@ -585,11 +590,19 @@ fn resource_parameter(
   }
 }
 
-/// Whether `url` is an http or https URL with a host, and with neither user
-/// information nor a fragment.
+/// Whether albedo opens and signs in to a server at `url`
+/// (`oauth_protocol.url_allowed`).
 pub fn url_allowed(url: String) -> Bool {
   protocol.url_allowed(url)
 }
+
+/// Whether a saved server URL keeps its server listable, disablable and
+/// removable (`oauth_protocol.plain_url`).
+pub fn plain_url(url: String) -> Bool {
+  protocol.plain_url(url)
+}
+
+pub const url_refusal = protocol.url_refusal
 
 /// The scope to ask for: a pending step-up, else the 401's scopes with those
 /// granted before, else the resource's scopes_supported (2026-07-28

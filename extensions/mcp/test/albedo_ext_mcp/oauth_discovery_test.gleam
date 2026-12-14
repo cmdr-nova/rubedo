@@ -397,6 +397,37 @@ pub fn a_public_server_names_no_private_address_test() -> Nil {
   Nil
 }
 
+/// A configured server URL, or a saved token endpoint, that albedo refuses
+/// is refused where it is used, before any request: discovery does not ask
+/// the server's well-known locations, and a refresh does not ask the token
+/// endpoint.
+pub fn a_url_albedo_refuses_is_never_asked_test() -> Nil {
+  use server <- with_server
+  serve(server, [#(resource_path, answer(server, Resource))])
+  let _ = requested(server)
+  let discovered = {
+    use home <- with_url_home(server.origin <> "/a/../mcp", [], [])
+    oauth.discover(home, "web")
+  }
+  assert discovered == Error(oauth.url_refusal)
+  let expired =
+    object([
+      #("resource", dynamic.string(server.origin <> "/mcp")),
+      #("state", dynamic.string("signed_in")),
+      #("access", dynamic.string("saved")),
+      #("expires", dynamic.int(0)),
+      #("refresh", dynamic.string("refresh")),
+      #("tokenEndpoint", dynamic.string(server.origin <> "/as/x/../token")),
+      #("clientId", dynamic.string("albedo-test")),
+    ])
+  let refreshed = {
+    use home <- with_home(server, [#("oauth", expired)])
+    oauth.access(home, "web", server.origin <> "/mcp", Some("saved"))
+  }
+  let assert Error(_) = refreshed
+  assert requested(server) == []
+}
+
 /// Each GET and POST the server answered since the last ask, by path, with
 /// the protocol version it named.
 fn requested(server: Server) -> List(#(String, Option(String))) {

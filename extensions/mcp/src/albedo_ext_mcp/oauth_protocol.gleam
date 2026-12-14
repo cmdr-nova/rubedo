@@ -14,6 +14,7 @@ import albedo_protect
 import albedo_sdk/network_context
 import albedo_sdk/oauth
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -246,9 +247,30 @@ fn origin(scheme: String, host: String, port: Option(Int)) -> String {
   }
 }
 
-/// Whether `url` is an http or https URL with a host, and with neither user
-/// information nor a fragment.
+/// Why albedo neither opens nor signs in to a server URL `url_allowed`
+/// refuses.
+pub const url_refusal =
+  "the MCP server's URL must be an http or https URL with a host, without user information or a fragment, and without a path that leaves itself: a . or .. segment, an encoded dot, slash, backslash or percent, or a backslash"
+
+/// Whether `url` is an http or https URL with a host, with neither user
+/// information nor a fragment, and with no path a server or a proxy in front
+/// of it could resolve to one outside the one `within` compares: no `.` or
+/// `..` segment, also before a `;` parameter (`..;x`); no percent-encoded
+/// dot, slash or backslash; no backslash; and no encoded percent (`%25`),
+/// which a second decoding turns into any of those.
 pub fn url_allowed(url: String) -> Bool {
+  plain_url(url)
+  && case uri.parse(url) {
+    Ok(uri.Uri(path:, ..)) -> !traversing(path)
+    Error(Nil) -> False
+  }
+}
+
+/// Whether `url` is an http or https URL with a host, with neither user
+/// information nor a fragment: the rule a saved server URL kept before its
+/// path was checked too, so a saved server albedo now refuses to open can
+/// still be listed, disabled, signed out and removed.
+pub fn plain_url(url: String) -> Bool {
   case uri.parse(url) {
     Ok(uri.Uri(
       scheme: Some(scheme),
@@ -268,6 +290,19 @@ pub fn url_allowed(url: String) -> Bool {
       }
     _ -> False
   }
+}
+
+/// Whether `path` holds a way to step outside itself.
+fn traversing(path: String) -> Bool {
+  let lowered = string.lowercase(path)
+  list.any(["%2e", "%2f", "%5c", "%25", "\\"], string.contains(lowered, _))
+  || list.any(string.split(path, "/"), fn(segment) {
+    let segment = case string.split_once(segment, ";") {
+      Ok(#(before, _)) -> before
+      Error(Nil) -> segment
+    }
+    segment == "." || segment == ".."
+  })
 }
 
 /// A credential with the token response folded in: the access token, a new
@@ -419,6 +454,7 @@ fn client_metadata(client: Object) -> Result(#(String, String), Nil) {
     decode.string,
   ))
   use id <- result.try(decode_field(client, "clientId", decode.string))
+  use <- bool.guard(when: !url_allowed(endpoint), return: Error(Nil))
   case uri.parse(endpoint), id {
     _, "" -> Error(Nil)
     Ok(uri.Uri(scheme: Some(scheme), host: Some(host), ..)), _ if host != "" ->

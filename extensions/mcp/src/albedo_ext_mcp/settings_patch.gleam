@@ -1,5 +1,6 @@
 //// Merge one server's public and secret changes without publishing either.
 
+import albedo_ext_mcp/oauth_protocol as protocol
 import albedo_ext_mcp/settings_view
 import albedo_protect
 import albedo_sdk/settings/patch.{type Object, type Refusal, Null, Present}
@@ -9,6 +10,20 @@ import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/list
 import gleam/result
+
+/// A URL a change sets must be one albedo opens; a saved one it leaves as
+/// it is need only be an http or https URL.
+fn new_url(changed: Object) -> Result(Nil, Refusal) {
+  case dict.get(changed, "url") |> result.map(decode.run(_, decode.string)) {
+    Ok(Ok(url)) if url != "" ->
+      patch.ensure(protocol.url_allowed(url), #(
+        400,
+        "invalid_request",
+        protocol.url_refusal,
+      ))
+    _ -> Ok(Nil)
+  }
+}
 
 /// Public and secret environment or header maps cannot name the same
 /// entry. A definition holds at most one bearer source.
@@ -24,8 +39,9 @@ pub fn server(
       |> list.append(["environment", "headers", "secrets"]),
   ))
   use prior <- result.try(patch.object_or_invalid(prior))
-  let public =
-    dict.merge(prior, patch.translate(change, settings_view.mcp_fields()))
+  let changed = patch.translate(change, settings_view.mcp_fields())
+  use _ <- result.try(new_url(changed))
+  let public = dict.merge(prior, changed)
   // A server without a ceiling leaves it out, so a null one removes it.
   let public = case dict.get(public, "maxCallTimeoutMs") == Ok(patch.null()) {
     True -> dict.delete(public, "maxCallTimeoutMs")

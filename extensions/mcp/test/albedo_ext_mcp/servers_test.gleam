@@ -5,9 +5,12 @@
 // sent is known so its errors can leave it out.
 import albedo_bytes/term
 import albedo_ext_mcp/client
+import albedo_ext_mcp/oauth as mcp_oauth
 import albedo_ext_mcp/servers
+import albedo_ext_mcp/settings_patch
 import albedo_file
 import albedo_property
+import albedo_sdk/settings/patch
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
@@ -45,6 +48,80 @@ pub fn mcp_url_rejects_embedded_credentials_and_invalid_schemes_test() -> Nil {
   allowed("http://nas.lan/mcp#fragment") |> should.be_false
   allowed("file:///tmp/server") |> should.be_false
   allowed("http:///missing-host") |> should.be_false
+}
+
+/// A path that a server, or a proxy in front of it, may resolve to another
+/// path than the one a sign-in's resource covers (RFC 9728 section 3.3) is
+/// in no server URL: a `.` or `..` segment, also before a `;` parameter;
+/// a percent-encoded dot, slash or backslash in any case; a backslash; or
+/// an encoded percent, which a second decoding turns into one of those.
+/// Dots elsewhere in a segment, a `;` after other text, or anything in the
+/// query, are ordinary.
+pub fn mcp_url_has_no_dot_segment_test() -> Nil {
+  let refused = [
+    "https://shared.example/victim/../attacker", "https://shared.example/a/./b",
+    "https://shared.example/..", "https://shared.example/.",
+    "https://shared.example/victim/..", "https://shared.example/a/%2e%2e/b",
+    "https://shared.example/a/%2E%2e/b", "https://shared.example/a/.%2E/b",
+    "https://shared.example/a/%2e/b", "HTTPS://shared.example/A/%2E%2E",
+    "https://shared.example/a%2eb", "https://shared.example/team/..;/other",
+    "https://shared.example/team/.;/other",
+    "https://shared.example/team/..;x=1/b",
+    "https://shared.example/team/..%2fother", "https://shared.example/team/%2F",
+    "https://shared.example/team/..%5cother", "https://shared.example/team/%5C",
+    "https://shared.example/team/%252e%252e/other",
+    "https://shared.example/a%25b",
+  ]
+  let kept = [
+    "https://shared.example/a/.well-known/b", "https://shared.example/a/..b",
+    "https://shared.example/a/b.", "https://shared.example/a;..",
+    "https://shared.example/a/...", "https://shared.example/a?next=../b",
+    "https://shared.example/a?x=%2e%2e%2f", "https://shared.example/a%20b",
+    "https://shared.example/",
+  ]
+  list.filter(refused, allowed) |> should.equal([])
+  list.filter(kept, fn(url) { !allowed(url) }) |> should.equal([])
+}
+
+/// A saved server whose URL albedo no longer opens stays a saved server: its
+/// definition is valid, so it can be listed, disabled, signed out and
+/// removed; opening it says what is wrong with the URL; and a settings
+/// change that sets such a URL is refused with that reason.
+pub fn a_saved_url_albedo_no_longer_opens_stays_manageable_test() -> Nil {
+  let empty = obj([])
+  let saved =
+    obj([
+      #("type", dynamic.string("http")),
+      #("url", dynamic.string("https://mcp.example/v1/../v2/mcp")),
+    ])
+  assert servers.validate_settings("docs", Some(saved), empty) == Ok(Nil)
+  assert servers.transport("docs", saved, empty)
+    |> result.map_error(fn(reason) { reason == mcp_oauth.url_refusal })
+    == Error(True)
+  let signed_out = fn(record) { record }
+  let assert Ok(#(disabled, _)) =
+    settings_patch.server(
+      obj([#("enabled", dynamic.bool(False))]),
+      saved,
+      empty,
+      signed_out,
+    )
+  assert servers.validate_settings(
+      "docs",
+      Some(patch.dynamic_of(disabled)),
+      empty,
+    )
+    == Ok(Nil)
+  assert settings_patch.server(
+      obj([#("url", dynamic.string("https://mcp.example/a/%2e%2e/b"))]),
+      obj([
+        #("type", dynamic.string("http")),
+        #("url", dynamic.string("https://mcp.example/mcp")),
+      ]),
+      empty,
+      signed_out,
+    )
+    == Error(#(400, "invalid_request", mcp_oauth.url_refusal))
 }
 
 fn obj(fields: List(#(String, Dynamic))) -> Dynamic {

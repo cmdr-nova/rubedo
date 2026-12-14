@@ -52,9 +52,17 @@ The daemon saves server definitions in `extensions.json` and secrets in
 `creds.json`, reaching extension checks through `McpServersPlugin`
 ([plugins](../../robot-docs/plugins.md#mcp-settings-and-editor-probes)).
 [`servers.gleam`](src/albedo_ext_mcp/servers.gleam) owns `validate_settings`,
-server names, the URL rule (HTTP schemes are case-insensitive), and client
-transports. Validation never resolves environment references. Instead, the
-transport resolves them when it starts.
+server names, the URL rule, and client transports. Albedo opens and signs in to
+an http or https URL (schemes are case-insensitive) with a host, without user
+information or a fragment, whose path cannot leave itself: no `.` or `..`
+segment, also before a `;` parameter, no percent-encoded dot, slash or
+backslash, no backslash, and no encoded percent, any of which a server or a
+proxy in front of it could resolve outside the resource a sign-in's token
+covers. A settings change that sets a URL must pass this rule. A saved
+definition needs only an http or https URL, so a server saved before the rule
+can still be listed, disabled, signed out and removed; opening it, or signing in
+to it, fails with what is wrong with its URL. Validation never resolves
+environment references. Instead, the transport resolves them when it starts.
 [`secrets.gleam`](src/albedo_ext_mcp/secrets.gleam) reads a server's
 `creds.json` entry through `credentials.mcp_secrets` in
 [`albedo_sdk/credentials`](../../packages/albedo_sdk/src/albedo_sdk/credentials.gleam)

@@ -107,8 +107,10 @@ pub fn call_ceiling(config: Dynamic) -> Int {
   |> result.unwrap(default_max_call_ms)
 }
 
-/// Whether `url` is an http or https URL with a host, and with neither user
-/// information nor a fragment.
+/// Whether albedo opens a server at `url` (`oauth_protocol.url_allowed`).
+/// A saved definition is valid with any `oauth.plain_url`, so a server
+/// whose URL albedo no longer opens can still be listed, disabled, signed
+/// out and removed; a URL a settings change sets must pass this.
 pub fn url_allowed(url: String) -> Bool {
   oauth.url_allowed(url)
 }
@@ -259,7 +261,7 @@ fn validate_transport(
         oauth || get("protocolVersion", term.json_null()) == term.json_null(),
       )
       use url <- result.try(text(get("url", term.json_null())))
-      check(url_allowed(url), fn() {
+      check(oauth.plain_url(url), fn() {
         unreferenced(fields, ["command", "socket"])
       })
     }
@@ -320,7 +322,7 @@ fn validate_client(value: Dynamic) -> Result(Nil, Nil) {
   case dict.get(client, "issuer") {
     Ok(issuer) -> {
       use issuer <- result.try(text(issuer))
-      check(url_allowed(issuer), fn() { Ok(Nil) })
+      check(oauth.plain_url(issuer), fn() { Ok(Nil) })
     }
     Error(Nil) -> Ok(Nil)
   }
@@ -495,10 +497,8 @@ fn http_transport(
   use url <- result.try(
     defined(text(field_or(fields, "url", term.json_null()))),
   )
-  use <- bool.guard(
-    when: url == "" || !url_allowed(url),
-    return: Error(invalid_definition),
-  )
+  use <- bool.guard(when: url == "", return: Error(invalid_definition))
+  use <- bool.guard(when: !url_allowed(url), return: Error(oauth.url_refusal))
   use headers <- result.try(http_headers(fields, secrets))
   let authorised =
     list.any(headers, fn(header) {
