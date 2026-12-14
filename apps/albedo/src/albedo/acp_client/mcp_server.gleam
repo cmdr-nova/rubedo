@@ -5,6 +5,7 @@
 
 import albedo/acp_client/bridge
 import albedo/acp_client/jsonrpc
+import albedo/acp_client/prompt
 import albedo/kernel/python_tool
 import albedo_json
 import albedo_model as types
@@ -132,11 +133,17 @@ fn said(text: String) -> Json {
 }
 
 fn shown(image: types.Image) -> Json {
-  json.object([
-    #("type", json.string("image")),
-    #("data", types.base64_string(types.image_data(image))),
-    #("mimeType", json.string(types.image_meta(image).0)),
-  ])
+  let mime_type = types.image_meta(image).0
+  case prompt.payload(image) {
+    Ok(data) ->
+      json.object([
+        #("type", json.string("image")),
+        #("data", json.string(data)),
+        #("mimeType", json.string(mime_type)),
+      ])
+    Error(Nil) ->
+      said("(a picture that could not be read: " <> mime_type <> ")")
+  }
 }
 
 fn unwrap(read: Result(a, List(decode.DecodeError)), otherwise: a) -> a {

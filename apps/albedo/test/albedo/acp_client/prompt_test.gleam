@@ -43,8 +43,8 @@ pub fn a_turn_opens_with_what_was_said_and_shown_test() -> Nil {
     == [
       wire.Text("first"),
       wire.Text("look"),
-      wire.Image("image/png", json.string("AAAA")),
-      wire.Image("image/png", json.string("AAAA")),
+      wire.Image("image/png", "AAAA"),
+      wire.Image("image/png", "AAAA"),
     ]
   // An agent that takes no pictures is told one was there.
   let assert [wire.Text("first"), wire.Text("look"), wire.Text(named), _] =
@@ -57,6 +57,28 @@ fn clip(mime_type: String) -> types.Image {
   image
 }
 
+// A picture the session stored is read when its block is built. Its payload
+// is otherwise a part only an HTTP request body can write, which an agent's
+// line cannot hold. One that cannot be read is named instead.
+pub fn a_stored_picture_is_read_into_its_block_test() -> Nil {
+  let stored = fn(read) {
+    let assert Ok(image) =
+      types.stored_image("image/png", "hash", 4, read, 1, 1, 3)
+    image
+  }
+  let takes = prompt.Takes(True, False, False)
+  let kept = [types.UserImage("see", [stored(fn() { Ok("QUJD") })])]
+  assert prompt.blocks(kept, takes)
+    == [wire.Text("see"), wire.Image("image/png", "QUJD")]
+  let line = json.to_string(wire.prompt("c", prompt.history(kept, takes)))
+  assert string.contains(line, "\"data\":\"QUJD\"")
+  let lost = [types.UserImage("see", [stored(fn() { Error(Nil) })])]
+  let assert [wire.Text("see"), wire.Text(named)] = prompt.blocks(lost, takes)
+  assert string.contains(named, "image/png")
+  let assert [wire.Text(told)] = prompt.history(lost, takes)
+  assert string.contains(told, "(1 attachments not shown)")
+}
+
 pub fn audio_and_video_go_as_blocks_the_agent_takes_test() -> Nil {
   let inputs = [
     types.UserImage("listen", [clip("audio/wav"), clip("video/mp4")]),
@@ -65,8 +87,8 @@ pub fn audio_and_video_go_as_blocks_the_agent_takes_test() -> Nil {
   assert prompt.blocks(inputs, prompt.Takes(False, True, True))
     == [
       wire.Text("listen"),
-      wire.Audio("audio/wav", json.string("AAAA")),
-      wire.Embedded("clip.mp4", "video/mp4", json.string("AAAA")),
+      wire.Audio("audio/wav", "AAAA"),
+      wire.Embedded("clip.mp4", "video/mp4", "AAAA"),
     ]
   // An agent that takes neither is told what it was not sent.
   let assert [_, wire.Text(sound), wire.Text(film)] =
@@ -82,7 +104,7 @@ pub fn a_results_clips_become_a_prompt_and_its_pictures_do_not_test() -> Nil {
   assert prompt.clips([picture(), clip("audio/mpeg")], takes)
     == [
       wire.Text("Tool result media:"),
-      wire.Audio("audio/mpeg", json.string("AAAA")),
+      wire.Audio("audio/mpeg", "AAAA"),
     ]
   assert list.map([picture(), clip("audio/wav")], prompt.clip) == [False, True]
 }
@@ -135,7 +157,7 @@ pub fn a_session_with_nothing_said_has_no_earlier_conversation_test() -> Nil {
 // clip, reach an agent that takes them as they would reach a model: each
 // after the row it came with, and what the agent does not take is counted.
 pub fn the_earlier_conversations_attachments_follow_their_rows_test() -> Nil {
-  let frame = wire.Image("image/png", json.string("AAAA"))
+  let frame = wire.Image("image/png", "AAAA")
   let assert [
     wire.Text(opening),
     wire.Image(..) as first,

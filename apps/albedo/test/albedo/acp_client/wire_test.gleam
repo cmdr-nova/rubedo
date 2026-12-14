@@ -274,9 +274,9 @@ pub fn request_params_carry_the_fields_the_agent_reads_test() -> Nil {
     json.to_string(
       wire.prompt("s", [
         wire.Text("hello"),
-        wire.Image("image/png", json.string("AAAA")),
-        wire.Audio("audio/wav", json.string("BBBB")),
-        wire.Embedded("clip.mp4", "video/mp4", json.string("CCCC")),
+        wire.Image("image/png", "AAAA"),
+        wire.Audio("audio/wav", "BBBB"),
+        wire.Embedded("clip.mp4", "video/mp4", "CCCC"),
       ]),
     )
   assert json.parse(prompt, decode.at(["sessionId"], decode.string)) == Ok("s")

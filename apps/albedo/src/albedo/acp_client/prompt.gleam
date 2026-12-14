@@ -81,26 +81,31 @@ fn shown(image: types.Image, takes: Takes) -> wire.Block {
   }
 }
 
-/// The block that carries `image`, when it has a payload and the agent takes
-/// its kind.
+/// The block that carries `image`, when the agent takes its kind and its
+/// payload can be read.
 fn carried(image: types.Image, takes: Takes) -> Result(wire.Block, Nil) {
   let mime_type = types.image_meta(image).0
-  let sent = fn(data) {
-    case types.media_kind(image) {
-      types.Picture if takes.pictures -> Ok(wire.Image(mime_type, data))
-      types.Audio if takes.audio -> Ok(wire.Audio(mime_type, data))
-      types.Video if takes.embedded ->
-        Ok(wire.Embedded(
-          "clip." <> string.replace(mime_type, "video/", ""),
-          mime_type,
-          data,
-        ))
-      _ -> Error(Nil)
-    }
+  let taken = case types.media_kind(image) {
+    types.Picture if takes.pictures -> Ok(wire.Image(mime_type, _))
+    types.Audio if takes.audio -> Ok(wire.Audio(mime_type, _))
+    types.Video if takes.embedded ->
+      Ok(wire.Embedded(
+        "clip." <> string.replace(mime_type, "video/", ""),
+        mime_type,
+        _,
+      ))
+    _ -> Error(Nil)
   }
+  use block <- result.try(taken)
+  result.map(payload(image), block)
+}
+
+/// The base64 text of `image`, read now when the session stored it. A held
+/// picture has none.
+pub fn payload(image: types.Image) -> Result(String, Nil) {
   case types.image_data(image) {
-    types.InlineData(_) as data | types.StoredData(..) as data ->
-      sent(types.base64_string(data))
+    types.InlineData(data) -> Ok(data)
+    types.StoredData(read:, ..) -> read()
     types.HeldData(_) -> Error(Nil)
   }
 }

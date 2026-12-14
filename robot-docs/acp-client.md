@@ -239,9 +239,11 @@ blocks, image blocks for pictures when the agent advertises
 `promptCapabilities.image`, audio blocks for audio when it advertises
 `promptCapabilities.audio`, and an embedded resource for video when it
 advertises `promptCapabilities.embeddedContext`, since the protocol has no video
-block. An attachment with no payload, or of a kind the agent does not take, is
-named in a text block instead. Context a `Prompted` hook gives is sent after the
-turn's own blocks.
+block. An attachment whose payload cannot be read, or of a kind the agent does
+not take, is named in a text block instead. A payload the session stored is read
+when its block is built (`prompt.payload`): `types.base64_string` gives a part
+that only an HTTP request body can write, and an agent's message is one line.
+Context a `Prompted` hook gives is sent after the turn's own blocks.
 
 A python result's pictures ride in the MCP result. Its audio and video do not:
 `agy` keeps a clip of an MCP result in a file and shows its model only the path,

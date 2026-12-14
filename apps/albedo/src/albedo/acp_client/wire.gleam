@@ -255,14 +255,16 @@ fn choice() -> Decoder(Choice) {
   decode.success(Choice(value, name))
 }
 
-/// One block of a prompt. `data` is a JSON string of base64.
+/// One block of a prompt. `data` is base64 text, already read: an agent
+/// takes a message as one line, so a payload cannot be read while it is
+/// written, as a provider's request body reads one.
 pub type Block {
   Text(String)
-  Image(mime_type: String, data: Json)
-  Audio(mime_type: String, data: Json)
+  Image(mime_type: String, data: String)
+  Audio(mime_type: String, data: String)
   /// A file's bytes, for a type the protocol has no block of its own for,
   /// such as video. `name` is the last segment of the URI it is given.
-  Embedded(name: String, mime_type: String, data: Json)
+  Embedded(name: String, mime_type: String, data: String)
 }
 
 pub fn prompt(session: String, blocks: List(Block)) -> Json {
@@ -286,18 +288,18 @@ fn block(block: Block) -> Json {
           json.object([
             #("uri", json.string("file:///" <> name)),
             #("mimeType", json.string(mime_type)),
-            #("blob", data),
+            #("blob", json.string(data)),
           ]),
         ),
       ])
   }
 }
 
-fn media(kind: String, mime_type: String, data: Json) -> Json {
+fn media(kind: String, mime_type: String, data: String) -> Json {
   json.object([
     #("type", json.string(kind)),
     #("mimeType", json.string(mime_type)),
-    #("data", data),
+    #("data", json.string(data)),
   ])
 }
 
