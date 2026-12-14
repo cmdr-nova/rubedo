@@ -330,6 +330,7 @@ fn options_decoder() -> decode.Decoder(types.Options) {
     None,
     0,
     types.GeneralRequest,
+    None,
   ))
 }
 

@@ -845,7 +845,23 @@ pub type Options {
     /// 0 marks none.
     shared_instructions: Int,
     purpose: Purpose,
+    /// Conversation state to keep on the provider, for a wire that keeps any
+    /// (Anthropic's message threads). `None` sends the whole input as always.
+    thread: Option(Thread),
   )
+}
+
+/// What a request asks of the provider's copy of its conversation. The caller
+/// keeps its own copy and always sends the whole input: a wire that cannot
+/// continue sends all of it instead.
+pub type Thread {
+  /// Keep this conversation, with the reply, so a later request can continue
+  /// it. `Turn.response_id` names the reply to continue from.
+  StartThread
+  /// The provider's thread already holds everything up to and including its
+  /// reply `previous`, the input's last assistant turn: send only what
+  /// follows it. A thread the provider no longer has starts a new one.
+  ContinueThread(previous: String)
 }
 
 pub const defaults =
@@ -864,6 +880,7 @@ pub const defaults =
     None,
     0,
     GeneralRequest,
+    None,
   )
 
 /// `request`'s instructions cut after the start every session shares
