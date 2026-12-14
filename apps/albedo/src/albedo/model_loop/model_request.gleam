@@ -1,6 +1,7 @@
 //// Request building, prompt rendering, entry matching, sizing, and outcome
 //// formatting helpers for `albedo/model_loop/loop`.
 
+import albedo/history/conversation
 import albedo/history/tool_results
 import albedo/kernel/result_view as python_view
 import albedo/kernel/tool as cell_tool
@@ -355,7 +356,7 @@ pub fn kernel_prompt(kernel: runtime.Prepared) -> Prompt {
 /// blocks. The memory snapshot opens the conversation instead, as the notes
 /// the model wrote for itself: it reads them in its own voice, and a memory
 /// that changed leaves the system prompt cached.
-pub fn prompt_of(
+fn prompt_of(
   instructions: String,
   context: List(context_block.ContextBlock),
 ) -> Prompt {
@@ -426,6 +427,48 @@ fn readable(
   case images.max_images {
     Some(0) -> #(instructions <> "\n\n" <> text_only, history)
     _ -> #(instructions, history)
+  }
+}
+
+/// A live session keeps the system prompt it was cached with after its
+/// capabilities change; the change reaches the model as a transcript update
+/// instead. `head` is how many original inputs compaction had replaced when
+/// the pin was first used, so a new compaction, which invalidates the cache
+/// anyway, can drop the pin.
+pub type Pin {
+  Unpinned
+  Pinned(prompt: conversation.PinnedPrompt, head: Option(Int))
+}
+
+/// The prompt a request carries: the pinned one while a pin holds, else the
+/// kernel's current one.
+pub fn prompt_for(pin: Pin, kernel: runtime.Prepared) -> Prompt {
+  case pin {
+    Pinned(prompt, _) -> prompt_of(prompt.instructions, prompt.context)
+    Unpinned -> kernel_prompt(kernel)
+  }
+}
+
+/// The pin a request for `history`, projected from `original`, is sent
+/// under. Strategies may rebuild recap text every request, but the count of
+/// original inputs they stand in for only grows when compaction runs, so a
+/// pin's first request records that count and a later, larger one drops it.
+pub fn settled(
+  pin: Pin,
+  original: List(types.Input),
+  history: List(types.Input),
+) -> Pin {
+  case pin {
+    Unpinned -> Unpinned
+    Pinned(prompt, baseline) -> {
+      let head =
+        list.length(original) - compaction.common_suffix(original, history)
+      case baseline {
+        None -> Pinned(prompt, Some(head))
+        Some(previous) if previous == head -> pin
+        Some(_) -> Unpinned
+      }
+    }
   }
 }
 

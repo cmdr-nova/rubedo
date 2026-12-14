@@ -5,6 +5,7 @@ import albedo/composition/selection
 import albedo/history/conversation
 import albedo/model_loop/history_prefix
 import albedo/model_loop/loop
+import albedo/model_loop/model_request
 import albedo/observation/bus
 import albedo/observation/events as view
 import albedo/refusal.{type Refusal}
@@ -393,15 +394,16 @@ pub fn handle_report_pin(
 ) -> actor.Next(State(message), message) {
   process.send(reply, Nil)
   case turn.live(state.activity, id), head, state.pin {
-    True, Some(head), loop.Pinned(prompt, _) ->
+    True, Some(head), model_request.Pinned(prompt, _) ->
       actor.continue(
         session_state.State(
           ..prepared(state, head),
-          pin: loop.Pinned(prompt, Some(head)),
+          pin: model_request.Pinned(prompt, Some(head)),
         ),
       )
-    True, Some(head), loop.Unpinned -> actor.continue(prepared(state, head))
-    True, None, loop.Pinned(..) -> {
+    True, Some(head), model_request.Unpinned ->
+      actor.continue(prepared(state, head))
+    True, None, model_request.Pinned(..) -> {
       let #(ledger, session) = #(runtime.ledger(state.host), state.info.id)
       session_state.write_then(
         state,
@@ -411,7 +413,7 @@ pub fn handle_report_pin(
             Ok(_) ->
               session_state.State(
                 ..state,
-                pin: loop.Unpinned,
+                pin: model_request.Unpinned,
                 prepared_head: None,
               )
             Error(error) ->

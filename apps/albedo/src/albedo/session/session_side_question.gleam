@@ -4,6 +4,7 @@ import albedo/commands/shell_commands
 import albedo/generated/sql/session/session_side_question_sql
 import albedo/history/conversation
 import albedo/model_loop/loop
+import albedo/model_loop/model_request
 import albedo/runtime
 import albedo/session/session_history
 import albedo/session/session_run
@@ -194,7 +195,7 @@ pub type Capture {
     home: String,
     info: conversation.Info,
     prepared: runtime.Prepared,
-    pin: loop.Pin,
+    pin: model_request.Pin,
   )
 }
 

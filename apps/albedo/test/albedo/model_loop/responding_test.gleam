@@ -6,6 +6,7 @@
 
 import albedo/kernel/result_view
 import albedo/model_loop/loop
+import albedo/model_loop/model_request
 import albedo/model_loop/repetition
 import albedo/observation/events as view
 import albedo/runtime
@@ -247,7 +248,7 @@ fn fixture_loop(
     host,
     prepared,
     fn() { Error("unused") },
-    loop.Unpinned,
+    model_request.Unpinned,
     upstream,
     record(published, _),
     "gen-1",

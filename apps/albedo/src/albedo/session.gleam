@@ -20,6 +20,7 @@ import albedo/history/history
 import albedo/kernel as python
 import albedo/model_loop/history_prefix
 import albedo/model_loop/loop
+import albedo/model_loop/model_request
 import albedo/observation/active_output
 import albedo/observation/bus
 import albedo/observation/context_snapshot
@@ -852,8 +853,8 @@ fn initialise_session(
       notice: None,
       context: session_state.unprepared(),
       pin: case pinned {
-        Some(#(prompt, head)) -> loop.Pinned(prompt, Some(head))
-        None -> loop.Unpinned
+        Some(#(prompt, head)) -> model_request.Pinned(prompt, Some(head))
+        None -> model_request.Unpinned
       },
       prepared_head: prepared_head,
       last_touch: albedo_clock.monotonic_ms(),

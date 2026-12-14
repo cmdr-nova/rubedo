@@ -11,7 +11,7 @@ import albedo/kernel/result_view as python_view
 import albedo/model_loop/compaction_hooks
 import albedo/model_loop/history_prefix
 import albedo/model_loop/measured
-import albedo/model_loop/model_request.{type Prompt}
+import albedo/model_loop/model_request.{type Pin, type Prompt, Pinned, Unpinned}
 import albedo/model_loop/repetition
 import albedo/observation/events as view
 import albedo/observation/stream_trace
@@ -185,16 +185,6 @@ fn call_context(state: Loop) -> CallContext {
     state.run_id,
     Some(state.report_call),
   )
-}
-
-/// A live session keeps the system prompt it was cached with after its
-/// capabilities change; the change reaches the model as a transcript update
-/// instead. `head` is how many original inputs compaction had replaced when
-/// the pin was first used, so a new compaction, which invalidates the cache
-/// anyway, can drop the pin.
-pub type Pin {
-  Unpinned
-  Pinned(prompt: conversation.PinnedPrompt, head: Option(Int))
 }
 
 /// Why a run ended without finishing. `message` is what people read.
@@ -432,7 +422,10 @@ fn respond(
       state.effort,
       state.prepared,
       state.upstream.images,
-      prompt_for(settled(state.pin, original, history), state.prepared),
+      model_request.prompt_for(
+        model_request.settled(state.pin, original, history),
+        state.prepared,
+      ),
       original_entries,
       prepared,
       state.rendered,
@@ -2010,17 +2003,7 @@ pub fn backoff(delay_ms: Int) -> Nil {
 }
 
 fn request_prompt(state: Loop) -> Prompt {
-  prompt_for(state.pin, state.prepared)
-}
-
-/// The prompt a request carries: the pinned one while a pin holds, else the
-/// kernel's current one.
-fn prompt_for(pin: Pin, kernel: runtime.Prepared) -> Prompt {
-  case pin {
-    Pinned(prompt, _) ->
-      model_request.prompt_of(prompt.instructions, prompt.context)
-    Unpinned -> model_request.kernel_prompt(kernel)
-  }
+  model_request.prompt_for(state.pin, state.prepared)
 }
 
 /// The request this loop state implies for one prepared history: its model,
@@ -2049,36 +2032,13 @@ fn settle_pin(
   original: List(types.Input),
   history: List(types.Input),
 ) -> #(Loop, List(types.Input)) {
-  let pin = settled(state.pin, original, history)
+  let pin = model_request.settled(state.pin, original, history)
   case state.pin, pin {
     Pinned(_, None), Pinned(_, head) -> state.report_pin(head)
     Pinned(_, Some(_)), Unpinned -> state.report_pin(None)
     _, _ -> Nil
   }
   #(Loop(..state, pin:), history)
-}
-
-/// The pin a request for `history`, projected from `original`, is sent
-/// under. Strategies may rebuild recap text every request, but the count of
-/// original inputs they stand in for only grows when compaction runs, so a
-/// pin's first request records that count and a later, larger one drops it.
-fn settled(
-  pin: Pin,
-  original: List(types.Input),
-  history: List(types.Input),
-) -> Pin {
-  case pin {
-    Unpinned -> Unpinned
-    Pinned(prompt, baseline) -> {
-      let head =
-        list.length(original) - compaction.common_suffix(original, history)
-      case baseline {
-        None -> Pinned(prompt, Some(head))
-        Some(previous) if previous == head -> pin
-        Some(_) -> Unpinned
-      }
-    }
-  }
 }
 
 /// The request a turn call sends for `original`, the chronological history,
@@ -2135,7 +2095,7 @@ pub fn rebuild_observed(
       model,
       model_request.request_source(upstream, model),
       Some(upstream),
-      model_request.prompt_text(prompt_for(pin, kernel)),
+      model_request.prompt_text(model_request.prompt_for(pin, kernel)),
       original,
       sizing,
       history_upper,
@@ -2151,7 +2111,7 @@ pub fn rebuild_observed(
       let estimated =
         compaction.estimated_sizing(
           clip_cost.route(upstream.endpoint, model, upstream.images),
-          model_request.prompt_text(prompt_for(pin, kernel)),
+          model_request.prompt_text(model_request.prompt_for(pin, kernel)),
           runtime.tools(kernel),
         )
       project(Some(
@@ -2170,7 +2130,10 @@ pub fn rebuild_observed(
       effort,
       kernel,
       upstream.images,
-      prompt_for(settled(pin, original, prepared.inputs), kernel),
+      model_request.prompt_for(
+        model_request.settled(pin, original, prepared.inputs),
+        kernel,
+      ),
       original_entries,
       prepared,
       python_view.fresh(),

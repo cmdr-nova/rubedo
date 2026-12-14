@@ -4,7 +4,7 @@ import albedo/observation/events as view
 import albedo_sdk/session_info
 
 import albedo/history/conversation
-import albedo/model_loop/loop
+import albedo/model_loop/model_request
 import albedo/observation/bus
 import albedo/refusal.{type Refusal}
 import albedo/runtime
@@ -431,7 +431,7 @@ fn maybe_refresh_prompts(
         session_state.State(
           ..state,
           history: None,
-          pin: loop.Unpinned,
+          pin: model_request.Unpinned,
           prepared_head: None,
           latest_usage: None,
           context: session_state.unprepared(),
