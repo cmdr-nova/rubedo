@@ -23,6 +23,13 @@ request, then projects again. Errors propagate to the caller. Because a due
 request projects twice, keep work that only the compaction needs, such as
 rendering or a full measurement, out of `project`.
 
+The daemon calls `prepare` from
+[`context/preparation`](../apps/albedo/src/albedo/context/preparation.gleam),
+which takes a `Preparation` record from whoever drives the turn: the model loop
+fills it with its summarizer, sizing, and cache answer.
+[`context/provider_request`](../apps/albedo/src/albedo/context/provider_request.gleam)
+builds the provider request from the prepared history.
+
 A strategy's capacity comes from
 [`effective_window`](../packages/albedo_sdk/src/albedo_sdk/compaction.gleam).
 The session's own window comes first, then the strategy's configured

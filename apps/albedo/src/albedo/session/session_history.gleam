@@ -2,11 +2,11 @@
 
 import albedo_sdk/session_info
 
+import albedo/context/preparation
 import albedo/history/conversation
 import albedo/history/projection as history_projection
 import albedo/history/tool_results
 import albedo/model_loop/history_prefix
-import albedo/model_loop/loop
 import albedo/observation/active_output
 import albedo/observation/context_snapshot
 import albedo/observation/events as view
@@ -50,7 +50,7 @@ pub fn projected_entries(
         history,
         provider,
         protocol,
-        loop.replay_repair,
+        preparation.replay_repair,
       )
   }
 }
@@ -259,7 +259,7 @@ fn opening_entries(
     _,
     provider,
     protocol,
-    loop.replay_repair,
+    preparation.replay_repair,
   ))
   |> result.map_error(fn(error) { "cannot prepare model history: " <> error })
 }
@@ -436,7 +436,7 @@ fn tail_entries(
       |> projection.entries_for_model_chronological(
         provider,
         protocol,
-        loop.replay_repair,
+        preparation.replay_repair,
       )
       |> result.map(Some)
       |> result.map_error(fn(error) {
@@ -879,6 +879,6 @@ pub fn entries_through(
     _,
     provider,
     protocol,
-    loop.replay_repair,
+    preparation.replay_repair,
   ))
 }

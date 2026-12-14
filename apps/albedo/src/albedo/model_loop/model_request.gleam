@@ -365,30 +365,6 @@ fn bounded(text: String, limit: Int, note: String) -> String {
   scalars.take(text, limit) <> note
 }
 
-/// Projection can split one durable row into several inputs. Its reported
-/// tokens cannot price any one of the parts.
-pub fn sizing_history(entries: List(transcript.Entry)) -> List(compaction.Row) {
-  let counts =
-    list.fold(entries, dict.new(), fn(counts, entry) {
-      case entry.source {
-        Some(source) ->
-          dict.upsert(counts, source, fn(count) { option.unwrap(count, 0) + 1 })
-        None -> counts
-      }
-    })
-  list.map(entries, fn(entry) {
-    let source = case entry.source {
-      Some(source) ->
-        case dict.get(counts, source) {
-          Ok(1) -> Some(source)
-          _ -> None
-        }
-      None -> None
-    }
-    compaction.Row(entry.input, source)
-  })
-}
-
 /// Each of `inputs` as reported usage priced the row it came from, else
 /// estimated.
 pub fn row_sizes(

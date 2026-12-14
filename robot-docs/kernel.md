@@ -138,8 +138,8 @@ The modules in `apps/albedo/src/albedo/kernel` divide the work as follows:
   before replaying, because traces can omit effects. Cell source showing
   token-stream corruption is elided from replay before a model sees it again.
   [`sdk/python_repair`](../packages/albedo_sdk/src/albedo_sdk/python_repair.gleam)
-  owns the verdict and note, the loop applies it (`loop.replay_repair`) to the
-  projected history and returned calls, and
+  owns the verdict and note, the loop applies it (`preparation.replay_repair`)
+  to the projected history and returned calls, and
   [`replay.rewrite_tool_input`](../packages/albedo_model/src/albedo_model/replay.gleam)
   rewrites calls across every protocol, including Bedrock Converse blocks, while
   leaving every other item unchanged.

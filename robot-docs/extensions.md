@@ -1539,7 +1539,7 @@ Replay projection, note encoding, and image validation use
 headers through
 [`albedo_image`](../packages/albedo_image/src/albedo_image.gleam). Callers of
 `sdk/projection` pass the repair applied to each replay item. The host passes
-`loop.replay_repair`, which is the python tool's
+`preparation.replay_repair`, which is the python tool's
 [`sdk/python_repair`](../packages/albedo_sdk/src/albedo_sdk/python_repair.gleam),
 and an extension that projects history, such as the proxy, passes that repair
 directly.

@@ -4,7 +4,7 @@ import albedo_env/log
 import albedo_protect
 import albedo_sdk/session_info
 
-import albedo/context/compaction_hooks
+import albedo/context/preparation
 import albedo/context/provider_request.{type Pin, type Prompt, Pinned, Unpinned}
 import albedo/history/conversation
 import albedo/kernel as python
@@ -33,7 +33,6 @@ import albedo_sdk/extension
 import albedo_sdk/hook
 import albedo_sdk/message_content
 import albedo_sdk/projection
-import albedo_sdk/python_repair
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/transcript
@@ -701,7 +700,7 @@ fn run_tool_calls(
   let call_replay =
     list.map(replay, fn(input) {
       case input {
-        types.Replay(item) -> types.Replay(replay_repair(item))
+        types.Replay(item) -> types.Replay(preparation.replay_repair(item))
         other -> other
       }
     })
@@ -1312,14 +1311,6 @@ fn publish_tool_output(
 
 const max_held = 8
 
-/// The repair the host applies to each replay item before a model sees it:
-/// the items it projects from a transcript and the calls a turn sends back.
-/// Every session runs the python tool, so it is the python tool's
-/// (`sdk/python_repair`).
-pub fn replay_repair(item: types.ReplayItem) -> types.ReplayItem {
-  python_repair.replay_item(item)
-}
-
 /// A checkpoint event a client may refuse; a refusal ends the turn cancelled.
 fn checkpoint(state: Loop) -> Result(Nil, String) {
   compaction.require(state.publish(view.Checkpoint), "cancelled")
@@ -1349,48 +1340,25 @@ fn prepare(
   original_entries: List(transcript.Entry),
   trigger: hook.CompactionTrigger,
 ) -> Result(compaction.Prepared, String) {
-  let original = list.map(original_entries, fn(entry) { entry.input })
-  runtime.prepare_view_scoped(
-    state.host,
-    state.prepared,
-    state.model,
-    provider_request.request_source(state.upstream, state.model),
-    Some(state.upstream),
-    provider_request.prompt_text(request_prompt(state)),
-    summarize(state, original_entries, _),
-    original,
-    trigger != hook.Automatic,
-    state.report_compacting,
-    fn(rows) {
-      rows
-      |> list.reverse
-      |> list.map(fn(row: transcript.SourcedEntry) {
-        transcript.Entry(..row.entry, source: Some(row.source))
-      })
-      |> projection.entries_for_model(
-        state.profile,
-        state.upstream.protocol,
-        replay_repair,
-      )
-      // The projection answers newest first, as the session keeps history.
-      |> result.map(fn(entries) {
-        model_request.sizing_history(list.reverse(entries))
-      })
-    },
-    fn() { cached(state) },
-    Some(sizing(state, original_entries)),
-    compaction_hooks.lifecycle(
-      compaction_hooks.Session(
-        state.prepared,
-        state.publish,
-        state.report_compacting,
-      ),
-      trigger,
-      list.length(original),
-      fn(folding, question) {
+  preparation.prepare(
+    preparation.Preparation(
+      host: state.host,
+      kernel: state.prepared,
+      model: state.model,
+      profile: state.profile,
+      upstream: state.upstream,
+      instructions: provider_request.prompt_text(request_prompt(state)),
+      summarize: summarize(state, original_entries, _),
+      cached: fn() { cached(state) },
+      sizing: sizing(state, original_entries),
+      publish: state.publish,
+      report: state.report_compacting,
+      ask: fn(folding, question) {
         ask_before_fold(state, original_entries, folding, question)
       },
     ),
+    original_entries,
+    trigger,
   )
 }
 
@@ -1483,7 +1451,7 @@ fn sizing(
     rows: fn(rows) {
       row_sizes(runtime.ledger(state.host), state.session, route, rows)
     },
-    history: fn() { model_request.sizing_history(original_entries) },
+    history: fn() { preparation.sizing_history(original_entries) },
     image: fn(width, height) { size.estimate_image(route, width, height) },
   )
 }
@@ -1878,7 +1846,7 @@ fn go_on(
         |> projection.entries_for_model(
           state.profile,
           state.upstream.protocol,
-          replay_repair,
+          preparation.replay_repair,
         )
         |> plain,
       )
