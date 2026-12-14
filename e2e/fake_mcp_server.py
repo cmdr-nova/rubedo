@@ -42,6 +42,10 @@ TOOLS = [
 # capabilities.experimental["claude/channel"], and every connection pushes
 # one notifications/claude/channel for each `push-*` file that appears, with
 # the file's JSON as its params.
+# `subscribe` declares resource subscriptions: resources/subscribe and
+# resources/unsubscribe answer empty, and every connection sends one
+# notifications/resources/updated for each `update-*` file that appears,
+# naming the URI the file holds.
 # A tools/call whose message is "endless" reports progress every 200 ms under
 # its `progressToken` until the client cancels it; "progress N S" reports N
 # steps S seconds apart, then echoes.
@@ -77,9 +81,14 @@ def record(method: Any) -> None:
 
 def capabilities() -> dict[str, Any]:
     resources = control("resources")
+    subscribe = control("subscribe") is not None
     return {
         **({"tools": {}} if control("tools") != "[]" else {}),
-        **({"resources": {}} if resources is not None else {}),
+        **(
+            {"resources": {"subscribe": True} if subscribe else {}}
+            if resources is not None or subscribe
+            else {}
+        ),
         **(
             {"experimental": {"claude/channel": {}}}
             if control("channel") is not None
@@ -116,19 +125,28 @@ def initialized(
 
 
 def pushes(write: Callable[[dict[str, Any]], None]) -> None:
-    """Push each `push-*` control file once, as a channel notification."""
+    """Send each `push-*` control file once as a channel notification, and
+    each `update-*` file once as a resource update."""
     sent = set()
     while True:
-        for path in sorted(CONTROL.glob("push-*")):
-            if path.name not in sent:
-                sent.add(path.name)
-                write(
-                    {
-                        "jsonrpc": "2.0",
-                        "method": "notifications/claude/channel",
-                        "params": json.loads(path.read_text(encoding="utf-8")),
-                    }
-                )
+        for path in sorted([*CONTROL.glob("push-*"), *CONTROL.glob("update-*")]):
+            if path.name in sent:
+                continue
+            sent.add(path.name)
+            content = path.read_text(encoding="utf-8")
+            write(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "notifications/claude/channel",
+                    "params": json.loads(content),
+                }
+                if path.name.startswith("push-")
+                else {
+                    "jsonrpc": "2.0",
+                    "method": "notifications/resources/updated",
+                    "params": {"uri": content},
+                }
+            )
         time.sleep(0.1)
 
 
@@ -213,7 +231,7 @@ def _dispatch_request(message: dict[str, Any]) -> tuple[Any, Any] | None:
         return _handle_tools_list()
     if method == "tools/call":
         return _handle_tools_call(message)
-    if method == "ping":
+    if method in ("ping", "resources/subscribe", "resources/unsubscribe"):
         return {}, None
     return None, {"code": -32601, "message": "method not found"}
 
@@ -296,7 +314,7 @@ def serve(lines: Iterable[str], out: TextIO) -> None:
         write(body)
 
     running = Progressing(write, reply)
-    if control("channel") is not None:
+    if control("channel") is not None or control("subscribe") is not None:
         threading.Thread(target=pushes, args=(write,), daemon=True).start()
     for line in lines:
         message = json.loads(line) if line.strip() else {}
