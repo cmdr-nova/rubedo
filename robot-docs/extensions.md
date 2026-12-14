@@ -359,8 +359,7 @@ provider contracts:
   with the caller's route and Albedo's trusted roots, and formats failures.
   Callers build `buffered.Timeouts` and `buffered.Body` and read
   `buffered.Response`. `request` returns status, headers, and bytes, including
-  non-2xx responses. `failure` formats status errors, and `locations` follows
-  redirect locations concurrently under the caller's route.
+  non-2xx responses. `failure` formats status errors.
 - [`sdk/settings`](../packages/albedo_sdk/src/albedo_sdk/settings.gleam) handles
   extension settings declarations, decoding, and `read_extension_section` reads
   of a named section in `extensions.json`.

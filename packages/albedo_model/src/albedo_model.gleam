@@ -772,7 +772,7 @@ pub fn parse_efforts(names: List(String)) -> List(Effort) {
 }
 
 /// Orders efforts lowest first.
-pub fn compare_effort(a: Effort, b: Effort) -> order.Order {
+fn compare_effort(a: Effort, b: Effort) -> order.Order {
   int.compare(effort_rank(a), effort_rank(b))
 }
 

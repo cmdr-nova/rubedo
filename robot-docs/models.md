@@ -83,20 +83,18 @@ as `label`, falling back to the ID for absent or blank names. Names are
 presentation only, and clients send the original ID when selecting or invoking a
 model.
 
-The Codex and Claude catalogs retain upstream `display_name`, and Antigravity
-retains its discovered name after stripping trailing variant effort suffixes
-such as `(High)` or `(XHigh)`. The models.dev projection keeps each model's
-`name` through trimming and index reloads. Unattributed lookup uses a name only
-when the reported nonempty names agree. Older caches without names still work.
+The Codex and Claude catalogs retain upstream `display_name`. The models.dev
+projection keeps each model's `name` through trimming and index reloads.
+Unattributed lookup uses a name only when the reported nonempty names agree.
+Older caches without names still work.
 
 ## Reasoning defaults
 
 [`ModelInfo`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam) stores
 supported reasoning levels and the optional `default_effort` separately, both as
 `types.Effort`. Each catalog reads its provider's names into that type at its
-own edge and leaves out any name Albedo has no level for (Antigravity's
-`extra-low` tier maps to `minimal`). An ordered list of supported levels does
-not establish a provider default. The
+own edge and leaves out any name Albedo has no level for. An ordered list of
+supported levels does not establish a provider default. The
 [model resource](../apps/albedo/src/albedo/http/http_resources.gleam) exposes
 both facts to clients, and a null default means that Albedo does not know the
 level.
@@ -116,17 +114,12 @@ reasoning choices before constructing the provider context:
 - `default` follows the model default even when the profile specifies a level.
 - A supported level such as `high` is an explicit override.
 
-The Claude, Codex, and Antigravity (Gemini) catalogs replace the provider's
-default with Albedo's default, which is `high` or the nearest level the model
-takes, from
+The Claude and Codex catalogs replace the provider's default with Albedo's
+default, which is `high` or the nearest level the model takes, from
 [`extension.albedo_default_effort`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam).
 They report it with `default_effort_source` set to `albedo`
 (`extension.with_albedo_default`), while provider-advertised defaults use
-`provider`. A model listing no levels keeps its default unknown. An Antigravity
-ID that names its tier, such as `-xhigh`, keeps that tier as its default. An ID
-naming no tier resolves to its medium-preferring wire variant
-(`extension.default_effort`), where the effort reaches Gemini as its thinking
-level and picks Claude's variant.
+`provider`. A model listing no levels keeps its default unknown.
 
 A known model default becomes the request's effort. An unknown default omits the
 effort control so the provider decides. The reserved choices do not reach
@@ -164,8 +157,6 @@ outside the provider reads a model's effort list to choose a request's effort:
   budgets (with `none` and `minimal` turning thinking off where the model allows
   it) and to the nearest named level for a model that takes levels. A model
   absent from the shared Gemini table gets no thinking control.
-- Antigravity picks the nearest of the variant tiers the model lists, and takes
-  the requested level directly for a model listing none.
 
 A summarizer request of its own (`loop.separate`, including LCM leaves and
 merges, persistent-agent consolidation, and rolling and rewind summaries) asks
@@ -212,6 +203,30 @@ catalog's efforts, while any other or unreadable `api` value returns `Some([])`.
 A Converse profile refuses a switch when history holds native blocks that only
 their origin model can replay. See the
 [contract](plugins.md#provider-account-and-profile-contributions).
+
+## Removed provider extensions
+
+Albedo no longer has the `antigravity` extension, which reached Google's Cloud
+Code endpoint with the Antigravity IDE's own sign-in. Google acts against that
+sign-in outside the IDE. Gemini through Google's own program is an
+[agent profile](#agent-profiles) for `agy acp`.
+
+Nothing a home saved for the extension is deleted or rewritten:
+
+- A profile that names it stays in `config.json`, and its sign-ins stay in
+  `creds.json` under `google-antigravity`. The `providers` settings list the
+  profile as saved, and it does not block edits to other profiles
+  ([profile renames and deletions](settings.md#profile-renames-and-deletions)).
+- A session on such a profile loads and shows its transcript. A turn is refused
+  with its inputs kept, as for a missing provider, with the notice of
+  [`removed.notice`](../apps/albedo/src/albedo/composition/removed.gleam): what
+  the profile names, why it is gone, and how to add an agent profile. Choosing
+  another profile for the session lets it go on.
+- The table `antigravity_request_state` and the extension's saved settings stay
+  where they are. Nothing reads them, and deleting a session no longer deletes
+  its row there.
+- The `network` settings still accept a `services.antigravity` row, which routes
+  nothing.
 
 ## Agent profiles
 

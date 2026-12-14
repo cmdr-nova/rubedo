@@ -27,7 +27,9 @@ pub type Service {
   Extension(id: String)
 }
 
-/// The extensions `services` offers a row for.
+/// The extensions `services` offers a row for. `antigravity` is an extension
+/// Albedo no longer has: a row saved for it must still load, and routes
+/// nothing.
 const extension_ids = [
   "anthropic-api", "antigravity", "bedrock", "claude", "codex", "exa",
   "github-copilot", "google-ai-studio", "honcho", "mistral", "openai",

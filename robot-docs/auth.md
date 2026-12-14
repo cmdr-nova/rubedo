@@ -158,9 +158,9 @@ key accounts and environment key accounts, together with profiles that select or
 rotate through them. The projection exposes account metadata, not the credential
 value. Each sign-in also carries the `email` and `plan` reported by its login's
 `oauth.Account` descriptor (`null` when unknown), along with `needs_sign_in`,
-which reflects the shared `needsSignIn` mark, an Antigravity suspension, or a
-descriptor's own `needs_sign_in`. Keys never carry them. Descriptors report only
-what the provider said, so never guess an email or plan.
+which reflects the shared `needsSignIn` mark, a `suspended` mark on the saved
+credential, or a descriptor's own `needs_sign_in`. Keys never carry them.
+Descriptors report only what the provider said, so never guess an email or plan.
 
 Environment accounts cannot be renamed through `rename_account`. A hand-edited
 key account without an ID, or without a label and a key that is a string or a
@@ -306,15 +306,14 @@ separate read followed by binding is a snapshot, not a transaction across both
 operations.
 
 Login identity projections in
-[`claude/accounts`](../extensions/claude/src/albedo_ext_claude/accounts.gleam),
-[`antigravity/accounts`](../extensions/antigravity/src/albedo_ext_antigravity/accounts.gleam),
+[`claude/accounts`](../extensions/claude/src/albedo_ext_claude/accounts.gleam)
 and
 [`opencode_go/accounts`](../extensions/opencode_go/src/albedo_ext_opencode_go/accounts.gleam)
 can display incomplete legacy rows. A non-string refresh value is treated as
-empty for this projection. Claude retains a present account ID or email, and
-Antigravity uses its email or the empty-token fingerprint. OpenCode Go preserves
-field presence when choosing its token fallback. Listing a row does not make its
-credentials usable for a request or bypass renewal validation.
+empty for this projection. Claude retains a present account ID or email.
+OpenCode Go preserves field presence when choosing its token fallback. Listing a
+row does not make its credentials usable for a request or bypass renewal
+validation.
 
 `stored_renew` allows one renewal at a time per home, credential store, and
 account. It rereads the captured account under the settings lock, releases the
@@ -348,24 +347,11 @@ renewal path, without session selection or sign-in. Failed renewal retains the
 account for a failed-authentication reading when its stored access token remains
 usable as an input to the feed.
 
-Antigravity's
-[account policy](../extensions/antigravity/src/albedo_ext_antigravity/accounts.gleam)
-interprets Google limit responses and reconciles quota readings with cooldowns.
-Malformed details containers or exceptions during Unicode and duration
-conversion return not-a-limit without marking an account. Existing request retry
-handling still applies. Request marks use captured credential snapshots. Quota
-healing remains identity-based in its existing native transaction and does not
-gain snapshot replacement protection.
-
-A 403 whose details carry the reason `TOS_VIOLATION` means Google suspended the
-account.
-[`errors.suspension`](../extensions/antigravity/src/albedo_ext_antigravity/errors.gleam)
-reads Google's message and an `https` appeal link, the extension shows both
-once, and `accounts.suspend` records a `suspended` object on the saved
-credential. Selection, discovery, quota reads, and limit advice skip suspended
-accounts. The failed request is not retried. A fresh `/login` of the account
-replaces the credential and clears the mark. Quota healing must not clear it.
-`/auth` reports a suspended account as `needs_sign_in`.
+A saved credential can carry a `suspended` object, which the removed Antigravity
+extension recorded when Google suspended an account.
+[`credential_store`](../packages/albedo_sdk/src/albedo_sdk/credential_store.gleam)
+still reads it as needing a new sign-in, and nothing writes it now. `/auth`
+reports a suspended account as `needs_sign_in`.
 
 ## Rotation
 
@@ -596,8 +582,7 @@ on one email, or a workspace holding several people:
   later sign-in to the same subscription replaces it in place. A legacy sign-in
   that has not recorded those IDs is never matched, and signing in again adds a
   new account.
-- **Google (Antigravity, Colab)** names it by its email, which a Google account
-  owns alone.
+- **Google (Colab)** names it by its email, which a Google account owns alone.
 
 A new account is labelled with its email. When another account of the provider
 already has that email, the label adds the first distinguishing detail not
@@ -650,15 +635,14 @@ contracts.
 ### Terms warnings
 
 A provider whose terms forbid sign-in outside its own apps sets `terms` on its
-`oauth.Login`. Claude (whose subscription sign-in passes as Claude Code) and
-Antigravity set it. `GET /auth` lists it on the sign-in with notice ID
-`terms:<provider>`, while other sign-ins carry `null`. The copy lives in the
-provider extension, not in the clients.
+`oauth.Login`. Claude, whose subscription sign-in passes as Claude Code, sets
+it. `GET /auth` lists it on the sign-in with notice ID `terms:<provider>`, while
+other sign-ins carry `null`. The copy lives in the provider extension, not in
+the clients.
 
-The Antigravity extension (Gemini in settings) is disabled by default. To enable
-it globally, set `enabled.antigravity` to `true` in `extensions.json`. See the
-[built-in defaults](../apps/albedo/src/albedo/composition/extensions.gleam) and
-[extension selection](extensions.md#installed-and-enabled).
+The Antigravity extension, which signed in as Google's Antigravity IDE, was
+removed for this reason. A profile that names it is kept and says so when it is
+used. See [removed provider extensions](models.md#removed-provider-extensions).
 
 Clients show the warning before every sign-in to such a provider, with **back**
 and **sign in anyway** actions. They show it again before the first message on a

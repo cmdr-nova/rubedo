@@ -11,14 +11,12 @@
 //// 20000 unthrottled (ALBEDO_BENCH_UNTHROTTLED=0 skips those).
 //// ALBEDO_BENCH_PARALLEL=N instead streams N at once, each at
 //// ALBEDO_BENCH_RATE (default 1000) per second for four seconds.
-//// ALBEDO_BENCH_PROTOCOL=responses|chat_completions|claude|vertex|antigravity
+//// ALBEDO_BENCH_PROTOCOL=responses|chat_completions|claude|vertex
 //// runs one protocol, ALBEDO_BENCH_TOOLS=P streams P percent of the deltas as tool
 //// call arguments, and ALBEDO_BENCH_MSACC=1 prints microstate accounting.
 
 import albedo/lifecycle/host_install
 import albedo_anthropic/stream as anthropic
-import albedo_ext_antigravity/catalog
-import albedo_ext_antigravity/stream as antigravity
 import albedo_gemini/stream as vertex
 import albedo_model as types
 import albedo_model/cost
@@ -56,7 +54,6 @@ type Protocol {
   OpenAI(types.Protocol)
   Claude
   Vertex
-  Antigravity
 }
 
 pub fn main() -> Nil {
@@ -74,7 +71,6 @@ pub fn main() -> Nil {
     OpenAI(types.ChatCompletions),
     Claude,
     Vertex,
-    Antigravity,
   ]
   |> list.filter(fn(protocol) { only == "" || only == name(protocol) })
   |> list.each(fn(protocol) {
@@ -94,7 +90,6 @@ fn name(protocol: Protocol) -> String {
     OpenAI(protocol) -> types.protocol_name(protocol)
     Claude -> "claude"
     Vertex -> "vertex"
-    Antigravity -> "antigravity"
   }
 }
 
@@ -183,15 +178,6 @@ fn stream(protocol: Protocol, base: String) -> Result(types.Turn, types.Error) {
         vertex.reducer(),
         on_event,
       )
-    Antigravity -> {
-      let model = catalog.model("/nonexistent", "gemini-3-pro", None)
-      openai.exchange(
-        exchange(base <> "/antigravity"),
-        network_context.transport(),
-        antigravity.reducer(model),
-        on_event,
-      )
-    }
   }
 }
 

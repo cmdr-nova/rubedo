@@ -3,8 +3,7 @@
 `"vertex"` ([`extension.gleam`](src/albedo_ext_vertex/extension.gleam), on by
 default) connects Gemini profiles to Google Vertex AI using Application Default
 Credentials. It handles Gemini models only (Claude models use
-[`claude`](../claude/README.md), [`bedrock`](../bedrock/README.md), or
-[`antigravity`](../antigravity/README.md)).
+[`claude`](../claude/README.md) or [`bedrock`](../bedrock/README.md)).
 
 - **Requires**: `["models"]`
 - **Uses**: `[]`

@@ -153,65 +153,6 @@
       "checked": "2026-09-28"
     },
     {
-      "id": "antigravity-flash",
-      "match": {
-        "extension": "antigravity",
-        "model": "*flash*"
-      },
-      "cache": {
-        "policy": "refresh",
-        "tiers": [
-          {
-            "seconds": 120,
-            "write": 1.0
-          }
-        ],
-        "read": 0.1
-      },
-      "evidence": "measured",
-      "source": "provider_requests and quota_sample: 17k gemini-3.8-flash calls over 8k tokens, and 1.4k gemini-meter polls against the requests between them",
-      "note": "Cloud Code Assist flash: every access keeps a prefix alive. After a hit the next call hits 98% within 2 min, 74% at 2-3 min, 17% past 3; calls under 90s apart still hit 98% 25 min after the last miss. A prefix only just written is flaky (58% at under 30s). Each variant id (-low, -medium, -high) caches apart. The gemini meter charges a cached token 0.1 of an uncached one and nothing extra for a write.",
-      "checked": "2026-10-14"
-    },
-    {
-      "id": "antigravity-argon",
-      "match": {
-        "extension": "antigravity",
-        "model": "*argon*"
-      },
-      "cache": {
-        "policy": "refresh",
-        "tiers": [
-          {
-            "seconds": 240,
-            "write": 1.0
-          }
-        ],
-        "read": 0.05
-      },
-      "evidence": "measured",
-      "source": "provider_requests: 625 gemini-4-argon calls, hit rate by gap after a call that hit",
-      "note": "Cloud Code Assist argon: after a hit the next call hit every time up to 7 min (535 of 539 under 30s, 35 of 35 from 1 to 7 min), missed the only two past 7 min. Few samples past 2 min, so the tier stays short of what was seen. Google documents a 95% discount on argon cache hits, and the quota fit puts a cached token at 0.03-0.1 of an uncached one. Each variant id caches apart.",
-      "checked": "2026-10-14"
-    },
-    {
-      "id": "antigravity",
-      "match": {
-        "extension": "antigravity"
-      },
-      "cache": {
-        "policy": "unknown",
-        "survival": {
-          "typical": 240,
-          "max": 600
-        }
-      },
-      "evidence": "unknown",
-      "source": "https://ai.google.dev/gemini-api/docs/caching",
-      "note": "Cloud Code Assist: no docs. Models other than flash and argon are unmeasured; nothing measured on the others survived past ten minutes.",
-      "checked": "2026-10-14"
-    },
-    {
       "id": "deepseek",
       "match": {
         "host": "api.deepseek.com"

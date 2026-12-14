@@ -28,8 +28,8 @@ and [authentication](auth.md).
 
 These extensions contribute sources today:
 
-- Claude, Codex, Google Antigravity, and OpenCode Go poll their sign-in accounts
-  as `anthropic`, `openai-codex`, `google-antigravity`, and `opencode-go`.
+- Claude, Codex, and OpenCode Go poll their sign-in accounts as `anthropic`,
+  `openai-codex`, and `opencode-go`.
 - An OpenCode Go key profile polls the first key it resolves to.
 - An OpenAI-compatible profile polls the feed its endpoint host names. The
   [OpenAI extension](../extensions/openai/src/albedo_ext_openai/extension.gleam)
@@ -57,17 +57,12 @@ and
 `record` stores one row per reported limit, or an error row with an empty limit
 ID when a report has no limits. All rows from one poll commit together, and if a
 limit cannot be stored, the writer rolls back the poll. Every returned report
-then runs its source's `heal`. Antigravity's
-[`quota_source`](../extensions/antigravity/src/albedo_ext_antigravity/accounts.gleam)
-heal updates account limit marks, including for reports with an error or no
-limits. Claude's heal marks a sign-in until the latest reset of a window at 100
-percent and never clears a mark (see [rotation](auth.md#rotation)).
+then runs its source's `heal`. Claude's heal marks a sign-in until the latest
+reset of a window at 100 percent and never clears a mark (see
+[rotation](auth.md#rotation)).
 
-Empty reports prune expired marks and remove integer legacy global marks. The
-[account policy](../extensions/antigravity/src/albedo_ext_antigravity/accounts.gleam)
-owns reconciliation, while the native adapter retains matching, locking, storage
-layout, and unknown fields. An omitted meter keeps its live mark. The recorded
-reading is the provider report, not an independently measured balance. See
+The recorded reading is the provider report, not an independently measured
+balance. See
 [`run` and `record`](../apps/albedo/src/albedo/accounts/quota.gleam).
 
 ## Reading them back

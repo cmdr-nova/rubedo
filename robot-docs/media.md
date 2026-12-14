@@ -96,8 +96,8 @@ summarizer returns nothing.
 `types.ImageLimits.media` names the clip types a session's provider reads. Each
 upstream declares what its wire carries:
 
-- Gemini `inlineData` takes every type (`types.gemini_clips`), covering Vertex,
-  Antigravity's Gemini models, and OpenCode Go's Gemini route.
+- Gemini `inlineData` takes every type (`types.gemini_clips`), covering Vertex
+  and OpenCode Go's Gemini route.
 - Chat Completions `input_audio` takes WAV and MP3 (`types.chat_audio`),
   covering the OpenAI-compatible extension on that protocol and OpenCode Go's
   Chat route.
@@ -114,10 +114,7 @@ types whose kind (`audio` or `video`) the model's catalog lists in
 clips unless this daemon saw a catalog answer for its endpoint and model in the
 last week. That remembered answer prevents a model dropping out of a catalog
 from turning clips in its sessions into notes and back, and the memory ends with
-the daemon. Because Albedo reads only image support from Antigravity's
-discovery, its
-[catalog](../extensions/antigravity/src/albedo_ext_antigravity/catalog.gleam)
-lists audio and video for its Gemini models.
+the daemon.
 
 ### The request gate
 
@@ -140,9 +137,8 @@ A new clip is refused where it arrives:
   message is new or an edit of one still waiting.
 
 Gemini nests only pictures in a function response. The
-[Gemini](../packages/albedo_gemini/src/albedo_gemini/request.gleam) and
-[Antigravity](../extensions/antigravity/src/albedo_ext_antigravity/wire.gleam)
-encoders send a tool result's clips in the following user turn, labelled
+[Gemini](../packages/albedo_gemini/src/albedo_gemini/request.gleam) encoder
+sends a tool result's clips in the following user turn, labelled
 `Tool result media:`.
 
 ### Picture fitting
@@ -177,7 +173,6 @@ that carries no clips leaves both bounds at Albedo's ceilings.
 | Wire                               | Budget              | Source                                                                                                                                                                                             |
 | ---------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Vertex                             | 400 MiB, held to 64 | [500 MiB a request, base64 included](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/model-reference/inference)                                                                         |
-| Antigravity's Gemini models        | 64 MiB              | Measured: a 100 MB request with a 75 MiB WAV inline went through                                                                                                                                   |
 | OpenCode Go                        | 12 MiB              | Nothing published. Its edge took 16 MB bodies and refused about 17 MB ([#54784](https://github.com/anomalyco/opencode/issues/54784), [#59067](https://github.com/anomalyco/opencode/issues/59067)) |
 | OpenAI-compatible Chat Completions | 64 MiB              | Nothing published for `input_audio`                                                                                                                                                                |
 | Codex                              | 64 MiB              | Nothing published for the ChatGPT backend                                                                                                                                                          |
@@ -229,8 +224,8 @@ trim.
 Pictures have no budget of their own, only their edge and per-image bounds. A
 body refused by a provider as too large is compacted and resent just as a prompt
 past the context window is ([compaction](compaction.md#request-preparation)).
-For example, Claude behind Vertex and Antigravity accepts 30 MB per request,
-which a session of screenshots passes before its context window.
+For example, Claude behind Vertex accepts 30 MB per request, which a session of
+screenshots passes before its context window.
 
 ### Copies a model takes in
 
@@ -278,9 +273,10 @@ The shipped entries are:
 Both Gemini entries take a `maxFps` of 24, which is the bound Google Cloud's
 reference gives `videoMetadata.fps`. Their sources appear in the entries'
 provenance. The Gemini 3 figure is measured. With no `mediaResolution` set,
-Antigravity's `gemini-3.8-flash-medium` billed 66 tokens a frame on 2026-11-18
-(matching Google's video page rather than the 70 tokens on its media resolution
-page). The Gemini 2 figure is documented only.
+`gemini-3.8-flash-medium` billed 66 tokens a frame on 2026-11-18, read through
+the Antigravity extension Albedo had then (matching Google's video page rather
+than the 70 tokens on its media resolution page). The Gemini 2 figure is
+documented only.
 
 Gemini reduces audio to 16 kbps, merges its channels, and samples video at 1
 frame per second unless a request asks for another rate. Gemini 2 counts a 768
@@ -406,12 +402,11 @@ left for clips in the session's requests as `clip_room`
 `api.attach_media(data, fps)` ask the model to sample the call's videos at `N`
 frames per second. The bound is `types.Fidelity.max_fps`, the `maxFps` of the
 model's [media facts](#copies-a-model-takes-in), kept only on wires whose
-`types.ImageLimits.frame_rate` reports rate support (the Gemini wires for
-Vertex, Antigravity's Gemini models, and OpenCode Go's Gemini route). Every
-other wire has no rate bound. The daemon sends the bound in each `execute`
-message as `max_fps`. The call raises and attaches nothing when the model takes
-no rate, when `N` is not above 0 or exceeds the bound, or when any item of the
-call is a picture or audio.
+`types.ImageLimits.frame_rate` reports rate support (the Gemini wires for Vertex
+and OpenCode Go's Gemini route). Every other wire has no rate bound. The daemon
+sends the bound in each `execute` message as `max_fps`. The call raises and
+attaches nothing when the model takes no rate, when `N` is not above 0 or
+exceeds the bound, or when any item of the call is a picture or audio.
 
 The frame rate travels with the clip. A base64 result entry is
 `{"data": base64, "fps": N}` and a raw part's entry is
@@ -429,9 +424,9 @@ model that takes no rate, the clip goes without one, accompanied by
 `[1 video sent without its 5 fps: this model samples at its own rate]`. Only the
 call refuses unsupported rates.
 [`albedo_gemini/request`](../packages/albedo_gemini/src/albedo_gemini/request.gleam)
-`inline_part`, used by Vertex, OpenCode Go, and Antigravity's wire to encode
-clips, sets `videoMetadata: {fps}` on the clip's part. A video copy is encoded
-at the rate its request asks for, or 1 when it asks for none.
+`inline_part`, used by Vertex and OpenCode Go to encode clips, sets
+`videoMetadata: {fps}` on the clip's part. A video copy is encoded at the rate
+its request asks for, or 1 when it asks for none.
 
 ## Storage
 

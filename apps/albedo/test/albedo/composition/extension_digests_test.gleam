@@ -1,14 +1,13 @@
 //// Hashes and ids that extensions store or send.
 ////
-//// Webhook signatures, proxy conversation names, Antigravity session numbers,
-//// and stored credential fields all leave the daemon as text. A change of hex
+//// Webhook signatures, proxy conversation names, and stored credential
+//// fields all leave the daemon as text. A change of hex
 //// case or bit layout would break a stored row or an upstream cache without
 //// failing a scenario, so each value here is pinned to an expected encoding.
 //// The seeds cover empty input, Unicode text, leading zero bytes, and signed
 //// 64-bit overflow. albedo_bytes tests the digests and ids they build on.
 
 import albedo/composition/sdk_c_support
-import albedo_ext_antigravity/wire as antigravity_wire
 import albedo_ext_proxy/extension as proxy
 import albedo_ext_webhooks/ledger as webhooks
 import albedo_property
@@ -130,18 +129,6 @@ pub fn proxy_conversation_names_twelve_digest_bytes_test() -> Nil {
   proxy.conversation(unicode) |> should.equal("proxy-c1a19c07e61550d4eb0bec9e")
   proxy.conversation(zero_sha256)
   |> should.equal("proxy-00f05cfecece11c31532119a")
-}
-
-pub fn antigravity_session_number_matches_signed_fnv1a64_test() -> Nil {
-  antigravity_wire.session_number("hello world")
-  |> should.equal("8618312879776256743")
-  antigravity_wire.session_number("seed-0")
-  |> should.equal("-3293997480711204455")
-  antigravity_wire.session_number(zero_sha256)
-  |> should.equal("-9217408853894395433")
-  antigravity_wire.session_number("") |> should.equal("-3750763034362895579")
-  antigravity_wire.session_number(unicode)
-  |> should.equal("-8847811134071694416")
 }
 
 pub fn credential_text_reads_only_string_fields_test() -> Nil {

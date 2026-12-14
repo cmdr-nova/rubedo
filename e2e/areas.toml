@@ -660,10 +660,6 @@ worktrees = ["worktrees_test.py"]
 "packages/albedo_gemini/**" = ["integration_test.py", "prompt_test.py"]
 # The OpenAI-compatible wire most providers and the fake provider speak.
 "packages/albedo_openai/**" = ["integration_test.py", "prompt_test.py"]
-"extensions/antigravity/src/albedo_ext_antigravity/**" = [
-  "integration_test.py",
-  "prompt_test.py",
-]
 # The buffered client behind sign-ins, catalogs and service calls; the
 "packages/albedo_http/src/albedo_http/buffered.gleam" = [
   "integration_test.py",

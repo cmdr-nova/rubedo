@@ -1,7 +1,6 @@
 //// Legacy rows can be incomplete or malformed, while request decoders require
 //// usable credentials. Pin login fallback semantics without real sign-in.
 
-import albedo_ext_antigravity/accounts as antigravity
 import albedo_ext_claude/accounts as claude
 import albedo_ext_opencode_go/accounts as go
 import albedo_sdk/credentials
@@ -47,12 +46,4 @@ pub fn claude_present_identity_stops_fallback_test() -> Nil {
     == ""
   assert claude.login_identity(row("{\"accountId\":\"id\",\"refresh\":123}"))
     == "id"
-}
-
-pub fn antigravity_identity_normalizes_email_and_hashes_empty_refresh_test() -> Nil {
-  assert antigravity.login_identity(row("{\"email\":\"ME@EXAMPLE.COM\"}"))
-    == "me@example.com"
-  assert antigravity.login_identity(row("{}")) == credentials.fingerprint("")
-  assert antigravity.login_identity(row("{\"refresh\":123}"))
-    == credentials.fingerprint("")
 }

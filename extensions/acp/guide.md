@@ -114,3 +114,30 @@ With `flavor: "antigravity"` Albedo writes its instructions for the session as a
 custom agent under `acp/agents` in the Albedo home and lists that folder once in
 `~/.gemini/config/agents.json`. `agy` then runs with Albedo's prompt in place of
 its own.
+
+## Coming from the Antigravity extension
+
+Albedo used to reach Gemini through an `antigravity` extension that signed in as
+Google's Antigravity IDE. Google acts against that sign-in, so the extension is
+gone, and `agy` takes its place:
+
+1. Install the Antigravity CLI and run `agy login` once in a terminal. Albedo
+   does not sign in for it and holds no Google credential.
+2. Add a **Coding agent** setup for **Antigravity CLI**, as
+   [above](#add-an-agent-profile), and pick its model.
+3. Move a session with `/model`, which lists the new profile's models.
+
+A profile saved for the old extension stays in `config.json` and its sign-in in
+`creds.json`. Albedo changes neither. A session on such a profile is told to
+choose another one when it is sent a message, and the profile can be deleted
+under **advanced** once nothing uses it.
+
+What differs from the old extension:
+
+- `agy` runs its own loop and tools. Albedo gives it the session's instructions
+  and its python tool, and stores what it reports.
+- Model ids are `agy`'s, such as `gemini-4-hydrogen`, without a `-high` or
+  `-medium` ending. The thinking level is the session's reasoning effort.
+- Usage shows the tokens `agy` reports and no cost, and there is no quota
+  reading for the Google account.
+- Web search through the Google account is no longer a search provider.

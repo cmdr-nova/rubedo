@@ -492,32 +492,10 @@ pub fn within_listed_efforts(
   |> types.within_efforts(request, _)
 }
 
-/// Picks the tier a variant catalog resolves a model id naming no tier to:
-/// medium when supported, otherwise the first available tier above medium, or
-/// the highest tier available. It chooses a wire variant, not the effort a
-/// request asks for; see `albedo_default_effort`. Models without reasoning
-/// return `None`.
-pub fn default_effort(efforts: List(types.Effort)) -> Option(types.Effort) {
-  case efforts {
-    [] -> None
-    _ ->
-      list.find(efforts, fn(e) { e == types.Medium })
-      |> result.lazy_or(fn() {
-        list.find(efforts, fn(e) {
-          e == types.High || e == types.XHigh || e == types.Max
-        })
-      })
-      |> result.lazy_or(fn() { list.last(efforts) })
-      |> option.from_result
-  }
-}
-
 /// The reasoning effort Albedo asks for in place of the provider's own
 /// default: high, or the level the model takes nearest it by
 /// `types.nearest_effort`. Models without reasoning levels return `None`.
-pub fn albedo_default_effort(
-  efforts: List(types.Effort),
-) -> Option(types.Effort) {
+fn albedo_default_effort(efforts: List(types.Effort)) -> Option(types.Effort) {
   types.nearest_effort(types.High, efforts)
 }
 

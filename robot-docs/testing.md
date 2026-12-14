@@ -640,15 +640,6 @@ adapters, migrations, and the core tables in `conversation.gleam` and
 `./test.sh --full`. Run `move_versions_test.py` directly after adding a column
 or table that a transfer carries.
 
-## Antigravity upstream
-
-Because Antigravity sends to one fixed Google route,
-[`antigravity_upstream_test`](../apps/albedo/test/albedo/composition/antigravity_upstream_test.gleam)
-drives the real adapter in process through `resolve_with`
-([Antigravity extension](../extensions/antigravity/README.md)) using scripted
-Cloud Code Assist frames. Live OAuth, Google TLS, quotas, and real signature
-acceptance run under `test/manual`.
-
 ## Manual web review
 
 Use the [UI review kit](../test/manual/ux/README.md) for seeded browser reviews,

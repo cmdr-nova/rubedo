@@ -150,8 +150,7 @@ well as a prompt past the context window. Because a session with screenshots can
 reach byte or token limits long before its context window, these provider errors
 all map to `ContextTooLong`:
 
-- Google's `The message size (N bytes) exceeds 30.000MB limit.` (Claude via
-  Antigravity)
+- Google's `The message size (N bytes) exceeds 30.000MB limit.`
 - Gemini's
   `The input token count exceeds the maximum number of tokens allowed N.`
 - Anthropic's `request_too_large`

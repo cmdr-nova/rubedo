@@ -28,7 +28,6 @@ import gleam/bit_array
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/charlist.{type Charlist}
-import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -212,62 +211,6 @@ pub fn get_validated(
   let deadline = albedo_clock.monotonic_ms() + timeout_ms
   routed(options, Get, url, headers, None, deadline, #(5, allow_redirect))
   |> result.map_error(Stream)
-}
-
-/// Where each URL redirects to, asked concurrently with one HEAD that is
-/// not followed. A URL that does not answer a 3xx with a location, fails,
-/// or is still being asked a second after `timeout_ms` stays as it was; a
-/// lookup still running then is killed.
-pub fn locations(
-  options: Options,
-  urls: List(String),
-  timeout_ms: Int,
-) -> List(String) {
-  let deadline = albedo_clock.monotonic_ms() + timeout_ms + 1000
-  urls
-  |> list.map(fn(url) {
-    let reply = process.new_subject()
-    let asker =
-      process.spawn_unlinked(fn() {
-        process.send(reply, location(options, url, timeout_ms))
-      })
-    #(url, asker, reply)
-  })
-  |> list.map(fn(ask) {
-    let #(url, asker, reply) = ask
-    case
-      process.receive(reply, int.max(0, deadline - albedo_clock.monotonic_ms()))
-    {
-      Ok(Ok(location)) -> location
-      Ok(Error(Nil)) -> url
-      Error(Nil) -> {
-        process.kill(asker)
-        url
-      }
-    }
-  })
-}
-
-fn location(
-  options: Options,
-  url: String,
-  timeout_ms: Int,
-) -> Result(String, Nil) {
-  case
-    send(
-      options,
-      "HEAD",
-      url,
-      [],
-      None,
-      Timeouts(timeout_ms, timeout_ms),
-      follow_redirects: False,
-    )
-  {
-    Ok(Response(status, headers, _)) if status >= 300 && status < 400 ->
-      list.key_find(headers, "location")
-    _ -> Error(Nil)
-  }
 }
 
 type Method {

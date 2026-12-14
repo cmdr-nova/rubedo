@@ -8,8 +8,8 @@ API:
   `open_method`, `open_fresh`, `receive`, and `close`. The calling process owns
   the connection.
 - [`albedo_http/buffered`](src/albedo_http/buffered.gleam) exports `send` for
-  whole responses, `send_fresh` for one bounded request on a connection of its
-  own, and `locations` for redirect resolution.
+  whole responses, and `send_fresh` for one bounded request on a connection of
+  its own.
 - [`albedo_http/route`](src/albedo_http/route.gleam) defines direct and proxy
   routes.
 - [`albedo_http/tls`](src/albedo_http/tls.gleam) defines the certificate trust

@@ -27,10 +27,10 @@ omitted providers follow in registry order, and providers in `off` are skipped.
 `search` falls back to the next provider when one errors or returns an empty
 answer with no sources, otherwise failing with `unavailable`.
 
-Eligible provider extensions are [Antigravity](../antigravity/README.md),
-[Claude](../claude/README.md), [Codex](../codex/README.md),
-[Exa](../exa/README.md), [Perplexity](../perplexity/README.md), and
-[SearXNG](../searxng/README.md). Claude's search adapter
+Eligible provider extensions are [Claude](../claude/README.md),
+[Codex](../codex/README.md), [Exa](../exa/README.md),
+[Perplexity](../perplexity/README.md), and [SearXNG](../searxng/README.md).
+Claude's search adapter
 ([`search.gleam`](../claude/src/albedo_ext_claude/search.gleam)) requires a
 server `web_search` tool call and deduplicates sources by URL with cited sources
 first.

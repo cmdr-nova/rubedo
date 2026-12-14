@@ -4,7 +4,6 @@ CREATE TABLE agent_conversations(
   conversation TEXT NOT NULL,
   token TEXT NOT NULL
 , through INTEGER, used INTEGER, size INTEGER);
-CREATE TABLE antigravity_request_state(session TEXT PRIMARY KEY,trajectory TEXT NOT NULL,next_request INTEGER NOT NULL CHECK(typeof(next_request)='integer' AND next_request>0));
 CREATE TABLE artifact_errors (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  artifact TEXT NOT NULL,

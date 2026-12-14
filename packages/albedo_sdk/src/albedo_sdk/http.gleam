@@ -125,12 +125,6 @@ pub fn failure(what: String, status: Int, body: BitArray) -> String {
   <> albedo_bytes.utf8_lossy_prefix(body, 2048)
 }
 
-/// Resolve redirect locations concurrently under the caller's route,
-/// retaining URLs that fail or time out. See `buffered.locations`.
-pub fn locations(urls: List(String), timeout_ms: Int) -> List(String) {
-  buffered.locations(network_context.connection_options(), urls, timeout_ms)
-}
-
 /// A buffered response without its headers, or the transport failure as
 /// `could not reach endpoint: REASON`.
 fn buffered(

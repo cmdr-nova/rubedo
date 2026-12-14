@@ -412,7 +412,7 @@ fn part_decoder() -> decode.Decoder(Part) {
 }
 
 /// Decode a Gemini function call with the argument shape accepted by its endpoint.
-pub fn function_call(
+fn function_call(
   arguments: decode.Decoder(dynamic.Dynamic),
 ) -> decode.Decoder(#(String, String, dynamic.Dynamic)) {
   use id <- decode.optional_field("id", "", decode.string)
@@ -444,7 +444,7 @@ fn usage_decoder() -> decode.Decoder(types.Usage) {
 }
 
 /// Gemini reports candidate and thinking token counts separately.
-pub fn to_usage(
+fn to_usage(
   prompt: Int,
   candidates: Int,
   cached: Option(Int),

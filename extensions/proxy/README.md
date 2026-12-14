@@ -269,7 +269,5 @@ them.
 
 Synthetic conversation IDs (`proxy-` plus 12 SHA-256 hex bytes) can also key
 provider metadata. The seed includes the first user message and hashes of its
-inline media. One example is
-[Antigravity state](../../robot-docs/provider-requests.md#antigravity-metadata).
-Normal session deletion does not remove those synthetic rows from the daemon
-database.
+inline media. Normal session deletion does not remove rows a provider keeps
+under such an ID from the daemon database.

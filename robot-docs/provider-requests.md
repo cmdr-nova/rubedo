@@ -108,8 +108,8 @@ Providers use these count endpoints:
   Claude's InvokeModel body, signed over the exact body with the
   [`aws_sigv4`](workspace-packages.md) package.
 
-Antigravity, Codex, GitHub Copilot, OpenCode Go, OpenCode Zen, and Perplexity
-count nothing, and each states why where its upstream is built.
+Codex, GitHub Copilot, OpenCode Go, OpenCode Zen, and Perplexity count nothing,
+and each states why where its upstream is built.
 
 ## Google AI Studio wire
 
@@ -192,9 +192,7 @@ Responses backend accepts.
   [wire](../extensions/perplexity/src/albedo_ext_perplexity/wire.gleam) uses the
   same repair.
 - The Messages
-  [`tool_use_block`](../packages/albedo_anthropic/src/albedo_anthropic/request.gleam),
-  the Gemini-shaped
-  [Antigravity wire](../extensions/antigravity/src/albedo_ext_antigravity/wire.gleam),
+  [`tool_use_block`](../packages/albedo_anthropic/src/albedo_anthropic/request.gleam)
   and Bedrock's
   [Converse wire](../extensions/bedrock/src/albedo_ext_bedrock/converse_wire.gleam)
   send empty input.
@@ -330,17 +328,12 @@ negotiation precedes destination TLS verification, and pool keys distinguish
 routes and trusted roots. The SDK applies the resolved route to both streaming
 and token-count callbacks.
 
-## Antigravity metadata
+## Request purpose
 
 [`session_naming.gleam`](../apps/albedo/src/albedo/session/session_naming.gleam)
 sets [`Options.purpose`](../packages/albedo_model/src/albedo_model.gleam) to
-`SessionTitle` so provider adapters such as
-[Antigravity](../extensions/antigravity/README.md) can distinguish title
-requests from turns without using generic JSON overrides. Antigravity owns its
-cascade UUIDs, signed FNV-1a64 session IDs, reference client identity, and
-per-conversation `antigravity_request_state` counter (synthetic
-[proxy identities](../extensions/proxy/README.md#state) retain rows without
-session deletion). Preserve
+`SessionTitle` so a provider adapter can distinguish title requests from turns
+without using generic JSON overrides. Preserve
 [provider and retry boundaries](contributing.md#preserve-provider-and-retry-boundaries)
 when changing provider metadata.
 

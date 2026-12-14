@@ -2,7 +2,6 @@ import albedo/composition/extension_cache
 import albedo_ext_acp
 import albedo_ext_agents
 import albedo_ext_anthropic_api
-import albedo_ext_antigravity
 import albedo_ext_artifacts
 import albedo_ext_bedrock
 import albedo_ext_browser
@@ -101,9 +100,6 @@ pub fn declared() -> Config {
     albedo_ext_instructions.extension(),
     albedo_ext_commands.extension(),
     albedo_ext_skills.extension(),
-    // Ahead of models.dev: it answers only for its own endpoint, where a
-    // shared id such as claude-sonnet-4-6 has Antigravity's limits.
-    albedo_ext_antigravity.extension(),
     albedo_ext_opencode_go.extension(),
     albedo_ext_opencode_zen.extension(),
     albedo_ext_github_copilot.extension(),

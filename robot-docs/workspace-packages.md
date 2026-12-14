@@ -241,9 +241,8 @@ Two packages implement albedo's outbound HTTP client and SSE parser:
     `send_fresh` sends one request through `open_fresh` on any route, follows no
     redirect, and fails with `TooLarge` once the body passes its bound, or
     before reading it when `Content-Length` already does. Failures are
-    `UnsupportedMethod`, `Httpc(reason)`, `Stream(error)`, or `TooLarge`.
-    `locations` resolves redirects concurrently under the options it receives.
-    Only the private `exchange` calls httpc.
+    `UnsupportedMethod`, `Httpc(reason)`, `Stream(error)`, or `TooLarge`. Only
+    the private `exchange` calls httpc.
   - [`albedo_http/route`](../packages/albedo_http/src/albedo_http/route.gleam)
     defines `Direct` or `Proxy(scheme, host, port)` over SOCKS5, SOCKS5 with
     remote names, or HTTP CONNECT. A kept connection is reused only on its own
@@ -471,9 +470,9 @@ directory:
 
 - **Tools.** `browser`, `checklist`, `colab`, `cua`, `exa`, `files`, `git`,
   `hooks`, `instructions`, `jj`, `remote`, `searxng`, `view`, and `worktrees`.
-- **Model providers.** `acp`, `anthropic_api`, `antigravity`, `bedrock`,
-  `claude`, `codex`, `github_copilot`, `google_ai_studio`, `mistral`, `models`,
-  `openai`, `opencode_go`, `opencode_zen`, `perplexity`, and `vertex`.
+- **Model providers.** `acp`, `anthropic_api`, `bedrock`, `claude`, `codex`,
+  `github_copilot`, `google_ai_studio`, `mistral`, `models`, `openai`,
+  `opencode_go`, `opencode_zen`, `perplexity`, and `vertex`.
 - **Features.** `agents`, `artifacts`, `commands`,
   [`direnv`](../extensions/direnv/README.md), `discord`,
   [`honcho`](../extensions/honcho/README.md), `imagegen`, `links`,
@@ -671,7 +670,7 @@ The shared libraries have these users:
 
 ```
 albedo_models_dev <- albedo_ext_models and the provider extensions
-                     anthropic_api, antigravity, bedrock, claude, codex,
+                     anthropic_api, bedrock, claude, codex,
                      github_copilot, google_ai_studio, mistral, openai,
                      opencode_go, opencode_zen and perplexity
 albedo_lcm        <- albedo_ext_lcm, albedo_ext_persistent_agent

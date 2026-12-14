@@ -53,10 +53,6 @@ Your task arrived as <mail kind="task">. When it is done, send your result with 
 
 Adds no model tool or callable command.
 
-## antigravity
-
-Adds no model tool or callable command.
-
 ## artifacts
 
 ```text

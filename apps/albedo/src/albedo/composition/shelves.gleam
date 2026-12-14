@@ -35,7 +35,6 @@ const built_in = [
   #("codex", #("providers", "chatgpt plus/pro for codex models")),
   #("openai", #("providers", "openai-compatible api keys")),
   #("anthropic-api", #("providers", "anthropic-compatible api keys")),
-  #("antigravity", #("providers", "gemini and claude via antigravity")),
   #("opencode-go", #("providers", "opencode go subscription")),
   #("opencode-zen", #("providers", "opencode zen gateway")),
   #("bedrock", #("providers", "claude on amazon bedrock")),

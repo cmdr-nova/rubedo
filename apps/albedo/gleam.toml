@@ -32,7 +32,6 @@ albedo_env = { path = "../../packages/albedo_env" }
 albedo_ext_acp = { path = "../../extensions/acp" }
 albedo_ext_agents = { path = "../../extensions/agents" }
 albedo_ext_anthropic_api = { path = "../../extensions/anthropic_api" }
-albedo_ext_antigravity = { path = "../../extensions/antigravity" }
 albedo_ext_artifacts = { path = "../../extensions/artifacts" }
 albedo_ext_bedrock = { path = "../../extensions/bedrock" }
 albedo_ext_browser = { path = "../../extensions/browser" }
