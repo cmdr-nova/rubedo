@@ -11,7 +11,9 @@ import albedo/acp_client/connection.{type Connection}
 import albedo/acp_client/options
 import albedo/acp_client/wire
 import albedo/session/turn
-import albedo/storage/agent_conversations.{type Conversation, Conversation}
+import albedo/storage/agent_conversations.{
+  type Context, type Conversation, Conversation,
+}
 import albedo_bytes/ids
 import albedo_clock
 import albedo_sdk/store
@@ -62,6 +64,11 @@ pub type Opened {
     /// Whether the conversation is new, so the agent holds none of the
     /// session's earlier turns.
     fresh: Bool,
+    /// The newest transcript row the conversation holds, when a turn that
+    /// ended in it said (`caught_up`).
+    through: Option(Int),
+    /// What the agent last reported the conversation to hold.
+    context: Option(Context),
     /// The spec's system text when the conversation is new and the agent
     /// could not take it as a system prompt.
     unsaid: Option(String),
@@ -81,21 +88,25 @@ pub opaque type Keeper {
 type Message {
   Open(Spec, Subject(Result(Opened, String)))
   Told
+  Reported(Context)
+  Settled(through: Int)
   Close
   OwnerDown
   AgentDown
   FromAgent(connection.Event)
 }
 
-/// A conversation open in the running agent. `unsaved` is where to record a
-/// new one once a turn has sent it its first prompt: until then it holds
-/// none of the session's history, and a later turn must not take it for one
-/// that does.
+/// A conversation open in the running agent, and the session it is saved
+/// as. A new one is saved once the agent has taken a turn's first prompt:
+/// until then it holds none of the session's history, and a later turn must
+/// not take it for one that does.
 type Held {
   Held(
     conversation: Conversation,
     options: List(wire.ConfigOption),
-    unsaved: Option(#(store.Store, String)),
+    ledger: store.Store,
+    session: String,
+    saved: Bool,
   )
 }
 
@@ -169,10 +180,21 @@ pub fn open(keeper: Keeper, spec: Spec) -> Result(Opened, Failure) {
   answer
 }
 
-/// Says the turn sent the conversation `open` answered its first prompt, so
-/// a later turn finds it holding the session's earlier turns.
+/// Says the agent took the first prompt a turn sent the conversation `open`
+/// answered, so a later turn finds it holding the session's earlier turns.
 pub fn told(keeper: Keeper) -> Nil {
   process.send(keeper.subject, Told)
+}
+
+/// Keeps what the agent reported the conversation to hold.
+pub fn reported(keeper: Keeper, context: Context) -> Nil {
+  process.send(keeper.subject, Reported(context))
+}
+
+/// Says a turn ended in the conversation with `through` the transcript's
+/// newest row: the agent wrote or was sent every row up to it.
+pub fn caught_up(keeper: Keeper, through: Int) -> Nil {
+  process.send(keeper.subject, Settled(through))
 }
 
 /// Ends the agent and the keeper.
@@ -196,7 +218,36 @@ fn loop(state: State) -> Nil {
   case process.selector_receive_forever(selector) {
     Close | OwnerDown -> stop(state)
     AgentDown -> loop(State(..state, running: None))
-    Told -> loop(State(..state, running: option.map(state.running, saved)))
+    Told -> loop(holding(state, fn(held) { saved(Held(..held, saved: True)) }))
+    Reported(context) ->
+      loop(
+        holding(state, fn(held) {
+          Held(
+            ..held,
+            conversation: Conversation(
+              ..held.conversation,
+              context: Some(context),
+            ),
+          )
+        }),
+      )
+    Settled(through) ->
+      loop(
+        holding(state, fn(held) {
+          let held =
+            Held(
+              ..held,
+              conversation: Conversation(
+                ..held.conversation,
+                through: Some(through),
+              ),
+            )
+          case held.saved {
+            True -> saved(held)
+            False -> held
+          }
+        }),
+      )
     FromAgent(event) -> {
       heard(state, event)
       loop(state)
@@ -212,17 +263,22 @@ fn loop(state: State) -> Nil {
   }
 }
 
-/// `running` with a new conversation recorded as its session's. A failed
-/// write leaves it new, so the next turn sends the history again.
-fn saved(running: Running) -> Running {
-  case running.held {
-    Some(Held(conversation, options, Some(#(ledger, session)))) ->
-      case agent_conversations.save(ledger, session, conversation) {
-        Ok(Nil) ->
-          Running(..running, held: Some(Held(conversation, options, None)))
-        Error(_) -> running
-      }
-    _ -> running
+/// `state` with the conversation it holds changed by `change`.
+fn holding(state: State, change: fn(Held) -> Held) -> State {
+  State(
+    ..state,
+    running: option.map(state.running, fn(running) {
+      Running(..running, held: option.map(running.held, change))
+    }),
+  )
+}
+
+/// `held` recorded as its session's conversation. A failed write leaves it
+/// unsaved, so the next turn finds it new and sends the history again.
+fn saved(held: Held) -> Held {
+  case agent_conversations.save(held.ledger, held.session, held.conversation) {
+    Ok(Nil) -> held
+    Error(_) -> Held(..held, saved: False)
   }
 }
 
@@ -264,7 +320,7 @@ fn opened(state: State, spec: Spec) -> #(State, Result(Opened, String)) {
     Ok(running) ->
       case conversed(state, running, spec) {
         Ok(held) -> {
-          let fresh = held.unsaved != None
+          let fresh = !held.saved
           let unsaid = case fresh, running.about.appends_system_prompt {
             True, False if spec.system != "" -> Some(spec.system)
             _, _ -> None
@@ -277,6 +333,8 @@ fn opened(state: State, spec: Spec) -> #(State, Result(Opened, String)) {
               conversation: held.conversation.id,
               token: held.conversation.token,
               fresh:,
+              through: held.conversation.through,
+              context: held.conversation.context,
               unsaid:,
             )),
           )
@@ -414,7 +472,7 @@ fn resumed(
   case answer {
     Ok(result) -> {
       let options = decode.run(result, wire.options()) |> result.unwrap([])
-      Ok(Some(Held(conversation, options, None)))
+      Ok(Some(Held(conversation, options, spec.ledger, spec.session, True)))
     }
     Error(connection.Refused(_)) -> Ok(None)
     Error(other) -> Error(explain("resuming the agent's conversation", other))
@@ -441,7 +499,9 @@ fn begun(state: State, running: Running, spec: Spec) -> Result(Held, String) {
   Held(
     Conversation(spec.profile, id, token, None, None),
     options,
-    Some(#(spec.ledger, spec.session)),
+    spec.ledger,
+    spec.session,
+    False,
   )
 }
 

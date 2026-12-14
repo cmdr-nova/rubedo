@@ -64,6 +64,13 @@ pub type AgentTurn {
     /// Called once, when the agent first reports on the conversation or
     /// answers a prompt: from then on it holds what the turn sent it.
     taken: fn() -> Nil,
+    /// Records a prompt the agent answered as one provider request: when it
+    /// was sent, when it was answered, and the usage the agent reported for
+    /// it. Answers the request row's id.
+    recorded: fn(Int, Int, types.Usage) -> Option(Int),
+    /// Told each time the agent reports what its conversation holds: the
+    /// tokens in it, and the window they fill.
+    context: fn(Int, Int) -> Nil,
     /// Decides a permission request: the id of the option to pick, or None
     /// to answer that the request was cancelled. `allow_once` is the only
     /// policy today.
@@ -75,6 +82,8 @@ pub type AgentTurn {
 type Message {
   FromAgent(connection.Event)
   Answered(Result(decode.Dynamic, connection.Failure))
+  /// A prompt a later one steered was answered.
+  Superseded(connection.Reply, Result(decode.Dynamic, connection.Failure))
   Python(arguments: String, reply: Subject(bridge.Answer))
   Stop
 }
@@ -92,6 +101,11 @@ type State {
     /// The prompt whose answer ends the turn. A prompt sent while another
     /// runs steers it, and the earlier one then answers `end_turn` at once.
     latest: connection.Reply,
+    /// When `latest` was sent, on the clock request rows use.
+    asked_ms: Int,
+    /// Earlier prompts not yet answered, each with when it was sent. Their
+    /// answers end nothing, and are read for the usage they report.
+    superseded: List(#(connection.Reply, Int)),
     /// Counts stored messages and tool calls, for their live ids.
     step: Int,
     text: String,
@@ -121,6 +135,8 @@ pub fn run(turn: AgentTurn) -> Result(Option(String), Failure) {
       events:,
       calls:,
       latest: send(turn, turn.prompt),
+      asked_ms: albedo_clock.system_ms(),
+      superseded: [],
       step: 0,
       text: "",
       thinking: "",
@@ -170,6 +186,10 @@ fn loop(state: State) -> Result(Option(String), Failure) {
     |> process.select_map(state.latest, Answered)
     |> process.select_map(state.calls, fn(call) { Python(call.0, call.1) })
     |> turn.select_stop(Stop)
+  let selector =
+    list.fold(state.superseded, selector, fn(selector, earlier) {
+      process.select_map(selector, earlier.0, Superseded(earlier.0, _))
+    })
   let received = case state.waiting {
     [] -> Ok(process.selector_receive_forever(selector))
     _ -> process.selector_receive(selector, announce_wait_ms)
@@ -214,24 +234,49 @@ fn received_message(
       Error(RunFailed(why))
     }
     Answered(outcome) -> answered(state, outcome)
-    Python(arguments, reply) ->
-      case state.announced > 0 {
-        True ->
-          serve(
-            State(..state, announced: state.announced - 1),
-            arguments,
-            reply,
-          )
-        False ->
-          loop(
-            State(
-              ..state,
-              waiting: list.append(state.waiting, [#(arguments, reply)]),
-            ),
-          )
-      }
+    Superseded(reply, outcome) -> loop(superseded(state, reply, outcome))
+    Python(arguments, reply) -> called(state, arguments, reply)
     Stop -> stop(state)
   }
+}
+
+/// A python call arrived over MCP: it is served once the agent has
+/// announced it, so what the agent said first is stored first.
+fn called(
+  state: State,
+  arguments: String,
+  reply: Subject(bridge.Answer),
+) -> Result(Option(String), Failure) {
+  case state.announced > 0 {
+    True ->
+      serve(State(..state, announced: state.announced - 1), arguments, reply)
+    False ->
+      loop(
+        State(
+          ..state,
+          waiting: list.append(state.waiting, [#(arguments, reply)]),
+        ),
+      )
+  }
+}
+
+/// An earlier prompt was answered: the usage it reports is one request
+/// more, and it waits no longer.
+fn superseded(
+  state: State,
+  reply: connection.Reply,
+  outcome: Result(decode.Dynamic, connection.Failure),
+) -> State {
+  let #(answered, waiting) =
+    list.partition(state.superseded, fn(earlier) { earlier.0 == reply })
+  case answered, outcome |> result.map(decode.run(_, wire.stopped())) {
+    [#(_, asked_ms)], Ok(Ok(wire.Stopped(_, Some(used)))) -> {
+      let _row = record(state, asked_ms, used)
+      Nil
+    }
+    _, _ -> Nil
+  }
+  State(..state, superseded: waiting)
 }
 
 /// Serves the oldest python call that waits for its announcement.
@@ -288,10 +333,11 @@ fn updated(
           loop(state)
         }
       }
-    wire.ContextUsed(..)
-    | wire.OptionsChanged(_)
-    | wire.Titled(_)
-    | wire.Unread(_) -> loop(state)
+    wire.ContextUsed(used, size) -> {
+      state.turn.context(used, size)
+      loop(state)
+    }
+    wire.OptionsChanged(_) | wire.Titled(_) | wire.Unread(_) -> loop(state)
   }
 }
 
@@ -465,6 +511,17 @@ fn flush(
   phase: Option(String),
   used: Option(usage.Metadata),
 ) -> Result(State, Failure) {
+  flush_answer(state, stage, phase, used, None)
+}
+
+/// `flush`, for text that answers a prompt recorded as request `row`.
+fn flush_answer(
+  state: State,
+  stage: conversation.Stage,
+  phase: Option(String),
+  used: Option(usage.Metadata),
+  row: Option(Int),
+) -> Result(State, Failure) {
   case state.text, state.thinking {
     "", "" -> Ok(state)
     text, thinking -> {
@@ -477,7 +534,7 @@ fn flush(
         [types.Replay(item)],
         stage,
         None,
-        conversation.Follow(None, used, phase, [], []),
+        conversation.Follow(row, used, phase, [], []),
       ))
       State(..state, step: state.step + 1, text: "", thinking: "")
     }
@@ -554,8 +611,33 @@ fn steered(state: State) -> Result(State, Failure) {
   )
   case prompt.blocks(inputs, state.turn.pictures) {
     [] -> state
-    blocks -> State(..state, latest: send(state.turn, blocks))
+    blocks ->
+      State(
+        ..state,
+        latest: send(state.turn, blocks),
+        asked_ms: albedo_clock.system_ms(),
+        superseded: [#(state.latest, state.asked_ms), ..state.superseded],
+      )
   }
+}
+
+/// Records the prompt sent at `asked_ms` as a request answered now.
+fn record(state: State, asked_ms: Int, used: wire.Usage) -> Option(Int) {
+  state.turn.recorded(asked_ms, albedo_clock.system_ms(), reported(used))
+}
+
+/// An agent's usage as a provider reports one: its input counts what was
+/// read from and written to the cache.
+fn reported(used: wire.Usage) -> types.Usage {
+  types.Usage(
+    input_tokens: used.input + used.cached_read + used.cached_write,
+    output_tokens: used.output,
+    cached_input_tokens: Some(used.cached_read),
+    cache_creation_tokens: Some(used.cached_write),
+    cache_write_5m_tokens: None,
+    cache_write_1h_tokens: None,
+    reasoning_tokens: Some(used.thought),
+  )
 }
 
 fn answered(
@@ -576,7 +658,8 @@ fn answered(
         True -> finished(state, used)
       }
     }
-    Ok(Ok(wire.Stopped(stop_reason, _))) -> {
+    Ok(Ok(wire.Stopped(stop_reason, used))) -> {
+      let _row = option.then(used, record(state, state.asked_ms, _))
       use _ <- result.try(flush(state, session_info.Interrupted, None, None))
       Error(case stop_reason {
         wire.MaxTokens ->
@@ -612,11 +695,12 @@ fn finished(
   case wire.executor_error(state.text) {
     Some(failure) -> Error(RunFailed(failure))
     None -> {
-      use _ <- result.map(flush(
+      use _ <- result.map(flush_answer(
         state,
         session_info.Idle,
         Some("final"),
         option.map(used, metadata(state, _)),
+        option.then(used, record(state, state.asked_ms, _)),
       ))
       None
     }
@@ -660,15 +744,7 @@ fn settled(state: State) -> State {
 fn metadata(state: State, used: wire.Usage) -> usage.Metadata {
   usage.from_completion(
     state.turn.model,
-    Some(types.Usage(
-      input_tokens: used.input + used.cached_read + used.cached_write,
-      output_tokens: used.output,
-      cached_input_tokens: Some(used.cached_read),
-      cache_creation_tokens: Some(used.cached_write),
-      cache_write_5m_tokens: None,
-      cache_write_1h_tokens: None,
-      reasoning_tokens: Some(used.thought),
-    )),
+    Some(reported(used)),
     usage.now(),
     None,
     Some(albedo_clock.monotonic_ms() - state.started_ms),

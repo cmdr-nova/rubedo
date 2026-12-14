@@ -17,6 +17,7 @@ import albedo_model as types
 import albedo_ports/subprocess
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -49,6 +50,7 @@ while True:
         update({'sessionUpdate': 'agent_thought_chunk', 'content': {'type': 'text', 'text': 'hm'}})
         chunk('hel')
         chunk('lo')
+        update({'sessionUpdate': 'usage_update', 'used': 1200, 'size': 4000})
         done(i)
     elif text == 'tool':
         chunk('looking')
@@ -156,6 +158,26 @@ fn play(
           },
         ),
         taken: fn() { process.send(log, "taken") },
+        recorded: fn(asked_ms, answered_ms, used: types.Usage) {
+          process.send(
+            log,
+            "request:"
+              <> int.to_string(used.input_tokens)
+              <> "/"
+              <> int.to_string(used.output_tokens)
+              <> case answered_ms >= asked_ms {
+              True -> ""
+              False -> " answered before it was asked"
+            },
+          )
+          Some(7)
+        },
+        context: fn(used, size) {
+          process.send(
+            log,
+            "context:" <> int.to_string(used) <> "/" <> int.to_string(size),
+          )
+        },
         permit: driver.allow_once,
         drain_steering: fn() {
           case process.receive(steers, 0) {
@@ -244,7 +266,8 @@ pub fn a_turn_stores_and_shows_what_the_agent_reports_in_order_test() -> Nil {
   assert play(scene, "plain", [])
     == #(Ok(None), [
       "started", "taken", "responding", "thinking:hm", "text@run-1:0:0:0:hel",
-      "text@run-1:0:0:0:lo", "Idle assistant:hello|hm phase=final usage",
+      "text@run-1:0:0:0:lo", "context:1200/4000", "request:15/2",
+      "Idle assistant:hello|hm phase=final usage",
     ])
 
   // The agent's own tool: text before it is stored first, then the call and
@@ -255,7 +278,7 @@ pub fn a_turn_stores_and_shows_what_the_agent_reports_in_order_test() -> Nil {
       "Tool assistant:looking| phase=commentary", "running:read_file",
       "finished:gen:run-1:1:1:0", "Tool call:read_file:{\"path\":\"a.txt\"}",
       "Tool output:contents tool=Read a.txt/False",
-      "tool:read_file=contents/False", "text@run-1:2:0:0:done",
+      "tool:read_file=contents/False", "text@run-1:2:0:0:done", "request:15/2",
       "Idle assistant:done| phase=final usage",
     ])
 
@@ -264,13 +287,15 @@ pub fn a_turn_stores_and_shows_what_the_agent_reports_in_order_test() -> Nil {
   assert list.contains(log, "text@run-1:0:0:0:chose once")
 
   // Steering that arrives during a tool becomes a second prompt, and the
-  // first prompt's early answer does not end the turn.
+  // first prompt's early answer does not end the turn: it is one request
+  // more.
   let assert #(Ok(None), log) = play(scene, "steer", [types.User("also this")])
   assert log
     == [
       "started", "taken", "running:run_command", "finished:gen:run-1:0:1:0",
       "Tool call:run_command:{\"cmd\":\"ls\"}", "Tool output:no tool=/True",
-      "tool:run_command=no/True", "text@run-1:1:0:0:heard: also this",
+      "tool:run_command=no/True", "request:15/2",
+      "text@run-1:1:0:0:heard: also this", "request:15/2",
       "Idle assistant:heard: also this| phase=final usage",
     ]
   close(scene)
@@ -285,6 +310,10 @@ pub fn a_python_call_over_the_bridge_is_stored_once_by_the_turn_test() -> Nil {
     })
   let assert #(Ok(None), log) = play(scene, "python", [])
   assert !process.is_alive(caller)
+  // The prompt's request is recorded as the turn ends, the served line as
+  // the caller wakes: either may come first.
+  assert list.contains(log, "request:15/2")
+  let log = list.filter(log, fn(entry) { entry != "request:15/2" })
   // The kernel is refused here, so the result is the refusal the model
   // would read; the agent's own report of the same call stores nothing.
   let assert [
@@ -333,7 +362,7 @@ pub fn a_turn_ends_as_failed_when_the_agent_stops_short_test() -> Nil {
   let scene = scene()
   let assert #(
     Error(loop.ModelStopped(types.LengthLimit, _)),
-    ["started", "taken"],
+    ["started", "taken", "request:15/2"],
   ) = play(scene, "long", [])
   // A prompt the agent refused is not in its conversation, so the turn does
   // not say it was taken: the next one must send the session's history again.

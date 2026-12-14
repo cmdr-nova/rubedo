@@ -144,6 +144,8 @@ pub fn main() -> Nil {
           },
         ),
         taken: fn() { Nil },
+        recorded: fn(_, _, _) { option.None },
+        context: fn(_, _) { Nil },
         permit: driver.allow_once,
         drain_steering: fn() { Ok(#(1, [])) },
       ),

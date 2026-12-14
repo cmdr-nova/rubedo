@@ -12,7 +12,7 @@ import albedo/acp_client/keeper
 import albedo/acp_client/options
 import albedo/runtime
 import albedo/session/session_fixture
-import albedo/storage/agent_conversations.{Conversation}
+import albedo/storage/agent_conversations.{Context, Conversation}
 import albedo/support/agent_peer
 import albedo/support/fresh_vm
 import albedo/support/scratch
@@ -144,6 +144,23 @@ pub fn isolated() -> Nil {
   // A changed model is one request.
   let assert Ok(_) = keeper.open(kept, spec(host, first, resumes, "p", "small"))
   assert list.drop(sets(first), 2) == [#("model", "small")]
+  // What a turn left stays with the conversation: how far it read, and what
+  // the agent said it holds.
+  keeper.reported(kept, Context(120, 1000))
+  keeper.caught_up(kept, 7)
+  let assert Ok(left) =
+    keeper.open(kept, spec(host, first, resumes, "p", "small"))
+  assert left.through == Some(7)
+  assert left.context == Some(Context(120, 1000))
+  let read =
+    Conversation(
+      "p",
+      opened.conversation,
+      opened.token,
+      Some(7),
+      Some(Context(120, 1000)),
+    )
+  assert agent_conversations.load(ledger, "s") == Ok(Some(read))
   io.println("reused")
 
   // An agent that died is started again and resumes the saved conversation
@@ -154,6 +171,7 @@ pub fn isolated() -> Nil {
     keeper.open(kept, spec(host, first, resumes, "p", "small"))
   assert !resumed.fresh
   assert resumed.conversation == opened.conversation
+  assert resumed.through == Some(7)
   assert resumed.agent != opened.agent
   assert Ok(given(first, "session/resume"))
     == result_list(bridge.address(opened.token))
@@ -204,6 +222,12 @@ pub fn isolated() -> Nil {
   let assert Ok(lost) =
     keeper.open(kept, spec(host, second, resumes, "q", "small"))
   assert lost.fresh
+  // A turn that ended in a conversation the agent never took saves nothing.
+  keeper.caught_up(kept, 9)
+  let assert Ok(_) =
+    keeper.open(kept, spec(host, second, resumes, "q", "small"))
+  let assert Ok(Some(still)) = agent_conversations.load(ledger, "s")
+  assert still.id == other.conversation
   assert agent_peer.methods(second)
     == [
       "initialize",

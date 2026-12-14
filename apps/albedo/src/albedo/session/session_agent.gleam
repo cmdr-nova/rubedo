@@ -11,14 +11,17 @@ import albedo/acp_client/driver
 import albedo/acp_client/keeper.{type Keeper}
 import albedo/acp_client/options
 import albedo/acp_client/prompt
+import albedo/history/conversation
 import albedo/kernel/result_view
 import albedo/model_loop/loop.{type Failure, RunFailed}
 import albedo/model_loop/tool_step.{type ToolStep}
+import albedo/observation/stream_trace
 import albedo/runtime
 import albedo/session/session_history
 import albedo/session/session_provider.{type AgentChoice}
 import albedo/session/session_state.{type State}
-import albedo/storage/agent_conversations
+import albedo/storage/agent_conversations.{Context}
+import albedo/storage/requests
 import albedo_env
 import albedo_env/log
 import albedo_model as types
@@ -124,25 +127,103 @@ pub fn run(turn: Turn, upper: Int) -> Result(Option(String), Failure) {
     [] -> Error(RunFailed("the turn opened with nothing to send its agent"))
     said -> {
       turn.sent(turn.inputs)
-      driver.run(
-        driver.AgentTurn(
-          agent: opened.agent,
-          conversation: opened.conversation,
-          token: opened.token,
-          server: agent_file.server,
-          model: choice.model,
-          pictures: opened.about.pictures,
-          prompt: prompt.led(opened.unsaid, earlier, said),
-          tools: turn.tools,
-          taken: fn() { keeper.told(turn.keeper) },
-          permit: driver.allow_once,
-          drain_steering: fn() {
-            use #(at, inputs) <- result.map(turn.drain_steering())
-            turn.sent(inputs)
-            #(at, inputs)
-          },
-        ),
+      let ended =
+        driver.run(
+          driver.AgentTurn(
+            agent: opened.agent,
+            conversation: opened.conversation,
+            token: opened.token,
+            server: agent_file.server,
+            model: choice.model,
+            pictures: opened.about.pictures,
+            prompt: prompt.led(opened.unsaid, earlier, said),
+            tools: turn.tools,
+            taken: fn() { keeper.told(turn.keeper) },
+            recorded: fn(asked_ms, answered_ms, used) {
+              request(turn, asked_ms, answered_ms, used)
+            },
+            context: fn(used, size) {
+              keeper.reported(turn.keeper, Context(used, size))
+            },
+            permit: driver.allow_once,
+            drain_steering: fn() {
+              use #(at, inputs) <- result.map(turn.drain_steering())
+              turn.sent(inputs)
+              #(at, inputs)
+            },
+          ),
+        )
+      settle(turn)
+      ended
+    }
+  }
+}
+
+/// Says how far the transcript went when the turn left the conversation:
+/// the agent wrote or was sent every row the turn committed.
+fn settle(turn: Turn) -> Nil {
+  case
+    conversation.committed_snapshot(
+      runtime.ledger(turn.tools.host),
+      turn.session,
+    )
+  {
+    Ok(boundary) -> keeper.caught_up(turn.keeper, boundary.upper)
+    Error(_) -> Nil
+  }
+}
+
+/// The provider an agent's request rows name: what ran, in place of a
+/// protocol and an endpoint.
+fn provider(choice: AgentChoice) -> String {
+  "acp:" <> choice.executable
+}
+
+/// Records one prompt the agent answered as a provider request of the turn,
+/// with the tokens the agent reported and no price, since an agent names
+/// none. Answers the row's id, or None when it could not be written.
+fn request(
+  turn: Turn,
+  asked_ms: Int,
+  answered_ms: Int,
+  used: types.Usage,
+) -> Option(Int) {
+  let recorded =
+    requests.record(
+      runtime.ledger(turn.tools.host),
+      requests.Call(
+        session: turn.session,
+        kind: requests.Turn,
+        profile: turn.profile,
+        provider: provider(turn.choice),
+        account: None,
+        model: turn.choice.model,
+        effort: option.map(turn.choice.effort, types.effort_name),
+        started_ms: asked_ms,
+        finished_ms: answered_ms,
+        outcome: requests.Completed,
+        usage: Some(used),
+        // Albedo built no request, so nothing here matches one it builds.
+        prefix: requests.direct_prefix("", [], []),
+        cache_marks: [],
+        run_id: turn.tools.run_id,
+        input_chain: "",
+        streamed: stream_trace.Streamed(None, 0, 0, 0),
+        reported: stream_trace.unreported,
+        max_output_tokens: None,
+        output_room: None,
+      ),
+    )
+  case recorded {
+    Ok(row) -> Some(row)
+    Error(error) -> {
+      log.warning(
+        "agent request record failed for session "
+        <> turn.session
+        <> ": "
+        <> error,
       )
+      None
     }
   }
 }

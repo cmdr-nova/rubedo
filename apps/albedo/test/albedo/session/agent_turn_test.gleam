@@ -37,6 +37,7 @@ import albedo_sdk/history
 import albedo_sdk/message_content
 import albedo_sdk/session_info
 import albedo_sdk/storage
+import albedo_sdk/store
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
@@ -333,6 +334,26 @@ pub fn isolated() -> Nil {
   assert string.contains(instructions, "MCP tool `python`")
   let assert Ok(Some(kept)) = agent_conversations.load(ledger, "a")
   assert kept.profile == "agent"
+  // The prompt is one provider request of the turn, with the agent's tokens
+  // and no price, attached to the answer it produced. The conversation is
+  // saved as holding the transcript through the turn's last row.
+  assert store_fixture.read(
+      ledger,
+      "SELECT kind, profile, input_tokens, output_tokens, cost IS NULL, seq IS NOT NULL FROM provider_requests WHERE session=? AND kind='turn'",
+      [sqlight.text("a")],
+      {
+        use kind <- decode.field(0, decode.string)
+        use profile <- decode.field(1, decode.string)
+        use input <- decode.field(2, decode.int)
+        use output <- decode.field(3, decode.int)
+        use free <- decode.field(4, decode.int)
+        use attached <- decode.field(5, decode.int)
+        decode.success(#(kind, profile, input, output, free, attached))
+      },
+    )
+    == Ok([#("turn", "agent", 15, 2, 1, 1)])
+  let assert Ok(boundary) = conversation.committed_snapshot(ledger, "a")
+  assert read_through(ledger, "a", 100) == Some(boundary.upper)
 
   // The next turn is one more prompt in the same conversation.
   turn(a, "hello")
@@ -391,6 +412,24 @@ pub fn isolated() -> Nil {
   session.close(b.session)
   runtime.stop(host)
   list.each([workspace, peer], scratch.cleanup)
+}
+
+/// How far the session's saved conversation read, once a turn's end reached
+/// the store: the keeper saves it after the turn's worker is done.
+fn read_through(
+  ledger: store.Store,
+  session: String,
+  tries: Int,
+) -> option.Option(Int) {
+  case agent_conversations.load(ledger, session), tries {
+    Ok(Some(agent_conversations.Conversation(through: Some(through), ..))), _ ->
+      Some(through)
+    _, 0 -> None
+    _, _ -> {
+      process.sleep(20)
+      read_through(ledger, session, tries - 1)
+    }
+  }
 }
 
 /// The model the next title request named.
