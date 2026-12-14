@@ -317,11 +317,23 @@ fn prepare_editor(
         preparation.owner,
         overlay,
         preparation.workspace,
+        editor_retry(),
         identity.of(preparation.storage, preparation.session),
         events,
       )
       |> result.map(Some)
   }
+}
+
+/// The saved `retryMs`, which an editor's offline servers are probed on as
+/// configured ones are. Settings that cannot be read leave the default.
+fn editor_retry() -> Int {
+  let decoder = {
+    use retry_ms <- settings.value(retry())
+    decode.success(retry_ms)
+  }
+  settings.load("mcp", decoder, servers.default_retry())
+  |> result.unwrap(servers.default_retry())
 }
 
 /// Candidate catalogues remain local until the overlay is accepted.
@@ -336,13 +348,14 @@ fn open_editor(
   owner: extension.PreparationOwner,
   overlay: editor_mcp.Overlay,
   workspace: String,
+  retry_ms: Int,
   session: Option(client.Identity),
   events: kernel.Events,
 ) -> Result(extension.Owned, String) {
   use handle <- result.try(bundle.prepare_overlay(
     encode_editor(overlay.servers),
     workspace,
-    servers.default_retry(),
+    retry_ms,
     overlay.lookup,
     overlay.save,
     owner,

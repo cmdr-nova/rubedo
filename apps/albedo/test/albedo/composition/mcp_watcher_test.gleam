@@ -11,8 +11,9 @@
 //// is probed with the editor's own environment until it does.
 
 import albedo/composition/mcp_owner_support
+import albedo/lifecycle/host_install
+import albedo/support/fresh_vm
 import albedo/support/scratch
-import albedo_ext_mcp/bundle
 import albedo_ext_mcp/catalogue
 import albedo_ext_mcp/watcher
 import albedo_property
@@ -22,7 +23,6 @@ import albedo_sdk/extension
 import albedo_sdk/worker
 import gleam/erlang/process
 import gleam/int
-import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
@@ -149,50 +149,41 @@ fn closed(close: fn() -> Nil, body: fn() -> Nil) -> Nil {
 
 /// The editor's `late` server has no program when the session prepares, so
 /// it is offline; once its program exists, and runs only with the variable
-/// the editor gave it, the watcher's probe finds it up and the session is
-/// asked to refresh.
+/// the editor gave it, the watcher's probe finds it up on the saved
+/// `retryMs` and the session is asked to refresh. Saved settings need an
+/// `ALBEDO_HOME` of their own, so this runs in a VM of its own.
 pub fn an_editor_server_that_starts_late_asks_its_session_to_refresh_test() -> Nil {
+  let home = scratch.directory("albedo-mcp-watcher-home-")
+  let _ = scratch.write(home, "extensions.json", "{\"mcp\":{\"retryMs\":1}}")
+  use <- closed(fn() { scratch.cleanup(home) })
+  fresh_vm.run("'albedo@composition@mcp_watcher_test':late_editor_server()", [
+    #("ALBEDO_HOME", home),
+  ])
+}
+
+pub fn late_editor_server() -> Nil {
+  host_install.install()
   let control = scratch.directory("albedo-mcp-watcher-")
   let program = control <> "/late-server"
-  let servers =
-    json.array(
+  let overlay =
+    editor_mcp.Overlay(
       [
-        json.object([
-          #("name", json.string("late")),
-          #("command", json.string(program)),
-          #("args", json.array([], json.string)),
-          #(
-            "env",
-            json.array(
-              [
-                #("ALBEDO_EDITOR_SECRET", "literal"),
-                #("FAKE_MCP_CONTROL", control),
-              ],
-              fn(pair) {
-                json.object([
-                  #("name", json.string(pair.0)),
-                  #("value", json.string(pair.1)),
-                ])
-              },
-            ),
-          ),
+        editor_mcp.McpServer("late", program, [], [
+          editor_mcp.EnvVariable("ALBEDO_EDITOR_SECRET", "literal"),
+          editor_mcp.EnvVariable("FAKE_MCP_CONTROL", control),
         ]),
       ],
-      fn(server) { server },
-    )
-    |> json.to_string
-  let assert Ok(prepared) =
-    bundle.prepare_overlay(
-      servers,
-      "",
-      1,
       fn(_, _) { None },
       fn(_, _, _) { Nil },
-      extension.preparation_owner(process.self()),
-      None,
     )
-  let assert Ok(Nil) = bundle.adopt(bundle.closer(prepared))
-  assert list.map(bundle.offline(prepared), fn(server) { server.0 }) == ["late"]
+  let #(managed, _) =
+    mcp_owner_support.prepare_editor(overlay, process.new_subject())
+  use <- closed(fn() {
+    managed.close()
+    scratch.cleanup(control)
+  })
+  let assert [warning] = managed.warnings
+  assert string.starts_with(warning, "MCP server 'late' is unavailable")
   let _ =
     scratch.write(
       control,
@@ -203,16 +194,16 @@ pub fn an_editor_server_that_starts_late_asks_its_session_to_refresh_test() -> N
     )
   scratch.chmod(control, "late-server", 0o755)
   let refreshed = process.new_subject()
-  let observer = bundle.observer(prepared)
-  let refresh = process.send(refreshed, _)
-  assert turn_ends_until(
-      fn() { watcher.observe(observer, True, refresh) },
-      refreshed,
-      100,
+  let session =
+    extension.Session(
+      "caller",
+      fn(_, _) { Error("no calls") },
+      process.send(refreshed, _),
+      fn() { False },
     )
+  let turn_end = fn() { managed.observe(session, extension.TurnEnded(False)) }
+  assert turn_ends_until(turn_end, refreshed, 100)
     == Ok("MCP server late is reachable again")
-  bundle.close(bundle.closer(prepared))
-  scratch.cleanup(control)
 }
 
 /// Ends a turn with `turn_end` every 100 ms, `left` times at most, until the

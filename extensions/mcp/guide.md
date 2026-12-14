@@ -129,7 +129,7 @@ Each server entry supports these filtering and timeout options:
 - `maxCallTimeoutMs` (default `3600000`). The longest a call may run however
   much progress its server reports; at least `callTimeoutMs`.
 - `retryMs` (default `30000`). Set the initial backoff before re-probing a
-  server that was down when the session prepared.
+  server that was down when the session prepared, an editor's servers included.
 
 ## Watch long calls
 

@@ -999,8 +999,9 @@ server whose catalogue changes asks the session to refresh once a turn ends.
 `preparation.overlay` joins an editor's servers as `preparation.configured`
 joins configured ones, without capability preferences: one that does not open is
 offline with a warning, and the watcher probes it with the editor's literal
-secrets (`endpoint.probe_with`) until it opens. Only an invalid definition fails
-the overlay. The attach probe keeps the catalogues of the servers that open, and
+secrets (`endpoint.probe_with`) until it opens, first after the saved `retryMs`
+as for configured servers. Only an invalid definition fails the overlay. The
+attach probe keeps the catalogues of the servers that open, and
 `acp_attachments` takes the first catalogue of an overlay server the probe
 missed, never a second configuration of one.
 
