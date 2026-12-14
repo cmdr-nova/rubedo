@@ -769,6 +769,8 @@ fn agent_turn(
       commit: worker.commit,
       publish: worker.publish,
     ),
+    quieted: worker.quieted,
+    unquiet: worker.unquiet,
     drain_steering: drain,
     // A shell command's receipt is delivered once the agent is sent it, as
     // `delivery_client` settles it for a model request.

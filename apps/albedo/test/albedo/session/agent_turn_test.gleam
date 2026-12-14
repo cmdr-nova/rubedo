@@ -200,6 +200,19 @@ fn results(peer: String) -> List(String) {
   })
 }
 
+/// Whether the peer logs `method` before `tries` short waits pass: it reads
+/// a notification once it has finished the prompt it was answering.
+fn heard_within(peer: String, method: String, tries: Int) -> Bool {
+  case count(peer, method) > 0, tries {
+    True, _ -> True
+    False, 0 -> False
+    False, _ -> {
+      process.sleep(20)
+      heard_within(peer, method, tries - 1)
+    }
+  }
+}
+
 fn count(peer: String, method: String) -> Int {
   list.count(agent_peer.methods(peer), fn(heard) { heard == method })
 }
@@ -394,6 +407,15 @@ pub fn isolated() -> Nil {
   })
   io.println("rode along")
 
+  // A cell that ends the turn (`end_turn()`) ends it: the agent is cancelled
+  // as it reads the cell's result, and what it says after is not stored.
+  turn(a, "python await end_turn()")
+  let assert Ok(last) = list.last(h.transcript(a))
+  let assert types.ToolOutput(..) = last.input
+  assert stage(a) == session_info.Idle
+  assert heard_within(peer, "session/cancel", 100)
+  io.println("ended quietly")
+
   // A request outside a turn goes to the fallback profile, as its model.
   let _ = session.generate_title(a.session)
   assert titled(asked) == "plain-model"
@@ -409,11 +431,11 @@ pub fn isolated() -> Nil {
   let a = h.reopen(a)
   rest(a, 1200)
   assert stage(a) == session_info.Interrupted
-  assert list.length(prompts(peer)) == 3
+  assert list.length(prompts(peer)) == 4
   assert native_turns(asked, 0) == 0
   // The session's next turn resumes the conversation in a new agent process.
   turn(a, "again")
-  let assert [_, _, _, ["again"]] = prompts(peer)
+  let assert [_, _, _, _, ["again"]] = prompts(peer)
   assert count(peer, "session/resume") == 1
   assert count(peer, "session/new") == 1
   io.println("restarted")

@@ -75,6 +75,11 @@ pub type AgentTurn {
     /// to answer that the request was cancelled. `allow_once` is the only
     /// policy today.
     permit: fn(wire.Permission) -> Option(String),
+    /// Whether a cell ended the turn without a reply (`end_turn()`), asked
+    /// once the cell's result is stored.
+    quieted: fn() -> Bool,
+    /// Clears that, when the turn goes on for words that ask for an answer.
+    unquiet: fn() -> Nil,
     /// Takes what joined the turn since its last step. Its argument is
     /// whether the rows that only ride along are taken too
     /// (`turn.rides`): they are, when a python result is there to carry
@@ -322,7 +327,37 @@ fn serve(
       served.images,
     )),
   )
-  loop(asked(state, list.map(asking, fn(row) { row.0 })))
+  let asking = list.map(asking, fn(row) { row.0 })
+  case state.turn.quieted(), asking {
+    True, [] -> hush(state)
+    True, _ -> {
+      state.turn.unquiet()
+      loop(asked(state, asking))
+    }
+    False, _ -> loop(asked(state, asking))
+  }
+}
+
+/// A cell ended the turn: the agent is stopped as it reads the cell's
+/// result, and nothing it writes after is kept. The turn waits for the
+/// prompt's answer, so a late report does not reach the session's next turn.
+fn hush(state: State) -> Result(Option(String), Failure) {
+  connection.notify(
+    state.turn.agent,
+    wire.cancel_method,
+    wire.cancel(state.turn.conversation),
+  )
+  case
+    process.receive(state.latest, cancel_wait_ms)
+    |> result.map(result.map(_, decode.run(_, wire.stopped())))
+  {
+    Ok(Ok(Ok(wire.Stopped(_, Some(used))))) -> {
+      let _row = record(state, state.asked_ms, used)
+      Nil
+    }
+    _ -> Nil
+  }
+  Ok(None)
 }
 
 fn updated(

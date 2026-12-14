@@ -147,6 +147,8 @@ pub fn main() -> Nil {
         recorded: fn(_, _, _) { option.None },
         context: fn(_, _) { Nil },
         permit: driver.allow_once,
+        quieted: fn() { False },
+        unquiet: fn() { Nil },
         drain_steering: fn(_) { Ok(#(1, [])) },
       ),
     )

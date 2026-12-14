@@ -75,6 +75,10 @@ pub type Turn {
     /// What opened the turn.
     inputs: List(types.Input),
     tools: ToolStep,
+    /// Whether a cell ended the turn without a reply, and how to clear that
+    /// (`turn.quieted`, `turn.unquiet`).
+    quieted: fn() -> Bool,
+    unquiet: fn() -> Nil,
     /// Takes what joins the turn at a step: `session_run.drain_fn`.
     drain_steering: fn(Bool) -> Result(turn.Joined, String),
     /// Told what the agent was sent, as it is sent.
@@ -148,6 +152,8 @@ pub fn run(turn: Turn, upper: Int) -> Result(Option(String), Failure) {
               keeper.reported(turn.keeper, Context(used, size))
             },
             permit: driver.allow_once,
+            quieted: turn.quieted,
+            unquiet: turn.unquiet,
             drain_steering: fn(riders) {
               use #(at, joined) <- result.map(turn.drain_steering(riders))
               turn.sent(list.map(joined, fn(row) { row.0 }))

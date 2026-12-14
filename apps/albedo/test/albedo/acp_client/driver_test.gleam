@@ -37,6 +37,12 @@ def done(i, reason='end_turn'):
     send({'jsonrpc': '2.0', 'id': i, 'result': {'stopReason': reason, 'usage': {'inputTokens': 10, 'outputTokens': 2, 'cachedReadTokens': 5, 'cachedWriteTokens': 0, 'thoughtTokens': 1}}})
 def read():
     return json.loads(sys.stdin.readline())
+def gather(count):
+    got = {}
+    for _ in range(count):
+        m = read()
+        got[m.get('method')] = m
+    return got
 mcp = {'ServerName': 'albedo', 'ToolName': 'python', 'Arguments': {'code': '1'}}
 while True:
     line = sys.stdin.readline()
@@ -64,6 +70,18 @@ while True:
         read()
         update({'sessionUpdate': 'tool_call_update', 'toolCallId': 'c2', 'name': 'call_mcp_tool', 'status': 'completed', 'rawInput': mcp, 'rawOutput': 'x'})
         done(i)
+    elif text == 'quiet':
+        update({'sessionUpdate': 'tool_call', 'toolCallId': 'c5', 'name': 'call_mcp_tool', 'status': 'in_progress', 'rawInput': mcp})
+        got = gather(2)
+        update({'sessionUpdate': 'tool_call_update', 'toolCallId': 'c5', 'name': 'call_mcp_tool', 'status': 'completed', 'rawInput': mcp, 'rawOutput': 'x'})
+        chunk('noted, and nothing more to say')
+        done(i, 'cancelled' if 'session/cancel' in got else 'end_turn')
+    elif text == 'quiet then asked':
+        update({'sessionUpdate': 'tool_call', 'toolCallId': 'c6', 'name': 'call_mcp_tool', 'status': 'in_progress', 'rawInput': mcp})
+        steer = gather(2)['session/prompt']
+        done(i)
+        chunk('heard: ' + steer['params']['prompt'][0]['text'])
+        done(steer['id'])
     elif text == 'steer':
         update({'sessionUpdate': 'tool_call', 'toolCallId': 'c3', 'name': 'run_command', 'status': 'in_progress', 'rawInput': {'cmd': 'ls'}})
         update({'sessionUpdate': 'tool_call_update', 'toolCallId': 'c3', 'status': 'failed', 'rawOutput': 'no'})
@@ -178,6 +196,8 @@ fn play(
         )
       },
       permit: driver.allow_once,
+      quieted: fn() { string.starts_with(prompt, "quiet") },
+      unquiet: fn() { process.send(log, "unquiet") },
       // The session answers a step that takes no riders with the rows
       // that ask for an answer, and leaves the others waiting.
       drain_steering: fn(riders) {
@@ -354,6 +374,30 @@ pub fn a_python_call_over_the_bridge_is_stored_once_by_the_turn_test() -> Nil {
   assert string.contains(text, "no kernel here")
   assert string.ends_with(text, "\n\nthe kernel restarted")
   assert bridge.python("tok", "{}") == bridge.NoTurn
+  close(scene)
+}
+
+pub fn a_cell_that_ends_the_turn_stops_the_agent_and_keeps_nothing_after_test() -> Nil {
+  let scene = scene()
+  let call = fn() {
+    process.spawn(fn() {
+      let _ = served(0)
+      connection.notify(scene.agent, "test/continue", json.null())
+    })
+  }
+  // The agent is cancelled as it reads the cell's result. What it wrote
+  // after is not stored, and the turn ends finished, not failed.
+  call()
+  let assert #(Ok(None), log) = play(scene, "quiet", [])
+  assert !list.any(log, string.contains(_, "nothing more to say"))
+  assert list.last(log) == Ok("request:15/2")
+  // Words that ask for an answer keep the turn going, and clear the quiet.
+  call()
+  let assert #(Ok(None), log) =
+    play(scene, "quiet then asked", [#(types.User("one more thing"), False)])
+  assert list.contains(log, "unquiet")
+  assert list.last(log)
+    == Ok("Idle assistant:heard: one more thing| phase=final usage")
   close(scene)
 }
 
