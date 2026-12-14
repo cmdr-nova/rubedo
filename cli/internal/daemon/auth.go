@@ -162,15 +162,46 @@ const signInTimeout = 70 * time.Second
 
 // StartSignInWithID retains the same admitted intent when a transport failure is retried.
 func StartSignInWithID(ctx context.Context, conn *Connection, id, provider, flow string, values map[string]json.RawMessage) (StartedSignIn, error) {
-	result := StartedSignIn{ID: id}
 	body := protocol.LoginRequest{Provider: provider, Flow: optionalText(flow), Values: nonNilMap(values)}
+	return startSignIn(ctx, conn, id, "start provider login", body, func(base string, body io.Reader) (*http.Request, error) {
+		return protocol.NewCreateLoginRequestWithBody(base, id, "application/json", body)
+	})
+}
+
+// StartEditorServerSignIn starts the browser sign-in of the MCP server an ACP
+// session's editor supplied as server; the daemon reads its URL, which the
+// client never sees. It is followed and cancelled at /auth/logins like any
+// other sign-in.
+func StartEditorServerSignIn(ctx context.Context, conn *Connection, sessionID, server string) (StartedSignIn, error) {
+	id, err := operationID()
+	if err != nil {
+		return StartedSignIn{}, err
+	}
+	body := protocol.ACPMCPSignInRequest{Server: server, Flow: new("browser")}
+	return startSignIn(ctx, conn, id, "start editor MCP server sign-in", body, func(base string, body io.Reader) (*http.Request, error) {
+		return protocol.NewStartACPMCPSignInRequestWithBody(base, sessionID, id, "application/json", body)
+	})
+}
+
+// SignOutEditorServer drops the sign-in the MCP server an ACP session's
+// editor supplied as server uses: the one for the session's workspace and the
+// server's URL, which the client never sees.
+func SignOutEditorServer(ctx context.Context, conn *Connection, sessionID, server string) error {
+	return executeMutation(ctx, conn, operation{Capability: "provider_auth", Name: "sign out of editor MCP server", BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
+		return protocol.NewSignOutACPMCPServerRequest(base, sessionID, server)
+	}, Policy: authRecovery}, []int{204}, func([]byte, int) error { return nil })
+}
+
+// startSignIn admits login id with the request build makes for body, and
+// resolves an uncertain answer by reading the login back rather than
+// starting another.
+func startSignIn(ctx context.Context, conn *Connection, id, name string, body any, build func(string, io.Reader) (*http.Request, error)) (StartedSignIn, error) {
+	result := StartedSignIn{ID: id}
 	frozen, err := json.Marshal(body)
 	if err != nil {
 		return result, err
 	}
-	op := operation{Capability: "provider_auth", Name: "start provider login", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewCreateLoginRequestWithBody(base, id, "application/json", body)
-	}, Body: json.RawMessage(frozen), Validator: &result.ETag, Policy: noRecovery, Timeout: signInTimeout}
+	op := operation{Capability: "provider_auth", Name: name, BuildRequest: build, Body: json.RawMessage(frozen), Validator: &result.ETag, Policy: noRecovery, Timeout: signInTimeout}
 	for attempt := range 2 {
 		err = submitSignInAttempt(ctx, conn, op, id, &result)
 		if err == nil {

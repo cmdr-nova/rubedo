@@ -13,6 +13,18 @@ func (c *ChatClient) SessionInfo(ctx context.Context) (Session, error) {
 	return GetSession(ctx, c.conn, c.agentID)
 }
 
+// StartEditorServerSignIn starts the browser sign-in of the MCP server this
+// session's editor supplied as server, by its name.
+func (c *ChatClient) StartEditorServerSignIn(ctx context.Context, server string) (StartedSignIn, error) {
+	return StartEditorServerSignIn(ctx, c.conn, c.agentID, server)
+}
+
+// SignOutEditorServer drops the sign-in of the MCP server this session's
+// editor supplied as server, by its name.
+func (c *ChatClient) SignOutEditorServer(ctx context.Context, server string) error {
+	return SignOutEditorServer(ctx, c.conn, c.agentID, server)
+}
+
 func (c *ChatClient) SessionCommands(ctx context.Context) ([]SessionCommand, error) {
 	return ListSessionCommands(ctx, c.conn, c.agentID)
 }

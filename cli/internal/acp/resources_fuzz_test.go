@@ -330,10 +330,10 @@ func FuzzSessionResources(f *testing.F) {
 					})
 				}
 				s.advertiseCommands(skills)
-				if len(s.resources.commands) == 0 || s.resources.commands[0].Name != compactCommand {
-					t.Fatalf("advertiseCommands lost leading compact command: %+v", s.resources.commands)
+				if len(s.resources.commands) < localCommands || s.resources.commands[0].Name != compactCommand || s.resources.commands[1].Name != mcpSignInCommand || s.resources.commands[2].Name != mcpSignOutCommand {
+					t.Fatalf("advertiseCommands lost the leading local commands: %+v", s.resources.commands)
 				}
-				if !slices.IsSortedFunc(s.resources.commands[1:], func(a, b sdk.AvailableCommand) int {
+				if !slices.IsSortedFunc(s.resources.commands[localCommands:], func(a, b sdk.AvailableCommand) int {
 					return strings.Compare(a.Name, b.Name)
 				}) {
 					t.Fatalf("advertiseCommands did not sort skills: %+v", s.resources.commands)

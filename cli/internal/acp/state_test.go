@@ -2,6 +2,7 @@ package acp
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"albedo/cli/internal/daemon"
@@ -29,6 +30,10 @@ func effectName(item effect) string {
 		return "submit"
 	case compactEffect:
 		return "compact"
+	case accountEffect:
+		return "account"
+	case stopEffect:
+		return "stop"
 	case respondEffect:
 		return "respond"
 	case finishEffect:
@@ -71,6 +76,21 @@ func TestALostCompactionIsAnsweredOnce(t *testing.T) {
 		count(st.responseWritten(compaction))
 		if answers != 1 || st.active != nil {
 			t.Fatalf("%s after loss: %d answers, active %v", late, answers, st.active)
+		}
+	}
+}
+
+// A session lost while a sign-in or sign-out runs stops its request, as a
+// cancel does, besides answering it with the failure, so no sign-in starts
+// on the daemon for a session the editor was told is lost.
+func TestALostSessionStopsItsAccountRequest(t *testing.T) {
+	for _, kind := range []activityKind{signInActivity, signOutActivity} {
+		var st sessionState
+		if _, refusal := st.acceptAccount(requestID("1"), kind, "docs"); refusal != nil {
+			t.Fatal(refusal)
+		}
+		if lost := kinds(st.markLost("stream closed")); !slices.Contains(lost, "stop") {
+			t.Fatalf("activity %v after loss: %v", kind, lost)
 		}
 	}
 }

@@ -49,6 +49,16 @@ type fakeDaemon struct {
 	noProvider bool
 	// warnings are what every attach answers that its reload warned about.
 	warnings []any
+	// editorServers are what a session snapshot's acp.mcp_servers says.
+	editorServers []any
+	// logins records each sign-in's body, in arrival order.
+	logins []map[string]any
+	// signIn answers PUT /acp-mcp-sign-ins/{login_id} before the default;
+	// return false to fall through.
+	signIn func(w http.ResponseWriter, r *http.Request) bool
+	// signOut answers DELETE /acp-mcp-servers/{name}/sign-in; nil answers
+	// 204.
+	signOut func(w http.ResponseWriter)
 }
 
 type fakeSession struct {
@@ -90,7 +100,7 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	}
 }
 
-const fakeServer = `{"instance_id":"instance-a","protocol":5,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1,"context":1,"catalog":1,"acp_attachment":3},"build":null,"digest":null,"extensions":[],"notices":[]}`
+const fakeServer = `{"instance_id":"instance-a","protocol":5,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1,"context":1,"catalog":1,"acp_attachment":3,"provider_auth":1},"build":null,"digest":null,"extensions":[],"notices":[]}`
 
 func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
@@ -215,6 +225,23 @@ func (d *fakeDaemon) serveSession(w http.ResponseWriter, r *http.Request, id str
 		discovery := map[string]any{"revision": "discovery-a", "workspace": current.workspace, "candidates": []any{}, "diagnostics": []any{}, "next": nil}
 		d.mu.Unlock()
 		writeJSON(w, 200, map[string]any{"native_commands": []any{}, "discovery": discovery, "discovery_failure": nil, "loaded": map[string]any{"revision": nil, "commands": []any{}, "next": nil}})
+	case r.Method == http.MethodPut && len(rest) == 2 && rest[0] == "acp-mcp-sign-ins":
+		d.mu.Lock()
+		signIn := d.signIn
+		d.mu.Unlock()
+		if signIn != nil && signIn(w, r) {
+			return
+		}
+		d.startLogin(w, rest[1], body)
+	case r.Method == http.MethodDelete && len(rest) == 3 && rest[0] == "acp-mcp-servers" && rest[2] == "sign-in":
+		d.mu.Lock()
+		signOut := d.signOut
+		d.mu.Unlock()
+		if signOut != nil {
+			signOut(w)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	case route == "GET acp-plan":
 		writeJSON(w, 200, map[string]any{"items": []any{}})
 	default:
@@ -228,8 +255,21 @@ func (d *fakeDaemon) snapshot(current *fakeSession) map[string]any {
 	snapshot["workspace"] = current.workspace
 	snapshot["provider_profile"] = "fixture"
 	snapshot["model"] = "fixture-model"
-	snapshot["acp"] = map[string]any{"attachment": "attached"}
+	snapshot["acp"] = map[string]any{"attachment": "attached", "mcp_servers": append([]any{}, d.editorServers...)}
 	return snapshot
+}
+
+// startLogin records an editor server's sign-in request and answers it
+// waiting at an authorization URL, showing its provider by the server's
+// origin as the daemon does.
+func (d *fakeDaemon) startLogin(w http.ResponseWriter, id string, body []byte) {
+	var request map[string]any
+	_ = json.Unmarshal(body, &request)
+	d.mu.Lock()
+	d.logins = append(d.logins, request)
+	d.mu.Unlock()
+	w.Header().Set("ETag", `"login-a"`)
+	writeJSON(w, 201, map[string]any{"id": id, "provider": "mcp-editor:https://docs.example", "url": "https://auth.example/authorize?client_id=albedo", "expires_at": "2026-10-04T00:00:00Z", "state": "waiting", "instructions": nil, "progress": "Waiting", "accounts": []any{}, "failure": nil})
 }
 
 // attachment requires d.mu.

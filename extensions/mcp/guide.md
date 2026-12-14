@@ -270,6 +270,16 @@ leaves its subscriptions listed as unavailable, and it can still unsubscribe
 them. A session moved to another daemon keeps its editor Events subscriptions;
 each binds when that daemon's editor next supplies a server of its name.
 
+An editor's HTTP server that asks you to sign in signs in as a configured one
+does: run `/mcp-sign-in <server>` in the editor, open the link it answers with,
+and the server's tools join the session after your next turn;
+`/mcp-sign-out <server>` signs out. The sign-in belongs to the workspace and the
+server's URL: every session in that workspace whose editor supplies the URL
+shares it, and a session in another workspace signs in for itself. Nothing is
+saved for the server until you sign in. A server the editor gives an
+`Authorization` header never signs in; when it refuses that header, update it in
+the editor. Albedo signs in to a plain-http server only on this machine.
+
 The agent sees each tool's title and the server's annotations (such as
 `readOnlyHint`) in `mcp.tools` and `mcp.search`, and its output schema in
 `mcp.describe`. Annotations are the server's hints, not guarantees: Albedo

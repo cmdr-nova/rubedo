@@ -30,21 +30,27 @@ func fullSessionID(id string) bool {
 }
 
 func isCompactPrompt(blocks []json.RawMessage) bool {
+	text, ok := soleText(blocks)
+	return ok && text == compactPrompt
+}
+
+// soleText is the text of blocks when they are one text block.
+func soleText(blocks []json.RawMessage) (string, bool) {
 	if len(blocks) != 1 {
-		return false
+		return "", false
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(blocks[0], &fields) != nil {
-		return false
+		return "", false
 	}
 	var kind, text string
 	if json.Unmarshal(fields["type"], &kind) != nil || kind != blockText {
-		return false
+		return "", false
 	}
 	if json.Unmarshal(fields["text"], &text) != nil {
-		return false
+		return "", false
 	}
-	return text == compactPrompt
+	return text, true
 }
 
 const (

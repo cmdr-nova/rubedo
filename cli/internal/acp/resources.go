@@ -143,8 +143,16 @@ func (s *session) publishTitle(title string) {
 	s.update(update)
 }
 
+// localCommands is how many commands the adapter answers itself, which
+// advertiseCommands lists first.
+const localCommands = 3
+
 func (s *session) advertiseCommands(skills []daemon.SessionCommand) {
-	commands := []sdk.AvailableCommand{{Name: compactCommand, Description: "Compact this session's context and keep a summary"}}
+	commands := []sdk.AvailableCommand{
+		{Name: compactCommand, Description: "Compact this session's context and keep a summary"},
+		{Name: mcpSignInCommand, Description: "Sign in to one of the editor's MCP servers", Input: &sdk.AvailableCommandInput{Unstructured: &sdk.UnstructuredCommandInput{Hint: "server"}}},
+		{Name: mcpSignOutCommand, Description: "Sign out of one of the editor's MCP servers in this workspace", Input: &sdk.AvailableCommandInput{Unstructured: &sdk.UnstructuredCommandInput{Hint: "server"}}},
+	}
 	for _, skill := range skills {
 		if skill.SkillName != "" {
 			commands = append(commands, sdk.AvailableCommand{
@@ -155,8 +163,8 @@ func (s *session) advertiseCommands(skills []daemon.SessionCommand) {
 		}
 	}
 	// Discovery and loaded catalogs can present the same skills in different
-	// orders. Keep the local command first and sort the skill commands.
-	slices.SortFunc(commands[1:], func(a, b sdk.AvailableCommand) int {
+	// orders. Keep the local commands first and sort the skill commands.
+	slices.SortFunc(commands[localCommands:], func(a, b sdk.AvailableCommand) int {
 		return strings.Compare(a.Name, b.Name)
 	})
 	if slices.EqualFunc(s.resources.commands, commands, func(a, b sdk.AvailableCommand) bool {

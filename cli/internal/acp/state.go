@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -19,7 +20,14 @@ type activityKind uint8
 const (
 	promptActivity activityKind = iota
 	compactActivity
+	signInActivity
+	signOutActivity
 )
+
+// isAccount reports whether the activity is a sign-in or a sign-out.
+func (k activityKind) isAccount() bool {
+	return k == signInActivity || k == signOutActivity
+}
 
 type activityPhase uint8
 
@@ -30,8 +38,11 @@ const (
 )
 
 type activity struct {
-	handle          *daemon.OperationHandle
+	handle *daemon.OperationHandle
+	// stop cancels a sign-in's or sign-out's requests.
+	stop            context.CancelFunc
 	key             string
+	server          string
 	original        []json.RawMessage
 	retries         []json.RawMessage
 	blocks          []json.RawMessage
@@ -103,6 +114,14 @@ func (e admitEffect) apply(s *session) { s.admit(e.activity) }
 type compactEffect struct{ activity *activity }
 
 func (e compactEffect) apply(s *session) { go s.compact(e.activity) }
+
+type accountEffect struct{ activity *activity }
+
+func (e accountEffect) apply(s *session) { s.startAccount(e.activity) }
+
+type stopEffect struct{ activity *activity }
+
+func (e stopEffect) apply(*session) { e.activity.stop() }
 
 type cancelEffect struct {
 	activity *activity
@@ -218,17 +237,30 @@ func (st *sessionState) enqueue(next *activity) ([]effect, *rpcError) {
 }
 
 func startEffect(a *activity) effect {
-	if a.kind == compactActivity {
+	switch a.kind {
+	case compactActivity:
 		return compactEffect{activity: a}
+	case signInActivity, signOutActivity:
+		return accountEffect{activity: a}
+	case promptActivity:
 	}
 	return admitEffect{activity: a}
 }
 
 func (st *sessionState) acceptCompact(message request) ([]effect, *rpcError) {
+	return st.acceptLocal(&activity{kind: compactActivity, request: message})
+}
+
+// acceptAccount takes /mcp-sign-in or /mcp-sign-out (kind) for server, which
+// waits for the running activity as /compact does.
+func (st *sessionState) acceptAccount(message request, kind activityKind, server string) ([]effect, *rpcError) {
+	return st.acceptLocal(&activity{kind: kind, request: message, server: server})
+}
+
+func (st *sessionState) acceptLocal(next *activity) ([]effect, *rpcError) {
 	if refusal := st.promptRefusal(); refusal != nil {
 		return nil, refusal
 	}
-	next := &activity{kind: compactActivity, request: message}
 	if st.active != nil || st.blocked() {
 		return st.enqueue(next)
 	}
@@ -284,6 +316,7 @@ func (st *sessionState) cancel() []effect {
 		effects = append(effects, respondEffect{request: st.active.request, result: promptCancelled()})
 		st.active = nil
 	}
+	effects = append(effects, st.stopAccount()...)
 	if st.active != nil {
 		a := st.active
 		a.cancelRequested = true
@@ -390,6 +423,7 @@ func (st *sessionState) markLost(message string) []effect {
 		st.queued = nil
 	}
 	if st.active != nil {
+		effects = append(effects, st.stopAccount()...)
 		effects = append(effects, st.finish(st.active, "", st.failure)...)
 	}
 	return effects
@@ -469,9 +503,38 @@ func (st *sessionState) completeCompact(a *activity, result daemon.CompactionRes
 	return append(effects, st.admitQueued()...)
 }
 
+// stopAccount stops a running sign-in's or sign-out's requests, which then
+// answers cancelled.
+func (st *sessionState) stopAccount() []effect {
+	a := st.active
+	if a == nil || !a.kind.isAccount() || a.phase == activityFinishing || a.cancelSent {
+		return nil
+	}
+	a.cancelSent = true
+	return []effect{stopEffect{activity: a}}
+}
+
+// completeAccount answers sign-in or sign-out a with answer, or as cancelled
+// with nothing else once the editor cancelled it.
+func (st *sessionState) completeAccount(a *activity, answer contentChunk) []effect {
+	if st.active != a || a.phase == activityFinishing {
+		return nil
+	}
+	if a.cancelRequested {
+		return st.finish(a, sdk.StopReasonCancelled, nil)
+	}
+	return append([]effect{updateEffect{update: answer}}, st.finish(a, sdk.StopReasonEndTurn, nil)...)
+}
+
 func compactionID(sessionID string, requestID json.RawMessage) string {
+	return requestMessageID("acp-compaction-", sessionID, requestID)
+}
+
+// requestMessageID names the agent message a local command answers one
+// request with.
+func requestMessageID(prefix, sessionID string, requestID json.RawMessage) string {
 	sum := sha256.Sum256([]byte(sessionID + "\x00" + string(requestID)))
-	return "acp-compaction-" + hex.EncodeToString(sum[:12])
+	return prefix + hex.EncodeToString(sum[:12])
 }
 
 func removeAll(values, excluded []string) []string {

@@ -123,6 +123,16 @@ func (s Session) ExtensionEnabled(name string) bool {
 	return s.wire.EffectiveSelection.Extensions[name]
 }
 
+// EditorMCPServers are the MCP servers an ACP session's editor supplied, with
+// each HTTP server's origin and sign-in, as a full session snapshot reads
+// them. List rows do not carry them.
+func (s Session) EditorMCPServers() []protocol.ACPMCPServerState {
+	if s.wire.Acp == nil {
+		return nil
+	}
+	return s.wire.Acp.MCPServers
+}
+
 // LastUsage is what the provider reported for the session's latest call. It
 // is nil for a session read from a list row, which carries no usage, and for
 // one that has made no call.

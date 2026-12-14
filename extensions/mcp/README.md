@@ -1168,7 +1168,8 @@ differences:
 - The session's note, the context line and a refused call's error name the
   server, its origin, once known its issuer, and the workspace the sign-in is
   for, and tell the user to run `/mcp-sign-in <server>` in the editor
-  ([ACP](../../robot-docs/acp.md#mcp-overlays)).
+  ([ACP](../../robot-docs/acp.md#mcp-overlays)); `/mcp-sign-out <server>` signs
+  out.
 - The daemon has one user, and every client it authenticates already controls
   every session, so these routes add no per-session authorization: any
   authenticated client may start, read, finish or cancel a session's editor

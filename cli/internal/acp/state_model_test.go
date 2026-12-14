@@ -26,7 +26,8 @@ import (
 // work in flight refuses a configuration change, and a cancel answers a
 // waiting request and a running compaction with cancelled at once. A second
 // prompt while one runs is refused as busy; a successor to a cancelled prompt
-// waits in the one queued slot. The harness plays the session
+// waits in the one queued slot. A sign-in or sign-out is an activity as a
+// compaction is, but a cancel answers it only once its requests stop. The harness plays the session
 // runtime and the daemon around the reducer: it gives admitted prompts their
 // handles and reports submissions, turn membership, turn ends, cancellation
 // receipts, compaction results, and response writes, in any order the
@@ -78,6 +79,8 @@ func (r *stateRun) step(name string, effects []effect) {
 			}
 			e.activity.handle = handle
 		case compactEffect:
+			r.start(e.activity)
+		case accountEffect:
 			r.start(e.activity)
 		case cancelEffect:
 			r.cancels = append(r.cancels, e)
@@ -161,24 +164,27 @@ func (r *stateRun) request(kind activityKind) {
 	// refused as busy; only a successor to a cancelled or ending prompt waits.
 	running := r.current()
 	// A compaction waits behind whatever runs while the queued slot is free.
-	mustQueue := kind == compactActivity && !r.lost && !r.config && len(r.waiting()) == 0
-	mustRefuse := kind == promptActivity && running != nil && running.kind == promptActivity && !r.cancelled[running] && r.requests[string(running.request.ID)].answers == 0
+	mustQueue := kind != promptActivity && !r.lost && !r.config && len(r.waiting()) == 0
+	mustRefuse := kind == promptActivity && running != nil && running.kind != compactActivity && !r.cancelled[running] && r.requests[string(running.request.ID)].answers == 0
 	r.next++
 	req := request{ID: json.RawMessage(strconv.Itoa(r.next))}
 	model := &modelRequest{kind: kind}
 	r.requests[string(req.ID)] = model
 	var effects []effect
 	var refusal *rpcError
-	if kind == promptActivity {
+	switch kind {
+	case promptActivity:
 		effects, refusal = r.st.acceptPrompt(req, nil)
-	} else {
+	case compactActivity:
 		effects, refusal = r.st.acceptCompact(req)
+	case signInActivity, signOutActivity:
+		effects, refusal = r.st.acceptAccount(req, kind, "docs")
 	}
 	if refusal != nil {
 		model.refused = true
 		model.answers++
 		if mustQueue {
-			r.fail("compaction %s refused with the queued slot free: %v", req.ID, refusal)
+			r.fail("local command %s refused with the queued slot free: %v", req.ID, refusal)
 		}
 	} else if mustRefuse {
 		r.fail("prompt %s accepted while prompt %s ran", req.ID, running.request.ID)
@@ -235,7 +241,7 @@ func TestSessionStateKeepsOneActivityAndAnswersEachRequestOnce(t *testing.T) {
 		receipts := []string{"cancelled", "not_pending", "interrupt_requested", "shared_running", "error"}
 		steps := rapid.IntRange(1, 30).Draw(t, "steps")
 		for range steps {
-			switch rapid.IntRange(0, 13).Draw(t, "op") {
+			switch rapid.IntRange(0, 15).Draw(t, "op") {
 			case 0, 1:
 				r.request(promptActivity)
 			case 2:
@@ -329,6 +335,15 @@ func TestSessionStateKeepsOneActivityAndAnswersEachRequestOnce(t *testing.T) {
 					r.st.beginConfig()
 					r.step("begin config", nil)
 				}
+			case 14:
+				r.request(rapid.SampledFrom([]activityKind{signInActivity, signOutActivity}).Draw(t, "account"))
+			case 15:
+				if a := r.pick("signed in"); a != nil && a.kind.isAccount() {
+					r.step("signed in "+string(a.request.ID), r.st.completeAccount(a, chunkOf(updateAgentChunk, "answer", "link")))
+					if model := r.requests[string(a.request.ID)]; r.cancelled[a] && model.result != nil && model.result.StopReason != sdk.StopReasonCancelled {
+						r.fail("cancelled sign-in %s answered %s", a.request.ID, model.result.StopReason)
+					}
+				}
 			case 13:
 				if r.config {
 					r.config = false
@@ -375,6 +390,8 @@ func (r *stateRun) drain() {
 		switch {
 		case a.kind == compactActivity:
 			r.step("compacted "+string(a.request.ID), r.st.completeCompact(a, daemon.CompactionResult{}, nil, "s", true))
+		case a.kind.isAccount() && a.phase != activityFinishing:
+			r.step("signed in "+string(a.request.ID), r.st.completeAccount(a, chunkOf(updateAgentChunk, "answer", "link")))
 		case a.phase == activityFinishing:
 			r.written[a] = true
 			r.step("written "+string(a.request.ID), r.st.responseWritten(a))

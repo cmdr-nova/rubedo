@@ -212,6 +212,16 @@ func (s *session) prompt(message request, blocks []json.RawMessage) bool {
 		s.v2Prompt(message, blocks)
 		return true
 	}
+	if name, ok := localCommand(blocks, mcpSignInPrompt); ok {
+		effects, refusal := s.acceptAccount(message, signInActivity, name)
+		s.runOrRefuse(message, effects, refusal)
+		return true
+	}
+	if name, ok := localCommand(blocks, mcpSignOutPrompt); ok {
+		effects, refusal := s.acceptAccount(message, signOutActivity, name)
+		s.runOrRefuse(message, effects, refusal)
+		return true
+	}
 	if isCompactPrompt(blocks) {
 		effects, refusal := s.acceptCompact(message)
 		s.runOrRefuse(message, effects, refusal)

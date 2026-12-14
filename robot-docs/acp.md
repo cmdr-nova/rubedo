@@ -163,6 +163,29 @@ only when it is the entire prompt in one exact text block. A command arriving
 during a turn waits for admission like a queued prompt, using a 195 s deadline
 that outlasts the daemon's action so the verdict reaches the editor.
 
+A `/mcp-sign-in [server]` prompt, alone in one text block, runs no turn: in v1
+the adapter answers it itself ([`sign_in.go`](../cli/internal/acp/sign_in.go)).
+It reads the session's `acp.mcp_servers` from `GET /sessions/{id}`, picks the
+HTTP server it names or, without a name, the only one that needs a sign-in, and
+for a named one albedo does not sign in to here answers with its `auth.reason`;
+it starts `PUT /sessions/{id}/acp-mcp-sign-ins/{login_id}` with the server's
+name and the `browser` flow, so the adapter never reads or sends the server's
+URL. It answers as agent text with the authorization URL, the server's origin
+and, once known, its issuer and the workspace the sign-in is for, then ends the
+prompt with `end_turn`; with nothing needing a sign-in, it says so. A failure
+answers with a fixed sentence, chosen by a refusal's `code`, never an error's
+text, which may carry a URL. Nothing it sends holds a token or the editor's
+header values. It is the session's activity, as `/compact` is: it waits for a
+running prompt, a prompt sent while it runs is refused, `session/cancel` stops
+its requests and answers it `cancelled` with nothing else, and `session/close`
+waits for that answer.
+
+A `/mcp-sign-out <server>` prompt runs the same way. It signs out of the sign-in
+that server uses, the one for the session's workspace and the server's URL,
+through `DELETE /sessions/{id}/acp-mcp-servers/{name}/sign-in`, and answers with
+the workspace that lost it; without a name it asks for one. V2 lists none of
+these local commands, since none has a durable user-message receipt.
+
 ## Prompt context
 
 [`validation.go`](../cli/internal/acp/validation.go) translates editor block
@@ -294,8 +317,7 @@ report (`editor_mcp.Overlay.report`), so clients and the session say the same.
 server asking for one, or `unavailable` with the reason for a server albedo does
 not sign in to here, such as one over plain http on another machine; it is null
 for a stdio server and for one the editor gave an `Authorization` header.
-Session listings leave the member out, since each
-entry would read `creds.json`.
+Session listings leave the member out, since each entry would read `creds.json`.
 
 `PUT /sessions/{id}/acp-mcp-sign-ins/{login_id}` with `{"server": name}` starts
 the sign-in of one of them by name, for the session's workspace, without the

@@ -126,8 +126,8 @@ func (s *session) update(update any) {
 		case sdk.SessionAvailableCommandsUpdate:
 			commands := make([]map[string]any, 0, len(u.AvailableCommands))
 			for _, c := range u.AvailableCommands {
-				// Local compaction has no durable user-message receipt.
-				if c.Name == compactCommand {
+				// Local commands have no durable user-message receipt.
+				if c.Name == compactCommand || c.Name == mcpSignInCommand || c.Name == mcpSignOutCommand {
 					continue
 				}
 				commands = append(commands, map[string]any{"type": "command", "name": c.Name, "description": c.Description})
