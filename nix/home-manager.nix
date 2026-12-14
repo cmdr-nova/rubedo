@@ -9,7 +9,7 @@
   flake.homeModules.default = {pkgs, ...}: {
     imports = [
       (import ./home-manager/module.nix {
-        albedoPackage = withSystem pkgs.stdenv.hostPlatform.system ({config, ...}: config.packages.albedo);
+        albedoPackages = withSystem pkgs.stdenv.hostPlatform.system ({config, ...}: config.packages);
       })
     ];
   };

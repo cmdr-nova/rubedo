@@ -1,4 +1,4 @@
-{albedoPackage}: {
+{albedoPackages}: {
   config,
   lib,
   pkgs,
@@ -215,6 +215,15 @@
 in {
   options.programs.albedo = {
     enable = lib.mkEnableOption "the albedo terminal client";
+    desktop = {
+      enable = lib.mkEnableOption "Albedo Desktop";
+      package = lib.mkOption {
+        type = lib.types.package;
+        default = albedoPackages.albedo-desktop;
+        defaultText = lib.literalMD "The albedo-desktop package from this flake.";
+        description = "Package providing the Albedo Desktop app.";
+      };
+    };
     skills = lib.mkOption {
       type = lib.types.attrsOf lib.types.path;
       default = {};
@@ -229,7 +238,7 @@ in {
     };
     package = lib.mkOption {
       type = lib.types.package;
-      default = albedoPackage;
+      default = albedoPackages.albedo;
       defaultText = lib.literalMD "The albedo package from this flake.";
       description = "Package providing the albedo terminal client.";
     };
@@ -407,6 +416,7 @@ in {
 
   config = lib.mkMerge [
     (lib.mkIf client.enable {home.packages = [client.package];})
+    (lib.mkIf client.desktop.enable {home.packages = [client.desktop.package];})
     (lib.mkIf bundleFromAppsDirectory {
       # copyApps copies every /Applications entry out of home.packages.
       home.packages = [service.appBundle];
@@ -419,7 +429,7 @@ in {
         ''}
       '';
     })
-    (lib.mkIf (client.enable || service.enable) {
+    (lib.mkIf (client.enable || client.desktop.enable || service.enable) {
       home.file = lib.mapAttrs' (name: source:
         lib.nameValuePair ".albedo/skills/${name}" {inherit source;})
       client.skills;

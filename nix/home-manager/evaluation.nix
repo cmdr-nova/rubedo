@@ -261,7 +261,26 @@
       };
       checks = skillLinked;
     };
-    client.module = {programs.albedo.enable = true;};
+    client = {
+      module.programs.albedo.enable = true;
+      checks = evaluated: [
+        (lib.assertMsg (!(lib.elem self.packages.${system}.albedo-desktop evaluated.config.home.packages)) "The terminal client installed Albedo Desktop by default")
+      ];
+    };
+    desktop = {
+      module.programs.albedo = {
+        desktop.enable = true;
+        skills.example = skillDirectory;
+      };
+      checks = evaluated: let
+        c = evaluated.config;
+      in
+        skillLinked evaluated
+        ++ [
+          (lib.assertMsg (lib.elem self.packages.${system}.albedo-desktop c.home.packages) "Albedo Desktop is missing from the profile")
+          (lib.assertMsg (!c.programs.albedo.enable && !c.services.albedo.enable && !c.services.albedo.web.enable) "Albedo Desktop enabled the CLI or a login service")
+        ];
+    };
     service = {
       module = {
         services.albedo.enable = true;

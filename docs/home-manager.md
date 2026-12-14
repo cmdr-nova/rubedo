@@ -15,7 +15,7 @@ Add Albedo to your flake inputs, then import its home-manager module:
 }
 ```
 
-`programs.albedo.enable` adds the client package to your profile.
+`programs.albedo.enable` adds the terminal client to your profile.
 `services.albedo.enable` declares `albedo.service` on Linux or the
 `systems.albedo.daemon` login agent on macOS. The two enable options are
 independent. A service alone does not add the client to PATH.
@@ -38,6 +38,20 @@ name. That override does not change this module's
 `${home.homeDirectory}/.albedo` declaration. The module creates a missing daemon
 directory with mode 0700, preserves an existing directory, and keeps data when
 you disable the service.
+
+## Install the desktop app
+
+On Linux or Apple Silicon macOS, enable the app in your home configuration.
+
+```nix
+programs.albedo.desktop.enable = true;
+```
+
+After activation, open **Albedo Desktop** or run `albedo-desktop`. The app
+[starts or reuses the local gateway](web.md#open-the-desktop-app). You can
+enable the desktop app independently of the terminal client and login services.
+It defaults to off. Set `programs.albedo.desktop.package` to override this
+flake's `albedo-desktop` package.
 
 ## Build with extra extensions
 
@@ -161,8 +175,8 @@ activate, stop the old gateway, then enable the declaration and activate again.
 ## Install skills
 
 `programs.albedo.skills` links named skill directories into `~/.albedo/skills`
-when either the client or service is enabled. Use the same directory sources for
-other agents to share skills:
+when the terminal client, desktop app, or daemon service is enabled. Use the
+same directory sources for other agents to share skills:
 
 ```nix
 {
