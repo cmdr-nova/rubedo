@@ -3,7 +3,9 @@
 
 import albedo_ext_mcp/channels_ledger
 import albedo_ext_mcp/events_config
+import albedo_ext_mcp/origin
 import albedo_ext_mcp/resources_ledger.{type Subscription}
+import albedo_sdk/editor_mcp
 import albedo_sdk/host
 import albedo_sdk/rpc
 import gleam/dynamic.{type Dynamic}
@@ -42,9 +44,12 @@ fn route(
         "subscribe needs a server and a uri",
       ))
       use _ <- result.try(
-        events_config.read(server)
-        |> result.map_error(fn(reason) {
-          "MCP server " <> server <> " cannot be watched: " <> reason
+        events_config.read(origin.ConfiguredServer(server), configured_only())
+        |> result.map_error(fn(missing) {
+          "MCP server "
+          <> server
+          <> " cannot be watched: "
+          <> events_config.missing_text(missing)
         }),
       )
       resources_ledger.subscribe(context.storage, context.session, server, uri)
@@ -65,6 +70,14 @@ fn route(
     }
     _ -> Error("unknown MCP resources operation")
   }
+}
+
+/// Resource subscriptions take configured servers only, so no editor is
+/// read.
+fn configured_only() -> events_config.Editor {
+  events_config.Editor(editor_mcp.no_servers(), fn(_) {
+    Error("resource subscriptions take configured servers only")
+  })
 }
 
 fn resource(

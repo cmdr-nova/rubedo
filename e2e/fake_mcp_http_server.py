@@ -251,6 +251,12 @@ class Server(ThreadingHTTPServer):
         with self.answered:
             return self.closed_streams
 
+    def wait_for_closed_streams(self, wanted: int) -> bool:
+        """Whether the client has closed `wanted` push streams within ten
+        seconds."""
+        with self.answered:
+            return self.answered.wait_for(lambda: self.closed_streams >= wanted, 10)
+
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -1175,6 +1181,7 @@ _SERVER_ATTR_COMMANDS = (
     "event_types",
     "event_heartbeat_ms",
     "event_null_cursor",
+    "events_next_poll_ms",
 )
 
 # Commands a server method answers, given the command's value.
@@ -1182,7 +1189,11 @@ _SERVER_METHOD_COMMANDS: dict[str, Callable[[Server, Any], Any]] = {
     "stream_signal": Server.signal_streams,
     "streams_silent": Server.silence_streams,
     "event_streams": Server.wait_for_event_streams,
-    "closed_streams": lambda server, _: server.closed_stream_count(),
+    "closed_streams": lambda server, wanted: (
+        server.closed_stream_count()
+        if wanted is None
+        else server.wait_for_closed_streams(wanted)
+    ),
 }
 
 
@@ -1247,7 +1258,9 @@ def serve(arguments: Sequence[str] | None) -> None:
     occurrence's data `n` bytes, {"event_mismatch": true} makes the next poll
     return an occurrence of another type, {"event_catalog_pad": n} makes
     events/list answer one descriptor with an `n`-byte description, and
-    {"event_types": [...]} replaces the descriptors. Push streams:
+    {"event_types": [...]} replaces the descriptors, and
+    {"events_next_poll_ms": n} sets the `nextPollMs` every poll answers
+    with. Push streams:
     {"event_heartbeat_ms": n} sets the heartbeat later streams are granted,
     {"stream_signal": {method: error}} has every open stream send that
     notification (`notifications/events/terminated` then ends it) and
@@ -1256,8 +1269,9 @@ def serve(arguments: Sequence[str] | None) -> None:
     once, each padded with m bytes, {"event_null_cursor": bool} makes streams
     send `cursor: null`, as a type without replay does,
     {"streams_silent": bool} stops or restarts everything open streams send,
-    {"event_streams": n} waits until n streams are open, and
-    {"closed_streams": null} counts the streams the client closed. EOF stops
+    {"event_streams": n} waits until n streams are open,
+    {"closed_streams": null} counts the streams the client closed, and
+    {"closed_streams": n} waits until it has closed n. EOF stops
     it."""
     import argparse
     import sys

@@ -204,7 +204,7 @@ fn editor_route(
       fn(_, _, _) { Nil },
     )
   let #(managed, context) = mcp_owner_support.prepare_editor(overlay, frames)
-  let assert [#("editor_mcp", route)] = managed.routes
+  let assert Ok(route) = list.key_find(managed.routes, "editor_mcp")
   let call = fn(method, args) {
     let assert Ok(args) = json.parse(json.to_string(args), decode.dynamic)
     route(context, method, args)
@@ -229,7 +229,7 @@ pub fn an_editor_server_that_does_not_start_leaves_the_others_callable_test() ->
     == [
       "MCP server 'gone' is unavailable (/nonexistent/albedo-mcp-server is not a file); its tools join the session once it connects",
     ]
-  let assert [#("editor_mcp", route)] = managed.routes
+  let assert Ok(route) = list.key_find(managed.routes, "editor_mcp")
   let assert Ok(args) =
     json.parse(json.to_string(echo_args("hello", "k")), decode.dynamic)
   let assert Ok(_) = route(context, "editor_mcp.call", args)

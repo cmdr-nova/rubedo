@@ -95,6 +95,7 @@ fn seams(key: String, heard: Subject(Heard)) -> resources_manager.Seams {
         dynamic.nil(),
         dynamic.nil(),
         facts(key).fingerprint,
+        facts(key).fingerprint,
       ))
     },
     // What production's `open` does, against the fake: the worker owns the

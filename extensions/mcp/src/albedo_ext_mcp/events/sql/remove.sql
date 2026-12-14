@@ -1,2 +1,2 @@
 -- albedo: columns id:TEXT
-DELETE FROM mcp_event_subscriptions WHERE id=@id AND session=@session RETURNING id
+DELETE FROM /* albedo: identifier */ mcp_event_subscriptions /* albedo: end identifier */ WHERE id=@id AND session=@session RETURNING id

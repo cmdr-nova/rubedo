@@ -8,10 +8,12 @@ import albedo_ext_mcp/events_config
 import albedo_ext_mcp/events_ledger
 import albedo_ext_mcp/events_wire
 import albedo_ext_mcp/identity
+import albedo_ext_mcp/origin.{type Source}
 import albedo_model as types
 import albedo_sdk/host
 import albedo_sdk/input
 import albedo_sdk/rpc
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json
@@ -20,122 +22,190 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
-/// The routes of a composition. Filter decisions use the extension inbox and
-/// the session's deliverable check.
-pub fn handler(
-  inbox: input.Inbox,
-  deliverable: events_ledger.Deliverable,
-) -> fn(host.Context, String, Dynamic) -> Result(json.Json, #(String, String)) {
-  fn(context, method, args) {
-    handle(context, inbox, deliverable, method, args)
-  }
+/// What one source's routes serve: configured servers on `mcp_events`, and
+/// an editor's on `editor_mcp_events`, whose subscriptions are rows of the
+/// same table. Filter decisions use the extension inbox and the session's
+/// deliverable check.
+pub type Served {
+  Served(
+    inbox: input.Inbox,
+    deliverable: events_ledger.Deliverable,
+    source: Source,
+    editor: events_config.Editor,
+  )
 }
 
-fn handle(
-  context: host.Context,
-  inbox: input.Inbox,
-  deliverable: events_ledger.Deliverable,
-  method: String,
-  args: Dynamic,
-) -> Result(json.Json, #(String, String)) {
-  route(context, inbox, deliverable, method, args)
-  |> result.map_error(fn(detail) { #("mcp", detail) })
+/// A name this source does not know, or a subscription of the other source,
+/// answers `not_found`, so the binding asks the other source.
+pub fn handler(
+  served: Served,
+) -> fn(host.Context, String, Dynamic) -> Result(json.Json, #(String, String)) {
+  fn(context, method, args) { route(context, served, method, args) }
 }
 
 fn route(
   context: host.Context,
-  inbox: input.Inbox,
-  deliverable: events_ledger.Deliverable,
+  served: Served,
   method: String,
   args: Dynamic,
-) -> Result(json.Json, String) {
+) -> Result(json.Json, #(String, String)) {
   case string.split_once(method, ".") {
-    Ok(#(_, "subscriptions")) -> {
-      use _ <- result.try(rpc.fields(
-        args,
-        [],
-        "subscriptions takes no arguments",
-      ))
-      use subscriptions <- result.map(events_ledger.list(
-        context.storage,
-        context.session,
-      ))
-      json.array(subscriptions, encode_subscription)
-    }
-    Ok(#(_, "unsubscribe")) -> {
-      use id <- result.try(rpc.args(
-        args,
-        ["id"],
-        decode.field("id", decode.string, decode.success),
-        "unsubscribe needs a subscription id",
-      ))
-      events_ledger.remove(context.storage, context.session, id)
-      |> result.map(json.bool)
-    }
-    Ok(#(_, "resume")) -> {
-      use id <- result.try(rpc.args(
-        args,
-        ["id"],
-        decode.field("id", decode.string, decode.success),
-        "resume needs a subscription id",
-      ))
-      use found <- result.try(events_ledger.get(
-        context.storage,
-        context.session,
-        id,
-      ))
-      use saved <- result.try(option.to_result(
-        found,
-        "unknown MCP subscription",
-      ))
-      use config <- result.try(events_config.read(saved.server))
-      events_ledger.resume(
-        context.storage,
-        context.session,
-        id,
-        config.fingerprint,
-      )
-      |> result.map(encode_subscription)
-    }
-    Ok(#(_, "list")) -> {
-      use server <- result.try(rpc.args(
-        args,
-        ["server"],
-        decode.field("server", decode.string, decode.success),
-        "events.list needs a server",
-      ))
-      events_config.with_endpoint(
-        server,
-        identity.of(context.storage, context.session),
-        fn(_, connection) {
-          events_wire.list(connection.client, connection.call_timeout)
-          |> result.map(fn(events) { json.array(events, encode_descriptor) })
-          |> result.map_error(events_wire.failure_text)
-        },
-      )
-    }
-    Ok(#(_, "set_filter")) -> set_filter(context, args)
+    Ok(#(_, "subscriptions")) -> subscriptions(context, served, args)
+    Ok(#(_, "unsubscribe")) -> unsubscribe(context, served, args)
+    Ok(#(_, "resume")) -> resume(context, served, args)
+    Ok(#(_, "list")) -> list_events(context, served, args)
+    Ok(#(_, "set_filter")) -> set_filter(context, served, args)
     Ok(#(_, "clear_filter")) -> {
-      use id <- result.try(
-        decode.run(args, decode.field("id", decode.string, decode.success))
-        |> result.replace_error("clear_filter needs a subscription id"),
-      )
+      use id <- result.try(id(args, "clear_filter needs a subscription id"))
+      use _ <- result.try(owned(context, served, id))
       events_ledger.clear_filter(context.storage, context.session, id)
       |> result.map(encode_subscription)
+      |> failed
     }
-    Ok(#(_, "decide")) -> decide(context, inbox, deliverable, args)
-    Ok(#(_, "filter_lost")) -> filter_lost(context, inbox, args)
-    Ok(#(_, "subscribe")) -> subscribe(context, args)
-    _ -> Error("unknown MCP Events operation")
+    Ok(#(_, "decide")) -> decide(context, served, args)
+    Ok(#(_, "filter_lost")) -> filter_lost(context, served, args)
+    Ok(#(_, "subscribe")) -> subscribe(context, served, args)
+    _ -> Error(#("mcp", "unknown MCP Events operation"))
   }
+}
+
+/// The subscriptions this route lists: its own source's, and the other
+/// source's while that source's extension is off, which say so.
+fn subscriptions(
+  context: host.Context,
+  served: Served,
+  args: Dynamic,
+) -> Result(json.Json, #(String, String)) {
+  use _ <- result.try(
+    rpc.fields(args, [], "subscriptions takes no arguments") |> failed,
+  )
+  origin.served(context.storage, context.session, served.source)
+  |> list.try_map(events_ledger.list(context.storage, context.session, _))
+  |> result.map(fn(held) {
+    list.flatten(held)
+    |> json.array(fn(sub) {
+      use <- bool.guard(
+        when: sub.source != served.source,
+        return: json.object(turned_off(sub)),
+      )
+      encode_subscription(sub)
+    })
+  })
+  |> failed
+}
+
+/// Removes one of the subscriptions this route lists; False for an id it
+/// does not, so the binding asks each route.
+fn unsubscribe(
+  context: host.Context,
+  served: Served,
+  args: Dynamic,
+) -> Result(json.Json, #(String, String)) {
+  use id <- result.try(id(args, "unsubscribe needs a subscription id"))
+  let listed = origin.served(context.storage, context.session, served.source)
+  case events_ledger.get(context.storage, context.session, id) {
+    Ok(Some(sub)) ->
+      case list.contains(listed, sub.source) {
+        True ->
+          events_ledger.remove(context.storage, context.session, id)
+          |> result.map(json.bool)
+          |> failed
+        False -> Ok(json.bool(False))
+      }
+    Ok(None) -> Ok(json.bool(False))
+    Error(reason) -> Error(#("mcp", reason))
+  }
+}
+
+/// Delivers a paused subscription again, when its server is still the one
+/// it was saved against.
+fn resume(
+  context: host.Context,
+  served: Served,
+  args: Dynamic,
+) -> Result(json.Json, #(String, String)) {
+  use id <- result.try(id(args, "resume needs a subscription id"))
+  use saved <- result.try(owned(context, served, id))
+  use config <- result.try(read(context, served, saved.server))
+  events_ledger.resume(context.storage, context.session, id, config.fingerprint)
+  |> result.map(encode_subscription)
+  |> failed
+}
+
+/// The event types a server lists now.
+fn list_events(
+  context: host.Context,
+  served: Served,
+  args: Dynamic,
+) -> Result(json.Json, #(String, String)) {
+  use server <- result.try(
+    rpc.args(
+      args,
+      ["server"],
+      decode.field("server", decode.string, decode.success),
+      "events.list needs a server",
+    )
+    |> failed,
+  )
+  use config <- result.try(read(context, served, server))
+  events_config.with_endpoint(
+    server,
+    config,
+    identity.of(context.storage, context.session),
+    fn(connection) {
+      events_wire.list(connection.client, connection.call_timeout)
+      |> result.map(fn(events) { json.array(events, encode_descriptor) })
+      |> result.map_error(events_wire.failure_text)
+    },
+  )
+  |> failed
+}
+
+fn failed(answer: Result(a, String)) -> Result(a, #(String, String)) {
+  result.map_error(answer, fn(detail) { #("mcp", detail) })
+}
+
+fn id(args: Dynamic, missing: String) -> Result(String, #(String, String)) {
+  rpc.args(
+    args,
+    ["id"],
+    decode.field("id", decode.string, decode.success),
+    missing,
+  )
+  |> failed
+}
+
+/// The session's subscription `id` to one of this source's servers.
+fn owned(
+  context: host.Context,
+  served: Served,
+  id: String,
+) -> Result(events_ledger.Subscription, #(String, String)) {
+  case events_ledger.get(context.storage, context.session, id) {
+    Ok(Some(sub)) if sub.source == served.source -> Ok(sub)
+    Ok(_) -> Error(#("not_found", "unknown MCP subscription"))
+    Error(reason) -> Error(#("mcp", reason))
+  }
+}
+
+/// `server` of this source as the session can open it now.
+fn read(
+  context: host.Context,
+  served: Served,
+  server: String,
+) -> Result(events_config.Config, #(String, String)) {
+  origin.of(served.source, context.session, server)
+  |> events_config.read(served.editor)
+  |> result.map_error(events_config.refused(_, server))
 }
 
 /// The kernel installed a filter, or reports that it kept none: `source` is
 /// what the subscription saves for display and reinstall.
 fn set_filter(
   context: host.Context,
+  served: Served,
   args: Dynamic,
-) -> Result(json.Json, String) {
+) -> Result(json.Json, #(String, String)) {
   let decoder = {
     use id <- decode.field("id", decode.string)
     use source <- decode.optional_field(
@@ -147,20 +217,22 @@ fn set_filter(
   }
   use #(id, source) <- result.try(
     decode.run(args, decoder)
-    |> result.replace_error("set_filter needs a subscription id"),
+    |> result.replace_error("set_filter needs a subscription id")
+    |> failed,
   )
+  use _ <- result.try(owned(context, served, id))
   events_ledger.set_filter(context.storage, context.session, id, source)
   |> result.map(encode_subscription)
+  |> failed
 }
 
 /// The kernel's filter kept some of the held events, and the call commits
 /// that decision.
 fn decide(
   context: host.Context,
-  inbox: input.Inbox,
-  deliverable: events_ledger.Deliverable,
+  served: Served,
   args: Dynamic,
-) -> Result(json.Json, String) {
+) -> Result(json.Json, #(String, String)) {
   let decoder = {
     use id <- decode.field("id", decode.string)
     use nonce <- decode.field("nonce", decode.string)
@@ -171,27 +243,30 @@ fn decide(
     decode.run(args, decoder)
     |> result.replace_error(
       "decide needs an id, a nonce, and the kept event ids",
-    ),
+    )
+    |> failed,
   )
+  use _ <- result.try(owned(context, served, id))
   events_ledger.decide(
     context.storage,
-    inbox,
-    deliverable,
+    served.inbox,
+    served.deliverable,
     context.session,
     id,
     nonce,
     keep,
   )
   |> result.map(encode_subscription)
+  |> failed
 }
 
 /// The kernel no longer holds a subscription's filter, so it is paused and
 /// the session is told how to install it again.
 fn filter_lost(
   context: host.Context,
-  inbox: input.Inbox,
+  served: Served,
   args: Dynamic,
-) -> Result(json.Json, String) {
+) -> Result(json.Json, #(String, String)) {
   let decoder = {
     use id <- decode.field("id", decode.string)
     use reason <- decode.field("reason", decode.string)
@@ -199,16 +274,26 @@ fn filter_lost(
   }
   use #(id, reason) <- result.try(
     decode.run(args, decoder)
-    |> result.replace_error("filter_lost needs an id and a reason"),
+    |> result.replace_error("filter_lost needs an id and a reason")
+    |> failed,
   )
-  events_ledger.filter_lost(context.storage, inbox, context.session, id, reason)
+  use _ <- result.try(owned(context, served, id))
+  events_ledger.filter_lost(
+    context.storage,
+    served.inbox,
+    context.session,
+    id,
+    reason,
+  )
   |> result.map(encode_subscription)
+  |> failed
 }
 
 fn subscribe(
   context: host.Context,
+  served: Served,
   args: Dynamic,
-) -> Result(json.Json, String) {
+) -> Result(json.Json, #(String, String)) {
   let decoder = {
     use server <- decode.field("server", decode.string)
     use name <- decode.field("name", decode.string)
@@ -220,26 +305,35 @@ fn subscribe(
     )
     decode.success(#(server, name, arguments, max_age_ms))
   }
-  use #(server, name, arguments, max_age_ms) <- result.try(rpc.args(
-    args,
-    ["server", "name", "arguments", "max_age_ms"],
-    decoder,
-    "subscribe needs server, name, and object arguments",
-  ))
+  use #(server, name, arguments, max_age_ms) <- result.try(
+    rpc.args(
+      args,
+      ["server", "name", "arguments", "max_age_ms"],
+      decoder,
+      "subscribe needs server, name, and object arguments",
+    )
+    |> failed,
+  )
   use _ <- result.try(
     decode.run(arguments, decode.dict(decode.string, decode.dynamic))
-    |> result.replace_error("subscription arguments must be an object"),
+    |> result.replace_error("subscription arguments must be an object")
+    |> failed,
   )
-  use limits <- result.try(events_config.limits())
+  use limits <- result.try(events_config.limits() |> failed)
   let argument_text = types.encode_value(arguments) |> json.to_string
   case string.code_unit_size(argument_text) <= 16_384 && valid_age(max_age_ms) {
     False ->
-      Error("arguments exceed 16 KiB or max_age_ms is outside 0..2678400000")
-    True ->
+      Error(#(
+        "mcp",
+        "arguments exceed 16 KiB or max_age_ms is outside 0..2678400000",
+      ))
+    True -> {
+      use config <- result.try(read(context, served, server))
       events_config.with_endpoint(
         server,
+        config,
         identity.of(context.storage, context.session),
-        fn(config, connection) {
+        fn(connection) {
           use descriptors <- result.try(
             events_wire.list(connection.client, connection.call_timeout)
             |> result.map_error(events_wire.failure_text),
@@ -261,6 +355,7 @@ fn subscribe(
           use subscription <- result.map(events_ledger.create(
             context.storage,
             context.session,
+            served.source,
             server,
             config.fingerprint,
             name,
@@ -275,6 +370,8 @@ fn subscribe(
           ])
         },
       )
+      |> failed
+    }
   }
 }
 
@@ -335,6 +432,18 @@ fn encode_subscription(sub: events_ledger.Subscription) -> json.Json {
   json.object(subscription_fields(sub))
 }
 
+/// A subscription of the other source, listed because the session has its
+/// extension off: nothing delivers it, which its status and detail say.
+fn turned_off(sub: events_ledger.Subscription) -> List(#(String, json.Json)) {
+  subscription_fields(
+    events_ledger.Subscription(
+      ..sub,
+      detail: Some(origin.turned_off(sub.source)),
+    ),
+  )
+  |> list.key_set("status", json.string("unavailable"))
+}
+
 /// A subscription as the routes report it. Which mode delivers it is chosen
 /// each time the daemon opens it, so only `subscribe` reports one.
 fn subscription_fields(
@@ -342,6 +451,7 @@ fn subscription_fields(
 ) -> List(#(String, json.Json)) {
   [
     #("id", json.string(sub.id)),
+    #("origin", json.string(origin.name(sub.source))),
     #("server", json.string(sub.server)),
     #("name", json.string(sub.name)),
     #(

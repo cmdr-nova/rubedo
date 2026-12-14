@@ -1,5 +1,5 @@
--- returns: SubscriptionRow
-UPDATE mcp_event_subscriptions
+-- albedo: columns id:TEXT
+UPDATE /* albedo: identifier */ mcp_event_subscriptions /* albedo: end identifier */
 SET filtered=1,filter=@filter
 WHERE id=@id AND session=@session
-RETURNING id AS id!,session AS session!,server AS server,fingerprint AS fingerprint,name AS name,arguments AS arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending
+RETURNING id

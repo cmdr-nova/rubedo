@@ -38,13 +38,16 @@ import albedo_ext_mcp/events_manager
 import albedo_ext_mcp/events_rpc
 import albedo_ext_mcp/events_wire
 import albedo_ext_mcp/held_requests
+import albedo_ext_mcp/origin
 import albedo_ext_mcp/progress
 import albedo_ext_mcp/resources_ledger
 import albedo_ext_mcp/resources_listing
 import albedo_ext_mcp/resources_rpc
+import albedo_ext_mcp/transfer
 import albedo_model
 import albedo_ports
 import albedo_protect
+import albedo_sdk/editor_mcp
 import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/kernel as sdk_kernel
 import albedo_sdk/network_context
@@ -52,12 +55,13 @@ import albedo_sdk/selection
 import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sdk/transfer as sdk_transfer
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/port.{type Port}
-import gleam/erlang/process.{type Subject}
+import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
 import gleam/json
 import gleam/list
@@ -1546,6 +1550,7 @@ pub fn events_manager_resumes_an_idle_subscription_after_restart_test() -> Nil {
     events_ledger.create(
       scope,
       owner,
+      origin.Configured,
       "fake",
       "fingerprint",
       descriptor.name,
@@ -1563,20 +1568,20 @@ pub fn events_manager_resumes_an_idle_subscription_after_restart_test() -> Nil {
       ),
       json_input("{}"),
       "fingerprint",
+      "fingerprint",
     )
   let host =
     events_manager.Host(
       scope,
       inbox.extension_inbox(),
-      fn(connection, session) {
-        selection.deliverable_in(scope, connection, session, "mcp")
-      },
+      deliverable(scope),
       sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
     )
   let seams =
     events_manager.Seams(
+      fn(_) { True },
       fn(_) { Ok(config) },
-      fn(_) { events_manager.Polling },
+      fn(_, _) { events_manager.Polling },
       fn(_, _, _) { Ok(Nil) },
     )
   let assert Ok(first) = events_manager.start_with(host, seams)
@@ -1606,7 +1611,8 @@ pub fn events_manager_resumes_an_idle_subscription_after_restart_test() -> Nil {
     "an occurrence did not reach the session inbox",
     10_000,
   )
-  let assert Ok([after_first]) = events_ledger.list(scope, owner)
+  let assert Ok([after_first]) =
+    events_ledger.list(scope, owner, origin.Configured)
   let assert [#(kind, delivery), ..] = event_inputs(db)
   assert kind == "event"
   assert delivery == "wait"
@@ -1644,6 +1650,39 @@ pub fn events_manager_resumes_an_idle_subscription_after_restart_test() -> Nil {
   stop(fake)
 }
 
+/// Each start of the manager, as a supervisor's restart is, announces the
+/// manager it returns, so whoever wakes it holds the one that runs.
+pub fn each_events_manager_start_announces_itself_test() -> Nil {
+  let #(db, scope) = events_store([])
+  let host =
+    events_manager.Host(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    )
+  let announced = process.new_subject()
+  let start = fn() {
+    events_manager.start(
+      host,
+      fn(_, _) { events_manager.Polling },
+      no_editor(),
+      process.send(announced, _),
+    )
+  }
+  let assert Ok(first) = start()
+  assert process.receive(announced, 0) == Ok(first.data)
+  end_manager(first.pid)
+  let assert Ok(second) = start()
+  use <- albedo_protect.finally(after: fn() {
+    end_manager(second.pid)
+    let _closed = store.close(db)
+    Nil
+  })
+  assert process.receive(announced, 0) == Ok(second.data)
+  assert second.data != first.data
+}
+
 /// A worker that does not start in time is killed, not left to poll beside
 /// the one the next tick starts.
 pub fn events_manager_kills_a_worker_that_does_not_start_in_time_test() -> Nil {
@@ -1654,15 +1693,14 @@ pub fn events_manager_kills_a_worker_that_does_not_start_in_time_test() -> Nil {
     events_manager.Host(
       scope,
       inbox.extension_inbox(),
-      fn(connection, session) {
-        selection.deliverable_in(scope, connection, session, "mcp")
-      },
+      deliverable(scope),
       sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
     )
   let seams =
     events_manager.Seams(
+      fn(_) { True },
       fn(_) { Ok(events_config_for("http://127.0.0.1:9/mcp")) },
-      fn(_) { events_manager.Polling },
+      fn(_, _) { events_manager.Polling },
       fn(_, _, _) { Ok(Nil) },
     )
   // No worker ever starts.
@@ -1734,6 +1772,890 @@ pub fn the_resource_routes_keep_to_the_calling_session_test() -> Nil {
   assert store.close(db) == Ok(Nil)
 }
 
+/// A storage failure while an unsubscribe looks for the subscription is the
+/// route's error, never an answer that the session held none.
+pub fn an_unsubscribe_that_cannot_read_storage_fails_test() -> Nil {
+  let #(db, scope) = events_store(["route-owner"])
+  use <- albedo_protect.finally(after: fn() { store.close(db) })
+  let assert Ok(Nil) =
+    store_fixture.write(db, "DROP TABLE mcp_event_subscriptions", [])
+  let context = mcp_owner_support.route_context(db, scope, "route-owner")
+  let handler =
+    events_rpc.handler(events_rpc.Served(
+      inbox.extension_inbox(),
+      deliverable(scope),
+      origin.Configured,
+      no_editor(),
+    ))
+  let assert Error(#("mcp", _)) =
+    handler(
+      context,
+      "mcp_events.unsubscribe",
+      args(json.object([#("id", json.string("some-id"))])),
+    )
+  Nil
+}
+
+/// A value a test changes while the manager's processes read it, held by a
+/// process that ends with the test's.
+type Cell(value) {
+  Cell(subject: Subject(CellMessage(value)))
+}
+
+type CellMessage(value) {
+  ReadCell(reply: Subject(value))
+  SetCell(value: value)
+  /// The test that made the cell ended.
+  Ended
+}
+
+fn cell(value: value) -> Cell(value) {
+  let owner = process.self()
+  let ready = process.new_subject()
+  process.spawn_unlinked(fn() {
+    let subject = process.new_subject()
+    process.send(ready, subject)
+    hold_cell(subject, process.monitor(owner), value)
+  })
+  let assert Ok(subject) = process.receive(ready, 5000)
+  Cell(subject)
+}
+
+fn hold_cell(
+  subject: Subject(CellMessage(value)),
+  owner: process.Monitor,
+  value: value,
+) -> Nil {
+  let message =
+    process.new_selector()
+    |> process.select(subject)
+    |> process.select_specific_monitor(owner, fn(_) { Ended })
+    |> process.selector_receive_forever
+  case message {
+    ReadCell(reply) -> {
+      process.send(reply, value)
+      hold_cell(subject, owner, value)
+    }
+    SetCell(value) -> hold_cell(subject, owner, value)
+    Ended -> Nil
+  }
+}
+
+fn read_cell(cell: Cell(value)) -> value {
+  process.call(cell.subject, 5000, ReadCell)
+}
+
+fn set_cell(cell: Cell(value), value: value) -> Nil {
+  process.send(cell.subject, SetCell(value))
+}
+
+/// The fake's catalogue: `email.received` offered by push alone, and
+/// `digest.ready` by poll alone.
+fn push_and_poll_catalogue(fake: Fake) -> Nil {
+  let digest =
+    "{\"name\":\"digest.ready\",\"description\":\"digest\",\"delivery\":[\"poll\"],\"inputSchema\":{\"type\":\"object\"},\"payloadSchema\":{\"type\":\"object\"}}"
+  let assert Ok([email]) =
+    decode.run(
+      json_input(json.to_string(email_types("[\"push\"]"))),
+      decode.list(decode.dynamic),
+    )
+  let types =
+    json.preprocessed_array([
+      albedo_model.encode_value(email),
+      dynamic_json(digest),
+    ])
+  let _ = ask(fake, json.object([#("event_types", types)]))
+  Nil
+}
+
+fn subscribe_to(
+  scope: storage.Storage,
+  owner: String,
+  source: origin.Source,
+  name: String,
+) -> events_ledger.Subscription {
+  let assert Ok(sub) =
+    events_ledger.create(
+      scope,
+      owner,
+      source,
+      "fake",
+      "fingerprint",
+      name,
+      "{}",
+      None,
+      events_wire.Batch([], Some("cursor-0"), False, False, 0),
+      events_ledger.default_limits(),
+    )
+  sub
+}
+
+fn held_sub(
+  scope: storage.Storage,
+  owner: String,
+  id: String,
+) -> events_ledger.Subscription {
+  let assert Ok(Some(sub)) = events_ledger.get(scope, owner, id)
+  sub
+}
+
+/// An open push stream whose server changed under it, with nothing of its
+/// own due, closes and pauses its subscription at the worker's next pass,
+/// as a due one is.
+pub fn a_stream_whose_server_changed_closes_and_pauses_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  push_and_poll_catalogue(fake)
+  let #(db, scope) = events_store(["owner"])
+  let pushed = subscribe_to(scope, "owner", origin.Configured, "email.received")
+  let polled = subscribe_to(scope, "owner", origin.Configured, "digest.ready")
+  set_next_at(db, "owner", 0)
+  let config = cell(events_config_for(fake.url))
+  let host =
+    events_manager.Host(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    )
+  let seams =
+    events_manager.Seams(
+      fn(_) { True },
+      fn(_) { Ok(read_cell(config)) },
+      fn(_, _) { events_manager.Polling },
+      fn(_, _, _) { Ok(Nil) },
+    )
+  let assert Ok(manager) = events_manager.start_with(host, seams)
+  use <- albedo_protect.finally(after: fn() {
+    end_manager(manager.pid)
+    let _closed = store.close(db)
+    stop(fake)
+  })
+  assert open_streams(fake, 1)
+  await(
+    fn() { requests(fake, "events/poll") != [] },
+    "the poll subscription was not polled",
+    10_000,
+  )
+  set_cell(
+    config,
+    events_config.Config(
+      ..events_config_for(fake.url),
+      fingerprint: "another server",
+    ),
+  )
+  // The poll subscription coming due wakes the worker for a pass.
+  make_due(db, polled.id)
+  await(
+    fn() { held_sub(scope, "owner", pushed.id).status == events_ledger.Paused },
+    "the stream's subscription was not paused",
+    10_000,
+  )
+  let assert Some(detail) = held_sub(scope, "owner", pushed.id).detail
+  assert string.contains(detail, events_ledger.configuration_changed)
+  // The fake finds the stream closed when it next writes to it.
+  await(
+    fn() {
+      emit_email(fake, "evt_after")
+      ask(fake, json.object([#("closed_streams", json.null())]))
+      == dynamic.int(1)
+    },
+    "the stream to the changed server stayed open",
+    10_000,
+  )
+}
+
+/// An editor that stops supplying the server between two passes leaves its
+/// subscription waiting, never failed: a pass reads the server once, so the
+/// pass under way polls with the reading it started with.
+pub fn an_editor_that_detaches_between_passes_is_a_detach_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  push_and_poll_catalogue(fake)
+  // Each poll asks for the next one at once, so the next pass follows at
+  // the manager's next tick.
+  let _ = ask(fake, json.object([#("events_next_poll_ms", json.int(0))]))
+  let #(db, scope) = events_store(["owner"])
+  let assert Ok(_) = store_fixture.publish_defaults(db, ["editor-mcp"])
+  let polled = subscribe_to(scope, "owner", origin.Editor, "digest.ready")
+  set_next_at(db, "owner", 0)
+  // Each read of the server waits for the test's answer.
+  let reads = process.new_subject()
+  let host =
+    events_manager.Host(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    )
+  let seams =
+    events_manager.Seams(
+      fn(_) { True },
+      fn(_) {
+        let answer = process.new_subject()
+        process.send(reads, #(process.self(), answer))
+        process.receive_forever(answer)
+      },
+      fn(_, _) { events_manager.Polling },
+      fn(_, _, _) { Ok(Nil) },
+    )
+  let assert Ok(manager) = events_manager.start_with(host, seams)
+  use <- albedo_protect.finally(after: fn() {
+    end_manager(manager.pid)
+    let _closed = store.close(db)
+    stop(fake)
+  })
+  let #(_, first) = process.receive_forever(reads)
+  process.send(first, Ok(events_config_for(fake.url)))
+  // The server is read again only by the next pass, after this one polled.
+  let #(worker, second) = process.receive_forever(reads)
+  assert list.length(requests(fake, "events/poll")) == 1
+  let ended = process.monitor(worker)
+  process.send(second, Error(events_config.Detached))
+  // The worker ends with that reading. Only a later worker reads again,
+  // once this one is gone; this one reads again only if it went on.
+  let went_on =
+    process.new_selector()
+    |> process.select_specific_monitor(ended, fn(_) { False })
+    |> process.select_map(reads, fn(read) { read.0 == worker })
+    |> process.selector_receive_forever
+  assert !went_on
+  let waiting = held_sub(scope, "owner", polled.id)
+  assert waiting.detail == Some(events_config.detached)
+  assert waiting.failures == 0
+  assert waiting.status == events_ledger.Active
+}
+
+/// A pair whose editor supplies no server of its name is asked each tick
+/// whether it does, which reads only the overlay: its server is not read
+/// until it is supplied.
+pub fn a_detached_pair_reads_only_whether_its_editor_supplies_the_server_test() -> Nil {
+  let #(db, scope) = events_store(["owner"])
+  let assert Ok(_) = store_fixture.publish_defaults(db, ["editor-mcp"])
+  let polled = subscribe_to(scope, "owner", origin.Editor, "digest.ready")
+  set_next_at(db, "owner", 0)
+  let asked = cell(0)
+  let reads = cell(0)
+  let host =
+    events_manager.Host(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    )
+  let seams =
+    events_manager.Seams(
+      fn(_) {
+        set_cell(asked, read_cell(asked) + 1)
+        False
+      },
+      fn(_) {
+        set_cell(reads, read_cell(reads) + 1)
+        Error(events_config.Detached)
+      },
+      fn(_, _) { events_manager.Polling },
+      fn(_, _, _) { Ok(Nil) },
+    )
+  let assert Ok(manager) = events_manager.start_with(host, seams)
+  use <- albedo_protect.finally(after: fn() {
+    end_manager(manager.pid)
+    let _closed = store.close(db)
+  })
+  await(
+    fn() {
+      held_sub(scope, "owner", polled.id).detail == Some(events_config.detached)
+      && read_cell(asked) >= 3
+    },
+    "the manager did not keep asking whether the editor supplies the server",
+    10_000,
+  )
+  assert read_cell(reads) == 0
+}
+
+/// An editor's subscription that moved here kept the fingerprint the other
+/// daemon's key gave its endpoint, which no endpoint here matches. The move
+/// leaves it unbound, saying so, and the first time this daemon's editor
+/// supplies a server of that name it binds to it and is polled, never paused.
+pub fn a_moved_editor_subscription_binds_on_its_first_attach_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  push_and_poll_catalogue(fake)
+  let #(db, scope) = events_store(["owner"])
+  let assert Ok(_) = store_fixture.publish_defaults(db, ["editor-mcp"])
+  let moved = subscribe_to(scope, "owner", origin.Editor, "digest.ready")
+  let configured =
+    subscribe_to(scope, "owner", origin.Configured, "digest.ready")
+  let assert Ok(_) =
+    storage.query(scope, fn(connection) {
+      transfer.adapter().activate(
+        sdk_transfer.Activation(["owner"], inbox.extension_inbox(), scope),
+        connection,
+      )
+    })
+  let unbound = held_sub(scope, "owner", moved.id)
+  assert unbound.fingerprint == events_ledger.unbound
+  assert unbound.detail == Some(events_ledger.moved)
+  // A configured server's subscription keeps its fingerprint.
+  assert held_sub(scope, "owner", configured.id).fingerprint == "fingerprint"
+  let assert Ok(_) = events_ledger.remove(scope, "owner", configured.id)
+  set_next_at(db, "owner", 0)
+  let attached = cell(False)
+  let asked = cell(0)
+  let here =
+    events_config.Config(
+      ..events_config_for(fake.url),
+      fingerprint: "this daemon's key",
+    )
+  let host =
+    events_manager.Host(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    )
+  let seams =
+    events_manager.Seams(
+      fn(_) {
+        set_cell(asked, read_cell(asked) + 1)
+        read_cell(attached)
+      },
+      fn(_) {
+        case read_cell(attached) {
+          True -> Ok(here)
+          False -> Error(events_config.Detached)
+        }
+      },
+      fn(_, _) { events_manager.Polling },
+      fn(_, _, _) { Ok(Nil) },
+    )
+  let assert Ok(manager) = events_manager.start_with(host, seams)
+  use <- albedo_protect.finally(after: fn() {
+    end_manager(manager.pid)
+    let _closed = store.close(db)
+    stop(fake)
+  })
+  // While no editor supplies it, it keeps saying it waits to bind.
+  await(
+    fn() { read_cell(asked) >= 2 },
+    "the manager did not ask whether the editor supplies the server",
+    10_000,
+  )
+  assert held_sub(scope, "owner", moved.id).detail == Some(events_ledger.moved)
+  set_cell(attached, True)
+  await(
+    fn() { requests(fake, "events/poll") != [] },
+    "the moved subscription was not polled once its editor attached",
+    10_000,
+  )
+  let bound = held_sub(scope, "owner", moved.id)
+  assert bound.fingerprint == "this daemon's key"
+  assert bound.status == events_ledger.Active
+  assert bound.failures == 0
+}
+
+/// What an editor's server was sent never reaches what its subscription
+/// stores, which a move exports: a failure that echoes a header value and a
+/// URL query value is kept without them.
+pub fn a_failure_echoing_what_the_server_was_sent_is_stored_without_it_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  push_and_poll_catalogue(fake)
+  let #(db, scope) = events_store(["owner"])
+  let assert Ok(_) = store_fixture.publish_defaults(db, ["editor-mcp"])
+  let polled = subscribe_to(scope, "owner", origin.Editor, "digest.ready")
+  set_next_at(db, "owner", 0)
+  let header = "header-secret-4567"
+  let query = "query-secret-1234"
+  let _ =
+    ask(
+      fake,
+      json.object([
+        #(
+          "event_error",
+          json.object([
+            #("code", json.int(-32_603)),
+            #(
+              "message",
+              json.string("refused " <> header <> " for key=" <> query),
+            ),
+          ]),
+        ),
+      ]),
+    )
+  let config =
+    events_config.Config(
+      json_input(
+        "{\"type\":\"editor_http\",\"url\":\""
+        <> fake.url
+        <> "?key="
+        <> query
+        <> "\"}",
+      ),
+      json_input("{\"headers\":{\"x-api-key\":\"" <> header <> "\"}}"),
+      "fingerprint",
+      "fingerprint",
+    )
+  let host =
+    events_manager.Host(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    )
+  let seams =
+    events_manager.Seams(
+      fn(_) { True },
+      fn(_) { Ok(config) },
+      fn(_, _) { events_manager.Polling },
+      fn(_, _, _) { Ok(Nil) },
+    )
+  let assert Ok(manager) = events_manager.start_with(host, seams)
+  use <- albedo_protect.finally(after: fn() {
+    end_manager(manager.pid)
+    let _closed = store.close(db)
+    stop(fake)
+  })
+  await(
+    fn() { held_sub(scope, "owner", polled.id).failures > 0 },
+    "the refused poll was not recorded",
+    10_000,
+  )
+  assert requests(fake, "events/poll") != []
+  let assert Ok([stored]) =
+    store_fixture.read(
+      db,
+      "SELECT coalesce(detail,'')||fingerprint||arguments||coalesce(cursor,'')||coalesce(pending,'') FROM mcp_editor_event_subscriptions WHERE id=?",
+      [sqlight.text(polled.id)],
+      decode.field(0, decode.string, decode.success),
+    )
+  assert string.contains(stored, "refused")
+  assert !string.contains(stored, header)
+  assert !string.contains(stored, query)
+  let assert Ok(letters) =
+    store_fixture.read(
+      db,
+      "SELECT body FROM mail WHERE recipient='owner'",
+      [],
+      decode.field(0, decode.string, decode.success),
+    )
+  assert !list.any(letters, fn(body) {
+    string.contains(body, header) || string.contains(body, query)
+  })
+}
+
+/// A stream left unread while its filter decides, on a connection whose
+/// server definition changed under it (a rotated header, a new URL), closes
+/// at the worker's next pass with that connection, though nothing of it is
+/// due; a healthy stream beside it closes too and opens again at once.
+pub fn a_stream_on_a_replaced_connection_closes_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  push_and_poll_catalogue(fake)
+  let #(db, scope) = events_store(["owner"])
+  let pushed = subscribe_to(scope, "owner", origin.Configured, "email.received")
+  let assert Ok(_) =
+    events_ledger.set_filter(scope, "owner", pushed.id, Some("filter"))
+  // Beside it, a healthy stream without a filter.
+  let _unfiltered = events_subscribe(scope, "owner", "unfiltered")
+  set_next_at(db, "owner", 0)
+  // Heartbeats a quarter second apart let the fake find a closed stream
+  // without more occurrences, which an unread stream would take until its
+  // intake bound breaks it.
+  let _ = ask(fake, json.object([#("event_heartbeat_ms", json.int(250))]))
+  let config = cell(events_config_for(fake.url))
+  let frames = process.new_subject()
+  let readers = process.new_subject()
+  let host =
+    events_manager.Host(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    )
+  let seams =
+    events_manager.Seams(
+      fn(_) { True },
+      fn(_) {
+        process.send(readers, process.self())
+        Ok(read_cell(config))
+      },
+      fn(_, _) { events_manager.Polling },
+      fn(_, name, _) {
+        process.send(frames, name)
+        Ok(Nil)
+      },
+    )
+  let assert Ok(manager) = events_manager.start_with(host, seams)
+  use <- albedo_protect.finally(after: fn() {
+    end_manager(manager.pid)
+    let _closed = store.close(db)
+    stop(fake)
+  })
+  assert open_streams(fake, 2)
+  emit_email(fake, "evt_held")
+  // The batch waits for the kernel's decision, so the worker reads its
+  // subscriptions again each second with nothing due.
+  let assert Ok("mcp_event_batch") = process.receive(frames, 10_000)
+  let assert Ok(worker) = process.receive(readers, 10_000)
+  let clients = list.map(connections_of(worker, manager.pid), process.monitor)
+  assert clients != []
+  set_cell(
+    config,
+    events_config.Config(
+      ..events_config_for(fake.url),
+      connection: "a rotated header",
+    ),
+  )
+  assert streams_closed(fake, 2)
+  // The connection closes with its streams, not when the decision commits.
+  list.each(clients, fn(client) {
+    let assert Ok(Nil) =
+      process.new_selector()
+      |> process.select_specific_monitor(client, fn(_) { Nil })
+      |> process.selector_receive(10_000)
+      as "the replaced connection stayed open"
+  })
+  // The healthy stream opens again over the replacing connection at once;
+  // the deciding one waits for its decision.
+  assert open_streams(fake, 1)
+}
+
+/// A healthy push stream on a connection whose definition changed, as a
+/// rotated header value changes it, opens again at once over the connection
+/// that replaces it, though its subscription is not due for three
+/// heartbeats: an event sent after the old connection closed is delivered.
+pub fn a_push_stream_opens_again_at_once_over_a_replaced_connection_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  push_and_poll_catalogue(fake)
+  let #(db, scope) = events_store(["owner"])
+  let assert Ok(_) = store_fixture.publish_defaults(db, ["editor-mcp"])
+  let _pushed = subscribe_to(scope, "owner", origin.Editor, "email.received")
+  set_next_at(db, "owner", 0)
+  // Heartbeats ten seconds apart leave the stream's subscription undue for
+  // thirty.
+  let _ = ask(fake, json.object([#("event_heartbeat_ms", json.int(10_000))]))
+  let config = cell(events_config_for(fake.url))
+  let readers = process.new_subject()
+  let host =
+    events_manager.Host(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    )
+  let seams =
+    events_manager.Seams(
+      fn(_) { True },
+      fn(_) {
+        process.send(readers, process.self())
+        Ok(read_cell(config))
+      },
+      fn(_, _) { events_manager.Polling },
+      fn(_, _, _) { Ok(Nil) },
+    )
+  let assert Ok(manager) = events_manager.start_with(host, seams)
+  use <- albedo_protect.finally(after: fn() {
+    end_manager(manager.pid)
+    let _closed = store.close(db)
+    stop(fake)
+  })
+  assert open_streams(fake, 1)
+  let assert Ok(worker) = process.receive(readers, 10_000)
+  let clients = list.map(connections_of(worker, manager.pid), process.monitor)
+  assert clients != []
+  let before = letters(db, "owner")
+  set_cell(
+    config,
+    events_config.Config(
+      ..events_config_for(fake.url),
+      connection: "a rotated header",
+    ),
+  )
+  events_manager.editor_changed(manager.data, "owner")
+  list.each(clients, fn(client) {
+    let assert Ok(Nil) =
+      process.new_selector()
+      |> process.select_specific_monitor(client, fn(_) { Nil })
+      |> process.selector_receive(10_000)
+      as "the replaced connection stayed open"
+  })
+  emit_email(fake, "evt_after_rotation")
+  await(
+    fn() { letters(db, "owner") > before },
+    "the event sent after the rotation was not delivered",
+    5000,
+  )
+}
+
+/// An editor's subscription whose worker ended while the editor did not
+/// supply its server starts again as soon as the editor supplies it again,
+/// though it is not due: it no longer says it waits, and an event sent then
+/// is delivered.
+pub fn a_reattached_editor_server_starts_its_subscriptions_again_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  push_and_poll_catalogue(fake)
+  let #(db, scope) = events_store(["owner"])
+  let assert Ok(_) = store_fixture.publish_defaults(db, ["editor-mcp"])
+  let pushed = subscribe_to(scope, "owner", origin.Editor, "email.received")
+  set_next_at(db, "owner", 0)
+  let _ = ask(fake, json.object([#("event_heartbeat_ms", json.int(10_000))]))
+  let supplied = cell(True)
+  let readers = process.new_subject()
+  let host =
+    events_manager.Host(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    )
+  let seams =
+    events_manager.Seams(
+      fn(_) { read_cell(supplied) },
+      fn(_) {
+        process.send(readers, process.self())
+        case read_cell(supplied) {
+          True -> Ok(events_config_for(fake.url))
+          False -> Error(events_config.Detached)
+        }
+      },
+      fn(_, _) { events_manager.Polling },
+      fn(_, _, _) { Ok(Nil) },
+    )
+  let assert Ok(manager) = events_manager.start_with(host, seams)
+  use <- albedo_protect.finally(after: fn() {
+    end_manager(manager.pid)
+    let _closed = store.close(db)
+    stop(fake)
+  })
+  assert open_streams(fake, 1)
+  let assert Ok(worker) = process.receive(readers, 10_000)
+  let ended = process.monitor(worker)
+  set_cell(supplied, False)
+  events_manager.editor_changed(manager.data, "owner")
+  let assert Ok(Nil) =
+    process.new_selector()
+    |> process.select_specific_monitor(ended, fn(_) { Nil })
+    |> process.selector_receive(10_000)
+    as "the worker went on without its server"
+  assert held_sub(scope, "owner", pushed.id).detail
+    == Some(events_config.detached)
+  let before = letters(db, "owner")
+  set_cell(supplied, True)
+  events_manager.editor_changed(manager.data, "owner")
+  await(
+    fn() { held_sub(scope, "owner", pushed.id).detail == None },
+    "the subscription still says it waits for the editor",
+    5000,
+  )
+  emit_email(fake, "evt_after_reattach")
+  await(
+    fn() { letters(db, "owner") > before },
+    "the event sent after the reattach was not delivered",
+    5000,
+  )
+}
+
+/// A subscription whose batch waits for its filter's decision, and is due
+/// for nothing, pauses at the worker's next pass once its server changed.
+pub fn a_deciding_subscription_whose_server_changed_pauses_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  push_and_poll_catalogue(fake)
+  let #(db, scope) = events_store(["owner"])
+  let pushed = subscribe_to(scope, "owner", origin.Configured, "email.received")
+  let assert Ok(_) =
+    events_ledger.set_filter(scope, "owner", pushed.id, Some("filter"))
+  set_next_at(db, "owner", 0)
+  let _ = ask(fake, json.object([#("event_heartbeat_ms", json.int(250))]))
+  let config = cell(events_config_for(fake.url))
+  let frames = process.new_subject()
+  let host =
+    events_manager.Host(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    )
+  let seams =
+    events_manager.Seams(
+      fn(_) { True },
+      fn(_) { Ok(read_cell(config)) },
+      fn(_, _) { events_manager.Polling },
+      fn(_, name, _) {
+        process.send(frames, name)
+        Ok(Nil)
+      },
+    )
+  let assert Ok(manager) = events_manager.start_with(host, seams)
+  use <- albedo_protect.finally(after: fn() {
+    end_manager(manager.pid)
+    let _closed = store.close(db)
+    stop(fake)
+  })
+  assert open_streams(fake, 1)
+  emit_email(fake, "evt_held")
+  let assert Ok("mcp_event_batch") = process.receive(frames, 10_000)
+  set_cell(config, events_config_for_server(fake.url, "another server"))
+  // The pass that pauses it closes its stream after.
+  assert streams_closed(fake, 1)
+  let paused = held_sub(scope, "owner", pushed.id)
+  assert paused.status == events_ledger.Paused
+  let assert Some(detail) = paused.detail
+  assert string.contains(detail, events_ledger.configuration_changed)
+}
+
+/// An editor that replaces a server under the same name wakes the pair's
+/// worker at once: the stream to the old server pauses and closes long
+/// before anything of it is due.
+pub fn a_replaced_editor_server_stops_its_stream_at_once_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  push_and_poll_catalogue(fake)
+  let #(db, scope) = events_store(["owner"])
+  let assert Ok(_) = store_fixture.publish_defaults(db, ["editor-mcp"])
+  let pushed = subscribe_to(scope, "owner", origin.Editor, "email.received")
+  set_next_at(db, "owner", 0)
+  // Heartbeats keep the stream's subscription from coming due, and let the
+  // fake find the stream closed.
+  let _ = ask(fake, json.object([#("event_heartbeat_ms", json.int(250))]))
+  let config = cell(events_config_for(fake.url))
+  let host =
+    events_manager.Host(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    )
+  let seams =
+    events_manager.Seams(
+      fn(_) { True },
+      fn(_) { Ok(read_cell(config)) },
+      fn(_, _) { events_manager.Polling },
+      fn(_, _, _) { Ok(Nil) },
+    )
+  let assert Ok(manager) = events_manager.start_with(host, seams)
+  use <- albedo_protect.finally(after: fn() {
+    end_manager(manager.pid)
+    let _closed = store.close(db)
+    stop(fake)
+  })
+  assert open_streams(fake, 1)
+  set_cell(config, events_config_for_server(fake.url, "another server"))
+  events_manager.editor_changed(manager.data, "owner")
+  assert streams_closed(fake, 1)
+  let paused = held_sub(scope, "owner", pushed.id)
+  assert paused.status == events_ledger.Paused
+}
+
+/// A subscription that becomes active while its editor supplies no server of
+/// its name, as one resumed then, says it waits for the editor at the next
+/// tick, though its pair already said so.
+pub fn a_subscription_active_again_while_its_editor_is_away_waits_test() -> Nil {
+  let #(db, scope) = events_store(["owner"])
+  let assert Ok(_) = store_fixture.publish_defaults(db, ["editor-mcp"])
+  let waiting = subscribe_to(scope, "owner", origin.Editor, "digest.ready")
+  let resumed = subscribe_to(scope, "owner", origin.Editor, "email.received")
+  let assert Ok(_) =
+    events_ledger.fail(
+      scope,
+      inbox.extension_inbox(),
+      resumed,
+      client.Invalid("paused by the test"),
+    )
+  set_next_at(db, "owner", 0)
+  let asked = process.new_subject()
+  let host =
+    events_manager.Host(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    )
+  let seams =
+    events_manager.Seams(
+      fn(_) {
+        process.send(asked, Nil)
+        False
+      },
+      fn(_) { Error(events_config.Detached) },
+      fn(_, _) { events_manager.Polling },
+      fn(_, _, _) { Ok(Nil) },
+    )
+  let assert Ok(manager) = events_manager.start_with(host, seams)
+  use <- albedo_protect.finally(after: fn() {
+    end_manager(manager.pid)
+    let _closed = store.close(db)
+  })
+  // The first tick marks the pair; the second begins after it did.
+  ticks(asked, 2)
+  assert held_sub(scope, "owner", waiting.id).detail
+    == Some(events_config.detached)
+  let assert Ok(_) =
+    events_ledger.resume(scope, "owner", resumed.id, "fingerprint")
+  assert held_sub(scope, "owner", resumed.id).detail == None
+  ticks(asked, 2)
+  assert held_sub(scope, "owner", resumed.id).detail
+    == Some(events_config.detached)
+}
+
+/// Waits for the manager to ask `count` times whether the editor supplies
+/// the server, once a tick.
+fn ticks(asked: Subject(Nil), count: Int) -> Nil {
+  case count {
+    0 -> Nil
+    _ -> {
+      let assert Ok(Nil) = process.receive(asked, 10_000)
+        as "the manager stopped asking"
+      ticks(asked, count - 1)
+    }
+  }
+}
+
+/// `events_config_for` a server saved as `fingerprint`, behind a connection
+/// of its own.
+fn events_config_for_server(
+  url: String,
+  fingerprint: String,
+) -> events_config.Config {
+  events_config.Config(
+    ..events_config_for(url),
+    fingerprint: fingerprint,
+    connection: fingerprint,
+  )
+}
+
+/// Whether the fake has seen `count` push streams closed, waiting for them.
+fn streams_closed(fake: Fake, count: Int) -> Bool {
+  ask(fake, json.object([#("closed_streams", json.int(count))]))
+  == dynamic.bool(True)
+}
+
+type ProcessItem {
+  MonitoredBy
+}
+
+@external(erlang, "erlang", "process_info")
+fn process_info(pid: Pid, item: ProcessItem) -> #(ProcessItem, List(Pid))
+
+/// The clients of the connections `worker` holds, which monitor it as their
+/// owner, leaving out the manager and the test.
+fn connections_of(worker: Pid, manager: Pid) -> List(Pid) {
+  let #(_, watchers) = process_info(worker, MonitoredBy)
+  list.filter(watchers, fn(pid) { pid != manager && pid != process.self() })
+}
+
+/// The deliverable check the MCP extension supplies.
+fn deliverable(scope: storage.Storage) -> events_ledger.Deliverable {
+  fn(connection, session, source) {
+    selection.deliverable_in(
+      scope,
+      connection,
+      session,
+      origin.extension(source),
+    )
+  }
+}
+
+/// A daemon whose sessions have no editor.
+fn no_editor() -> events_config.Editor {
+  events_config.Editor(editor_mcp.no_servers(), fn(_) {
+    Error("no editor in this test")
+  })
+}
+
 /// A store with one idle session for each owner.
 fn events_store(owners: List(String)) -> #(store.Store, storage.Storage) {
   // Batches reach only sessions where `mcp` is enabled.
@@ -1780,6 +2702,7 @@ fn events_subscribe(
     events_ledger.create(
       scope,
       owner,
+      origin.Configured,
       "fake",
       "fingerprint",
       "email.received",
@@ -1798,18 +2721,26 @@ fn events_config_for(url: String) -> events_config.Config {
     ),
     json_input("{}"),
     "fingerprint",
+    "fingerprint",
   )
 }
 
+/// Makes `owner`'s subscriptions of both sources due at `at`.
 fn set_next_at(db: store.Store, owner: String, at: Int) -> Nil {
-  let assert Ok(_) =
-    store_fixture.write(
-      db,
-      "UPDATE mcp_event_subscriptions SET next_at=? WHERE session=?",
-      [sqlight.int(at), sqlight.text(owner)],
-    )
-  Nil
+  list.each(event_tables, fn(table) {
+    let assert Ok(_) =
+      store_fixture.write(
+        db,
+        "UPDATE " <> table <> " SET next_at=? WHERE session=?",
+        [sqlight.int(at), sqlight.text(owner)],
+      )
+  })
 }
+
+/// The configured servers' Events subscriptions, and editors'.
+const event_tables = [
+  "mcp_event_subscriptions", "mcp_editor_event_subscriptions",
+]
 
 fn received(subject: Subject(String), found: List(String)) -> List(String) {
   case process.receive(subject, 0) {
@@ -1842,11 +2773,12 @@ pub fn events_manager_ends_a_closed_session_and_leaves_idle_ones_alone_test() ->
   let config_reads = process.new_subject()
   let seams =
     events_manager.Seams(
+      fn(_) { True },
       fn(server) {
-        process.send(config_reads, server)
-        Error("no server in this test")
+        process.send(config_reads, server.server)
+        Error(events_config.Unusable("no server in this test"))
       },
-      fn(owner) {
+      fn(owner, _) {
         process.send(asked, owner)
         case owner {
           "closed" -> events_manager.Ended
@@ -1860,14 +2792,12 @@ pub fn events_manager_ends_a_closed_session_and_leaves_idle_ones_alone_test() ->
     events_manager.Host(
       scope,
       inbox.extension_inbox(),
-      fn(connection, session) {
-        selection.deliverable_in(scope, connection, session, "mcp")
-      },
+      deliverable(scope),
       sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
     )
   let assert Ok(manager) = events_manager.start_with(host, seams)
   await(
-    fn() { events_ledger.list(scope, "closed") == Ok([]) },
+    fn() { events_ledger.list(scope, "closed", origin.Configured) == Ok([]) },
     "a closed session kept its subscriptions",
     5000,
   )
@@ -1879,7 +2809,7 @@ pub fn events_manager_ends_a_closed_session_and_leaves_idle_ones_alone_test() ->
   assert times("quiet") <= 1
   assert times("disabled") <= 2
   assert received(config_reads, []) == []
-  assert events_ledger.list(scope, "disabled")
+  assert events_ledger.list(scope, "disabled", origin.Configured)
     == Ok([events_ledger.Subscription(..disabled, next_at: 0)])
   end_manager(manager.pid)
   assert store.close(db) == Ok(Nil)
@@ -1902,15 +2832,14 @@ pub fn events_manager_shares_leases_between_pairs_poll_by_poll_test() -> Nil {
     events_manager.Host(
       scope,
       inbox.extension_inbox(),
-      fn(connection, session) {
-        selection.deliverable_in(scope, connection, session, "mcp")
-      },
+      deliverable(scope),
       sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
     )
   let seams =
     events_manager.Seams(
+      fn(_) { True },
       fn(_) { Ok(events_config_for(fake.url)) },
-      fn(_) { events_manager.Polling },
+      fn(_, _) { events_manager.Polling },
       fn(_, _, _) { Ok(Nil) },
     )
   let assert Ok(manager) = events_manager.start_with(host, seams)
@@ -1926,6 +2855,89 @@ pub fn events_manager_shares_leases_between_pairs_poll_by_poll_test() -> Nil {
   end_manager(manager.pid)
   assert store.close(db) == Ok(Nil)
   stop(fake)
+}
+
+/// An editor's server its editor does not supply has no worker: its
+/// subscription says why without counting a failure, and once the editor
+/// supplies the server again it is polled from its saved cursor.
+pub fn an_editor_servers_subscription_waits_for_its_editor_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  let #(db, scope) = events_store(["owner"])
+  let assert Ok(_) = store_fixture.publish_defaults(db, ["editor-mcp"])
+  let assert Ok(_) =
+    events_ledger.create(
+      scope,
+      "owner",
+      origin.Editor,
+      "fake",
+      "fingerprint",
+      "email.received",
+      "{\"region\":\"eu\",\"who\":\"owner\"}",
+      None,
+      events_wire.Batch([], Some("cursor-0"), False, False, 1),
+      events_ledger.default_limits(),
+    )
+  set_next_at(db, "owner", 0)
+  let supplied = cell(False)
+  let asked = cell(0)
+  let host =
+    events_manager.Host(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    )
+  let seams =
+    events_manager.Seams(
+      fn(_) {
+        set_cell(asked, read_cell(asked) + 1)
+        read_cell(supplied)
+      },
+      fn(server) {
+        case server, read_cell(supplied) {
+          origin.EditorServer("fake", "owner"), True ->
+            Ok(events_config_for(fake.url))
+          _, _ -> Error(events_config.Detached)
+        }
+      },
+      fn(_, _) { events_manager.Polling },
+      fn(_, _, _) { Ok(Nil) },
+    )
+  let assert Ok(manager) = events_manager.start_with(host, seams)
+  use <- albedo_protect.finally(after: fn() {
+    end_manager(manager.pid)
+    let _closed = store.close(db)
+    stop(fake)
+  })
+  let held = fn() {
+    let assert Ok([sub]) = events_ledger.list(scope, "owner", origin.Editor)
+    sub
+  }
+  await(
+    fn() { held().detail == Some(events_config.detached) },
+    "the subscription did not say it waits for its editor",
+    5000,
+  )
+  // Two more ticks ask after it, and neither counts a failure.
+  let marked = read_cell(asked)
+  await(
+    fn() { read_cell(asked) >= marked + 2 },
+    "the manager stopped asking whether the editor supplies the server",
+    5000,
+  )
+  let waiting = held()
+  assert waiting.failures == 0
+  assert waiting.status == events_ledger.Active
+  assert requests(fake, "events/poll") == []
+  set_cell(supplied, True)
+  await(
+    fn() { requests(fake, "events/poll") != [] },
+    "the subscription was not polled once its editor supplied the server",
+    10_000,
+  )
+  let assert [first, ..] = requests(fake, "events/poll")
+  assert field(poll_params(first), "cursor", decode.optional(decode.string))
+    == Some("cursor-0")
 }
 
 /// A HeaderMismatch refusal was retried with the same stale descriptor until
@@ -1967,15 +2979,14 @@ fn relisted_after(code: Int, message: String) -> Nil {
     events_manager.Host(
       scope,
       inbox.extension_inbox(),
-      fn(connection, session) {
-        selection.deliverable_in(scope, connection, session, "mcp")
-      },
+      deliverable(scope),
       sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
     )
   let seams =
     events_manager.Seams(
+      fn(_) { True },
       fn(_) { Ok(events_config_for(fake.url)) },
-      fn(_) { events_manager.Polling },
+      fn(_, _) { events_manager.Polling },
       fn(_, _, _) { Ok(Nil) },
     )
   let assert Ok(manager) = events_manager.start_with(host, seams)
@@ -1987,7 +2998,7 @@ fn relisted_after(code: Int, message: String) -> Nil {
   assert list.length(requests(fake, "events/list")) == 2
   await(
     fn() {
-      case events_ledger.list(scope, "owner") {
+      case events_ledger.list(scope, "owner", origin.Configured) {
         Ok([sub]) -> sub.next_at > 0
         _ -> False
       }
@@ -1995,7 +3006,7 @@ fn relisted_after(code: Int, message: String) -> Nil {
     "the second poll was not accepted",
     5000,
   )
-  let assert Ok([sub]) = events_ledger.list(scope, "owner")
+  let assert Ok([sub]) = events_ledger.list(scope, "owner", origin.Configured)
   assert sub.failures == 0
   assert sub.detail == None
   end_manager(manager.pid)
@@ -2020,13 +3031,16 @@ fn event_inputs(db: store.Store) -> List(#(String, String)) {
 }
 
 fn make_due(db: store.Store, id: String) -> Nil {
-  let assert Ok(_) =
-    store_fixture.write(
-      db,
-      "UPDATE mcp_event_subscriptions SET next_at=0 WHERE id=?",
-      [sqlight.text(id)],
-    )
-  Nil
+  list.each(event_tables, fn(table) {
+    let assert Ok(_) =
+      store_fixture.write(
+        db,
+        "UPDATE " <> table <> " SET next_at=0 WHERE id=?",
+        [
+          sqlight.text(id),
+        ],
+      )
+  })
 }
 
 fn end_manager(pid: process.Pid) -> Nil {
@@ -2148,9 +3162,12 @@ pub fn the_filter_routes_carry_a_subscription_through_its_decisions_test() -> Ni
   let sub = events_subscribe(scope, "route-owner", "route")
   let context = mcp_owner_support.route_context(db, scope, "route-owner")
   let route =
-    events_rpc.handler(inbox.extension_inbox(), fn(connection, session) {
-      selection.deliverable_in(scope, connection, session, "mcp")
-    })
+    events_rpc.handler(events_rpc.Served(
+      inbox.extension_inbox(),
+      deliverable(scope),
+      origin.Configured,
+      no_editor(),
+    ))
   let answer = fn(method: String, fields: List(#(String, json.Json))) {
     let assert Ok(value) = route(context, method, args(json.object(fields)))
     args(value)
@@ -2183,9 +3200,7 @@ pub fn the_filter_routes_carry_a_subscription_through_its_decisions_test() -> Ni
     events_ledger.accept(
       scope,
       inbox.extension_inbox(),
-      fn(connection, session) {
-        selection.deliverable_in(scope, connection, session, "mcp")
-      },
+      deliverable(scope),
       subscription,
       events_wire.Batch(
         [
@@ -2278,15 +3293,14 @@ pub fn events_manager_posts_a_filtered_batch_and_retries_a_kernelless_one_test()
     events_manager.Host(
       scope,
       inbox.extension_inbox(),
-      fn(connection, session) {
-        selection.deliverable_in(scope, connection, session, "mcp")
-      },
+      deliverable(scope),
       sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
     )
   let seams =
     events_manager.Seams(
+      fn(_) { True },
       fn(_) { Ok(events_config_for(fake.url)) },
-      fn(_) { events_manager.Polling },
+      fn(_, _) { events_manager.Polling },
       // The two sessions' workers post in either order, so only the frame
       // the kernel took is collected.
       fn(owner, name, payload) {
@@ -2304,12 +3318,13 @@ pub fn events_manager_posts_a_filtered_batch_and_retries_a_kernelless_one_test()
   assert name == "mcp_event_batch"
   assert frame_events(payload) == ["first"]
   // The held batch keeps its cursor until the kernel decides.
-  let assert Ok([held]) = events_ledger.list(scope, "filtered")
+  let assert Ok([held]) =
+    events_ledger.list(scope, "filtered", origin.Configured)
   assert held.cursor == Some("cursor-0")
   assert held.pending == Some(json.to_string(payload))
   await(
     fn() {
-      case events_ledger.list(scope, "kernelless") {
+      case events_ledger.list(scope, "kernelless", origin.Configured) {
         Ok([sub]) -> sub.failures >= 1
         _ -> False
       }
@@ -2319,7 +3334,8 @@ pub fn events_manager_posts_a_filtered_batch_and_retries_a_kernelless_one_test()
   )
   // A kernel that could not be attached is transient: the subscription stays
   // active with a backoff, so the held batch is retried rather than lost.
-  let assert Ok([retried]) = events_ledger.list(scope, "kernelless")
+  let assert Ok([retried]) =
+    events_ledger.list(scope, "kernelless", origin.Configured)
   assert retried.status == events_ledger.Active
   assert retried.pending != None
   assert retried.detail
@@ -2662,6 +3678,7 @@ fn filtered_push_manager(
     events_ledger.create(
       scope,
       owner,
+      origin.Configured,
       "fake",
       "fingerprint",
       "email.received",
@@ -2683,15 +3700,14 @@ fn filtered_push_manager(
     events_manager.Host(
       scope,
       inbox.extension_inbox(),
-      fn(connection, session) {
-        selection.deliverable_in(scope, connection, session, "mcp")
-      },
+      deliverable(scope),
       sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
     )
   let seams =
     events_manager.Seams(
+      fn(_) { True },
       fn(_) { Ok(events_config_for(fake.url)) },
-      fn(_) { events_manager.Polling },
+      fn(_, _) { events_manager.Polling },
       fn(_, _, payload) {
         case frames {
           Some(frames) -> process.send(frames, payload)
@@ -3020,9 +4036,7 @@ pub fn a_filtered_stream_stays_open_while_its_batch_is_decided_test() -> Nil {
     events_ledger.decide(
       scope,
       inbox.extension_inbox(),
-      fn(connection, session) {
-        selection.deliverable_in(scope, connection, session, "mcp")
-      },
+      deliverable(scope),
       "decided",
       sub.id,
       frame_nonce(first),
@@ -3358,4 +4372,16 @@ pub fn a_call_cancelled_by_its_key_is_cancelled_on_the_server_test() -> Nil {
   )
   client.close(opened)
   stop(fake)
+}
+
+/// How many letters `owner` has, events or otherwise.
+fn letters(db: store.Store, owner: String) -> Int {
+  let assert Ok([count]) =
+    store_fixture.read(
+      db,
+      "SELECT count(*) FROM mail WHERE recipient=?",
+      [sqlight.text(owner)],
+      decode.field(0, decode.int, decode.success),
+    )
+  count
 }

@@ -34,6 +34,7 @@ import albedo_ext_mcp/endpoint
 import albedo_ext_mcp/events_config
 import albedo_ext_mcp/events_wire
 import albedo_ext_mcp/leases.{type Leases}
+import albedo_ext_mcp/origin
 import albedo_ext_mcp/resources_ledger
 import albedo_ext_mcp/resources_wire
 import albedo_protect
@@ -124,6 +125,7 @@ pub fn seams(
   inbox: input.Inbox,
   deliverable: channels_ledger.Deliverable,
   standing: fn(String) -> Standing,
+  editor: events_config.Editor,
 ) -> Seams {
   Seams(
     watches: fn() { resources_ledger.watches(scope) },
@@ -132,7 +134,10 @@ pub fn seams(
       let _removed = resources_ledger.end_session(scope, session)
       Nil
     },
-    config: events_config.read,
+    config: fn(server) {
+      events_config.read(origin.ConfiguredServer(server), editor)
+      |> result.map_error(events_config.missing_text)
+    },
     open:,
     post: fn(server, uri) {
       resources_ledger.post(scope, inbox, deliverable, server, uri)

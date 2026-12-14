@@ -4,6 +4,28 @@ import gleam/dynamic/decode
 import gleam/option.{type Option}
 import sqlight
 
+/// Generated from src/albedo_ext_mcp/extension/sql/held_subscriptions.sql
+pub type HeldSubscriptionsRow {
+  HeldSubscriptionsRow(editor: Int, configured: Int)
+}
+
+/// Generated from src/albedo_ext_mcp/extension/sql/held_subscriptions.sql
+pub fn held_subscriptions(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(List(HeldSubscriptionsRow), String) {
+  albedo_sqlite.rows(
+    "SELECT EXISTS(SELECT 1 FROM mcp_editor_event_subscriptions WHERE session=@session) OR EXISTS(SELECT 1 FROM mcp_editor_channel_subscriptions WHERE session=@session) OR EXISTS(SELECT 1 FROM mcp_editor_resource_subscriptions WHERE session=@session) AS editor, EXISTS(SELECT 1 FROM mcp_event_subscriptions WHERE session=@session) OR EXISTS(SELECT 1 FROM mcp_channel_subscriptions WHERE session=@session) OR EXISTS(SELECT 1 FROM mcp_resource_subscriptions WHERE session=@session) AS configured",
+    on: db,
+    with: [sqlight.text(session)],
+    expecting: {
+      use editor <- decode.field(0, decode.int)
+      use configured <- decode.field(1, decode.int)
+      decode.success(HeldSubscriptionsRow(editor:, configured:))
+    },
+  )
+}
+
 /// Generated from src/albedo_ext_mcp/extension/sql/initialise_schema.sql
 pub fn initialise_schema(db db: sqlight.Connection) -> Result(Nil, String) {
   albedo_sqlite.exec(

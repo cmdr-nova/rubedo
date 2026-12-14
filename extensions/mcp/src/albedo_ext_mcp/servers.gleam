@@ -15,6 +15,7 @@ import albedo_file
 import albedo_file/info as file_info
 import albedo_http
 import albedo_ports/subprocess
+import albedo_sdk/editor_mcp
 import albedo_sdk/priv
 import albedo_sdk/settings
 import gleam/bit_array
@@ -885,4 +886,33 @@ fn valid_editor_header(header: #(String, String)) -> Bool {
   && all_bytes(bit_array.from_string(value), fn(byte) {
     byte == 9 || byte >= 32 && byte != 127
   })
+}
+
+/// An editor's servers as the JSON `overlay_candidates` reads.
+pub fn encode_editor(servers: List(editor_mcp.McpServer)) -> String {
+  json.array(servers, fn(server) {
+    let fields = case server {
+      editor_mcp.McpServer(_, command, args, env) -> [
+        #("command", json.string(command)),
+        #("args", json.array(args, json.string)),
+        #(
+          "env",
+          json.array(env, fn(pair) { encode_pair(pair.name, pair.value) }),
+        ),
+      ]
+      editor_mcp.HttpServer(_, url, headers) -> [
+        #("url", json.string(url)),
+        #(
+          "headers",
+          json.array(headers, fn(pair) { encode_pair(pair.name, pair.value) }),
+        ),
+      ]
+    }
+    json.object([#("name", json.string(server.name)), ..fields])
+  })
+  |> json.to_string
+}
+
+fn encode_pair(name: String, value: String) -> json.Json {
+  json.object([#("name", json.string(name)), #("value", json.string(value))])
 }

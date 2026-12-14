@@ -10,6 +10,7 @@ import albedo_clock
 import albedo_ext_mcp/client
 import albedo_ext_mcp/events_wire
 import albedo_ext_mcp/generated/sql/events_sql
+import albedo_ext_mcp/origin.{type Origin, type Source}
 import albedo_model
 import albedo_sdk/input
 import albedo_sdk/letter
@@ -17,6 +18,7 @@ import albedo_sdk/session_info
 import albedo_sdk/sessions
 import albedo_sdk/storage
 import albedo_sqlite
+import albedo_sqlite/identifier
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
@@ -53,6 +55,8 @@ pub type Subscription {
   Subscription(
     id: String,
     session: String,
+    /// Which definitions `server` is read from.
+    source: Source,
     server: String,
     fingerprint: String,
     name: String,
@@ -107,6 +111,15 @@ const maximum_retry_ms = 300_000
 pub const configuration_changed =
   "MCP server configuration changed; unsubscribe and subscribe again"
 
+/// The fingerprint of an editor's subscription that moved from another
+/// daemon: no endpoint here has the one the other daemon's key gave it, so it
+/// binds to the first server of its name this daemon's editor supplies.
+pub const unbound = ""
+
+/// What an unbound subscription says until it binds.
+pub const moved =
+  "this subscription moved from another daemon; it binds to the server of this name the session's editor supplies here next"
+
 pub fn initialise(scope: storage.Storage) -> Result(Nil, String) {
   storage.writing(scope, events_sql.initialise_schema(db: _))
 }
@@ -122,6 +135,7 @@ fn subscription(
   Ok(Subscription(
     row.id,
     row.session,
+    origin.parse(row.source),
     row.server,
     row.fingerprint,
     row.name,
@@ -140,11 +154,17 @@ fn subscription(
   ))
 }
 
+/// `session`'s subscriptions to servers from `source`.
 pub fn list(
   scope: storage.Storage,
   session: String,
+  source: Source,
 ) -> Result(List(Subscription), String) {
-  storage.reading(scope, events_sql.list(db: _, session: session))
+  storage.reading(scope, events_sql.list(
+    db: _,
+    session: session,
+    source: origin.name(source),
+  ))
   |> result.try(list.try_map(_, subscription))
 }
 
@@ -152,24 +172,71 @@ pub fn list(
 pub fn polling(
   scope: storage.Storage,
   session: String,
-  server: String,
+  server: Origin,
 ) -> Result(List(Subscription), String) {
   storage.reading(scope, events_sql.polling(
     db: _,
     session: session,
-    server: server,
+    source: origin.name(origin.source(server)),
+    server: server.server,
   ))
   |> result.try(list.try_map(_, subscription))
 }
 
-/// The (session, server) pairs with an active subscription due at `now`. The
+/// The sessions and servers with an active subscription due at `now`. The
 /// manager scans identities, not arguments or dedup histories.
 pub fn due_pairs(
   scope: storage.Storage,
   now: Int,
-) -> Result(List(#(String, String)), String) {
+) -> Result(List(#(String, Origin)), String) {
   storage.reading(scope, events_sql.due_pairs(db: _, now: now))
-  |> result.map(list.map(_, fn(row) { #(row.session, row.server) }))
+  |> result.map(
+    list.map(_, fn(row) {
+      #(
+        row.session,
+        origin.of(origin.parse(row.source), row.session, row.server),
+      )
+    }),
+  )
+}
+
+/// Makes `session`'s editor subscriptions that say `detail`, as they wait
+/// for their editor, due at `now`, and answers their servers.
+pub fn reattach(
+  scope: storage.Storage,
+  session: String,
+  detail: String,
+  now: Int,
+) -> Result(List(Origin), String) {
+  storage.writing(scope, events_sql.reattach(
+    db: _,
+    now: now,
+    session: session,
+    detail: detail,
+  ))
+  |> result.map(fn(servers) {
+    list.unique(servers) |> list.map(origin.of(origin.Editor, session, _))
+  })
+}
+
+/// Shows `detail` on `session`'s active subscriptions to `server` while they
+/// wait for their server without counting a failure: an editor's server they
+/// resume on once the editor supplies it again.
+pub fn wait(
+  scope: storage.Storage,
+  session: String,
+  server: Origin,
+  detail: String,
+) -> Result(Nil, String) {
+  use table <- result.try(table(origin.source(server)))
+  storage.writing(scope, events_sql.wait(
+    db: _,
+    table: table,
+    detail: detail,
+    session: session,
+    server: server.server,
+  ))
+  |> result.replace(Nil)
 }
 
 /// Every session that keeps a subscription, active or paused.
@@ -270,6 +337,7 @@ fn validate_max_age(max_age_ms: Option(Int)) -> Result(Nil, String) {
 pub fn create(
   scope: storage.Storage,
   session: String,
+  source: Source,
   server: String,
   fingerprint: String,
   name: String,
@@ -292,16 +360,19 @@ pub fn create(
       use existing <- result.try(events_sql.identity(
         db: connection,
         session: session,
+        source: origin.name(source),
         server: server,
         name: name,
         arguments: arguments,
       ))
+      use table <- result.try(table(source))
       case existing {
         [row, ..] -> subscription(row)
         [] -> {
           let now = albedo_clock.system_ms()
           events_sql.insert(
             db: connection,
+            table: table,
             id: ids.seeded_uuid(ids.random_hex(32)),
             session: session,
             server: server,
@@ -317,10 +388,42 @@ pub fn create(
             overall: limits.overall,
           )
           |> albedo_sqlite.first(missing: "MCP subscription limit reached")
-          |> result.try(subscription)
+          |> result.try(reread(connection, _, session))
         }
       }
     })
+  })
+}
+
+/// Leaves `session`'s editor subscriptions that moved here unbound, on the
+/// importing connection. An active one says it waits to bind; a paused one
+/// keeps why it paused.
+pub fn unbind_moved(
+  connection: sqlight.Connection,
+  session: String,
+) -> Result(Nil, String) {
+  events_sql.unbind_moved(db: connection, detail: moved, session: session)
+  |> result.replace(Nil)
+}
+
+/// Binds an unbound subscription to the server `fingerprint` names, as a
+/// subscribe would have saved it.
+pub fn bind(
+  scope: storage.Storage,
+  sub: Subscription,
+  fingerprint: String,
+) -> Result(Subscription, String) {
+  use table <- result.try(table(sub.source))
+  storage.writing(scope, fn(connection) {
+    events_sql.bind(
+      db: connection,
+      table: table,
+      fingerprint: fingerprint,
+      id: sub.id,
+      session: sub.session,
+    )
+    |> albedo_sqlite.first(missing: "the MCP subscription is not unbound")
+    |> result.try(reread(connection, _, sub.session))
   })
 }
 
@@ -329,8 +432,25 @@ pub fn remove(
   session: String,
   id: String,
 ) -> Result(Bool, String) {
-  storage.writing(scope, events_sql.remove(db: _, id: id, session: session))
-  |> result.map(fn(rows) { rows != [] })
+  storage.writing(scope, fn(connection) {
+    storage.transaction(connection, fn() {
+      use rows <- result.try(events_sql.owned(
+        db: connection,
+        id: id,
+        session: session,
+      ))
+      list.try_fold(rows, False, fn(removed, row) {
+        use table <- result.try(table(origin.parse(row.source)))
+        events_sql.remove(
+          db: connection,
+          table: table,
+          id: id,
+          session: session,
+        )
+        |> result.map(fn(rows) { removed || rows != [] })
+      })
+    })
+  })
 }
 
 /// Flags a gap on an active subscription whose push stream broke when its
@@ -340,8 +460,10 @@ pub fn mark_gap(
   scope: storage.Storage,
   sub: Subscription,
 ) -> Result(Nil, String) {
+  use table <- result.try(table(sub.source))
   storage.writing(scope, events_sql.mark_gap(
     db: _,
+    table: table,
     id: sub.id,
     session: sub.session,
   ))
@@ -355,9 +477,11 @@ pub fn keep_alive(
   sub: Subscription,
   next_at: Int,
 ) -> Result(Subscription, String) {
+  use table <- result.try(table(sub.source))
   storage.writing(scope, fn(connection) {
     events_sql.keep_alive(
       db: connection,
+      table: table,
       next_at: next_at,
       id: sub.id,
       session: sub.session,
@@ -373,13 +497,25 @@ pub fn end_session(
   scope: storage.Storage,
   session: String,
 ) -> Result(Int, String) {
-  storage.writing(scope, events_sql.remove_session(db: _, session: session))
-  |> result.map(list.length)
+  storage.writing(scope, fn(connection) {
+    storage.transaction(connection, fn() {
+      list.try_fold([origin.Configured, origin.Editor], 0, fn(removed, source) {
+        use table <- result.try(table(source))
+        events_sql.remove_session(
+          db: connection,
+          table: table,
+          session: session,
+        )
+        |> result.map(fn(ids) { removed + list.length(ids) })
+      })
+    })
+  })
 }
 
 /// Makes a paused subscription active again with its saved cursor, due now.
 /// `fingerprint` is the server's current configuration: a subscription saved
-/// against another one is refused. An active subscription is returned as is.
+/// against another one is refused, and an unbound one binds at its next
+/// poll. An active subscription is returned as is.
 pub fn resume(
   scope: storage.Storage,
   session: String,
@@ -394,21 +530,45 @@ pub fn resume(
         |> albedo_sqlite.first(missing: "unknown MCP subscription"),
       )
       use stored <- result.try(subscription(row))
-      case stored.status, stored.fingerprint == fingerprint {
+      let saved =
+        stored.fingerprint == fingerprint || stored.fingerprint == unbound
+      case stored.status, saved {
         Active, _ -> Ok(stored)
         Paused, False -> Error(configuration_changed)
-        Paused, True ->
+        Paused, True -> {
+          use table <- result.try(table(stored.source))
           events_sql.resume(
             db: connection,
+            table: table,
             next_at: albedo_clock.system_ms(),
             id: id,
             session: session,
           )
           |> albedo_sqlite.first(missing: "unknown MCP subscription")
-          |> result.try(subscription)
+          |> result.try(reread(connection, _, session))
+        }
       }
     })
   })
+}
+
+/// The table `source`'s subscriptions are kept in.
+fn table(source: Source) -> Result(identifier.Identifier, String) {
+  identifier.parse(case source {
+    origin.Configured -> "mcp_event_subscriptions"
+    origin.Editor -> "mcp_editor_event_subscriptions"
+  })
+}
+
+/// The table `session`'s subscription `id` is kept in.
+fn table_of(
+  connection: sqlight.Connection,
+  id: String,
+  session: String,
+) -> Result(identifier.Identifier, String) {
+  events_sql.owned(db: connection, id: id, session: session)
+  |> albedo_sqlite.first(missing: "unknown MCP subscription")
+  |> result.try(fn(row) { table(origin.parse(row.source)) })
 }
 
 /// Reads a subscription after an update that returns only its id.
@@ -595,12 +755,12 @@ fn seen_of(row: events_sql.SubscriptionRow) -> Result(List(String), String) {
   |> result.replace_error("invalid stored MCP dedup history")
 }
 
-/// Whether a session still takes MCP events. The extension that runs the
-/// poll supplies it, so this module reads no capability of its own. It runs
-/// inside the acceptance transaction, on its connection, so it must read only
-/// SQLite and never take the settings lock.
+/// Whether a session still takes MCP events from servers of a source. The
+/// extension that runs the poll supplies it, so this module reads no
+/// capability of its own. It runs inside the acceptance transaction, on its
+/// connection, so it must read only SQLite and never take the settings lock.
 pub type Deliverable =
-  fn(sqlight.Connection, String) -> Bool
+  fn(sqlight.Connection, String, Source) -> Bool
 
 /// A full inbox rolls back the cursor and dedup history. Empty polls update
 /// only the subscription, retaining a gap warning until a nonempty delivery.
@@ -622,7 +782,10 @@ pub fn accept(
     storage.transaction(connection, fn() {
       use current <- result.try(accept_current(connection, observed))
       use _ <- result.try(live(scope, connection, observed.session))
-      use <- bool.guard(!deliverable(connection, observed.session), Ok(Skipped))
+      use <- bool.guard(
+        !deliverable(connection, observed.session, observed.source),
+        Ok(Skipped),
+      )
       case current {
         None -> Ok(Skipped)
         Some(row) -> accept_current_row(connection, inbox, observed, batch, row)
@@ -639,6 +802,7 @@ fn accept_current_row(
   row: events_sql.SubscriptionRow,
 ) -> Result(Acceptance, String) {
   use seen <- result.try(seen_of(row))
+  use table <- result.try(table(observed.source))
   let #(events, seen) = fresh(batch.events, list.reverse(seen))
   let gap = observed.truncated || gap(batch) || drops_held(observed)
   case events, observed.filtered {
@@ -646,6 +810,7 @@ fn accept_current_row(
       let seen = encoded_ids(seen)
       events_sql.advance(
         db: connection,
+        table: table,
         cursor: batch.cursor,
         next_at: next_at(albedo_clock.system_ms(), batch),
         truncated: flag(gap),
@@ -662,6 +827,7 @@ fn accept_current_row(
       let payload = frame(observed, batch, events, gap)
       events_sql.hold_pending(
         db: connection,
+        table: table,
         pending: Some(json.to_string(payload)),
         next_at: albedo_clock.system_ms() + pending_horizon_ms,
         truncated: flag(gap),
@@ -688,9 +854,11 @@ fn deliver(
     inbox.post_in(connection, posted(observed, batch, events, gap))
     |> result.map_error(input.refused_text),
   )
+  use table <- result.try(table(observed.source))
   let seen = encoded_ids(seen)
   events_sql.advance(
     db: connection,
+    table: table,
     cursor: batch.cursor,
     next_at: next_at(albedo_clock.system_ms(), batch),
     truncated: flag(gap && !posted),
@@ -773,6 +941,7 @@ fn frame(
   json.object([
     #("id", json.string(observed.id)),
     #("nonce", json.string(nonce(observed.id, batch.cursor, events))),
+    #("origin", json.string(origin.name(observed.source))),
     #("server", json.string(observed.server)),
     #("name", json.string(observed.name)),
     #("cursor", json.nullable(batch.cursor, json.string)),
@@ -807,7 +976,7 @@ pub fn decide(
         Paused -> Error("the MCP subscription is paused")
       })
       use <- bool.guard(
-        !deliverable(connection, session),
+        !deliverable(connection, session, stored.source),
         Error("the session is not deliverable"),
       )
       use held <- result.try(pending(stored.pending))
@@ -837,9 +1006,11 @@ pub fn decide(
           inbox.post_in(connection, posted(stored, batch, kept, gap))
           |> result.map_error(input.refused_text)
       })
+      use table <- result.try(table(stored.source))
       let seen = encoded_ids(seen)
       events_sql.advance(
         db: connection,
+        table: table,
         cursor: batch.cursor,
         next_at: next_at(albedo_clock.system_ms(), batch),
         truncated: flag(gap && !posted),
@@ -875,14 +1046,16 @@ pub fn set_filter(
   storage.writing(scope, fn(connection) {
     storage.transaction(connection, fn() {
       use _ <- result.try(live(scope, connection, session))
+      use table <- result.try(table_of(connection, id, session))
       events_sql.set_filter(
         db: connection,
+        table: table,
         filter: source,
         id: id,
         session: session,
       )
       |> albedo_sqlite.first(missing: "unknown MCP subscription")
-      |> result.try(subscription)
+      |> result.try(reread(connection, _, session))
     })
   })
 }
@@ -902,14 +1075,16 @@ pub fn clear_filter(
       // is polled again now: its cursor never moved, so the next poll brings
       // the same occurrences back, unfiltered. Without a cursor it cannot,
       // and the query flags the gap.
+      use table <- result.try(table_of(connection, id, session))
       events_sql.clear_filter(
         db: connection,
+        table: table,
         now: albedo_clock.system_ms(),
         id: id,
         session: session,
       )
       |> albedo_sqlite.first(missing: "unknown MCP subscription")
-      |> result.try(subscription)
+      |> result.try(reread(connection, _, session))
     })
   })
 }
@@ -1022,9 +1197,11 @@ fn pause_for_lost_filter(
     inbox.post_in(connection, filter_lost_notice(stored, reason, now))
     |> result.map_error(input.refused_text),
   )
+  use table <- result.try(table(stored.source))
   use _ <- result.try(
     events_sql.pause(
       db: connection,
+      table: table,
       failures: failures,
       next_at: now + retry_ms(failures),
       detail: detail,
@@ -1083,8 +1260,10 @@ pub fn retry(
       let failures = int.min(row.failures + 1, 1_000_000)
       let text = scalars.take(detail, 2048)
       let now = albedo_clock.system_ms()
+      use table <- result.try(table(observed.source))
       events_sql.retry(
         db: connection,
+        table: table,
         failures: failures,
         next_at: now + retry_ms(failures),
         detail: Some(text),
@@ -1112,6 +1291,7 @@ pub fn fail(
       let text = scalars.take(events_wire.failure_text(failure), 2048)
       let now = albedo_clock.system_ms()
       let next_at = now + retry_ms(failures)
+      use table <- result.try(table(observed.source))
       let updated = case terminal(failure) {
         True -> {
           use _ <- result.try(
@@ -1120,6 +1300,7 @@ pub fn fail(
           )
           events_sql.pause(
             db: connection,
+            table: table,
             failures: failures,
             next_at: next_at,
             detail: Some(text),
@@ -1130,6 +1311,7 @@ pub fn fail(
         False ->
           events_sql.retry(
             db: connection,
+            table: table,
             failures: failures,
             next_at: next_at,
             detail: Some(text),

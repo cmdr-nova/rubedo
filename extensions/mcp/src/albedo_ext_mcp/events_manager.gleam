@@ -4,6 +4,14 @@
 //// their workers; a worker with nothing due waits without reading storage.
 //// The store's supervisor owner stops the manager before storage closes.
 ////
+//// A pair's server is a configured one or one its session's editor
+//// supplies. While the editor supplies no server of that name, as after a
+//// daemon restart until it attaches again, the pair has no worker and its
+//// subscriptions say they wait for the editor, without counting a failure.
+//// When a session prepares with its editor's servers, `editor_changed` wakes
+//// the workers of its editor pairs at once, so a server the editor dropped or
+//// replaced stops delivering before anything of it is due.
+////
 //// A subscription whose event type offers push keeps one `events/stream`
 //// open, chosen again each time it opens. What the stream sends settles
 //// through the same ledger path as a polled batch, so the cursor,
@@ -25,6 +33,7 @@ import albedo_ext_mcp/events_ledger
 import albedo_ext_mcp/events_wire
 import albedo_ext_mcp/identity
 import albedo_ext_mcp/leases.{type Leases}
+import albedo_ext_mcp/origin.{type Origin, type Source}
 import albedo_protect
 import albedo_sdk/input
 import albedo_sdk/kernel as sdk_kernel
@@ -81,10 +90,25 @@ const not_found = -32_023
 
 const unsupported = -32_026
 
-type Message {
+pub opaque type Message {
   Tick
   Claim(worker: Pid, reply: Subject(Nil))
   Release(worker: Pid)
+  /// The session prepared with its editor's servers, which may differ from
+  /// those its workers hold.
+  EditorChanged(session: String)
+}
+
+/// A running manager. A supervisor's restart starts another, which
+/// `start` announces again.
+pub opaque type Manager {
+  Manager(subject: Subject(Message))
+}
+
+/// Wake the workers of `session`'s editor pairs to read their servers again.
+/// Nothing happens once the manager is down.
+pub fn editor_changed(manager: Manager, session: String) -> Nil {
+  process.send(manager.subject, EditorChanged(session))
 }
 
 pub type Host {
@@ -108,8 +132,12 @@ pub type Standing {
 
 pub type Seams {
   Seams(
-    config: fn(String) -> Result(events_config.Config, String),
-    standing: fn(String) -> Standing,
+    /// Whether a server is configured or its editor supplies it now, read
+    /// without opening its definition.
+    supplied: fn(Origin) -> Bool,
+    config: fn(Origin) -> Result(events_config.Config, events_config.Missing),
+    /// A session's standing for the subscriptions to servers from a source.
+    standing: fn(String, Source) -> Standing,
     /// Post an event frame to a session's kernel, given the session, the
     /// frame's name, and its typed JSON payload: `sdk_kernel.Events.post`.
     post: fn(String, String, json.Json) -> Result(Nil, String),
@@ -124,8 +152,9 @@ type State {
     workers: Dict(Pair, Worker),
     /// The network leases its workers poll under.
     leases: Leases,
-    /// Suspended sessions and the monotonic time their standing is next asked.
-    suspended: Dict(String, Int),
+    /// Suspended sessions, with the source their standing was asked for, and
+    /// the monotonic time it is next asked.
+    suspended: Dict(#(String, Source), Int),
     /// The monotonic time of the next sweep for ended sessions.
     sweep_at: Int,
     /// Spawns a worker linked to the manager.
@@ -135,7 +164,7 @@ type State {
 
 /// A (session, server) pair; each has at most one worker.
 type Pair =
-  #(String, String)
+  #(String, Origin)
 
 type Worker {
   Worker(pid: Pid, wake: Subject(Nil))
@@ -197,21 +226,36 @@ type Wait {
   Lapsed
 }
 
-/// A worker's persistent client with the descriptors it last listed.
+/// A worker's persistent client with the descriptors it last listed, and the
+/// `events_config.Config.connection` it was opened with.
 type Connected {
   Connected(
-    fingerprint: String,
+    definition: String,
     endpoint: endpoint.Endpoint,
     descriptors: List(events_wire.Descriptor),
     changed: Subject(Nil),
   )
 }
 
+/// Start the manager, which hands itself to `announce` once it runs, so
+/// the caller can wake it as `editor_changed` does.
 pub fn start(
   host: Host,
-  standing: fn(String) -> Standing,
-) -> Result(actor.Started(Nil), actor.StartError) {
-  start_with(host, Seams(events_config.read, standing, host.events.post))
+  standing: fn(String, Source) -> Standing,
+  editor: events_config.Editor,
+  announce: fn(Manager) -> Nil,
+) -> Result(actor.Started(Manager), actor.StartError) {
+  start_at(
+    host,
+    Seams(
+      events_config.is_supplied(_, editor),
+      events_config.read(_, editor),
+      standing,
+      host.events.post,
+    ),
+    network_context.spawn,
+    announce,
+  )
 }
 
 /// Replace settings/selection reads and the kernel's frame posting, not the
@@ -219,7 +263,7 @@ pub fn start(
 pub fn start_with(
   host: Host,
   seams: Seams,
-) -> Result(actor.Started(Nil), actor.StartError) {
+) -> Result(actor.Started(Manager), actor.StartError) {
   start_spawning(host, seams, network_context.spawn)
 }
 
@@ -229,9 +273,19 @@ pub fn start_spawning(
   host: Host,
   seams: Seams,
   spawn: fn(fn() -> Nil) -> Pid,
-) -> Result(actor.Started(Nil), actor.StartError) {
+) -> Result(actor.Started(Manager), actor.StartError) {
+  start_at(host, seams, spawn, fn(_) { Nil })
+}
+
+fn start_at(
+  host: Host,
+  seams: Seams,
+  spawn: fn(fn() -> Nil) -> Pid,
+  announce: fn(Manager) -> Nil,
+) -> Result(actor.Started(Manager), actor.StartError) {
   actor.new_with_initialiser(startup_timeout_ms, fn(self) {
     process.send(self, Tick)
+    announce(Manager(self))
     Ok(
       actor.initialised(State(
         host,
@@ -243,7 +297,7 @@ pub fn start_spawning(
         albedo_clock.monotonic_ms(),
         spawn,
       ))
-      |> actor.returning(Nil),
+      |> actor.returning(Manager(self)),
     )
   })
   |> actor.on_message(handle)
@@ -261,6 +315,44 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
         State(..state, leases: leases.release(state.leases, worker)),
       )
     Tick -> tick(state)
+    EditorChanged(session) -> actor.continue(editor_changed_in(state, session))
+  }
+}
+
+/// Wakes the workers of `session`'s editor pairs. A pair whose worker ended
+/// while the editor was away starts now, not when its subscriptions are next
+/// due.
+fn editor_changed_in(state: State, session: String) -> State {
+  dict.each(state.workers, fn(pair, worker) {
+    case pair.1 {
+      origin.EditorServer(session: owner, ..) if owner == session ->
+        process.send(worker.wake, Nil)
+      _ -> Nil
+    }
+  })
+  events_ledger.reattach(
+    state.host.storage,
+    session,
+    events_config.detached,
+    albedo_clock.system_ms(),
+  )
+  |> result.unwrap([])
+  |> list.fold(state, fn(state, server) { restart(state, #(session, server)) })
+}
+
+/// Starts `pair` unless a live worker serves it.
+fn restart(state: State, pair: Pair) -> State {
+  case dict.get(state.workers, pair) {
+    Ok(worker) ->
+      case process.is_alive(worker.pid) {
+        True -> state
+        False ->
+          wake_pair(
+            State(..state, workers: dict.delete(state.workers, pair)),
+            pair,
+          )
+      }
+    Error(Nil) -> wake_pair(state, pair)
   }
 }
 
@@ -273,12 +365,7 @@ fn tick(state: State) -> actor.Next(State, Message) {
   let due =
     events_ledger.due_pairs(state.host.storage, albedo_clock.system_ms())
     |> result.unwrap([])
-  let state =
-    list.fold(
-      due,
-      State(..state, workers: workers, suspended: suspended),
-      wake_pair,
-    )
+  let state = list.fold(due, State(..state, workers:, suspended:), wake_pair)
   let state = sweep(state, now)
   let _timer = albedo_clock.send_after(state.self, tick_ms, Tick)
   actor.continue(State(..state, leases: leases.sweep(state.leases)))
@@ -290,7 +377,7 @@ fn sweep(state: State, now: Int) -> State {
   events_ledger.sessions(storage)
   |> result.unwrap([])
   |> list.each(fn(session) {
-    case state.seams.standing(session) {
+    case state.seams.standing(session, origin.Configured) {
       Ended -> {
         let _ended = events_ledger.end_session(storage, session)
         Nil
@@ -301,29 +388,26 @@ fn sweep(state: State, now: Int) -> State {
   State(..state, sweep_at: now + albedo_clock.delay_ms(sweep_ms))
 }
 
-/// Wake the due pair's worker, or start one if its session is polled.
+/// Wake the due pair's worker, or start one if its session is polled and
+/// its server can be opened.
 fn wake_pair(state: State, pair: Pair) -> State {
-  let #(session, _) = pair
-  case dict.get(state.workers, pair), dict.has_key(state.suspended, session) {
+  let #(session, server) = pair
+  let standing = #(session, origin.source(server))
+  case dict.get(state.workers, pair), dict.has_key(state.suspended, standing) {
     Ok(worker), _ -> {
       process.send(worker.wake, Nil)
       state
     }
     Error(Nil), True -> state
     Error(Nil), False ->
-      case state.seams.standing(session) {
-        Polling ->
-          case spawn_worker(state, pair) {
-            Ok(worker) ->
-              State(..state, workers: dict.insert(state.workers, pair, worker))
-            Error(Nil) -> state
-          }
+      case state.seams.standing(session, origin.source(server)) {
+        Polling -> start_pair(state, pair)
         Suspended ->
           State(
             ..state,
             suspended: dict.insert(
               state.suspended,
-              session,
+              standing,
               albedo_clock.monotonic_ms() + albedo_clock.delay_ms(suspended_ms),
             ),
           )
@@ -333,6 +417,32 @@ fn wake_pair(state: State, pair: Pair) -> State {
         }
       }
   }
+}
+
+/// Start the pair's worker, unless its editor supplies no such server: then
+/// its subscriptions that do not say so yet do, such as one resumed since,
+/// and the pair is asked again each tick.
+fn start_pair(state: State, pair: Pair) -> State {
+  case state.seams.supplied(pair.1) {
+    False -> {
+      detach(state.host, pair)
+      state
+    }
+    True ->
+      case spawn_worker(state, pair) {
+        Ok(worker) ->
+          State(..state, workers: dict.insert(state.workers, pair, worker))
+        Error(Nil) -> state
+      }
+  }
+}
+
+/// Marks the pair's subscriptions as waiting for the editor; one that
+/// already says so is not written again.
+fn detach(host: Host, pair: Pair) -> Nil {
+  let _marked =
+    events_ledger.wait(host.storage, pair.0, pair.1, events_config.detached)
+  Nil
 }
 
 fn spawn_worker(state: State, pair: Pair) -> Result(Worker, Nil) {
@@ -360,20 +470,30 @@ fn spawn_worker(state: State, pair: Pair) -> Result(Worker, Nil) {
 }
 
 /// Poll the pair's due subscriptions and keep its push streams open, then
-/// wait for the manager's next wake or what a stream sends, until none remain
-/// or the session is no longer polled.
+/// wait for the manager's next wake or what a stream sends, until none remain,
+/// the session is no longer polled, or its editor no longer supplies the
+/// server. The server is read once a pass, so what the pass does follows one
+/// reading of it.
 fn loop(context: Context, held: Option(Connected), streams: Streams) -> Nil {
   let #(session, server) = context.pair
   case events_ledger.polling(context.host.storage, session, server) {
     Error(_) -> rest(context, held, streams, look_again(False))
     Ok([]) -> close_all(held, streams)
     Ok(subscriptions) ->
-      case context.seams.standing(session) {
-        Polling -> {
-          let #(held, streams) = pass(context, subscriptions, held, streams)
-          let deciding = list.any(subscriptions, awaits_decision(_, held))
-          rest(context, held, streams, look_again(deciding))
-        }
+      case context.seams.standing(session, origin.source(server)) {
+        Polling ->
+          case context.seams.config(server) {
+            Error(events_config.Detached) -> {
+              detach(context.host, context.pair)
+              close_all(held, streams)
+            }
+            config -> {
+              let #(held, streams) =
+                pass(context, config, subscriptions, held, streams)
+              let deciding = list.any(subscriptions, awaits_decision(_, held))
+              rest(context, held, streams, look_again(deciding))
+            }
+          }
         Suspended | Ended -> close_all(held, streams)
       }
   }
@@ -509,25 +629,77 @@ fn dropped(streams: Streams) -> Streams {
 
 fn pass(
   context: Context,
+  config: Result(events_config.Config, events_config.Missing),
   subscriptions: List(events_ledger.Subscription),
   held: Option(Connected),
   streams: Streams,
 ) -> #(Option(Connected), Streams) {
-  let #(_, server) = context.pair
   let now = albedo_clock.system_ms()
+  let #(subscriptions, stale) = case config {
+    Ok(config) ->
+      bound(context, config, subscriptions)
+      |> list.partition(fn(sub) { sub.fingerprint == config.fingerprint })
+    Error(_) -> #(subscriptions, [])
+  }
+  // A filter's pending batch or a backoff leaves one undue, but it was saved
+  // against another server all the same.
+  fail(context.host, stale, client.Invalid(events_ledger.configuration_changed))
+  let #(held, streams, closed) = current(context, config, held, streams)
   let streams = kept(streams, subscriptions, now)
-  let due = list.filter(subscriptions, needs_network(_, held, streams, now))
-  case due {
-    [] -> #(held, streams)
-    _ ->
-      case context.seams.config(server) {
-        Error(reason) -> {
-          fail(context.host, due, client.Lost(reason))
-          close(held)
-          #(None, broken(context, streams))
-        }
-        Ok(config) -> serve(context, config, subscriptions, due, held, streams)
-      }
+  let due =
+    list.filter(subscriptions, fn(sub) {
+      needs_network(sub, held, streams, now)
+      || { list.contains(closed, sub.id) && reopens(sub, now) }
+    })
+  case due, config {
+    [], _ -> #(held, streams)
+    _, Error(missing) -> {
+      fail(context.host, due, client.Lost(events_config.missing_text(missing)))
+      close(held)
+      #(None, broken(context, streams))
+    }
+    _, Ok(config) -> serve(context, config, subscriptions, due, held, streams)
+  }
+}
+
+/// `subscriptions`, each unbound one that moved here bound to the server
+/// `config` reads, as a fresh subscribe would save it. One that cannot be
+/// bound now is left out of this pass.
+fn bound(
+  context: Context,
+  config: events_config.Config,
+  subscriptions: List(events_ledger.Subscription),
+) -> List(events_ledger.Subscription) {
+  list.filter_map(subscriptions, fn(sub) {
+    case sub.fingerprint == events_ledger.unbound {
+      False -> Ok(sub)
+      True ->
+        events_ledger.bind(context.host.storage, sub, config.fingerprint)
+        |> result.replace_error(Nil)
+    }
+  })
+}
+
+/// The connection and streams that still serve the server as `config` reads
+/// it now, and the subscriptions whose streams closed. A connection opened
+/// for another definition closes with its streams, so their subscriptions
+/// open again at once over the connection `connect` opens in its place.
+fn current(
+  context: Context,
+  config: Result(events_config.Config, events_config.Missing),
+  held: Option(Connected),
+  streams: Streams,
+) -> #(Option(Connected), Streams, List(String)) {
+  case config, held {
+    Ok(config), Some(connection) if connection.definition != config.connection -> {
+      dict.each(streams, fn(_, streaming) {
+        events_wire.close(streaming.stream, "the MCP server changed")
+        lost(context, streaming)
+      })
+      close(held)
+      #(None, dict.new(), dict.keys(streams))
+    }
+    _, _ -> #(held, streams, [])
   }
 }
 
@@ -614,8 +786,8 @@ fn delivery(
   |> result.try(events_wire.delivery)
 }
 
-/// Serve the subscriptions that need the network and whose saved fingerprint
-/// still matches `config`. Once connected, every push subscription without a
+/// Serve the subscriptions that need the network, each saved against the
+/// server `config` reads. Once connected, every push subscription without a
 /// stream that can open again does, so a new connection takes all of them.
 fn serve(
   context: Context,
@@ -626,34 +798,19 @@ fn serve(
   streams: Streams,
 ) -> #(Option(Connected), Streams) {
   let #(_, server) = context.pair
-  let #(matching, stale) =
-    list.partition(due, fn(sub) { sub.fingerprint == config.fingerprint })
-  fail(context.host, stale, client.Invalid(events_ledger.configuration_changed))
-  case matching {
-    [] -> #(held, streams)
-    _ -> {
-      let names = list.map(matching, fn(sub) { sub.name })
-      case
-        leased(context.manager, fn() {
-          connect(context, server, config, held, names)
-        })
-      {
-        Error(Nil) -> #(held, streams)
-        Ok(Error(failure)) -> {
-          fail(context.host, matching, failure)
-          #(None, broken(context, streams))
-        }
-        Ok(Ok(connection)) ->
-          serve_connected(
-            context,
-            config,
-            subscriptions,
-            held,
-            streams,
-            connection,
-          )
-      }
+  let names = list.map(due, fn(sub) { sub.name })
+  case
+    leased(context.manager, fn() {
+      connect(context, server.server, config, held, names)
+    })
+  {
+    Error(Nil) -> #(held, streams)
+    Ok(Error(failure)) -> {
+      fail(context.host, due, failure)
+      #(None, broken(context, streams))
     }
+    Ok(Ok(connection)) ->
+      serve_connected(context, subscriptions, held, streams, connection)
   }
 }
 
@@ -661,7 +818,6 @@ fn serve(
 /// forgetting the streams of a connection it replaced.
 fn serve_connected(
   context: Context,
-  config: events_config.Config,
   subscriptions: List(events_ledger.Subscription),
   held: Option(Connected),
   streams: Streams,
@@ -673,10 +829,7 @@ fn serve_connected(
   }
   let now = albedo_clock.system_ms()
   let wanted =
-    list.filter(subscriptions, fn(sub) {
-      sub.fingerprint == config.fingerprint
-      && needs_network(sub, Some(connection), streams, now)
-    })
+    list.filter(subscriptions, needs_network(_, Some(connection), streams, now))
   serve_each(context, connection, wanted, streams)
 }
 
@@ -832,7 +985,7 @@ fn connect(
   names: List(String),
 ) -> Result(Connected, client.Failure) {
   case held {
-    Some(connection) if connection.fingerprint == config.fingerprint ->
+    Some(connection) if connection.definition == config.connection ->
       case process.is_alive(endpoint.pid(connection.endpoint)) {
         True -> refresh_if_stale(connection, names)
         False -> open(context, server, config)
@@ -870,7 +1023,7 @@ fn open(
   arm_changes(opened, changed)
   case events_wire.list(opened.client, opened.call_timeout) {
     Ok(descriptors) ->
-      Ok(Connected(config.fingerprint, opened, descriptors, changed))
+      Ok(Connected(config.connection, opened, descriptors, changed))
     Error(failure) -> {
       endpoint.close(opened)
       Error(failure)
@@ -1242,7 +1395,7 @@ fn settle(
       False
     }
     Ok(batch) ->
-      case context.seams.standing(sub.session) {
+      case context.seams.standing(sub.session, sub.source) {
         Suspended | Ended -> False
         Polling ->
           case

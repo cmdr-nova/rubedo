@@ -1,4 +1,5 @@
 import albedo_sqlite
+import albedo_sqlite/identifier
 import albedo_sqlite/marmot_script
 import albedo_sqlite/schema
 import gleam/dynamic/decode
@@ -8,20 +9,14 @@ import sqlight
 /// Shared return type for queries in this directory:
 ///   src/albedo_ext_mcp/events/sql/due_pairs.sql
 pub type DuePairRow {
-  DuePairRow(session: String, server: String)
+  DuePairRow(session: String, source: String, server: String)
 }
 
 /// Shared return type for queries in this directory:
-///   src/albedo_ext_mcp/events/sql/clear_filter.sql
-///   src/albedo_ext_mcp/events/sql/hold_pending.sql
 ///   src/albedo_ext_mcp/events/sql/identity.sql
-///   src/albedo_ext_mcp/events/sql/insert.sql
-///   src/albedo_ext_mcp/events/sql/keep_alive.sql
 ///   src/albedo_ext_mcp/events/sql/list.sql
 ///   src/albedo_ext_mcp/events/sql/owned.sql
 ///   src/albedo_ext_mcp/events/sql/polling.sql
-///   src/albedo_ext_mcp/events/sql/resume.sql
-///   src/albedo_ext_mcp/events/sql/set_filter.sql
 pub type SubscriptionRow {
   SubscriptionRow(
     id: String,
@@ -43,13 +38,15 @@ pub type SubscriptionRow {
     filtered: Int,
     filter: Option(String),
     pending: Option(String),
+    source: String,
   )
 }
 
 fn due_pair_row_decoder() -> decode.Decoder(DuePairRow) {
   use session <- decode.field(0, decode.string)
-  use server <- decode.field(1, decode.string)
-  decode.success(DuePairRow(session:, server:))
+  use source <- decode.field(1, decode.string)
+  use server <- decode.field(2, decode.string)
+  decode.success(DuePairRow(session:, source:, server:))
 }
 
 fn subscription_row_decoder() -> decode.Decoder(SubscriptionRow) {
@@ -72,6 +69,7 @@ fn subscription_row_decoder() -> decode.Decoder(SubscriptionRow) {
   use filtered <- decode.field(16, decode.int)
   use filter <- decode.field(17, decode.optional(decode.string))
   use pending <- decode.field(18, decode.optional(decode.string))
+  use source <- decode.field(19, decode.string)
   decode.success(SubscriptionRow(
     id:,
     session:,
@@ -92,6 +90,7 @@ fn subscription_row_decoder() -> decode.Decoder(SubscriptionRow) {
     filtered:,
     filter:,
     pending:,
+    source:,
   ))
 }
 
@@ -123,6 +122,7 @@ pub fn add_filter_columns(
 /// Generated from src/albedo_ext_mcp/events/sql/advance.sql
 pub fn advance(
   db db: sqlight.Connection,
+  table table: identifier.Identifier,
   cursor cursor: Option(String),
   next_at next_at: Int,
   truncated truncated: Int,
@@ -132,7 +132,9 @@ pub fn advance(
   session session: String,
 ) -> Result(List(String), String) {
   albedo_sqlite.rows(
-    "UPDATE mcp_event_subscriptions SET cursor=@cursor,next_at=@next_at,failures=0,detail=NULL,truncated=@truncated,seen=@seen,seen_bytes=@seen_bytes,pending=NULL WHERE id=@id AND session=@session RETURNING id",
+    "UPDATE "
+      <> identifier.sql(table)
+      <> " SET cursor=@cursor,next_at=@next_at,failures=0,detail=NULL,truncated=@truncated,seen=@seen,seen_bytes=@seen_bytes,pending=NULL WHERE id=@id AND session=@session RETURNING id",
     on: db,
     with: [
       sqlight.nullable(sqlight.text, cursor),
@@ -147,18 +149,39 @@ pub fn advance(
   )
 }
 
+/// Generated from src/albedo_ext_mcp/events/sql/bind.sql
+pub fn bind(
+  db db: sqlight.Connection,
+  table table: identifier.Identifier,
+  fingerprint fingerprint: String,
+  id id: String,
+  session session: String,
+) -> Result(List(String), String) {
+  albedo_sqlite.rows(
+    "UPDATE "
+      <> identifier.sql(table)
+      <> " SET fingerprint=@fingerprint WHERE id=@id AND session=@session AND fingerprint='' RETURNING id",
+    on: db,
+    with: [sqlight.text(fingerprint), sqlight.text(id), sqlight.text(session)],
+    expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
 /// Generated from src/albedo_ext_mcp/events/sql/clear_filter.sql
 pub fn clear_filter(
   db db: sqlight.Connection,
+  table table: identifier.Identifier,
   now now: Int,
   id id: String,
   session session: String,
-) -> Result(List(SubscriptionRow), String) {
+) -> Result(List(String), String) {
   albedo_sqlite.rows(
-    "UPDATE mcp_event_subscriptions SET filtered=0,filter=NULL,pending=NULL,next_at=MIN(next_at,@now),truncated=CASE WHEN pending IS NOT NULL AND cursor IS NULL THEN 1 ELSE truncated END WHERE id=@id AND session=@session RETURNING id AS id,session AS session,server AS server,fingerprint AS fingerprint,name AS name,arguments AS arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending",
+    "UPDATE "
+      <> identifier.sql(table)
+      <> " SET filtered=0,filter=NULL,pending=NULL,next_at=MIN(next_at,@now),truncated=CASE WHEN pending IS NOT NULL AND cursor IS NULL THEN 1 ELSE truncated END WHERE id=@id AND session=@session RETURNING id",
     on: db,
     with: [sqlight.int(now), sqlight.text(id), sqlight.text(session)],
-    expecting: subscription_row_decoder(),
+    expecting: decode.field(0, decode.string, decode.success),
   )
 }
 
@@ -168,7 +191,7 @@ pub fn due_pairs(
   now now: Int,
 ) -> Result(List(DuePairRow), String) {
   albedo_sqlite.rows(
-    "SELECT DISTINCT session AS session,server AS server FROM mcp_event_subscriptions WHERE status='active' AND next_at<=@now ORDER BY session,server LIMIT 4096",
+    "SELECT DISTINCT session,source,server FROM ( SELECT 'configured' AS source,id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending FROM mcp_event_subscriptions UNION ALL SELECT 'editor' AS source,id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending FROM mcp_editor_event_subscriptions ) AS subscriptions WHERE status='active' AND next_at<=@now ORDER BY session,source,server LIMIT 4096",
     on: db,
     with: [sqlight.int(now)],
     expecting: due_pair_row_decoder(),
@@ -178,14 +201,17 @@ pub fn due_pairs(
 /// Generated from src/albedo_ext_mcp/events/sql/hold_pending.sql
 pub fn hold_pending(
   db db: sqlight.Connection,
+  table table: identifier.Identifier,
   pending pending: Option(String),
   next_at next_at: Int,
   truncated truncated: Int,
   id id: String,
   session session: String,
-) -> Result(List(SubscriptionRow), String) {
+) -> Result(List(String), String) {
   albedo_sqlite.rows(
-    "UPDATE mcp_event_subscriptions SET pending=@pending,next_at=@next_at,truncated=@truncated WHERE id=@id AND session=@session RETURNING id AS id,session AS session,server AS server,fingerprint AS fingerprint,name AS name,arguments AS arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending",
+    "UPDATE "
+      <> identifier.sql(table)
+      <> " SET pending=@pending,next_at=@next_at,truncated=@truncated,detail=NULL WHERE id=@id AND session=@session RETURNING id",
     on: db,
     with: [
       sqlight.nullable(sqlight.text, pending),
@@ -194,7 +220,7 @@ pub fn hold_pending(
       sqlight.text(id),
       sqlight.text(session),
     ],
-    expecting: subscription_row_decoder(),
+    expecting: decode.field(0, decode.string, decode.success),
   )
 }
 
@@ -202,15 +228,17 @@ pub fn hold_pending(
 pub fn identity(
   db db: sqlight.Connection,
   session session: String,
+  source source: String,
   server server: String,
   name name: String,
   arguments arguments: String,
 ) -> Result(List(SubscriptionRow), String) {
   albedo_sqlite.rows(
-    "SELECT id AS id,session AS session,server AS server,fingerprint AS fingerprint,name AS name,arguments AS arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending FROM mcp_event_subscriptions WHERE session=@session AND server=@server AND name=@name AND arguments=@arguments",
+    "SELECT id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending,source FROM ( SELECT 'configured' AS source,id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending FROM mcp_event_subscriptions UNION ALL SELECT 'editor' AS source,id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending FROM mcp_editor_event_subscriptions ) AS subscriptions WHERE session=@session AND source=@source AND server=@server AND name=@name AND arguments=@arguments",
     on: db,
     with: [
       sqlight.text(session),
+      sqlight.text(source),
       sqlight.text(server),
       sqlight.text(name),
       sqlight.text(arguments),
@@ -233,6 +261,7 @@ pub fn initialise_schema(db db: sqlight.Connection) -> Result(Nil, String) {
 /// Generated from src/albedo_ext_mcp/events/sql/insert.sql
 pub fn insert(
   db db: sqlight.Connection,
+  table table: identifier.Identifier,
   id id: String,
   session session: String,
   server server: String,
@@ -246,9 +275,11 @@ pub fn insert(
   created_at created_at: Int,
   per_session per_session: Int,
   overall overall: Int,
-) -> Result(List(SubscriptionRow), String) {
+) -> Result(List(String), String) {
   albedo_sqlite.rows(
-    "INSERT INTO mcp_event_subscriptions(id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at) SELECT @id,@session,@server,@fingerprint,@name,@arguments,@cursor,@max_age_ms,@next_at,0,'active',NULL,@truncated,'[]',2,@created_at WHERE (SELECT count(*) FROM mcp_event_subscriptions WHERE session=@session) < @per_session AND (SELECT count(*) FROM mcp_event_subscriptions) < @overall RETURNING id AS id,session AS session,server AS server,fingerprint AS fingerprint,name AS name,arguments AS arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending",
+    "INSERT INTO "
+      <> identifier.sql(table)
+      <> " (id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at) SELECT @id,@session,@server,@fingerprint,@name,@arguments,@cursor,@max_age_ms,@next_at,0,'active',NULL,@truncated,'[]',2,@created_at WHERE (SELECT count(*) FROM ( SELECT 'configured' AS source,id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending FROM mcp_event_subscriptions UNION ALL SELECT 'editor' AS source,id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending FROM mcp_editor_event_subscriptions ) AS subscriptions WHERE session=@session) < @per_session AND (SELECT count(*) FROM ( SELECT 'configured' AS source,id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending FROM mcp_event_subscriptions UNION ALL SELECT 'editor' AS source,id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending FROM mcp_editor_event_subscriptions ) AS subscriptions) < @overall RETURNING id",
     on: db,
     with: [
       sqlight.text(id),
@@ -265,22 +296,25 @@ pub fn insert(
       sqlight.int(per_session),
       sqlight.int(overall),
     ],
-    expecting: subscription_row_decoder(),
+    expecting: decode.field(0, decode.string, decode.success),
   )
 }
 
 /// Generated from src/albedo_ext_mcp/events/sql/keep_alive.sql
 pub fn keep_alive(
   db db: sqlight.Connection,
+  table table: identifier.Identifier,
   next_at next_at: Int,
   id id: String,
   session session: String,
-) -> Result(List(SubscriptionRow), String) {
+) -> Result(List(String), String) {
   albedo_sqlite.rows(
-    "UPDATE mcp_event_subscriptions SET next_at=@next_at WHERE id=@id AND session=@session AND status='active' RETURNING id AS id,session AS session,server AS server,fingerprint AS fingerprint,name AS name,arguments AS arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending",
+    "UPDATE "
+      <> identifier.sql(table)
+      <> " SET next_at=@next_at,detail=NULL WHERE id=@id AND session=@session AND status='active' RETURNING id",
     on: db,
     with: [sqlight.int(next_at), sqlight.text(id), sqlight.text(session)],
-    expecting: subscription_row_decoder(),
+    expecting: decode.field(0, decode.string, decode.success),
   )
 }
 
@@ -288,11 +322,12 @@ pub fn keep_alive(
 pub fn list(
   db db: sqlight.Connection,
   session session: String,
+  source source: String,
 ) -> Result(List(SubscriptionRow), String) {
   albedo_sqlite.rows(
-    "SELECT id AS id,session AS session,server AS server,fingerprint AS fingerprint,name AS name,arguments AS arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending FROM mcp_event_subscriptions WHERE session=@session ORDER BY created_at,id LIMIT 1024",
+    "SELECT id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending,source FROM ( SELECT 'configured' AS source,id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending FROM mcp_event_subscriptions UNION ALL SELECT 'editor' AS source,id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending FROM mcp_editor_event_subscriptions ) AS subscriptions WHERE session=@session AND source=@source ORDER BY created_at,id LIMIT 1024",
     on: db,
-    with: [sqlight.text(session)],
+    with: [sqlight.text(session), sqlight.text(source)],
     expecting: subscription_row_decoder(),
   )
 }
@@ -300,11 +335,14 @@ pub fn list(
 /// Generated from src/albedo_ext_mcp/events/sql/mark_gap.sql
 pub fn mark_gap(
   db db: sqlight.Connection,
+  table table: identifier.Identifier,
   id id: String,
   session session: String,
 ) -> Result(List(String), String) {
   albedo_sqlite.rows(
-    "UPDATE mcp_event_subscriptions SET truncated=1 WHERE id=@id AND session=@session AND status='active' RETURNING id",
+    "UPDATE "
+      <> identifier.sql(table)
+      <> " SET truncated=1 WHERE id=@id AND session=@session AND status='active' RETURNING id",
     on: db,
     with: [sqlight.text(id), sqlight.text(session)],
     expecting: decode.field(0, decode.string, decode.success),
@@ -318,7 +356,7 @@ pub fn owned(
   session session: String,
 ) -> Result(List(SubscriptionRow), String) {
   albedo_sqlite.rows(
-    "SELECT id AS id,session AS session,server AS server,fingerprint AS fingerprint,name AS name,arguments AS arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending FROM mcp_event_subscriptions WHERE id=@id AND session=@session",
+    "SELECT id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending,source FROM ( SELECT 'configured' AS source,id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending FROM mcp_event_subscriptions UNION ALL SELECT 'editor' AS source,id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending FROM mcp_editor_event_subscriptions ) AS subscriptions WHERE id=@id AND session=@session",
     on: db,
     with: [sqlight.text(id), sqlight.text(session)],
     expecting: subscription_row_decoder(),
@@ -328,6 +366,7 @@ pub fn owned(
 /// Generated from src/albedo_ext_mcp/events/sql/pause.sql
 pub fn pause(
   db db: sqlight.Connection,
+  table table: identifier.Identifier,
   failures failures: Int,
   next_at next_at: Int,
   detail detail: Option(String),
@@ -335,7 +374,9 @@ pub fn pause(
   session session: String,
 ) -> Result(List(String), String) {
   albedo_sqlite.rows(
-    "UPDATE mcp_event_subscriptions SET status='paused',failures=@failures,next_at=@next_at,detail=@detail WHERE id=@id AND session=@session RETURNING id",
+    "UPDATE "
+      <> identifier.sql(table)
+      <> " SET status='paused',failures=@failures,next_at=@next_at,detail=@detail WHERE id=@id AND session=@session RETURNING id",
     on: db,
     with: [
       sqlight.int(failures),
@@ -352,24 +393,43 @@ pub fn pause(
 pub fn polling(
   db db: sqlight.Connection,
   session session: String,
+  source source: String,
   server server: String,
 ) -> Result(List(SubscriptionRow), String) {
   albedo_sqlite.rows(
-    "SELECT id AS id,session AS session,server AS server,fingerprint AS fingerprint,name AS name,arguments AS arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending FROM mcp_event_subscriptions WHERE session=@session AND server=@server AND status='active' ORDER BY created_at,id LIMIT 1024",
+    "SELECT id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending,source FROM ( SELECT 'configured' AS source,id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending FROM mcp_event_subscriptions UNION ALL SELECT 'editor' AS source,id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending FROM mcp_editor_event_subscriptions ) AS subscriptions WHERE session=@session AND source=@source AND server=@server AND status='active' ORDER BY created_at,id LIMIT 1024",
     on: db,
-    with: [sqlight.text(session), sqlight.text(server)],
+    with: [sqlight.text(session), sqlight.text(source), sqlight.text(server)],
     expecting: subscription_row_decoder(),
+  )
+}
+
+/// Generated from src/albedo_ext_mcp/events/sql/reattach.sql
+pub fn reattach(
+  db db: sqlight.Connection,
+  now now: Int,
+  session session: String,
+  detail detail: String,
+) -> Result(List(String), String) {
+  albedo_sqlite.rows(
+    "UPDATE mcp_editor_event_subscriptions SET next_at=@now WHERE session=@session AND status='active' AND detail=@detail RETURNING server",
+    on: db,
+    with: [sqlight.int(now), sqlight.text(session), sqlight.text(detail)],
+    expecting: decode.field(0, decode.string, decode.success),
   )
 }
 
 /// Generated from src/albedo_ext_mcp/events/sql/remove.sql
 pub fn remove(
   db db: sqlight.Connection,
+  table table: identifier.Identifier,
   id id: String,
   session session: String,
 ) -> Result(List(String), String) {
   albedo_sqlite.rows(
-    "DELETE FROM mcp_event_subscriptions WHERE id=@id AND session=@session RETURNING id",
+    "DELETE FROM "
+      <> identifier.sql(table)
+      <> " WHERE id=@id AND session=@session RETURNING id",
     on: db,
     with: [sqlight.text(id), sqlight.text(session)],
     expecting: decode.field(0, decode.string, decode.success),
@@ -379,10 +439,13 @@ pub fn remove(
 /// Generated from src/albedo_ext_mcp/events/sql/remove_session.sql
 pub fn remove_session(
   db db: sqlight.Connection,
+  table table: identifier.Identifier,
   session session: String,
 ) -> Result(List(String), String) {
   albedo_sqlite.rows(
-    "DELETE FROM mcp_event_subscriptions WHERE session=@session RETURNING id",
+    "DELETE FROM "
+      <> identifier.sql(table)
+      <> " WHERE session=@session RETURNING id",
     on: db,
     with: [sqlight.text(session)],
     expecting: decode.field(0, decode.string, decode.success),
@@ -392,21 +455,25 @@ pub fn remove_session(
 /// Generated from src/albedo_ext_mcp/events/sql/resume.sql
 pub fn resume(
   db db: sqlight.Connection,
+  table table: identifier.Identifier,
   next_at next_at: Int,
   id id: String,
   session session: String,
-) -> Result(List(SubscriptionRow), String) {
+) -> Result(List(String), String) {
   albedo_sqlite.rows(
-    "UPDATE mcp_event_subscriptions SET status='active',failures=0,detail=NULL,next_at=@next_at WHERE id=@id AND session=@session AND status='paused' RETURNING id AS id,session AS session,server AS server,fingerprint AS fingerprint,name AS name,arguments AS arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending",
+    "UPDATE "
+      <> identifier.sql(table)
+      <> " SET status='active',failures=0,detail=NULL,next_at=@next_at WHERE id=@id AND session=@session AND status='paused' RETURNING id",
     on: db,
     with: [sqlight.int(next_at), sqlight.text(id), sqlight.text(session)],
-    expecting: subscription_row_decoder(),
+    expecting: decode.field(0, decode.string, decode.success),
   )
 }
 
 /// Generated from src/albedo_ext_mcp/events/sql/retry.sql
 pub fn retry(
   db db: sqlight.Connection,
+  table table: identifier.Identifier,
   failures failures: Int,
   next_at next_at: Int,
   detail detail: Option(String),
@@ -414,7 +481,9 @@ pub fn retry(
   session session: String,
 ) -> Result(List(String), String) {
   albedo_sqlite.rows(
-    "UPDATE mcp_event_subscriptions SET failures=@failures,next_at=@next_at,detail=@detail WHERE id=@id AND session=@session AND status='active' RETURNING id",
+    "UPDATE "
+      <> identifier.sql(table)
+      <> " SET failures=@failures,next_at=@next_at,detail=@detail WHERE id=@id AND session=@session AND status='active' RETURNING id",
     on: db,
     with: [
       sqlight.int(failures),
@@ -430,7 +499,7 @@ pub fn retry(
 /// Generated from src/albedo_ext_mcp/events/sql/sessions.sql
 pub fn sessions(db db: sqlight.Connection) -> Result(List(String), String) {
   albedo_sqlite.rows(
-    "SELECT DISTINCT session FROM mcp_event_subscriptions ORDER BY session LIMIT 4096",
+    "SELECT DISTINCT session FROM ( SELECT 'configured' AS source,id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending FROM mcp_event_subscriptions UNION ALL SELECT 'editor' AS source,id,session,server,fingerprint,name,arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending FROM mcp_editor_event_subscriptions ) AS subscriptions ORDER BY session LIMIT 4096",
     on: db,
     with: [],
     expecting: decode.field(0, decode.string, decode.success),
@@ -440,18 +509,53 @@ pub fn sessions(db db: sqlight.Connection) -> Result(List(String), String) {
 /// Generated from src/albedo_ext_mcp/events/sql/set_filter.sql
 pub fn set_filter(
   db db: sqlight.Connection,
+  table table: identifier.Identifier,
   filter filter: Option(String),
   id id: String,
   session session: String,
-) -> Result(List(SubscriptionRow), String) {
+) -> Result(List(String), String) {
   albedo_sqlite.rows(
-    "UPDATE mcp_event_subscriptions SET filtered=1,filter=@filter WHERE id=@id AND session=@session RETURNING id AS id,session AS session,server AS server,fingerprint AS fingerprint,name AS name,arguments AS arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending",
+    "UPDATE "
+      <> identifier.sql(table)
+      <> " SET filtered=1,filter=@filter WHERE id=@id AND session=@session RETURNING id",
     on: db,
     with: [
       sqlight.nullable(sqlight.text, filter),
       sqlight.text(id),
       sqlight.text(session),
     ],
-    expecting: subscription_row_decoder(),
+    expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
+/// Generated from src/albedo_ext_mcp/events/sql/unbind_moved.sql
+pub fn unbind_moved(
+  db db: sqlight.Connection,
+  detail detail: String,
+  session session: String,
+) -> Result(List(String), String) {
+  albedo_sqlite.rows(
+    "UPDATE mcp_editor_event_subscriptions SET fingerprint='',detail=CASE WHEN status='active' THEN @detail ELSE detail END WHERE session=@session RETURNING id",
+    on: db,
+    with: [sqlight.text(detail), sqlight.text(session)],
+    expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
+/// Generated from src/albedo_ext_mcp/events/sql/wait.sql
+pub fn wait(
+  db db: sqlight.Connection,
+  table table: identifier.Identifier,
+  detail detail: String,
+  session session: String,
+  server server: String,
+) -> Result(List(String), String) {
+  albedo_sqlite.rows(
+    "UPDATE "
+      <> identifier.sql(table)
+      <> " SET detail=@detail WHERE session=@session AND server=@server AND status='active' AND fingerprint<>'' AND detail IS NOT @detail RETURNING id",
+    on: db,
+    with: [sqlight.text(detail), sqlight.text(session), sqlight.text(server)],
+    expecting: decode.field(0, decode.string, decode.success),
   )
 }

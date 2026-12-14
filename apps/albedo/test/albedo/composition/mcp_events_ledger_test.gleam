@@ -15,6 +15,7 @@ import albedo_clock
 import albedo_ext_mcp/client
 import albedo_ext_mcp/events_ledger as ledger
 import albedo_ext_mcp/events_wire
+import albedo_ext_mcp/origin
 import albedo_model
 import albedo_property
 import albedo_sdk/generated/sql/extension_sql
@@ -60,8 +61,13 @@ fn open(path: String) -> #(store.Store, storage.Storage) {
 
 /// The check the MCP extension supplies to `accept`.
 fn deliverable(scope: storage.Storage) -> ledger.Deliverable {
-  fn(connection, session) {
-    selection.deliverable_in(scope, connection, session, "mcp")
+  fn(connection, session, source) {
+    selection.deliverable_in(
+      scope,
+      connection,
+      session,
+      origin.extension(source),
+    )
   }
 }
 
@@ -115,6 +121,7 @@ fn subscribe(
   ledger.create(
     scope,
     owner,
+    origin.Configured,
     server,
     "fingerprint",
     "changed",
@@ -126,7 +133,7 @@ fn subscribe(
 }
 
 fn current(scope: storage.Storage) -> ledger.Subscription {
-  let assert Ok([sub]) = ledger.list(scope, session)
+  let assert Ok([sub]) = ledger.list(scope, session, origin.Configured)
   sub
 }
 
@@ -329,7 +336,7 @@ pub fn removed_moved_importing_and_stale_polls_cannot_post_test() -> Nil {
   assert bodies(db) == []
   case mode {
     0 -> {
-      assert ledger.list(scope, session) == Ok([])
+      assert ledger.list(scope, session, origin.Configured) == Ok([])
     }
     3 -> {
       assert current(scope).cursor == Some("advanced")
@@ -386,6 +393,150 @@ pub fn a_session_that_revoked_its_opt_in_takes_no_batch_test() -> Nil {
   assert store.close(db) == Ok(Nil)
 }
 
+/// An editor's server's batch is delivered while the session takes
+/// `editor-mcp`, whether or not it takes `mcp`, and a configured server's
+/// only while it takes `mcp`.
+pub fn an_editor_servers_batch_follows_the_editor_extension_test() -> Nil {
+  let #(db, scope) = open(":memory:")
+  create_session(db, session)
+  let create = fn(source) {
+    ledger.create(
+      scope,
+      session,
+      source,
+      "server",
+      "fingerprint",
+      "changed",
+      "{}",
+      None,
+      batch([], "start", False),
+      ledger.default_limits(),
+    )
+  }
+  let assert Ok(_) = create(origin.Editor)
+  let assert Ok(_) = create(origin.Configured)
+  let accept = fn(source, cursor) {
+    let assert Ok([sub]) = ledger.list(scope, session, source)
+    ledger.accept(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      sub,
+      batch([occurrence(cursor)], cursor, False),
+    )
+  }
+  // Only `mcp` is on: the editor's batch waits.
+  assert accept(origin.Editor, "e1") == Ok(ledger.Skipped)
+  assert accept(origin.Configured, "c1") == Ok(ledger.Handled)
+  // Only `editor-mcp` is on: the configured server's batch waits.
+  let assert Ok(_) = store_fixture.publish_defaults(db, ["editor-mcp"])
+  assert accept(origin.Editor, "e2") == Ok(ledger.Handled)
+  assert accept(origin.Configured, "c2") == Ok(ledger.Skipped)
+  assert store.close(db) == Ok(Nil)
+}
+
+/// The ids of the subscriptions `table` keeps.
+fn ids_in(db: store.Store, table: String) -> List(String) {
+  let assert Ok(ids) =
+    store_fixture.read(
+      db,
+      "SELECT id FROM " <> table <> " ORDER BY id",
+      [],
+      decode.field(0, decode.string, decode.success),
+    )
+  ids
+}
+
+fn create_from(
+  scope: storage.Storage,
+  source: origin.Source,
+  server: String,
+  limits: ledger.Limits,
+) -> Result(ledger.Subscription, String) {
+  ledger.create(
+    scope,
+    session,
+    source,
+    server,
+    "fingerprint",
+    "changed",
+    "{}",
+    None,
+    batch([], "start", False),
+    limits,
+  )
+}
+
+/// An editor's subscription is kept in the editor table and a configured
+/// server's in the configured one. A subscribe is never answered with the
+/// other source's row, and every write on a row stays in its table.
+pub fn each_source_keeps_its_subscriptions_in_its_own_table_test() -> Nil {
+  let #(db, scope) = open(":memory:")
+  create_session(db, session)
+  let assert Ok(_) = store_fixture.publish_defaults(db, ["mcp", "editor-mcp"])
+  let create = create_from(scope, _, "server", ledger.default_limits())
+  let assert Ok(editor) = create(origin.Editor)
+  let assert Ok(configured) = create(origin.Configured)
+  assert editor.source == origin.Editor
+  assert configured.source == origin.Configured
+  assert editor.id != configured.id
+  assert create(origin.Editor) == Ok(editor)
+  assert create(origin.Configured) == Ok(configured)
+  assert ids_in(db, "mcp_editor_event_subscriptions") == [editor.id]
+  assert ids_in(db, "mcp_event_subscriptions") == [configured.id]
+  let assert Ok(filtered) =
+    ledger.set_filter(scope, session, editor.id, Some(filter_source()))
+  assert filtered.filtered
+  let assert Ok(cleared) = ledger.clear_filter(scope, session, editor.id)
+  assert cleared.source == origin.Editor
+  let assert Ok(alive) =
+    ledger.keep_alive(scope, cleared, albedo_clock.system_ms() + 1000)
+  assert ledger.accept(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      alive,
+      batch([occurrence("e1")], "editor-cursor", False),
+    )
+    == Ok(ledger.Handled)
+  let assert Ok([advanced]) = ledger.list(scope, session, origin.Editor)
+  assert advanced.cursor == Some("editor-cursor")
+  assert ledger.get(scope, session, configured.id) == Ok(Some(configured))
+  assert ledger.remove(scope, session, editor.id) == Ok(True)
+  assert ids_in(db, "mcp_editor_event_subscriptions") == []
+  assert ledger.list(scope, session, origin.Configured) == Ok([configured])
+  assert ledger.end_session(scope, session) == Ok(1)
+  assert store.close(db) == Ok(Nil)
+}
+
+/// A session's limit counts both sources' subscriptions, and so does the
+/// editor table's storage ceiling.
+pub fn limits_count_both_sources_test() -> Nil {
+  let #(db, scope) = open(":memory:")
+  create_session(db, session)
+  let create = fn(source, server) {
+    create_from(scope, source, server, ledger.Limits(2, 1024))
+  }
+  let assert Ok(_) = create(origin.Configured, "a")
+  let assert Ok(_) = create(origin.Editor, "b")
+  assert result.is_error(create(origin.Editor, "c"))
+  assert result.is_error(create(origin.Configured, "c"))
+  let assert Ok(Nil) =
+    store_fixture.write(
+      db,
+      "WITH RECURSIVE n(v) AS (SELECT 1 UNION ALL SELECT v+1 FROM n WHERE v<1022) INSERT INTO mcp_event_subscriptions(id,session,server,fingerprint,name,arguments,next_at,created_at) SELECT 'filled-'||v,?,'server','fingerprint','changed','{}',0,0 FROM n",
+      [sqlight.text(session)],
+    )
+  assert result.is_error(
+    store_fixture.write(
+      db,
+      "INSERT INTO mcp_editor_event_subscriptions(id,session,server,fingerprint,name,arguments,next_at,created_at) VALUES('overflow',?,'server','fingerprint','changed','{}',0,0)",
+      [sqlight.text(session)],
+    ),
+  )
+  assert store.close(db) == Ok(Nil)
+}
+
 pub fn limits_reserve_paused_entries_and_repeated_create_is_idempotent_test() -> Nil {
   use per_session <- albedo_property.run(12, qcheck.bounded_int(1, 4))
   let #(db, scope) = open(":memory:")
@@ -411,8 +562,9 @@ pub fn limits_reserve_paused_entries_and_repeated_create_is_idempotent_test() ->
   // The paused entries are never due; the new one is, once its wait passes.
   assert ledger.due_pairs(scope, 0) == Ok([])
   assert ledger.due_pairs(scope, albedo_clock.system_ms() + 60_000)
-    == Ok([#("second", "server")])
-  assert ledger.polling(scope, session, "server") == Ok([])
+    == Ok([#("second", origin.ConfiguredServer("server"))])
+  assert ledger.polling(scope, session, origin.ConfiguredServer("server"))
+    == Ok([])
   assert store.close(db) == Ok(Nil)
 }
 
@@ -593,6 +745,7 @@ pub fn bootstrap_gap_is_durable_and_bootstrap_occurrences_are_refused_test() -> 
     ledger.create(
       scope,
       session,
+      origin.Configured,
       "server",
       "fingerprint",
       "changed",
@@ -606,6 +759,7 @@ pub fn bootstrap_gap_is_durable_and_bootstrap_occurrences_are_refused_test() -> 
   assert result.is_error(ledger.create(
     scope,
     session,
+    origin.Configured,
     "other",
     "fingerprint",
     "changed",
@@ -647,6 +801,7 @@ pub fn arguments_and_replay_age_are_bounded_at_storage_admission_test() -> Nil {
     ledger.create(
       scope,
       session,
+      origin.Configured,
       "server",
       "fingerprint",
       "changed",
@@ -731,7 +886,7 @@ pub fn resume_keeps_the_cursor_and_refuses_another_configuration_test() -> Nil {
   assert resumed.failures == 0
   assert resumed.detail == None
   assert ledger.due_pairs(scope, albedo_clock.system_ms())
-    == Ok([#(session, "server")])
+    == Ok([#(session, origin.ConfiguredServer("server"))])
   assert store.close(db) == Ok(Nil)
 }
 
@@ -755,7 +910,7 @@ pub fn an_ended_session_frees_its_capacity_and_takes_no_late_reply_test() -> Nil
   assert result.is_error(subscribe(scope, "second", "server", "{}", limits))
   assert ledger.sessions(scope) == Ok([session])
   assert ledger.end_session(scope, session) == Ok(2)
-  assert ledger.list(scope, session) == Ok([])
+  assert ledger.list(scope, session, origin.Configured) == Ok([])
   let assert Ok(_) = subscribe(scope, "second", "server", "{}", limits)
   assert result.is_error(ledger.accept(
     scope,
@@ -778,6 +933,7 @@ pub fn a_type_without_replay_reports_no_gap_test() -> Nil {
     ledger.create(
       scope,
       session,
+      origin.Configured,
       "server",
       "fingerprint",
       "changed",
@@ -848,6 +1004,38 @@ fn filter_source() -> String {
 /// A filtered subscription holds its cursor and its batch until the kernel
 /// decides, and posts only the events the filter kept. A decision that
 /// arrives for a batch a later poll replaced is refused.
+/// A subscription that waited for its editor says so in `detail`; once a
+/// stream says it is alive again, or a filtered batch is held for its
+/// kernel, the detail says nothing stale.
+pub fn a_live_subscription_drops_the_wait_it_reported_test() -> Nil {
+  let #(db, scope) = open(":memory:")
+  create_session(db, session)
+  let assert Ok(sub) =
+    subscribe(scope, session, "server", "{}", ledger.default_limits())
+  let server = origin.ConfiguredServer("server")
+  let waited = fn() {
+    let assert Ok(Nil) = ledger.wait(scope, session, server, "waiting")
+    assert current(scope).detail == Some("waiting")
+  }
+  waited()
+  let assert Ok(alive) =
+    ledger.keep_alive(scope, current(scope), albedo_clock.system_ms() + 1000)
+  assert alive.detail == None
+  let assert Ok(_) =
+    ledger.set_filter(scope, session, sub.id, Some(filter_source()))
+  waited()
+  let assert Ok(ledger.Dispatch(_)) =
+    ledger.accept(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      current(scope),
+      batch([occurrence("a")], "first", False),
+    )
+  assert current(scope).detail == None
+  assert store.close(db) == Ok(Nil)
+}
+
 pub fn a_filter_holds_the_batch_until_the_kernel_decides_test() -> Nil {
   let #(db, scope) = open(":memory:")
   create_session(db, session)
@@ -981,7 +1169,8 @@ pub fn a_held_batch_is_redispatched_after_its_horizon_test() -> Nil {
   let held = current(scope)
   let first_nonce = nonce_of(json.to_string(first))
   assert ledger.due_pairs(scope, held.next_at - 1) == Ok([])
-  assert ledger.due_pairs(scope, held.next_at) == Ok([#(session, "server")])
+  assert ledger.due_pairs(scope, held.next_at)
+    == Ok([#(session, origin.ConfiguredServer("server"))])
   let assert Ok(ledger.Dispatch(second)) =
     ledger.accept(
       scope,
@@ -1043,6 +1232,7 @@ fn held_without_replay(
     ledger.create(
       scope,
       session,
+      origin.Configured,
       server,
       "fingerprint",
       "changed",
@@ -1365,7 +1555,7 @@ pub fn a_terminal_failure_pauses_and_posts_one_notice_test() -> Nil {
       client.Invalid("malformed result"),
     )
     == Error("the session's inbox is full")
-  let assert Ok([_, still]) = ledger.list(scope, session)
+  let assert Ok([_, still]) = ledger.list(scope, session, origin.Configured)
   assert still.status == ledger.Active
   assert store.close(db) == Ok(Nil)
 }
