@@ -339,6 +339,11 @@ pub fn isolated() -> Nil {
   let assert [_, ["hello"]] = prompts(peer)
   assert count(peer, "session/new") == 1
 
+  // A request outside a turn goes to the fallback profile, as its model.
+  let _ = session.generate_title(a.session)
+  assert titled(asked) == "plain-model"
+  io.println("titled")
+
   // A session that already has history gives it to the conversation the
   // agent opens, ahead of the first prompt.
   let b = begin(host, home, workspace, "b", "plain", "plain-model", None)
@@ -365,4 +370,13 @@ pub fn isolated() -> Nil {
   session.close(b.session)
   runtime.stop(host)
   list.each([workspace, peer], scratch.cleanup)
+}
+
+/// The model the next title request named.
+fn titled(asked: Subject(Asked)) -> String {
+  case process.receive(asked, 30_000) {
+    Ok(#(True, model)) -> model
+    Ok(#(False, _)) -> titled(asked)
+    Error(Nil) -> panic as "no title was asked for"
+  }
 }

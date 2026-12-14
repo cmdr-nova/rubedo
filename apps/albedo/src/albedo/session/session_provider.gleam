@@ -53,22 +53,119 @@ pub fn configured_client(
       )
     _ -> state
   }
-  use client <- result.try(
-    runtime.upstream(
-      state.host,
-      state.info.id,
-      state.home,
-      provider.name,
-      provider.extension,
-      state.info.model,
-      state.info.protocol,
-      state.info.effort,
-      state.info.fast,
-      state.info.cyber_access,
-    )
-    |> result.map_error(runtime.upstream_error_text),
+  use route <- result.map(route_through(
+    state.host,
+    state.home,
+    state.info,
+    provider,
+    state.info.effort,
+  ))
+  #(state, route.upstream)
+}
+
+/// Where a session's own model requests go: the saved profile they go
+/// through and are recorded under, with its model and protocol.
+pub type Route {
+  Route(
+    profile: String,
+    model: String,
+    protocol: albedo_types.Protocol,
+    upstream: extension.Upstream,
   )
-  Ok(#(state, client))
+}
+
+/// The route of the requests `info`'s session makes outside its turns, such
+/// as a title or a side question, with reasoning `effort`. It is the
+/// session's own profile and model, except for a profile whose turns an
+/// agent runs: that one's requests go to the fallback profile it names,
+/// with the fallback's model, and to an upstream that refuses each request
+/// when it names none.
+pub fn route(
+  host: runtime.Runtime,
+  home: String,
+  info: session_info.Info,
+  effort: option.Option(String),
+) -> Result(Route, String) {
+  use profile <- result.try(
+    case info.provider {
+      "" -> configuration.legacy(home)
+      name -> configuration.named(home, name)
+    }
+    |> result.map_error(configuration.explain),
+  )
+  route_through(host, home, info, profile, effort)
+}
+
+fn route_through(
+  host: runtime.Runtime,
+  home: String,
+  info: session_info.Info,
+  profile: configuration.Provider,
+  effort: option.Option(String),
+) -> Result(Route, String) {
+  use fallback <- result.try(case agent_run(host, info.id, profile) {
+    True -> agent_fallback(host, home, profile)
+    False -> Ok(option.None)
+  })
+  case fallback {
+    option.None ->
+      runtime.upstream(
+        host,
+        info.id,
+        home,
+        profile.name,
+        profile.extension,
+        info.model,
+        info.protocol,
+        effort,
+        info.fast,
+        info.cyber_access,
+      )
+      |> result.map(Route(profile.name, info.model, info.protocol, _))
+    // The fallback is asked as its own profile saves it; the session's
+    // effort, fast mode and access are the agent's to honour.
+    option.Some(other) ->
+      runtime.upstream(
+        host,
+        info.id,
+        home,
+        other.name,
+        other.extension,
+        other.model,
+        other.protocol,
+        option.then(effort, fn(_) { other.effort }),
+        False,
+        option.None,
+      )
+      |> result.map(Route(other.name, other.model, other.protocol, _))
+  }
+  |> result.map_error(runtime.upstream_error_text)
+}
+
+/// Whether an external agent runs the turns of `session` on `profile`: its
+/// extension launches one and the session enables it. A launch that cannot
+/// be resolved still makes the profile an agent's.
+fn agent_run(
+  host: runtime.Runtime,
+  session: String,
+  profile: configuration.Provider,
+) -> Bool {
+  runtime.agent_launch(host, session, profile) != Ok(option.None)
+}
+
+/// Whether an external agent runs the turns of `info`'s session. A session
+/// whose profile cannot be read has none.
+pub fn runs_agent(
+  host: runtime.Runtime,
+  home: String,
+  info: session_info.Info,
+) -> Bool {
+  case info.provider {
+    "" -> configuration.legacy(home)
+    name -> configuration.named(home, name)
+  }
+  |> result.map(agent_run(host, info.id, _))
+  |> result.unwrap(False)
 }
 
 /// The external agent that runs a session's turns, as its profile names it.

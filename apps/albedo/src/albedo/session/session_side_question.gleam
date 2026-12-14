@@ -7,6 +7,7 @@ import albedo/history/conversation
 import albedo/model_loop/loop
 import albedo/runtime
 import albedo/session/session_history
+import albedo/session/session_provider
 import albedo/session/session_run
 import albedo/session/side_question
 import albedo/session/turn
@@ -16,7 +17,6 @@ import albedo_bytes/ids
 import albedo_model as types
 import albedo_sdk/history
 import albedo_sdk/note
-import albedo_sdk/profiles as configuration
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/transcript
@@ -230,40 +230,19 @@ fn generate(
     0 -> Error("there is no conversation to ask about yet")
     _ -> Ok(Nil)
   })
+  use route <- result.try(session_provider.route(host, home, info, info.effort))
   use inputs <- result.try(session_history.entries_through(
     ledger,
     info.id,
-    info.provider,
-    info.protocol,
+    route.profile,
+    route.protocol,
     boundary.upper,
   ))
-  use profile <- result.try(
-    case info.provider {
-      "" -> configuration.legacy(home)
-      name -> configuration.named(home, name)
-    }
-    |> result.map_error(configuration.explain),
-  )
-  use upstream <- result.try(
-    runtime.upstream(
-      host,
-      info.id,
-      home,
-      profile.name,
-      profile.extension,
-      info.model,
-      info.protocol,
-      info.effort,
-      info.fast,
-      info.cyber_access,
-    )
-    |> result.map_error(runtime.upstream_error_text),
-  )
-  let upstream = session_run.stoppable(upstream, owner, stop)
+  let upstream = session_run.stoppable(route.upstream, owner, stop)
   use #(request, _) <- result.try(provider_request.rebuild(
     host,
     prepared,
-    info.model,
+    route.model,
     upstream.resolved_effort,
     pin,
     upstream,
@@ -295,7 +274,7 @@ fn generate(
       ledger,
       upstream,
       info.id,
-      profile.name,
+      route.profile,
       ids.random_hex(16),
       None,
     ),

@@ -1008,18 +1008,28 @@ pub fn start_background(
   case turn.running(state.activity) {
     Some(_) -> refused(state, "the session is busy")
     None ->
-      case session_provider.configured_client(state) {
-        Ok(#(primed, client)) ->
-          session_run.start_background(
-            primed,
-            client,
-            request,
-            prefix,
-            reply,
-            hooks.on_background_finished,
+      // The request repeats one a model was sent, and an agent's turns send
+      // none: its prompt cache is the agent's own.
+      case session_provider.runs_agent(state.host, state.home, state.info) {
+        True ->
+          refused(
+            state,
+            "this session's turns run through an external agent, which takes no background call",
           )
-          |> session_state.announce
-        Error(error) -> refused(state, error)
+        False ->
+          case session_provider.configured_client(state) {
+            Ok(#(primed, client)) ->
+              session_run.start_background(
+                primed,
+                client,
+                request,
+                prefix,
+                reply,
+                hooks.on_background_finished,
+              )
+              |> session_state.announce
+            Error(error) -> refused(state, error)
+          }
       }
   }
 }

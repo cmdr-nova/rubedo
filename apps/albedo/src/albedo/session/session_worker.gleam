@@ -17,6 +17,7 @@ import albedo/session/session_history
 import albedo/session/session_kernel_boot.{type BootMessages}
 import albedo/session/session_namespace
 import albedo/session/session_progress
+import albedo/session/session_provider
 import albedo/session/session_queue
 import albedo/session/session_run
 import albedo/session/session_salvage
@@ -687,6 +688,7 @@ fn compact(
       Some(_) -> Error("session must be idle to compact")
       None -> Ok(Nil)
     })
+    use _ <- result.try(native_history(state))
     use #(state, kernel, client) <- result.try(
       session_shared.prepare_submission(state),
     )
@@ -925,6 +927,19 @@ pub fn persist_compaction(
   }
 }
 
+/// Refuses work that summarizes the session's history with its own model
+/// when an external agent runs its turns: no model of the session's reads
+/// that history, and handing a summary to the agent is not built.
+fn native_history(state: State(message)) -> Result(Nil, String) {
+  use <- bool.guard(
+    when: session_provider.runs_agent(state.host, state.home, state.info),
+    return: Error(
+      "this session's turns run through an external agent, whose history albedo cannot compact or summarize yet",
+    ),
+  )
+  Ok(Nil)
+}
+
 /// Start the worker that summarizes the rows from `checkpoint` on, which must
 /// begin with a user message. Its history is just that tail.
 @internal
@@ -937,6 +952,9 @@ pub fn start_summary(
   signals: Signals(message),
 ) -> actor.Next(State(message), message) {
   let prepared = {
+    use _ <- result.try(
+      native_history(state) |> result.map_error(refusal.Unavailable),
+    )
     use #(state, kernel, client) <- result.try(
       session_shared.prepare_submission(state)
       |> result.map_error(refusal.Unavailable),
