@@ -338,7 +338,9 @@ one the editor gave an `Authorization` header
 so its servers still sign in. Any client may call them: a sign-in changes no
 session and serves every session of the workspace whose editor supplies that
 URL, and the daemon has one user, whose every authenticated client already
-controls every session.
+controls every session. The web's session view
+([web](web.md#editor-mcp-servers)) and the terminal's `/mcp` page
+([terminal](tui.md#mcp-servers)) offer both.
 
 [`http_acp`](../apps/albedo/src/albedo/http/http_acp.gleam) starts candidates
 with the installed `EditorMcpPlugin`. Both plugins respond while their

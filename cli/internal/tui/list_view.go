@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"math"
 	"slices"
 	"strings"
 
@@ -438,10 +439,20 @@ func paneTitle(name, description string, width int) []string {
 const factLabelW = 13
 
 // factRows is one labelled fact of a detail pane; a long value wraps under
-// itself.
+// itself, and past four rows it ends in an ellipsis.
 func factRows(label, value string, width int) []string {
+	return factRowsUpTo(label, value, width, 4)
+}
+
+// wholeFactRows is factRows that never cuts the value: for a path or a reason
+// the user must read to act on.
+func wholeFactRows(label, value string, width int) []string {
+	return factRowsUpTo(label, value, width, math.MaxInt)
+}
+
+func factRowsUpTo(label, value string, width, maxLines int) []string {
 	var lines []string
-	for i, l := range svWrap(value, max(1, width-factLabelW), 4) {
+	for i, l := range svWrap(value, max(1, width-factLabelW), maxLines) {
 		cell := strings.Repeat(" ", factLabelW)
 		if i == 0 {
 			cell = chrome.DefaultStyles.Muted.Render(chrome.Cell(label, factLabelW, false))

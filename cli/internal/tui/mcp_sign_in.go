@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"albedo/cli/internal/daemon"
@@ -13,15 +14,18 @@ import (
 )
 
 // An MCP server that asks for OAuth signs in through the daemon's browser
-// sign-in (PUT /auth/logins with provider mcp:<server>); the page opens the
+// sign-in (PUT /auth/logins with provider mcp:<server>, or for an editor's
+// server PUT /sessions/{id}/acp-mcp-sign-ins/{login_id}); the page opens the
 // authorize URL, shows it for a terminal without a browser, and polls until
 // the daemon has the tokens.
 
 const actionSignOut = "sign-out"
 
-// mcpSignIn is the browser sign-in in flight for one server.
+// mcpSignIn is the browser sign-in in flight for one server; Place is the
+// URL or origin and Workspace the workspace (an editor server's only) it was
+// started for, which a reload must still list.
 type mcpSignIn struct {
-	Server, ID, URL, Message string
+	Server, Place, Workspace, ID, URL, Message string
 }
 
 type mcpSignInStartedMsg struct {
@@ -49,17 +53,35 @@ func canSignIn(item capabilityItem) bool {
 
 func (m *CapabilityPageModel) startSignIn(item capabilityItem) (CapabilityPageModel, tea.Cmd) {
 	m.Error, m.Notice = "", ""
-	m.setSignIn(&mcpSignIn{Server: item.ID, Message: "starting the sign-in"})
-	conn, name := m.Conn, item.ID
+	m.setSignIn(&mcpSignIn{Server: item.ID, Place: signInPlace(item), Workspace: editorWorkspace(item), Message: "starting the sign-in"})
+	conn, sessionID, id, name, editor := m.Conn, m.SessionID, item.ID, item.Title, item.Editor != nil
 	return *m, func() tea.Msg {
-		started, err := daemon.StartMCPSignIn(context.Background(), conn, name)
-		return mcpSignInStartedMsg{Server: name, Started: started, Err: err}
+		var started daemon.StartedSignIn
+		var err error
+		if editor {
+			started, err = daemon.StartEditorServerSignIn(context.Background(), conn, sessionID, name)
+		} else {
+			started, err = daemon.StartMCPSignIn(context.Background(), conn, id)
+		}
+		return mcpSignInStartedMsg{Server: id, Started: started, Err: err}
 	}
 }
 
+// signInPlace is where the row's sign-in happens: the configured server's
+// URL or the editor server's origin.
+func signInPlace(item capabilityItem) string {
+	if item.Editor != nil {
+		return valueOr(item.Editor.Origin)
+	}
+	return item.Server.URL
+}
+
 func (m *CapabilityPageModel) signInStarted(msg mcpSignInStartedMsg) (CapabilityPageModel, tea.Cmd) {
-	if m.SignIn == nil || m.SignIn.Server != msg.Server {
-		return *m, nil
+	if m.SignIn == nil || m.SignIn.Server != msg.Server || m.SignIn.ID != "" {
+		if msg.Err != nil {
+			return *m, nil
+		}
+		return *m, m.cancelLoginCmd(msg.Started.ID)
 	}
 	if msg.Err != nil {
 		m.setSignIn(nil)
@@ -71,7 +93,7 @@ func (m *CapabilityPageModel) signInStarted(msg mcpSignInStartedMsg) (Capability
 		m.Error = "Sign-in failed: " + msg.Started.Failure
 		return *m, nil
 	}
-	m.setSignIn(&mcpSignIn{Server: msg.Server, ID: msg.Started.ID, URL: msg.Started.URL, Message: "waiting for the browser"})
+	m.setSignIn(&mcpSignIn{Server: msg.Server, Place: m.SignIn.Place, Workspace: m.SignIn.Workspace, ID: msg.Started.ID, URL: msg.Started.URL, Message: "waiting for the browser"})
 	url, open := msg.Started.URL, m.openBrowser
 	return *m, tea.Batch(func() tea.Msg {
 		if open != nil {
@@ -101,11 +123,11 @@ func (m *CapabilityPageModel) signInPolled(msg mcpSignInPolledMsg) (CapabilityPa
 	switch msg.Status.State {
 	case "waiting", "exchanging":
 		if msg.Status.Message != "" {
-			m.setSignIn(&mcpSignIn{Server: m.SignIn.Server, ID: msg.ID, URL: m.SignIn.URL, Message: msg.Status.Message})
+			m.setSignIn(&mcpSignIn{Server: m.SignIn.Server, Place: m.SignIn.Place, Workspace: m.SignIn.Workspace, ID: msg.ID, URL: m.SignIn.URL, Message: msg.Status.Message})
 		}
 		return *m, m.pollSignIn(msg.ID)
 	case "complete":
-		m.Notice, m.noticeWarns = fmt.Sprintf("Signed in to %s. The session can use its tools on its next turn.", m.SignIn.Server), false
+		m.Notice, m.noticeWarns = signedInNotice(m.SignIn), false
 		m.setSignIn(nil)
 		m.Loading, m.Generation = true, nextPageGeneration()
 		return *m, tea.Batch(m.loadCmd(m.Generation), func() tea.Msg { return CapabilityPageChangedMsg{} })
@@ -116,6 +138,16 @@ func (m *CapabilityPageModel) signInPolled(msg mcpSignInPolledMsg) (CapabilityPa
 	}
 }
 
+// signedInNotice says which server was signed in to, and for which workspace
+// when it is an editor's.
+func signedInNotice(signIn *mcpSignIn) string {
+	server := strings.TrimPrefix(signIn.Server, editorPrefix)
+	if signIn.Workspace != "" {
+		server += " for " + signIn.Workspace
+	}
+	return fmt.Sprintf("Signed in to %s. The session can use its tools on its next turn.", server)
+}
+
 // setSignIn replaces the sign-in in flight and redraws the rows whose pane
 // shows it.
 func (m *CapabilityPageModel) setSignIn(signIn *mcpSignIn) {
@@ -123,33 +155,68 @@ func (m *CapabilityPageModel) setSignIn(signIn *mcpSignIn) {
 	m.refreshRows()
 }
 
-// cancelSignIn stops waiting for the browser and closes the daemon's listener.
+// cancelSignIn stops waiting for the browser and closes the daemon's
+// listener; a start still in flight is cancelled when its answer arrives.
 func (m *CapabilityPageModel) cancelSignIn() (CapabilityPageModel, tea.Cmd) {
-	id, conn := m.SignIn.ID, m.Conn
+	id := m.SignIn.ID
 	m.setSignIn(nil)
+	return *m, m.cancelLoginCmd(id)
+}
+
+// cancelLoginCmd closes the daemon's listener for login id; an empty id has none.
+func (m *CapabilityPageModel) cancelLoginCmd(id string) tea.Cmd {
 	if id == "" {
-		return *m, nil
+		return nil
 	}
-	return *m, func() tea.Msg {
+	conn := m.Conn
+	return func() tea.Msg {
 		_ = daemon.CancelSignIn(context.Background(), conn, id)
 		return nil
 	}
 }
 
-func (m *CapabilityPageModel) signOutCmd(name string, gen int) tea.Cmd {
-	conn, etag := m.Conn, m.MCPETag
+// reconcileSignIn cancels the sign-in in flight when a reload no longer lists
+// its server at the place it started for.
+func (m *CapabilityPageModel) reconcileSignIn() tea.Cmd {
+	signIn := m.SignIn
+	if signIn == nil {
+		return nil
+	}
+	if item, ok := m.itemNamed(signIn.Server); ok && signInPlace(item) == signIn.Place && editorWorkspace(item) == signIn.Workspace {
+		return nil
+	}
+	_, cmd := m.cancelSignIn()
+	m.Notice, m.noticeWarns = "The sign-in stopped: its server changed.", true
+	return cmd
+}
+
+func (m *CapabilityPageModel) signOutCmd(target string, gen int) tea.Cmd {
+	conn, etag, sessionID := m.Conn, m.MCPETag, m.SessionID
+	if item, ok := m.itemNamed(target); ok && item.Editor != nil {
+		name, notice := item.Title, fmt.Sprintf("Signed out of %s for %s.", item.Title, editorWorkspace(item))
+		return func() tea.Msg {
+			err := daemon.SignOutEditorServer(context.Background(), conn, sessionID, name)
+			return capabilitySavedMsg{Gen: gen, Err: err, Notice: notice}
+		}
+	}
+	name := target
 	return func() tea.Msg {
 		err := daemon.SignOutMCP(context.Background(), conn, name, etag)
 		return capabilitySavedMsg{Gen: gen, Err: err, Notice: "Signed out of " + name + "."}
 	}
 }
 
-// signInRows are the pane's sign-in facts for an HTTP server: a sign-in in
-// flight with the URL to open by hand, or where the saved one stands.
-func (m *CapabilityPageModel) signInRows(item capabilityItem, width int) []string {
-	if signIn := m.SignIn; signIn != nil && signIn.Server == item.ID {
-		return activeMCPSignInRows(signIn, width)
+// signingIn is the sign-in in flight when it is the row's.
+func (m *CapabilityPageModel) signingIn(item capabilityItem) *mcpSignIn {
+	if m.SignIn != nil && m.SignIn.Server == item.ID {
+		return m.SignIn
 	}
+	return nil
+}
+
+// signInRows are the pane's sign-in facts for an HTTP server: where its saved
+// sign-in stands.
+func (m *CapabilityPageModel) signInRows(item capabilityItem, width int) []string {
 	if mcpOAuthDisabledWithoutBearer(item) {
 		return factRows("sign-in", "none", width)
 	}
@@ -170,12 +237,20 @@ func (m *CapabilityPageModel) signInRows(item capabilityItem, width int) []strin
 	return lines
 }
 
-func activeMCPSignInRows(signIn *mcpSignIn, width int) []string {
+// activeMCPSignInRows is the sign-in in flight: where it stands, its link
+// whole for a terminal whose browser did not open, then the workspace it is
+// for. A short pane cuts the rows after the link, never the link.
+func (m *CapabilityPageModel) activeMCPSignInRows(signIn *mcpSignIn, width int) []string {
 	lines := factRows("sign-in", "signing in · "+signIn.Message, width)
-	if signIn.URL != "" {
-		lines = append(lines, factRows("open", signIn.URL, width)...)
+	if signIn.URL == "" {
+		return append(lines, workspaceRows(signIn.Workspace, width)...)
 	}
-	return lines
+	lead := "Open this page to sign in, or on another machine:"
+	if m.openBrowser != nil {
+		lead = "Your browser opened the sign-in page. If it didn't, or you're on another machine:"
+	}
+	lines = append(append(lines, paneNote(lead, width)...), linkRows(signIn.URL, width)...)
+	return append(lines, workspaceRows(signIn.Workspace, width)...)
 }
 
 func mcpOAuthDisabledWithoutBearer(item capabilityItem) bool {

@@ -289,6 +289,44 @@ The folder picker shows connection progress across the full list while a remote
 folder listing waits for host setup. Folder counts appear once the listing
 arrives.
 
+## MCP servers
+
+The `/mcp` page
+([`capability_pages.go`](../cli/internal/tui/capability_pages.go)) lists the
+configured MCP servers and, after them, the servers an ACP session's editor
+supplied, read from `acp.mcp_servers` of `GET /sessions/{id}`
+([`mcp_editor_servers.go`](../cli/internal/tui/mcp_editor_servers.go)). An
+editor server's row is marked `editor`, or `unavailable` when the session could
+not open it, and shows its kind and origin, never its URL. Its pane leads with
+the daemon's `availability.reason` word for word (a stdio server that did not
+start shows its reason too), then the kind, origin, where its sign-in stands,
+the workspace that sign-in is for (`auth.workspace`, `~` for the home directory)
+and the issuer once known. The editor owns these servers, so their rows answer
+no toggle, edit, delete or enable key. A server with `auth` answers ctrl+L,
+which signs in (or again) through
+`PUT /sessions/{id}/acp-mcp-sign-ins/{login_id}`
+([`daemon.StartEditorServerSignIn`](../cli/internal/daemon/auth.go)), and, while
+albedo keeps its sign-in record (`auth.stored`), ctrl+U, which asks naming the
+workspace and then signs out through
+`DELETE /sessions/{id}/acp-mcp-servers/{name}/sign-in`
+([`daemon.SignOutEditorServer`](../cli/internal/daemon/auth.go)). A server the
+editor gave an `Authorization` header has no `auth` and no sign-in key, and one
+whose `auth.state` is `unavailable`, which albedo does not sign in to here, has
+no sign-in key and says why. A sign-in that could not start, or any failure the
+page shows, reads as text: its escape sequences and control characters go.
+
+The page opens and follows a sign-in as it does a configured server's
+([`mcp_sign_in.go`](../cli/internal/tui/mcp_sign_in.go)). While one is in flight
+the pane leads with it: the authorization link whole under a lead note,
+hard-wrapped with an OSC 8 hyperlink like the accounts page's, for a terminal
+whose browser did not open, then the workspace. Esc or ctrl+C cancels it. A
+start still in flight when the user cancels is cancelled when the daemon
+answers, so its callback listener never stays open. A reload that no longer
+lists the server at the origin (and workspace) the sign-in started for cancels
+it. The footer of a page whose extension is off says
+`configured MCP servers are off`, and says nothing of the extension when every
+row is the editor's, which editor-mcp serves. See [ACP](acp.md#mcp-overlays).
+
 ## Moving a session
 
 `/cd` to another host's folder opens the

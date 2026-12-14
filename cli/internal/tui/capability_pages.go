@@ -11,6 +11,7 @@ import (
 
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
 	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/tui/chrome"
@@ -51,6 +52,9 @@ type capabilityItem struct {
 	Candidate         daemon.CatalogCandidate
 	Secrets           daemon.MCPSecretNames
 	Server            config.MCPServer
+	// Editor is the server an ACP session's editor supplied, nil for a
+	// configured server or a catalog row.
+	Editor *protocol.ACPMCPServerState
 }
 type capabilityLoadedMsg struct {
 	SessionETag, GlobalETag, MCPETag string
@@ -128,6 +132,13 @@ func (m *CapabilityPageModel) loadCmd(gen int) tea.Cmd {
 		items, err := capabilityItemsForKind(kind, catalog, settings)
 		if err != nil {
 			return capabilityLoadedMsg{Gen: gen, Err: err}
+		}
+		if kind == "mcp" {
+			session, err := daemon.GetSession(context.Background(), conn, sessionID)
+			if err != nil {
+				return capabilityLoadedMsg{Gen: gen, Err: err}
+			}
+			items = append(items, editorItems(session.EditorMCPServers())...)
 		}
 		return capabilityLoadedMsg{
 			Items:            items,
@@ -296,8 +307,9 @@ func (m *CapabilityPageModel) Update(msg tea.Msg) (CapabilityPageModel, tea.Cmd)
 		m.Items, m.Prefs, m.ExtensionEnabled = msg.Items, msg.Prefs, msg.ExtensionEnabled
 		m.Revision, m.Diagnostics = msg.Revision, msg.Diagnostics
 		m.SessionETag, m.GlobalETag, m.MCPETag = msg.SessionETag, msg.GlobalETag, msg.MCPETag
+		cmd := m.reconcileSignIn()
 		m.refreshRows()
-		return *m, nil
+		return *m, cmd
 	case capabilitySavedMsg:
 		return m.handleSaved(msg)
 	case mcpSignInStartedMsg:
@@ -351,7 +363,7 @@ func (m *CapabilityPageModel) keyPress(msg tea.KeyPressMsg) (CapabilityPageModel
 		return *m, nil
 	case m.Form != nil:
 		return m.formKey(msg)
-	case m.SignIn != nil && msg.String() == "esc":
+	case m.SignIn != nil && (msg.String() == "esc" || msg.String() == "ctrl+c"):
 		return m.cancelSignIn()
 	case msg.String() == "esc" || msg.String() == "ctrl+c" || (msg.String() == "ctrl+d" && m.Kind != "mcp"):
 		return *m, func() tea.Msg { return CapabilityPageDoneMsg{} }
@@ -443,6 +455,9 @@ func isMCPItemKey(key string) bool {
 }
 
 func (m *CapabilityPageModel) mcpItemKey(key string, item capabilityItem) (CapabilityPageModel, tea.Cmd) {
+	if item.Editor != nil {
+		return m.editorKey(key, item)
+	}
 	switch key {
 	case "ctrl+e":
 		m.openForm(true)
@@ -554,7 +569,7 @@ func (m *CapabilityPageModel) refreshRows() {
 
 func (m *CapabilityPageModel) canToggle(item capabilityItem, scope string) bool {
 	if m.Kind == "mcp" {
-		return true
+		return item.Editor == nil
 	}
 	candidate := item.Candidate
 	return candidate.PreferenceKey != nil && candidate.ShadowedBy == nil && (candidate.Valid || m.enabledIn(item, scope))
@@ -608,6 +623,9 @@ func (m *CapabilityPageModel) hasSessionChoice(item capabilityItem) bool {
 // entry is how an item reads in the list: its state in this session in
 // front, daggered when that is the session's own choice.
 func (m *CapabilityPageModel) entry(item capabilityItem) listEntry {
+	if item.Editor != nil {
+		return m.editorEntry(item)
+	}
 	entry := listEntry{leadAction: chrome.Hint{Key: "shift+enter", Does: "this session"}, key: item.ID, lead: stateLead(m.enabledIn(item, scopeSession)), name: item.Title, detail: func(width int) []string { return m.details(item, "", width) }}
 	if m.Kind == "mcp" {
 		entry.desc = item.Detail
@@ -630,6 +648,9 @@ func (m *CapabilityPageModel) entry(item capabilityItem) listEntry {
 // details is the pane: what the item is, where it comes from, and both of
 // its states, which lead when a question asks to change one.
 func (m *CapabilityPageModel) details(item capabilityItem, asked string, width int) []string {
+	if item.Editor != nil {
+		return m.editorDetails(item, width)
+	}
 	if m.Kind == "mcp" {
 		return m.serverDetails(item, asked, width)
 	}
@@ -682,6 +703,10 @@ func (m *CapabilityPageModel) serverDetails(item capabilityItem, asked string, w
 	if asked != "" {
 		lines, scopes = append(lines, scopes...), nil
 	}
+	signIn := m.signingIn(item)
+	if signIn != nil {
+		lines = append(lines, m.activeMCPSignInRows(signIn, width)...)
+	}
 	lines = append(lines, factRows("transport", server.Type, width)...)
 	switch server.Type {
 	case "stdio":
@@ -693,7 +718,9 @@ func (m *CapabilityPageModel) serverDetails(item capabilityItem, asked string, w
 		lines = append(lines, factRows("socket", server.Socket, width)...)
 	default:
 		lines = append(lines, factRows("url", server.URL, width)...)
-		lines = append(lines, m.signInRows(item, width)...)
+		if signIn == nil {
+			lines = append(lines, m.signInRows(item, width)...)
+		}
 	}
 	file := "enabled"
 	if serverDisabled(item) {
@@ -757,6 +784,9 @@ func storedLabel(names daemon.MCPSecretNames) string {
 func (m *CapabilityPageModel) hints(item capabilityItem, ok bool) []chrome.Hint {
 	mcp := m.Kind == "mcp"
 	hints := []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}}
+	if ok && item.Editor != nil {
+		return append(hints, m.editorHints(item)...)
+	}
 	if m.extensionOff() {
 		hints = append(hints, chrome.Hint{Key: "ctrl+t", Does: "enable extension"})
 	}
@@ -799,12 +829,25 @@ func (m *CapabilityPageModel) status() (string, bool) {
 		return chrome.DefaultStyles.Faint.Render("loading…"), false
 	case m.Notice != "":
 		return notice(m.Notice, m.noticeWarns), true
-	case m.extensionOff():
-		return chrome.DefaultStyles.Warning.Render("extension is off"), true
+	case m.extensionOff() && m.offWarning() != "":
+		return chrome.DefaultStyles.Warning.Render(m.offWarning()), true
 	case len(m.Diagnostics) > 0:
 		return chrome.DefaultStyles.Warning.Render(m.diagnosticLine()), true
 	}
 	return chrome.DefaultStyles.Faint.Render(counted(len(m.Items), capabilityNouns[m.Kind])), false
+}
+
+// offWarning names what the page's extension being off switches off. On the
+// /mcp page that is the configured servers: the editor's are served by
+// editor-mcp and keep working, so a page listing only those has nothing to warn of.
+func (m *CapabilityPageModel) offWarning() string {
+	if m.Kind != "mcp" {
+		return "extension is off"
+	}
+	if len(m.Items) > 0 && !slices.ContainsFunc(m.Items, func(item capabilityItem) bool { return item.Editor == nil }) {
+		return ""
+	}
+	return "configured MCP servers are off"
 }
 
 func (m *CapabilityPageModel) diagnosticLine() string {

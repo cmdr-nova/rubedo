@@ -52,6 +52,7 @@ func init() {
 	}
 	skills := capsSkills()
 	servers := capsServers()
+	editorServers := slices.Concat(servers, capsEditorServers())
 	instructions := capsInstructions()
 	right := tea.KeyPressMsg{Code: tea.KeyRight}
 	up := tea.KeyPressMsg{Code: tea.KeyUp}
@@ -140,7 +141,38 @@ func init() {
 		tuishots.State{Name: "mcp-oauth-off", View: capsShot("mcp", capsOAuthOffServers(), true, nil)},
 		tuishots.State{Name: "mcp-step-up", View: capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_in", Account: "ana@example.com", StepUp: "read offline_access admin", ExpiresAt: capsExpiry}), true, nil)},
 		tuishots.State{Name: "mcp-confirm-sign-out", View: capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_in", Account: "ana@example.com", ExpiresAt: capsExpiry}), true, nil, chord('u'))},
+		tuishots.State{Name: "mcp-editor-needs-sign-in", View: capsShot("mcp", editorServers, true, nil, slices.Repeat([]tea.Msg{down}, len(servers))...)},
+		tuishots.State{Name: "mcp-editor-credentials", View: capsShot("mcp", editorServers, true, nil, slices.Repeat([]tea.Msg{down}, len(servers)+1)...)},
+		tuishots.State{Name: "mcp-editor-stdio", View: capsShot("mcp", editorServers, true, nil, slices.Repeat([]tea.Msg{down}, len(servers)+2)...)},
+		tuishots.State{Name: "mcp-editor-signing-in", View: func(w, h int) string {
+			m := capsModel("mcp", w, h, editorServers, true, nil, append(slices.Repeat([]tea.Msg{down}, len(servers)), chord('l'))...)
+			m, _ = m.Update(mcpSignInStartedMsg{Server: "editor:wiki", Started: daemon.StartedSignIn{ID: "login-1", URL: "https://auth.wiki.example/authorize?response_type=code&client_id=client-1&resource=https%3A%2F%2Fwiki.example%2Fmcp"}})
+			return m.View()
+		}},
+		tuishots.State{Name: "mcp-editor-signed-in", View: capsShot("mcp", slices.Concat(servers, editorItems([]protocol.ACPMCPServerState{{Name: "wiki", Kind: "http", Origin: new("https://wiki.example"), Auth: &protocol.ACPMCPServerAuth{State: "signed_in", Issuer: new("https://auth.wiki.example"), Workspace: "/work/proj", Stored: true}, Availability: protocol.ACPMCPServerAvailability{State: "open"}}})), true, nil, slices.Repeat([]tea.Msg{down}, len(servers))...)},
+		tuishots.State{Name: "mcp-editor-confirm-sign-out", View: capsShot("mcp", slices.Concat(servers, editorItems([]protocol.ACPMCPServerState{{Name: "wiki", Kind: "http", Origin: new("https://wiki.example"), Auth: &protocol.ACPMCPServerAuth{State: "signed_in", Issuer: new("https://auth.wiki.example"), Workspace: "/work/proj", Stored: true}}})), true, nil, append(slices.Repeat([]tea.Msg{down}, len(servers)), chord('u'))...)},
+		tuishots.State{Name: "mcp-editor-could-not-start", View: func(w, h int) string {
+			m := capsModel("mcp", w, h, editorServers, true, nil, append(slices.Repeat([]tea.Msg{down}, len(servers)), chord('l'))...)
+			m, _ = m.Update(mcpSignInStartedMsg{Server: "editor:wiki", Started: daemon.StartedSignIn{ID: "login-1", Failure: "client registration was refused (invalid_client_metadata: redirect_uris must use https)"}})
+			return m.View()
+		}},
+		tuishots.State{Name: "mcp-editor-unfinished-sign-in", View: capsShot("mcp", slices.Concat(servers, editorItems([]protocol.ACPMCPServerState{{Name: "wiki", Kind: "http", Origin: new("https://wiki.example"), Auth: &protocol.ACPMCPServerAuth{State: "needs_sign_in", Reason: new("the server asks you to sign in"), Issuer: new("https://auth.wiki.example"), Workspace: "/work/proj", Stored: true}, Availability: protocol.ACPMCPServerAvailability{State: "unavailable", Kind: new("sign_in"), Reason: new("wiki is waiting for a sign-in")}}})), true, nil, slices.Repeat([]tea.Msg{down}, len(servers))...)},
+		tuishots.State{Name: "mcp-editor-plain-http", View: capsShot("mcp", slices.Concat(servers, editorItems([]protocol.ACPMCPServerState{{Name: "lab", Kind: "http", Origin: new("http://198.51.100.7:8080"), Auth: &protocol.ACPMCPServerAuth{State: "unavailable", Reason: new("albedo signs in to a plain-http server only on this machine"), Workspace: "/work/proj"}, Availability: protocol.ACPMCPServerAvailability{State: "unavailable", Kind: new("sign_in"), Reason: new("albedo signs in to a plain-http server only on this machine")}}})), true, nil, slices.Repeat([]tea.Msg{down}, len(servers))...)},
+		tuishots.State{Name: "mcp-editor-refused", View: capsShot("mcp", editorServers, true, nil, slices.Repeat([]tea.Msg{down}, len(servers)+1)...)},
+		tuishots.State{Name: "mcp-editor-unstartable", View: capsShot("mcp", editorServers, true, nil, slices.Repeat([]tea.Msg{down}, len(servers)+2)...)},
+		tuishots.State{Name: "mcp-editor-only-extension-off", View: capsShot("mcp", capsEditorServers(), false, nil)},
 	)
+}
+
+// capsEditorServers are an ACP session's editor servers, none of which the
+// session could open: one that asks for a sign-in, one whose credentials the
+// editor gives and the server refused, and a stdio one that did not start.
+func capsEditorServers() []capabilityItem {
+	return editorItems([]protocol.ACPMCPServerState{
+		{Name: "wiki", Kind: "http", Origin: new("https://wiki.example"), Auth: &protocol.ACPMCPServerAuth{State: "needs_sign_in", Reason: new("the server asks you to sign in"), Issuer: new("https://auth.wiki.example"), Workspace: "/work/proj"}, Availability: protocol.ACPMCPServerAvailability{State: "unavailable", Kind: new("sign_in"), Reason: new("wiki is waiting for a sign-in")}},
+		{Name: "tickets", Kind: "http", Origin: new("https://tickets.example:8443"), Availability: protocol.ACPMCPServerAvailability{State: "unavailable", Kind: new("refused"), Reason: new("the editor's credentials were refused (HTTP 401); update them in the editor")}},
+		{Name: "notes", Kind: "stdio", Availability: protocol.ACPMCPServerAvailability{State: "unavailable", Kind: new("unstartable"), Reason: new("/nonexistent/editor-mcp is not a file")}},
+	})
 }
 
 // capsModel is a loaded page of one kind with keys pressed on it.
