@@ -23,6 +23,17 @@ modules:
   `web-search` provider, requiring a server `web_search` tool call and
   deduplicating sources by URL with cited sources first.
 
+## Message threads
+
+Messages requests can opt into Anthropic's message-threads beta with either
+subscription OAuth or an API key. A continuation sends only messages after the
+last assistant turn and omits `system` and `tools`; Anthropic keeps them from
+the create request. The caller still supplies the full history. If Anthropic
+refuses the continuation with a thread error, the wire creates a new thread with
+that history before delivering any events. The completed turn's `response_id` is
+the Anthropic message ID for the next continuation. Token counts always send the
+full request without the beta.
+
 ## Files API image uploads
 
 [`sdk/anthropic_files`](../../packages/albedo_sdk/src/albedo_sdk/anthropic_files.gleam)

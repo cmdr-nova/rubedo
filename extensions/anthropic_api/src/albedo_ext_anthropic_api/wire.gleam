@@ -3,6 +3,7 @@
 import albedo_anthropic/refusal
 import albedo_anthropic/request as messages
 import albedo_anthropic/stream as messages_stream
+import albedo_anthropic/thread
 import albedo_ext_anthropic_api/thinking
 import albedo_model as types
 import albedo_model/cost
@@ -57,7 +58,13 @@ pub fn stream(
     }
     None -> messages.inline
   }
-  use exchange <- result.try(encode(client, request, uploaded))
+  use mode <- thread.exchange(request.options.thread)
+  let options = types.Options(..request.options, thread: mode)
+  use #(encoded_mode, exchange) <- result.try(encode(
+    client,
+    types.Request(..request, options:),
+    uploaded,
+  ))
   let exchange = case store {
     Some(store) ->
       albedo_openai.Exchange(..exchange, refusal: fn(status, body) {
@@ -69,7 +76,7 @@ pub fn stream(
       })
     None -> exchange
   }
-  albedo_openai.exchange(
+  albedo_openai.exchange_with_recovery(
     exchange,
     network_context.transport(),
     messages_stream.reducer_with_details(
@@ -79,6 +86,7 @@ pub fn stream(
       blocks_detail,
     ),
     on_event,
+    thread.recovery(encoded_mode),
   )
 }
 
@@ -99,7 +107,7 @@ fn encode(
   client: albedo_openai.Client,
   request: types.Request,
   uploaded: messages.Uploaded,
-) -> Result(albedo_openai.Exchange, types.Error) {
+) -> Result(#(Option(types.Thread), albedo_openai.Exchange), types.Error) {
   use _ <- result.try(albedo_openai.validate_client(client))
   use <- bool.guard(
     !valid_endpoint(client.base_url)
@@ -107,7 +115,7 @@ fn encode(
     Error(types.InvalidRequest("Anthropic API key or baseUrl is invalid")),
   )
   use thinking_fields <- result.try(thinking.fields(request))
-  use fields <- result.try(messages.uploaded_fields(
+  use #(mode, fields) <- result.try(messages.threaded_fields(
     request,
     Some(cache_ttl_seconds),
     Some(blocks_detail),
@@ -118,15 +126,25 @@ fn encode(
     |> list.append(fields)
     |> json.object
     |> json.to_string_tree
-  Ok(albedo_openai.Exchange(
-    catalog.root(client.base_url) <> "/messages",
-    albedo_openai.headers(client, [#("anthropic-version", "2023-06-01")]),
-    body,
-    client.timeout_ms,
-    None,
-    client.max_event_bytes,
-    True,
-    refusal: refusal.http,
+  let headers = [
+    #("anthropic-version", "2023-06-01"),
+    ..case thread.betas(mode) {
+      [] -> []
+      betas -> [#("anthropic-beta", string.join(betas, ","))]
+    }
+  ]
+  Ok(#(
+    mode,
+    albedo_openai.Exchange(
+      catalog.root(client.base_url) <> "/messages",
+      albedo_openai.headers(client, headers),
+      body,
+      client.timeout_ms,
+      None,
+      client.max_event_bytes,
+      True,
+      refusal: refusal.http,
+    ),
   ))
 }
 

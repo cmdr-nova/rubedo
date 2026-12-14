@@ -31,6 +31,7 @@ packages = [
 ]
 
 [requirements]
+albedo_env = { path = "../albedo_env" }
 albedo_json = { path = "../albedo_json" }
 albedo_model = { path = "../albedo_model" }
 albedo_model_stream = { path = "../albedo_model_stream" }

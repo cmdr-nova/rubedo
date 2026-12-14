@@ -6,6 +6,7 @@ import albedo_anthropic/refusal
 import albedo_anthropic/request as messages_request
 import albedo_anthropic/schema
 import albedo_anthropic/stream as messages_stream
+import albedo_anthropic/thread
 import albedo_bytes/scalars
 import albedo_ext_claude/billing
 import albedo_ext_claude/fast as fast_mode
@@ -55,7 +56,15 @@ pub fn stream_for_mode(
   fast: Bool,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
-  use exchange <- result.try(encode_for_mode(home, auth, request, [], fast))
+  use mode <- thread.exchange(request.options.thread)
+  use #(encoded_mode, exchange) <- result.try(encode_messages(
+    home,
+    auth,
+    request,
+    [],
+    fast,
+    mode,
+  ))
   // Claude Code gzips its Messages bodies too.
   let exchange =
     albedo_openai.Exchange(
@@ -69,11 +78,12 @@ pub fn stream_for_mode(
         refusal.http(status, body)
       },
     )
-  albedo_openai.exchange(
+  albedo_openai.exchange_with_recovery(
     exchange,
     network_context.transport(),
     reducer(request.model, request.tools),
     on_event,
+    thread.recovery(encoded_mode),
   )
 }
 
@@ -145,6 +155,18 @@ pub fn encode_for_mode(
   hosted: List(Json),
   fast: Bool,
 ) -> Result(albedo_openai.Exchange, types.Error) {
+  encode_messages(home, auth, request, hosted, fast, request.options.thread)
+  |> result.map(fn(encoded) { encoded.1 })
+}
+
+fn encode_messages(
+  home: String,
+  auth: Auth,
+  request: types.Request,
+  hosted: List(Json),
+  fast: Bool,
+  mode: Option(types.Thread),
+) -> Result(#(Option(types.Thread), albedo_openai.Exchange), types.Error) {
   let #(_, secret) = auth_header(auth)
   use <- bool.guard(
     secret == ""
@@ -162,7 +184,12 @@ pub fn encode_for_mode(
     request,
     "Anthropic Messages",
   ))
-  use messages <- result.try(messages_json(home, auth, request))
+  use messages <- result.try(build_messages(
+    files.snapshot(store(home), owner(auth)),
+    request,
+  ))
+  let #(mode, messages) =
+    thread.select(mode, messages, fn(message) { message.role == "assistant" })
   let metadata = case auth {
     Subscription(account:, device:, session:, ..) -> [
       #(
@@ -185,45 +212,34 @@ pub fn encode_for_mode(
     ]
     ApiKey(_) -> []
   }
-  let context_management =
-    json.object([
-      #(
-        "edits",
-        json.preprocessed_array([
-          json.object([
-            #("type", json.string("clear_thinking_20251015")),
-            #("keep", json.string("all")),
-          ]),
-        ]),
-      ),
-    ])
+  // Haiku 4.5 rejects effort under its alias and its dated id alike.
+  let effort = case string.starts_with(request.model, "claude-haiku-4-5") {
+    True -> None
+    False -> request.options.effort
+  }
+  let #(system, tools) = case mode {
+    Some(types.ContinueThread(_)) -> #([], [])
+    _ -> #(system_field(auth, request, True), tools_field(request, hosted))
+  }
   let fields =
     list.flatten([
+      tool_choice_field(request),
+      tools,
+      thread.fields(mode),
       case fast {
         True -> [#("speed", json.string("fast"))]
         False -> []
       },
       [
         #("model", json.string(request.model)),
-        #("messages", json.preprocessed_array(messages)),
+        #("messages", json.preprocessed_array(list.map(messages, message_json))),
         #("max_tokens", json.int(max_tokens)),
         #("stream", json.bool(True)),
       ],
       metadata,
-      [#("context_management", context_management)],
-      system_field(auth, request, True),
+      context_management_fields(mode, effort),
+      system,
     ])
-  let fields =
-    list.flatten([
-      tool_choice_field(request),
-      tools_field(request, hosted),
-      fields,
-    ])
-  // Haiku 4.5 rejects effort under its alias and its dated id alike.
-  let effort = case string.starts_with(request.model, "claude-haiku-4-5") {
-    True -> None
-    False -> request.options.effort
-  }
   let fields = case effort {
     Some(effort) ->
       list.append(messages_request.adaptive_thinking_fields(effort), fields)
@@ -233,16 +249,43 @@ pub fn encode_for_mode(
     request.model == "",
     Error(types.InvalidRequest("invalid Claude model")),
   )
-  Ok(albedo_openai.Exchange(
-    "https://api.anthropic.com/v1/messages",
-    request_headers(auth, request, effort, fast),
-    json.to_string_tree(json.object(fields)),
-    120_000,
-    None,
-    8 * 1024 * 1024,
-    True,
-    refusal: refusal.http,
+  Ok(#(
+    mode,
+    albedo_openai.Exchange(
+      "https://api.anthropic.com/v1/messages",
+      request_headers(auth, request, effort, fast, mode),
+      json.to_string_tree(json.object(fields)),
+      120_000,
+      None,
+      8 * 1024 * 1024,
+      True,
+      refusal: refusal.http,
+    ),
   ))
+}
+
+fn context_management_fields(
+  thread: Option(types.Thread),
+  effort: Option(types.Effort),
+) -> List(#(String, Json)) {
+  // Threaded requests validate edits even when thinking is not enabled.
+  use <- bool.guard(option.is_some(thread) && option.is_none(effort), [])
+  [
+    #(
+      "context_management",
+      json.object([
+        #(
+          "edits",
+          json.preprocessed_array([
+            json.object([
+              #("type", json.string("clear_thinking_20251015")),
+              #("keep", json.string("all")),
+            ]),
+          ]),
+        ),
+      ]),
+    ),
+  ]
 }
 
 /// The headers of a Messages request, or of the count request for one:
@@ -253,6 +296,7 @@ fn request_headers(
   request: types.Request,
   effort: Option(types.Effort),
   fast: Bool,
+  mode: Option(types.Thread),
 ) -> List(#(String, String)) {
   let #(identity_betas, identity_headers) = case auth {
     Subscription(session:, ..) -> #(
@@ -306,6 +350,7 @@ fn request_headers(
         False -> []
       },
       ["extended-cache-ttl-2025-04-11"],
+      thread.betas(mode),
     ])
   list.flatten([
     [
@@ -318,20 +363,11 @@ fn request_headers(
   ])
 }
 
-/// The `messages` Claude's Messages wire carries for a request: its history
-/// as Claude's identity encoder writes it, with uploaded files by reference.
-fn messages_json(
-  home: String,
-  auth: Auth,
-  request: types.Request,
-) -> Result(List(Json), types.Error) {
-  messages_with(files.snapshot(store(home), owner(auth)), request)
-}
-
-fn messages_with(
+/// Claude Code history, newest first, with uploaded files by reference.
+fn build_messages(
   files: files.Snapshot,
   request: types.Request,
-) -> Result(List(Json), types.Error) {
+) -> Result(List(Message), types.Error) {
   use history <- result.map(
     list.try_fold(
       mark_last(request.input, fn(input, last) {
@@ -342,16 +378,16 @@ fn messages_with(
     ),
   )
   history.messages
-  |> list.reverse
-  |> list.map(fn(message) {
-    json.object([
-      #("role", json.string(message.role)),
-      #(
-        "content",
-        json.preprocessed_array(list.map(message.blocks, content.to_json)),
-      ),
-    ])
-  })
+}
+
+fn message_json(message: Message) -> Json {
+  json.object([
+    #("role", json.string(message.role)),
+    #(
+      "content",
+      json.preprocessed_array(list.map(message.blocks, content.to_json)),
+    ),
+  ])
 }
 
 /// The `system` field: Claude Code's identity, and for a subscription its
@@ -431,7 +467,7 @@ pub fn count_endpoint(
 ) -> token_count.Endpoint {
   token_count.Endpoint(
     "https://api.anthropic.com/v1/messages/count_tokens",
-    request_headers(auth, request, None, False),
+    request_headers(auth, request, None, False, None),
     ["input_tokens"],
     refusal.http,
     case auth {
@@ -465,7 +501,8 @@ pub fn count_body(
       "Anthropic's count endpoint takes no uploaded files",
     )),
   )
-  use messages <- result.map(messages_with(files, request))
+  use messages <- result.map(build_messages(files, request))
+  let messages = list.reverse(messages) |> list.map(message_json)
   json.object(
     list.flatten([
       [

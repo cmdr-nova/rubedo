@@ -206,6 +206,25 @@ pub fn exchange(
   http.exchange(to_pump(exchange), transport, wire(exchange), reducer, on_event)
 }
 
+/// Give a provider the chance to recover a selected HTTP refusal before any
+/// event reaches the caller. `None` means the exchange was refused in that way.
+pub fn exchange_with_recovery(
+  exchange: Exchange,
+  transport: http.Transport,
+  reducer: Reducer,
+  on_event: fn(Event) -> Control,
+  recover: Option(fn(Int, String) -> Bool),
+) -> Result(Option(Turn), Error) {
+  http.exchange_with_recovery(
+    to_pump(exchange),
+    transport,
+    wire(exchange),
+    reducer,
+    on_event,
+    recover,
+  )
+}
+
 /// The pump's view of `exchange`: where the request goes and its budgets.
 pub fn to_pump(exchange: Exchange) -> http.Exchange {
   http.Exchange(

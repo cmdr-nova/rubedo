@@ -14,8 +14,12 @@ import albedo_openai
 import albedo_protect
 import albedo_sdk/anthropic_files as files
 import gleam/bit_array
+import gleam/dict
+import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/int
+import gleam/json
+import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 
@@ -72,6 +76,147 @@ pub fn uploaded_pictures_go_by_file_id_test() -> Nil {
   let assert Ok(#("/v1/messages", inline)) = process.receive(seen, 10_000)
   assert string.contains(inline, png)
   Nil
+}
+
+pub fn a_lost_thread_replays_the_full_request_without_leaking_failure_events_test() -> Nil {
+  let refusal =
+    "{\"type\":\"error\",\"error\":{\"type\":\"not_found_error\",\"message\":\"no thread\",\"details\":{\"error_code\":\"thread_not_found\"}}}"
+  check_thread_replay(404, refusal)
+}
+
+pub fn a_mismatched_thread_fingerprint_replays_the_full_request_test() -> Nil {
+  let refusal =
+    "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"thinking differs\",\"details\":{\"error_code\":\"thread_fingerprint_mismatch\"}}}"
+  check_thread_replay(400, refusal)
+}
+
+fn check_thread_replay(status: Int, refusal: String) -> Nil {
+  use client, seen <- with_thread_server([
+    #(status, "application/json", refusal),
+    #(200, "text/event-stream", stream),
+  ])
+  let events = process.new_subject()
+  let request = thread_request()
+  let assert Ok(turn) =
+    wire.stream(None, client, request, fn(event) {
+      process.send(events, event)
+      types.Continue
+    })
+  assert turn.response_id == Some("msg_1")
+  let assert Ok(types.Responded(200)) = process.receive(events, 0)
+  let assert Ok(types.Started("msg_1")) = process.receive(events, 0)
+  let assert Ok(delta) = process.receive(seen, 0)
+  let assert Ok(full) = process.receive(seen, 0)
+  assert process.receive(seen, 0) == Error(Nil)
+  let beta = "message-threads-2026-08-12"
+  assert dict.get(delta.headers, "anthropic-beta") == Ok(beta)
+  assert dict.get(full.headers, "anthropic-beta") == Ok(beta)
+  let delta = http_request.text(delta)
+  let full = http_request.text(full)
+  assert string.contains(
+    delta,
+    "\"thread\":{\"type\":\"continue\",\"previous_message_id\":\"msg_previous\"}",
+  )
+  assert string.contains(
+    delta,
+    "\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"new one\"},{\"type\":\"text\",\"text\":\"new two\"}]}]",
+  )
+  assert !string.contains(delta, "\"system\":")
+  assert !string.contains(delta, "\"tools\":")
+  assert string.contains(full, "\"thread\":{\"type\":\"create\"}")
+  assert string.contains(full, "\"text\":\"old user\"")
+  assert string.contains(full, "\"text\":\"old assistant\"")
+  assert string.contains(full, "\"text\":\"latest assistant\"")
+  assert string.contains(full, "\"text\":\"new two\"")
+  assert string.contains(full, "\"system\":")
+  assert string.contains(full, "\"tools\":")
+  let name = decode.at(["tool_choice", "name"], decode.string)
+  assert json.parse(delta, name) == Ok("lookup")
+  assert json.parse(full, name) == Ok("lookup")
+}
+
+pub fn an_unrelated_messages_404_is_not_replayed_test() -> Nil {
+  use client, seen <- with_thread_server([
+    #(
+      404,
+      "application/json",
+      "{\"error\":{\"type\":\"not_found_error\",\"message\":\"unknown model\"}}",
+    ),
+  ])
+  let events = process.new_subject()
+  let assert Error(types.Refused(_, Some(404), "unknown model")) =
+    wire.stream(None, client, thread_request(), fn(event) {
+      process.send(events, event)
+      types.Continue
+    })
+  let assert Ok(types.Responded(404)) = process.receive(events, 0)
+  let assert Ok(types.RefusalHeaders(404, _)) = process.receive(events, 0)
+  let assert Ok(_) = process.receive(seen, 0)
+  assert process.receive(seen, 0) == Error(Nil)
+}
+
+fn thread_request() -> types.Request {
+  types.Request(
+    "claude/claude-haiku-4-5",
+    Some("be brief"),
+    [
+      types.User("old user"),
+      types.Assistant("old assistant"),
+      types.User("another user"),
+      types.Assistant("latest assistant"),
+      types.User("new one"),
+      types.User("new two"),
+    ],
+    [types.Tool("lookup", "finds", json.object([]), False)],
+    Some(64),
+    types.Options(
+      ..types.defaults,
+      cache: False,
+      tool_choice: Some(types.NamedTool("lookup")),
+      thread: Some(types.ContinueThread("msg_previous")),
+    ),
+  )
+}
+
+fn with_thread_server(
+  responses: List(#(Int, String, String)),
+  run: fn(albedo_openai.Client, Subject(http_request.Request)) -> Nil,
+) -> Nil {
+  let assert Ok(listener) =
+    tcp.listen(0, [
+      tcp.Binary,
+      tcp.Active(False),
+      tcp.Packet(tcp.HttpBin),
+      tcp.Ip(tcp.loopback),
+    ])
+  let seen = process.new_subject()
+  let server =
+    process.spawn_unlinked(fn() {
+      list.each(responses, fn(response) {
+        let assert Ok(socket) = tcp.accept(listener)
+        let assert Ok(request) = http_request.read(socket, 10_000)
+        assert request.path == "/v1/messages"
+        process.send(seen, request)
+        let assert Ok(Nil) =
+          tcp.send(
+            socket,
+            http_request.response(
+              response.0,
+              [#("content-type", response.1)],
+              bit_array.from_string(response.2),
+            ),
+          )
+        let _ = tcp.close(socket)
+      })
+      let _ = tcp.close(listener)
+    })
+  use <- albedo_protect.finally(after: fn() {
+    let _ = tcp.close(listener)
+    process.kill(server)
+  })
+  let url = "http://127.0.0.1:" <> int.to_string(tcp.port(listener)) <> "/v1"
+  let client = albedo_openai.client(types.ChatCompletions, url, "test-key")
+  run(albedo_openai.Client(..client, timeout_ms: 1000), seen)
 }
 
 /// Answers each connection's one request: a file id for an upload, a

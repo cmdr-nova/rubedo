@@ -6,9 +6,11 @@ import albedo_bytes/digest
 import albedo_ext_claude/fast
 import albedo_ext_claude/wire
 import albedo_file
+import albedo_http/body as request_body
 import albedo_model as types
 import albedo_openai
 import albedo_sdk/token_count
+import gleam/bit_array
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -37,7 +39,9 @@ fn request(model: String) -> types.Request {
 }
 
 fn parsed(body: string_tree.StringTree) -> dynamic.Dynamic {
-  let assert Ok(value) = json.parse(string_tree.to_string(body), decode.dynamic)
+  let assert Ok(bytes) = request_body.materialize(body)
+  let assert Ok(text) = bit_array.to_string(bytes)
+  let assert Ok(value) = json.parse(text, decode.dynamic)
   value
 }
 
@@ -108,6 +112,108 @@ pub fn count_body_is_the_prompt_in_claudes_encoding_without_generation_test() ->
   assert !string.contains(text, "metadata")
   assert !string.contains(text, "context_management")
   assert !string.contains(text, "\"speed\"")
+}
+
+pub fn claude_threads_keep_fixed_fields_and_trim_to_the_new_turn_test() -> Nil {
+  let base = request("claude-sonnet-5")
+  let opts =
+    types.Options(
+      ..base.options,
+      effort: Some(types.Low),
+      thread: Some(types.StartThread),
+    )
+  let start =
+    types.Request(
+      ..base,
+      instructions: Some("brief"),
+      tools: [types.Tool("read", "reads", json.object([]), False)],
+      input: [
+        types.User("first"),
+        types.Assistant("answer"),
+        types.User("next"),
+      ],
+      options: opts,
+    )
+  let continued =
+    types.Request(
+      ..start,
+      options: types.Options(
+        ..opts,
+        thread: Some(types.ContinueThread("msg_previous")),
+      ),
+    )
+  list.each([subscription, api_key], fn(auth) {
+    let assert Ok(albedo_openai.Exchange(
+      body: full,
+      headers: create_headers,
+      ..,
+    )) = wire.encode(home, auth, start)
+    let assert Ok(albedo_openai.Exchange(
+      body: delta,
+      headers: continue_headers,
+      ..,
+    )) = wire.encode(home, auth, continued)
+    let full = parsed(full)
+    let delta = parsed(delta)
+    let role = decode.at(["role"], decode.string)
+    let roles = decode.at(["messages"], decode.list(role))
+    let assert Ok(["user", "assistant", "user"]) = decode.run(full, roles)
+    let assert Ok(["user"]) = decode.run(delta, roles)
+    let assert Ok([next]) =
+      decode.run(delta, decode.at(["messages"], decode.list(decode.dynamic)))
+    let assert Ok(["next"]) =
+      decode.run(
+        next,
+        decode.at(["content"], decode.list(decode.at(["text"], decode.string))),
+      )
+    let assert Ok("create") =
+      decode.run(full, decode.at(["thread", "type"], decode.string))
+    let assert Ok("continue") =
+      decode.run(delta, decode.at(["thread", "type"], decode.string))
+    let assert Ok("msg_previous") =
+      decode.run(
+        delta,
+        decode.at(["thread", "previous_message_id"], decode.string),
+      )
+    list.each(["system", "tools"], fn(field) {
+      let assert Ok(_) = decode.run(full, decode.at([field], decode.dynamic))
+      let assert Error(_) =
+        decode.run(delta, decode.at([field], decode.dynamic))
+    })
+    list.each(
+      ["model", "thinking", "output_config", "context_management"],
+      fn(field) {
+        let assert Ok(value) =
+          decode.run(full, decode.at([field], decode.dynamic))
+        assert decode.run(delta, decode.at([field], decode.dynamic))
+          == Ok(value)
+      },
+    )
+    let assert Ok(betas) = dict_header(create_headers)
+    assert dict_header(continue_headers) == Ok(betas)
+    assert list.contains(string.split(betas, ","), "message-threads-2026-08-12")
+    let token_count.Endpoint(headers: count_headers, ..) =
+      wire.count_endpoint(auth, start)
+    let assert Ok(count_betas) = dict_header(count_headers)
+    assert !string.contains(count_betas, "message-threads")
+  })
+}
+
+pub fn threaded_claude_without_thinking_does_not_request_a_thinking_edit_test() -> Nil {
+  let base = request("claude-haiku-4-5")
+  let start =
+    types.Request(
+      ..base,
+      options: types.Options(..base.options, thread: Some(types.StartThread)),
+    )
+  let assert Ok(albedo_openai.Exchange(body: body, ..)) =
+    wire.encode(home, subscription, start)
+  let value = parsed(body)
+  let assert Error(_) =
+    decode.run(value, decode.at(["context_management"], decode.dynamic))
+  let assert Ok("create") =
+    decode.run(value, decode.at(["thread", "type"], decode.string))
+  Nil
 }
 
 fn with_home(run: fn(String) -> Nil) -> Nil {

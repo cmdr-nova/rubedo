@@ -21,6 +21,13 @@ sending gateway tokens as `x-api-key`. Include `/v1` in `baseUrl` when the
 gateway expects that prefix. Discovery hits `<baseUrl>/models` without following
 redirects and lists all returned models.
 
+For gateways that support Anthropic's message-threads beta, a caller can opt in
+while still supplying the full history. The wire sends only messages after the
+last assistant turn on a continuation and omits `system` and `tools`. On a
+thread-specific HTTP refusal it retries once with a new thread and the full
+request before delivering any events. The completed turn's `response_id` is the
+message ID for the next continuation. Token counting does not use threads.
+
 [`thinking.gleam`](src/albedo_ext_anthropic_api/thinking.gleam) maps Claude
 model aliases (`thinking.claude_id`) to catalog facts and supported efforts
 while sending the configured alias. Fast mode returns `FastUnavailable`.
