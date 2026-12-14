@@ -426,7 +426,7 @@ fn begun(state: State, running: Running, spec: Spec) -> Result(Held, String) {
     |> result.replace_error("the agent's new conversation could not be read"),
   )
   Held(
-    Conversation(spec.profile, id, token),
+    Conversation(spec.profile, id, token, None, None),
     options,
     Some(#(spec.ledger, spec.session)),
   )

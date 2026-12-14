@@ -518,6 +518,9 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
         use _ <- result.try(conversation_columns.apply(db))
         use _ <- result.try(session_personas_sql.initialise_schema(db:))
         use _ <- result.try(agent_conversations_sql.initialise_schema(db:))
+        use _ <- result.try(agent_conversations_sql.upgrade_agent_conversations(
+          db:,
+        ))
         use _ <- result.try(conversation_sql.index_transcript_uploads(db:))
         use _ <- result.try(session_configuration.initialise_in(db))
         use _ <- result.try(session_workspace.initialise_in(db))

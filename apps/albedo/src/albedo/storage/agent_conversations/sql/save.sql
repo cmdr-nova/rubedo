@@ -1,1 +1,1 @@
-INSERT INTO agent_conversations(session,profile,conversation,token) VALUES(:session,:profile,:conversation,:token) ON CONFLICT(session) DO UPDATE SET profile=excluded.profile,conversation=excluded.conversation,token=excluded.token
+INSERT INTO agent_conversations(session,profile,conversation,token,through,used,size) VALUES(:session,:profile,:conversation,:token,:through,:used,:size) ON CONFLICT(session) DO UPDATE SET profile=excluded.profile,conversation=excluded.conversation,token=excluded.token,through=excluded.through,used=excluded.used,size=excluded.size

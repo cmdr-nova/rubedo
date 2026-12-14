@@ -1,15 +1,15 @@
 //// The conversation an agent holds for each session, replayed as saves and
-//// forgets against a dictionary: a session reads back its latest, and never
-//// another session's.
+//// forgets against a dictionary: a session reads back its latest, with how
+//// far it read and how full it was, and never another session's.
 
 import albedo/runtime
 import albedo/session/session_fixture
-import albedo/storage/agent_conversations.{Conversation}
+import albedo/storage/agent_conversations.{Context, Conversation}
 import albedo_property
 import gleam/dict
 import gleam/int
 import gleam/list
-import gleam/option
+import gleam/option.{None, Some}
 import qcheck
 
 type Step {
@@ -27,16 +27,27 @@ fn session() -> qcheck.Generator(String) {
 }
 
 fn steps() -> qcheck.Generator(List(Step)) {
+  // Zero stands for a figure no turn recorded.
+  let known = fn(figure) {
+    case figure {
+      0 -> None
+      figure -> Some(figure)
+    }
+  }
   let conversation =
-    qcheck.map3(
+    qcheck.map5(
       qcheck.bounded_int(0, 2),
       qcheck.bounded_int(0, 3),
       qcheck.bounded_int(0, 3),
-      fn(profile, id, token) {
+      qcheck.bounded_int(0, 3),
+      qcheck.bounded_int(0, 3),
+      fn(profile, id, token, through, used) {
         Conversation(
           "profile-" <> int.to_string(profile),
           "conversation-" <> int.to_string(id),
           "token-" <> int.to_string(token),
+          known(through),
+          option.map(known(used), Context(_, 1000)),
         )
       },
     )

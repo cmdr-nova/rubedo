@@ -138,7 +138,9 @@ pub fn isolated() -> Nil {
   assert next.conversation == opened.conversation
   assert list.length(agent_peer.heard(first)) == asked
   assert agent_conversations.load(ledger, "s")
-    == Ok(Some(Conversation("p", opened.conversation, opened.token)))
+    == Ok(
+      Some(Conversation("p", opened.conversation, opened.token, None, None)),
+    )
   // A changed model is one request.
   let assert Ok(_) = keeper.open(kept, spec(host, first, resumes, "p", "small"))
   assert list.drop(sets(first), 2) == [#("model", "small")]
@@ -185,7 +187,7 @@ pub fn isolated() -> Nil {
   keeper.told(kept)
   let assert Ok(_) = keeper.open(kept, spec(host, first, appends, "q", "small"))
   assert agent_conversations.load(ledger, "s")
-    == Ok(Some(Conversation("q", other.conversation, other.token)))
+    == Ok(Some(Conversation("q", other.conversation, other.token, None, None)))
   io.println("relaunched")
 
   // A setting the agent refuses fails the turn, and the next one works.
