@@ -230,6 +230,14 @@ fn converse(
   let before = without(read.entries, list.reverse(turn.inputs)) |> list.reverse
   let from = handoff(turn, spec, instructions, opened.about.pictures)
   use Handed(opened, earlier, shown) <- result.try(handed(from, opened, before))
+  // The inspector reads what a new conversation would be handed.
+  let shown =
+    compaction.Prepared(
+      ..shown,
+      inputs: provider_request.match_entries(before, shown.inputs)
+        |> prompt.handed(turn.inputs)
+        |> list.map(fn(entry) { entry.input }),
+    )
   let own = list.append(turn.inputs, added)
   // A conversation that holds the session's turns was measured by its agent
   // when it last reported, which a session without a strategy shows.
@@ -660,7 +668,8 @@ fn handed(
     Ok(_), None -> Nil
   }
   case prepared, opened.fresh {
-    Ok(shown), True -> Ok(Handed(opened, earlier(before, shown, opened), shown))
+    Ok(shown), True ->
+      Ok(Handed(opened, earlier(before, shown, opened, turn.inputs), shown))
     Ok(shown), False if shown.compacted -> {
       keeper.retire(turn.keeper, from.spec.ledger, turn.session)
       let _told =
@@ -669,7 +678,7 @@ fn handed(
           "the session's history was folded; its agent goes on in a new conversation that starts from the fold",
         ))
       use opened <- result.map(open(turn, from.spec))
-      Handed(opened, earlier(before, shown, opened), shown)
+      Handed(opened, earlier(before, shown, opened, turn.inputs), shown)
     }
     Ok(shown), False -> Ok(Handed(opened, since(before, opened), shown))
     Error(why), _ -> {
@@ -720,7 +729,7 @@ fn kept(
         None,
       )
       |> result.map(fn(shown) {
-        Handed(opened, earlier(before, shown, opened), shown)
+        Handed(opened, earlier(before, shown, opened, turn.inputs), shown)
       })
       |> result.map_error(RunFailed)
   }
@@ -732,8 +741,10 @@ fn earlier(
   before: List(transcript.Entry),
   shown: compaction.Prepared,
   opened: keeper.Opened,
+  opening: List(types.Input),
 ) -> List(wire.Block) {
   provider_request.match_entries(before, shown.inputs)
+  |> prompt.handed(opening)
   |> request_inputs
   |> prompt.history(prompt.takes(opened.about))
 }

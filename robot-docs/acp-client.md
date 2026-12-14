@@ -249,7 +249,10 @@ A python result's pictures ride in the MCP result. Its audio and video do not:
 `agy` keeps a clip of an MCP result in a file and shows its model only the path,
 and it drops MCP audio content. The driver sends them as a prompt
 (`prompt.clips`) before it answers the call, so the prompt steers the agent and
-its model reads the result and the clips together.
+its model reads the result and the clips together. `agy` answers the prompt it
+was working on once it has taken the new one, which takes it several seconds for
+a video, so the driver holds the result until then, for at most 45 seconds. A
+stop during that wait still ends the turn.
 
 The clip types a session may hold come from the profile's route
 (`Upstream.images.media`), narrowed to what the agent's prompt capabilities
@@ -269,7 +272,12 @@ When the conversation is new and the session already has turns,
 3. It projects them through the session's compaction strategy without compacting
    (`runtime.project_view_scoped`), so folds stand in for the rows they
    replaced.
-4. `prompt.history` writes them oldest first inside `<earlier-conversation>`,
+4. `prompt.handed` leaves out two kinds of row. A strategy with a horizon reads
+   the transcript itself, so its view ends with the turn's own opening rows,
+   which the turn sends as its prompt. And a `capabilities changed` note repeats
+   a system prompt the new conversation is not opened with: its agent definition
+   and context blocks are written from the current ones.
+5. `prompt.history` writes them oldest first inside `<earlier-conversation>`,
    without thinking. Each attachment the agent takes follows the row it came
    with, as a block of its own, so the frames a strategy such as `snapcompact`
    rendered reach the agent's model as pictures. An attachment the agent does

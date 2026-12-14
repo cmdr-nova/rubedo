@@ -5,6 +5,7 @@
 import albedo/acp_client/prompt
 import albedo/acp_client/wire
 import albedo_model as types
+import albedo_sdk/transcript
 import gleam/int
 import gleam/json
 import gleam/list
@@ -182,6 +183,68 @@ pub fn the_earlier_conversations_attachments_follow_their_rows_test() -> Nil {
   // The video is not sent to an agent that takes no file's bytes.
   assert string.ends_with(middle, "played\n(1 attachments not shown)")
   assert closing == "[user]\nlast\n\n</earlier-conversation>"
+}
+
+// What a new conversation is handed leaves out the turn's own message, which
+// a strategy that reads the transcript itself shows last, and the notes of
+// a system prompt the conversation is not opened with.
+pub fn a_new_conversation_is_not_handed_the_turn_or_old_prompts_test() -> Nil {
+  let stored = fn(seq, input) {
+    transcript.Entry(
+      input,
+      Some(seq),
+      None,
+      None,
+      Some(transcript.SourceRef("s", seq)),
+      None,
+      True,
+    )
+  }
+  let shown = fn(input) {
+    transcript.Entry(input, None, None, None, None, None, False)
+  }
+  let #(changed, _) =
+    transcript.note_row("capabilities changed", "the system prompt, again")
+  let own = [types.User("meow")]
+  // An unanswered message that says the same stays: it is a row of the
+  // history, and the turn's own is the one the strategy added.
+  let rows = [
+    shown(types.User("FOLD")),
+    stored(4, types.User("meow")),
+    stored(5, changed),
+    shown(types.User("meow")),
+  ]
+  assert prompt.handed(rows, own)
+    == [shown(types.User("FOLD")), stored(4, types.User("meow"))]
+  // A strategy shown only the rows before the turn adds nothing to drop.
+  assert prompt.handed([stored(4, types.User("meow"))], own)
+    == [stored(4, types.User("meow"))]
+  assert prompt.handed([], own) == []
+}
+
+// A rendered frame after the first comes as a row of its own with nothing
+// said, which reads as a picture and not as an empty message.
+pub fn a_row_that_only_shows_a_picture_has_no_label_test() -> Nil {
+  let frame = wire.Image("image/png", "AAAA")
+  let assert [wire.Text(opening), first, second, wire.Text(closing)] =
+    prompt.history(
+      [
+        types.UserImage("frames follow", [picture()]),
+        types.UserImage("", [picture()]),
+        types.User("after"),
+      ],
+      prompt.Takes(True, False, False),
+    )
+  assert [first, second] == [frame, frame]
+  assert string.ends_with(opening, "[user]\nframes follow")
+  assert string.starts_with(closing, "[user]\nafter")
+  // One the agent is not sent still says so under its label.
+  let assert [wire.Text(told)] =
+    prompt.history(
+      [types.UserImage("", [picture()])],
+      prompt.Takes(False, False, False),
+    )
+  assert string.contains(told, "[user]\n\n(1 attachments not shown)")
 }
 
 pub fn what_was_recorded_since_reads_in_order_test() -> Nil {

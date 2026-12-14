@@ -4,7 +4,9 @@
 
 import albedo/acp_client/wire
 import albedo_model as types
+import albedo_sdk/compaction
 import albedo_sdk/message_content
+import albedo_sdk/transcript
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -107,6 +109,44 @@ pub fn payload(image: types.Image) -> Result(String, Nil) {
     types.InlineData(data) -> Ok(data)
     types.StoredData(read:, ..) -> read()
     types.HeldData(_) -> Error(Nil)
+  }
+}
+
+/// The rows a conversation that holds none of the session's turns is handed,
+/// from `entries`, the history oldest first as the session's strategy shows
+/// it. Two kinds of row are left out. A strategy that reads the transcript
+/// itself ends its view with the turn's own opening rows `opening`, which
+/// the turn sends as its prompt: they are the trailing rows no row of the
+/// history was matched to. And a capabilities note describes a system prompt
+/// the new conversation is not opened with.
+pub fn handed(
+  entries: List(transcript.Entry),
+  opening: List(types.Input),
+) -> List(transcript.Entry) {
+  unopened(list.reverse(entries), list.reverse(opening))
+  |> list.reverse
+  |> list.filter(fn(entry) { !compaction.superseded_note(entry.input) })
+}
+
+fn unopened(
+  newest_first: List(transcript.Entry),
+  opening: List(types.Input),
+) -> List(transcript.Entry) {
+  case newest_first, opening {
+    [transcript.Entry(input:, source: None, ..), ..rows], [opened, ..rest] ->
+      case spoken(input), spoken(opened) {
+        Some(row), Some(own) if row == own -> unopened(rows, rest)
+        _, _ -> newest_first
+      }
+    _, _ -> newest_first
+  }
+}
+
+/// What a person's row says.
+fn spoken(input: types.Input) -> Option(String) {
+  case input {
+    types.User(text) | types.UserImage(text, _) -> Some(text)
+    types.Assistant(_) | types.ToolOutput(..) | types.Replay(_) -> None
   }
 }
 
@@ -215,6 +255,13 @@ fn said(input: types.Input, takes: Takes) -> List(Part) {
   }
   case input {
     types.User(text) -> [Words("[user]\n" <> text)]
+    // A row that only shows what it was sent with, such as a rendered frame
+    // after the first, needs no label of its own.
+    types.UserImage("", images) ->
+      case row("[user]\n", images) {
+        [Words("[user]\n"), ..shown] -> shown
+        labelled -> labelled
+      }
     types.UserImage(text, images) -> row("[user]\n" <> text, images)
     types.ToolOutput(call, output, images) ->
       row("[result of call " <> call <> "]\n" <> output, images)

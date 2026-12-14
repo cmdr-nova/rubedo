@@ -592,6 +592,8 @@ pub fn isolated() -> Nil {
   assert string.contains(earlier, "FOLD-zq SUMMARY-zq")
   assert string.contains(earlier, "heard AFTER-zq")
   assert !string.contains(earlier, "GROWN-zq")
+  // The turn's own message is the prompt, and not part of the history too.
+  assert !string.contains(earlier, "LATER-zq")
   io.println("compacted by hand")
 
   // A session that comes to the agent with history its window cannot hold
