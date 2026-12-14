@@ -7,6 +7,7 @@ import (
 
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
 
 	"albedo/cli/internal/testutil/tuishots"
 
@@ -99,7 +100,16 @@ func init() {
 			m := capsModel("mcp", w, h, servers, true, nil, chord('o'), tea.KeyPressMsg{Code: tea.KeyExtended, Text: "http://127.0.0.1:9/mcp"}, chord('s'))
 			return m.View()
 		}},
-		tuishots.State{Name: "mcp-form-save-failed", View: saveFailed("mcp", servers, chord('o'), tea.KeyPressMsg{Code: tea.KeyExtended, Text: "http://127.0.0.1:9/mcp"}, chord('s'))},
+		tuishots.State{Name: "mcp-form-save-failed", View: func(w, h int) string {
+			m := capsModel("mcp", w, h, servers, true, nil, stdio...)
+			m, _ = m.Update(capabilitySavedMsg{Gen: m.Generation, Err: &daemon.APIError{StatusCode: 422, Code: protocol.ProblemMcpServerUnstartable, Message: "MCP server 'filesystem' failed its connection check, so nothing was saved: the command npx is not on the daemon's PATH"}})
+			return m.View()
+		}},
+		tuishots.State{Name: "mcp-enable-failed", View: func(w, h int) string {
+			m := capsModel("mcp", w, h, servers, true, nil, tea.KeyPressMsg{Code: tea.KeyDown}, chord('g'))
+			m, _ = m.Update(capabilitySavedMsg{Gen: m.Generation, Err: &daemon.APIError{StatusCode: 422, Code: protocol.ProblemMcpServerUnstartable, Message: "MCP server 'filesystem' failed its connection check, so nothing was saved: the command npx is not on the daemon's PATH, which holds /usr/bin, /bin, /usr/sbin and /sbin"}})
+			return m.View()
+		}},
 		tuishots.State{Name: "mcp-confirm-delete", View: capsShot("mcp", servers, true, nil, chord('d'))},
 		tuishots.State{Name: "mcp-delete-save-failed", View: saveFailed("mcp", servers, chord('d'), enter)},
 		tuishots.State{Name: "mcp-confirm-extension", View: capsShot("mcp", servers, false, nil, chord('t'))},

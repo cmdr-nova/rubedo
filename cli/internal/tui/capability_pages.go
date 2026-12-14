@@ -792,16 +792,11 @@ func (m *CapabilityPageModel) extensionOff() bool {
 // status is the footer's one line about the page: work in flight, the last
 // failure or notice, a reason the list is not live, or the count.
 func (m *CapabilityPageModel) status() (string, bool) {
-	if m.Form != nil && !m.Saving && m.Error == "" {
-		return "", false
-	}
 	switch {
 	case m.Saving:
 		return chrome.DefaultStyles.Busy.Render("saving and reloading…"), true
 	case m.Loading:
 		return chrome.DefaultStyles.Faint.Render("loading…"), false
-	case m.Error != "":
-		return chrome.DefaultStyles.Error.Render(m.Error), true
 	case m.Notice != "":
 		return notice(m.Notice, m.noticeWarns), true
 	case m.extensionOff():
@@ -823,16 +818,56 @@ func (m *CapabilityPageModel) footer(render chrome.FooterRenderer, width int) st
 	if m.confirm.Asking() && !m.Saving {
 		return m.confirm.RenderFooter(render, width, m.Error)
 	}
-	status, urgent := m.status()
 	if m.Form != nil {
 		keys := m.Form.footer(render, width)
-		if status == "" {
-			return keys
+		switch {
+		case m.Saving:
+			busy := chrome.DefaultStyles.Busy.Render("saving and reloading…")
+			return " " + ansi.Truncate(busy, max(1, width-2), "…") + "\n" + keys
+		case m.Error != "":
+			return m.errorRows(width, keys)
 		}
-		return " " + ansi.Truncate(status, max(1, width-2), "…") + "\n" + keys
+		return keys
 	}
 	item, ok := m.current()
+	if m.Error != "" && !m.Saving && !m.Loading {
+		return m.errorRows(width, render(width, m.hints(item, ok), "", false))
+	}
+	status, urgent := m.status()
 	return render(width, m.hints(item, ok), status, urgent)
+}
+
+// errorRows is the last failure above `keys`, read whole: why a server did
+// not connect ends it. A terminal too short for all of it keeps its last
+// rows, under the header and over one row of the page.
+func (m *CapabilityPageModel) errorRows(width int, keys string) string {
+	rows := strings.Split(ansi.Wrap(m.Error, max(1, width-3), " "), "\n")
+	room := max(1, m.Height-m.headerRows()-2-strings.Count(keys, "\n"))
+	if len(rows) > room {
+		rows = rows[len(rows)-room:]
+		rows[0] = "…" + rows[0]
+	}
+	for i, row := range rows {
+		rows[i] = " " + chrome.DefaultStyles.Error.Render(row)
+	}
+	return strings.Join(append(rows, keys), "\n")
+}
+
+// headerRows is how many rows terminalui.Page keeps above the page and
+// before the footer at this height: the title, the filter without a form,
+// and the blanks between them.
+func (m *CapabilityPageModel) headerRows() int {
+	rows := 1
+	if m.Height >= 12 {
+		rows += 2
+	}
+	if m.Form == nil {
+		rows++
+		if m.Height >= 9 {
+			rows++
+		}
+	}
+	return rows
 }
 
 // summary is the highlighted row's source or address, for a width too
