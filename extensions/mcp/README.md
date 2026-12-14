@@ -134,6 +134,13 @@ sign-in came from; its answer is discarded. So the client and the saved
 credential always name one issuer. The binding is left out of the server's
 fingerprint, so binding a client does not discard its saved catalogue.
 
+A 403 `insufficient_scope` keeps the token and asks for the scope asked before
+and the scope the challenge names (2026-07-28 basic/authorization, "Step-Up
+Authorization Flow"). Only RFC 6750 scope tokens count, at most 64 of at most
+256 bytes each, and none that holds the sign-in's access or refresh token:
+`creds.json` keeps them as `stepUp` and the settings show them. The reason saved
+with them is one line built by `open_failure.line`.
+
 [`oauth_discovery.gleam`](src/albedo_ext_mcp/oauth_discovery.gleam) owns
 discovery: where a sign-in goes and the metadata it uses.
 [`oauth.gleam`](src/albedo_ext_mcp/oauth.gleam) owns client registration, token
@@ -260,12 +267,14 @@ tokens the client attached to a request, a refreshed one included; an older
 token, already replaced, is not withheld. A worker notes each token with the
 client before a request carries it, and sends none when the client does not take
 the note, gone or stuck. The client tells every failure it hands a caller or a
-listener itself, so a reason that leaves the client never holds one. The
-redaction removes those values as albedo sent them, percent-encoded, with
-control characters as spaces, or in another ASCII case; it cannot remove a value
-the server changed any other way. When the reason is longer than the 4,096
-scalars read, the longest end of what was read that begins one of those values
-goes too, since the read could have split it there.
+listener itself, so a reason that leaves the client never holds one. The refusal
+that ends an Events stream (`notifications/events/terminated`) is told the same
+way before the stream's reader hears it. The redaction removes those values as
+albedo sent them, percent-encoded, with control characters as spaces, or in
+another ASCII case; it cannot remove a value the server changed any other way.
+When the reason is longer than the 4,096 scalars read, the longest end of what
+was read that begins one of those values goes too, since the read could have
+split it there.
 
 ### Progress and timeouts
 

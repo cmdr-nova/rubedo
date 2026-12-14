@@ -19,6 +19,7 @@ import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
@@ -72,6 +73,45 @@ pub fn streams_on_one_channel_hear_only_their_own_notifications_test() -> Nil {
   assert events_wire.take(second, ended) == events_wire.Over(Ok(Nil))
   events_wire.close(second, "after its end")
   assert cancellations(connection) == [#(first.id, "unsubscribed")]
+  client.close(connection)
+}
+
+/// The refusal a server ends a stream with reaches its reader as the
+/// client tells any failure: one line without what the server was sent.
+pub fn a_terminated_stream_is_told_without_what_the_server_was_sent_test() -> Nil {
+  let assert Ok(python) = albedo_ports.find_executable("python3")
+  let environment = subprocess.exact_environment([], ["PATH"])
+  let assert Ok(connection) =
+    client.start_for(
+      client.Stdio(python, [script()], environment),
+      wait_ms,
+      process.self(),
+      None,
+      ["sent-secret-value"],
+    )
+  let assert Ok([tick]) = events_wire.list(connection, wait_ms)
+  let assert Ok(#(stream, _)) =
+    events_wire.stream(
+      connection,
+      tick,
+      dynamic.properties([]),
+      None,
+      None,
+      wait_ms,
+    )
+  let terminate =
+    json.object([
+      #("stream", json.int(stream.id)),
+      #("message", json.string("bad key sent-secret-value\u{1B}[31m, gone")),
+    ])
+    |> json.to_string
+  let assert Ok(_) =
+    client.request(connection, "test/terminate", terminate, wait_ms)
+  let assert Ok(ended) = events_wire.receive(stream, wait_ms)
+  assert events_wire.take(stream, ended)
+    == events_wire.Over(
+      Error(client.Rejected(-32_603, "bad key [redacted], gone")),
+    )
   client.close(connection)
 }
 

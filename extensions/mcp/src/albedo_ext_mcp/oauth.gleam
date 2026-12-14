@@ -22,6 +22,7 @@ import albedo_ext_mcp/oauth_protocol.{
   type Failure, type Object, Broken, Failed, MetadataInvalid, Refused, Tokens,
   Unasked,
 } as protocol
+import albedo_ext_mcp/open_failure
 import albedo_file
 import albedo_http/buffered
 import albedo_protect
@@ -361,18 +362,29 @@ fn challenged_with(
 ) -> String {
   let challenge = protocol.parse_challenge(header)
   let metadata = dict.get(challenge, "resource_metadata") |> option.from_result
-  let scope = dict.get(challenge, "scope") |> option.from_result
+  let prior = record(home, name, url)
+  let tokens =
+    list.filter_map(["access", "refresh"], fn(key) {
+      option.then(prior, protocol.text(_, key)) |> option.to_result(Nil)
+    })
+  let scope = case
+    dict.get(challenge, "scope") |> result.map(scopes(_, tokens))
+  {
+    Ok("") | Error(Nil) -> None
+    Ok(scope) -> Some(scope)
+  }
   case status, dict.get(challenge, "error") {
     403, Ok("insufficient_scope") -> {
       let wider =
-        protocol.union(
-          option.then(record(home, name, url), protocol.requested),
-          scope,
-        )
+        protocol.union(option.then(prior, protocol.requested), scope)
+        |> scopes(tokens)
       let reason =
-        "the server needs wider access ("
-        <> wider
-        <> "); sign in again to grant it"
+        open_failure.line(
+          "the server needs wider access ("
+            <> wider
+            <> "); sign in again to grant it",
+          tokens,
+        )
       let saved =
         update_with(home, name, url, guard, fn(current) {
           current
@@ -404,6 +416,14 @@ fn challenged_with(
       }
     }
   }
+}
+
+/// The scope tokens of `value` that hold none of the sign-in's `tokens`: a
+/// server may name anything in a challenge, and this is saved and shown.
+fn scopes(value: String, tokens: List(String)) -> String {
+  protocol.scope_tokens(value)
+  |> list.filter(fn(word) { !list.any(tokens, string.contains(word, _)) })
+  |> string.join(" ")
 }
 
 fn with_challenge(

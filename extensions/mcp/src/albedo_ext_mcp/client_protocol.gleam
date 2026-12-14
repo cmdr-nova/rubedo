@@ -11,6 +11,7 @@ import albedo_sdk/mcp_check.{type Kind}
 import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree.{type BytesTree}
+import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/port.{type Port}
@@ -865,4 +866,44 @@ pub fn classify_socket(event: unix_socket.Event) -> Channel {
     unix_socket.Closed -> Closed
     unix_socket.Other -> Other
   }
+}
+
+/// The params of a held request's notification as its reader hears them: the
+/// refusal that ends an Events stream has its message go through `finish`,
+/// as any failure a client hands out does.
+pub fn held_params(
+  method: String,
+  params: Dynamic,
+  finish: fn(String) -> String,
+) -> Dynamic {
+  case method {
+    "notifications/events/terminated" -> with_error_message(params, finish)
+    _ -> params
+  }
+}
+
+/// `params` with its `error.message` as `finish` gives it back. Params
+/// without one stay as they are.
+fn with_error_message(
+  params: Dynamic,
+  finish: fn(String) -> String,
+) -> Dynamic {
+  let fields = decode.dict(decode.string, decode.dynamic)
+  let finished = {
+    use outer <- result.try(decode.run(params, fields))
+    use error <- result.try(decode.run(params, decode.at(["error"], fields)))
+    use message <- result.map(decode.run(
+      params,
+      decode.at(["error", "message"], decode.string),
+    ))
+    let error = dict.insert(error, "message", dynamic.string(finish(message)))
+    object(dict.insert(outer, "error", object(error)))
+  }
+  result.unwrap(finished, params)
+}
+
+fn object(fields: Dict(String, Dynamic)) -> Dynamic {
+  dict.to_list(fields)
+  |> list.map(fn(field) { #(dynamic.string(field.0), field.1) })
+  |> dynamic.properties
 }

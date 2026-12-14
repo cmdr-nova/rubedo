@@ -7,6 +7,7 @@
 //// and rejects malformed refresh/client metadata with typed errors.
 
 import albedo_bytes/ids
+import albedo_bytes/scalars
 import albedo_bytes/term
 import albedo_clock
 import albedo_env
@@ -25,6 +26,7 @@ import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -495,6 +497,45 @@ fn write_bound_sign_in(
   let docs = obj([#("oauthClient", client), #("oauth", record)])
   write_creds(home, obj([#("mcp", obj([#("docs", docs)]))]))
   configure_docs(home, url)
+}
+
+/// A step-up challenge keeps only scope tokens: a bounded number of bounded
+/// ones, none holding the sign-in's token, and the reason saved and shown
+/// with them is one bounded line.
+pub fn a_step_up_keeps_only_scope_tokens_test() -> Nil {
+  use home <- with_temp_home("step_up")
+  let url = "https://docs.example/mcp"
+  let later = albedo_clock.system_ms() + 3_600_000
+  write_bound_sign_in(home, url, "https://one.example", later, "")
+  let extra =
+    list.repeat("x", 100)
+    |> list.index_map(fn(word, n) { word <> int.to_string(n + 1) })
+  let scope =
+    ["files:write", "naïve", "a\\\"b", "echo-token", string.repeat("w", 300)]
+    |> list.append(extra)
+    |> string.join(" ")
+  let header = "Bearer error=\"insufficient_scope\", scope=\"" <> scope <> "\""
+  let client.Auth(token: _, challenged:) = oauth.auth(home, "docs", url)
+  let reason = challenged(403, header)
+  let field = fn(key) {
+    let assert Ok(servers) = credentials.mcp_secrets(home)
+    let assert Ok(secrets) = dict.get(servers, "docs")
+    let assert Ok(value) =
+      decode.run(secrets, decode.at(["oauth", key], decode.string))
+    value
+  }
+  let asked = string.split(field("stepUp"), " ")
+  assert list.take(asked, 2) == ["files:write", "x1"]
+  assert list.length(asked) <= 64
+  assert !list.any(asked, fn(word) {
+    string.contains(word, "token") || string.length(word) > 256
+  })
+  assert field("reason") == reason
+  assert string.starts_with(
+    reason,
+    "the server needs wider access (files:write x1",
+  )
+  assert scalars.length(reason) <= 256
 }
 
 /// The state, access token and refresh token of `docs`'s saved sign-in.

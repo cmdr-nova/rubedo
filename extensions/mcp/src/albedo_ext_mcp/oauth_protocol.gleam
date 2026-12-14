@@ -65,6 +65,31 @@ pub fn requested(saved: Object) -> Option(String) {
   }
 }
 
+/// How many scope tokens albedo keeps of what a server names, and how long
+/// one may be.
+const max_scopes = 64
+
+const max_scope_bytes = 256
+
+/// The RFC 6750 scope tokens in `value` (section 3, `scope-token = 1*( %x21
+/// / %x23-5B / %x5D-7E )`), at most `max_scopes` of at most
+/// `max_scope_bytes`. Any other word is left out.
+pub fn scope_tokens(value: String) -> List(String) {
+  lexemes(value)
+  |> list.filter(fn(word) {
+    list.all(string.to_utf_codepoints(word), scope_character)
+    && string.code_unit_size(word) <= max_scope_bytes
+  })
+  |> list.take(max_scopes)
+}
+
+fn scope_character(point: UtfCodepoint) -> Bool {
+  let code = string.utf_codepoint_to_int(point)
+  code == 0x21
+  || { code >= 0x23 && code <= 0x5B }
+  || { code >= 0x5D && code <= 0x7E }
+}
+
 /// The words of `first` then those of `second` it lacks.
 pub fn union(first: Option(String), second: Option(String)) -> String {
   case first, second {

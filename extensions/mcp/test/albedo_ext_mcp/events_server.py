@@ -8,8 +8,9 @@ stream, tagged with that stream's request id in
 `_meta["io.modelcontextprotocol/subscriptionId"]`, and one tagged with an id
 no stream has. `notifications/cancelled` closes the stream it names and
 then answers it with its result anyway, which stdio allows. `test/finish`
-ends the stream it names with its result, and `test/cancelled` answers with
-every cancellation received, oldest first.
+ends the stream it names with its result, `test/terminate` ends it with
+`notifications/events/terminated` carrying the given message, and
+`test/cancelled` answers with every cancellation received, oldest first.
 """
 
 import json
@@ -85,6 +86,11 @@ for line in sys.stdin:
     elif method == "test/finish":
         streams = [stream for stream in streams if stream != params.get("stream")]
         reply(params.get("stream"), {})
+        reply(id, {})
+    elif method == "test/terminate":
+        streams = [stream for stream in streams if stream != params.get("stream")]
+        error = {"code": -32603, "message": params.get("message")}
+        notify("notifications/events/terminated", params.get("stream"), error=error)
         reply(id, {})
     elif method == "test/cancelled":
         reply(id, {"cancelled": cancelled})

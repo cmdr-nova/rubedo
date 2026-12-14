@@ -1497,6 +1497,12 @@ fn tagged(
   size: Int,
 ) -> Result(State, StartError) {
   let lost = fn(reason) { told(state, Lost(reason)) }
+  let params =
+    protocol.held_params(method, params, told_text(
+      state,
+      _,
+      "the MCP server ended the stream",
+    ))
   case held_requests.deliver(state.held, method, params, size, lost) {
     Ok(held) -> Ok(State(..state, held:))
     Error(#(id, reason)) -> cancel_held(state, id, reason)
