@@ -31,7 +31,6 @@ type accountService struct{ Extension, Label, Blurb, Plans string }
 var accountServices = []accountService{
 	{Extension: "claude", Label: "Claude", Blurb: "Opus, Sonnet, Haiku", Plans: "Pro or Max"},
 	{Extension: "codex", Label: "ChatGPT", Blurb: "Astra, Sol, Terra, Luna", Plans: "Plus or Pro"},
-	{Extension: "antigravity", Label: "Gemini", Blurb: "Gemini 4 Carbon, Argon, Hydrogen", Plans: "Google account"},
 }
 
 // keyBlurb is what the API key group can reach.

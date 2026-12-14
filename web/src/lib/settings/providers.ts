@@ -42,7 +42,8 @@ const labels: Record<string, string> = {
   colab: 'Google Colab',
   claude: 'Claude',
   codex: 'ChatGPT',
-  antigravity: 'Gemini',
+  // A profile saved for the extension Albedo no longer has.
+  antigravity: 'Antigravity (removed)',
   openai: 'OpenAI-compatible',
   'anthropic-api': 'Anthropic-compatible',
   'opencode-go': 'OpenCode Go',
@@ -67,11 +68,6 @@ export const providerLabel = (extension: string, declared?: string) =>
 export const services: { extension: string; label: string; blurb: string }[] = [
   { extension: 'claude', label: 'Claude', blurb: 'Opus, Sonnet, Haiku' },
   { extension: 'codex', label: 'ChatGPT', blurb: 'Astra, Sol, Terra, Luna' },
-  {
-    extension: 'antigravity',
-    label: 'Gemini',
-    blurb: 'Gemini 4 Carbon, Argon, Hydrogen',
-  },
 ];
 
 /** Extensions whose API keys are saved as accounts rather than on the profile. */
