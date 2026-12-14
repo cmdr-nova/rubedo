@@ -87,6 +87,8 @@ func TestProxyRoutesAndMethods(t *testing.T) {
 		{"/v1/files/a-b_2", http.MethodPost, "GET, DELETE", http.StatusMethodNotAllowed},
 		{"/v1/files/a/b", http.MethodGet, "", http.StatusNotFound},
 		{"/v1/messages", http.MethodGet, "POST", http.StatusMethodNotAllowed},
+		{"/v1/responses", http.MethodGet, "POST", http.StatusMethodNotAllowed},
+		{"/v1/responses/resp_1", http.MethodGet, "", http.StatusNotFound},
 	}
 	for _, tc := range cases {
 		t.Run(tc.path+"/"+tc.method, func(t *testing.T) {

@@ -302,6 +302,49 @@ type ProxyModels struct {
 	Object string `json:"object"`
 }
 
+// ProxyResponse defines model for ProxyResponse.
+type ProxyResponse struct {
+	CreatedAt int64  `json:"created_at"`
+	ID        string `json:"id"`
+	Model     string `json:"model"`
+	Object    string `json:"object"`
+	Output    []struct {
+		ID   string `json:"id"`
+		Type any    `json:"type"`
+	} `json:"output"`
+	PreviousResponseID *string         `json:"previous_response_id" nullable:"true"`
+	Status             any             `json:"status"`
+	Store              bool            `json:"store"`
+	Usage              *map[string]any `json:"usage,omitempty" nullable:"true"`
+}
+
+// ProxyResponsesError defines model for ProxyResponsesError.
+type ProxyResponsesError struct {
+	Error struct {
+		Code    *string `json:"code" nullable:"true"`
+		Message string  `json:"message"`
+		Param   *string `json:"param" nullable:"true"`
+		Type    any     `json:"type"`
+	} `json:"error"`
+}
+
+// ProxyResponsesRequest defines model for ProxyResponsesRequest.
+type ProxyResponsesRequest struct {
+	Input              json.RawMessage `json:"input,omitempty"`
+	Instructions       *string         `json:"instructions,omitempty" nullable:"true"`
+	MaxOutputTokens    *int64          `json:"max_output_tokens,omitempty" nullable:"true"`
+	Model              string          `json:"model"`
+	PreviousResponseID *string         `json:"previous_response_id,omitempty" nullable:"true"`
+	Store              *bool           `json:"store,omitempty"`
+	Stream             *bool           `json:"stream,omitempty"`
+}
+
+// ProxyResponsesSSE Open Responses semantic events; each data object's `type` repeats its event name and `sequence_number` counts from 0.
+type ProxyResponsesSSE struct {
+	Data  string `json:"data"`
+	Event any    `json:"event"`
+}
+
 // ProxySSE Data is a JSON chunk or error, followed by literal [DONE]. Validate decoded JSON explicitly.
 type ProxySSE struct {
 	Data json.RawMessage `json:"data"`
@@ -558,6 +601,9 @@ type UploadProxyFileMultipartRequestBody UploadProxyFileMultipartBody
 // CreateProxyMessageJSONRequestBody defines body for CreateProxyMessage for application/json ContentType.
 type CreateProxyMessageJSONRequestBody = ProxyMessagesRequest
 
+// CreateProxyResponseJSONRequestBody defines body for CreateProxyResponse for application/json ContentType.
+type CreateProxyResponseJSONRequestBody = ProxyResponsesRequest
+
 // NewCreateProxyCompletionRequest calls the generic CreateProxyCompletion builder with application/json body
 func NewCreateProxyCompletionRequest(server string, body CreateProxyCompletionJSONRequestBody) (*http.Request, error) {
 	bodyReader, err := marshalJSONBody(body)
@@ -785,6 +831,30 @@ func NewGetProxyModelRequest(server string, id string) (*http.Request, error) {
 		return nil, err
 	}
 	return http.NewRequest(http.MethodGet, queryURL.String(), nil)
+}
+
+// NewCreateProxyResponseRequest calls the generic CreateProxyResponse builder with application/json body
+func NewCreateProxyResponseRequest(server string, body CreateProxyResponseJSONRequestBody) (*http.Request, error) {
+	bodyReader, err := marshalJSONBody(body)
+	if err != nil {
+		return nil, err
+	}
+	return NewCreateProxyResponseRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateProxyResponseRequestWithBody constructs an http.Request for the CreateProxyResponse method, with any body, and a specified content type
+func NewCreateProxyResponseRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	queryURL, err := parseOperationURL(server, "/extensions/proxy/v1/responses")
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
 }
 
 // NewListModelsRequest constructs an http.Request for the ListModels method

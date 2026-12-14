@@ -944,6 +944,389 @@ pub fn encode_proxy_messages_error_error(
   ])
 }
 
+/// The `ProxyResponsesRequest` schema.
+pub type ProxyResponsesRequest {
+  ProxyResponsesRequest(
+    model: String,
+    input: option.Option(ProxyResponsesRequestInput),
+    instructions: option.Option(String),
+    previous_response_id: option.Option(String),
+    store: option.Option(Bool),
+    stream: option.Option(Bool),
+    max_output_tokens: option.Option(Int),
+  )
+}
+
+pub fn proxy_responses_request_decoder() -> decode.Decoder(
+  ProxyResponsesRequest,
+) {
+  {
+    use model <- decode.field(
+      "model",
+      albedo_wire.text(
+        min_length: 1,
+        max_length: option.Some(577),
+        min_bytes: 0,
+        max_bytes: option.None,
+      ),
+    )
+    use input <- decode.optional_field(
+      "input",
+      option.None,
+      decode.map(proxy_responses_request_input_decoder(), option.Some),
+    )
+    use instructions <- decode.optional_field(
+      "instructions",
+      option.None,
+      decode.optional(decode.string),
+    )
+    use previous_response_id <- decode.optional_field(
+      "previous_response_id",
+      option.None,
+      decode.optional(albedo_wire.text(
+        min_length: 1,
+        max_length: option.Some(256),
+        min_bytes: 0,
+        max_bytes: option.None,
+      )),
+    )
+    use store <- decode.optional_field(
+      "store",
+      option.None,
+      decode.map(decode.bool, option.Some),
+    )
+    use stream <- decode.optional_field(
+      "stream",
+      option.None,
+      decode.map(decode.bool, option.Some),
+    )
+    use max_output_tokens <- decode.optional_field(
+      "max_output_tokens",
+      option.None,
+      decode.optional(albedo_wire.integer(
+        minimum: option.Some(1),
+        maximum: option.None,
+      )),
+    )
+    decode.success(ProxyResponsesRequest(
+      model: model,
+      input: input,
+      instructions: instructions,
+      previous_response_id: previous_response_id,
+      store: store,
+      stream: stream,
+      max_output_tokens: max_output_tokens,
+    ))
+  }
+}
+
+pub type ProxyResponsesRequestInput {
+  ProxyResponsesRequestInputString(String)
+  ProxyResponsesRequestInputList(List(dict.Dict(String, dynamic.Dynamic)))
+}
+
+pub fn proxy_responses_request_input_decoder() -> decode.Decoder(
+  ProxyResponsesRequestInput,
+) {
+  decode.one_of(decode.map(decode.string, ProxyResponsesRequestInputString), [
+    decode.map(
+      decode.list(decode.dict(decode.string, decode.dynamic)),
+      ProxyResponsesRequestInputList,
+    ),
+  ])
+}
+
+/// The `ProxyResponse` schema.
+pub type ProxyResponse {
+  ProxyResponse(
+    id: String,
+    created_at: Int,
+    status: ProxyResponseStatus,
+    model: String,
+    previous_response_id: option.Option(String),
+    output: List(ProxyResponseOutputItem),
+    usage: option.Option(dict.Dict(String, dynamic.Dynamic)),
+    store: Bool,
+  )
+}
+
+pub fn encode_proxy_response(value: ProxyResponse) -> json.Json {
+  albedo_wire.object([
+    albedo_wire.required("id", json.string(value.id)),
+    albedo_wire.required("object", json.string("response")),
+    albedo_wire.required("created_at", json.int(value.created_at)),
+    albedo_wire.required("status", encode_proxy_response_status(value.status)),
+    albedo_wire.required("model", json.string(value.model)),
+    albedo_wire.required(
+      "previous_response_id",
+      json.nullable(value.previous_response_id, json.string),
+    ),
+    albedo_wire.required(
+      "output",
+      json.array(value.output, encode_proxy_response_output_item),
+    ),
+    albedo_wire.optional("usage", value.usage, fn(item) {
+      albedo_wire.encode_dict(item, albedo_wire.encode_dynamic)
+    }),
+    albedo_wire.required("store", json.bool(value.store)),
+  ])
+}
+
+pub type ProxyResponseStatus {
+  ProxyResponseStatusCompleted
+  ProxyResponseStatusIncomplete
+  ProxyResponseStatusFailed
+  ProxyResponseStatusInProgress
+}
+
+pub fn proxy_response_status_to_string(value: ProxyResponseStatus) -> String {
+  case value {
+    ProxyResponseStatusCompleted -> "completed"
+    ProxyResponseStatusIncomplete -> "incomplete"
+    ProxyResponseStatusFailed -> "failed"
+    ProxyResponseStatusInProgress -> "in_progress"
+  }
+}
+
+pub fn proxy_response_status_from_string(
+  value: String,
+) -> Result(ProxyResponseStatus, Nil) {
+  case value {
+    "completed" -> Ok(ProxyResponseStatusCompleted)
+    "incomplete" -> Ok(ProxyResponseStatusIncomplete)
+    "failed" -> Ok(ProxyResponseStatusFailed)
+    "in_progress" -> Ok(ProxyResponseStatusInProgress)
+    _ -> Error(Nil)
+  }
+}
+
+pub fn encode_proxy_response_status(value: ProxyResponseStatus) -> json.Json {
+  json.string(proxy_response_status_to_string(value))
+}
+
+pub type ProxyResponseOutputItemType {
+  ProxyResponseOutputItemTypeMessage
+  ProxyResponseOutputItemTypeReasoning
+  ProxyResponseOutputItemTypeFunctionCall
+}
+
+pub fn proxy_response_output_item_type_to_string(
+  value: ProxyResponseOutputItemType,
+) -> String {
+  case value {
+    ProxyResponseOutputItemTypeMessage -> "message"
+    ProxyResponseOutputItemTypeReasoning -> "reasoning"
+    ProxyResponseOutputItemTypeFunctionCall -> "function_call"
+  }
+}
+
+pub fn proxy_response_output_item_type_from_string(
+  value: String,
+) -> Result(ProxyResponseOutputItemType, Nil) {
+  case value {
+    "message" -> Ok(ProxyResponseOutputItemTypeMessage)
+    "reasoning" -> Ok(ProxyResponseOutputItemTypeReasoning)
+    "function_call" -> Ok(ProxyResponseOutputItemTypeFunctionCall)
+    _ -> Error(Nil)
+  }
+}
+
+pub fn encode_proxy_response_output_item_type(
+  value: ProxyResponseOutputItemType,
+) -> json.Json {
+  json.string(proxy_response_output_item_type_to_string(value))
+}
+
+pub type ProxyResponseOutputItem {
+  ProxyResponseOutputItem(type_: ProxyResponseOutputItemType, id: String)
+}
+
+pub fn encode_proxy_response_output_item(
+  value: ProxyResponseOutputItem,
+) -> json.Json {
+  albedo_wire.object([
+    albedo_wire.required(
+      "type",
+      encode_proxy_response_output_item_type(value.type_),
+    ),
+    albedo_wire.required("id", json.string(value.id)),
+  ])
+}
+
+/// Open Responses semantic events; each data object's `type` repeats its event name and `sequence_number` counts from 0.
+///
+/// The `ProxyResponsesSSE` schema.
+pub type ProxyResponsesSSE {
+  ProxyResponsesSSE(event: ProxyResponsesSSEEvent, data: String)
+}
+
+pub fn encode_proxy_responses_sse(value: ProxyResponsesSSE) -> json.Json {
+  albedo_wire.object([
+    albedo_wire.required("event", encode_proxy_responses_sse_event(value.event)),
+    albedo_wire.required("data", json.string(value.data)),
+  ])
+}
+
+pub type ProxyResponsesSSEEvent {
+  ProxyResponsesSSEEventResponseCreated
+  ProxyResponsesSSEEventResponseInProgress
+  ProxyResponsesSSEEventResponseOutputItemAdded
+  ProxyResponsesSSEEventResponseContentPartAdded
+  ProxyResponsesSSEEventResponseOutputTextDelta
+  ProxyResponsesSSEEventResponseOutputTextDone
+  ProxyResponsesSSEEventResponseReasoningDelta
+  ProxyResponsesSSEEventResponseReasoningDone
+  ProxyResponsesSSEEventResponseFunctionCallArgumentsDelta
+  ProxyResponsesSSEEventResponseFunctionCallArgumentsDone
+  ProxyResponsesSSEEventResponseContentPartDone
+  ProxyResponsesSSEEventResponseOutputItemDone
+  ProxyResponsesSSEEventResponseCompleted
+  ProxyResponsesSSEEventResponseIncomplete
+  ProxyResponsesSSEEventResponseFailed
+  ProxyResponsesSSEEventError
+}
+
+pub fn proxy_responses_sse_event_to_string(
+  value: ProxyResponsesSSEEvent,
+) -> String {
+  case value {
+    ProxyResponsesSSEEventResponseCreated -> "response.created"
+    ProxyResponsesSSEEventResponseInProgress -> "response.in_progress"
+    ProxyResponsesSSEEventResponseOutputItemAdded ->
+      "response.output_item.added"
+    ProxyResponsesSSEEventResponseContentPartAdded ->
+      "response.content_part.added"
+    ProxyResponsesSSEEventResponseOutputTextDelta ->
+      "response.output_text.delta"
+    ProxyResponsesSSEEventResponseOutputTextDone -> "response.output_text.done"
+    ProxyResponsesSSEEventResponseReasoningDelta -> "response.reasoning.delta"
+    ProxyResponsesSSEEventResponseReasoningDone -> "response.reasoning.done"
+    ProxyResponsesSSEEventResponseFunctionCallArgumentsDelta ->
+      "response.function_call_arguments.delta"
+    ProxyResponsesSSEEventResponseFunctionCallArgumentsDone ->
+      "response.function_call_arguments.done"
+    ProxyResponsesSSEEventResponseContentPartDone ->
+      "response.content_part.done"
+    ProxyResponsesSSEEventResponseOutputItemDone -> "response.output_item.done"
+    ProxyResponsesSSEEventResponseCompleted -> "response.completed"
+    ProxyResponsesSSEEventResponseIncomplete -> "response.incomplete"
+    ProxyResponsesSSEEventResponseFailed -> "response.failed"
+    ProxyResponsesSSEEventError -> "error"
+  }
+}
+
+pub fn proxy_responses_sse_event_from_string(
+  value: String,
+) -> Result(ProxyResponsesSSEEvent, Nil) {
+  case value {
+    "response.created" -> Ok(ProxyResponsesSSEEventResponseCreated)
+    "response.in_progress" -> Ok(ProxyResponsesSSEEventResponseInProgress)
+    "response.output_item.added" ->
+      Ok(ProxyResponsesSSEEventResponseOutputItemAdded)
+    "response.content_part.added" ->
+      Ok(ProxyResponsesSSEEventResponseContentPartAdded)
+    "response.output_text.delta" ->
+      Ok(ProxyResponsesSSEEventResponseOutputTextDelta)
+    "response.output_text.done" ->
+      Ok(ProxyResponsesSSEEventResponseOutputTextDone)
+    "response.reasoning.delta" ->
+      Ok(ProxyResponsesSSEEventResponseReasoningDelta)
+    "response.reasoning.done" -> Ok(ProxyResponsesSSEEventResponseReasoningDone)
+    "response.function_call_arguments.delta" ->
+      Ok(ProxyResponsesSSEEventResponseFunctionCallArgumentsDelta)
+    "response.function_call_arguments.done" ->
+      Ok(ProxyResponsesSSEEventResponseFunctionCallArgumentsDone)
+    "response.content_part.done" ->
+      Ok(ProxyResponsesSSEEventResponseContentPartDone)
+    "response.output_item.done" ->
+      Ok(ProxyResponsesSSEEventResponseOutputItemDone)
+    "response.completed" -> Ok(ProxyResponsesSSEEventResponseCompleted)
+    "response.incomplete" -> Ok(ProxyResponsesSSEEventResponseIncomplete)
+    "response.failed" -> Ok(ProxyResponsesSSEEventResponseFailed)
+    "error" -> Ok(ProxyResponsesSSEEventError)
+    _ -> Error(Nil)
+  }
+}
+
+pub fn encode_proxy_responses_sse_event(
+  value: ProxyResponsesSSEEvent,
+) -> json.Json {
+  json.string(proxy_responses_sse_event_to_string(value))
+}
+
+/// The `ProxyResponsesError` schema.
+pub type ProxyResponsesError {
+  ProxyResponsesError(error: ProxyResponsesErrorError)
+}
+
+pub fn encode_proxy_responses_error(value: ProxyResponsesError) -> json.Json {
+  albedo_wire.object([
+    albedo_wire.required(
+      "error",
+      encode_proxy_responses_error_error(value.error),
+    ),
+  ])
+}
+
+pub type ProxyResponsesErrorErrorType {
+  ProxyResponsesErrorErrorTypeInvalidRequest
+  ProxyResponsesErrorErrorTypeNotFound
+  ProxyResponsesErrorErrorTypeTooManyRequests
+  ProxyResponsesErrorErrorTypeServerError
+}
+
+pub fn proxy_responses_error_error_type_to_string(
+  value: ProxyResponsesErrorErrorType,
+) -> String {
+  case value {
+    ProxyResponsesErrorErrorTypeInvalidRequest -> "invalid_request"
+    ProxyResponsesErrorErrorTypeNotFound -> "not_found"
+    ProxyResponsesErrorErrorTypeTooManyRequests -> "too_many_requests"
+    ProxyResponsesErrorErrorTypeServerError -> "server_error"
+  }
+}
+
+pub fn proxy_responses_error_error_type_from_string(
+  value: String,
+) -> Result(ProxyResponsesErrorErrorType, Nil) {
+  case value {
+    "invalid_request" -> Ok(ProxyResponsesErrorErrorTypeInvalidRequest)
+    "not_found" -> Ok(ProxyResponsesErrorErrorTypeNotFound)
+    "too_many_requests" -> Ok(ProxyResponsesErrorErrorTypeTooManyRequests)
+    "server_error" -> Ok(ProxyResponsesErrorErrorTypeServerError)
+    _ -> Error(Nil)
+  }
+}
+
+pub fn encode_proxy_responses_error_error_type(
+  value: ProxyResponsesErrorErrorType,
+) -> json.Json {
+  json.string(proxy_responses_error_error_type_to_string(value))
+}
+
+pub type ProxyResponsesErrorError {
+  ProxyResponsesErrorError(
+    message: String,
+    type_: ProxyResponsesErrorErrorType,
+    code: option.Option(String),
+    param: option.Option(String),
+  )
+}
+
+pub fn encode_proxy_responses_error_error(
+  value: ProxyResponsesErrorError,
+) -> json.Json {
+  albedo_wire.object([
+    albedo_wire.required("message", json.string(value.message)),
+    albedo_wire.required(
+      "type",
+      encode_proxy_responses_error_error_type(value.type_),
+    ),
+    albedo_wire.required("code", json.nullable(value.code, json.string)),
+    albedo_wire.required("param", json.nullable(value.param, json.string)),
+  ])
+}
+
 /// The `ProxyMessagesRequest` schema.
 pub type ProxyMessagesRequest {
   ProxyMessagesRequest(

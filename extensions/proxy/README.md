@@ -1,14 +1,14 @@
 # Proxy (`albedo_ext_proxy`)
 
 `"proxy"` ([`extension.gleam`](src/albedo_ext_proxy/extension.gleam), off by
-default) exposes OpenAI Chat Completions and Anthropic Messages, with
-Anthropic's Files API, over saved provider profiles. See
+default) exposes OpenAI Chat Completions, Anthropic Messages, with Anthropic's
+Files API, and Open Responses over saved provider profiles. See
 [authentication](../../robot-docs/auth.md) and
 [models](../../robot-docs/models.md).
 
 - **Requires**: `[]`
 - **Uses**: `capability.Models`, `capability.Upstream`
-- **Tables**: `proxy_turns`, `proxy_files`
+- **Tables**: `proxy_turns`, `proxy_files`, `proxy_responses`
 - **Plugins**: `ServicePlugin`
 
 ## Endpoint
@@ -19,6 +19,7 @@ Routes under `/extensions/proxy`:
 - `GET /v1/models/{id}`
 - `POST /v1/chat/completions`
 - `POST /v1/messages`
+- `POST /v1/responses`
 - `POST /v1/files`, `GET /v1/files`
 - `GET /v1/files/{id}`, `DELETE /v1/files/{id}`
 
@@ -42,7 +43,8 @@ OpenAI and Anthropic clients read.
 
 Service routes receive the whole body in memory, so an uncapped request of
 pictures costs the daemon its size. A client that uploads its pictures once (see
-[Files](#files)) sends kilobytes per turn instead.
+[Files](#files)), or names its previous response (see [Responses](#responses)),
+sends kilobytes per turn instead.
 
 `GET /v1/models` returns `<profile>/<model>` entries (the saved model for custom
 endpoints, or the provider catalogue when available) with nonstandard `errors`
@@ -55,11 +57,13 @@ catalog's, kept only where a client can send them through the proxy to the
 route's upstream (`Daemon.upstream`, resolved per entry): `image` unless the
 upstream takes no images, `audio` when its clip types include WAV or MP3
 (`types.chat_audio`), and no video or files, which the proxy has no part for.
-Without catalog modalities, or when the upstream does not resolve, the entry has
-no `architecture`, and clients fall back to their own lookup.
-`GET /v1/models/{id}` resolves `<profile>/<model>` (with a literal slash or
-`%2F`) or a bare profile name (its saved model), returning 404 only for unknown
-profiles.
+Such an entry also carries a nonstandard `routes` object with the inputs each
+route carries (`chat/completions`, `messages`, `responses`): only Chat
+Completions has a part for audio. Without catalog modalities, or when the
+upstream does not resolve, the entry has neither, and clients fall back to their
+own lookup. `GET /v1/models/{id}` resolves `<profile>/<model>` (with a literal
+slash or `%2F`) or a bare profile name (its saved model), returning 404 only for
+unknown profiles.
 
 ## Translation
 
@@ -103,6 +107,70 @@ whole at the end. A failed upstream ends the stream with an `error` event.
 `input_tokens` excludes cache reads and writes, as Anthropic counts it. Errors
 use Anthropic's shape, typed by status (`invalid_request_error`,
 `not_found_error`, `request_too_large`, `api_error`).
+
+## Responses
+
+[`responses.gleam`](src/albedo_ext_proxy/responses.gleam) serves
+`POST /v1/responses` as the
+[Open Responses](https://www.openresponses.org/specification) specification
+describes it, over the same conversation the other routes build
+(`chat.Completion`), so every profile serves it. `input` is a string or a list
+of `message` (user, assistant, system or developer; text, `input_image` as a
+base64 data URL, `output_text` and `refusal` parts), `function_call` and
+`function_call_output` items; `reasoning` items are dropped, since the chain
+replays a reply's own output. Function tools, `tool_choice` (`auto`, `none`,
+`required` or a named function), `reasoning.effort`, `text.format`,
+`temperature`, `top_p`, `max_output_tokens` and `parallel_tool_calls` map to the
+request; hosted tools, file ids, `allowed_tools` and `background: true` are
+refused with 400. Other known fields are accepted and ignored, unknown ones
+logged at debug level.
+
+With `store` (the default), the proxy keeps the response in `proxy_responses`
+([`chains.gleam`](src/albedo_ext_proxy/chains.gleam)) before the client hears it
+ended: what the request added, its reply's native output tagged with the profile
+that produced it, and the id of the response before it. A response the store
+refuses is not reported as finished, since the client would drop history it
+still needs: the whole reply becomes a 500 `server_error`, and a stream ends
+with an `error` event and `response.failed` instead of `response.completed`. A
+request that names `previous_response_id` reads the chain back by those links,
+oldest first, and sends it upstream ahead of its own input, so the client sends
+only what is new.
+`instructions` are not carried, as the specification says: each request sends
+its own. The leading system and developer messages of a chain's first input are
+kept with it and read as instructions on every later turn, so the prompt a
+provider caches stays the same. An id no kept response answers (never stored,
+unused for 30 days, or its chain broken by an expired earlier response) is
+refused with 400, `code: "previous_response_not_found"` and
+`param: "previous_response_id"`; the client then sends the whole conversation
+without it. A response lasts 30 days from its last use, and continuing a chain
+uses every response in it (refreshed at most once a day); saving a response
+deletes the expired ones.
+
+The proxy still sends the upstream the whole conversation every turn, from its
+own copy, so only the peer's hop stops growing. Where the provider keeps
+conversations, it sends less: the request asks for a thread
+(`types.StartThread`), the response keeps the provider's id for its reply, and
+the next request of the chain continues it (`types.ContinueThread`) when it goes
+to the same profile with the same model, instructions, tools, tool choice,
+effort and format, and adds no assistant turn of its own. Anthropic's message
+threads are the one such wire (see the [Claude](../claude/README.md) extension);
+every other wire ignores the option and sends everything. The proxy's copy stays
+the source of truth: a thread the provider dropped is started again from it.
+
+A reply is a `response` object, or a stream of semantic events, each named for
+its `type` and numbered by `sequence_number` from 0: `response.created` and
+`response.in_progress`, then per output item `response.output_item.added`,
+`response.content_part.added`, `response.output_text.delta` (or
+`response.reasoning.delta` for thinking,
+`response.function_call_arguments.delta` for a call), their `done` events and
+`response.output_item.done`, and finally `response.completed` (or
+`response.incomplete` when the output limit or a content filter stopped it)
+carrying the whole response. A failed upstream ends the stream with an `error`
+event and `response.failed`. Errors use the specification's error object
+(`invalid_request`, `not_found`, `server_error`).
+
+The proxy serves no `GET` or `DELETE` of a response, `conversation` objects,
+`/v1/responses/compact`, or the WebSocket transport.
 
 ## Files
 

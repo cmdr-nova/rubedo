@@ -249,14 +249,14 @@ func (s *Server) refuseOversized(w http.ResponseWriter, r *http.Request) {
 
 // route reports whether a path is one the proxy serves, and which methods it
 // takes: the model list or one model's entry (a model id may contain slashes
-// but no dot segments), chat completions, Messages, and the files.
+// but no dot segments), chat completions, Messages, Responses, and the files.
 func route(route string) (bool, []string) {
 	switch {
 	case route == "/v1/models":
 		return true, []string{http.MethodGet}
 	case strings.HasPrefix(route, "/v1/models/") && path.Clean(route) == route:
 		return true, []string{http.MethodGet}
-	case route == "/v1/chat/completions", route == "/v1/messages":
+	case route == "/v1/chat/completions", route == "/v1/messages", route == "/v1/responses":
 		return true, []string{http.MethodPost}
 	case route == "/v1/files":
 		return true, []string{http.MethodGet, http.MethodPost}

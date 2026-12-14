@@ -9094,6 +9094,92 @@ paths:
         description: UTF-8 JSON; unknown top-level fields are ignored.
       x-albedo-audience: extension
       x-albedo-recovery: no-automatic-replay
+  /extensions/proxy/v1/responses:
+    post:
+      operationId: createProxyResponse
+      summary: Run an Open Responses request, continuing a kept chain
+      tags:
+        - proxy
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyResponse'
+            text/event-stream:
+              itemSchema:
+                $ref: '#/components/schemas/ProxyResponsesSSE'
+        '400':
+          description: Open Responses proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyResponsesError'
+        '401':
+          description: Open Responses proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyResponsesError'
+        '403':
+          description: Open Responses proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyResponsesError'
+        '405':
+          description: Open Responses proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyResponsesError'
+        '406':
+          description: Open Responses proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyResponsesError'
+        '413':
+          description: Open Responses proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyResponsesError'
+        '415':
+          description: Open Responses proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyResponsesError'
+        '502':
+          description: Open Responses proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyResponsesError'
+        '503':
+          description: Open Responses proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyResponsesError'
+      description:
+        Caller supplies only new input when it names previous_response_id; the
+        proxy reads the chain it kept (store, the default) and sends the whole
+        conversation upstream. An id it no longer keeps is refused with 400 and
+        code previous_response_not_found. Bearer required unless anonymous
+        loopback policy explicitly enabled. No automatic replay after request
+        admission.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProxyResponsesRequest'
+        description: UTF-8 JSON; unknown top-level fields are ignored.
+      x-albedo-audience: extension
+      x-albedo-recovery: no-automatic-replay
   /extensions/proxy/v1/files:
     get:
       operationId: listProxyFiles
@@ -22646,6 +22732,123 @@ components:
           required: [type, message]
           additionalProperties: false
       required: [type, error]
+      additionalProperties: false
+    ProxyResponsesRequest:
+      type: object
+      properties:
+        model:
+          type: string
+          minLength: 1
+          maxLength: 577
+        input:
+          anyOf:
+            - type: string
+            - type: array
+              items:
+                type: object
+        instructions:
+          type: [string, 'null']
+        previous_response_id:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 256
+        store:
+          type: boolean
+          default: true
+        stream:
+          type: boolean
+        max_output_tokens:
+          type: [integer, 'null']
+          minimum: 1
+      required: [model]
+    ProxyResponse:
+      type: object
+      properties:
+        id:
+          type: string
+        object:
+          const: response
+        created_at:
+          type: integer
+        status:
+          enum: [completed, incomplete, failed, in_progress]
+        model:
+          type: string
+          maxLength: 577
+        previous_response_id:
+          type: [string, 'null']
+        output:
+          type: array
+          items:
+            type: object
+            properties:
+              type:
+                enum: [message, reasoning, function_call]
+              id:
+                type: string
+            required: [type, id]
+        usage:
+          type: [object, 'null']
+        store:
+          type: boolean
+      required:
+        [
+          id,
+          object,
+          created_at,
+          status,
+          model,
+          previous_response_id,
+          output,
+          store,
+        ]
+    ProxyResponsesSSE:
+      type: object
+      properties:
+        event:
+          enum:
+            - response.created
+            - response.in_progress
+            - response.output_item.added
+            - response.content_part.added
+            - response.output_text.delta
+            - response.output_text.done
+            - response.reasoning.delta
+            - response.reasoning.done
+            - response.function_call_arguments.delta
+            - response.function_call_arguments.done
+            - response.content_part.done
+            - response.output_item.done
+            - response.completed
+            - response.incomplete
+            - response.failed
+            - error
+        data:
+          type: string
+          contentMediaType: application/json
+      required: [event, data]
+      description:
+        Open Responses semantic events; each data object's `type` repeats its
+        event name and `sequence_number` counts from 0.
+    ProxyResponsesError:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            message:
+              type: string
+              maxLength: 4096
+            type:
+              enum:
+                [invalid_request, not_found, too_many_requests, server_error]
+            code:
+              type: [string, 'null']
+            param:
+              type: [string, 'null']
+          required: [message, type, code, param]
+          additionalProperties: false
+      required: [error]
       additionalProperties: false
     ProxyMessagesRequest:
       type: object

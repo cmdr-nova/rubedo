@@ -476,6 +476,17 @@ CREATE TABLE proxy_files (
   created INTEGER NOT NULL,
   last_used INTEGER NOT NULL
 );
+CREATE TABLE proxy_responses (
+  id TEXT PRIMARY KEY NOT NULL,
+  previous TEXT,
+  profile TEXT NOT NULL,
+  system TEXT,
+  fingerprint TEXT NOT NULL,
+  thread TEXT,
+  input BLOB NOT NULL,
+  output BLOB NOT NULL,
+  last_used INTEGER NOT NULL
+);
 CREATE TABLE proxy_turns (
   token TEXT PRIMARY KEY NOT NULL,
   state BLOB NOT NULL,
@@ -738,6 +749,8 @@ CREATE INDEX proxy_files_created
   ON proxy_files(created);
 CREATE INDEX proxy_files_last_used
   ON proxy_files(last_used);
+CREATE INDEX proxy_responses_last_used
+  ON proxy_responses(last_used);
 CREATE INDEX proxy_turns_last_used
   ON proxy_turns(last_used);
 CREATE INDEX question_sets_session_status

@@ -574,8 +574,7 @@ fn input(message: Message) -> Result(Read, String) {
   let Message(role, parts, calls, call_id, thinking) = message
   case role {
     "user" -> user(parts) |> result.map(portable)
-    "system" | "developer" ->
-      Ok(portable([types.User("<system>\n" <> text(parts) <> "\n</system>")]))
+    "system" | "developer" -> Ok(system_note(text(parts)))
     "tool" ->
       Ok(portable([types.ToolOutput(original(call_id), text(parts), [])]))
     "assistant" -> assistant_read(text(parts), thinking, calls)
@@ -586,6 +585,26 @@ fn input(message: Message) -> Result(Read, String) {
 /// A message whose inputs replay the same to every profile.
 pub fn portable(inputs: List(types.Input)) -> Read {
   Portable(entries(inputs))
+}
+
+/// History the proxy kept itself, replayed as it was kept: native output
+/// stays tagged with the profile that produced it.
+pub fn restored(entries: List(transcript.Entry)) -> Read {
+  Portable(entries)
+}
+
+/// The inputs a message replays when no saved turn answers it.
+pub fn inputs_of(read: Read) -> List(types.Input) {
+  case read {
+    Portable(entries) | Carried(portable: entries, ..) ->
+      list.map(entries, fn(entry) { entry.input })
+  }
+}
+
+/// A system or developer message after the instructions, as a note the
+/// model reads where the client put it.
+pub fn system_note(text: String) -> Read {
+  portable([types.User("<system>\n" <> text <> "\n</system>")])
 }
 
 fn entries(inputs: List(types.Input)) -> List(transcript.Entry) {
@@ -842,7 +861,7 @@ fn user(parts: List(Part)) -> Result(List(types.Input), String) {
 }
 
 /// Only inline images: the proxy never fetches a url on a client's behalf.
-fn data_image(url: String) -> Result(types.Image, String) {
+pub fn data_image(url: String) -> Result(types.Image, String) {
   case string.split_once(url, ";base64,") {
     Ok(#("data:image/" <> media, data)) ->
       case list.contains(["png", "jpeg", "gif", "webp"], media) {

@@ -349,6 +349,12 @@ Recovery: `safe-read`.
 
 Recovery: `safe-read`.
 
+## createProxyResponse
+
+`POST /extensions/proxy/v1/responses`
+
+Recovery: `no-automatic-replay`.
+
 ## listSessionQuestions
 
 `GET /extensions/questions/sessions/{session_id}`

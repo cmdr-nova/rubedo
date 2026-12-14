@@ -2582,6 +2582,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/extensions/proxy/v1/responses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run an Open Responses request, continuing a kept chain
+         * @description Caller supplies only new input when it names previous_response_id; the proxy reads the chain it kept (store, the default) and sends the whole conversation upstream. An id it no longer keeps is refused with 400 and code previous_response_not_found. Bearer required unless anonymous loopback policy explicitly enabled. No automatic replay after request admission.
+         */
+        post: operations["createProxyResponse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/extensions/proxy/v1/files": {
         parameters: {
             query?: never;
@@ -7532,6 +7552,48 @@ export interface components {
             error: {
                 type: string;
                 message: string;
+            };
+        };
+        ProxyResponsesRequest: {
+            model: string;
+            input?: string | Record<string, never>[];
+            instructions?: string | null;
+            previous_response_id?: string | null;
+            /** @default true */
+            store: boolean;
+            stream?: boolean;
+            max_output_tokens?: number | null;
+        };
+        ProxyResponse: {
+            id: string;
+            /** @constant */
+            object: "response";
+            created_at: number;
+            /** @enum {unknown} */
+            status: "completed" | "incomplete" | "failed" | "in_progress";
+            model: string;
+            previous_response_id: string | null;
+            output: {
+                /** @enum {unknown} */
+                type: "message" | "reasoning" | "function_call";
+                id: string;
+            }[];
+            usage?: Record<string, never> | null;
+            store: boolean;
+        };
+        /** @description Open Responses semantic events; each data object's `type` repeats its event name and `sequence_number` counts from 0. */
+        ProxyResponsesSSE: {
+            /** @enum {unknown} */
+            event: "response.created" | "response.in_progress" | "response.output_item.added" | "response.content_part.added" | "response.output_text.delta" | "response.output_text.done" | "response.reasoning.delta" | "response.reasoning.done" | "response.function_call_arguments.delta" | "response.function_call_arguments.done" | "response.content_part.done" | "response.output_item.done" | "response.completed" | "response.incomplete" | "response.failed" | "error";
+            data: string;
+        };
+        ProxyResponsesError: {
+            error: {
+                message: string;
+                /** @enum {unknown} */
+                type: "invalid_request" | "not_found" | "too_many_requests" | "server_error";
+                code: string | null;
+                param: string | null;
             };
         };
         ProxyMessagesRequest: {
@@ -13955,6 +14017,113 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+        };
+    };
+    createProxyResponse: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description UTF-8 JSON; unknown top-level fields are ignored. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProxyResponsesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyResponse"];
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description Open Responses proxy error. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyResponsesError"];
+                };
+            };
+            /** @description Open Responses proxy error. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyResponsesError"];
+                };
+            };
+            /** @description Open Responses proxy error. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyResponsesError"];
+                };
+            };
+            /** @description Open Responses proxy error. */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyResponsesError"];
+                };
+            };
+            /** @description Open Responses proxy error. */
+            406: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyResponsesError"];
+                };
+            };
+            /** @description Open Responses proxy error. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyResponsesError"];
+                };
+            };
+            /** @description Open Responses proxy error. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyResponsesError"];
+                };
+            };
+            /** @description Open Responses proxy error. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyResponsesError"];
+                };
+            };
+            /** @description Open Responses proxy error. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyResponsesError"];
                 };
             };
         };

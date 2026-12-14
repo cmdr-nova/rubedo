@@ -10,11 +10,14 @@ import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_env
 import albedo_env/log
+import albedo_ext_proxy/chains
 import albedo_ext_proxy/chat
 import albedo_ext_proxy/files
+import albedo_ext_proxy/generated/sql/chains_sql
 import albedo_ext_proxy/generated/sql/files_sql
 import albedo_ext_proxy/generated/sql/turns_sql
 import albedo_ext_proxy/messages
+import albedo_ext_proxy/responses
 import albedo_ext_proxy/transfer
 import albedo_ext_proxy/turns
 import albedo_model as types
@@ -57,9 +60,10 @@ pub fn extension() -> extension.Extension {
     ],
     extension.schema_initialise(fn(db) {
       use _ <- result.try(turns_sql.initialise_schema(db))
-      files_sql.initialise_schema(db)
+      use _ <- result.try(files_sql.initialise_schema(db))
+      chains_sql.initialise_schema(db)
     }),
-    tables: list.append(turns.tables, files.tables),
+    tables: list.flatten([turns.tables, files.tables, chains.tables]),
     uses:,
   )
 }
@@ -77,6 +81,7 @@ fn admission(path: List(String), method: Method) -> extension.Admission {
     -> extension.RelayAdmission(authorization, 65_536)
     Post, ["v1", "chat", "completions"]
     | Post, ["v1", "messages"]
+    | Post, ["v1", "responses"]
     | Post, ["v1", "files"]
     -> extension.RelayAdmission(authorization, body_limit)
     _, _ -> extension.Admission(extension.DaemonToken, 65_536)
@@ -131,8 +136,11 @@ fn dispatch(
         Error(message) -> respond(404, chat.error(message))
       }
     Post, ["v1", "chat", "completions"] -> handle_completions(daemon, req, live)
+    Post, ["v1", "responses"] -> handle_responses(daemon, req, live)
     _, ["v1", "messages"] | _, ["v1", "files", ..] ->
       dispatch_anthropic(daemon, path, req, live, parameters)
+    _, ["v1", "responses"] ->
+      respond(405, responses.error(405, "method not allowed", option.None))
     _, ["v1", "models", ..] | _, ["v1", "chat", "completions"] ->
       respond(405, chat.error("method not allowed"))
     _, _ -> respond(404, chat.error("no such proxy route"))
@@ -181,8 +189,16 @@ fn handle_completions(
     Ok(fields) ->
       case chat.from_fields(fields) {
         Error(message) -> respond(400, chat.error(message))
-        Ok(completion) ->
-          complete(daemon, live, completion, chat_wire(completion))
+        Ok(completion) -> {
+          let token = chat.token()
+          complete(
+            daemon,
+            live,
+            completion,
+            chat_wire(completion, token),
+            save_carried(daemon, token),
+          )
+        }
       }
   }
 }
@@ -206,7 +222,63 @@ fn handle_messages(
   }
   case completion {
     Error(message) -> respond(400, messages.error(400, message))
-    Ok(completion) -> complete(daemon, live, completion, messages_wire())
+    Ok(completion) -> {
+      let token = chat.token()
+      complete(
+        daemon,
+        live,
+        completion,
+        messages_wire(token),
+        save_carried(daemon, token),
+      )
+    }
+  }
+}
+
+/// Why a Responses request does not reach the upstream.
+type Refused {
+  Invalid(String)
+  Missing(chains.Missing)
+}
+
+/// A Responses request. One that names a previous response continues the
+/// chain the proxy kept, so the client sends only what is new; a chain the
+/// proxy no longer has is refused with `previous_response_not_found`.
+fn handle_responses(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  live: request.Request(mist.Connection),
+) -> response.Response(mist.ResponseData) {
+  let prepared = {
+    use raw <- result.try(
+      http_api.json_body(req)
+      |> result.map_error(fn(failure) { Invalid(failure.detail) }),
+    )
+    use request <- result.try(responses.parse(raw) |> result.map_error(Invalid))
+    use chain <- result.try(case responses.previous(request) {
+      option.None -> Ok([])
+      option.Some(id) ->
+        chains.chain(daemon.storage, id, albedo_clock.system_seconds())
+        |> result.map_error(Missing)
+    })
+    responses.prepare(request, chain, responses.id())
+    |> result.map_error(Invalid)
+  }
+  case prepared {
+    Error(Invalid(message)) ->
+      respond(400, responses.error(400, message, option.None))
+    Error(Missing(missing)) -> {
+      let #(status, body) = responses.previous_missing(missing)
+      respond(status, body)
+    }
+    Ok(prepared) ->
+      complete(
+        daemon,
+        live,
+        prepared.completion,
+        responses_wire(prepared),
+        save_response(daemon, prepared),
+      )
   }
 }
 
@@ -583,23 +655,46 @@ fn entry(
   ]
   let inputs = case info(profile.name, model) {
     option.Some(extension.ModelInfo(input_modalities: [_, ..] as inputs, ..)) ->
-      limits(profile.name, model) |> result.map(carried(inputs, _))
+      limits(profile.name, model)
+      |> result.map(fn(limits) { #(inputs, limits) })
     _ -> Error("no catalog lists the model's inputs")
   }
   json.object(case inputs {
-    Ok(inputs) ->
+    Ok(#(inputs, limits)) ->
       list.append(fields, [
         #(
           "architecture",
           json.object([
-            #("input_modalities", json.array(inputs, json.string)),
+            #(
+              "input_modalities",
+              json.array(carried(inputs, limits, True), json.string),
+            ),
             #("output_modalities", json.array(["text"], json.string)),
           ]),
+        ),
+        #(
+          "routes",
+          json.object(
+            list.map(routes, fn(route) {
+              #(
+                route.0,
+                json.array(carried(inputs, limits, route.1), json.string),
+              )
+            }),
+          ),
         ),
       ])
     Error(_) -> fields
   })
 }
+
+/// The proxy's conversation routes under `/v1`, and whether each carries
+/// audio: only Chat Completions has a part (`input_audio`) for it.
+const routes = [
+  #("chat/completions", True),
+  #("messages", False),
+  #("responses", False),
+]
 
 /// What each `<profile>/<model>` route takes, as a completion resolves it.
 fn listed_limits(
@@ -611,16 +706,22 @@ fn listed_limits(
   }
 }
 
-/// The catalog's `inputs` a client can send through the proxy to a route
-/// with `limits`: pictures unless the route refuses them, and audio when it
-/// carries a format Chat Completions `input_audio` names. The proxy takes no
-/// video or files.
-fn carried(inputs: List(String), limits: types.ImageLimits) -> List(String) {
+/// The catalog's `inputs` a client can send through a proxy route to an
+/// upstream with `limits`: pictures unless the upstream refuses them, and
+/// audio on a route that has a part for it when the upstream carries a
+/// format Chat Completions `input_audio` names. The proxy takes no video or
+/// files.
+fn carried(
+  inputs: List(String),
+  limits: types.ImageLimits,
+  audio: Bool,
+) -> List(String) {
   list.filter(inputs, fn(input) {
     case input {
       "text" -> True
       "image" -> limits.max_images != option.Some(0)
-      "audio" -> list.any(types.chat_audio, list.contains(limits.media, _))
+      "audio" ->
+        audio && list.any(types.chat_audio, list.contains(limits.media, _))
       _ -> False
     }
   })
@@ -633,15 +734,24 @@ type Wire(state) {
     reply_id: fn() -> String,
     error: fn(Int, String) -> Json,
     whole: fn(chat.Reply, types.Turn) -> Json,
-    start: fn(String) -> state,
-    opening: fn(chat.Reply) -> List(Sse),
+    start: fn() -> state,
+    opening: fn(chat.Reply, state) -> #(state, List(Sse)),
     delta: fn(chat.Reply, state, types.Event) -> #(state, List(Sse)),
     closing: fn(chat.Reply, state, types.Turn) -> #(state, List(Sse)),
     carries: fn(state) -> Bool,
-    failed: fn(String) -> List(Sse),
+    /// The events that end a reply that failed, with an error code when
+    /// the wire's errors carry one.
+    failed: fn(chat.Reply, state, option.Option(String), String) -> List(Sse),
     done: List(Sse),
   )
 }
+
+/// What a reply keeps of its finished turn, before the client hears it
+/// ended: given the turn, the profile and protocol that answered, and
+/// whether a call id the client got names the turn. An error is what the
+/// client hears instead of the reply ending well.
+type Keep =
+  fn(types.Turn, String, types.Protocol, Bool) -> Result(Nil, String)
 
 /// One server-sent event, named or not.
 type Sse {
@@ -656,13 +766,15 @@ fn named(event: messages.Event) -> Sse {
   Sse(option.Some(event.name), json.to_string_tree(event.data))
 }
 
-fn chat_wire(completion: chat.Completion) -> Wire(chat.Calls) {
+fn chat_wire(completion: chat.Completion, token: String) -> Wire(chat.Calls) {
   Wire(
     reply_id: fn() { chat.id(ids.unique_int()) },
     error: fn(_, message) { chat.error(message) },
-    whole: chat.completion,
-    start: chat.calls,
-    opening: fn(reply) { [unnamed(chat.opening(reply))] },
+    whole: fn(reply, turn) {
+      chat.completion(reply, chat.carrying(turn, token))
+    },
+    start: fn() { chat.calls(token) },
+    opening: fn(reply, calls) { #(calls, [unnamed(chat.opening(reply))]) },
     delta: fn(reply, calls, event) {
       let #(calls, chunk) = chat.delta(reply, calls, event)
       case chunk {
@@ -676,18 +788,20 @@ fn chat_wire(completion: chat.Completion) -> Wire(chat.Calls) {
       #(calls, list.map(chunks, unnamed))
     },
     carries: chat.carries,
-    failed: fn(message) { [unnamed(chat.error(message))] },
+    failed: fn(_, _, _, message) { [unnamed(chat.error(message))] },
     done: [Sse(option.None, string_tree.from_string("[DONE]"))],
   )
 }
 
-fn messages_wire() -> Wire(messages.Stream) {
+fn messages_wire(token: String) -> Wire(messages.Stream) {
   Wire(
     reply_id: messages.id,
     error: messages.error,
-    whole: messages.message,
-    start: messages.stream,
-    opening: fn(reply) { [named(messages.opening(reply))] },
+    whole: fn(reply, turn) {
+      messages.message(reply, chat.carrying(turn, token))
+    },
+    start: fn() { messages.stream(token) },
+    opening: fn(reply, stream) { #(stream, [named(messages.opening(reply))]) },
     delta: fn(_, stream, event) {
       let #(stream, events) = messages.delta(stream, event)
       #(stream, list.map(events, named))
@@ -697,9 +811,81 @@ fn messages_wire() -> Wire(messages.Stream) {
       #(stream, list.map(events, named))
     },
     carries: messages.carries,
-    failed: fn(message) { [named(messages.failed(message))] },
+    failed: fn(_, _, _, message) { [named(messages.failed(message))] },
     done: [],
   )
+}
+
+fn responses_wire(prepared: responses.Prepared) -> Wire(responses.Stream) {
+  let named = fn(event: responses.Event) {
+    Sse(option.Some(event.name), json.to_string_tree(event.data))
+  }
+  Wire(
+    reply_id: fn() { prepared.kept.id },
+    error: fn(status, message) { responses.error(status, message, option.None) },
+    whole: fn(reply, turn) { responses.response(reply, prepared.asked, turn) },
+    start: fn() { responses.stream(prepared.asked) },
+    opening: fn(reply, stream) {
+      let #(stream, events) = responses.opening(stream, reply)
+      #(stream, list.map(events, named))
+    },
+    delta: fn(_, stream, event) {
+      let #(stream, events) = responses.delta(stream, event)
+      #(stream, list.map(events, named))
+    },
+    closing: fn(reply, stream, turn) {
+      let #(stream, events) = responses.closing(stream, reply, turn)
+      #(stream, list.map(events, named))
+    },
+    carries: fn(_) { False },
+    failed: fn(reply, stream, code, message) {
+      list.map(responses.failed(stream, reply, code, message), named)
+    },
+    done: [],
+  )
+}
+
+/// Saves the turn a reply's call ids name under `token`, before the client
+/// can echo one.
+fn save_carried(daemon: extension.Daemon, token: String) -> Keep {
+  fn(turn, profile, protocol, carries) {
+    case carries {
+      True -> save(daemon, token, turn, profile, protocol)
+      False -> Nil
+    }
+    Ok(Nil)
+  }
+}
+
+/// Keeps a stored response, with the provider's id for its reply when the
+/// request asked the provider to keep the conversation. A response that was
+/// not kept fails, so the client does not drop history it still needs.
+fn save_response(
+  daemon: extension.Daemon,
+  prepared: responses.Prepared,
+) -> Keep {
+  fn(turn: types.Turn, _, _, _) {
+    let thread = case prepared.completion.request.options.thread {
+      option.Some(_) -> turn.response_id
+      option.None -> option.None
+    }
+    let response =
+      chains.Response(..prepared.kept, thread:, output: turn.output)
+    case prepared.store {
+      False -> Ok(Nil)
+      True ->
+        chains.save(daemon.storage, response, albedo_clock.system_seconds())
+        |> result.map_error(fn(reason) {
+          let message =
+            "the proxy could not store response "
+            <> response.id
+            <> ": "
+            <> reason
+          log.warning(message)
+          message
+        })
+    }
+  }
 }
 
 fn complete(
@@ -707,6 +893,7 @@ fn complete(
   req: request.Request(mist.Connection),
   completion: chat.Completion,
   wire: Wire(state),
+  keep: Keep,
 ) -> response.Response(mist.ResponseData) {
   let resolved = {
     use profiles <- result.try(
@@ -773,27 +960,19 @@ fn complete(
       albedo_clock.system_seconds(),
       completion.requested,
     )
-  let token = chat.token()
   case resolved, completion.stream {
     Error(message), _ -> respond(400, wire.error(400, message))
     Ok(#(profile, upstream, request)), False ->
       case upstream.stream(request, fn(_) { types.Continue }) {
-        Ok(turn) -> {
-          case turn.tool_calls {
-            [] -> Nil
-            _ -> save(daemon, token, turn, profile, upstream.protocol)
+        Ok(turn) ->
+          case keep(turn, profile, upstream.protocol, turn.tool_calls != []) {
+            Ok(Nil) -> respond(200, wire.whole(reply, turn))
+            Error(message) -> respond(500, wire.error(500, message))
           }
-          respond(200, wire.whole(reply, chat.carrying(turn, token)))
-        }
         Error(error) -> respond(502, wire.error(502, describe(upstream, error)))
       }
     Ok(#(profile, upstream, request)), True ->
-      stream(
-        daemon,
-        req,
-        Streaming(profile, upstream, reply, token, wire),
-        request,
-      )
+      stream(req, Streaming(profile, upstream, reply, wire, keep), request)
   }
 }
 
@@ -841,14 +1020,14 @@ fn save(
   }
 }
 
-/// What a streamed reply answers with, and how.
+/// What a streamed reply answers with, how, and what it keeps.
 type Streaming(state) {
   Streaming(
     profile: String,
     upstream: extension.Upstream,
     reply: chat.Reply,
-    token: String,
     wire: Wire(state),
+    keep: Keep,
   )
 }
 
@@ -862,21 +1041,20 @@ type Out {
 /// The worker streams the upstream's events to the connection's actor, which
 /// keeps what the reply has sent and settles the turn.
 fn stream(
-  daemon: extension.Daemon,
   req: request.Request(mist.Connection),
   streaming: Streaming(state),
   request: types.Request,
 ) -> response.Response(mist.ResponseData) {
-  let Streaming(upstream:, token:, wire:, ..) = streaming
+  let Streaming(upstream:, wire:, ..) = streaming
   mist.server_sent_events(
     req,
     response.new(200) |> response.set_header("cache-control", "no-cache"),
     fn(self) {
       start_stream(self, upstream, request)
-      wire.start(token)
+      wire.start()
     },
     fn(state, message, connection) {
-      stream_message(daemon, streaming, state, message, connection)
+      stream_message(streaming, state, message, connection)
     },
   )
 }
@@ -917,16 +1095,17 @@ fn start_stream(
 }
 
 fn stream_message(
-  daemon: extension.Daemon,
   streaming: Streaming(state),
   state: state,
   message: Out,
   connection: mist.SSEConnection,
 ) -> actor.Next(state, Out) {
-  let Streaming(profile, upstream, reply, token, wire) = streaming
+  let Streaming(profile, upstream, reply, wire, keep) = streaming
   case message {
-    Opened ->
-      emit(connection, wire.opening(reply), fn() { actor.continue(state) })
+    Opened -> {
+      let #(state, events) = wire.opening(reply, state)
+      emit(connection, events, fn() { actor.continue(state) })
+    }
     Streamed(event) ->
       case wire.delta(reply, state, event) {
         #(state, []) -> actor.continue(state)
@@ -934,17 +1113,24 @@ fn stream_message(
           emit(connection, events, fn() { actor.continue(state) })
       }
     Finished(turn) -> {
-      let #(state, events) = wire.closing(reply, state, turn)
-      case wire.carries(state) {
-        True -> save(daemon, token, turn, profile, upstream.protocol)
-        False -> Nil
+      let #(closed, events) = wire.closing(reply, state, turn)
+      let events = case
+        keep(turn, profile, upstream.protocol, wire.carries(closed))
+      {
+        Ok(Nil) -> events
+        Error(message) -> wire.failed(reply, state, option.None, message)
       }
       emit(connection, list.append(events, wire.done), fn() { actor.stop() })
     }
     Failed(message) ->
-      emit(connection, list.append(wire.failed(message), wire.done), fn() {
-        actor.stop()
-      })
+      emit(
+        connection,
+        list.append(
+          wire.failed(reply, state, option.Some("upstream_error"), message),
+          wire.done,
+        ),
+        fn() { actor.stop() },
+      )
   }
 }
 
