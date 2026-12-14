@@ -86,6 +86,8 @@ const app = "apps/albedo/src/albedo/"
 
 const acp_attachments = "apps/albedo/src/albedo/acp/acp_attachments.gleam"
 
+const acp_bridge = "apps/albedo/src/albedo/acp_client/bridge.gleam"
+
 const terminals = "apps/albedo/src/albedo/commands/terminals.gleam"
 
 const kernel_driver = "apps/albedo/src/albedo/kernel/driver.gleam"
@@ -365,6 +367,24 @@ const reviewed = [
     "ets:whereis",
     Facility,
     "probes whether a named ETS facility table already exists before create",
+  ),
+  Allowed(
+    acp_bridge,
+    "albedo_process/registry.register",
+    DaemonService,
+    "registers the running turn that serves an agent conversation's python calls in albedo_acp_client_bridge",
+  ),
+  Allowed(
+    acp_bridge,
+    "albedo_process/registry.forget",
+    DaemonService,
+    "forgets a finished turn from albedo_acp_client_bridge",
+  ),
+  Allowed(
+    acp_bridge,
+    "albedo_process/registry.call_with",
+    DaemonService,
+    "runs a python call from the agent MCP route in the turn registered in albedo_acp_client_bridge",
   ),
   Allowed(
     acp_attachments,

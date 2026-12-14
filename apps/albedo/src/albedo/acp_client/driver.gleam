@@ -1,0 +1,640 @@
+//// One turn run by an external agent. The agent owns its loop and its tools;
+//// this module sends the prompt, stores and shows what the agent reports,
+//// serves the python calls the agent makes over MCP, and delivers steering.
+//// It runs in the turn's worker process.
+
+import albedo/acp_client/bridge
+import albedo/acp_client/connection.{type Connection}
+import albedo/acp_client/jsonrpc
+import albedo/acp_client/wire
+import albedo/history/conversation
+import albedo/model_loop/loop.{type Failure, ModelStopped, RunFailed}
+import albedo/model_loop/tool_step.{type ToolStep}
+import albedo/observation/events as view
+import albedo/observation/tool_progress
+import albedo/session/turn
+import albedo/usage/usage
+import albedo_bytes/ids
+import albedo_clock
+import albedo_model as types
+import albedo_sdk/projection
+import albedo_sdk/session_info
+import gleam/dict.{type Dict}
+import gleam/dynamic/decode
+import gleam/erlang/process.{type Subject}
+import gleam/int
+import gleam/json
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/string
+
+/// How long a python call may hold its MCP request: a cell's own limit is an
+/// hour, and the turn ending answers it sooner.
+const python_wait_ms = 3_660_000
+
+/// How long a stopped turn waits for the agent to confirm the cancel.
+const cancel_wait_ms = 2000
+
+/// How long a python call waits for the agent to announce it. An agent
+/// reports a tool call on its own channel before it makes the MCP request,
+/// and what it said before the call arrives on that channel too, so serving
+/// the call after the announcement keeps the stored rows in order. An agent
+/// that announces nothing is served after this much quiet.
+const announce_wait_ms = 250
+
+/// What an agent turn takes from whoever starts it.
+pub type AgentTurn {
+  AgentTurn(
+    agent: Connection,
+    /// The agent's own id for the conversation.
+    conversation: String,
+    /// What the conversation's MCP address names this turn by (`bridge`).
+    token: String,
+    /// The name the agent knows albedo's MCP server by.
+    server: String,
+    model: String,
+    prompt: List(wire.Block),
+    /// The turn's commit, publish, kernel and progress callbacks.
+    tools: ToolStep,
+    drain_steering: fn() -> Result(#(Int, List(types.Input)), String),
+  )
+}
+
+type Message {
+  FromAgent(connection.Event)
+  Answered(Result(decode.Dynamic, connection.Failure))
+  Python(arguments: String, reply: Subject(bridge.Answer))
+  Stop
+}
+
+/// A tool call of the agent's own that has not finished.
+type Running {
+  Running(step: Int, name: String, title: Option(String), input: String)
+}
+
+type State {
+  State(
+    turn: AgentTurn,
+    events: Subject(connection.Event),
+    calls: Subject(#(String, Subject(bridge.Answer))),
+    /// The prompt whose answer ends the turn. A prompt sent while another
+    /// runs steers it, and the earlier one then answers `end_turn` at once.
+    latest: connection.Reply,
+    /// Counts stored messages and tool calls, for their live ids.
+    step: Int,
+    text: String,
+    thinking: String,
+    running: Dict(String, Running),
+    /// Python calls the agent announced that have not arrived over MCP.
+    announced: Int,
+    /// Python calls that arrived over MCP ahead of their announcement.
+    waiting: List(#(String, Subject(bridge.Answer))),
+    started_ms: Int,
+  )
+}
+
+/// Runs the turn to its end. `Ok(None)` is a finished turn.
+pub fn run(turn: AgentTurn) -> Result(Option(String), Failure) {
+  let events = process.new_subject()
+  let calls = process.new_subject()
+  let driver = process.self()
+  connection.listen(turn.agent, events)
+  bridge.serve(turn.token, fn(arguments) { ask(driver, calls, arguments) })
+  let _started = turn.tools.publish(view.ProviderStarted)
+  let outcome =
+    loop(State(
+      turn:,
+      events:,
+      calls:,
+      latest: prompt(turn, turn.prompt),
+      step: 0,
+      text: "",
+      thinking: "",
+      running: dict.new(),
+      announced: 0,
+      waiting: [],
+      started_ms: albedo_clock.monotonic_ms(),
+    ))
+  bridge.retire(turn.token)
+  outcome
+}
+
+fn prompt(turn: AgentTurn, blocks: List(wire.Block)) -> connection.Reply {
+  connection.call(
+    turn.agent,
+    wire.prompt_method,
+    wire.prompt(turn.conversation, blocks),
+  )
+}
+
+/// A python call from the MCP route, answered by the turn's own process so
+/// its rows land in order with what the agent streamed before it.
+fn ask(
+  driver: process.Pid,
+  calls: Subject(#(String, Subject(bridge.Answer))),
+  arguments: String,
+) -> bridge.Answer {
+  let reply = process.new_subject()
+  let gone = process.monitor(driver)
+  process.send(calls, #(arguments, reply))
+  let selector =
+    process.new_selector()
+    |> process.select(reply)
+    |> process.select_specific_monitor(gone, fn(_) { bridge.NoTurn })
+  let answer =
+    process.selector_receive(selector, python_wait_ms)
+    |> result.unwrap(bridge.Failed("the python call outlived its turn"))
+  process.demonitor_process(gone)
+  answer
+}
+
+fn loop(state: State) -> Result(Option(String), Failure) {
+  let selector =
+    process.new_selector()
+    |> process.select_map(state.events, FromAgent)
+    |> process.select_map(state.latest, Answered)
+    |> process.select_map(state.calls, fn(call) { Python(call.0, call.1) })
+    |> turn.select_stop(Stop)
+  let received = case state.waiting {
+    [] -> Ok(process.selector_receive_forever(selector))
+    _ -> process.selector_receive(selector, announce_wait_ms)
+  }
+  case received {
+    Error(Nil) -> serve_waiting(state)
+    Ok(message) -> received_message(state, message)
+  }
+}
+
+fn received_message(
+  state: State,
+  message: Message,
+) -> Result(Option(String), Failure) {
+  case message {
+    FromAgent(connection.Notified(method, params)) ->
+      case method == wire.update_method, decode.run(params, wire.update()) {
+        True, Ok(#(_, update)) -> updated(state, update)
+        _, _ -> loop(state)
+      }
+    FromAgent(connection.Requested(id, method, params)) -> {
+      case
+        method == wire.permission_method,
+        decode.run(params, wire.permission())
+      {
+        True, Ok(permission) -> permit(state, id, permission)
+        _, _ ->
+          connection.refuse(
+            state.turn.agent,
+            id,
+            -32_601,
+            "albedo does not serve " <> method,
+          )
+      }
+      loop(state)
+    }
+    FromAgent(connection.Ended(why)) -> {
+      use _ <- result.try(flush(state, session_info.Interrupted, None, None))
+      Error(RunFailed(why))
+    }
+    Answered(outcome) -> answered(state, outcome)
+    Python(arguments, reply) ->
+      case state.announced > 0 {
+        True ->
+          serve(
+            State(..state, announced: state.announced - 1),
+            arguments,
+            reply,
+          )
+        False ->
+          loop(
+            State(
+              ..state,
+              waiting: list.append(state.waiting, [#(arguments, reply)]),
+            ),
+          )
+      }
+    Stop -> stop(state)
+  }
+}
+
+/// Serves the oldest python call that waits for its announcement.
+fn serve_waiting(state: State) -> Result(Option(String), Failure) {
+  case state.waiting {
+    [] -> loop(state)
+    [#(arguments, reply), ..waiting] ->
+      serve(State(..state, waiting:), arguments, reply)
+  }
+}
+
+fn serve(
+  state: State,
+  arguments: String,
+  reply: Subject(bridge.Answer),
+) -> Result(Option(String), Failure) {
+  use #(state, answer) <- result.try(python(state, arguments))
+  process.send(reply, answer)
+  use state <- result.try(steered(state))
+  loop(state)
+}
+
+fn updated(
+  state: State,
+  update: wire.Update,
+) -> Result(Option(String), Failure) {
+  let publish = state.turn.tools.publish
+  let run_id = state.turn.tools.run_id
+  case update {
+    wire.MessageChunk(text) -> {
+      let state = responding(state)
+      case publish(view.Text(run_id, live_id(state) <> ":0:0", text)) {
+        True -> loop(State(..state, text: state.text <> text))
+        False -> stop(state)
+      }
+    }
+    wire.ThoughtChunk(text) -> {
+      let state = responding(state)
+      let shown =
+        publish(view.Thinking(run_id, live_id(state) <> ":thinking", text, None))
+      case shown {
+        True -> loop(State(..state, thinking: state.thinking <> text))
+        False -> stop(state)
+      }
+    }
+    wire.ToolCalled(call) | wire.ToolChanged(call) ->
+      case ours(state, call), update, state.waiting {
+        True, wire.ToolCalled(_), [] ->
+          loop(State(..state, announced: state.announced + 1))
+        True, wire.ToolCalled(_), _ -> serve_waiting(state)
+        True, _, _ -> loop(state)
+        False, _, _ -> {
+          use state <- result.try(agent_tool(state, call))
+          loop(state)
+        }
+      }
+    wire.ContextUsed(..)
+    | wire.OptionsChanged(_)
+    | wire.Titled(_)
+    | wire.Unread(_) -> loop(state)
+  }
+}
+
+/// Tells the session the agent has begun answering, once.
+fn responding(state: State) -> State {
+  case state.step, state.text, state.thinking {
+    0, "", "" -> {
+      let _told = state.turn.tools.publish(view.Responding)
+      state
+    }
+    _, _, _ -> state
+  }
+}
+
+fn live_id(state: State) -> String {
+  state.turn.tools.run_id <> ":" <> int.to_string(state.step)
+}
+
+/// Whether `call` is the agent's view of a python call albedo's MCP server
+/// serves: the bridge stores that one, so the turn must not store it again.
+fn ours(state: State, call: wire.ToolCall) -> Bool {
+  let server =
+    option.to_result(call.input, Nil)
+    |> result.try(fn(input) {
+      json.parse(input, decode.at(["ServerName"], decode.string))
+      |> result.replace_error(Nil)
+    })
+  server == Ok(state.turn.server)
+  || case dict.get(state.running, call.id) {
+    Ok(_) -> False
+    Error(Nil) -> call.name == Some("call_mcp_tool") && call.input == None
+  }
+}
+
+/// A tool call of the agent's own: shown as running when it starts, stored
+/// with its result when it ends.
+fn agent_tool(state: State, call: wire.ToolCall) -> Result(State, Failure) {
+  let tools = state.turn.tools
+  use #(state, known) <- result.try(case dict.get(state.running, call.id) {
+    Ok(known) -> Ok(#(state, known))
+    Error(Nil) -> {
+      use state <- result.map(flush(
+        state,
+        session_info.Tool,
+        Some("commentary"),
+        None,
+      ))
+      let name = option.unwrap(call.name, option.unwrap(call.kind, "tool"))
+      let _shown = tools.progress_running(state.step, 1, 0, call.id, name)
+      #(
+        State(..state, step: state.step + 1),
+        Running(state.step, name, call.title, option.unwrap(call.input, "{}")),
+      )
+    }
+  })
+  let step = known.step
+  let running =
+    Running(
+      step,
+      known.name,
+      option.or(call.title, known.title),
+      option.unwrap(call.input, known.input),
+    )
+  case call.status {
+    Some(wire.Completed) | Some(wire.Failed) -> {
+      let failed = call.status == Some(wire.Failed)
+      let progress_id =
+        tool_progress.progress_id(
+          generation: tools.generation,
+          run_id: tools.run_id,
+          step: step,
+          attempt: 1,
+          output_index: 0,
+        )
+      tools.progress_finish(progress_id)
+      let stored = types.ToolCall(call.id, running.name, running.input)
+      let body = case call.output, call.text {
+        Some(output), _ -> output
+        None, text -> string.join(text, "\n")
+      }
+      use _ <- result.try(commit_call(state, stored))
+      use #(_, position) <- result.try(commit(
+        state,
+        [types.ToolOutput(call.id, body, [])],
+        session_info.Tool,
+        Some(conversation.ToolIdentity(progress_id, running.title, failed)),
+        conversation.no_follow,
+      ))
+      let _shown = case position {
+        Some(position) ->
+          tools.publish(view.Tool(stored, body, progress_id, position, failed))
+        None -> True
+      }
+      steered(State(..state, running: dict.delete(state.running, call.id)))
+    }
+    _ ->
+      Ok(State(..state, running: dict.insert(state.running, call.id, running)))
+  }
+}
+
+/// The agent asked whether a tool call may run. An albedo session runs
+/// unattended, as its own python tool does, so the call is allowed once.
+fn permit(state: State, id: jsonrpc.Id, permission: wire.Permission) -> Nil {
+  let once =
+    list.find(permission.options, fn(option) { option.kind == "allow_once" })
+  let chosen = case once, permission.options {
+    Ok(option), _ -> Some(option)
+    Error(Nil), [first, ..] -> Some(first)
+    Error(Nil), [] -> None
+  }
+  case chosen {
+    Some(option) ->
+      connection.answer(state.turn.agent, id, wire.selected(option.id))
+    None -> connection.answer(state.turn.agent, id, wire.cancelled())
+  }
+}
+
+/// Stores the call as the assistant row its result attaches to.
+fn commit_call(state: State, call: types.ToolCall) -> Result(Nil, Failure) {
+  use item <- result.try(
+    types.replay_from_json(
+      types.Responses,
+      json.object([
+        #("type", json.string("function_call")),
+        #("call_id", json.string(call.id)),
+        #("name", json.string(call.name)),
+        #("arguments", json.string(call.arguments)),
+        #("status", json.string("completed")),
+      ]),
+    )
+    |> result.replace_error(RunFailed("could not store the agent's tool call")),
+  )
+  commit(
+    state,
+    [types.Replay(item)],
+    session_info.Tool,
+    None,
+    conversation.no_follow,
+  )
+  |> result.replace(Nil)
+}
+
+fn commit(
+  state: State,
+  inputs: List(types.Input),
+  stage: conversation.Stage,
+  tool: Option(conversation.ToolIdentity),
+  follow: conversation.Follow,
+) -> Result(#(Int, Option(Int)), Failure) {
+  state.turn.tools.commit(inputs, stage, None, tool, follow)
+  |> result.map_error(RunFailed)
+}
+
+/// Stores what the agent streamed since the last stored row, if anything.
+/// No provider signed it, so a native model later reads only its text.
+fn flush(
+  state: State,
+  stage: conversation.Stage,
+  phase: Option(String),
+  used: Option(usage.Metadata),
+) -> Result(State, Failure) {
+  case state.text, state.thinking {
+    "", "" -> Ok(state)
+    text, thinking -> {
+      use item <- result.try(
+        projection.unfinished_output(text, thinking)
+        |> result.map_error(RunFailed),
+      )
+      use _ <- result.map(commit(
+        state,
+        [types.Replay(item)],
+        stage,
+        None,
+        conversation.Follow(None, used, phase, [], []),
+      ))
+      State(..state, step: state.step + 1, text: "", thinking: "")
+    }
+  }
+}
+
+/// Runs a python call the agent made over MCP, through the path a model's
+/// own call takes: hooks, the kernel, the stored result.
+fn python(
+  state: State,
+  arguments: String,
+) -> Result(#(State, bridge.Answer), Failure) {
+  let tools = state.turn.tools
+  use state <- result.try(flush(
+    state,
+    session_info.Tool,
+    Some("commentary"),
+    None,
+  ))
+  let call = types.ToolCall("call_" <> ids.random_hex(12), "python", arguments)
+  use _ <- result.try(commit_call(state, call))
+  let ran =
+    tool_step.run(
+      tools,
+      tools.run_id,
+      state.step,
+      1,
+      0,
+      call,
+      tools.images.clip_budget,
+    )
+  let state = State(..state, step: state.step + 1)
+  case ran {
+    Error(why) -> Error(RunFailed(why))
+    Ok(#(entry, told, _cell)) -> {
+      use _ <- result.try(case told {
+        [] -> Ok(Nil)
+        _ ->
+          commit(
+            state,
+            list.map(told, fn(item) { item.0 }),
+            session_info.Tool,
+            None,
+            conversation.Follow(
+              ..conversation.no_follow,
+              kinds: list.index_map(told, fn(item, offset) { #(offset, item.1) }),
+            ),
+          )
+          |> result.replace(Nil)
+      })
+      let added =
+        list.filter_map(told, fn(item) {
+          case item.0 {
+            types.User(text) -> Ok(text)
+            _ -> Error(Nil)
+          }
+        })
+      let served = case entry.input {
+        types.ToolOutput(_, body, images) ->
+          bridge.Served(string.join([body, ..added], "\n\n"), images)
+        _ -> bridge.Served(string.join(added, "\n\n"), [])
+      }
+      Ok(#(state, bridge.Answered(served)))
+    }
+  }
+}
+
+/// Sends what people and other sessions queued for this turn to the agent.
+/// A prompt sent mid-turn steers the agent, and it becomes the prompt whose
+/// answer ends the turn.
+fn steered(state: State) -> Result(State, Failure) {
+  use #(_, inputs) <- result.map(
+    state.turn.drain_steering() |> result.map_error(RunFailed),
+  )
+  case list.flat_map(inputs, blocks) {
+    [] -> state
+    blocks -> State(..state, latest: prompt(state.turn, blocks))
+  }
+}
+
+fn blocks(input: types.Input) -> List(wire.Block) {
+  case input {
+    types.User(text) -> [wire.Text(text)]
+    types.UserImage(text, _) -> [wire.Text(text)]
+    types.Assistant(_) | types.ToolOutput(..) | types.Replay(_) -> []
+  }
+}
+
+fn answered(
+  state: State,
+  outcome: Result(decode.Dynamic, connection.Failure),
+) -> Result(Option(String), Failure) {
+  case outcome |> result.map(decode.run(_, wire.stopped())) {
+    Ok(Ok(wire.Stopped(wire.EndTurn, used))) -> {
+      // What arrived as the agent finished still belongs to this turn.
+      let waiting = state.latest
+      use state <- result.try(steered(state))
+      case state.latest == waiting {
+        False -> loop(state)
+        True -> {
+          use _ <- result.map(flush(
+            state,
+            session_info.Idle,
+            Some("final"),
+            option.map(used, metadata(state, _)),
+          ))
+          None
+        }
+      }
+    }
+    Ok(Ok(wire.Stopped(stop_reason, _))) -> {
+      use _ <- result.try(flush(state, session_info.Interrupted, None, None))
+      Error(case stop_reason {
+        wire.MaxTokens ->
+          ModelStopped(
+            types.LengthLimit,
+            "the agent stopped at its output limit",
+          )
+        wire.Refusal ->
+          ModelStopped(types.ContentFiltered, "the agent refused to go on")
+        wire.MaxTurnRequests ->
+          RunFailed("the agent reached its limit of requests for one turn")
+        wire.OtherStop(name) -> RunFailed("the agent stopped: " <> name)
+        wire.Cancelled | wire.EndTurn -> RunFailed("cancelled")
+      })
+    }
+    Ok(Error(_)) -> Error(RunFailed("the agent's answer could not be read"))
+    Error(connection.Refused(rejection)) ->
+      Error(RunFailed("the agent refused the prompt: " <> rejection.message))
+    Error(connection.Gone(why)) -> {
+      use _ <- result.try(flush(state, session_info.Interrupted, None, None))
+      Error(RunFailed(why))
+    }
+    Error(connection.TimedOut) -> Error(RunFailed("the agent went silent"))
+  }
+}
+
+/// The turn was stopped: the agent is told, what it streamed is kept, and
+/// the turn ends without waiting long for the agent to agree.
+fn stop(state: State) -> Result(Option(String), Failure) {
+  connection.notify(
+    state.turn.agent,
+    wire.cancel_method,
+    wire.cancel(state.turn.conversation),
+  )
+  let _confirmed = process.receive(state.latest, cancel_wait_ms)
+  use _ <- result.try(flush(
+    settled(state),
+    session_info.Interrupted,
+    None,
+    None,
+  ))
+  Error(RunFailed("cancelled"))
+}
+
+/// `state` with the text the agent sent before it confirmed the cancel.
+fn settled(state: State) -> State {
+  case process.receive(state.events, 0) {
+    Error(Nil) -> state
+    Ok(connection.Notified(_, params)) ->
+      case decode.run(params, wire.update()) {
+        Ok(#(_, wire.MessageChunk(text))) ->
+          settled(State(..state, text: state.text <> text))
+        Ok(#(_, wire.ThoughtChunk(text))) ->
+          settled(State(..state, thinking: state.thinking <> text))
+        _ -> settled(state)
+      }
+    Ok(_) -> settled(state)
+  }
+}
+
+fn metadata(state: State, used: wire.Usage) -> usage.Metadata {
+  usage.from_completion(
+    state.turn.model,
+    Some(types.Usage(
+      input_tokens: used.input + used.cached_read + used.cached_write,
+      output_tokens: used.output,
+      cached_input_tokens: Some(used.cached_read),
+      cache_creation_tokens: Some(used.cached_write),
+      cache_write_5m_tokens: None,
+      cache_write_1h_tokens: None,
+      reasoning_tokens: Some(used.thought),
+    )),
+    usage.now(),
+    None,
+    Some(albedo_clock.monotonic_ms() - state.started_ms),
+    None,
+  )
+}

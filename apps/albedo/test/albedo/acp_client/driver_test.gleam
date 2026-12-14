@@ -1,0 +1,331 @@
+//// One agent turn against a Python peer that plays an ACP agent: what the
+//// turn stores and shows, in order, for text, the agent's own tools, python
+//// over the bridge, steering, a permission request, and each way a turn ends.
+
+import albedo/acp_client/bridge
+import albedo/acp_client/connection.{type Connection}
+import albedo/acp_client/driver
+import albedo/acp_client/wire
+import albedo/history/conversation
+import albedo/model_loop/loop
+import albedo/model_loop/tool_step.{ToolStep}
+import albedo/observation/events as view
+import albedo/runtime
+import albedo/session/session_fixture
+import albedo/session/turn
+import albedo_model as types
+import albedo_ports/subprocess
+import gleam/dynamic/decode
+import gleam/erlang/process.{type Subject}
+import gleam/json
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/string
+
+const peer =
+  "
+import json, sys
+def send(message):
+    sys.stdout.write(json.dumps(message) + '\\n')
+    sys.stdout.flush()
+def update(body):
+    send({'jsonrpc': '2.0', 'method': 'session/update', 'params': {'sessionId': 'conv', 'update': body}})
+def chunk(text):
+    update({'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': text}})
+def done(i, reason='end_turn'):
+    send({'jsonrpc': '2.0', 'id': i, 'result': {'stopReason': reason, 'usage': {'inputTokens': 10, 'outputTokens': 2, 'cachedReadTokens': 5, 'cachedWriteTokens': 0, 'thoughtTokens': 1}}})
+def read():
+    return json.loads(sys.stdin.readline())
+mcp = {'ServerName': 'albedo', 'ToolName': 'python', 'Arguments': {'code': '1'}}
+while True:
+    line = sys.stdin.readline()
+    if not line:
+        break
+    m = json.loads(line)
+    if m.get('method') != 'session/prompt':
+        continue
+    i, text = m['id'], m['params']['prompt'][0]['text']
+    if text == 'plain':
+        update({'sessionUpdate': 'agent_thought_chunk', 'content': {'type': 'text', 'text': 'hm'}})
+        chunk('hel')
+        chunk('lo')
+        done(i)
+    elif text == 'tool':
+        chunk('looking')
+        update({'sessionUpdate': 'tool_call', 'toolCallId': 'c1', 'name': 'read_file', 'title': 'Read a.txt', 'kind': 'read', 'status': 'in_progress', 'rawInput': {'path': 'a.txt'}})
+        update({'sessionUpdate': 'tool_call_update', 'toolCallId': 'c1', 'status': 'completed', 'rawOutput': 'contents'})
+        chunk('done')
+        done(i)
+    elif text == 'python':
+        chunk('running')
+        update({'sessionUpdate': 'tool_call', 'toolCallId': 'c2', 'name': 'call_mcp_tool', 'status': 'in_progress', 'rawInput': mcp})
+        read()
+        update({'sessionUpdate': 'tool_call_update', 'toolCallId': 'c2', 'name': 'call_mcp_tool', 'status': 'completed', 'rawInput': mcp, 'rawOutput': 'x'})
+        done(i)
+    elif text == 'steer':
+        update({'sessionUpdate': 'tool_call', 'toolCallId': 'c3', 'name': 'run_command', 'status': 'in_progress', 'rawInput': {'cmd': 'ls'}})
+        update({'sessionUpdate': 'tool_call_update', 'toolCallId': 'c3', 'status': 'failed', 'rawOutput': 'no'})
+        steer = read()
+        done(i)
+        chunk('heard: ' + steer['params']['prompt'][0]['text'])
+        done(steer['id'])
+    elif text == 'ask':
+        send({'jsonrpc': '2.0', 'id': 'p1', 'method': 'session/request_permission', 'params': {'sessionId': 'conv', 'toolCall': {'toolCallId': 'c4', 'title': 'Run ls'}, 'options': [{'optionId': 'always', 'name': 'Always', 'kind': 'allow_always'}, {'optionId': 'once', 'name': 'Once', 'kind': 'allow_once'}]}})
+        chunk('chose ' + read()['result']['outcome']['optionId'])
+        done(i)
+    elif text == 'wait':
+        chunk('working')
+        read()
+        done(i, 'cancelled')
+    elif text == 'long':
+        done(i, 'max_tokens')
+    elif text == 'exit':
+        chunk('bye')
+        sys.exit(2)
+"
+
+type Scene {
+  Scene(host: runtime.Runtime, agent: Connection, log: Subject(String))
+}
+
+fn scene() -> Scene {
+  let assert Ok(python) = subprocess.on_path("python3")
+  let assert Ok(agent) =
+    connection.start(
+      connection.Launch(python, ["-c", peer], [], "/"),
+      process.self(),
+      process.new_subject(),
+    )
+  let assert Ok(host) = runtime.start(":memory:")
+  session_fixture.initialise(host)
+  session_fixture.create(host, "s", "/tmp")
+  Scene(host, agent, process.new_subject())
+}
+
+fn close(scene: Scene) -> Nil {
+  connection.close(scene.agent)
+  runtime.stop(scene.host)
+}
+
+/// Runs one turn in this process and answers its result and what it logged.
+fn play(
+  scene: Scene,
+  prompt: String,
+  steering: List(types.Input),
+) -> #(Result(Option(String), loop.Failure), List(String)) {
+  let Scene(host, agent, log) = scene
+  let assert Ok(prepared) = runtime.prepare_session(host, "s", "/tmp")
+  let steers = process.new_subject()
+  process.send(steers, steering)
+  let result =
+    driver.run(
+      driver.AgentTurn(
+        agent:,
+        conversation: "conv",
+        token: "tok",
+        server: "albedo",
+        model: "peer",
+        prompt: [wire.Text(prompt)],
+        tools: ToolStep(
+          host:,
+          prepared:,
+          acquire: fn() { Error("no kernel here") },
+          images: types.any_images,
+          generation: "gen",
+          run_id: "run-1",
+          progress_running: fn(_, _, _, _, name) {
+            process.send(log, "running:" <> name)
+            True
+          },
+          progress_finish: fn(id) { process.send(log, "finished:" <> id) },
+          commit: fn(inputs, stage, _thought, tool, follow) {
+            list.each(inputs, fn(input) {
+              process.send(log, row(input, stage, tool, follow))
+            })
+            Ok(#(1, Some(1)))
+          },
+          publish: fn(event) {
+            process.send(log, shown(event))
+            True
+          },
+        ),
+        drain_steering: fn() {
+          case process.receive(steers, 0) {
+            Ok(inputs) -> Ok(#(2, inputs))
+            Error(Nil) -> Ok(#(2, []))
+          }
+        },
+      ),
+    )
+  #(result, drain(log, []))
+}
+
+fn drain(log: Subject(String), seen: List(String)) -> List(String) {
+  case process.receive(log, 0) {
+    Ok(entry) -> drain(log, [entry, ..seen])
+    Error(Nil) -> list.reverse(seen)
+  }
+}
+
+fn row(
+  input: types.Input,
+  stage: conversation.Stage,
+  tool: Option(conversation.ToolIdentity),
+  follow: conversation.Follow,
+) -> String {
+  let text = fn(name) {
+    decode.optional_field(name, "", decode.string, decode.success)
+  }
+  let body = case input {
+    types.User(said) -> "user:" <> said
+    types.ToolOutput(_, output, _) -> "output:" <> output
+    types.Replay(item) ->
+      case types.replay_has(item, "call_id") {
+        True ->
+          "call:"
+          <> seen(types.inspect_item(item, text("name")))
+          <> ":"
+          <> seen(types.inspect_item(item, text("arguments")))
+        False ->
+          "assistant:"
+          <> seen(types.inspect_item(item, text("content")))
+          <> "|"
+          <> seen(types.inspect_item(item, text("reasoning_content")))
+      }
+    _ -> "other"
+  }
+  string.inspect(stage)
+  <> " "
+  <> body
+  <> case follow.phase {
+    Some(phase) -> " phase=" <> phase
+    None -> ""
+  }
+  <> case follow.usage {
+    Some(_) -> " usage"
+    None -> ""
+  }
+  <> case tool {
+    Some(conversation.ToolIdentity(_, title, failed)) ->
+      " tool=" <> option.unwrap(title, "") <> "/" <> string.inspect(failed)
+    None -> ""
+  }
+}
+
+fn seen(read: Result(String, List(decode.DecodeError))) -> String {
+  let assert Ok(text) = read
+  text
+}
+
+fn shown(event: view.Event) -> String {
+  case event {
+    view.ProviderStarted -> "started"
+    view.Responding -> "responding"
+    view.Text(_, id, text) -> "text@" <> id <> ":" <> text
+    view.Thinking(_, _, text, _) -> "thinking:" <> text
+    view.Tool(call, output, _, _, failed) ->
+      "tool:" <> call.name <> "=" <> output <> "/" <> string.inspect(failed)
+    _ -> "event"
+  }
+}
+
+pub fn a_turn_stores_and_shows_what_the_agent_reports_in_order_test() -> Nil {
+  let scene = scene()
+
+  // Text and thinking stream live, then become one final stored message.
+  assert play(scene, "plain", [])
+    == #(Ok(None), [
+      "started", "responding", "thinking:hm", "text@run-1:0:0:0:hel",
+      "text@run-1:0:0:0:lo", "Idle assistant:hello|hm phase=final usage",
+    ])
+
+  // The agent's own tool: text before it is stored first, then the call and
+  // its result, and the answer after it is a new message.
+  assert play(scene, "tool", [])
+    == #(Ok(None), [
+      "started", "responding", "text@run-1:0:0:0:looking",
+      "Tool assistant:looking| phase=commentary", "running:read_file",
+      "finished:gen:run-1:1:1:0", "Tool call:read_file:{\"path\":\"a.txt\"}",
+      "Tool output:contents tool=Read a.txt/False",
+      "tool:read_file=contents/False", "text@run-1:2:0:0:done",
+      "Idle assistant:done| phase=final usage",
+    ])
+
+  // A permission request is answered with the once-only option.
+  let assert #(Ok(None), log) = play(scene, "ask", [])
+  assert list.contains(log, "text@run-1:0:0:0:chose once")
+
+  // Steering that arrives during a tool becomes a second prompt, and the
+  // first prompt's early answer does not end the turn.
+  let assert #(Ok(None), log) = play(scene, "steer", [types.User("also this")])
+  assert log
+    == [
+      "started", "running:run_command", "finished:gen:run-1:0:1:0",
+      "Tool call:run_command:{\"cmd\":\"ls\"}", "Tool output:no tool=/True",
+      "tool:run_command=no/True", "text@run-1:1:0:0:heard: also this",
+      "Idle assistant:heard: also this| phase=final usage",
+    ]
+  close(scene)
+}
+
+pub fn a_python_call_over_the_bridge_is_stored_once_by_the_turn_test() -> Nil {
+  let scene = scene()
+  let caller =
+    process.spawn(fn() {
+      process.send(scene.log, "served:" <> served(0))
+      connection.notify(scene.agent, "test/continue", json.null())
+    })
+  let assert #(Ok(None), log) = play(scene, "python", [])
+  assert !process.is_alive(caller)
+  // The kernel is refused here, so the result is the refusal the model
+  // would read; the agent's own report of the same call stores nothing.
+  let assert [
+    "started",
+    "responding",
+    "text@run-1:0:0:0:running",
+    "Tool assistant:running| phase=commentary",
+    "Tool call:python:{\"code\":\"1\"}",
+    "running:python",
+    "finished:" <> _,
+    "Tool output:" <> output,
+    "tool:python=" <> _,
+    "served:" <> text,
+  ] = log
+  assert string.contains(output, "no kernel here")
+  assert string.contains(text, "no kernel here")
+  assert bridge.python("tok", "{}") == bridge.NoTurn
+  close(scene)
+}
+
+/// Calls python through the bridge once a turn serves the token.
+fn served(tries: Int) -> String {
+  case bridge.python("tok", "{\"code\":\"1\"}") {
+    bridge.Answered(bridge.Served(text, _)) -> text
+    bridge.Failed(why) -> "failed: " <> why
+    bridge.NoTurn if tries < 1000 -> {
+      process.sleep(5)
+      served(tries + 1)
+    }
+    bridge.NoTurn -> "no turn"
+  }
+}
+
+pub fn a_stopped_turn_cancels_the_agent_and_keeps_its_text_test() -> Nil {
+  let scene = scene()
+  let turn_process = process.self()
+  process.spawn(fn() { turn.cancel_call(turn_process, turn.latch()) })
+  let assert #(Error(loop.RunFailed("cancelled")), log) =
+    play(scene, "wait", [])
+  assert list.last(log) == Ok("Interrupted assistant:working|")
+  close(scene)
+}
+
+pub fn a_turn_ends_as_failed_when_the_agent_stops_short_test() -> Nil {
+  let scene = scene()
+  let assert #(Error(loop.ModelStopped(types.LengthLimit, _)), ["started"]) =
+    play(scene, "long", [])
+  let assert #(Error(loop.RunFailed(why)), log) = play(scene, "exit", [])
+  assert string.contains(why, "exited")
+  assert list.contains(log, "Interrupted assistant:bye|")
+  runtime.stop(scene.host)
+}
