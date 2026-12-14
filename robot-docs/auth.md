@@ -460,12 +460,19 @@ submitted values. At most eight sign-ins are active at once. A flow waits five
 minutes for the browser or a pasted code, and a finished record stays readable
 for fifteen minutes.
 
-A browser callback is a flow's answer only when it carries the flow's `state`,
-an error as much as a code, so another page cannot end a sign-in. A pasted
-redirect address, `code#state` or query string must carry it too. A code alone
-is taken only by a sign-in started with flow `manual` (`oauth_flows.Manual`),
-whose provider page may show nothing else; `http_auth` passes the flow the
-request names.
+[`oauth_answer`](../packages/albedo_sdk/src/albedo_sdk/oauth_answer.gleam)
+decides what a callback or pasted input means. A browser callback is a flow's
+answer only when it carries the flow's `state`, an error as much as a code, so
+another page cannot end a sign-in. A pasted redirect address or query string is
+read as the callback it is, under the same rules, `iss` included; `code#state`
+must carry the flow's state too. A code alone is taken only by a sign-in started
+with flow `manual` (`oauth_flows.Manual`), whose provider page may show nothing
+else, and neither it nor `code#state` from a login whose authorization server
+promised `iss`, since neither carries one. A paste the flow cannot take does not
+end it: the flow reports why as its progress and waits for another. `http_auth`
+passes the flow the request names, and refuses one the login does not offer
+(`oauth.flows`): a device login offers only its own, and a login that names its
+authorization server, as an MCP server's does, no manual flow.
 
 Each flow process owns the listening socket of its loopback callback listener,
 [`albedo_oauth/listener`](../packages/albedo_oauth/src/albedo_oauth/listener.gleam),
@@ -500,7 +507,14 @@ still live before the restart reads as failed with `daemon_restarted`.
 
 `exchange` receives the `Grant` with `issuer` set to the `iss` carried by the
 authorization response (RFC 9207), from either the browser callback or a pasted
-callback URL. `authorize` sees `None`.
+callback URL. `authorize` sees `None`. A `Login` whose `issuer` names its
+authorization server takes a browser callback, an error as much as a code, only
+when its `iss` is that server's, or absent from a server that did not promise
+one. A callback that carries the flow's `state` but fails that check is a mix-up
+(RFC 9207): the sign-in fails at once, its `error` is never acted on, and
+clients are told "The answer came from another authorization server." A callback
+without the flow's `state` stays ignored. An error's text is cut to 256
+characters before the failure is logged.
 
 ### Device flows and account identity
 

@@ -2287,7 +2287,7 @@ type LoginProvider struct {
 	Terms *LoginTerms `json:"terms" nullable:"true"`
 }
 
-// LoginRequest Flow defaults to the provider preferred flow. Form names, types and required values are checked against that provider declaration. Values are write-only.
+// LoginRequest Flow defaults to the provider preferred flow, and a flow the provider does not list is refused. Form names, types and required values are checked against that provider declaration. Values are write-only.
 type LoginRequest struct {
 	Flow *string `json:"flow,omitempty"`
 

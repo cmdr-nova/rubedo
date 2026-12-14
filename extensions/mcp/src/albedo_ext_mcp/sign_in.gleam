@@ -65,5 +65,6 @@ fn login(home: String, name: String) -> Result(oauth.Login, String) {
     },
     fn(credential) { mcp_oauth.account(name, credential) },
     None,
+    Some(mcp_oauth.issuer(plan)),
   )
 }

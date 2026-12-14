@@ -75,6 +75,7 @@ fn login() -> oauth.Login {
     fn(_, _, _) { Error("OpenCode Go uses device authorization") },
     account,
     None,
+    None,
   )
 }
 

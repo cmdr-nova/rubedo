@@ -384,6 +384,7 @@ pub fn cancellation_stops_the_poll_worker_without_saving_a_key_test() -> Nil {
       fn(_, _, _) { Error("unused") },
       fn(_) { oauth.Account("key", "key", "", False, None, None, False, None) },
       None,
+      None,
     )
   let id = uuid.v7()
   let assert Ok(flows) = oauth_flows.start()

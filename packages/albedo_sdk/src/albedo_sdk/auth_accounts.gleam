@@ -441,13 +441,7 @@ pub fn auth_snapshot(
         #("label", dyn(login.label)),
         #("detail", dyn(login.detail)),
         #("kind", dyn(kind(login))),
-        #(
-          "flows",
-          dyn(case login.callback {
-            oauth.Device(_) -> ["browser"]
-            _ -> ["browser", "manual"]
-          }),
-        ),
+        #("flows", dyn(oauth.flows(login))),
         #("fields", dyn([])),
         #("terms", terms(login)),
       ])

@@ -71,6 +71,7 @@ fn fake(callback: oauth.Callback) -> oauth.Login {
       )
     },
     None,
+    None,
   )
 }
 
@@ -385,46 +386,86 @@ pub fn a_pasted_redirect_races_the_callback_test() -> Nil {
   scratch.cleanup(root)
 }
 
-pub fn a_pasted_code_for_another_attempt_is_rejected_test() -> Nil {
+/// A paste the sign-in cannot take, such as another attempt's `code#state`,
+/// does not end it: the flow says why and waits for another, and the
+/// address its redirect ended on then completes it.
+pub fn a_paste_the_sign_in_cannot_take_asks_for_another_test() -> Nil {
   let #(root, _, home) = scratch.fixture()
   let flows = service()
   let login = ephemeral()
   let #(id, flow) = start(flows, home, login)
+  let asked = paste_again(flows, home, id, login, flow, "cy#not-this-state")
+  assert field(asked, "state") == "waiting"
+  assert string.contains(field(asked, "progress"), "another sign-in's")
+  assert auth_accounts.accounts(home, login) == []
+  let assert Ok(state) = list.key_find(query(field(flow, "url")), "state")
   let assert Ok(_) =
     oauth_flows.input_identified(
       flows,
       home,
       id,
-      etag.strong(flow),
-      "cy#not-this-state",
-      [
-        login,
-      ],
+      etag.strong(asked),
+      "http://127.0.0.1:9/cb?code=cy&state=" <> state,
+      [login],
     )
-  let failed = settle(flows, home, id, login, soon())
-  assert field(failed, "state") == "failed"
-  assert failure(failed)
-    == #("sign_in_failed", "Provider authorization failed.")
-  assert auth_accounts.accounts(home, login) == []
+  assert field(settle(flows, home, id, login, soon()), "state") == "complete"
   scratch.cleanup(root)
 }
 
+/// Pastes `text` into the waiting sign-in `id` and returns its record once
+/// the flow has said why it waits on.
+fn paste_again(
+  flows: oauth_flows.Service,
+  home: String,
+  id: String,
+  login: oauth.Login,
+  flow: String,
+  text: String,
+) -> String {
+  let assert Ok(_) =
+    oauth_flows.input_identified(flows, home, id, etag.strong(flow), text, [
+      login,
+    ])
+  reported(flows, home, id, login, field(flow, "progress"), soon())
+}
+
+/// The record of `id` once its progress is no longer `before`.
+fn reported(
+  flows: oauth_flows.Service,
+  home: String,
+  id: String,
+  login: oauth.Login,
+  before: String,
+  deadline: Int,
+) -> String {
+  let assert Ok(flow) = oauth_flows.get_identified(flows, home, id, [login])
+  case
+    field(flow, "progress") == before && albedo_clock.monotonic_ms() < deadline
+  {
+    True -> {
+      process.sleep(20)
+      reported(flows, home, id, login, before, deadline)
+    }
+    False -> flow
+  }
+}
+
 /// Only a sign-in started as manual takes a pasted code alone; a browser
-/// sign-in needs the address its redirect ended on, with its state.
+/// sign-in asks again for the address its redirect ended on.
 pub fn only_a_manual_sign_in_takes_a_pasted_code_alone_test() -> Nil {
   let #(root, _, home) = scratch.fixture()
   let flows = service()
   let login = ephemeral()
-  let pasted = fn(kind) {
-    let #(id, flow) = start_as(flows, home, login, kind)
-    let assert Ok(_) =
-      oauth_flows.input_identified(flows, home, id, etag.strong(flow), "cy", [
-        login,
-      ])
-    field(settle(flows, home, id, login, soon()), "state")
-  }
-  assert pasted(oauth_flows.Browser) == "failed"
-  assert pasted(oauth_flows.Manual) == "complete"
+  let #(id, flow) = start_as(flows, home, login, oauth_flows.Browser)
+  let asked = paste_again(flows, home, id, login, flow, "cy")
+  assert field(asked, "state") == "waiting"
+  assert string.contains(field(asked, "progress"), "manual sign-in")
+  let #(id, flow) = start_as(flows, home, login, oauth_flows.Manual)
+  let assert Ok(_) =
+    oauth_flows.input_identified(flows, home, id, etag.strong(flow), "cy", [
+      login,
+    ])
+  assert field(settle(flows, home, id, login, soon()), "state") == "complete"
   scratch.cleanup(root)
 }
 
@@ -462,6 +503,7 @@ fn device_login() -> oauth.Login {
         |> result.unwrap("")
       oauth.account(email, email, "fake device account", False)
     },
+    None,
     None,
   )
 }
@@ -536,6 +578,31 @@ pub fn the_browser_gets_its_page_when_the_callback_completes_test() -> Nil {
   assert account.label == "cb@example.com"
   // The listener closed with the flow.
   assert fetch(redirect).0 == 0
+  scratch.cleanup(root)
+}
+
+/// A callback with this sign-in's state from another authorization server
+/// than the one its login recorded is a mix-up (RFC 9207): the sign-in ends
+/// at once, telling the person why, instead of waiting out its timeout.
+pub fn a_mix_up_ends_the_sign_in_and_says_so_test() -> Nil {
+  let #(root, _, home) = scratch.fixture()
+  let flows = service()
+  let login =
+    oauth.Login(
+      ..ephemeral(),
+      issuer: Some(oauth.Issuer("https://as.example", True)),
+    )
+  let #(id, flow) = start(flows, home, login)
+  let pairs = query(field(flow, "url"))
+  let assert Ok(redirect) = list.key_find(pairs, "redirect_uri")
+  let assert Ok(state) = list.key_find(pairs, "state")
+  let _ =
+    fetch(redirect <> "?code=cb&state=" <> state <> "&iss=https://evil.example")
+  let failed = settle(flows, home, id, login, soon())
+  assert field(failed, "state") == "failed"
+  assert failure(failed)
+    == #("sign_in_failed", "The answer came from another authorization server.")
+  assert auth_accounts.accounts(home, login) == []
   scratch.cleanup(root)
 }
 

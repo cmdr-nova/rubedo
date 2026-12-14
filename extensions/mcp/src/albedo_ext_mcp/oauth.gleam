@@ -934,13 +934,7 @@ pub fn exchange(
   iss: Option(String),
 ) -> Result(Dict(String, Dynamic), String) {
   answer("could not finish the sign-in", fn() {
-    let promised =
-      protocol.field(
-        plan.metadata,
-        "authorization_response_iss_parameter_supported",
-      )
-      == dynamic.bool(True)
-    use _ <- result.try(case iss, promised {
+    use _ <- result.try(case iss, promised(plan) {
       Some(issuer), _ if issuer == plan.issuer -> Ok(Nil)
       Some(_), _ ->
         Error(Failed("the authorization response came from another issuer"))
@@ -981,6 +975,20 @@ pub fn exchange(
       Unasked(reason) | MetadataInvalid(reason) -> Error(Failed(reason))
     }
   })
+}
+
+/// The authorization server a sign-in's responses must come from, and
+/// whether it promised to say so in each (RFC 9207).
+pub fn issuer(plan: Plan) -> oauth.Issuer {
+  oauth.Issuer(plan.issuer, promised(plan))
+}
+
+fn promised(plan: Plan) -> Bool {
+  protocol.field(
+    plan.metadata,
+    "authorization_response_iss_parameter_supported",
+  )
+  == dynamic.bool(True)
 }
 
 /// The account a stored credential names: one per server, so a new sign-in

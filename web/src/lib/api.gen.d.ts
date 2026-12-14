@@ -6272,7 +6272,7 @@ export interface components {
             providers: components["schemas"]["LoginProvider"][];
             accounts: components["schemas"]["Account"][];
         };
-        /** @description Flow defaults to the provider preferred flow. Form names, types and required values are checked against that provider declaration. Values are write-only. */
+        /** @description Flow defaults to the provider preferred flow, and a flow the provider does not list is refused. Form names, types and required values are checked against that provider declaration. Values are write-only. */
         LoginRequest: {
             provider: components["schemas"]["ID"];
             /** @enum {string} */

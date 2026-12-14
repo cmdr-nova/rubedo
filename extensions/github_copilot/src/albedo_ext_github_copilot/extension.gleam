@@ -61,6 +61,7 @@ fn login() -> oauth.Login {
     fn(_, _, _) { Error("GitHub Copilot uses device authorization") },
     account,
     None,
+    None,
   )
 }
 

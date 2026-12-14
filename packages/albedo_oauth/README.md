@@ -10,6 +10,7 @@ manage the OAuth flows:
 - [`albedo_oauth/listener`](src/albedo_oauth/listener.gleam) exports `listen`,
   `port`, and `close` for a flow-owned callback listener with caller-supplied
   pages.
-- `listener.parse_query` decodes the callback query into fields.
+- `listener.answer_query` decodes an authorization response's query into fields,
+  refusing one that repeats `code`, `state`, `error` or `iss`.
 
 See [the workspace packages reference](../../robot-docs/workspace-packages.md).

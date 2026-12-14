@@ -16,6 +16,7 @@ import albedo_env
 import albedo_ext_mcp/client
 import albedo_ext_mcp/oauth
 import albedo_ext_mcp/oauth_targets
+import albedo_ext_mcp/sign_in
 import albedo_file
 import albedo_http/route
 import albedo_model as types
@@ -433,6 +434,16 @@ pub fn a_url_albedo_refuses_is_never_asked_test() -> Nil {
   }
   let assert Error(_) = refreshed
   assert requested(server) == []
+}
+
+/// A sign-in tells the flow which authorization server its browser
+/// callbacks must name, so one from another is never acted on.
+pub fn a_sign_in_names_its_issuer_to_the_flow_test() -> Nil {
+  use server <- with_server
+  use home <- with_home(server, [])
+  serve(server, [#(resource_path, answer(server, Resource))])
+  let assert Some(Ok(login)) = sign_in.resolve(home, "mcp:web")
+  assert login.issuer == Some(sdk_oauth.Issuer(server.origin <> "/as", False))
 }
 
 /// Each GET and POST the server answered since the last ask, by path, with

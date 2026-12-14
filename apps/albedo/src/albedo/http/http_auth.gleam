@@ -544,6 +544,17 @@ fn start_login(
     logins,
     provider,
   ))
+  use _ <- result.try(case login {
+    Some(login) ->
+      case list.contains(oauth.flows(login), flow) {
+        True -> Ok(Nil)
+        False ->
+          Error(sdk_http_api.invalid(
+            "this provider does not offer the " <> flow <> " flow",
+          ))
+      }
+    None -> Ok(Nil)
+  })
   use host <- result.try(
     registry.host(registry) |> result.map_error(refusal.failure),
   )

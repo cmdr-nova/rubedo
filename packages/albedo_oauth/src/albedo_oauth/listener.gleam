@@ -337,3 +337,20 @@ fn tcp_close(socket: Socket) -> Dynamic
 pub fn parse_query(query: String) -> Dict(String, String) {
   uri.parse_query(query) |> result.unwrap([]) |> dict.from_list
 }
+
+/// The parameters an authorization response answers with.
+const answer_parameters = ["code", "state", "error", "iss"]
+
+/// The fields of an authorization response's query, or Error when it is
+/// malformed or repeats `code`, `state`, `error` or `iss`, which OAuth 2.1
+/// section 3.1 says a response must not.
+pub fn answer_query(query: String) -> Result(Dict(String, String), Nil) {
+  use pairs <- result.try(uri.parse_query(query))
+  let names = list.map(pairs, fn(pair) { pair.0 })
+  let repeated =
+    list.any(answer_parameters, fn(name) {
+      list.count(names, fn(found) { found == name }) > 1
+    })
+  use <- bool.guard(when: repeated, return: Error(Nil))
+  Ok(dict.from_list(pairs))
+}

@@ -30,6 +30,7 @@ pub fn login() -> oauth.Login {
     fn(_, _, _) { Error("Honcho sign-in uses a device code") },
     account,
     None,
+    None,
   )
 }
 

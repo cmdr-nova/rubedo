@@ -54,7 +54,17 @@ pub type Login {
     /// What clients show before this sign-in and before the first message on
     /// it, when the provider forbids its use outside its own apps.
     terms: Option(Terms),
+    /// The authorization server a callback sign-in's responses must come
+    /// from, when its validated metadata names one (RFC 9207).
+    issuer: Option(Issuer),
   )
+}
+
+/// An authorization server's issuer, as its metadata names it, and whether
+/// the metadata says each authorization response carries it in `iss`
+/// (`authorization_response_iss_parameter_supported`).
+pub type Issuer {
+  Issuer(id: String, promised: Bool)
 }
 
 /// Puts a completed sign-in's credential into creds.json: given the current
@@ -121,6 +131,18 @@ pub type DeviceFlow {
 pub type DevicePayload {
   Form(code: List(#(String, String)), token: List(#(String, String)))
   Json(code: List(#(String, json.Json)), token: List(#(String, json.Json)))
+}
+
+/// The sign-in flows `login` offers: a device login only its own, called
+/// "browser"; any other the browser flow, and a manual one unless it names
+/// its authorization server, since a code alone carries no `iss` to check
+/// (RFC 9207).
+pub fn flows(login: Login) -> List(String) {
+  case login.callback, login.issuer {
+    Device(_), _ -> ["browser"]
+    _, option.Some(_) -> ["browser"]
+    _, option.None -> ["browser", "manual"]
+  }
 }
 
 /// A `Device` callback that builds its flow each time a sign-in starts.

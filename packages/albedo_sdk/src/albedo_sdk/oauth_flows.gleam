@@ -24,6 +24,7 @@ import albedo_sdk/log
 import albedo_sdk/network
 import albedo_sdk/network_context
 import albedo_sdk/oauth.{type Account, type Keep, type Login}
+import albedo_sdk/oauth_answer
 import albedo_sdk/oauth_page
 import albedo_sdk/settings_store
 import albedo_web/etag
@@ -42,7 +43,6 @@ import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/result
 import gleam/string
-import gleam/uri
 
 /// How long a sign-in waits for the browser or a pasted code.
 const flow_timeout_ms = 300_000
@@ -236,12 +236,15 @@ pub opaque type Message {
   Ignored
 }
 
-/// What a flow reports about itself.
+/// What a flow reports about itself. A `Failed` reason is logged and
+/// clients are told only that the authorization failed; a `Misdirected`
+/// one is albedo's own words, shown as they are.
 type Status {
   Waiting(String)
   Exchanging(String)
   Done(String)
   Failed(String)
+  Misdirected(String)
 }
 
 /// How a new flow started, sent once to the owner.
@@ -435,6 +438,10 @@ fn update_active(
     Failed(reason) -> {
       log_failure(record, reason)
       failed_record(owner, record, "Provider authorization failed.")
+    }
+    Misdirected(reason) -> {
+      log_failure(record, reason)
+      failed_record(owner, record, reason)
     }
     Waiting(text) ->
       Record(..record, state: "waiting", progress: bounded(text, 4096))
@@ -1188,10 +1195,11 @@ fn await_callback_flow(
 ) -> Nil {
   let timeout = process.new_subject()
   albedo_clock.send_after(timeout, flow_timeout_ms, TimedOut)
-  let outcome = wait(grant.state, flow, callbacks, timeout)
+  let outcome =
+    wait(grant.state, flow, login.issuer, callbacks, timeout, settle)
   listener.close(open)
   case outcome {
-    Error(reason) -> settle(Failed(reason))
+    Error(status) -> settle(status)
     Ok(#(code, issuer)) -> {
       settle(Exchanging("exchanging authorization code"))
       complete_with(login, save, settle, fn() {
@@ -1247,7 +1255,7 @@ fn report(
   status: Status,
 ) -> Nil {
   case status {
-    Done(_) | Failed(_) -> {
+    Done(_) | Failed(_) | Misdirected(_) -> {
       // Keep the flow alive until the owner has published its terminal fact.
       let monitor = process.monitor(owner)
       let reply = process.new_subject()
@@ -1302,13 +1310,16 @@ type Event {
 }
 
 /// The browser callback and a pasted code race; the first valid one wins.
-/// Returns the code and the issuer the response named.
+/// Returns the code and the issuer the response named, or how the sign-in
+/// ended.
 fn wait(
   state: String,
   flow: Flow,
+  issuer: Option(oauth.Issuer),
   callbacks: Subject(Dict(String, String)),
   timeout: Subject(Event),
-) -> Result(#(String, Option(String)), String) {
+  settle: fn(Status) -> Nil,
+) -> Result(#(String, Option(String)), Status) {
   let event =
     process.new_selector()
     |> process.select_map(callbacks, Callback)
@@ -1316,112 +1327,22 @@ fn wait(
     |> oauth.select_input(Pasted)
     |> process.selector_receive_forever
   let answer = case event {
-    Callback(query) -> callback_answer(query, state)
-    Pasted(text) -> pasted_answer(text, state, flow)
-    TimedOut -> Ends("sign-in timed out waiting for the browser")
+    Callback(query) -> oauth_answer.callback_answer(query, state, issuer)
+    Pasted(text) ->
+      oauth_answer.pasted_answer(text, state, issuer, flow == Manual)
+    TimedOut -> oauth_answer.Ends("sign-in timed out waiting for the browser")
   }
   case answer {
-    Code(code, issuer) -> Ok(#(code, issuer))
-    Ends(reason) -> Error(reason)
-    Elsewhere -> wait(state, flow, callbacks, timeout)
-  }
-}
-
-/// What a callback or a pasted input means for the sign-in waiting with
-/// `state`.
-@internal
-pub type Answer {
-  /// The authorization code and the issuer the response named.
-  Code(code: String, issuer: Option(String))
-  /// The sign-in ends, for this reason.
-  Ends(reason: String)
-  /// The answer of another sign-in, or of none: the wait goes on.
-  Elsewhere
-}
-
-/// A callback is this sign-in's only when it carries its state, an error
-/// as much as a code, so another page cannot end the sign-in.
-@internal
-pub fn callback_answer(query: Dict(String, String), state: String) -> Answer {
-  case dict.get(query, "state") == Ok(state), dict.get(query, "error") {
-    False, _ -> Elsewhere
-    True, Ok(error) ->
-      Ends(
-        "authorization failed: "
-        <> { dict.get(query, "error_description") |> result.unwrap(error) },
-      )
-    True, Error(Nil) ->
-      case dict.get(query, "code") {
-        Ok(code) if code != "" ->
-          Code(code, dict.get(query, "iss") |> option.from_result)
-        _ -> Elsewhere
-      }
-  }
-}
-
-/// A pasted redirect address, `code#state` or query string must carry this
-/// sign-in's state. A code alone is taken only by a `Manual` sign-in, whose
-/// provider's page may show nothing else.
-@internal
-pub fn pasted_answer(text: String, state: String, flow: Flow) -> Answer {
-  let issuer = input_issuer(text)
-  case parse_input(text), flow {
-    BareCode(""), _ | Returned("", _), _ -> Ends("missing authorization code")
-    BareCode(code), Manual -> Code(code, issuer)
-    BareCode(_), Browser ->
-      Ends("a code alone is taken only by a manual sign-in")
-    Returned(code, returned), _ if returned == state -> Code(code, issuer)
-    Returned(_, ""), _ -> Ends("the pasted address carries no state")
-    Returned(_, _), _ -> Ends("oauth state mismatch")
-  }
-}
-
-/// What was pasted: a code alone, or a code with the state it came back with.
-type Input {
-  BareCode(String)
-  Returned(code: String, state: String)
-}
-
-/// A pasted redirect url, `code#state`, a query string, or a code alone.
-fn parse_input(text: String) -> Input {
-  let text = string.trim(text)
-  case uri.parse(text) {
-    Ok(uri.Uri(scheme: Some(_), host: Some(_), query: Some(query), ..)) ->
-      query_pair(query)
-    _ ->
-      case string.split_once(text, "#") {
-        Ok(#(code, state)) -> Returned(code, state)
-        Error(Nil) ->
-          case string.contains(text, "code=") {
-            False -> BareCode(text)
-            True -> query_pair(trim_leading(text))
-          }
-      }
-  }
-}
-
-fn query_pair(query: String) -> Input {
-  let fields = listener.parse_query(query)
-  Returned(
-    dict.get(fields, "code") |> result.unwrap(""),
-    dict.get(fields, "state") |> result.unwrap(""),
-  )
-}
-
-/// The `iss` a pasted callback url or query string carries (RFC 9207).
-fn input_issuer(text: String) -> Option(String) {
-  let text = string.trim(text)
-  let query = case uri.parse(text) {
-    Ok(uri.Uri(scheme: Some(_), host: Some(_), query: Some(query), ..)) -> query
-    _ -> trim_leading(text)
-  }
-  listener.parse_query(query) |> dict.get("iss") |> option.from_result
-}
-
-fn trim_leading(text: String) -> String {
-  case text {
-    "?" <> rest | "#" <> rest -> trim_leading(rest)
-    _ -> text
+    oauth_answer.Code(code, named) -> Ok(#(code, named))
+    oauth_answer.Ends(reason) -> Error(Failed(reason))
+    oauth_answer.Foreign ->
+      Error(Misdirected("The answer came from another authorization server."))
+    oauth_answer.Elsewhere ->
+      wait(state, flow, issuer, callbacks, timeout, settle)
+    oauth_answer.Again(reason) -> {
+      settle(Waiting(reason))
+      wait(state, flow, issuer, callbacks, timeout, settle)
+    }
   }
 }
 

@@ -306,7 +306,7 @@ pub fn encode_auth(value: Auth) -> json.Json {
   ])
 }
 
-/// Flow defaults to the provider preferred flow. Form names, types and required values are checked against that provider declaration. Values are write-only.
+/// Flow defaults to the provider preferred flow, and a flow the provider does not list is refused. Form names, types and required values are checked against that provider declaration. Values are write-only.
 ///
 /// The `LoginRequest` schema.
 pub type LoginRequest {

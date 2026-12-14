@@ -155,6 +155,7 @@ fn login(provider: String, store: String) -> oauth.Login {
       oauth.account(id:, label: id, detail: "", selected: False)
     },
     terms: None,
+    issuer: None,
   )
 }
 
