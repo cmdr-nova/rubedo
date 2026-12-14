@@ -3,6 +3,7 @@ import {
   createDomRenderer,
   createHtmlRenderer,
   type CodeHighlighterPlugin,
+  type CodeOptions,
   type HtmlOptions,
 } from '@pierre/words/html';
 
@@ -537,26 +538,46 @@ let diagrams = createMermaidPlugin(drawer);
 // Code blocks that name their language are highlighted by Pierre's
 // highlighter, loaded with the first of them; until then they show plain.
 // Each token carries both themes' colours, which Markdown.svelte picks from.
-let highlightsLoad: Promise<void> | undefined;
+let highlightsLoad: Promise<CodeHighlighterPlugin> | undefined;
 let highlighting: CodeHighlighterPlugin = {
   highlight() {
-    highlightsLoad ??= Promise.all([
-      import('@pierre/words/highlights'),
-      import('@pierre/highlights/themes/pierre-light'),
-      import('@pierre/highlights/themes/pierre-dark'),
-    ]).then(
-      ([{ createHighlightsPlugin }, light, dark]) => {
-        highlighting = createHighlightsPlugin({
-          themes: { light: light.default, dark: dark.default },
-          defaultColor: false,
-        });
-        redraw();
-      },
-      () => {},
-    );
+    void loadHighlights();
     return null;
   },
 };
+
+function loadHighlights(): Promise<CodeHighlighterPlugin> {
+  return (highlightsLoad ??= Promise.all([
+    import('@pierre/words/highlights'),
+    import('@pierre/highlights/themes/pierre-light'),
+    import('@pierre/highlights/themes/pierre-dark'),
+  ]).then(
+    ([{ createHighlightsPlugin }, light, dark]) => {
+      highlighting = createHighlightsPlugin({
+        themes: { light: light.default, dark: dark.default },
+        defaultColor: false,
+      });
+      redraw();
+      return highlighting;
+    },
+    () => highlighting,
+  ));
+}
+
+/** Highlight a code block with the same lazy Pierre plugin used by replies. */
+export async function highlightCode(
+  code: string,
+  language: string,
+): Promise<string | null> {
+  const plugin = await loadHighlights();
+  const options: CodeOptions = {
+    code,
+    language,
+    meta: '',
+    isIncomplete: false,
+  };
+  return plugin.highlight(options);
+}
 
 const views = new Set<View>();
 

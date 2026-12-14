@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { HistoryEntry } from '../api';
+  import { highlightCode } from '../markdown';
   import { jsonField, type Transcript } from '../transcript.svelte';
   import { traceLink } from '../tracelink.svelte';
 
@@ -43,6 +44,22 @@
     jsonField(entry, 'arguments') as Record<string, unknown> | undefined,
   );
   const result = $derived(parseResult(jsonField(entry, 'result')));
+  const isPython = $derived(entry.tool?.name === 'python');
+  const code = $derived(typeof args?.code === 'string' ? args.code : null);
+  let highlighted = $state<string | null>(null);
+
+  $effect(() => {
+    const source = code;
+    highlighted = null;
+    if (!open || !isPython || source === null) return;
+    let current = true;
+    void highlightCode(source, 'python').then((html) => {
+      if (current) highlighted = html;
+    });
+    return () => {
+      current = false;
+    };
+  });
   const summary = $derived(
     describe(entry.tool?.title, args) ?? (entry.content_complete ? '' : '…'),
   );
@@ -131,9 +148,15 @@
         <p class="muted">loading…</p>
       {:else}
         {#if args}
-          <pre class="code">{typeof args.code === 'string'
-              ? args.code
-              : JSON.stringify(args, null, 2)}</pre>
+          {#if isPython && code !== null}
+            {#if highlighted !== null}
+              <pre class="code"><code>{@html highlighted}</code></pre>
+            {:else}
+              <pre class="code">{code}</pre>
+            {/if}
+          {:else}
+            <pre class="code">{JSON.stringify(args, null, 2)}</pre>
+          {/if}
         {/if}
         {#if result?.text}
           <pre class="output">{result.text}</pre>
@@ -229,6 +252,15 @@
     background: var(--surface);
     border-radius: 8px;
     scrollbar-width: thin;
+  }
+  .code code {
+    font-family: inherit;
+  }
+  .code :global(span[style]) {
+    color: var(--hls-light);
+  }
+  :global(:root[data-theme='dark']) .code :global(span[style]) {
+    color: var(--hls-dark);
   }
   .output {
     color: var(--muted);
