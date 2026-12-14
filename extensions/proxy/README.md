@@ -153,9 +153,12 @@ conversations, it sends less: the request asks for a thread
 the next request of the chain continues it (`types.ContinueThread`) when it goes
 to the same profile with the same model, instructions, tools, tool choice,
 effort and format, and adds no assistant turn of its own. Anthropic's message
-threads are the one such wire (see the [Claude](../claude/README.md) extension);
-every other wire ignores the option and sends everything. The proxy's copy stays
-the source of truth: a thread the provider dropped is started again from it.
+threads are the one such wire (the [Claude](../claude/README.md) and
+[Anthropic API](../anthropic_api/README.md) extensions); every other wire
+ignores the option and sends everything. OpenAI's Responses wires send
+`store: false` and never `previous_response_id`, so they keep nothing. The
+proxy's copy stays the source of truth: a thread the provider dropped is started
+again from it.
 
 A reply is a `response` object, or a stream of semantic events, each named for
 its `type` and numbered by `sequence_number` from 0: `response.created` and

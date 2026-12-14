@@ -122,6 +122,59 @@ def test_a_chain_continues_across_a_restart_from_new_input_only() -> None:
             assert error["param"] == "previous_response_id"
 
 
+def test_an_anthropic_upstream_continues_its_thread_from_new_input_only() -> None:
+    """With a provider that keeps conversations, the upstream hop shrinks too:
+    after the first turn the proxy continues the provider's thread with only
+    the new message, and leaves out the system prompt and tools it holds."""
+    with Provider(lambda _request: text("ok")) as provider:
+        profile = f"anthropic-{provider.route}"
+        profiles = {
+            profile: {
+                "extension": "anthropic-api",
+                "baseUrl": provider.url + "/v1",
+                "apiKey": "k",
+                "model": "claude-fixture",
+                "protocol": "chat_completions",
+            },
+        }
+        with Albedo(provider, providers=profiles) as app:
+            previous = None
+            for turn, said in enumerate(TURNS):
+                if turn == 2:
+                    app.restart()
+                body = {
+                    "model": profile,
+                    "input": said,
+                    "instructions": "be brief",
+                    **({"previous_response_id": previous} if previous else {}),
+                }
+                with app.api(ROUTE, body) as response:
+                    previous = sent(response)["id"]
+                upstream = provider.requests[-1]
+                request = upstream["request"]
+                print(
+                    f"anthropic turn {turn + 1}: proxy->upstream "
+                    f"{len(json.dumps(request).encode())} B, thread {request['thread']}"
+                )
+                assert (
+                    "message-threads-2026-08-12"
+                    in upstream["headers"]["anthropic-beta"]
+                )
+                if turn == 0:
+                    assert request["thread"] == {"type": "create"}
+                    assert "system" in request
+                else:
+                    assert request["thread"] == {
+                        "type": "continue",
+                        "previous_message_id": "msg_fixture",
+                    }
+                    assert "system" not in request
+                    assert "tools" not in request
+                    [message] = request["messages"]
+                    assert message["role"] == "user"
+                    assert said in json.dumps(message)
+
+
 def test_a_response_the_proxy_could_not_store_fails() -> None:
     """A client that hears a stored response completed drops the history it
     would otherwise resend, so a response the store refused must not end as
