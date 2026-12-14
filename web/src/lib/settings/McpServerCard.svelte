@@ -229,9 +229,8 @@
       {#if stepUp}<p class="warn">Needs wider access: {stepUp}</p>{/if}
       {#if check}
         <p class={check.ok ? 'good' : 'warn'}>
-          {check.ok ? 'Reachable' : 'Could not connect'} · checked {when(
-            check.at,
-          )}
+          {check.ok ? 'Reachable' : check.detail || 'Could not connect'} · checked
+          {when(check.at)}
         </p>
       {/if}
       {#if problem}

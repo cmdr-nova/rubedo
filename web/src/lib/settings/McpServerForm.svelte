@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { mcp } from './mcp.svelte';
+  import { ADDING, mcp } from './mcp.svelte';
   import {
     draftFor,
     nameFromCommand,
@@ -36,7 +36,7 @@
   let tried = $state(false);
   let address = $state<HTMLInputElement | null>(null);
 
-  const owner = $derived(mode === 'add' ? 'new' : (server?.name ?? ''));
+  const owner = $derived(mode === 'add' ? ADDING : (server?.name ?? ''));
   const others = $derived(
     (mcp.servers ?? []).map((s) => s.name).filter((n) => n !== server?.name),
   );
@@ -774,7 +774,7 @@
   {/if}
 
   <footer>
-    {#if problem?.probe && !saving && valid}
+    {#if mcp.canSkipCheck(owner, draft) && !saving && valid}
       <button type="button" class="ghost" onclick={() => void submit(false)}>
         {mode === 'add' ? 'add without checking' : 'save without checking'}
       </button>

@@ -11,7 +11,7 @@ const moduleURL = (code) =>
   `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 const apiURL = moduleURL(`
   export class ApiError extends Error {
-    constructor(status, message) { super(message); this.status = status; }
+    constructor(status, code, message) { super(message); this.status = status; this.code = code; }
   }
   export const calls = { patches: [], reads: 0 };
   export const replies = { patches: [], reads: [] };
@@ -71,7 +71,7 @@ globalThis.sessionStorage = {
   setItem: (key, value) => storage.set(key, String(value)),
   removeItem: (key) => storage.delete(key),
 };
-const { mcp, RESUME_KEY } = await import(
+const { ADDING, mcp, RESUME_KEY } = await import(
   moduleURL(
     resolveImports(
       await compile('mcp.svelte.ts'),
@@ -131,7 +131,20 @@ const saved = (definitions, etag, compositionChanged = true) => ({
 const stale = () =>
   new api.ApiError(
     412,
+    'precondition_failed',
     'These settings changed since you loaded them. Reload this settings group before applying your edits again.',
+  );
+const unchecked = (name, code = 'mcp_server_unreachable') =>
+  new api.ApiError(
+    422,
+    code,
+    `MCP server '${name}' failed its connection check, so nothing was saved: the MCP server exited with status 1`,
+  );
+const unstored = () =>
+  new api.ApiError(
+    503,
+    'settings_unavailable',
+    'Albedo could not complete the settings request.',
   );
 
 /** Puts the store at a known list and ETag, as if just read. */
@@ -182,7 +195,7 @@ test('add says the name is taken when the 412 was that very name', async () => {
     1,
     'never overwrites the other server',
   );
-  assert.equal(mcp.problem.owner, 'new');
+  assert.equal(mcp.problem.owner, ADDING);
   assert.ok(mcp.problem.text);
   assert.equal(
     mcp.problem.probe,
@@ -261,15 +274,135 @@ test('a second 412 is a conflict, never "could not connect"', async () => {
   assert.equal(mcp.problem.probe, false);
 });
 
-test('a failed probe on save offers saving without checking', async () => {
+test('a failed check on save says why and offers saving without checking', async () => {
+  const base = { ...definition(), name: 's' };
+  for (const code of [
+    'mcp_server_unstartable',
+    'mcp_server_unreachable',
+    'mcp_server_timeout',
+    'mcp_server_refused',
+    'mcp_server_malformed',
+    'mcp_server_incompatible',
+  ]) {
+    start({ s: definition() });
+    api.replies.patches.push(unchecked('s', code));
+    assert.equal(await mcp.save(draftFor(base), base), false);
+    assert.equal(mcp.problem.owner, 's');
+    assert.equal(mcp.problem.probe, true, code);
+    assert.equal(mcp.canSkipCheck('s', draftFor(base)), true, code);
+    assert.match(mcp.problem.text, /exited with status 1/);
+  }
+});
+
+test('a failed add is the form\'s, even beside a server named "new"', async () => {
+  start({ new: definition() });
+  api.replies.patches.push(unchecked('docs'));
+  assert.equal(await mcp.add({ ...draftFor(), name: 'docs' }), false);
+  assert.equal(mcp.server(mcp.problem.owner), undefined, 'no card shows it');
+});
+
+test('saving without checking is offered only for the draft that failed', async () => {
   const base = { ...definition(), name: 's' };
   start({ s: definition() });
-  api.replies.patches.push(
-    new api.ApiError(503, 'Albedo could not complete the settings request.'),
+  api.replies.patches.push(unchecked('s'));
+  assert.equal(await mcp.save(draftFor(base), base), false);
+  const edited = { ...draftFor(base), url: 'https://other.example/mcp' };
+  assert.equal(mcp.canSkipCheck('s', edited), false);
+  assert.equal(mcp.canSkipCheck(ADDING, draftFor(base)), false);
+});
+
+test('a failed check on add says why, and only a checked add offers skipping it', async () => {
+  const draft = {
+    ...draftFor(),
+    url: 'https://mcp.linear.app/mcp',
+    name: 'linear',
+  };
+  start({});
+  api.replies.patches.push(unchecked('linear'));
+  assert.equal(await mcp.add(draft), false);
+  assert.equal(mcp.problem.owner, ADDING);
+  assert.equal(mcp.problem.probe, true);
+  assert.equal(mcp.canSkipCheck(ADDING, draft), true);
+  assert.equal(
+    mcp.canSkipCheck(ADDING, { ...draft, name: 'other' }),
+    false,
+    'a renamed draft was never checked',
   );
+  assert.match(
+    mcp.problem.text,
+    /^MCP server 'linear' failed its connection check/,
+  );
+  start({});
+  api.replies.patches.push(unstored());
+  assert.equal(await mcp.add(draft), false);
+  assert.equal(mcp.problem.probe, false);
+  start({});
+  api.replies.patches.push(unchecked('linear'));
+  assert.equal(await mcp.add(draft, false), false);
+  assert.equal(
+    mcp.problem.probe,
+    false,
+    'an unchecked add has no check to skip',
+  );
+  start({});
+  api.replies.patches.push(new api.ApiError(400, 'mcp_server_refused', 'bad'));
+  assert.equal(await mcp.add(draft), false);
+  assert.equal(mcp.problem.probe, false, 'a check failure is a 422');
+});
+
+test('a failed connection check keeps why', async () => {
+  start({ s: definition() });
+  api.replies.patches.push(unchecked('s'));
+  await mcp.check('s');
+  assert.equal(mcp.lastCheck.s.ok, false);
+  assert.match(mcp.lastCheck.s.detail, /exited with status 1/);
+});
+
+test('a failed check is forgotten once a save, a toggle or a sign-out works', async () => {
+  const base = { ...definition(), name: 's' };
+  const writes = [
+    () => mcp.save(draftFor(base), base),
+    () => mcp.setEnabled('s', false),
+    () => mcp.signOut('s'),
+  ];
+  for (const write of writes) {
+    start({ s: definition() });
+    api.replies.patches.push(unchecked('s'));
+    await mcp.check('s');
+    api.replies.patches.push(saved({ s: definition() }, 'e2'));
+    await write();
+    assert.equal(mcp.lastCheck.s, undefined, String(write));
+  }
+});
+
+test('"turn on anyway" goes once the list shows the server on', async () => {
+  start({ s: definition({ enabled: false }) });
+  api.replies.patches.push(unchecked('s'));
+  await mcp.setEnabled('s', true);
+  assert.equal(mcp.forceEnable, 's');
+  api.replies.reads.push(read({ s: definition() }, 'e2'));
+  await mcp.refresh();
+  assert.equal(mcp.forceEnable, '');
+});
+
+test('a save the daemon could not store is not offered without checking', async () => {
+  const base = { ...definition(), name: 's' };
+  start({ s: definition() });
+  api.replies.patches.push(unstored());
   assert.equal(await mcp.save(draftFor(base), base), false);
   assert.equal(mcp.problem.owner, 's');
-  assert.equal(mcp.problem.probe, true);
+  assert.equal(mcp.problem.probe, false);
+});
+
+test('turning on a server that fails its check offers turning it on anyway', async () => {
+  start({ s: definition({ enabled: false }) });
+  api.replies.patches.push(unchecked('s'));
+  await mcp.setEnabled('s', true);
+  assert.equal(mcp.forceEnable, 's');
+  assert.match(mcp.problem.text, /exited with status 1/);
+  api.replies.patches.push(unstored());
+  await mcp.setEnabled('s', true);
+  assert.equal(mcp.forceEnable, '', 'skipping the check would not store it');
 });
 
 test('a save for a server removed elsewhere closes the form and says so', async () => {
@@ -362,7 +495,9 @@ test('notices clear on the next action', async () => {
   api.replies.patches.push(saved({ s: definition({ enabled: false }) }, 'e2'));
   await mcp.setEnabled('s', false);
   assert.ok(mcp.notice);
-  api.replies.patches.push(new api.ApiError(400, 'invalid settings candidate'));
+  api.replies.patches.push(
+    new api.ApiError(400, 'invalid_request', 'invalid settings candidate'),
+  );
   await mcp.setEnabled('s', true, true);
   assert.equal(mcp.notice, '');
 });

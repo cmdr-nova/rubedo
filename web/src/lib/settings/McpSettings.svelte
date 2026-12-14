@@ -3,7 +3,7 @@
   const extensionOn = $derived(serviceEnabled('mcp'));
   import SettingsEmpty from './SettingsEmpty.svelte';
   import SettingsPane from './SettingsPane.svelte';
-  import { mcp } from './mcp.svelte';
+  import { ADDING, mcp } from './mcp.svelte';
   import McpServerCard from './McpServerCard.svelte';
   import McpServerForm from './McpServerForm.svelte';
 
@@ -53,7 +53,7 @@
   const pageProblem = $derived(
     mcp.problem &&
       (mcp.problem.owner === '' ||
-        (mcp.problem.owner !== 'new' && !mcp.server(mcp.problem.owner)))
+        (mcp.problem.owner !== ADDING && !mcp.server(mcp.problem.owner)))
       ? mcp.problem.text
       : '',
   );

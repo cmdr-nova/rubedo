@@ -31,13 +31,22 @@ export const RESUME_KEY = 'albedo.mcp.signIn';
 
 export type CheckResult = { ok: boolean; at: Date; detail?: string };
 
+/** The owner of the add form's problem and write; no server can be named it. */
+export const ADDING = ':new';
+
 /**
  * The last action that failed, and whose it is: a server's name (its card or
- * edit form shows it), 'new' (the add form), or '' (the page). `probe` marks
- * a validated save the daemon could not complete, the only failure that
- * "… without checking" can get past.
+ * edit form shows it), `ADDING` (the add form), or '' (the page). `probe`
+ * marks a save refused because the server failed its connection check, the
+ * only failure that "… without checking" can get past, and `unchecked` is
+ * the draft that failed it.
  */
-export type Problem = { owner: string; text: string; probe: boolean };
+export type Problem = {
+  owner: string;
+  text: string;
+  probe: boolean;
+  unchecked?: string;
+};
 
 /** A 412 that was not only auth churn: the caller shows what happened. */
 export class Conflicted extends Error {
@@ -50,6 +59,22 @@ export class Conflicted extends Error {
 }
 
 const NOTICE_MS = 8_000;
+
+/** The codes of a save refused because the server failed its connection check. */
+const CHECK_FAILURES = new Set([
+  'mcp_server_unstartable',
+  'mcp_server_unreachable',
+  'mcp_server_timeout',
+  'mcp_server_refused',
+  'mcp_server_malformed',
+  'mcp_server_incompatible',
+]);
+
+/** Whether a write was refused because its server failed the check; its message names the server and why. */
+const checkFailed = (error: unknown) =>
+  error instanceof ApiError &&
+  error.status === 422 &&
+  CHECK_FAILURES.has(error.code);
 
 const byName = (definitions: Definitions): McpServer[] =>
   Object.entries(definitions ?? {})
@@ -70,13 +95,13 @@ class McpStore {
   failure = $state('');
   notice = $state('');
   problem = $state<Problem | null>(null);
-  /** Servers with a write in flight, and 'new' for the add form. */
+  /** Servers with a write in flight, and `ADDING` for the add form. */
   busy = new SvelteSet<string>();
   /** Servers whose [check connection] is running (its label says so). */
   checking = new SvelteSet<string>();
   formDirty = $state(false);
   lastCheck = $state.raw<Record<string, CheckResult>>({});
-  /** A validated turn-on the daemon could not complete; the card offers "anyway". */
+  /** A turn-on refused because the server failed its check; the card offers "anyway". */
   forceEnable = $state('');
   /** A card whose [sign in] should take focus once it renders (after an add). */
   focusSignIn = $state('');
@@ -182,8 +207,25 @@ class McpStore {
       : null;
   }
 
-  #fail(owner: string, text: string, probe = false) {
-    this.problem = { owner, text, probe };
+  /** Records a failure; `unchecked` is a draft whose connection check failed. */
+  #fail(owner: string, text: string, unchecked?: Draft) {
+    this.problem = unchecked
+      ? { owner, text, probe: true, unchecked: JSON.stringify(unchecked) }
+      : { owner, text, probe: false };
+  }
+
+  /** Whether `owner`'s form may save `draft` without a check: it just failed one. */
+  canSkipCheck(owner: string, draft: Draft): boolean {
+    return (
+      this.problem?.owner === owner &&
+      this.problem.unchecked === JSON.stringify(draft)
+    );
+  }
+
+  /** Forgets how `name`'s last check went, once something newer is known. */
+  #clearCheck(name: string) {
+    const { [name]: _gone, ...rest } = this.lastCheck;
+    this.lastCheck = rest;
   }
 
   /**
@@ -254,7 +296,7 @@ class McpStore {
   /** Returns true when the server was saved and the form may close. */
   async add(draft: Draft, validate = true): Promise<boolean> {
     const name = draft.name.trim();
-    this.#begin('new');
+    this.#begin(ADDING);
     try {
       const saved = await this.write(name, patchFor(draft), {
         create: true,
@@ -271,21 +313,19 @@ class McpStore {
     } catch (error) {
       if (error instanceof Conflicted) {
         this.#fail(
-          'new',
+          ADDING,
           error.reason === 'taken'
             ? `A server called ${name} was just added somewhere else; choose another name.`
             : `The servers changed while ${name} was being added, so nothing was saved. Try again.`,
         );
+      } else if (validate && checkFailed(error)) {
+        this.#fail(ADDING, message(error), draft);
       } else {
-        this.#fail(
-          'new',
-          `Could not add ${name}: albedo could not connect to it, or the daemon refused the settings. Check the address or command, and the token if you entered one. ${message(error)}`,
-          validate,
-        );
+        this.#fail(ADDING, `Could not add ${name}: ${message(error)}`);
       }
       return false;
     } finally {
-      this.busy.delete('new');
+      this.busy.delete(ADDING);
     }
   }
 
@@ -298,6 +338,7 @@ class McpStore {
         base,
         ...(validate ? {} : { validate: false }),
       });
+      this.#clearCheck(name);
       this.#say(`Saved ${name}.${reloadTail(saved)}`);
       return true;
     } catch (error) {
@@ -313,12 +354,10 @@ class McpStore {
           name,
           `${name} changed somewhere else, so nothing was saved. Its card shows it as it is now; check the form against it and save again.`,
         );
+      } else if (validate && checkFailed(error)) {
+        this.#fail(name, message(error), draft);
       } else {
-        this.#fail(
-          name,
-          `Could not save ${name}: albedo could not connect to it, or the daemon refused the settings. Check the address or command, and the token if you entered one. ${message(error)}`,
-          validate,
-        );
+        this.#fail(name, `Could not save ${name}: ${message(error)}`);
       }
       return false;
     } finally {
@@ -338,6 +377,7 @@ class McpStore {
           ...(on && !force ? {} : { validate: false }),
         },
       );
+      this.#clearCheck(name);
       this.#say(
         on
           ? `Turned ${name} on.${reloadTail(saved)}`
@@ -346,13 +386,10 @@ class McpStore {
     } catch (error) {
       if (error instanceof Conflicted) {
         this.#fail(name, conflictText(name, error));
-      } else if (on && !force) {
-        // the probe could not reach it; the card offers "turn on anyway"
+      } else if (on && !force && checkFailed(error)) {
+        // the card offers "turn on anyway"
         this.forceEnable = name;
-        this.#fail(
-          name,
-          `${name} could not be reached, so it stays off. ${message(error)}`,
-        );
+        this.#fail(name, message(error));
       } else {
         this.#fail(
           name,
@@ -370,8 +407,7 @@ class McpStore {
     this.cancelSignIn(name);
     try {
       await this.write(name, null, { base, validate: false });
-      const { [name]: _gone, ...rest } = this.lastCheck;
-      this.lastCheck = rest;
+      this.#clearCheck(name);
       this.#say(`Removed ${name}.`);
     } catch (error) {
       this.#fail(
@@ -394,6 +430,7 @@ class McpStore {
         { secrets: { oauth: null } },
         { base, validate: false },
       );
+      this.#clearCheck(name);
       this.#say(
         `Signed out of ${name}. It asks again the next time a session uses it.`,
       );
@@ -427,8 +464,7 @@ class McpStore {
       };
     } catch (error) {
       if (error instanceof Conflicted && error.reason === 'removed') {
-        const { [name]: _gone, ...rest } = this.lastCheck;
-        this.lastCheck = rest;
+        this.#clearCheck(name);
       } else {
         this.lastCheck = {
           ...this.lastCheck,
@@ -532,6 +568,7 @@ class McpStore {
 
   #signedIn(name: string) {
     this.#drop(name);
+    this.#clearCheck(name);
     void this.refresh().then(() => {
       this.#say(
         `Signed in to ${name}. Its tools join each session on its next turn.`,
@@ -543,6 +580,7 @@ class McpStore {
     this.#generation++;
     this.etag = read.etag;
     this.servers = byName(read.value.definitions);
+    if (this.server(this.forceEnable)?.enabled !== false) this.forceEnable = '';
     return read;
   }
 }
