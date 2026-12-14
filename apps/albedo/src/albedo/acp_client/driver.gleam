@@ -48,8 +48,9 @@ const announce_wait_ms = 250
 /// How long a python result waits for the agent to take the prompt that
 /// carries its clips. An agent answers the prompt it was working on as soon as
 /// it takes a later one, and a result returned before that is read without
-/// the clips, which the model then hears only after it has answered.
-const steered_wait_ms = 3000
+/// the clips, which the model then sees only some requests later. Taking a
+/// video takes an agent several seconds.
+const steered_wait_ms = 45_000
 
 /// What an agent turn takes from whoever starts it.
 pub type AgentTurn {
@@ -148,6 +149,8 @@ type State {
     waiting: List(#(String, Subject(bridge.Answer))),
     /// Whether `turn.taken` was called.
     taken: Bool,
+    /// Whether the turn was stopped while it waited outside the loop.
+    halted: Bool,
     started_ms: Int,
   )
 }
@@ -202,6 +205,7 @@ pub fn run(turn: AgentTurn) -> Result(Ended, Failure) {
       announced: 0,
       waiting: [],
       taken: False,
+      halted: False,
       started_ms: albedo_clock.monotonic_ms(),
     ))
   bridge.retire(turn.token)
@@ -238,6 +242,9 @@ fn ask(
 }
 
 fn loop(state: State) -> Result(Ended, Failure) {
+  use <- bool.lazy_guard(state.halted, fn() {
+    stop(State(..state, halted: False))
+  })
   let selector =
     process.new_selector()
     |> process.select_map(state.events, FromAgent)
@@ -798,11 +805,19 @@ fn asked(state: State, inputs: List(types.Input)) -> State {
 fn steered_by(state: State) -> State {
   case state.superseded {
     [] -> state
-    [#(earlier, _), ..] ->
-      case process.receive(earlier, steered_wait_ms) {
-        Ok(outcome) -> superseded(state, earlier, outcome)
-        Error(Nil) -> state
+    [#(earlier, _), ..] -> {
+      let waited =
+        process.new_selector()
+        |> process.select_map(earlier, Superseded(earlier, _))
+        |> turn.select_stop(Stop)
+        |> process.selector_receive(steered_wait_ms)
+      case waited {
+        Ok(Superseded(reply, outcome)) -> superseded(state, reply, outcome)
+        // The wait took the turn's stop, which the loop acts on next.
+        Ok(Stop) -> State(..state, halted: True)
+        _ -> state
       }
+    }
   }
 }
 
