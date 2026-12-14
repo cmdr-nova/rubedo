@@ -407,7 +407,18 @@ fn challenged_with(
   guard: UpdateGuard,
 ) -> String {
   let challenge = protocol.parse_challenge(header)
-  let metadata = dict.get(challenge, "resource_metadata") |> option.from_result
+  // Kept only when discovery could use it.
+  let metadata = case dict.get(challenge, "resource_metadata") {
+    Ok(value) ->
+      case
+        protocol.url_allowed(value)
+        && string.code_unit_size(value) <= protocol.max_url_bytes
+      {
+        True -> Some(value)
+        False -> None
+      }
+    Error(Nil) -> None
+  }
   let prior = record(home, name, url)
   let tokens =
     list.filter_map(["access", "refresh"], fn(key) {
@@ -663,7 +674,12 @@ fn scope(
       {
         Ok([_, ..] as scopes) ->
           list.try_map(scopes, fn(scope) { decode.run(scope, decode.string) })
-          |> result.map(fn(scopes) { Some(string.join(scopes, " ")) })
+          |> result.map(fn(scopes) {
+            Some(string.join(
+              protocol.scope_tokens(string.join(scopes, " ")),
+              " ",
+            ))
+          })
           |> result.replace_error(Broken)
         _ -> Ok(None)
       }
@@ -948,6 +964,15 @@ fn save_registration(
         False -> "client_secret_basic"
       }
   }
+  use <- bool.guard(
+    when: list.any(
+      [id, method, ..option.values([protocol.text(answer, "client_secret")])],
+      fn(value) { string.code_unit_size(value) > protocol.max_client_bytes },
+    ),
+    return: Error(Failed(
+      "the authorization server registered a client albedo cannot store",
+    )),
+  )
   let registration =
     dict.from_list([
       #("issuer", dynamic.string(plan.issuer)),

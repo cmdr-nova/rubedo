@@ -185,6 +185,15 @@ Authorization Flow"). Only RFC 6750 scope tokens count, at most 64 of at most
 `creds.json` keeps them as `stepUp` and the settings show them. The reason saved
 with them is one line built by `open_failure.line`.
 
+Nothing a server sends grows its sign-in record past what a real one needs, so
+one server cannot fill the 2 MiB `creds.json` every credential shares. A 401's
+`resource_metadata` is kept only when it is a URL discovery may use, of at most
+2 KiB (`oauth_protocol.max_url_bytes`), and discovery refuses a longer named
+URL. Of a resource's `scopes_supported`, only the scope tokens a challenge keeps
+are asked for. A registration whose client id, secret or authentication method
+passes 4 KiB, or a token or granted scope past 64 KiB, ends the sign-in, or the
+refresh, with a constant reason and stores nothing.
+
 [`oauth_discovery.gleam`](src/albedo_ext_mcp/oauth_discovery.gleam) owns
 discovery: where a sign-in goes and the metadata it uses.
 [`oauth.gleam`](src/albedo_ext_mcp/oauth.gleam) owns client registration, token

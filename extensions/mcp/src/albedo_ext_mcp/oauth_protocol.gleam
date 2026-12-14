@@ -31,6 +31,17 @@ const fetch_ms = 15_000
 
 const max_body = 1_048_576
 
+/// The longest URL a server may have a sign-in record keep.
+pub const max_url_bytes = 2048
+
+/// The longest token or granted scope, and the longest client id, secret or
+/// authentication method, a server's answer may have a sign-in record keep,
+/// so one server cannot fill the creds.json document every credential
+/// shares. Large enterprise JWTs stay well under them.
+const max_token_bytes = 65_536
+
+pub const max_client_bytes = 4096
+
 /// A sign-in record, a token response, or a metadata document.
 pub type Object =
   Dict(String, Dynamic)
@@ -456,11 +467,13 @@ fn decode_token_response(answer: Dynamic) -> TokenAnswer {
   case decode.run(answer, object_decoder()) {
     Error(_) -> Unasked(described("the token request", 200, Some(answer)))
     Ok(tokens) ->
-      case text(tokens, "access_token"), sendable(tokens) {
-        None, _ -> Unasked(described("the token request", 200, Some(answer)))
-        Some(_), True -> Tokens(tokens)
-        Some(_), False ->
+      case text(tokens, "access_token"), sendable(tokens), storable(tokens) {
+        None, _, _ -> Unasked(described("the token request", 200, Some(answer)))
+        Some(_), True, True -> Tokens(tokens)
+        Some(_), False, _ ->
           Refused("the authorization server issued a token albedo cannot send")
+        Some(_), True, False ->
+          Refused("the authorization server issued a token albedo cannot store")
       }
   }
 }
@@ -487,6 +500,17 @@ fn client_metadata(client: Object) -> Result(#(String, String), Nil) {
   }
 }
 
+/// Whether every token and the scope a token response gives fit in a
+/// sign-in record.
+fn storable(tokens: Object) -> Bool {
+  list.all(["access_token", "refresh_token", "scope"], fn(key) {
+    case text(tokens, key) {
+      Some(value) -> string.code_unit_size(value) <= max_token_bytes
+      None -> True
+    }
+  })
+}
+
 /// Whether a token response's fields describe a token albedo can send: a
 /// bearer token, in any case, or one with no `token_type` at all.
 pub fn sendable(tokens: Object) -> Bool {
@@ -505,6 +529,12 @@ fn token_type(tokens: Object) -> Result(String, Nil) {
   }
 }
 
+/// The most scalars of an OAuth `error` code a reason keeps; real codes are
+/// a word or two.
+const max_error_code = 64
+
+/// Why a request failed, in the server's words cut to a bound: its OAuth
+/// `error` code and description, or the status.
 pub fn described(what: String, status: Int, answer: Option(Dynamic)) -> String {
   let error =
     option.to_result(answer, Nil)
@@ -525,7 +555,11 @@ pub fn described(what: String, status: Int, answer: Option(Dynamic)) -> String {
         Ok(detail) -> ": " <> scalars.take(detail, 512)
         Error(Nil) -> ""
       }
-      what <> " was refused (" <> error_code <> detail <> ")"
+      what
+      <> " was refused ("
+      <> scalars.take(error_code, max_error_code)
+      <> detail
+      <> ")"
     }
     Error(Nil) -> what <> " failed with HTTP " <> int.to_string(status)
   }

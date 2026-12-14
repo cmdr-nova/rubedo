@@ -651,6 +651,47 @@ pub fn a_refresh_answer_never_overwrites_a_newer_sign_in_test() -> Nil {
   assert wrong == []
 }
 
+/// What a server sends cannot grow its sign-in record past what a real one
+/// needs, so it cannot fill the creds.json every credential shares: a 401's
+/// resource_metadata is kept only as a URL discovery may use, of at most
+/// 2 KiB, and a refresh answering a token past 64 KiB is refused like one
+/// albedo cannot send, leaving a record that needs a sign-in.
+pub fn a_server_cannot_grow_its_sign_in_record_test() -> Nil {
+  let url = "http://127.0.0.1/mcp"
+  use home <- with_temp_home("record_bounds")
+  use endpoint <- with_token_endpoint(home, "big")
+  write_bound_sign_in(home, url, "https://one.example", 0, endpoint)
+  let client.Auth(token: _, challenged:) = oauth.auth(home, "docs", url)
+  let kept = fn(named) {
+    let _ = challenged(401, "Bearer resource_metadata=\"" <> named <> "\"")
+    let assert Ok(servers) = credentials.mcp_secrets(home)
+    let assert Ok(secrets) = dict.get(servers, "docs")
+    decode.run(secrets, decode.at(["oauth", "resourceMetadata"], decode.string))
+    |> option.from_result
+  }
+  let usable = "http://127.0.0.1/.well-known/oauth-protected-resource/mcp"
+  assert kept("http://127.0.0.1/" <> string.repeat("a", 63_000)) == None
+  assert kept("javascript:alert(1)") == None
+  assert kept(usable) == Some(usable)
+  write_bound_sign_in(home, url, "https://one.example", 0, endpoint)
+  assert oauth.access(home, "docs", url, None)
+    == Error("the saved sign-in expired; sign in again")
+  assert saved_tokens(home) == #(Some("needs_sign_in"), None, None)
+  let assert Ok(bytes) = albedo_file.read(albedo_file.join(home, "creds.json"))
+  assert bit_array.byte_size(bytes) < 4096
+}
+
+/// A large token under the bound, such as an enterprise JWT full of group
+/// claims, is kept and sent.
+pub fn a_large_token_under_the_bound_is_kept_test() -> Nil {
+  let url = "http://127.0.0.1/mcp"
+  use home <- with_temp_home("record_large")
+  use endpoint <- with_token_endpoint(home, "big:40000")
+  write_bound_sign_in(home, url, "https://one.example", 0, endpoint)
+  let assert Ok(Some(token)) = oauth.access(home, "docs", url, None)
+  assert string.length(token) == 40_000
+}
+
 /// A token endpoint no request reaches.
 const unreachable = "http://127.0.0.1:1/token"
 
@@ -747,7 +788,8 @@ fn saved_tokens(
 /// "new-cid" to `docs`, then answers as "answer:" does; in mode
 /// "newer:<status>:<error>" it first saves a newer sign-in to `docs`, with
 /// the access token "newer" and the registration "new-cid", then answers as
-/// "answer:" does, or with tokens for "newer:200:".
+/// "answer:" does, or with tokens for "newer:200:"; in mode "big" its access
+/// token is 70,000 bytes, and in "big:<size>" that many.
 fn with_token_endpoint(
   home: String,
   mode: String,
@@ -805,6 +847,15 @@ fn token_script() -> String {
     "            self.send_header('content-length', '2')",
     "            self.end_headers()",
     "            return self.wfile.write(b'{}')",
+    "        if mode.startswith('big'):",
+    "            size = int(mode.split(':')[1]) if ':' in mode else 70000",
+    "            tokens = {'access_token': 'x' * size, 'token_type': 'Bearer', 'refresh_token': 'fresher'}",
+    "            data = json.dumps(tokens).encode()",
+    "            self.send_response(200)",
+    "            self.send_header('content-type', 'application/json')",
+    "            self.send_header('content-length', str(len(data)))",
+    "            self.end_headers()",
+    "            return self.wfile.write(data)",
     "        if mode == 'rebind':",
     "            with open(creds) as f:",
     "                document = json.load(f)",

@@ -606,6 +606,88 @@ pub fn authorization_metadata_names_no_parameter_albedo_sets_test() -> Nil {
     == Refused
 }
 
+/// An authorization server cannot have a sign-in keep more than a real one
+/// sends: an issuer URL past 2 KiB is refused at discovery, a registration
+/// whose client id passes 4 KiB and a token past 64 KiB end the sign-in
+/// with a constant reason and store nothing, and of a resource's
+/// `scopes_supported` only the scope tokens a challenge's are kept to are
+/// asked for and stored.
+pub fn a_sign_in_keeps_no_oversized_value_test() -> Nil {
+  use server <- with_server
+  let resource = #(resource_path, answer(server, Resource))
+  let long = server.origin <> "/as" <> string.repeat("/a", 1100)
+  let names_long = #(
+    resource_path,
+    json.preprocessed_array([
+      json.int(200),
+      json.object([
+        #("resource", json.string(server.origin <> "/mcp")),
+        #("authorization_servers", json.array([long], json.string)),
+      ]),
+    ]),
+  )
+  let long_metadata = #(
+    "/.well-known/oauth-authorization-server/as" <> string.repeat("/a", 1100),
+    json.preprocessed_array([
+      json.int(200),
+      metadata(long, server.origin <> "/as"),
+    ]),
+  )
+  assert sign_in_as(server, None, [names_long, long_metadata]) == Refused
+  {
+    use home <- with_home(server, [])
+    let registered =
+      json.object([#("client_id", json.string(string.repeat("c", 5000)))])
+    serve(server, [
+      resource,
+      #("/as/register", json.preprocessed_array([json.int(201), registered])),
+    ])
+    let assert Ok(plan) = oauth.discover(home, "web")
+    assert oauth.authorize(plan, grant())
+      == Error(
+        "the authorization server registered a client albedo cannot store",
+      )
+  }
+  {
+    use home <- with_home(server, unbound_client())
+    let scopes = list.repeat(string.repeat("s", 100), 2000)
+    let many = #(
+      resource_path,
+      json.preprocessed_array([
+        json.int(200),
+        json.object([
+          #("resource", json.string(server.origin <> "/mcp")),
+          #(
+            "authorization_servers",
+            json.array([server.origin <> "/as"], json.string),
+          ),
+          #("scopes_supported", json.array(scopes, json.string)),
+        ]),
+      ]),
+    )
+    serve(server, [many])
+    let assert Ok(plan) = oauth.discover(home, "web")
+    let assert Ok(credential) =
+      oauth.exchange(plan, grant(), "code", Some(server.origin <> "/as"))
+    let assert Ok(scope) = dict.get(credential, "scope")
+    let assert Ok(scope) = decode.run(scope, decode.string)
+    assert string.length(scope) <= 64 * 257
+  }
+  use home <- with_home(server, unbound_client())
+  let tokens =
+    json.object([
+      #("access_token", json.string(string.repeat("t", 70_000))),
+      #("token_type", json.string("Bearer")),
+    ])
+  serve(server, [
+    resource,
+    #("/as/token", json.preprocessed_array([json.int(200), tokens])),
+  ])
+  let assert Ok(plan) = oauth.discover(home, "web")
+  assert oauth.exchange(plan, grant(), "code", None)
+    == Error("the authorization server issued a token albedo cannot store")
+}
+
 /// Each GET and POST the server answered since the last ask, by path, with
 /// the protocol version it named.
 fn requested(server: Server) -> List(#(String, Option(String))) {

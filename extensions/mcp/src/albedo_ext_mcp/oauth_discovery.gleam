@@ -374,13 +374,15 @@ fn object_at(
 /// Authorization server endpoints must use https (2025-11-25
 /// basic/authorization, "Communication Security"). A server the user reaches
 /// over plain http on a network they trust may name plain http ones too.
-/// None may lead to a special-purpose address off the server's own host.
+/// None may lead to a special-purpose address off the server's own host, and
+/// none is longer than a sign-in record keeps.
 fn allowed_endpoint(
   server: targets.Server,
   endpoint: String,
 ) -> Result(Nil, Failure) {
   use <- bool.guard(
-    when: !protocol.url_allowed(endpoint),
+    when: !protocol.url_allowed(endpoint)
+      || string.code_unit_size(endpoint) > protocol.max_url_bytes,
     return: Error(Failed("the authorization server named an invalid URL")),
   )
   use <- bool.guard(

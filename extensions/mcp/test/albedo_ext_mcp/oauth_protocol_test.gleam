@@ -99,3 +99,39 @@ pub fn a_challenges_scopes_are_asked_for_with_the_granted_ones_test() -> Nil {
   let pending = dict.insert(saved, "stepUp", dynamic.string("files:write"))
   assert oauth_protocol.requested(pending) == Some("files:write")
 }
+
+/// A server's error text is cut before it reaches a log or a sign-in record:
+/// the `error` code as well as its description.
+pub fn a_refusal_keeps_only_a_bounded_part_of_the_servers_words_test() -> Nil {
+  let answer = fn(fields: List(#(String, String))) {
+    Some(
+      dynamic.properties(
+        list.map(fields, fn(field) {
+          #(dynamic.string(field.0), dynamic.string(field.1))
+        }),
+      ),
+    )
+  }
+  let long = string.repeat("e", 50_000)
+  let code =
+    oauth_protocol.described(
+      "the token request",
+      400,
+      answer([#("error", long)]),
+    )
+  let both =
+    oauth_protocol.described(
+      "the token request",
+      400,
+      answer([#("error", long), #("error_description", long)]),
+    )
+  // 64 scalars of the code, 512 of the description, and albedo's words.
+  assert string.length(code) <= 64 + 40
+  assert string.length(both) <= 64 + 512 + 40
+  assert oauth_protocol.described(
+      "the token request",
+      400,
+      answer([#("error", "invalid_grant")]),
+    )
+    == "the token request was refused (invalid_grant)"
+}
