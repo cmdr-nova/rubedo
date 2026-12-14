@@ -1,10 +1,10 @@
 //// Validate editable session changes without preparing or reloading a kernel.
 
+import albedo/context/provider_request
 import albedo/observation/events as view
 import albedo_sdk/session_info
 
 import albedo/history/conversation
-import albedo/model_loop/model_request
 import albedo/observation/bus
 import albedo/refusal.{type Refusal}
 import albedo/runtime
@@ -431,7 +431,7 @@ fn maybe_refresh_prompts(
         session_state.State(
           ..state,
           history: None,
-          pin: model_request.Unpinned,
+          pin: provider_request.Unpinned,
           prepared_head: None,
           latest_usage: None,
           context: session_state.unprepared(),

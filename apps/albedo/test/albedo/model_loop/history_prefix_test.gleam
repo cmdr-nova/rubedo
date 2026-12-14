@@ -8,9 +8,9 @@
 //// comparison the loop makes is checked against the whole history it stands
 //// in for whenever `collides` says the placeholders are safe.
 
+import albedo/context/provider_request
 import albedo/kernel/result_view
 import albedo/model_loop/history_prefix
-import albedo/model_loop/model_request
 import albedo_model as types
 import albedo_property
 import albedo_sdk/compaction
@@ -136,7 +136,11 @@ fn inputs_of(entries: List(transcript.Entry)) -> List(types.Input) {
 }
 
 fn rendered(entries: List(transcript.Entry)) -> List(types.Input) {
-  model_request.request_entries(entries, types.any_images, result_view.fresh()).0
+  provider_request.request_entries(
+    entries,
+    types.any_images,
+    result_view.fresh(),
+  ).0
 }
 
 pub fn placeholders_change_nothing_the_loop_computes_model_test() -> Nil {
@@ -215,8 +219,8 @@ fn agrees(
       let inputs = inputs_of(whole)
       assert compaction.common_suffix(inputs_of(held), shown)
         == compaction.common_suffix(inputs, shown)
-      let matched = model_request.match_entries(held, shown)
-      assert matched == model_request.match_entries(whole, shown)
+      let matched = provider_request.match_entries(held, shown)
+      assert matched == provider_request.match_entries(whole, shown)
       // The loop reads the whole history when a request's rendered end
       // reaches into the placeholders; short of that, they agree.
       let request = rendered(matched)

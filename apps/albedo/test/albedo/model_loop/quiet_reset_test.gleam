@@ -2,9 +2,9 @@
 //// keeps a turn open: E2E cannot check `allow_empty_reply` resetting alongside
 //// `quieted` in isolation without provider retry plumbing.
 
+import albedo/context/provider_request
 import albedo/kernel/result_view
 import albedo/model_loop/loop
-import albedo/model_loop/model_request
 import albedo/model_loop/repetition
 import albedo/observation/events as view
 import albedo/runtime
@@ -212,7 +212,7 @@ fn quiet_loop(
     host,
     prepared,
     fn() { Error("unused") },
-    model_request.Unpinned,
+    provider_request.Unpinned,
     upstream,
     publish_retry(nudges, _),
     "gen-1",

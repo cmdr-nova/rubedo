@@ -304,6 +304,7 @@ fn tier_of(subsystem: Subsystem) -> Result(Int, Nil) {
     | Child("observation")
     | Child("acp") -> Ok(3)
     Child("composition")
+    | Child("context")
     | Child("model_loop")
     | Child("runtime")
     | Child("session")

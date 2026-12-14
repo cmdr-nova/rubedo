@@ -5,7 +5,7 @@
 //// again the way the turn built it and kept only when its prefix identity is
 //// the row's.
 
-import albedo/model_loop/model_request
+import albedo/context/provider_request
 import albedo/runtime
 import albedo/runtime/clip_cost
 import albedo/session/session_history
@@ -124,7 +124,7 @@ fn rebuild(
             state.info.protocol,
           ))
           use #(request, prefix, observation) <- result.map(
-            model_request.rebuild_observed(
+            provider_request.rebuild_observed(
               state.host,
               kernel,
               state.info.model,

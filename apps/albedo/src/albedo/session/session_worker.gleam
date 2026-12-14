@@ -2,10 +2,10 @@
 //// request boundary, process down) plus compaction and tail summary execution.
 
 import albedo/composition/selection
+import albedo/context/provider_request
 import albedo/history/conversation
 import albedo/model_loop/history_prefix
 import albedo/model_loop/loop
-import albedo/model_loop/model_request
 import albedo/observation/bus
 import albedo/observation/events as view
 import albedo/refusal.{type Refusal}
@@ -394,16 +394,16 @@ pub fn handle_report_pin(
 ) -> actor.Next(State(message), message) {
   process.send(reply, Nil)
   case turn.live(state.activity, id), head, state.pin {
-    True, Some(head), model_request.Pinned(prompt, _) ->
+    True, Some(head), provider_request.Pinned(prompt, _) ->
       actor.continue(
         session_state.State(
           ..prepared(state, head),
-          pin: model_request.Pinned(prompt, Some(head)),
+          pin: provider_request.Pinned(prompt, Some(head)),
         ),
       )
-    True, Some(head), model_request.Unpinned ->
+    True, Some(head), provider_request.Unpinned ->
       actor.continue(prepared(state, head))
-    True, None, model_request.Pinned(..) -> {
+    True, None, provider_request.Pinned(..) -> {
       let #(ledger, session) = #(runtime.ledger(state.host), state.info.id)
       session_state.write_then(
         state,
@@ -413,7 +413,7 @@ pub fn handle_report_pin(
             Ok(_) ->
               session_state.State(
                 ..state,
-                pin: model_request.Unpinned,
+                pin: provider_request.Unpinned,
                 prepared_head: None,
               )
             Error(error) ->

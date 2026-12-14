@@ -1,10 +1,10 @@
 //// Read-only capture and one metered inference attempt, outside the parent run.
 
 import albedo/commands/shell_commands
+import albedo/context/provider_request
 import albedo/generated/sql/session/session_side_question_sql
 import albedo/history/conversation
 import albedo/model_loop/loop
-import albedo/model_loop/model_request
 import albedo/runtime
 import albedo/session/session_history
 import albedo/session/session_run
@@ -195,7 +195,7 @@ pub type Capture {
     home: String,
     info: conversation.Info,
     prepared: runtime.Prepared,
-    pin: model_request.Pin,
+    pin: provider_request.Pin,
   )
 }
 
@@ -260,7 +260,7 @@ fn generate(
     |> result.map_error(runtime.upstream_error_text),
   )
   let upstream = session_run.stoppable(upstream, owner, stop)
-  use #(request, _) <- result.try(model_request.rebuild(
+  use #(request, _) <- result.try(provider_request.rebuild(
     host,
     prepared,
     info.model,

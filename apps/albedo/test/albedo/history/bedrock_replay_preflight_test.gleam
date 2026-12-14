@@ -2,11 +2,11 @@
 //// from producing native history. A fake runtime provider and explicit home
 //// exercise the real queue/configuration boundaries without auth or HTTP.
 
+import albedo/context/provider_request
 import albedo/session/family as core_family
 import albedo_sdk/session_info
 
 import albedo/history/conversation
-import albedo/model_loop/model_request
 import albedo/observation/active_output
 import albedo/observation/event_buffer
 import albedo/observation/tool_progress
@@ -202,7 +202,7 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
     watchers: [],
     notice: None,
     context: session_state.unprepared(),
-    pin: model_request.Unpinned,
+    pin: provider_request.Unpinned,
     prepared_head: None,
     last_touch: 0,
     booting: None,

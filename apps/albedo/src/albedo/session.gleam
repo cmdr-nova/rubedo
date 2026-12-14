@@ -1,5 +1,6 @@
 //// One coordinator per session. Workers own model/tool loops; clients never own workers.
 
+import albedo/context/provider_request
 import albedo/lifecycle/lifecycle
 import albedo_sdk/family as families
 import albedo_sdk/hosts
@@ -20,7 +21,6 @@ import albedo/history/history
 import albedo/kernel as python
 import albedo/model_loop/history_prefix
 import albedo/model_loop/loop
-import albedo/model_loop/model_request
 import albedo/observation/active_output
 import albedo/observation/bus
 import albedo/observation/context_snapshot
@@ -853,8 +853,8 @@ fn initialise_session(
       notice: None,
       context: session_state.unprepared(),
       pin: case pinned {
-        Some(#(prompt, head)) -> model_request.Pinned(prompt, Some(head))
-        None -> model_request.Unpinned
+        Some(#(prompt, head)) -> provider_request.Pinned(prompt, Some(head))
+        None -> provider_request.Unpinned
       },
       prepared_head: prepared_head,
       last_touch: albedo_clock.monotonic_ms(),

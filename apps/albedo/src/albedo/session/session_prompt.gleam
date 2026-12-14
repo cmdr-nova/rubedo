@@ -2,8 +2,8 @@
 
 import albedo_sdk/session_info
 
+import albedo/context/provider_request
 import albedo/history/conversation
-import albedo/model_loop/model_request
 import albedo/observation/events as view
 import albedo/runtime
 import albedo/session/session_history
@@ -29,13 +29,13 @@ pub fn reset_prompt_cache(
 ) -> session_state.State(message) {
   let ledger = runtime.ledger(state.host)
   let released = case state.pin {
-    model_request.Pinned(..) ->
+    provider_request.Pinned(..) ->
       conversation.clear_prompt_pin(ledger, state.info.id)
-    model_request.Unpinned -> Ok(Nil)
+    provider_request.Unpinned -> Ok(Nil)
   }
   // A failed release keeps the pin; the metadata it described is stale either way.
   let pin = case released {
-    Ok(_) -> model_request.Unpinned
+    Ok(_) -> provider_request.Unpinned
     Error(_) -> state.pin
   }
   let state =
@@ -257,8 +257,8 @@ pub fn pin_changed_prompt(
       ))
       use <- bool.guard(when: boundary.upper <= 0, return: Ok(#(state, "")))
       let #(pinned, head) = case state.pin {
-        model_request.Pinned(prompt, head) -> #(prompt, head)
-        model_request.Unpinned -> #(
+        provider_request.Pinned(prompt, head) -> #(prompt, head)
+        provider_request.Unpinned -> #(
           conversation.PinnedPrompt(old_instructions, old_context),
           state.prepared_head,
         )
@@ -283,7 +283,7 @@ pub fn pin_changed_prompt(
       Ok(#(
         session_state.State(
           ..state,
-          pin: model_request.Pinned(pinned, Some(baseline)),
+          pin: provider_request.Pinned(pinned, Some(baseline)),
         ),
         "; the cached system prompt remains until compaction",
       ))

@@ -2,9 +2,9 @@
 
 import albedo/commands/shell_commands
 import albedo/composition/selection
+import albedo/context/provider_request
 import albedo/history/conversation
 import albedo/model_loop/history_prefix
-import albedo/model_loop/model_request
 import albedo/observation/active_output
 import albedo/observation/bus
 import albedo/observation/context_snapshot
@@ -125,7 +125,7 @@ pub type State(message) {
     /// (`session_namespace.set_notice`).
     notice: Option(KernelNotice),
     context: context_snapshot.Snapshot,
-    pin: model_request.Pin,
+    pin: provider_request.Pin,
     /// Inputs evicted by the last prepared projection; the next live reload
     /// starts its pin at this baseline, even if its first turn compacts.
     prepared_head: Option(Int),

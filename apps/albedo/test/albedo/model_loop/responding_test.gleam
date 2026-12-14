@@ -4,9 +4,9 @@
 //// once for one request, not at all for tool call arguments or for a
 //// provider that answers whole, or not right after the first output.
 
+import albedo/context/provider_request
 import albedo/kernel/result_view
 import albedo/model_loop/loop
-import albedo/model_loop/model_request
 import albedo/model_loop/repetition
 import albedo/observation/events as view
 import albedo/runtime
@@ -248,7 +248,7 @@ fn fixture_loop(
     host,
     prepared,
     fn() { Error("unused") },
-    model_request.Unpinned,
+    provider_request.Unpinned,
     upstream,
     record(published, _),
     "gen-1",

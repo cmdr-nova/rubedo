@@ -4,6 +4,7 @@ import albedo_env/log
 import albedo_protect
 import albedo_sdk/session_info
 
+import albedo/context/provider_request.{type Pin, type Prompt, Pinned, Unpinned}
 import albedo/history/conversation
 import albedo/kernel as python
 import albedo/kernel/journal
@@ -11,7 +12,7 @@ import albedo/kernel/result_view as python_view
 import albedo/model_loop/compaction_hooks
 import albedo/model_loop/history_prefix
 import albedo/model_loop/measured
-import albedo/model_loop/model_request.{type Pin, type Prompt, Pinned, Unpinned}
+import albedo/model_loop/model_request
 import albedo/model_loop/repetition
 import albedo/observation/events as view
 import albedo/observation/stream_trace
@@ -322,9 +323,9 @@ fn restored_usage(
         state.host,
         state.prepared,
         state.model,
-        model_request.request_source(state.upstream, state.model),
+        provider_request.request_source(state.upstream, state.model),
         Some(state.upstream),
-        model_request.prompt_text(request_prompt(state)),
+        provider_request.prompt_text(request_prompt(state)),
         original,
         None,
         None,
@@ -351,7 +352,7 @@ fn rebuilt(
   inputs: List(transcript.Entry),
 ) -> Result(#(types.Request, requests.Prefix), String) {
   let rebuild = fn(inputs) {
-    model_request.rebuild(
+    provider_request.rebuild(
       state.host,
       state.prepared,
       state.model,
@@ -368,9 +369,9 @@ fn rebuilt(
         state.host,
         state.prepared,
         state.model,
-        model_request.request_source(state.upstream, state.model),
+        provider_request.request_source(state.upstream, state.model),
         Some(state.upstream),
-        model_request.prompt_text(request_prompt(state)),
+        provider_request.prompt_text(request_prompt(state)),
         list.map(list.reverse(inputs), fn(entry) { entry.input }),
         None,
         None,
@@ -410,20 +411,20 @@ fn respond(
   let original_entries = list.reverse(inputs)
   let original = list.map(original_entries, fn(entry) { entry.input })
   let history = prepared.inputs
-  let model_request.Built(
+  let provider_request.Built(
     request:,
     prefix:,
     original_view: prefix_original,
     sent: history_entries,
     rendered:,
   ) =
-    model_request.build(
+    provider_request.build(
       state.model,
       state.effort,
       state.prepared,
       state.upstream.images,
-      model_request.prompt_for(
-        model_request.settled(state.pin, original, history),
+      provider_request.prompt_for(
+        provider_request.settled(state.pin, original, history),
         state.prepared,
       ),
       original_entries,
@@ -489,7 +490,7 @@ fn respond(
       ),
     )),
   )
-  let replay_entries = model_request.stamped_entries(replay, Some(replay_ts))
+  let replay_entries = provider_request.stamped_entries(replay, Some(replay_ts))
   let speechless_turn =
     model_request.speechless(turn) && !state.allow_empty_reply()
   let state =
@@ -510,7 +511,8 @@ fn respond(
           Error(RunFailed(model_request.speechless_message(state.model)))
         types.Complete -> {
           use #(steer_ts, steering) <- result.try(plain(state.drain_steering()))
-          let steering = model_request.stamped_entries(steering, Some(steer_ts))
+          let steering =
+            provider_request.stamped_entries(steering, Some(steer_ts))
           stop_or_continue(
             state,
             id,
@@ -562,7 +564,7 @@ fn turn_answer(
   )
   fn(request: types.Request) {
     let prefix =
-      model_request.request_prefix(request, prefix_original, observation)
+      provider_request.request_prefix(request, prefix_original, observation)
     call(
       call_context(state),
       requests.Turn,
@@ -686,7 +688,7 @@ fn run_tool_calls(
   let state = Loop(..state, repeats:)
   use added <- result.try(plain(commit_hooked(state, added, session_info.Tool)))
   use #(steer_ts, steering) <- result.try(plain(state.drain_steering()))
-  let steering = model_request.stamped_entries(steering, Some(steer_ts))
+  let steering = provider_request.stamped_entries(steering, Some(steer_ts))
   use _ <- result.try(
     plain(state.commit(
       [],
@@ -703,7 +705,7 @@ fn run_tool_calls(
         other -> other
       }
     })
-    |> model_request.stamped_entries(Some(replay_ts))
+    |> provider_request.stamped_entries(Some(replay_ts))
   case state.quieted() {
     False ->
       run(
@@ -880,7 +882,7 @@ fn force_compact(
   }
   state.report_pin(Some(evicted))
   let prompt = case changed {
-    True -> model_request.kernel_prompt(state.prepared)
+    True -> provider_request.kernel_prompt(state.prepared)
     False -> request_prompt(state)
   }
   // A forced compaction keeps the default options; an ordinary turn sets effort.
@@ -888,7 +890,7 @@ fn force_compact(
     request(
       state,
       prompt,
-      model_request.match_entries(original_entries, history),
+      provider_request.match_entries(original_entries, history),
     )
   state.record_context(
     state.profile,
@@ -1203,7 +1205,7 @@ fn commit_hooked(
         conversation.Follow(..conversation.no_follow, kinds:),
       )
       |> result.map(fn(committed) {
-        model_request.stamped_entries(inputs, Some(committed.0))
+        provider_request.stamped_entries(inputs, Some(committed.0))
       })
     }
   }
@@ -1352,9 +1354,9 @@ fn prepare(
     state.host,
     state.prepared,
     state.model,
-    model_request.request_source(state.upstream, state.model),
+    provider_request.request_source(state.upstream, state.model),
     Some(state.upstream),
-    model_request.prompt_text(request_prompt(state)),
+    provider_request.prompt_text(request_prompt(state)),
     summarize(state, original_entries, _),
     original,
     trigger != hook.Automatic,
@@ -1836,7 +1838,7 @@ fn matched_entries(
     list.reverse(original_entries),
     kept,
   ))
-  model_request.match_entries(list.reverse(inputs), kept)
+  provider_request.match_entries(list.reverse(inputs), kept)
 }
 
 /// The seqs of this session's transcript rows a request carried.
@@ -1864,7 +1866,7 @@ fn go_on(
     Answered(value) -> answered(value)
     Restarted -> {
       use #(timestamp, steering) <- result.try(plain(state.drain_steering()))
-      let steering = model_request.stamped_entries(steering, Some(timestamp))
+      let steering = provider_request.stamped_entries(steering, Some(timestamp))
       use _ <- result.try(plain(checkpoint(state)))
       converse(state, id, model_request.unshift(inputs, [steering]), step)
     }
@@ -1872,7 +1874,7 @@ fn go_on(
       use kept <- result.try(
         kept
         |> list.reverse
-        |> model_request.stamped_entries(Some(timestamp))
+        |> provider_request.stamped_entries(Some(timestamp))
         |> projection.entries_for_model(
           state.profile,
           state.upstream.protocol,
@@ -2003,7 +2005,7 @@ pub fn backoff(delay_ms: Int) -> Nil {
 }
 
 fn request_prompt(state: Loop) -> Prompt {
-  model_request.prompt_for(state.pin, state.prepared)
+  provider_request.prompt_for(state.pin, state.prepared)
 }
 
 /// The request this loop state implies for one prepared history: its model,
@@ -2013,7 +2015,7 @@ fn request(
   prompt: Prompt,
   history: List(transcript.Entry),
 ) -> types.Request {
-  model_request.request_for(
+  provider_request.request_for(
     state.model,
     state.effort,
     state.prepared,
@@ -2032,7 +2034,7 @@ fn settle_pin(
   original: List(types.Input),
   history: List(types.Input),
 ) -> #(Loop, List(types.Input)) {
-  let pin = model_request.settled(state.pin, original, history)
+  let pin = provider_request.settled(state.pin, original, history)
   case state.pin, pin {
     Pinned(_, None), Pinned(_, head) -> state.report_pin(head)
     Pinned(_, Some(_)), Unpinned -> state.report_pin(None)
