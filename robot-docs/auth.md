@@ -480,12 +480,21 @@ a small HTTP/1.1 server over `gen_tcp` that serves the pages `oauth_flows`
 passes to it. A process linked to the flow accepts connections, and each
 connection is answered by its own process linked to that loop.
 
-A connection writes its whole page and closes before its query reaches the flow,
-so a callback that ends the flow cannot cut off the browser's page. The flow
-closes the listening socket before the code exchange, which stops new accepts
-while letting accepted connections finish. A killed or crashed flow takes the
-accept loop and its connections with it. Do not give the listener process names
-or other per-start atoms because sign-ins can repeat without bound.
+The listener answers only a `GET` with one `Host`, the redirect's own host and
+port, so a page that rebinds its name to the loopback address cannot deliver or
+read a callback, and refuses a query that repeats `code`, `state`, `error` or
+`iss` (OAuth 2.1 section 3.1). It reads at most 64 KiB of headers in all, 64 of
+them, and no line is bounded below that, since a browser sends a long `Cookie`
+line for `localhost` when development servers there set many. It gives a
+connection ten seconds to send its request, and sends its page with
+`Cache-Control: no-store`, `Referrer-Policy: no-referrer` and
+`X-Frame-Options: DENY`. A connection writes its whole page and closes before
+its query reaches the flow, so a callback that ends the flow cannot cut off the
+browser's page. The flow closes the listening socket before the code exchange,
+which stops new accepts while letting accepted connections finish. A killed or
+crashed flow takes the accept loop and its connections with it. Do not give the
+listener process names or other per-start atoms because sign-ins can repeat
+without bound.
 
 A busy preferred port moves to an ephemeral port unless the `Callback` is
 `fixed`, and other bind failures fail the sign-in. The listener binds
