@@ -853,7 +853,10 @@ second up to a minute.
   updates nobody wants.
 
 Each worker reports `connecting`, `listening`, or `unavailable` with a reason
-for the URIs it watches, which `mcp.resources.subscriptions()` shows.
+for the URIs it watches, which `mcp.resources.subscriptions()` shows. As the
+channel listeners do, it reports through the manager, which records only what
+the server's current worker says, and a server gets no new worker until the one
+told to stop is down.
 
 ### Wakes
 

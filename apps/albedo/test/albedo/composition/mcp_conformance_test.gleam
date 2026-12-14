@@ -46,6 +46,7 @@ import albedo_ext_mcp/origin
 import albedo_ext_mcp/progress
 import albedo_ext_mcp/resources_ledger
 import albedo_ext_mcp/resources_listing
+import albedo_ext_mcp/resources_manager
 import albedo_ext_mcp/resources_rpc
 import albedo_ext_mcp/transfer
 import albedo_model
@@ -1738,12 +1739,28 @@ pub fn the_resource_routes_keep_to_the_calling_session_test() -> Nil {
   let scope = storage.new(db, "mcp", resources_ledger.tables)
   let assert Ok(_) = resources_ledger.initialise(scope)
   let assert Ok(_) =
-    resources_ledger.subscribe(scope, "route-owner", "docs", "file:///a")
+    resources_ledger.subscribe(
+      scope,
+      "route-owner",
+      origin.Configured,
+      "docs",
+      "file:///a",
+    )
   let assert Ok(_) =
-    resources_ledger.subscribe(scope, "route-other", "docs", "file:///b")
+    resources_ledger.subscribe(
+      scope,
+      "route-other",
+      origin.Configured,
+      "docs",
+      "file:///b",
+    )
   let context = mcp_owner_support.route_context(db, scope, "route-owner")
   let answer = fn(method: String, fields: List(#(String, json.Json))) {
-    resources_rpc.handle(context, method, args(json.object(fields)))
+    resources_rpc.handler(origin.Configured, no_editor())(
+      context,
+      method,
+      args(json.object(fields)),
+    )
     |> result.map(fn(value) { args(value) })
   }
   let resource = fn(uri: String) {
@@ -1754,14 +1771,17 @@ pub fn the_resource_routes_keep_to_the_calling_session_test() -> Nil {
   assert field(held, "uri", decode.string) == "file:///a"
   assert field(held, "status", decode.string) == "connecting"
   assert field(held, "detail", decode.optional(decode.string)) == None
-  let assert Error(#("mcp", _)) =
+  // A name no configured server has is not_found, so the binding asks the
+  // editor's route next.
+  let assert Error(#("not_found", _)) =
     answer("mcp_resources.subscribe", [
       #("server", json.string("unconfigured")),
       #("uri", json.string("file:///c")),
     ])
   let assert Error(_) =
     answer("mcp_resources.subscribe", [#("server", json.string("docs"))])
-  let assert Ok(mine) = resources_ledger.list(scope, "route-owner")
+  let assert Ok(mine) =
+    resources_ledger.list(scope, "route-owner", origin.Configured)
   assert list.length(mine) == 1
   // Another session's subscription is not this one's to remove.
   let assert Ok(other) =
@@ -1770,7 +1790,7 @@ pub fn the_resource_routes_keep_to_the_calling_session_test() -> Nil {
   let assert Ok(own) =
     answer("mcp_resources.unsubscribe", resource("file:///a"))
   assert decode.run(own, decode.bool) == Ok(True)
-  assert resources_ledger.list(scope, "route-other")
+  assert resources_ledger.list(scope, "route-other", origin.Configured)
     |> result.map(list.length)
     == Ok(1)
   assert store.close(db) == Ok(Nil)
@@ -1803,6 +1823,33 @@ pub fn a_modern_http_channel_is_unusable_from_either_source_test() -> Nil {
       seams.open(session, server)
     assert string.contains(reason, "no stream for its channel")
   })
+}
+
+/// The resource listener names the session to an editor's server, which is
+/// that session's alone, as the channel and Events listeners do.
+pub fn a_resource_listener_names_the_session_to_an_editors_server_test() -> Nil {
+  let fake = resource_fake()
+  let #(db, scope) = events_store([session])
+  use <- albedo_protect.finally(after: fn() {
+    let _closed = store.close(db)
+    stop(fake)
+  })
+  let seams =
+    resources_manager.seams(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      fn(_, _) { channels_manager.Listening },
+      no_editor(),
+    )
+  let assert Ok(opened) =
+    seams.open(
+      origin.EditorServer("docs", session),
+      events_config_for(fake.url),
+    )
+  opened.close()
+  let methods = assert_all_posts_name_session(fake, session, "")
+  assert list.contains(methods, "server/discover")
 }
 
 /// An editor's server whose definition cannot be opened refuses a channel
@@ -2712,6 +2759,59 @@ fn no_editor() -> events_config.Editor {
   events_config.Editor(editor_mcp.no_servers(), fn(_) {
     Error("no editor in this test")
   })
+}
+
+/// The editor's resource route stores a subscription to a server the
+/// session's editor supplies while the session takes only `editor-mcp`, and
+/// its updates reach the session; each route answers not_found for a name
+/// only the other source has, so the binding asks the other.
+pub fn the_editor_route_keeps_subscriptions_to_the_editors_servers_test() -> Nil {
+  let #(db, _) = events_store(["route-owner"])
+  let assert Ok(_) = store_fixture.publish_defaults(db, ["editor-mcp"])
+  let scope = storage.new(db, "mcp", resources_ledger.tables)
+  let assert Ok(_) = resources_ledger.initialise(scope)
+  let context = mcp_owner_support.route_context(db, scope, "route-owner")
+  let docs = editor_mcp.McpServer("docs", "/bin/cat", [], [])
+  let editor =
+    events_config.Editor(
+      fn(session) {
+        case session {
+          "route-owner" -> Some([editor_mcp.Supplied(docs, "docs-endpoint")])
+          _ -> None
+        }
+      },
+      fn(_) { Ok("/tmp") },
+    )
+  let call = fn(source, method, server) {
+    let fields = [
+      #("server", json.string(server)),
+      #("uri", json.string("file:///a")),
+    ]
+    resources_rpc.handler(source, editor)(
+      context,
+      method,
+      args(json.object(fields)),
+    )
+  }
+  let assert Ok(stored) =
+    call(origin.Editor, "editor_mcp_resources.subscribe", "docs")
+  assert field(args(stored), "origin", decode.string) == "editor"
+  let assert Error(#("not_found", _)) =
+    call(origin.Configured, "mcp_resources.subscribe", "docs")
+  let assert Error(#("not_found", _)) =
+    call(origin.Editor, "editor_mcp_resources.subscribe", "other")
+  let assert Ok([held]) =
+    resources_ledger.list(scope, "route-owner", origin.Editor)
+  assert held.server == "docs"
+  assert resources_ledger.post(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      origin.EditorServer("docs", "route-owner"),
+      "file:///a",
+    )
+    == Ok(1)
+  assert store.close(db) == Ok(Nil)
 }
 
 /// A store with one idle session for each owner.

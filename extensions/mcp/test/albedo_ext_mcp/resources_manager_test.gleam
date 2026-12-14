@@ -18,17 +18,19 @@ import albedo_ext_mcp/channels_manager.{Ended, Listening, Suspended, Unusable}
 import albedo_ext_mcp/client
 import albedo_ext_mcp/events_config
 import albedo_ext_mcp/events_wire
+import albedo_ext_mcp/origin
 import albedo_ext_mcp/resources_ledger.{type Watch, Watch}
 import albedo_ext_mcp/resources_manager.{Opened}
 import albedo_ext_mcp/subscription_support as fake
 import albedo_process/pinned
+import albedo_protect
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{type Option, None}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleeunit/should
 
@@ -45,6 +47,8 @@ type Facts {
     fingerprint: String,
     suspended: List(String),
     ended: List(String),
+    /// Whether each session's editor supplies its `fake` server.
+    editor: Bool,
   )
 }
 
@@ -58,15 +62,19 @@ fn save(key: String, facts: Facts) -> Nil {
 
 fn facts(key: String) -> Facts {
   pinned.get(store(), key)
-  |> result.unwrap(Facts([], "modern", True, "f1", [], []))
+  |> result.unwrap(Facts([], "modern", True, "f1", [], [], False))
 }
 
 /// What a test hears from the seams.
 type Heard {
   Open(client.Client)
-  Post(String, String)
+  Post(origin.Origin, String)
   Report(List(String), channels_ledger.Status, Option(String))
   EndSession(String)
+  /// A server was read, as each tick reads every watched one.
+  Read
+  /// A worker began to open its server and waits until `release` hears.
+  Opening(worker: process.Pid, release: Subject(Nil))
 }
 
 fn capabilities(subscribe: Bool) -> json.Json {
@@ -78,7 +86,7 @@ fn capabilities(subscribe: Bool) -> json.Json {
 fn seams(key: String, heard: Subject(Heard)) -> resources_manager.Seams {
   resources_manager.Seams(
     watches: fn() { Ok(facts(key).watches) },
-    standing: fn(session) {
+    standing: fn(session, _) {
       let facts = facts(key)
       case
         list.contains(facts.ended, session),
@@ -90,13 +98,26 @@ fn seams(key: String, heard: Subject(Heard)) -> resources_manager.Seams {
       }
     },
     end_session: fn(session) { process.send(heard, EndSession(session)) },
-    config: fn(_) {
-      Ok(events_config.Config(
-        dynamic.nil(),
-        dynamic.nil(),
-        facts(key).fingerprint,
-        facts(key).fingerprint,
-      ))
+    config: fn(server) {
+      let facts = facts(key)
+      case server, facts.editor {
+        origin.EditorServer(..), False -> Error(events_config.Detached)
+        // An editor's fingerprint leaves out what its connection names.
+        origin.EditorServer(..), True ->
+          Ok(events_config.Config(
+            dynamic.nil(),
+            dynamic.nil(),
+            "endpoint",
+            facts.fingerprint,
+          ))
+        _, _ ->
+          Ok(events_config.Config(
+            dynamic.nil(),
+            dynamic.nil(),
+            facts.fingerprint,
+            facts.fingerprint,
+          ))
+      }
     },
     // What production's `open` does, against the fake: the worker owns the
     // client, and the test hears of it so it can ask the server to push.
@@ -139,6 +160,25 @@ fn seams(key: String, heard: Subject(Heard)) -> resources_manager.Seams {
     },
     report: fn(_, uris, status, detail) {
       process.send(heard, Report(uris, status, detail))
+    },
+  )
+}
+
+/// `seams`, with each open held until the test releases it, and each read
+/// of a server heard.
+fn held_seams(key: String, heard: Subject(Heard)) -> resources_manager.Seams {
+  let base = seams(key, heard)
+  resources_manager.Seams(
+    ..base,
+    config: fn(server) {
+      process.send(heard, Read)
+      base.config(server)
+    },
+    open: fn(server, config) {
+      let release = process.new_subject()
+      process.send(heard, Opening(process.self(), release))
+      process.receive_forever(release)
+      base.open(server, config)
     },
   )
 }
@@ -236,16 +276,24 @@ fn updated(uri: String, listen: Int) -> json.Json {
 
 pub fn one_listener_watches_what_every_listening_session_watches_test() -> Nil {
   let watches = [
-    Watch("s1", "fake", "file:///b"),
-    Watch("s2", "fake", "file:///a"),
-    Watch("s2", "fake", "file:///b"),
-    Watch("s3", "fake", "file:///suspended"),
-    Watch("s4", "fake", "file:///ended"),
+    Watch("s1", origin.ConfiguredServer("fake"), "file:///b"),
+    Watch("s2", origin.ConfiguredServer("fake"), "file:///a"),
+    Watch("s2", origin.ConfiguredServer("fake"), "file:///b"),
+    Watch("s3", origin.ConfiguredServer("fake"), "file:///suspended"),
+    Watch("s4", origin.ConfiguredServer("fake"), "file:///ended"),
   ]
   let #(manager, heard) =
     start(
       "union",
-      Facts(watches, "modern", True, "f1", suspended: ["s3"], ended: ["s4"]),
+      Facts(
+        watches,
+        "modern",
+        True,
+        "f1",
+        suspended: ["s3"],
+        ended: ["s4"],
+        editor: False,
+      ),
     )
   hears(heard, fake.wait_ms, fn(message) { message == EndSession("s4") })
   |> should.be_true
@@ -265,11 +313,11 @@ pub fn one_listener_watches_what_every_listening_session_watches_test() -> Nil {
 
 pub fn a_burst_of_updates_to_one_uri_wakes_once_test() -> Nil {
   let watches = [
-    Watch("s1", "fake", "file:///a"),
-    Watch("s1", "fake", "file:///b"),
+    Watch("s1", origin.ConfiguredServer("fake"), "file:///a"),
+    Watch("s1", origin.ConfiguredServer("fake"), "file:///b"),
   ]
   let #(manager, heard) =
-    start("burst", Facts(watches, "modern", True, "f1", [], []))
+    start("burst", Facts(watches, "modern", True, "f1", [], [], False))
   let connection = watching(heard, ["file:///a", "file:///b"])
   fake.push(connection, [
     updated("file:///a", 0),
@@ -277,7 +325,9 @@ pub fn a_burst_of_updates_to_one_uri_wakes_once_test() -> Nil {
     updated("file:///b", 0),
     updated("file:///a", 0),
   ])
-  let posts = fn(uri) { fn(message) { message == Post("fake", uri) } }
+  let posts = fn(uri) {
+    fn(message) { message == Post(origin.ConfiguredServer("fake"), uri) }
+  }
   hears(heard, fake.wait_ms, posts("file:///a")) |> should.be_true
   hears(heard, fake.wait_ms, posts("file:///b")) |> should.be_true
   hears(heard, 2000, posts("file:///a")) |> should.be_false
@@ -301,9 +351,11 @@ fn post_count(heard: Subject(Heard), within_ms: Int) -> Int {
 }
 
 pub fn an_uncovered_update_is_dropped_test() -> Nil {
-  let watches = [Watch("s1", "fake", "file:///watched")]
+  let watches = [
+    Watch("s1", origin.ConfiguredServer("fake"), "file:///watched"),
+  ]
   let #(manager, heard) =
-    start("uncovered", Facts(watches, "modern", True, "f1", [], []))
+    start("uncovered", Facts(watches, "modern", True, "f1", [], [], False))
   let connection = watching(heard, ["file:///watched"])
   fake.push(connection, [updated("file:///other", 0)])
   hears(heard, 2000, fn(message) {
@@ -317,9 +369,11 @@ pub fn an_uncovered_update_is_dropped_test() -> Nil {
 }
 
 pub fn covered_updates_are_bounded_before_flush_test() -> Nil {
-  let watches = [Watch("s1", "fake", "file:///watched")]
+  let watches = [
+    Watch("s1", origin.ConfiguredServer("fake"), "file:///watched"),
+  ]
   let #(manager, heard) =
-    start("bounded", Facts(watches, "modern", True, "f1", [], []))
+    start("bounded", Facts(watches, "modern", True, "f1", [], [], False))
   let connection = watching(heard, ["file:///watched"])
   let frames =
     int.range(from: 0, to: 300, with: [], run: fn(frames, n) {
@@ -332,11 +386,15 @@ pub fn covered_updates_are_bounded_before_flush_test() -> Nil {
 
 pub fn a_changed_set_is_watched_again_on_the_same_connection_test() -> Nil {
   let key = "changed"
-  let first = [Watch("s1", "fake", "file:///a")]
-  let #(manager, heard) = start(key, Facts(first, "modern", True, "f1", [], []))
+  let first = [Watch("s1", origin.ConfiguredServer("fake"), "file:///a")]
+  let #(manager, heard) =
+    start(key, Facts(first, "modern", True, "f1", [], [], False))
   let connection = watching(heard, ["file:///a"])
-  let more = [Watch("s2", "fake", "file:///b"), ..first]
-  save(key, Facts(more, "modern", True, "f1", [], []))
+  let more = [
+    Watch("s2", origin.ConfiguredServer("fake"), "file:///b"),
+    ..first
+  ]
+  save(key, Facts(more, "modern", True, "f1", [], [], False))
   hears(heard, fake.wait_ms, fn(message) {
     case message {
       Report(["file:///a", "file:///b"], channels_ledger.Listening, None) ->
@@ -351,13 +409,39 @@ pub fn a_changed_set_is_watched_again_on_the_same_connection_test() -> Nil {
   stop(manager)
 }
 
+/// An editor's server keeps its connection too when the set changes, though
+/// its subscriptions' fingerprint differs from what names its connection.
+pub fn an_editor_servers_changed_set_keeps_its_connection_test() -> Nil {
+  let key = "editor-changed"
+  let server = origin.EditorServer("fake", "s1")
+  let first = [Watch("s1", server, "file:///a")]
+  let #(manager, heard) =
+    start(key, Facts(first, "modern", True, "f1", [], [], True))
+  use <- albedo_protect.finally(after: fn() { stop(manager) })
+  let connection = watching(heard, ["file:///a"])
+  let more = [Watch("s1", server, "file:///b"), ..first]
+  save(key, Facts(more, "modern", True, "f1", [], [], True))
+  hears(heard, fake.wait_ms, fn(message) {
+    case message {
+      Report(["file:///a", "file:///b"], channels_ledger.Listening, None) ->
+        True
+      Open(_) -> panic as "a changed set opened a second connection"
+      _ -> False
+    }
+  })
+  |> should.be_true
+  let assert [_, listen] = fake.received(connection, "subscriptions/listen")
+  asked(listen) |> should.equal(["file:///a", "file:///b"])
+}
+
 pub fn an_older_server_is_subscribed_and_unsubscribed_per_uri_test() -> Nil {
   let key = "legacy"
   let both = [
-    Watch("s1", "fake", "file:///a"),
-    Watch("s1", "fake", "file:///b"),
+    Watch("s1", origin.ConfiguredServer("fake"), "file:///a"),
+    Watch("s1", origin.ConfiguredServer("fake"), "file:///b"),
   ]
-  let #(manager, heard) = start(key, Facts(both, "legacy", True, "f1", [], []))
+  let #(manager, heard) =
+    start(key, Facts(both, "legacy", True, "f1", [], [], False))
   let connection = opened(heard)
   hears(heard, fake.wait_ms, fn(message) {
     message == Report(["file:///b"], channels_ledger.Listening, None)
@@ -365,7 +449,7 @@ pub fn an_older_server_is_subscribed_and_unsubscribed_per_uri_test() -> Nil {
   |> should.be_true
   let uris = requested_uris(connection, _)
   uris("resources/subscribe") |> should.equal(["file:///a", "file:///b"])
-  save(key, Facts(list.take(both, 1), "legacy", True, "f1", [], []))
+  save(key, Facts(list.take(both, 1), "legacy", True, "f1", [], [], False))
   eventually(fn() { uris("resources/unsubscribe") == ["file:///b"] }, 200)
   |> should.be_true
   fake.received(connection, "subscriptions/listen") |> should.equal([])
@@ -383,9 +467,12 @@ fn requested_uris(connection: client.Client, method: String) -> List(String) {
 }
 
 pub fn an_ended_subscription_stays_unavailable_after_rereport_test() -> Nil {
-  let watches = [Watch("s1", "fake", "file:///a")]
+  let watches = [Watch("s1", origin.ConfiguredServer("fake"), "file:///a")]
   let #(manager, heard) =
-    start("rereport-status", Facts(watches, "modern", True, "f1", [], []))
+    start(
+      "rereport-status",
+      Facts(watches, "modern", True, "f1", [], [], False),
+    )
   let connection = watching(heard, ["file:///a"])
   fake.push(connection, [fake.closed(0)])
   hears(heard, fake.wait_ms, fn(message) {
@@ -405,17 +492,18 @@ pub fn an_ended_subscription_stays_unavailable_after_rereport_test() -> Nil {
 pub fn an_unsubscribe_the_server_refuses_reopens_the_connection_test() -> Nil {
   let key = "stuck"
   let both = [
-    Watch("s1", "fake", "file:///a"),
-    Watch("s1", "fake", "file:///stuck"),
+    Watch("s1", origin.ConfiguredServer("fake"), "file:///a"),
+    Watch("s1", origin.ConfiguredServer("fake"), "file:///stuck"),
   ]
-  let #(manager, heard) = start(key, Facts(both, "legacy", True, "f1", [], []))
+  let #(manager, heard) =
+    start(key, Facts(both, "legacy", True, "f1", [], [], False))
   let first = opened(heard)
   hears(heard, fake.wait_ms, fn(message) {
     message == Report(["file:///stuck"], channels_ledger.Listening, None)
   })
   |> should.be_true
   // The fake refuses to drop a URI naming "stuck".
-  save(key, Facts(list.take(both, 1), "legacy", True, "f1", [], []))
+  save(key, Facts(list.take(both, 1), "legacy", True, "f1", [], [], False))
   let second = opened(heard)
   eventually(fn() { !process.is_alive(client.pid(first)) }, 50)
   |> should.be_true
@@ -428,9 +516,9 @@ pub fn an_unsubscribe_the_server_refuses_reopens_the_connection_test() -> Nil {
 }
 
 pub fn a_lost_connection_listens_again_on_the_next_test() -> Nil {
-  let watches = [Watch("s1", "fake", "file:///a")]
+  let watches = [Watch("s1", origin.ConfiguredServer("fake"), "file:///a")]
   let #(manager, heard) =
-    start("lost", Facts(watches, "modern", True, "f1", [], []))
+    start("lost", Facts(watches, "modern", True, "f1", [], [], False))
   let first = watching(heard, ["file:///a"])
   // The server's process ends, as a stdio server that exits does.
   client.close(first)
@@ -443,9 +531,9 @@ pub fn a_lost_connection_listens_again_on_the_next_test() -> Nil {
 }
 
 pub fn a_server_without_resource_subscriptions_is_not_reopened_test() -> Nil {
-  let watches = [Watch("s1", "fake", "file:///a")]
+  let watches = [Watch("s1", origin.ConfiguredServer("fake"), "file:///a")]
   let #(manager, heard) =
-    start("unusable", Facts(watches, "modern", False, "f1", [], []))
+    start("unusable", Facts(watches, "modern", False, "f1", [], [], False))
   hears(heard, fake.wait_ms, fn(message) {
     message
     == Report(
@@ -465,16 +553,202 @@ pub fn a_server_without_resource_subscriptions_is_not_reopened_test() -> Nil {
   stop(manager)
 }
 
+/// An editor's server is its session's alone: two sessions whose editors
+/// supply a server of the same name hold a connection each, and while no
+/// editor supplies it nothing opens and the subscriptions say why.
+pub fn each_sessions_editor_server_has_its_own_listener_test() -> Nil {
+  let key = "editor"
+  let mine = Watch("s1", origin.EditorServer("fake", "s1"), "file:///a")
+  let theirs = Watch("s2", origin.EditorServer("fake", "s2"), "file:///a")
+  let #(manager, heard) =
+    start(key, Facts([mine, theirs], "modern", True, "f1", [], [], False))
+  let detached = fn(message) {
+    case message {
+      Report(["file:///a"], channels_ledger.Unavailable, Some(detail)) ->
+        detail == events_config.detached
+      Open(_) -> panic as "a server no editor supplies was opened"
+      _ -> False
+    }
+  }
+  hears(heard, fake.wait_ms, detached) |> should.be_true
+  hears(heard, fake.wait_ms, detached) |> should.be_true
+  save(key, Facts([mine, theirs], "modern", True, "f1", [], [], True))
+  // Two workers open, in either order.
+  let first = opened(heard)
+  let second = opened(heard)
+  client.pid(first) |> should.not_equal(client.pid(second))
+  stop(manager)
+}
+
+/// The worker that began to open, and how to let it go on.
+fn opening(heard: Subject(Heard)) -> #(process.Pid, Subject(Nil)) {
+  case process.receive(heard, fake.wait_ms) {
+    Ok(Opening(worker, release)) -> #(worker, release)
+    Ok(_) -> opening(heard)
+    Error(Nil) -> panic as "no worker began to open"
+  }
+}
+
+/// A manager whose opens wait for the test, and the first worker's open.
+fn start_held(
+  key: String,
+  facts: Facts,
+) -> #(process.Pid, Subject(Heard), process.Pid, Subject(Nil)) {
+  save(key, facts)
+  let heard = process.new_subject()
+  let assert Ok(manager) = resources_manager.start(held_seams(key, heard))
+  let #(worker, release) = opening(heard)
+  #(manager.pid, heard, worker, release)
+}
+
+/// Whether anything `pick` takes is heard before the manager has read the
+/// server `reads` more times, one read a tick.
+fn heard_before_reads(
+  heard: Subject(Heard),
+  reads: Int,
+  pick: fn(Heard) -> Bool,
+) -> Bool {
+  case reads, process.receive(heard, fake.wait_ms) {
+    0, _ -> False
+    _, Error(Nil) -> panic as "the manager stopped reading the server"
+    _, Ok(Read) -> heard_before_reads(heard, reads - 1, pick)
+    _, Ok(message) -> pick(message) || heard_before_reads(heard, reads, pick)
+  }
+}
+
+/// The last status reported for `uris`, from `last` on, once `worker` is
+/// down and the manager has read the server twice more.
+fn last_report(
+  heard: Subject(Heard),
+  worker: process.Pid,
+  uris: List(String),
+  last: channels_ledger.Status,
+) -> channels_ledger.Status {
+  let down = process.monitor(worker)
+  let reported =
+    process.new_selector()
+    |> process.select_map(heard, Ok)
+    |> process.select_specific_monitor(down, fn(_) { Error(Nil) })
+    |> reported_until(uris, last)
+  case reported {
+    Ok(last) -> last
+    Error(last) -> reported_until_reads(heard, uris, last, 2)
+  }
+}
+
+/// The last status reported for `uris` before the selector's `Error`, as
+/// `Error(last)`.
+fn reported_until(
+  selector: process.Selector(Result(Heard, Nil)),
+  uris: List(String),
+  last: channels_ledger.Status,
+) -> Result(channels_ledger.Status, channels_ledger.Status) {
+  case process.selector_receive(selector, fake.wait_ms) {
+    Error(Nil) -> panic as "the worker did not end"
+    Ok(Error(Nil)) -> Error(last)
+    Ok(Ok(Report(said, status, _))) if said == uris ->
+      reported_until(selector, uris, status)
+    Ok(Ok(_)) -> reported_until(selector, uris, last)
+  }
+}
+
+fn reported_until_reads(
+  heard: Subject(Heard),
+  uris: List(String),
+  last: channels_ledger.Status,
+  reads: Int,
+) -> channels_ledger.Status {
+  case reads, process.receive(heard, fake.wait_ms) {
+    0, _ -> last
+    _, Error(Nil) -> panic as "the manager stopped reading the server"
+    _, Ok(Read) -> reported_until_reads(heard, uris, last, reads - 1)
+    _, Ok(Report(said, status, _)) if said == uris ->
+      reported_until_reads(heard, uris, status, reads)
+    _, Ok(_) -> reported_until_reads(heard, uris, last, reads)
+  }
+}
+
+/// A worker the manager stopped while it was opening says nothing once its
+/// open returns, so the URIs keep the status the manager gave them.
+pub fn a_worker_stopped_while_opening_reports_nothing_test() -> Nil {
+  let key = "stopped-opening"
+  let watches = [Watch("s1", origin.EditorServer("fake", "s1"), "file:///a")]
+  let supplied = Facts(watches, "legacy", True, "f1", [], [], True)
+  let #(manager, heard, worker, release) = start_held(key, supplied)
+  use <- albedo_protect.finally(after: fn() { stop(manager) })
+  save(key, Facts(..supplied, editor: False))
+  let detached =
+    Report(
+      ["file:///a"],
+      channels_ledger.Unavailable,
+      Some(events_config.detached),
+    )
+  hears(heard, fake.wait_ms, fn(message) { message == detached })
+  |> should.be_true
+  process.send(release, Nil)
+  last_report(heard, worker, ["file:///a"], channels_ledger.Unavailable)
+  |> should.equal(channels_ledger.Unavailable)
+}
+
+/// A server supplied again while its stopped worker is still opening gets
+/// no second worker until the first is down.
+pub fn a_server_gets_no_second_worker_until_its_stopped_one_is_down_test() -> Nil {
+  let key = "second-worker"
+  let watches = [Watch("s1", origin.EditorServer("fake", "s1"), "file:///a")]
+  let supplied = Facts(watches, "legacy", True, "f1", [], [], True)
+  let #(manager, heard, first, release) = start_held(key, supplied)
+  use <- albedo_protect.finally(after: fn() { stop(manager) })
+  save(key, Facts(..supplied, editor: False))
+  let detached =
+    Report(
+      ["file:///a"],
+      channels_ledger.Unavailable,
+      Some(events_config.detached),
+    )
+  hears(heard, fake.wait_ms, fn(message) { message == detached })
+  |> should.be_true
+  save(key, supplied)
+  // Two more ticks would start a second worker beside the first.
+  heard_before_reads(heard, 2, fn(message) {
+    case message {
+      Opening(..) -> True
+      _ -> False
+    }
+  })
+  |> should.be_false
+  let down = process.monitor(first)
+  process.send(release, Nil)
+  process.new_selector()
+  |> process.select_specific_monitor(down, fn(_) { Nil })
+  |> process.selector_receive(fake.wait_ms)
+  |> should.equal(Ok(Nil))
+  let #(second, release) = opening(heard)
+  second |> should.not_equal(first)
+  process.send(release, Nil)
+  hears(heard, fake.wait_ms, fn(message) {
+    message == Report(["file:///a"], channels_ledger.Listening, None)
+  })
+  |> should.be_true
+}
+
 /// A server that is not listened to says why again when it is watched again
 /// after a tick with nothing watched: its new row starts at connecting.
 pub fn a_server_watched_again_says_again_why_it_is_not_listened_to_test() -> Nil {
   let key = "watched-again"
   let watching =
-    Facts([Watch("s1", "fake", "file:///a")], "modern", True, "f1", [], [])
+    Facts(
+      [Watch("s1", origin.ConfiguredServer("fake"), "file:///a")],
+      "modern",
+      True,
+      "f1",
+      [],
+      [],
+      False,
+    )
   save(key, watching)
   let heard = process.new_subject()
   let reads = process.new_subject()
-  let refusal = "unknown configured MCP server"
+  let refusal = events_config.missing_text(events_config.Unknown)
   let assert Ok(manager) =
     resources_manager.start(
       resources_manager.Seams(
@@ -483,7 +757,7 @@ pub fn a_server_watched_again_says_again_why_it_is_not_listened_to_test() -> Nil
           process.send(reads, Nil)
           Ok(facts(key).watches)
         },
-        config: fn(_) { Error(refusal) },
+        config: fn(_) { Error(events_config.Unknown) },
       ),
     )
   let refused = fn(message) {
@@ -494,7 +768,7 @@ pub fn a_server_watched_again_says_again_why_it_is_not_listened_to_test() -> Nil
     }
   }
   hears(heard, fake.wait_ms, refused) |> should.be_true
-  save(key, Facts([], "modern", True, "f1", [], []))
+  save(key, Facts([], "modern", True, "f1", [], [], False))
   // The second read begins after a whole tick with nothing watched.
   reads_after(reads, 2)
   save(key, watching)
@@ -513,4 +787,36 @@ fn reads_after(reads: Subject(Nil), count: Int) -> Nil {
           as "the manager stopped reading its watches"
       })
   }
+}
+
+/// An editor's server watched again after a tick with nothing watched says
+/// again that it waits for the editor.
+pub fn an_editor_server_watched_again_says_again_why_it_is_not_listened_to_test() -> Nil {
+  let key = "editor-watched-again"
+  let mine = Watch("s1", origin.EditorServer("fake", "s1"), "file:///a")
+  let away = Facts([mine], "modern", True, "f1", [], [], False)
+  save(key, away)
+  let heard = process.new_subject()
+  let reads = process.new_subject()
+  let assert Ok(manager) =
+    resources_manager.start(
+      resources_manager.Seams(..seams(key, heard), watches: fn() {
+        process.send(reads, Nil)
+        Ok(facts(key).watches)
+      }),
+    )
+  use <- albedo_protect.finally(after: fn() { stop(manager.pid) })
+  let detached = fn(message) {
+    case message {
+      Report(["file:///a"], channels_ledger.Unavailable, Some(detail)) ->
+        detail == events_config.detached
+      _ -> False
+    }
+  }
+  hears(heard, fake.wait_ms, detached) |> should.be_true
+  save(key, Facts([], "modern", True, "f1", [], [], False))
+  // The second read begins after a whole tick with nothing watched.
+  reads_after(reads, 2)
+  save(key, away)
+  hears(heard, fake.wait_ms, detached) |> should.be_true
 }

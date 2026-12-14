@@ -1,2 +1,5 @@
+-- albedo: columns session:TEXT, server:TEXT, uri:TEXT, status:TEXT, detail:TEXT?, created_at:INTEGER, source:TEXT
 -- returns: ResourceRow
-SELECT session AS session!,server AS server!,uri AS uri!,status AS status!,detail,created_at AS created_at! FROM mcp_resource_subscriptions WHERE session=@session ORDER BY server,uri LIMIT 64
+SELECT session,server,uri,status,detail,created_at,source FROM (
+-- albedo: include sourced.sql.inc
+) AS subscriptions WHERE session=@session AND source=@source ORDER BY server,uri LIMIT 64

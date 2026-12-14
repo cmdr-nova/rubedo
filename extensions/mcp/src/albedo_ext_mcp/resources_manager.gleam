@@ -1,8 +1,11 @@
 //// Daemon-owned resource listeners. A session subscribes to a resource of a
-//// configured server by URI (`resources_ledger`). One linked worker per
-//// server holds that server's own persistent client, watches every URI its
-//// listening sessions hold, and wakes the sessions an update falls under,
-//// so an update wakes an idle session.
+//// configured server, or of one its editor supplies, by URI
+//// (`resources_ledger`). One linked worker per server holds that server's
+//// own persistent client, watches every URI its listening sessions hold, and
+//// wakes the sessions an update falls under, so an update wakes an idle
+//// session. An editor's server is its session's alone, and while the editor
+//// supplies no server of that name it has no worker and its subscriptions
+//// report why.
 ////
 //// A 2026-07-28 server watches the URIs on one `subscriptions/listen`
 //// stream, opened again with the new set when it changes (2026-07-28
@@ -17,6 +20,10 @@
 //// servers no listening session watches any more. A worker closes its
 //// connection when told Stop and ends with the manager it is linked to,
 //// after which the client's owner death closes the connection.
+////
+//// Workers keep the channel listeners' rule: a worker reports through the
+//// manager, which records only what the server's current worker says, and a
+//// server gets no new worker until the one told to stop is down.
 
 import albedo_bytes/scalars
 import albedo_clock
@@ -33,8 +40,9 @@ import albedo_ext_mcp/client_subscriptions.{
 import albedo_ext_mcp/endpoint
 import albedo_ext_mcp/events_config
 import albedo_ext_mcp/events_wire
+import albedo_ext_mcp/identity
 import albedo_ext_mcp/leases.{type Leases}
-import albedo_ext_mcp/origin
+import albedo_ext_mcp/origin.{type Origin, type Source}
 import albedo_ext_mcp/resources_ledger
 import albedo_ext_mcp/resources_wire
 import albedo_protect
@@ -105,17 +113,18 @@ pub type Seams {
   Seams(
     /// The stored subscriptions, read once a tick.
     watches: fn() -> Result(List(resources_ledger.Watch), String),
-    standing: fn(String) -> Standing,
+    /// A session's standing for the subscriptions to servers from a source.
+    standing: fn(String, Source) -> Standing,
     /// Removes the subscriptions of a session that ended.
     end_session: fn(String) -> Nil,
-    /// One configured server, read once a tick while it is watched.
-    config: fn(String) -> Result(events_config.Config, String),
+    /// One server, read once a tick while it is watched.
+    config: fn(Origin) -> Result(events_config.Config, events_config.Missing),
     /// Opens one server's client for the calling worker, which owns it.
-    open: fn(String, events_config.Config) -> Result(Opened, Refusal),
+    open: fn(Origin, events_config.Config) -> Result(Opened, Refusal),
     /// Wakes the sessions an update to a URI of a server falls under.
-    post: fn(String, String) -> Result(Int, String),
+    post: fn(Origin, String) -> Result(Int, String),
     /// Records where a server's listener stands for some of its URIs.
-    report: fn(String, List(String), Status, Option(String)) -> Nil,
+    report: fn(Origin, List(String), Status, Option(String)) -> Nil,
   )
 }
 
@@ -124,7 +133,7 @@ pub fn seams(
   scope: storage.Storage,
   inbox: input.Inbox,
   deliverable: channels_ledger.Deliverable,
-  standing: fn(String) -> Standing,
+  standing: fn(String, Source) -> Standing,
   editor: events_config.Editor,
 ) -> Seams {
   Seams(
@@ -134,11 +143,8 @@ pub fn seams(
       let _removed = resources_ledger.end_session(scope, session)
       Nil
     },
-    config: fn(server) {
-      events_config.read(origin.ConfiguredServer(server), editor)
-      |> result.map_error(events_config.missing_text)
-    },
-    open:,
+    config: events_config.read(_, editor),
+    open: fn(server, config) { open(scope, server, config) },
     post: fn(server, uri) {
       resources_ledger.post(scope, inbox, deliverable, server, uri)
     },
@@ -151,18 +157,25 @@ pub fn seams(
 }
 
 /// Opens `server`'s client with the calling worker as its owner, when the
-/// server lets clients subscribe to its resources.
+/// server lets clients subscribe to its resources. An editor's server is its
+/// session's alone, so the client names that session; a configured one
+/// serves every session and names none.
 fn open(
-  server: String,
+  scope: storage.Storage,
+  server: Origin,
   config: events_config.Config,
 ) -> Result(Opened, Refusal) {
+  let session = case server {
+    origin.ConfiguredServer(_) -> None
+    origin.EditorServer(session:, ..) -> identity.of(scope, session)
+  }
   use opened <- result.try(
     endpoint.open(
-      server,
+      server.server,
       config.definition,
       config.secret,
       endpoint.Owner(process.self()),
-      None,
+      session,
     )
     |> result.map_error(fn(refusal) {
       case refusal {
@@ -206,6 +219,14 @@ type Message {
   Tick
   Claim(worker: Pid, reply: Subject(Nil))
   Release(worker: Pid)
+  /// Where `worker`'s listener for `server` stands for `uris` now.
+  Reported(
+    worker: Pid,
+    server: Origin,
+    uris: List(String),
+    status: Status,
+    detail: Option(String),
+  )
 }
 
 /// What the manager tells a worker.
@@ -215,9 +236,10 @@ type Command {
   Stop
 }
 
-/// What a worker was last told, so an unchanged server is left alone.
+/// What a worker was last told, so an unchanged server is left alone:
+/// `events_config.Config.connection` and the URIs.
 type Sent {
-  Sent(fingerprint: String, uris: List(String))
+  Sent(connection: String, uris: List(String))
 }
 
 type Worker {
@@ -228,11 +250,13 @@ type State {
   State(
     seams: Seams,
     self: Subject(Message),
-    workers: Dict(String, Worker),
+    workers: Dict(Origin, Worker),
     leases: Leases,
-    /// The watched servers that cannot be opened as saved, with why, as last
+    /// The watched servers that cannot be opened now, with why, as last
     /// reported, so each change is reported once.
-    refused: Dict(String, #(List(String), String)),
+    refused: Dict(Origin, #(List(String), String)),
+    /// The workers told to stop that are not yet down.
+    stopping: Dict(Origin, Pid),
   )
 }
 
@@ -241,7 +265,7 @@ type Context {
   Context(
     seams: Seams,
     manager: Subject(Message),
-    server: String,
+    server: Origin,
     /// What the manager says next.
     wake: Subject(Command),
   )
@@ -258,7 +282,8 @@ type Timer {
 /// operations, and the updates gathered since the first not yet posted.
 type Connected {
   Connected(
-    fingerprint: String,
+    /// The `events_config.Config.connection` it was opened with.
+    connection: String,
     monitor: process.Monitor,
     opened: Opened,
     pending: Set(String),
@@ -278,8 +303,8 @@ type Held {
   /// No connection, and the next attempt is due at `retry_at`.
   Waiting(failures: Int, retry_at: Int)
   /// The server offers no resource subscriptions as it is configured, so it
-  /// is not asked again until its fingerprint changes.
-  Unarmed(fingerprint: String, reason: String)
+  /// is not asked again until its definition changes.
+  Unarmed(connection: String, reason: String)
   Armed(Connected)
 }
 
@@ -304,6 +329,7 @@ pub fn start(seams: Seams) -> Result(actor.Started(Nil), actor.StartError) {
         dict.new(),
         leases.new(max_network_leases),
         dict.new(),
+        dict.new(),
       ))
       |> actor.returning(Nil),
     )
@@ -322,12 +348,22 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       actor.continue(
         State(..state, leases: leases.release(state.leases, worker)),
       )
+    Reported(worker, server, uris, status, detail) -> {
+      case dict.get(state.workers, server) {
+        Ok(held) if held.pid == worker ->
+          state.seams.report(server, uris, status, detail)
+        _ -> Nil
+      }
+      actor.continue(state)
+    }
     Tick -> {
       let workers =
         dict.filter(state.workers, fn(_, worker) {
           process.is_alive(worker.pid)
         })
-      let state = reconcile(State(..state, workers:))
+      let stopping =
+        dict.filter(state.stopping, fn(_, pid) { process.is_alive(pid) })
+      let state = reconcile(State(..state, workers:, stopping:))
       let _tick = albedo_clock.send_after(state.self, tick_ms, Tick)
       actor.continue(State(..state, leases: leases.sweep(state.leases)))
     }
@@ -351,7 +387,8 @@ fn reconcile(state: State) -> State {
           let #(server, uris) = entry
           case state.seams.config(server) {
             Ok(config) -> Ok(#(server, #(config, uris)))
-            Error(reason) -> Error(#(server, #(uris, reason)))
+            Error(missing) ->
+              Error(#(server, #(uris, events_config.missing_text(missing))))
           }
         })
         |> result.partition
@@ -368,7 +405,8 @@ fn reconcile(state: State) -> State {
             )
         }
       })
-      State(..state, workers: apply(state, dict.from_list(wanted)), refused:)
+      let #(workers, stopping) = apply(state, dict.from_list(wanted))
+      State(..state, workers:, refused:, stopping:)
     }
   }
 }
@@ -379,21 +417,21 @@ fn reconcile(state: State) -> State {
 fn watched(
   seams: Seams,
   watches: List(resources_ledger.Watch),
-) -> Dict(String, List(String)) {
+) -> Dict(Origin, List(String)) {
   let standings =
-    list.map(watches, fn(watch) { watch.session })
+    list.map(watches, standing_key)
     |> list.unique
-    |> list.map(fn(session) { #(session, seams.standing(session)) })
+    |> list.map(fn(key) { #(key, seams.standing(key.0, key.1)) })
     |> dict.from_list
-  dict.each(standings, fn(session, standing) {
+  dict.each(standings, fn(key, standing) {
     case standing {
-      Ended -> seams.end_session(session)
+      Ended -> seams.end_session(key.0)
       Listening | Suspended -> Nil
     }
   })
   watches
   |> list.filter(fn(watch) {
-    dict.get(standings, watch.session) == Ok(Listening)
+    dict.get(standings, standing_key(watch)) == Ok(Listening)
   })
   |> list.group(fn(watch) { watch.server })
   |> dict.map_values(fn(_, held) {
@@ -403,42 +441,55 @@ fn watched(
   })
 }
 
+fn standing_key(watch: resources_ledger.Watch) -> #(String, Source) {
+  #(watch.session, origin.source(watch.server))
+}
+
+/// The workers to keep and the ones told to stop. A wanted server whose
+/// stopped worker is still up waits for a later tick.
 fn apply(
   state: State,
-  wanted: Dict(String, #(events_config.Config, List(String))),
-) -> Dict(String, Worker) {
-  let kept =
-    dict.fold(state.workers, dict.new(), fn(kept, server, worker) {
-      case dict.get(wanted, server) {
-        Error(Nil) -> {
-          process.send(worker.tell, Stop)
-          kept
-        }
-        Ok(#(config, uris)) -> {
-          let sent = Sent(config.fingerprint, uris)
-          case sent == worker.sent {
-            True -> Nil
-            False -> process.send(worker.tell, Keep(config, uris))
+  wanted: Dict(Origin, #(events_config.Config, List(String))),
+) -> #(Dict(Origin, Worker), Dict(Origin, Pid)) {
+  let #(kept, stopping) =
+    dict.fold(
+      state.workers,
+      #(dict.new(), state.stopping),
+      fn(found, server, worker) {
+        let #(kept, stopping) = found
+        case dict.get(wanted, server) {
+          Error(Nil) -> {
+            process.send(worker.tell, Stop)
+            #(kept, dict.insert(stopping, server, worker.pid))
           }
-          dict.insert(kept, server, Worker(..worker, sent:))
+          Ok(#(config, uris)) -> {
+            let sent = Sent(config.connection, uris)
+            case sent == worker.sent {
+              True -> Nil
+              False -> process.send(worker.tell, Keep(config, uris))
+            }
+            #(dict.insert(kept, server, Worker(..worker, sent:)), stopping)
+          }
         }
+      },
+    )
+  let workers =
+    dict.fold(wanted, kept, fn(workers, server, want) {
+      case dict.has_key(workers, server) || dict.has_key(stopping, server) {
+        True -> workers
+        False ->
+          case spawn_worker(state, server, want) {
+            Ok(worker) -> dict.insert(workers, server, worker)
+            Error(Nil) -> workers
+          }
       }
     })
-  dict.fold(wanted, kept, fn(workers, server, want) {
-    case dict.has_key(workers, server) {
-      True -> workers
-      False ->
-        case spawn_worker(state, server, want) {
-          Ok(worker) -> dict.insert(workers, server, worker)
-          Error(Nil) -> workers
-        }
-    }
-  })
+  #(workers, stopping)
 }
 
 fn spawn_worker(
   state: State,
-  server: String,
+  server: Origin,
   want: #(events_config.Config, List(String)),
 ) -> Result(Worker, Nil) {
   let #(config, uris) = want
@@ -457,7 +508,7 @@ fn spawn_worker(
       Nil
     })
   case process.receive(started, startup_timeout_ms) {
-    Ok(wake) -> Ok(Worker(pid, wake, Sent(config.fingerprint, uris)))
+    Ok(wake) -> Ok(Worker(pid, wake, Sent(config.connection, uris)))
     // Without the kill it would listen beside the worker that replaces it.
     Error(Nil) -> {
       process.unlink(pid)
@@ -492,10 +543,10 @@ fn step(
             open_held(context, config, uris, failures),
           )
       }
-    Unarmed(fingerprint, reason) ->
+    Unarmed(connection, reason) ->
       case await(context, None, None) {
         Told(Stop) -> Nil
-        Told(Keep(next, uris)) if next.fingerprint == fingerprint -> {
+        Told(Keep(next, uris)) if next.connection == connection -> {
           report(context, uris, channels_ledger.Unavailable, Some(reason))
           step(context, next, uris, held)
         }
@@ -516,7 +567,7 @@ fn armed(
   case await(context, Some(connection), None) {
     Told(Stop) -> close(connection)
     // A changed URI set needs no new connection; a changed definition does.
-    Told(Keep(next, wanted)) if next.fingerprint == connection.fingerprint ->
+    Told(Keep(next, wanted)) if next.connection == connection.connection ->
       case rewatch(context, connection, uris, wanted) {
         Ok(connection) -> step(context, next, wanted, Armed(connection))
         // The server may still send updates for a URI it did not confirm
@@ -563,7 +614,7 @@ fn armed_flush(
     dropped ->
       log.warning(
         "MCP server "
-        <> context.server
+        <> context.server.server
         <> " named more than "
         <> int.to_string(pending_limit)
         <> " updated resources within a second; "
@@ -710,7 +761,7 @@ fn unconfirmed(context: Context, opened: Opened, uri: String) -> Bool {
     Error(reason) -> {
       log.warning(
         "MCP server "
-        <> context.server
+        <> context.server.server
         <> " did not confirm unsubscribing from "
         <> uri
         <> ": "
@@ -747,7 +798,7 @@ fn wake(context: Context, uri: String) -> Nil {
     Error(reason) ->
       log.warning(
         "MCP resource update from "
-        <> context.server
+        <> context.server.server
         <> " was not posted: "
         <> reason,
       )
@@ -791,6 +842,7 @@ fn rereport(context: Context, connection: Connected) -> Nil {
   })
 }
 
+/// Tell the manager where this worker's listener stands for `uris`.
 fn report(
   context: Context,
   uris: List(String),
@@ -799,7 +851,11 @@ fn report(
 ) -> Nil {
   case uris {
     [] -> Nil
-    _ -> context.seams.report(context.server, uris, status, detail)
+    _ ->
+      process.send(
+        context.manager,
+        Reported(process.self(), context.server, uris, status, detail),
+      )
   }
 }
 
@@ -829,7 +885,7 @@ fn open_held(
     }
     Ok(Error(Unusable(reason))) -> {
       report(context, uris, channels_ledger.Unavailable, Some(reason))
-      Unarmed(config.fingerprint, reason)
+      Unarmed(config.connection, reason)
     }
     Ok(Ok(opened)) -> {
       let monitor = process.monitor(opened.pid)
@@ -837,7 +893,7 @@ fn open_held(
       let timers = process.new_subject()
       let connection =
         Connected(
-          config.fingerprint,
+          config.connection,
           monitor,
           opened,
           set.new(),

@@ -1,2 +1,5 @@
+-- albedo: columns session:TEXT, source:TEXT, server:TEXT, uri:TEXT
 -- returns: WatchRow
-SELECT session AS session!,server AS server!,uri AS uri! FROM mcp_resource_subscriptions ORDER BY server,uri,session LIMIT 4096
+SELECT session,source,server,uri FROM (
+-- albedo: include sourced.sql.inc
+) AS subscriptions ORDER BY source,server,uri,session LIMIT 4096

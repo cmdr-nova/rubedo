@@ -229,6 +229,12 @@ pub fn an_editor_server_that_does_not_start_leaves_the_others_callable_test() ->
     == [
       "MCP server 'gone' is unavailable (/nonexistent/albedo-mcp-server is not a file); its tools join the session once it connects",
     ]
+  // The editor's servers bring the routes that serve them, and only then.
+  assert list.map(managed.routes, fn(route) { route.0 })
+    == [
+      "editor_mcp", "editor_mcp_events", "editor_mcp_channels",
+      "editor_mcp_resources",
+    ]
   let assert Ok(route) = list.key_find(managed.routes, "editor_mcp")
   let assert Ok(args) =
     json.parse(json.to_string(echo_args("hello", "k")), decode.dynamic)

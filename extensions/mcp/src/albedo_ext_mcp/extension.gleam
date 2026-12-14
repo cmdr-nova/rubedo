@@ -3,11 +3,11 @@
 import albedo_ext_mcp/bundle.{type Bundle}
 import albedo_ext_mcp/catalogue
 import albedo_ext_mcp/channels_config
+import albedo_ext_mcp/channels_ledger
 import albedo_ext_mcp/channels_manager
 import albedo_ext_mcp/channels_rpc
 import albedo_ext_mcp/client
 import albedo_ext_mcp/events_config
-import albedo_ext_mcp/events_ledger
 import albedo_ext_mcp/events_manager
 import albedo_ext_mcp/events_rpc
 import albedo_ext_mcp/generated/sql/channels_sql
@@ -889,7 +889,7 @@ fn start_listeners(
       host.storage,
       host.inbox,
       deliverable_in,
-      resource_standing(db, _),
+      channel_standing,
       editor,
     )
   use _ <- result.map(
@@ -950,8 +950,7 @@ fn start_listeners(
 /// The Events, channel and resource routes of one source's servers, named
 /// for its extension: `mcp_events` or `editor_mcp_events`, and so on. Each
 /// source writes its own tables, all of which `mcp` declares; the editor
-/// extension shares its directory. Resources serve configured
-/// servers only yet.
+/// extension shares its directory.
 fn subscription_routes(
   host: extension.Startup,
   source: origin.Source,
@@ -963,16 +962,13 @@ fn subscription_routes(
   [
     #(prefix <> "_events", events_rpc.handler(served)),
     #(prefix <> "_channels", channels_rpc.handler(source, editor)),
-    ..case source {
-      origin.Configured -> [#("mcp_resources", resources_rpc.handle)]
-      origin.Editor -> []
-    }
+    #(prefix <> "_resources", resources_rpc.handler(source, editor)),
   ]
 }
 
 /// Whether a session takes deliveries from servers of a source: it selects
 /// that source's extension and stands active here.
-fn deliverable(db: storage.Storage) -> events_ledger.Deliverable {
+fn deliverable(db: storage.Storage) -> channels_ledger.Deliverable {
   fn(connection, session, source) {
     selection.deliverable_in(db, connection, session, origin.extension(source))
   }
@@ -988,20 +984,6 @@ fn editor_reader(host: extension.Startup) -> events_config.Editor {
       Error(reason) -> Error(reason)
     }
   })
-}
-
-fn resource_standing(
-  db: storage.Storage,
-  session: String,
-) -> channels_manager.Standing {
-  case
-    family.closed(db, session) == Ok(True),
-    selection.deliverable(db, session, "mcp")
-  {
-    True, _ -> channels_manager.Ended
-    False, True -> channels_manager.Listening
-    False, False -> channels_manager.Suspended
-  }
 }
 
 /// A session's standing for its subscriptions to servers from a source, as

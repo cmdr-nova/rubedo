@@ -1,2 +1,2 @@
 -- albedo: columns uri:TEXT
-DELETE FROM mcp_resource_subscriptions WHERE session=@session RETURNING uri
+DELETE FROM /* albedo: identifier */ mcp_resource_subscriptions /* albedo: end identifier */ WHERE session=@session RETURNING uri
