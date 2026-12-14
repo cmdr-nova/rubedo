@@ -5,19 +5,41 @@
 //// probe only on activity with a server offline and no refresh pending,
 //// back off from each failed probe's completion, doubling to twenty times
 //// the retry, ask for a refresh only at a turn's end, and keep every reason
-//// until the watcher is replaced.
+//// until the watcher is replaced. An editor's server reaches its session
+//// through the same watcher as a configured one: one whose catalogue changed
+//// asks the session to refresh when a turn ends.
 
 import albedo/composition/mcp_owner_support
+import albedo/support/scratch
+import albedo_ext_mcp/catalogue
 import albedo_ext_mcp/watcher
 import albedo_property
+import albedo_protect
+import albedo_sdk/editor_mcp
 import albedo_sdk/extension
 import albedo_sdk/worker
 import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/string
 import gleeunit/should
 import qcheck
+
+/// A server that says it changed again and again while a turn runs leaves
+/// one reason, so the watcher holds as much as for one change.
+pub fn a_server_that_keeps_changing_is_remembered_once_test() -> Nil {
+  let once = watcher.changed(watcher.new(100, 0), "busy")
+  let often =
+    int.range(from: 0, to: 1000, with: once, run: fn(state, _) {
+      watcher.changed(state, "busy")
+    })
+  assert string.inspect(often) == string.inspect(once)
+  let both = watcher.changed(often, "other")
+  assert string.inspect(both) != string.inspect(once)
+  assert watcher.refresh_reason(both, True)
+    == Some("MCP server busy changed what it offers")
+}
 
 pub fn failed_probes_back_off_from_completion_and_activity_is_required_test() -> Nil {
   let initial = watcher.new(100, 0)
@@ -83,6 +105,59 @@ pub fn queued_turn_end_uses_first_callback_and_runtime_death_stops_watcher_test(
   let monitor = process.monitor(worker.pid(watcher.handle(watching)))
   mcp_owner_support.kill_wait(runtime.pid)
   mcp_owner_support.down(monitor) |> should.equal(process.Normal)
+}
+
+/// The editor's `fake` server, advertised from a saved catalogue that lists
+/// nothing, offers `echo` when its connector checks it, so the session is
+/// asked to refresh once a turn ends. The check runs in the background, so
+/// each turn end asks again until the refresh arrives.
+pub fn an_editor_server_that_changed_asks_its_session_to_refresh_test() -> Nil {
+  let control = scratch.directory("albedo-mcp-watcher-")
+  let stale = catalogue.encode(#([], catalogue.Summary("", [], [], [])))
+  let overlay =
+    editor_mcp.Overlay(
+      [mcp_owner_support.fake_editor_server("fake", control)],
+      fn(_, _) { Some(stale) },
+      fn(_, _, _) { Nil },
+    )
+  let #(managed, _) =
+    mcp_owner_support.prepare_editor(overlay, process.new_subject())
+  use <- closed(fn() {
+    managed.close()
+    scratch.cleanup(control)
+  })
+  let refreshed = process.new_subject()
+  let session =
+    extension.Session(
+      "caller",
+      fn(_, _) { Error("no calls") },
+      process.send(refreshed, _),
+      fn() { False },
+    )
+  assert turn_ends_until_refreshed(managed, session, refreshed, 100)
+    == Ok("MCP server fake changed what it offers")
+}
+
+/// Runs `body`, then `close`, whether or not it passed.
+fn closed(close: fn() -> Nil, body: fn() -> Nil) -> Nil {
+  albedo_protect.finally(body, close)
+}
+
+/// Ends a turn every 100 ms, `left` times at most, until the session is asked
+/// to refresh.
+fn turn_ends_until_refreshed(
+  managed: extension.Managed,
+  session: extension.Session,
+  refreshed: process.Subject(String),
+  left: Int,
+) -> Result(String, Nil) {
+  managed.observe(session, extension.TurnEnded(False))
+  case process.receive(refreshed, 100), left {
+    Ok(reason), _ -> Ok(reason)
+    Error(Nil), 0 -> Error(Nil)
+    Error(Nil), _ ->
+      turn_ends_until_refreshed(managed, session, refreshed, left - 1)
+  }
 }
 
 type Op {

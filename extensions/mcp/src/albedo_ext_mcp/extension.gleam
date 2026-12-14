@@ -347,13 +347,7 @@ fn open_editor(
     owner,
     session,
   ))
-  finish_preparation(
-    handle,
-    "editor_mcp",
-    [],
-    fn(_, _) { Nil },
-    progress_frames(events),
-  )
+  finish_preparation(handle, "editor_mcp", [], progress_frames(events))
 }
 
 fn encode_editor(servers: List(editor_mcp.McpServer)) -> String {
@@ -450,21 +444,7 @@ fn prepare(
         <> "' needs you to sign in; sign in from /mcp and its tools join the session"
       }),
     )
-  let observer = bundle.observer(handle)
-  finish_preparation(
-    handle,
-    "mcp",
-    warnings,
-    fn(session: extension.Session, event) {
-      case event {
-        extension.Stirred -> watcher.observe(observer, False, session.refresh)
-        extension.TurnEnded(_) ->
-          watcher.observe(observer, True, session.refresh)
-        _ -> Nil
-      }
-    },
-    progress_frames(events),
-  )
+  finish_preparation(handle, "mcp", warnings, progress_frames(events))
   |> result.map(Some)
 }
 
@@ -485,23 +465,33 @@ type Progressed =
   fn(String, String, progress.Progress) -> Nil
 
 /// Exposes one MCP binding; the contribution shares the handle's lifecycle.
+/// Its watcher hears the session's activity, so a server that comes back or
+/// changes what it offers asks the session to refresh once a turn ends.
 fn finish_preparation(
   handle: Bundle,
   route_name: String,
   warnings: List(String),
-  observe: fn(extension.Session, extension.SessionEvent) -> Nil,
   progressed: Progressed,
 ) -> Result(extension.Owned, String) {
-  // Lifecycle callbacks need only the process handles, and the route only
-  // the connectors, not the catalogue.
+  // Lifecycle callbacks need only the process handles, the observer only the
+  // watcher's inbox, and the route only the connectors, not the catalogue.
   let closer = bundle.closer(handle)
+  let observer = bundle.observer(handle)
   let served = bundle.servers(handle)
   Ok(
     extension.owned(
       extension.Managed(
         ..extension.empty(),
         warnings: list.append(warnings, bundle.warnings(handle)),
-        observe:,
+        observe: fn(session: extension.Session, event) {
+          case event {
+            extension.Stirred ->
+              watcher.observe(observer, False, session.refresh)
+            extension.TurnEnded(_) ->
+              watcher.observe(observer, True, session.refresh)
+            _ -> Nil
+          }
+        },
         context: bundle.context(handle),
         instructions: binding_instructions,
         python_modules: [],

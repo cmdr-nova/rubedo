@@ -10,24 +10,14 @@
 //// client's own rules are in extensions/mcp/test and mcp_conformance_test.
 
 import albedo/composition/mcp_owner_support
-import albedo/composition/selection
-import albedo/session/inbox
-import albedo/storage/core_store
-import albedo/storage/mail
 import albedo/support/scratch
-import albedo/support/store_fixture
-import albedo/workspace/locations
-import albedo/workspace/worktree
 import albedo_clock
-import albedo_ext_mcp
 import albedo_ext_mcp/bundle.{type Bundle}
 import albedo_ext_mcp/progress
 import albedo_ports/subprocess
 import albedo_sdk/capabilities
 import albedo_sdk/editor_mcp
 import albedo_sdk/extension
-import albedo_sdk/kernel
-import albedo_sdk/peers
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/json
@@ -200,77 +190,20 @@ type Route =
   fn(String, json.Json) -> Result(json.Json, #(String, String))
 
 /// The `editor_mcp` route of session `caller`, whose editor supplied the fake
-/// stdio server as `fake` with `control` as its control directory, prepared
-/// as the daemon prepares it: installed, so its startup runs behind the
-/// capability gate, then prepared and adopted. Each frame it posts to a
-/// kernel goes to `frames` as the session, the frame's name, and its payload
-/// text. The second value closes it.
+/// stdio server as `fake` with `control` as its control directory. Each frame
+/// it posts to a kernel goes to `frames`. The second value closes it.
 fn editor_route(
   control: String,
   frames: process.Subject(#(String, String, String)),
 ) -> #(Route, fn() -> Nil) {
-  let assert Ok(python) = subprocess.on_path("python3")
-  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
-  let editor = albedo_ext_mcp.editor_extension()
-  let events =
-    kernel.Events(post: fn(session, name, payload) {
-      process.send(frames, #(session, name, json.to_string(payload)))
-      Ok(Nil)
-    })
-  let assert Ok(#([installed], [])) =
-    extension.install(
-      [editor],
-      [editor.name],
-      [],
-      extension.Startup(
-        inbox.extension_inbox(),
-        fn(_, _, _) { Nil },
-        selection.capability([editor], [editor.name]),
-        peers.empty(),
-        extension.unscoped(ledger),
-        events,
-      ),
-    )
-  let assert Ok(prepare) =
-    list.find_map(installed.plugins, fn(plugin) {
-      case plugin {
-        extension.OwnedManagedPlugin(prepare:) -> Ok(prepare)
-        _ -> Error(Nil)
-      }
-    })
-  let server =
-    editor_mcp.McpServer(
-      "fake",
-      python,
-      [absname("../../e2e/fake_mcp_server.py")],
-      [editor_mcp.EnvVariable("FAKE_MCP_CONTROL", control)],
-    )
   let overlay =
-    editor_mcp.Overlay([server], fn(_, _) { None }, fn(_, _, _) { Nil })
-  let scope = extension.session_storage_of(installed, ledger, "caller")
-  let preparation =
-    extension.Preparation(
-      extension.preparation_owner(process.self()),
-      [],
-      mail.letters(),
-      "caller",
-      "/tmp",
-      fn() { Ok(Some(overlay)) },
-      fn() { Error(Nil) },
-      fn() { Ok(capabilities.unscoped()) },
-      fn() { Ok("/tmp") },
-      fn(_) { Ok(#("", [])) },
-      locations.capability(),
-      worktree.capability([], []),
-      worktree.origins(),
-      scope,
+    editor_mcp.Overlay(
+      [mcp_owner_support.fake_editor_server("fake", control)],
+      fn(_, _) { None },
+      fn(_, _, _) { Nil },
     )
-  let assert Ok(Some(owned)) =
-    prepare(extension.gate_preparation(preparation, installed))
-  let managed = extension.owned_value(owned)
-  let assert Ok(Nil) = managed.adopt()
+  let #(managed, context) = mcp_owner_support.prepare_editor(overlay, frames)
   let assert [#("editor_mcp", route)] = managed.routes
-  let context = mcp_owner_support.route_context(ledger, scope, "caller")
   let call = fn(method, args) {
     let assert Ok(args) = json.parse(json.to_string(args), decode.dynamic)
     route(context, method, args)

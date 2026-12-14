@@ -993,7 +993,9 @@ deadline (`worker.close_all`)
 
 `"editor-mcp"` resolves the ACP editor's overlay through `editor_mcp` routes
 ([ACP](../../robot-docs/acp.md)). Its overlay and catalogues live in daemon
-memory only, and daemon settings take precedence on name collisions.
+memory only, and daemon settings take precedence on name collisions. Its
+bundle's watcher hears the session as a configured bundle's does, so an editor
+server whose catalogue changes asks the session to refresh once a turn ends.
 
 Editors can forward `stdio` or Streamable HTTP servers (HTTP or HTTPS with host,
 no userinfo or fragment, literal headers, outbound `mcp` route, no redirects on

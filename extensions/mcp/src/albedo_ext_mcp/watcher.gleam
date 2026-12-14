@@ -22,13 +22,14 @@ pub fn new(retry_ms: Int, now_ms: Int) -> State {
   State([], retry_ms, retry_ms, now_ms + retry_ms)
 }
 
+/// `state` with the reason `name` changed what it offers, kept once however
+/// often the server says so before the session refreshes.
 pub fn changed(state: State, name: String) -> State {
-  State(
-    ..state,
-    reasons: list.append(state.reasons, [
-      "MCP server " <> name <> " changed what it offers",
-    ]),
-  )
+  let reason = "MCP server " <> name <> " changed what it offers"
+  case list.contains(state.reasons, reason) {
+    True -> state
+    False -> State(..state, reasons: list.append(state.reasons, [reason]))
+  }
 }
 
 /// A queued turn end survives later activity in the same mailbox burst.

@@ -1,20 +1,33 @@
 //// Owners for the MCP lifecycle tests: a runtime process that runs jobs
 //// the test hands it, so adoption comes from the real runtime, and waits for
-//// a process's end. Also the context the daemon hands MCP routes.
+//// a process's end. Also the context the daemon hands MCP routes, and the
+//// editor extension prepared as the daemon prepares it.
 
+import albedo/composition/selection
 import albedo/kernel/resources
 import albedo/session/command_state
 import albedo/session/family as daemon_family
 import albedo/session/inbox
 import albedo/session/session_control
+import albedo/storage/core_store
 import albedo/storage/mail
+import albedo/support/store_fixture
+import albedo/workspace/locations
 import albedo/workspace/worktree
+import albedo_ext_mcp
+import albedo_ports/subprocess
+import albedo_sdk/capabilities
+import albedo_sdk/editor_mcp
+import albedo_sdk/extension
 import albedo_sdk/host
+import albedo_sdk/kernel
 import albedo_sdk/peers
 import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/erlang/process.{type Pid, type Subject}
-import gleam/option.{None}
+import gleam/json
+import gleam/list
+import gleam/option.{None, Some}
 
 pub type Runtime {
   Runtime(pid: Pid, jobs: Subject(fn() -> Nil))
@@ -100,3 +113,89 @@ pub fn route_context(
     fn() { Error(Nil) },
   )
 }
+
+/// The editor's server `name`: the fake stdio server with `control` as its
+/// control directory.
+pub fn fake_editor_server(
+  name: String,
+  control: String,
+) -> editor_mcp.McpServer {
+  let assert Ok(python) = subprocess.on_path("python3")
+  editor_mcp.McpServer(name, python, [absname("../../e2e/fake_mcp_server.py")], [
+    editor_mcp.EnvVariable("FAKE_MCP_CONTROL", control),
+  ])
+}
+
+/// The editor extension's contribution to session `caller` over `overlay`,
+/// prepared as the daemon prepares it: installed, so its startup runs behind
+/// the capability gate, then prepared and adopted. Each frame it posts to a
+/// kernel goes to `frames` as the session, the frame's name, and its payload
+/// text. Also the context its routes are handed. Its `close` closes the
+/// ledger too.
+pub fn prepare_editor(
+  overlay: editor_mcp.Overlay,
+  frames: Subject(#(String, String, String)),
+) -> #(extension.Managed, host.Context) {
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
+  let editor = albedo_ext_mcp.editor_extension()
+  let events =
+    kernel.Events(post: fn(session, name, payload) {
+      process.send(frames, #(session, name, json.to_string(payload)))
+      Ok(Nil)
+    })
+  let assert Ok(#([installed], [])) =
+    extension.install(
+      [editor],
+      [editor.name],
+      [],
+      extension.Startup(
+        inbox.extension_inbox(),
+        fn(_, _, _) { Nil },
+        selection.capability([editor], [editor.name]),
+        peers.empty(),
+        extension.unscoped(ledger),
+        events,
+      ),
+    )
+  let assert Ok(prepare) =
+    list.find_map(installed.plugins, fn(plugin) {
+      case plugin {
+        extension.OwnedManagedPlugin(prepare:) -> Ok(prepare)
+        _ -> Error(Nil)
+      }
+    })
+  let scope = extension.session_storage_of(installed, ledger, "caller")
+  let preparation =
+    extension.Preparation(
+      extension.preparation_owner(process.self()),
+      [],
+      mail.letters(),
+      "caller",
+      "/tmp",
+      fn() { Ok(Some(overlay)) },
+      fn() { Error(Nil) },
+      fn() { Ok(capabilities.unscoped()) },
+      fn() { Ok("/tmp") },
+      fn(_) { Ok(#("", [])) },
+      locations.capability(),
+      worktree.capability([], []),
+      worktree.origins(),
+      scope,
+    )
+  let assert Ok(Some(owned)) =
+    prepare(extension.gate_preparation(preparation, installed))
+  let managed = extension.owned_value(owned)
+  let assert Ok(Nil) = managed.adopt()
+  let close = fn() {
+    managed.close()
+    let assert Ok(Nil) = store.close(ledger)
+    Nil
+  }
+  #(
+    extension.Managed(..managed, close:),
+    route_context(ledger, scope, "caller"),
+  )
+}
+
+@external(erlang, "filename", "absname")
+fn absname(path: String) -> String
