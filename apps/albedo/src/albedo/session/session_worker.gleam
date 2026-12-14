@@ -513,7 +513,14 @@ pub fn handle_request_boundary(
   use <- bool.lazy_guard(when: !turn.live(state.activity, id), return: fn() {
     session_shared.answer(state, reply, Error("stale run"))
   })
-  let #(state, refreshed) = case session_switch.apply_pending(state) {
+  // A switch that would hand the turn to another profile's agent is not
+  // carried here: an agent's conversation cannot take over a turn midway,
+  // so the switch stays queued for the turn's end (`session_switch`).
+  let applied = case session_switch.waits_for_turn(state) {
+    True -> #(state, None)
+    False -> session_switch.apply_pending(state)
+  }
+  let #(state, refreshed) = case applied {
     #(state, Some(selection)) -> #(
       session_state.State(..state, history_rewritten: False),
       Ok(loop.Switched(selection)),

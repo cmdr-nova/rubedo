@@ -170,6 +170,24 @@ pub fn runs_agent(
   |> result.unwrap(False)
 }
 
+/// Whether a switch of `info`'s session to the profile `to` would hand its
+/// turns to an external agent it is not on now: `to` is another profile,
+/// and an agent runs it. A turn stays with whoever began it, so such a
+/// switch waits for the turn's end.
+pub fn starts_agent(
+  host: runtime.Runtime,
+  home: String,
+  info: session_info.Info,
+  to: String,
+) -> Bool {
+  to != info.provider
+  && {
+    configuration.named(home, to)
+    |> result.map(agent_run(host, info.id, _))
+    |> result.unwrap(False)
+  }
+}
+
 /// What the agent of `profile` offers a model picker: what it reported the
 /// last time a conversation opened on the profile, and until one has, the
 /// ids the profile's `agent.models` lists. None for a profile no installed

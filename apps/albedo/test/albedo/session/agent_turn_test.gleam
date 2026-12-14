@@ -4,8 +4,9 @@
 //// model loop instead of the agent, rows committed out of order, an agent
 //// started again each turn, history a new conversation is not given, a
 //// restart that resumes what only the agent could continue, requests
-//// outside a turn that reach the agent's stub instead of the fallback, and
-//// an event from outside that gets no recorded answer.
+//// outside a turn that reach the agent's stub instead of the fallback, an
+//// event from outside that gets no recorded answer, and a switch to
+//// another agent's profile that fails the turn it arrives in.
 //// The listener's port and the kernel budget are VM-wide, so it runs in a
 //// VM of its own.
 
@@ -344,6 +345,8 @@ pub fn isolated() -> Nil {
   host_memory.set_kernel_budget(256 * 1024)
   let assert Ok(Nil) = albedo_file.ensure_directory(home <> "/kernels")
   let launch = agent_peer.launch(peer, [])
+  let second = scratch.directory("albedo-agent-peer-")
+  let other = agent_peer.launch(second, [])
   let config =
     json.object([
       #("active", json.string("agent")),
@@ -374,6 +377,26 @@ pub fn isolated() -> Nil {
                   ),
                   #("models", json.array(["small", "large"], json.string)),
                   #("fallback", json.string("plain")),
+                ]),
+              ),
+            ]),
+          ),
+          #(
+            "other",
+            profile([
+              #("extension", json.string("acp")),
+              #("model", json.string("small")),
+              #(
+                "agent",
+                json.object([
+                  #(
+                    "command",
+                    json.array(
+                      [other.executable, ..other.arguments],
+                      json.string,
+                    ),
+                  ),
+                  #("env", json.object([#("PEER_DIR", json.string(second))])),
                 ]),
               ),
             ]),
@@ -615,6 +638,29 @@ pub fn isolated() -> Nil {
   assert count(peer, "session/new") == 1
   io.println("restarted")
 
+  // A switch to another agent's profile that arrives mid-turn waits for the
+  // turn's end: the agent that began the turn finishes it, and the next
+  // turn opens a conversation with the other agent from the transcript.
+  let _ = h.say(a, "python await asyncio.sleep(2); print(5)")
+  process.sleep(400)
+  assert session.switch_model(a.session, "tester", "other", "small") == Ok(True)
+  rest(a, 1200)
+  assert stage(a) == session_info.Idle
+  let assert Ok(carried) = list.last(results(peer))
+  assert !string.contains(carried, "switched this session")
+  let assert [types.User(note), finished, ..] =
+    list.reverse(h.transcript(a)) |> list.map(fn(entry) { entry.input })
+  assert said(finished) == "it printed 5"
+  assert string.contains(note, "from agent/large to other/small")
+  assert agent_peer.methods(second) == []
+  turn(a, "over there")
+  let assert [[_, earlier, "over there"]] = prompts(second)
+  assert string.contains(earlier, "it printed 5")
+  assert string.contains(earlier, "from agent/large to other/small")
+  let assert Ok(last) = list.last(h.transcript(a))
+  assert said(last.input) == "heard over there"
+  io.println("switched agents between turns")
+
   // A switch that takes the session off the agent mid-turn ends the agent's
   // part there: the call's result is stored, the agent is stopped, and the
   // model the session now runs on finishes the turn.
@@ -662,7 +708,7 @@ pub fn isolated() -> Nil {
   session.close(a.session)
   session.close(b.session)
   runtime.stop(host)
-  list.each([workspace, peer], scratch.cleanup)
+  list.each([workspace, peer, second], scratch.cleanup)
 }
 
 /// How far the session's saved conversation read, once a turn's end reached

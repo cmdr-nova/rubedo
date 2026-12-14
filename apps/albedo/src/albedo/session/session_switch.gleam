@@ -1,11 +1,16 @@
 //// Parent-requested model changes, applied only between provider requests.
+//// A change that hands the session to another profile's external agent is
+//// applied only between turns: a model can go on from the transcript
+//// midway through a turn, and an agent's conversation cannot.
 
 import albedo/history/conversation
 import albedo/model_loop/loop
+import albedo/observation/events as view
 import albedo/refusal
 import albedo/runtime
 import albedo/session/session_configure
 import albedo/session/session_history
+import albedo/session/session_provider
 import albedo/session/session_state
 import albedo/session/turn
 import albedo/storage/mail
@@ -37,7 +42,7 @@ pub fn queue(
               provider,
               model,
             )
-          #(state, Ok(True))
+          #(told_waiting(state), Ok(True))
         }
         False -> {
           let #(state, applied) = apply(state, pending)
@@ -53,6 +58,43 @@ pub fn queue(
         }
       }
     }
+  }
+}
+
+/// Whether the queued switch waits for the running turn to end before it
+/// is applied (`session_provider.starts_agent`).
+pub fn waits_for_turn(state: session_state.State(message)) -> Bool {
+  case state.pending_switch {
+    Some(pending) ->
+      session_provider.starts_agent(
+        state.host,
+        state.home,
+        state.info,
+        pending.provider,
+      )
+    None -> False
+  }
+}
+
+/// `state` after telling whoever watches that the switch just queued waits
+/// for the turn's end, when it does.
+fn told_waiting(
+  state: session_state.State(message),
+) -> session_state.State(message) {
+  case state.pending_switch, waits_for_turn(state) {
+    Some(pending), True ->
+      session_state.emit(
+        state,
+        view.note(
+          "daemon",
+          "the switch to "
+            <> pending.provider
+            <> "/"
+            <> pending.model
+            <> " applies when this turn ends: an external agent runs that profile, and a turn stays with whoever began it",
+        ),
+      )
+    _, _ -> state
   }
 }
 

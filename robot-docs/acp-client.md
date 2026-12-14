@@ -265,11 +265,15 @@ stored and before the agent reads it.
   acquired again at the next call. A model switch a parent queued applies there
   too. While the profile still names the agent, the driver asks for the new
   `model` with `session/set_config_option` and does not wait for the answer, and
-  the agent reads the switch note with the python result. A switch to another
-  profile ends the agent's part of the turn: the result is answered, the prompt
-  is cancelled, `session_agent.run` returns `Native`, and `session_run` goes on
-  in `loop.run` from the transcript. A switch to another agent profile fails the
-  turn there.
+  the agent reads the switch note with the python result. A switch to a profile
+  a model runs ends the agent's part of the turn: the result is answered, the
+  prompt is cancelled, `session_agent.run` returns `Native`, and `session_run`
+  goes on in `loop.run` from the transcript. A switch to another profile that an
+  agent runs is not applied at a boundary, in a model's turn either
+  (`session_switch.waits_for_turn`): an agent's conversation cannot take over a
+  turn midway. It stays queued, a note says so when it is queued, and the
+  session applies it as the turn ends, so the next turn opens a conversation
+  with that agent from the transcript.
 - **What joined the turn.** After a python result the driver takes every row
   that joins a running turn. Rows that only ride along (`turn.rides`: a note, a
   shell receipt, a finished job) are appended to the result's text. Rows that
