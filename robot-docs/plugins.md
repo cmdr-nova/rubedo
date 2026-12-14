@@ -346,6 +346,15 @@ behavior.
   list when it returns `Some`. `replay(profile, model, inputs)` refuses a model
   switch whose projected history the profile cannot replay. See
   [model efforts](models.md#profile-effort-and-replay-rules).
+- `AgentPlugin` marks an extension whose saved profiles run their turns through
+  an external agent instead of an upstream. `launch(profile)` returns an
+  `AgentLaunch` with the executable's path, its arguments, the variables added
+  to its environment, and the profile's `mode` and `flavor`, or an error that
+  names what the profile lacks. `extension.agent_launch(extensions, name)`
+  returns the launch of the extension named `name` when it is among
+  `extensions`, so the caller chooses whether disabled extensions count. See
+  [agent launch](settings.md#agent-launch-on-a-profile) for the profile's
+  `agent` object.
 - `KeyEnvironmentPlugin` names the environment variables that may hold an API
   key for an endpoint. The [runtime](../apps/albedo/src/albedo/runtime.gleam)
   composes every declared lookup into one `key_environment.KeyEnvironment`. It
@@ -356,7 +365,8 @@ behavior.
 
 Helpers in
 [extension.gleam](../packages/albedo_sdk/src/albedo_sdk/extension.gleam) collect
-these contributions (`quota_sources`, `profile_model`, and `key_environment`).
+these contributions (`quota_sources`, `profile_model`, `agent_launch`, and
+`key_environment`).
 
 ## Persisted extension settings
 

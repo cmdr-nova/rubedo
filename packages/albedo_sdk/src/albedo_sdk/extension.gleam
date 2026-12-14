@@ -761,6 +761,21 @@ pub type ModelProvider {
   )
 }
 
+/// How to start the external agent a saved profile names, as the profile's
+/// extension read it.
+pub type AgentLaunch {
+  AgentLaunch(
+    /// The path of the agent's program.
+    executable: String,
+    arguments: List(String),
+    /// Variables added to the agent's environment.
+    environment: List(#(String, String)),
+    /// The value of the agent's `mode` option. None keeps the agent's own.
+    mode: Option(String),
+    flavor: profiles.AgentFlavor,
+  )
+}
+
 /// What an extension deletes when a session is deleted: its rows for the
 /// session, inside the delete's transaction.
 pub type Cleaner =
@@ -899,6 +914,10 @@ pub type Plugin {
   /// Model rules for saved profiles that name this extension. Core asks the
   /// installed extension the profile names, enabled or not.
   ProfileModelPlugin(rules: ProfileModel)
+  /// Saved profiles that name this extension run their turns through an
+  /// external agent instead of an upstream. `launch` returns how to start a
+  /// profile's agent, or an error naming what the profile lacks.
+  AgentPlugin(launch: fn(profiles.Provider) -> Result(AgentLaunch, String))
   /// The environment variables that may hold an API key for an endpoint,
   /// given the home and the endpoint. The runtime composes every declared
   /// lookup into one `KeyEnvironment` and passes it to key account readers,
@@ -2721,6 +2740,21 @@ pub fn profile_model(
   |> option.from_result
 }
 
+/// The agent launch of the extension named `extension`, when it is among
+/// `extensions` and runs its profiles through an agent.
+pub fn agent_launch(
+  extensions: List(Extension),
+  extension: String,
+) -> Option(fn(profiles.Provider) -> Result(AgentLaunch, String)) {
+  plugin_payload(extensions, extension, fn(plugin) {
+    case plugin {
+      AgentPlugin(launch) -> Ok(launch)
+      _ -> Error(Nil)
+    }
+  })
+  |> option.from_result
+}
+
 /// Every installed extension's key environment lookup, in registry order,
 /// composed into the value key account readers are given.
 pub fn key_environment(installed: List(Extension)) -> KeyEnvironment {
@@ -3663,6 +3697,7 @@ pub fn plugin_kind(plugin: Plugin) -> String {
     TransferPlugin(_) -> "transfer"
     QuotaPlugin(_) -> "quota"
     ProfileModelPlugin(_) -> "profile_model"
+    AgentPlugin(_) -> "agent"
     KeyEnvironmentPlugin(_) -> "key_environment"
     FollowPlugin(_) -> "follow"
     SchedulePlugin(_) -> "schedule"
