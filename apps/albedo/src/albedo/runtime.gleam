@@ -3,6 +3,7 @@
 import albedo/acp/acp_overlay
 import albedo/composition/composition
 import albedo/composition/extensions
+import albedo/composition/removed
 import albedo/composition/selection
 import albedo/generated/sql/runtime_sql
 import albedo/generated/sql/workspace/worktree_sql
@@ -1937,6 +1938,13 @@ pub fn upstream(
   fast: Bool,
   cyber_access: Option(String),
 ) -> Result(extension.Upstream, UpstreamError) {
+  // A profile of an extension Albedo no longer has says so, instead of
+  // failing on whatever that extension would have answered first.
+  let has = list.map(installed(runtime), fn(item) { item.name })
+  use _ <- result.try(case removed.notice(has, profile, provider) {
+    Some(told) -> Error(Other(told))
+    None -> Ok(Nil)
+  })
   use edge <- result.try(case profile {
     "" -> Ok(None)
     _ ->
