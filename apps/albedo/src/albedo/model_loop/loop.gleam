@@ -420,33 +420,23 @@ fn respond(
   let original_entries = list.reverse(inputs)
   let original = list.map(original_entries, fn(entry) { entry.input })
   let history = prepared.inputs
-  let pinned = Loop(..state, pin: settled(state.pin, original, history))
-  let #(prefix_original, rendered) =
-    model_request.request_entries(
-      original_entries,
-      state.upstream.images,
-      state.rendered,
-    )
-  let #(history_entries, inputs_for_request) =
-    model_request.projected_history(
-      original_entries,
-      original,
-      history,
-      prefix_original,
-      state.upstream.images,
-      rendered,
-    )
-  let request =
-    model_request.rendered_request(
+  let model_request.Built(
+    request:,
+    prefix:,
+    original_view: prefix_original,
+    sent: history_entries,
+    rendered:,
+  ) =
+    model_request.build(
       state.model,
       state.effort,
       state.prepared,
       state.upstream.images,
-      request_prompt(pinned),
-      inputs_for_request,
+      prompt_for(settled(state.pin, original, history), state.prepared),
+      original_entries,
+      prepared,
+      state.rendered,
     )
-  let prefix =
-    model_request.request_prefix(request, prefix_original, prepared.observation)
   use <- bool.lazy_guard(when: reaches_cut(state, prefix), return: fn() {
     use #(state, inputs) <- result.try(plain(read_whole(state, inputs)))
     respond(state, id, inputs, step, prepared)
@@ -2174,37 +2164,18 @@ pub fn rebuild_observed(
       ))
     }
   })
-  let history = prepared.inputs
-  let prompt = prompt_for(settled(pin, original, history), kernel)
-  let #(prefix_original, rendered) =
-    model_request.request_entries(
-      original_entries,
-      upstream.images,
-      python_view.fresh(),
-    )
-  let #(_, view) =
-    model_request.projected_history(
-      original_entries,
-      original,
-      history,
-      prefix_original,
-      upstream.images,
-      rendered,
-    )
-  let request =
-    model_request.rendered_request(
+  let built =
+    model_request.build(
       model,
       effort,
       kernel,
       upstream.images,
-      prompt,
-      view,
+      prompt_for(settled(pin, original, prepared.inputs), kernel),
+      original_entries,
+      prepared,
+      python_view.fresh(),
     )
-  #(
-    request,
-    model_request.request_prefix(request, prefix_original, prepared.observation),
-    prepared.observation,
-  )
+  #(built.request, built.prefix, prepared.observation)
 }
 
 fn summarize(

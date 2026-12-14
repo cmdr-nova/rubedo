@@ -453,7 +453,7 @@ pub fn request_for(
   rendered_request(model, effort, kernel, images, prompt, inputs)
 }
 
-pub fn projected_history(
+fn projected_history(
   entries: List(transcript.Entry),
   original: List(types.Input),
   projected: List(types.Input),
@@ -470,7 +470,7 @@ pub fn projected_history(
   #(matched, view)
 }
 
-pub fn rendered_request(
+fn rendered_request(
   model: String,
   effort: Option(types.Effort),
   kernel: runtime.Prepared,
@@ -491,6 +491,52 @@ pub fn rendered_request(
       effort: effort,
       shared_instructions: prompt.shared,
     ),
+  )
+}
+
+/// A request and what building it read.
+pub type Built {
+  Built(
+    request: types.Request,
+    prefix: requests.Prefix,
+    /// The unprojected history as the model reads it.
+    original_view: List(types.Input),
+    /// The entries the request's history came from, oldest first.
+    sent: List(transcript.Entry),
+    /// Tool output views for the turn's next request to reuse.
+    rendered: python_view.Rendered,
+  )
+}
+
+/// The request `prompt` and `prepared` make of `entries`, oldest first.
+pub fn build(
+  model: String,
+  effort: Option(types.Effort),
+  kernel: runtime.Prepared,
+  images: types.ImageLimits,
+  prompt: Prompt,
+  entries: List(transcript.Entry),
+  prepared: compaction.Prepared,
+  rendered: python_view.Rendered,
+) -> Built {
+  let original = list.map(entries, fn(entry) { entry.input })
+  let #(original_view, rendered) = request_entries(entries, images, rendered)
+  let #(sent, view) =
+    projected_history(
+      entries,
+      original,
+      prepared.inputs,
+      original_view,
+      images,
+      rendered,
+    )
+  let request = rendered_request(model, effort, kernel, images, prompt, view)
+  Built(
+    request,
+    request_prefix(request, original_view, prepared.observation),
+    original_view,
+    sent,
+    rendered,
   )
 }
 
