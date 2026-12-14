@@ -4,7 +4,8 @@
 //// conversation is given comes from the listener's port, which is VM-wide,
 //// so the fixture runs in a VM of its own. A keeper that reused a
 //// conversation it should not, or opened one it need not, shows here as a
-//// request the peer was or was not sent.
+//// request the peer was or was not sent. So does a turn that begins while
+//// the agent still reports on an earlier prompt.
 
 import albedo/acp_client/backoff
 import albedo/acp_client/bridge
@@ -346,6 +347,38 @@ pub fn isolated() -> Nil {
   keeper.close(solo)
   io.println("scratch and retire")
 
+  // A prompt whose turn died still runs in the agent, and what it reports
+  // late would read as the next turn's own. The next turn cancels it and
+  // waits for its answer, so only its own prompt's reports reach it.
+  let seventh = scratch.directory("albedo-keeper-peer-")
+  let patient = keeper.start(process.self())
+  let assert Ok(begun) =
+    keeper.open(patient, spec(host, seventh, resumes, "p", "large"))
+  let abandoned =
+    connection.call(
+      begun.agent,
+      wire.prompt_method,
+      wire.prompt(begun.conversation, [wire.Text("hang")]),
+    )
+  let assert Ok(next) =
+    keeper.open(patient, spec(host, seventh, resumes, "p", "large"))
+  assert next.agent == begun.agent
+  let assert Ok(Ok(stopped)) = process.receive(abandoned, 0)
+  assert decode.run(stopped, wire.stopped())
+    == Ok(wire.Stopped(wire.Cancelled, None))
+  let mine = process.new_subject()
+  connection.listen(next.agent, mine)
+  let answer =
+    connection.call(
+      next.agent,
+      wire.prompt_method,
+      wire.prompt(next.conversation, [wire.Text("hello")]),
+    )
+  let assert Ok(_) = connection.await(answer, 20_000)
+  assert said(mine, []) == ["heard hello"]
+  keeper.close(patient)
+  io.println("drained")
+
   // A profile whose model the agent refuses still learns what the agent
   // offers, since that is reported before any setting is asked for.
   let sixth = scratch.directory("albedo-keeper-peer-")
@@ -358,7 +391,26 @@ pub fn isolated() -> Nil {
   io.println("offers")
 
   runtime.stop(host)
-  list.each([first, second, third, fourth, fifth, sixth], scratch.cleanup)
+  list.each(
+    [first, second, third, fourth, fifth, sixth, seventh],
+    scratch.cleanup,
+  )
+}
+
+/// The text the agent has reported to `events` so far, oldest first.
+fn said(
+  events: process.Subject(connection.Event),
+  seen: List(String),
+) -> List(String) {
+  case process.receive(events, 0) {
+    Error(Nil) -> list.reverse(seen)
+    Ok(connection.Notified(_, params)) ->
+      case decode.run(params, wire.update()) {
+        Ok(#(_, wire.MessageChunk(text))) -> said(events, [text, ..seen])
+        _ -> said(events, seen)
+      }
+    Ok(_) -> said(events, seen)
+  }
 }
 
 fn result_list(address: Result(String, Nil)) -> Result(List(String), Nil) {

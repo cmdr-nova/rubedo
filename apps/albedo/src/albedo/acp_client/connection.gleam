@@ -6,6 +6,7 @@ import albedo/acp_client/jsonrpc
 import albedo_ports
 import albedo_ports/subprocess
 import gleam/bit_array
+import gleam/bool
 import gleam/bytes_tree.{type BytesTree}
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -67,6 +68,7 @@ type Message {
   Notify(method: String, params: Json)
   Answer(frame: StringTree)
   Listen(events: Subject(Event))
+  Quiet(told: Subject(Nil))
   Close
   OwnerDown
   FromPort(albedo_ports.Event)
@@ -81,6 +83,8 @@ type State {
     events: Subject(Event),
     next_id: Int,
     pending: Dict(Int, Reply),
+    /// Who waits for `pending` to empty (`quiet`).
+    waiting: List(Subject(Nil)),
     line: BytesTree,
     line_bytes: Int,
   )
@@ -146,6 +150,17 @@ pub fn listen(connection: Connection, events: Subject(Event)) -> Nil {
   process.send(connection.subject, Listen(events))
 }
 
+/// Tells the returned subject once the agent has answered every request
+/// sent before this call. An agent reports on a prompt before it answers
+/// it, and events are passed on in the order they arrive, so by then
+/// nothing an earlier prompt reported is still on its way. A connection
+/// that ends first tells nothing.
+pub fn quiet(connection: Connection) -> Subject(Nil) {
+  let told = process.new_subject()
+  process.send(connection.subject, Quiet(told))
+  told
+}
+
 /// Ends the agent. Callers that need it gone monitor `pid`.
 pub fn close(connection: Connection) -> Nil {
   process.send(connection.subject, Close)
@@ -189,6 +204,7 @@ fn run(
         events:,
         next_id: 1,
         pending: dict.new(),
+        waiting: [],
         line: bytes_tree.new(),
         line_bytes: 0,
       ))
@@ -217,6 +233,8 @@ fn loop(state: State) -> Nil {
     OwnerDown -> stop(state, "the agent's owner exited")
     Stray -> loop(state)
     Listen(events) -> loop(State(..state, events:))
+    Quiet(told) ->
+      loop(settled(State(..state, waiting: [told, ..state.waiting])))
     Call(method, params, reply) -> {
       let id = state.next_id
       let state =
@@ -280,10 +298,18 @@ fn received(state: State, line: BitArray) -> Nil {
             Ok(value) -> Ok(value)
             Error(rejection) -> Error(Refused(rejection))
           })
-          loop(State(..state, pending: dict.delete(state.pending, id)))
+          loop(settled(State(..state, pending: dict.delete(state.pending, id))))
         }
       }
   }
+}
+
+/// `state` after telling whoever waits for quiet, when no request waits for
+/// its answer.
+fn settled(state: State) -> State {
+  use <- bool.guard(!dict.is_empty(state.pending), state)
+  list.each(state.waiting, process.send(_, Nil))
+  State(..state, waiting: [])
 }
 
 fn stop(state: State, reason: String) -> Nil {

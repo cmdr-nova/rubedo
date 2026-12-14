@@ -10,7 +10,9 @@
 //// another step. A prompt whose last block asks for a summary is answered
 //// `SUMMARY-zq`, or refused while a file `fail-summary` is in its
 //// directory, and refused once for a file `fail-summary-once`, which it
-//// deletes.
+//// deletes. A prompt `hang` is not answered until its conversation is
+//// cancelled: the peer then waits a moment, reports `LATE-zq` and answers
+//// that it was cancelled.
 
 import albedo/acp_client/connection
 import albedo_file
@@ -24,7 +26,7 @@ import gleam/string
 
 const source =
   "
-import json, os, sys, urllib.request
+import json, os, sys, time, urllib.request
 home = os.environ['PEER_DIR']
 def send(message):
     sys.stdout.write(json.dumps(message) + '\\n')
@@ -47,6 +49,7 @@ def keep(conversations):
         json.dump(conversations, kept)
 state = {'model': 'small', 'thought_level': 'low', 'mode': 'default'}
 used = {}
+hanging = {}
 choices = {'model': ['small', 'large'], 'thought_level': ['low', 'high'], 'mode': ['default', 'plan']}
 def options():
     return [{'id': k, 'name': k, 'currentValue': state[k], 'options': [{'value': v, 'name': v} for v in choices[k]]} for k in state]
@@ -92,6 +95,11 @@ for line in sys.stdin:
         else:
             state[p['configId']] = p['value']
             result(i, {'configOptions': options()})
+    elif method == 'session/cancel':
+        if p['sessionId'] in hanging:
+            time.sleep(0.3)
+            chunk(p['sessionId'], 'LATE-zq')
+            result(hanging.pop(p['sessionId']), {'stopReason': 'cancelled'})
     elif method == 'session/prompt':
         session = p['sessionId']
         said = [block.get('text', '') for block in p['prompt'] if block['type'] == 'text']
@@ -126,6 +134,9 @@ for line in sys.stdin:
             ran = json.JSONDecoder().raw_decode(read)[0]
             update(session, {'sessionUpdate': 'tool_call_update', 'toolCallId': 'c1', 'name': 'call_mcp_tool', 'status': 'completed', 'rawInput': given, 'rawOutput': 'x'})
             chunk(session, 'it printed ' + str(ran.get('output', '')).strip())
+        elif last == 'hang':
+            hanging[session] = i
+            continue
         elif last == 'exit':
             sys.exit(2)
         else:

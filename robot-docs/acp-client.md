@@ -76,19 +76,21 @@ Each turn's worker calls `keeper.open(keeper, spec)`. The keeper then:
 1. Replaces the running agent when `spec.launch` differs from the launch it was
    started with. The launch is the executable, its arguments, its environment
    and the session's working folder.
-2. Starts the agent when none runs, sends `initialize`, and refuses an agent
+2. Waits for a running agent to answer every request earlier turns sent it. See
+   [reports of an earlier prompt](#reports-of-an-earlier-prompt).
+3. Starts the agent when none runs, sends `initialize`, and refuses an agent
    that takes no MCP server over HTTP.
-3. Uses the conversation already open when it belongs to `spec.profile`.
+4. Uses the conversation already open when it belongs to `spec.profile`.
    Otherwise it reads the session's saved conversation and, when the profile
    matches and the agent advertises `sessionCapabilities.resume`, sends
    `session/resume` with the MCP address again. An agent that refuses the resume
    gets a new conversation instead.
-4. Opens a new conversation with `session/new` otherwise.
-5. Hands the options the agent reported for the conversation to `spec.offered`,
+5. Opens a new conversation with `session/new` otherwise.
+6. Hands the options the agent reported for the conversation to `spec.offered`,
    which records [what the agent offers](models.md#what-the-agent-reported) for
    the profile. This comes before any setting is sent, so a turn whose model the
    agent refuses still learns the list.
-6. Sends `session/set_config_option` for each setting that differs
+7. Sends `session/set_config_option` for each setting that differs
    (`options.changes`), one at a time, reading the options the agent reports
    back and handing each report to `spec.offered` too.
 
@@ -106,6 +108,22 @@ While the keeper readies the agent it refuses the agent's requests and drops its
 notifications. After a turn the agent's events still go to that turn's worker,
 which is gone, so they are dropped until the next `open` takes them back. A
 request the agent makes between turns is therefore not answered.
+
+### Reports of an earlier prompt
+
+A prompt can outlive its turn: `end_turn()`, Stop and leaving the agent cancel
+it and wait two seconds for its answer, and a worker that was killed sent no
+cancel at all. A `session/update` names its conversation and not its prompt, so
+a report that arrives late would read as the next turn's own text.
+
+An agent sends every report of a prompt before it answers the prompt, and the
+connection passes events on in the order they arrive. So `keeper.open` asks the
+connection to say when no request waits for its answer (`connection.quiet`), and
+takes the agent's events itself meanwhile, which drops them. An agent that is
+not quiet after 250 ms is sent `session/cancel` for the session's conversation
+and given ten seconds. One that still has not answered is ended, and the turn
+starts another agent that resumes the conversation: a new process cannot report
+on the old one's prompt.
 
 ## Conversation storage
 
@@ -394,8 +412,6 @@ process and resumes the saved conversation.
 - It does not read history a `/shake` rewrote. The agent keeps what it was sent.
 - Permission requests are answered with the `allow_once` option
   (`driver.allow_once`).
-- Reports of a prompt the agent was cancelled out of can arrive after the wait
-  for its answer ran out, and are then stored by the session's next turn.
 
 ## Check it live
 

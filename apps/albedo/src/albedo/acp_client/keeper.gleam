@@ -37,6 +37,13 @@ const conversation_wait_ms = 120_000
 
 const option_wait_ms = 30_000
 
+/// How long an agent that already answered everything may take to say so.
+const quiet_wait_ms = 250
+
+/// How long an agent may take to answer a prompt it was cancelled out of
+/// before the next turn gives it up and starts another.
+const drain_wait_ms = 10_000
+
 /// What a turn asks of the session's agent.
 pub type Spec {
   Spec(
@@ -383,12 +390,13 @@ fn heard(state: State, event: connection.Event) -> Nil {
 
 fn opened(state: State, spec: Spec) -> #(State, Result(Opened, String)) {
   let state = case state.running {
-    Some(running) if running.launch != spec.launch -> {
-      process.demonitor_process(running.down)
-      connection.close(running.agent)
-      State(..state, running: None)
-    }
-    _ -> state
+    Some(running) if running.launch != spec.launch -> replaced(state, running)
+    Some(running) ->
+      case drained(state, running) {
+        True -> state
+        False -> replaced(state, running)
+      }
+    None -> state
   }
   case started(state, spec) {
     Error(why) -> #(State(..state, running: None), Error(why))
@@ -423,6 +431,82 @@ fn opened(state: State, spec: Spec) -> #(State, Result(Opened, String)) {
           #(State(..state, running: None), Error(why))
         }
       }
+  }
+}
+
+/// `state` without its agent, which is ended: the next step starts another.
+fn replaced(state: State, running: Running) -> State {
+  process.demonitor_process(running.down)
+  connection.close(running.agent)
+  State(..state, running: None)
+}
+
+/// Whether the agent has answered everything earlier turns asked of it. A
+/// prompt that was cancelled, or whose turn was killed, can still be
+/// reporting: nothing in a report says which prompt it belongs to, but
+/// every report of a prompt comes before its answer. So the next turn
+/// waits for those answers, with the keeper taking the reports, and its
+/// own prompt then hears only its own. A prompt nobody cancelled is
+/// cancelled here. False for an agent that does not answer in time.
+fn drained(state: State, running: Running) -> Bool {
+  connection.listen(running.agent, state.events)
+  let quiet = connection.quiet(running.agent)
+  case hushed(state, running, quiet, quiet_wait_ms) {
+    True -> True
+    False -> {
+      case running.held {
+        Some(held) ->
+          connection.notify(
+            running.agent,
+            wire.cancel_method,
+            wire.cancel(held.conversation.id),
+          )
+        None -> Nil
+      }
+      hushed(state, running, quiet, drain_wait_ms)
+    }
+  }
+}
+
+type Hush {
+  Hushed
+  Stirred(connection.Event)
+  Lost
+}
+
+/// Waits `timeout_ms` for `quiet`, dropping what the agent reports
+/// meanwhile and refusing what it asks.
+fn hushed(
+  state: State,
+  running: Running,
+  quiet: Subject(Nil),
+  timeout_ms: Int,
+) -> Bool {
+  hushed_until(state, running, quiet, albedo_clock.monotonic_ms() + timeout_ms)
+}
+
+fn hushed_until(
+  state: State,
+  running: Running,
+  quiet: Subject(Nil),
+  deadline_ms: Int,
+) -> Bool {
+  let received =
+    process.new_selector()
+    |> process.select_map(quiet, fn(_) { Hushed })
+    |> process.select_map(state.events, Stirred)
+    |> process.select_specific_monitor(state.owner_down, fn(_) { Lost })
+    |> process.selector_receive(int.max(
+      0,
+      deadline_ms - albedo_clock.monotonic_ms(),
+    ))
+  case received {
+    Ok(Hushed) -> True
+    Ok(Stirred(connection.Ended(_))) | Ok(Lost) | Error(Nil) -> False
+    Ok(Stirred(event)) -> {
+      heard(State(..state, running: Some(running)), event)
+      hushed_until(state, running, quiet, deadline_ms)
+    }
   }
 }
 
