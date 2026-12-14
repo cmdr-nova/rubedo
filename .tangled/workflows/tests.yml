@@ -20,6 +20,8 @@ environment:
   # host turns those syncs into multi-second stalls. Their scratch lives in RAM.
   TMPDIR: '/dev/shm'
   ALBEDO_TEST_TMP: '/dev/shm/albedo-tests'
+  # Keep Go compiler and linker output off the daemon tests' shared tmpfs.
+  GOTMPDIR: '/workspace'
   # Go's caches live outside the checkout so treefmt and gleam never walk them.
   GOCACHE: '/workspace/.cache/go-build'
   GOMODCACHE: '/workspace/.cache/go-mod'

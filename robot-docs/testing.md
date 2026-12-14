@@ -424,7 +424,9 @@ The full gate runs unit suites together, then the web check, Go end-to-end
 suite, and Python end-to-end suite one at a time. The selected local gate runs
 its suites together. CI's [tests](../.tangled/workflows/tests.yml) and
 [e2e](../.tangled/workflows/e2e.yml) workflows put `TMPDIR` and
-`ALBEDO_TEST_TMP` under `/dev/shm`, so scratch files use the same memory.
+`ALBEDO_TEST_TMP` under `/dev/shm`, so scratch files use the same memory. The
+unit workflow sets `GOTMPDIR` to `/workspace` so Go builds use disk space while
+daemon tests use the shared memory filesystem.
 
 Do not let a test start background work that it does not check. For example,
 [dev-proxy.test.mjs](../web/scripts/dev-proxy.test.mjs) loads only the server
