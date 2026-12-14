@@ -10,6 +10,7 @@ import albedo/model_loop/tool_step
 import albedo/observation/context_snapshot
 import albedo/observation/events
 import albedo/runtime
+import albedo/runtime/clip_cost
 import albedo/session/session_agent
 import albedo/session/session_history
 import albedo/session/session_provider
@@ -538,10 +539,10 @@ pub fn start(
     turn.Turn(..) -> session_submission.membership(state, run_id)
     _ -> state
   }
-  // Only a turn reaches the agent: a compaction or a summary is albedo's own
-  // request, whoever runs the turns.
+  // A turn and a compaction reach the agent, which writes the summaries of
+  // the history it holds. A branch summary is refused before it gets here.
   let #(state, agent) = case driver, work {
-    Agent(choice), turn.Turn(..) -> {
+    Agent(choice), turn.Turn(..) | Agent(choice), turn.Compaction(..) -> {
       let #(state, keeper) = session_agent.keeper(state)
       #(state, Some(#(choice, keeper)))
     }
@@ -780,6 +781,22 @@ fn agent_turn(
     },
     quieted: worker.quieted,
     unquiet: worker.unquiet,
+    upstream: worker.upstream,
+    compacting: worker.report_compacting,
+    observed: fn(request, observation, compacted) {
+      worker.record_context(
+        worker.profile,
+        worker.upstream.protocol,
+        clip_cost.route(
+          worker.upstream.endpoint,
+          worker.model,
+          worker.upstream.images,
+        ),
+        request,
+        observation,
+        compacted,
+      )
+    },
     drain_steering: drain,
     // A shell command's receipt is delivered once the agent is sent it, as
     // `delivery_client` settles it for a model request.
@@ -815,36 +832,17 @@ fn execute_work(
   }
   case work {
     turn.Compaction(..) ->
-      loop.compact(worker, given)
+      case agent {
+        Some(agent) -> session_agent.compact(agent, given)
+        None -> loop.compact(worker, given)
+      }
       |> result.map_error(loop.RunFailed)
       |> result.replace(None)
     // The session opens the turn once its inputs are committed; the
     // history read then is at least that commit's.
     turn.Turn(..) ->
       case turn.await_open(stop), history, agent {
-        Some(upper), _, Some(agent) ->
-          case session_agent.run(agent, upper) {
-            Ok(session_agent.Done(answer)) -> Ok(answer)
-            // The session's turns are a model's now: the loop goes on
-            // from the transcript, as it does after any switch.
-            Ok(session_agent.Native(selected, step)) ->
-              loop.run(
-                loop.Loop(
-                  ..worker,
-                  model: selected.model,
-                  effort: selected.effort,
-                  profile: selected.profile,
-                  upstream: selected.upstream,
-                  reported: None,
-                  warned_small: False,
-                  window: None,
-                ),
-                worker.run_id,
-                selected.inputs,
-                step,
-              )
-            Error(failure) -> Error(failure)
-          }
+        Some(upper), _, Some(agent) -> agent_work(worker, agent, upper)
         Some(_), Given(inputs), None ->
           loop.run(worker, worker.run_id, inputs, 0)
         Some(upper), ThroughOpening, None -> {
@@ -894,6 +892,36 @@ fn execute_work(
       )
       Ok(None)
     }
+  }
+}
+
+/// A turn its session's agent runs. A switch that takes the session to a
+/// profile the agent does not run hands the turn to the model loop, which
+/// goes on from the transcript as it does after any switch.
+fn agent_work(
+  worker: loop.Loop,
+  agent: session_agent.Turn,
+  upper: Int,
+) -> Result(Option(String), loop.Failure) {
+  case session_agent.run(agent, upper) {
+    Ok(session_agent.Done(answer)) -> Ok(answer)
+    Ok(session_agent.Native(selected, step)) ->
+      loop.run(
+        loop.Loop(
+          ..worker,
+          model: selected.model,
+          effort: selected.effort,
+          profile: selected.profile,
+          upstream: selected.upstream,
+          reported: None,
+          warned_small: False,
+          window: None,
+        ),
+        worker.run_id,
+        selected.inputs,
+        step,
+      )
+    Error(failure) -> Error(failure)
   }
 }
 

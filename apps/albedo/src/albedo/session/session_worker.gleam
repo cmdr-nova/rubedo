@@ -699,9 +699,17 @@ fn compact(
       Some(_) -> Error("session must be idle to compact")
       None -> Ok(Nil)
     })
-    use _ <- result.try(native_history(state))
     use #(state, kernel, client) <- result.try(
       session_shared.prepare_submission(state),
+    )
+    // A session an agent runs compacts through it: the agent holds the
+    // history and writes its summaries.
+    use driver <- result.try(
+      session_provider.configured_agent(state.host, state.home, state.info)
+      |> result.map(fn(agent) {
+        option.map(agent, session_run.Agent)
+        |> option.unwrap(session_run.ModelLoop)
+      }),
     )
     use strategy <- result.try(case runtime.compaction_name(kernel) {
       Some(strategy) -> Ok(strategy)
@@ -727,7 +735,7 @@ fn compact(
         })
       }),
     )
-    Ok(#(state, kernel, client, strategy, history, run_id))
+    Ok(#(state, kernel, client, driver, strategy, history, run_id))
   }
   case prepared {
     Error(error) -> {
@@ -741,7 +749,7 @@ fn compact(
         )
       actor.continue(state)
     }
-    Ok(#(state, kernel, client, strategy, history, run_id)) ->
+    Ok(#(state, kernel, client, driver, strategy, history, run_id)) ->
       actor.continue(session_shared.start_worker(
         state,
         kernel,
@@ -752,7 +760,7 @@ fn compact(
           reply,
           turn.CompactionReport(..report, effective_strategy: Some(strategy)),
         ),
-        session_run.ModelLoop,
+        driver,
         run_id,
         signals,
       ))
@@ -938,14 +946,14 @@ pub fn persist_compaction(
   }
 }
 
-/// Refuses work that summarizes the session's history with its own model
-/// when an external agent runs its turns: no model of the session's reads
-/// that history, and handing a summary to the agent is not built.
+/// Refuses a branch summary for a session an external agent runs: the rows
+/// a rewind removes would be summarized by the session's own model, and it
+/// has none. A compaction goes through the agent instead (`compact`).
 fn native_history(state: State(message)) -> Result(Nil, String) {
   use <- bool.guard(
     when: session_provider.runs_agent(state.host, state.home, state.info),
     return: Error(
-      "this session's turns run through an external agent, whose history albedo cannot compact or summarize yet",
+      "this session's turns run through an external agent, which does not summarize a branch yet; rewind without a summary",
     ),
   )
   Ok(Nil)

@@ -11,12 +11,16 @@ import albedo/acp_client/driver
 import albedo/acp_client/keeper.{type Keeper}
 import albedo/acp_client/options
 import albedo/acp_client/prompt
+import albedo/context/provider_request
 import albedo/history/conversation
 import albedo/kernel/result_view
 import albedo/model_loop/loop.{type Failure, RunFailed}
+import albedo/model_loop/model_request
 import albedo/model_loop/tool_step.{type ToolStep}
+import albedo/observation/events as view
 import albedo/observation/stream_trace
 import albedo/runtime
+import albedo/session/agent_handoff
 import albedo/session/session_history
 import albedo/session/session_provider.{type AgentChoice, AgentChoice}
 import albedo/session/session_state.{type State}
@@ -26,9 +30,14 @@ import albedo/storage/requests
 import albedo_env
 import albedo_env/log
 import albedo_model as types
+import albedo_model/size
+import albedo_sdk/compaction
 import albedo_sdk/context_block
+import albedo_sdk/extension
+import albedo_sdk/hook
 import albedo_sdk/profiles
 import albedo_sdk/transcript
+import gleam/bool
 import gleam/erlang/process.{type Subject}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -93,6 +102,15 @@ pub type Turn {
     drain_steering: fn(Bool) -> Result(turn.Joined, String),
     /// Told what the agent was sent, as it is sent.
     sent: fn(List(types.Input)) -> Nil,
+    /// The upstream of the agent's profile, which sends nothing: the route
+    /// the history's sizes are estimated for.
+    upstream: extension.Upstream,
+    /// Told how a fold of the history goes, for whoever watches the turn.
+    compacting: fn(compaction.ProgressUpdate) -> Nil,
+    /// Records what the agent's conversation holds for the context
+    /// inspector: the request albedo would hand a new conversation, what
+    /// the strategy observed preparing it, and whether it just folded.
+    observed: fn(types.Request, Option(compaction.Observation), Bool) -> Nil,
   )
 }
 
@@ -183,41 +201,32 @@ fn converse(
   use #(arguments, system) <- result.try(
     launch(turn, instructions, context) |> result.map_error(RunFailed),
   )
-  let choice = turn.choice
-  let opened =
-    keeper.open(
-      turn.keeper,
-      keeper.Spec(
-        ledger: runtime.ledger(turn.tools.host),
-        session: turn.session,
-        profile: turn.profile,
-        launch: connection.Launch(
-          choice.executable,
-          arguments,
-          choice.environment,
-          turn.cwd,
-        ),
-        system:,
-        wanted: options.wanted(
-          choice.model,
-          option.map(choice.effort, types.effort_name),
-          choice.mode,
-        ),
-      ),
+  let spec = spec(turn, arguments, system)
+  use opened <- result.try(open(turn, spec))
+  use read <- result.try(
+    session_history.opening(
+      runtime.ledger(turn.tools.host),
+      turn.session,
+      turn.profile,
+      turn.protocol,
+      upper,
+      None,
+      None,
     )
-  use opened <- result.try(case opened {
-    Ok(opened) -> Ok(opened)
-    Error(keeper.Stopped) -> Error(RunFailed("cancelled"))
-    Error(keeper.Failed(why)) -> Error(RunFailed(why))
-  })
-  use earlier <- result.try(
-    lead(turn, opened, instructions, upper) |> result.map_error(RunFailed),
+    |> result.map_error(RunFailed),
   )
-  case prompt.blocks(list.append(turn.inputs, added), opened.about.pictures) {
+  let before = without(read.entries, list.reverse(turn.inputs)) |> list.reverse
+  let from = handoff(turn, spec, instructions)
+  use Handed(opened, earlier, shown) <- result.try(handed(from, opened, before))
+  let own = list.append(turn.inputs, added)
+  let holds = request(from, shown, own)
+  turn.observed(holds, shown.observation, shown.compacted)
+  case prompt.blocks(own, opened.about.pictures) {
     [] -> Error(RunFailed("the turn opened with nothing to send its agent"))
     said -> {
       turn.sent(turn.inputs)
       let left = process.new_subject()
+      let reports = process.new_subject()
       let ended =
         driver.run(
           driver.AgentTurn(
@@ -225,16 +234,15 @@ fn converse(
             conversation: opened.conversation,
             token: opened.token,
             server: agent_file.server,
-            model: choice.model,
+            model: turn.choice.model,
             pictures: opened.about.pictures,
             prompt: prompt.led(opened.unsaid, earlier, said),
             tools: turn.tools,
             taken: fn() { keeper.told(turn.keeper) },
-            recorded: fn(asked_ms, answered_ms, used) {
-              request(turn, asked_ms, answered_ms, used)
-            },
+            recorded: from.recorded(requests.Turn),
             context: fn(used, size) {
               keeper.reported(turn.keeper, Context(used, size))
+              process.send(reports, Context(used, size))
             },
             permit: driver.allow_once,
             refresh: fn() { boundary(turn, left) },
@@ -249,6 +257,12 @@ fn converse(
           ),
         )
       settle(turn)
+      // The agent's last report is what its conversation holds now.
+      case newest(reports, None) {
+        Some(context) ->
+          turn.observed(holds, Some(sized(shown.observation, context)), False)
+        None -> Nil
+      }
       case ended, process.receive(left, 0) {
         Ok(driver.Finished(answer)), _ -> Ok(Done(answer))
         Ok(driver.Left), Ok(selection) -> Ok(Native(selection, 1))
@@ -258,6 +272,88 @@ fn converse(
       }
     }
   }
+}
+
+/// What the session's agent is opened with for this run.
+fn spec(turn: Turn, arguments: List(String), system: String) -> keeper.Spec {
+  let choice = turn.choice
+  keeper.Spec(
+    ledger: runtime.ledger(turn.tools.host),
+    session: turn.session,
+    profile: turn.profile,
+    launch: connection.Launch(
+      choice.executable,
+      arguments,
+      choice.environment,
+      turn.cwd,
+    ),
+    system:,
+    wanted: options.wanted(
+      choice.model,
+      option.map(choice.effort, types.effort_name),
+      choice.mode,
+    ),
+  )
+}
+
+/// Folds the session's history now, as `/compact` asks, with the agent as
+/// the summarizer. `history` is the transcript, newest first. A fold that
+/// was saved retires the agent's conversation: the turns it holds are
+/// folded, so the session's next turn opens a new one from what the fold
+/// left. Nothing is sent as a turn.
+pub fn compact(
+  turn: Turn,
+  history: List(transcript.Entry),
+) -> Result(Nil, String) {
+  use _ <- result.try(compaction.require(
+    turn.tools.publish(view.Checkpoint),
+    "cancelled",
+  ))
+  let instructions = runtime.instructions(turn.tools.prepared)
+  let context =
+    runtime.context(turn.tools.prepared)
+    |> list.map(context_block.render)
+    |> string.join("\n\n")
+  use #(arguments, system) <- result.try(launch(turn, instructions, context))
+  let spec = spec(turn, arguments, system)
+  use opened <- result.try(
+    open(turn, spec) |> result.map_error(loop.failure_message),
+  )
+  let from = handoff(turn, spec, instructions)
+  let entries = list.reverse(history)
+  use shown <- result.try(agent_handoff.prepare(
+    from.handoff,
+    opened,
+    entries,
+    hook.Manual,
+  ))
+  // The projection keeps a verbatim tail, so everything before the shared
+  // suffix is what the strategy's replacement stands in for.
+  let original = list.map(entries, fn(entry) { entry.input })
+  let suffix = compaction.common_suffix(original, shown.inputs)
+  let evicted = list.length(original) - suffix
+  let _published = case shown.compacted || evicted > 0 {
+    True ->
+      turn.tools.publish(view.Compacted(
+        shown.observation,
+        evicted,
+        model_request.display_text(list.take(
+          shown.inputs,
+          list.length(shown.inputs) - suffix,
+        )),
+      ))
+    False ->
+      turn.tools.publish(view.note(
+        "daemon",
+        "history already fits; nothing new to compact",
+      ))
+  }
+  turn.observed(request(from, shown, []), shown.observation, shown.compacted)
+  case shown.compacted && !opened.fresh {
+    True -> keeper.retire(turn.keeper, spec.ledger, turn.session)
+    False -> Nil
+  }
+  Ok(Nil)
 }
 
 /// Says how far the transcript went when the turn left the conversation:
@@ -280,11 +376,12 @@ fn provider(choice: AgentChoice) -> String {
   "acp:" <> choice.executable
 }
 
-/// Records one prompt the agent answered as a provider request of the turn,
+/// Records one prompt the agent answered as a provider request of the run,
 /// with the tokens the agent reported and no price, since an agent names
 /// none. Answers the row's id, or None when it could not be written.
-fn request(
+fn recorded(
   turn: Turn,
+  kind: requests.Kind,
   asked_ms: Int,
   answered_ms: Int,
   used: types.Usage,
@@ -294,7 +391,7 @@ fn request(
       runtime.ledger(turn.tools.host),
       requests.Call(
         session: turn.session,
-        kind: requests.Turn,
+        kind:,
         profile: turn.profile,
         provider: provider(turn.choice),
         account: None,
@@ -367,58 +464,221 @@ fn launch(
   }
 }
 
-/// What goes ahead of the turn's own rows. A conversation that holds none
-/// of the session's turns is given them, as the compaction strategy's saved
-/// state makes of the history, without compacting. One that holds them is
-/// given the rows written since it last read the transcript.
-fn lead(
-  turn: Turn,
+/// What a run needs to prepare the session's history for its agent, and the
+/// recorder its requests are written with.
+type From {
+  From(
+    turn: Turn,
+    spec: keeper.Spec,
+    handoff: agent_handoff.Handoff,
+    recorded: fn(requests.Kind) -> fn(Int, Int, types.Usage) -> Option(Int),
+  )
+}
+
+fn handoff(turn: Turn, spec: keeper.Spec, instructions: String) -> From {
+  let recorded = fn(kind) {
+    fn(asked_ms, answered_ms, used) {
+      recorded(turn, kind, asked_ms, answered_ms, used)
+    }
+  }
+  From(
+    turn:,
+    spec:,
+    handoff: agent_handoff.Handoff(
+      host: turn.tools.host,
+      kernel: turn.tools.prepared,
+      keeper: turn.keeper,
+      spec:,
+      session: turn.session,
+      profile: turn.profile,
+      model: turn.choice.model,
+      // The history reaches the agent as text, so a strategy that would
+      // render part of it as pictures is shown a route that takes none.
+      upstream: extension.Upstream(
+        ..turn.upstream,
+        images: types.ImageLimits(..turn.upstream.images, max_images: Some(0)),
+      ),
+      instructions:,
+      publish: turn.tools.publish,
+      compacting: turn.compacting,
+      recorded: recorded(requests.Summarizer),
+    ),
+    recorded:,
+  )
+}
+
+/// Readies the session's agent, for a worker that may be stopped meanwhile.
+fn open(turn: Turn, spec: keeper.Spec) -> Result(keeper.Opened, Failure) {
+  case keeper.open(turn.keeper, spec) {
+    Ok(opened) -> Ok(opened)
+    Error(keeper.Stopped) -> Error(RunFailed("cancelled"))
+    Error(keeper.Failed(why)) -> Error(RunFailed(why))
+  }
+}
+
+/// The conversation a turn runs in, what goes ahead of the turn's own rows
+/// there, and the session's history as its strategy shows it.
+type Handed {
+  Handed(
+    opened: keeper.Opened,
+    lead: Option(String),
+    shown: compaction.Prepared,
+  )
+}
+
+/// Prepares the history before the turn, oldest first, as the session's
+/// compaction strategy shows it, folding first when a fold is due. A
+/// conversation that holds none of the session's turns is given that. One
+/// that holds them goes on, with the rows written since it last read the
+/// transcript, unless a fold was just saved: the turns it holds are folded
+/// then, so it is retired and a new conversation is given what the fold
+/// left. A fold that failed leaves the conversation in use, and the person
+/// is told.
+fn handed(
+  from: From,
   opened: keeper.Opened,
-  instructions: String,
-  upper: Int,
-) -> Result(Option(String), String) {
-  let host = turn.tools.host
-  use read <- result.try(session_history.opening(
-    runtime.ledger(host),
-    turn.session,
-    turn.profile,
-    turn.protocol,
-    upper,
-    None,
-    None,
-  ))
-  let before = without(read.entries, list.reverse(turn.inputs))
-  case opened.fresh, opened.through {
-    True, _ ->
-      case request_inputs(list.reverse(before)) {
-        [] -> Ok(None)
-        history ->
+  before: List(transcript.Entry),
+) -> Result(Handed, Failure) {
+  let turn = from.turn
+  let unfolded =
+    compaction.Prepared(
+      list.map(before, fn(entry) { entry.input }),
+      None,
+      False,
+      0,
+    )
+  use <- bool.guard(before == [], Ok(Handed(opened, None, unfolded)))
+  let prepared =
+    agent_handoff.prepare(from.handoff, opened, before, hook.Automatic)
+  case prepared, opened.fresh {
+    Ok(shown), True -> Ok(Handed(opened, earlier(before, shown), shown))
+    Ok(shown), False if shown.compacted -> {
+      keeper.retire(turn.keeper, from.spec.ledger, turn.session)
+      let _told =
+        turn.tools.publish(view.note(
+          "compaction",
+          "the session's history was folded; its agent goes on in a new conversation that starts from the fold",
+        ))
+      use opened <- result.map(open(turn, from.spec))
+      Handed(opened, earlier(before, shown), shown)
+    }
+    Ok(shown), False -> Ok(Handed(opened, since(before, opened), shown))
+    Error(why), fresh -> {
+      log.warning(
+        "session "
+        <> turn.session
+        <> " kept its history unfolded for its agent: "
+        <> why,
+      )
+      let _told =
+        turn.tools.publish(view.note(
+          "compaction",
+          "the session's history was not compacted for its agent: " <> why,
+        ))
+      case fresh {
+        False -> Ok(Handed(opened, since(before, opened), unfolded))
+        // A new conversation still has to be told the history: as the
+        // strategy's saved state shows it, without folding.
+        True ->
           runtime.project_view_scoped(
-            host,
+            turn.tools.host,
             turn.tools.prepared,
             turn.choice.model,
-            types.protocol_name(turn.protocol) <> "::" <> turn.choice.model,
-            None,
-            instructions,
-            history,
+            provider_request.request_source(
+              from.handoff.upstream,
+              turn.choice.model,
+            ),
+            Some(from.handoff.upstream),
+            from.handoff.instructions,
+            unfolded.inputs,
             None,
             None,
           )
-          |> result.map(fn(view) { prompt.history(view.inputs) })
+          |> result.map(fn(shown) {
+            Handed(opened, earlier(before, shown), shown)
+          })
+          |> result.map_error(RunFailed)
       }
-    False, Some(through) ->
-      list.take_while(before, fn(entry) {
-        case entry.source {
-          Some(transcript.SourceRef(seq:, ..)) -> seq > through
-          None -> False
-        }
-      })
-      |> list.reverse
-      |> request_inputs
-      |> prompt.since
-      |> Ok
-    // A conversation saved before turns recorded how far it read.
-    False, None -> Ok(None)
+    }
+  }
+}
+
+/// The session's earlier turns as its strategy shows them, as text for a
+/// conversation that holds none of them.
+fn earlier(
+  before: List(transcript.Entry),
+  shown: compaction.Prepared,
+) -> Option(String) {
+  provider_request.match_entries(before, shown.inputs)
+  |> request_inputs
+  |> prompt.history
+}
+
+/// The rows written since the conversation last read the transcript, as
+/// text. None for one saved before turns recorded how far they read.
+fn since(
+  before: List(transcript.Entry),
+  opened: keeper.Opened,
+) -> Option(String) {
+  use through <- option.then(opened.through)
+  list.filter(before, fn(entry) {
+    case entry.source {
+      Some(transcript.SourceRef(seq:, ..)) -> seq > through
+      None -> False
+    }
+  })
+  |> request_inputs
+  |> prompt.since
+}
+
+/// The request albedo would hand a new conversation now: the agent's
+/// instructions, the python tool, the history as `shown`, and `own`, the
+/// rows the run adds. It is what the context inspector reads.
+fn request(
+  from: From,
+  shown: compaction.Prepared,
+  own: List(types.Input),
+) -> types.Request {
+  let turn = from.turn
+  provider_request.request_for(
+    turn.choice.model,
+    turn.choice.effort,
+    turn.tools.prepared,
+    types.any_images,
+    provider_request.kernel_prompt(turn.tools.prepared),
+    result_view.fresh(),
+    provider_request.stamped_entries(list.append(shown.inputs, own), None),
+  )
+}
+
+/// `observation` with the agent's own report as the conversation's size.
+fn sized(
+  observation: Option(compaction.Observation),
+  context: agent_conversations.Context,
+) -> compaction.Observation {
+  let size = Some(size.total([size.Measured(context.used, size.ReportedUsage)]))
+  case observation {
+    Some(observation) -> compaction.Observation(..observation, size:)
+    None ->
+      compaction.Observation(
+        strategy: "none",
+        status: "not_needed",
+        source: "the agent's report of its conversation",
+        history_source: "the session's transcript; the agent keeps its own copy",
+        trigger_tokens: None,
+        input_limit_tokens: Some(context.size),
+        size:,
+        before_items: None,
+        after_items: None,
+      )
+  }
+}
+
+/// The last value waiting on `reports`.
+fn newest(reports: Subject(a), seen: Option(a)) -> Option(a) {
+  case process.receive(reports, 0) {
+    Ok(report) -> newest(reports, Some(report))
+    Error(Nil) -> seen
   }
 }
 
