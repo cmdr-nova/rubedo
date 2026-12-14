@@ -27,10 +27,12 @@ import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/process
 import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 import gleam/string
 import qcheck
 
@@ -481,6 +483,117 @@ pub fn a_refresh_reaches_no_private_endpoint_a_public_server_named_test() -> Nil
     == #(Some("signed_in"), Some("token"), Some("refresh"))
 }
 
+/// A refresh refused with `invalid_client` says the client albedo
+/// registered is gone, so its registration goes with the sign-in and the
+/// next sign-in registers again; `invalid_grant` leaves the registration.
+pub fn an_unknown_client_takes_its_registration_with_it_test() -> Nil {
+  let url = "http://127.0.0.1/mcp"
+  let registration =
+    obj([
+      #("issuer", dynamic.string("http://127.0.0.1/as")),
+      #("redirectUri", dynamic.string("http://127.0.0.1:33418/callback")),
+      #("clientId", dynamic.string("registered")),
+    ])
+  let seen = process.new_subject()
+  list.each(["401:invalid_client", "400:invalid_grant"], fn(answer) {
+    use home <- with_temp_home("refresh_unknown_client")
+    use endpoint <- with_token_endpoint(home, "answer:" <> answer)
+    let record =
+      obj([
+        #("resource", dynamic.string(url)),
+        #("state", dynamic.string("signed_in")),
+        #("access", dynamic.string("token")),
+        #("expires", dynamic.int(0)),
+        #("refresh", dynamic.string("refresh")),
+        #("tokenEndpoint", dynamic.string(endpoint)),
+        #("issuer", dynamic.string("http://127.0.0.1/as")),
+        #("clientId", dynamic.string("registered")),
+        #("registration", registration),
+      ])
+    write_creds(
+      home,
+      obj([#("mcp", obj([#("docs", obj([#("oauth", record)]))]))]),
+    )
+    configure_docs(home, url)
+    let assert Error(_) = oauth.access(home, "docs", url, None)
+    let assert Ok(servers) = credentials.mcp_secrets(home)
+    let assert Ok(secrets) = dict.get(servers, "docs")
+    let kept =
+      decode.run(secrets, decode.at(["oauth", "registration"], decode.dynamic))
+      |> result.is_ok
+    process.send(seen, #(answer, kept, saved_tokens(home).2))
+  })
+  let outcomes =
+    list.map([Nil, Nil], fn(_) {
+      let assert Ok(outcome) = process.receive(seen, 0)
+      outcome
+    })
+  assert outcomes
+    == [
+      #("401:invalid_client", False, None),
+      #("400:invalid_grant", True, None),
+    ]
+}
+
+/// A refresh refused with `invalid_client` drops only the registration it
+/// used: one for another client, saved while the refresh was in flight,
+/// stays for the next sign-in.
+pub fn a_refused_client_takes_only_its_own_registration_test() -> Nil {
+  let url = "http://127.0.0.1/mcp"
+  use home <- with_temp_home("refresh_registered")
+  use endpoint <- with_token_endpoint(home, "registered:401:invalid_client")
+  write_bound_sign_in(home, url, "https://one.example", 0, endpoint)
+  assert oauth.access(home, "docs", url, Some("token"))
+    == Error("the saved sign-in expired; sign in again")
+  let assert Ok(servers) = credentials.mcp_secrets(home)
+  let assert Ok(secrets) = dict.get(servers, "docs")
+  assert decode.run(
+      secrets,
+      decode.at(["oauth", "registration", "clientId"], decode.string),
+    )
+    == Ok("new-cid")
+}
+
+/// Only a refresh refused with `invalid_grant` (400) or `invalid_client` (400
+/// or 401) means the grant or the client is gone (RFC 6749 section 5.2), so
+/// the server needs a sign-in again; any other refusal, a rate limit or an
+/// outage, whatever error its body names, keeps the refresh token for the
+/// next try, and the refused token is not sent again.
+pub fn only_a_gone_grant_or_client_ends_the_sign_in_test() -> Nil {
+  let url = "http://127.0.0.1/mcp"
+  let answers = [
+    #("400:invalid_grant", False),
+    #("401:invalid_client", False),
+    #("400:invalid_request", True),
+    #("400:unsupported_grant_type", True),
+    #("400:", True),
+    #("403:access_denied", True),
+    #("429:", True),
+    #("503:temporarily_unavailable", True),
+    // The status decides too: a gateway or rate limit carrying those
+    // errors says nothing about the grant.
+    #("503:invalid_grant", True),
+    #("500:invalid_client", True),
+    #("429:invalid_grant", True),
+    #("401:invalid_grant", True),
+    #("400:invalid_client", False),
+  ]
+  let seen = process.new_subject()
+  list.each(answers, fn(answer) {
+    use home <- with_temp_home("refresh_refused")
+    use endpoint <- with_token_endpoint(home, "answer:" <> answer.0)
+    write_bound_sign_in(home, url, "https://one.example", 0, endpoint)
+    let assert Error(_) = oauth.access(home, "docs", url, Some("token"))
+    process.send(seen, #(answer.0, saved_tokens(home).2 == Some("refresh")))
+  })
+  let kept =
+    list.map(answers, fn(_) {
+      let assert Ok(outcome) = process.receive(seen, 0)
+      outcome
+    })
+  assert kept == answers
+}
+
 /// An answer the HTTP client cannot read, such as one with a header that is
 /// not UTF-8, fails the refresh like an unreachable server: the caller gets
 /// an error, never a crash, and the refresh token is kept.
@@ -498,6 +611,44 @@ pub fn an_unreadable_answer_fails_the_refresh_without_a_crash_test() -> Nil {
     "could not refresh the sign-in: could not reach",
   )
   assert saved_tokens(home).2 == Some("refresh")
+}
+
+/// A refresh's answer is applied only to the record the refresh read: a
+/// sign-in saved while it was in flight keeps its tokens and registration,
+/// whatever the old authorization server answers, and its token is sent.
+pub fn a_refresh_answer_never_overwrites_a_newer_sign_in_test() -> Nil {
+  let url = "http://127.0.0.1/mcp"
+  let modes = [
+    "newer:400:invalid_grant",
+    "newer:400:invalid_client",
+    "newer:200:",
+  ]
+  let wrong =
+    list.filter(modes, fn(mode) {
+      let seen = process.new_subject()
+      {
+        use home <- with_temp_home("refresh_newer")
+        use endpoint <- with_token_endpoint(home, mode)
+        write_bound_sign_in(home, url, "https://one.example", 0, endpoint)
+        let sent = oauth.access(home, "docs", url, Some("token"))
+        let assert Ok(servers) = credentials.mcp_secrets(home)
+        let assert Ok(secrets) = dict.get(servers, "docs")
+        let registration =
+          decode.run(
+            secrets,
+            decode.at(["oauth", "registration", "clientId"], decode.string),
+          )
+        process.send(seen, #(sent, saved_tokens(home), registration))
+      }
+      let assert Ok(outcome) = process.receive(seen, 0)
+      outcome
+      != #(
+        Ok(Some("newer")),
+        #(Some("signed_in"), Some("newer"), Some("newer-refresh")),
+        Ok("new-cid"),
+      )
+    })
+  assert wrong == []
 }
 
 /// A token endpoint no request reaches.
@@ -589,8 +740,14 @@ fn saved_tokens(
 /// Runs `body` with the URL of a loopback token endpoint that answers every
 /// POST with the access token "fresh" and refresh token "fresher". In mode
 /// "rebind" it first binds `docs`'s configured client in `home`'s creds.json
-/// to https://two.example; in mode "latin1" it answers with a header that is
-/// not UTF-8.
+/// to https://two.example; in mode "answer:<status>:<error>" it answers with
+/// that status and OAuth error instead, none when it is empty; in mode
+/// "latin1" it answers with a header that is not UTF-8; in mode
+/// "registered:<status>:<error>" it first saves only the registration
+/// "new-cid" to `docs`, then answers as "answer:" does; in mode
+/// "newer:<status>:<error>" it first saves a newer sign-in to `docs`, with
+/// the access token "newer" and the registration "new-cid", then answers as
+/// "answer:" does, or with tokens for "newer:200:".
 fn with_token_endpoint(
   home: String,
   mode: String,
@@ -625,6 +782,23 @@ fn token_script() -> String {
     "        pass",
     "    def do_POST(self):",
     "        self.rfile.read(int(self.headers.get('content-length') or 0))",
+    "        if mode.startswith(('newer:', 'registered:')):",
+    "            with open(creds) as f:",
+    "                document = json.load(f)",
+    "            newer = {'access': 'newer', 'refresh': 'newer-refresh', 'expires': 0} if mode.startswith('newer:') else {}",
+    "            newer['registration'] = {'issuer': 'https://one.example', 'clientId': 'new-cid'}",
+    "            document['mcp']['docs']['oauth'].update(newer)",
+    "            with open(creds, 'w') as f:",
+    "                json.dump(document, f)",
+    "        answer = mode.split(':', 1)[1] if mode.startswith(('newer:', 'registered:')) else mode",
+    "        if mode.startswith(('answer:', 'newer:4', 'registered:4')):",
+    "            status, error = answer.split(':')[-2:]",
+    "            data = json.dumps({'error': error} if error else {}).encode()",
+    "            self.send_response(int(status))",
+    "            self.send_header('content-type', 'application/json')",
+    "            self.send_header('content-length', str(len(data)))",
+    "            self.end_headers()",
+    "            return self.wfile.write(data)",
     "        if mode == 'latin1':",
     "            self.send_response(200)",
     "            self.send_header('x-name', '\\xff')",

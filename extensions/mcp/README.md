@@ -197,8 +197,18 @@ Token responses must use `bearer` (case-insensitive) or omit `token_type`, and
 refreshes per server are single-flight. A token request needs a saved
 `tokenEndpoint` that is an `http` or `https` URL with a host and a nonempty
 `clientId`. Saved metadata without them can never refresh, so an expired token
-fails with the metadata error instead of being sent. Record updates hold the
-settings lock through `credentials.update_section` in
+fails with the metadata error instead of being sent. Only a refresh refused with
+`invalid_grant` (400) or `invalid_client` (400 or 401) (RFC 6749 section 5.2)
+drops the tokens and asks for a new sign-in; any other refusal, a rate limit or
+an outage keeps the refresh token for the next try, whatever error its body
+names. `invalid_client`, at a refresh or a code exchange, drops the saved
+registration too, so the next sign-in registers again. A refresh's answer is
+applied only to the record it read, one with the refresh token and client it
+sent, and an exchange drops only the registration it used: a sign-in saved while
+either was in flight keeps its tokens and registration. A server's `error` and
+`error_description` are cut to 64 and 512 characters before they are logged or
+stored. Record updates hold the settings lock through
+`credentials.update_section` in
 [`albedo_sdk/credentials`](../../packages/albedo_sdk/src/albedo_sdk/credentials.gleam).
 
 ## Tools and lifecycle

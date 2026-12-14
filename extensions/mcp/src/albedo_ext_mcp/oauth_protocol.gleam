@@ -44,8 +44,12 @@ pub type Failure {
 
 pub type TokenAnswer {
   Tokens(Object)
-  /// The authorization server answered with an OAuth error.
+  /// The authorization server says the grant is gone, or issued a token
+  /// albedo cannot use.
   Refused(String)
+  /// The authorization server no longer knows the client
+  /// (`invalid_client`), so its registration is gone too.
+  Unregistered(String)
   /// The authorization server could not be asked.
   Unasked(String)
   /// The saved client metadata names no usable token endpoint or client
@@ -420,14 +424,31 @@ pub fn token_request(
         )
       case fetch_json(server, "post", endpoint, headers, Some(body)) {
         Ok(#(200, Some(answer))) -> decode_token_response(answer)
-        Ok(#(status, answer)) if status >= 400 && status < 500 ->
-          Refused(described("the token request", status, answer))
-        Ok(#(status, answer)) ->
-          Unasked(described("the token request", status, answer))
+        Ok(#(status, answer)) -> unsuccessful(status, answer)
         Error(reason) -> Unasked(reason)
       }
     }
     Error(Nil) -> MetadataInvalid("MCP OAuth client metadata is invalid")
+  }
+}
+
+/// What a token endpoint's other answers mean (RFC 6749 section 5.2): only
+/// `invalid_grant` with a 400, and `invalid_client` with a 400 or a 401, say
+/// the grant or the client is gone, so only a new sign-in helps; any other,
+/// such as a rate limit or a server error whatever its body says, may pass.
+fn unsuccessful(status: Int, answer: Option(Dynamic)) -> TokenAnswer {
+  let reason = described("the token request", status, answer)
+  let error =
+    option.to_result(answer, Nil)
+    |> result.try(fn(answer) {
+      decode.run(answer, decode.at(["error"], decode.string))
+      |> result.replace_error(Nil)
+    })
+  case error, status {
+    Ok("invalid_grant"), 400 -> Refused(reason)
+    Ok("invalid_client"), 400 | Ok("invalid_client"), 401 ->
+      Unregistered(reason)
+    _, _ -> Unasked(reason)
   }
 }
 

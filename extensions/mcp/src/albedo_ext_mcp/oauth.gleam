@@ -20,7 +20,7 @@ import albedo_ext_mcp/client
 import albedo_ext_mcp/oauth_discovery as discovery
 import albedo_ext_mcp/oauth_protocol.{
   type Failure, type Object, Broken, Failed, MetadataInvalid, Refused, Tokens,
-  Unasked,
+  Unasked, Unregistered,
 } as protocol
 import albedo_ext_mcp/oauth_targets as targets
 import albedo_ext_mcp/open_failure
@@ -116,8 +116,8 @@ fn auth_with(
 /// no sign-in, or Error with the reason when it needs one. `rejected` is the
 /// token the server just refused with 401, which is refreshed once unless
 /// another request already replaced it. Refreshes of one server are
-/// single-flight. A refresh the authorization server refuses marks the server
-/// as needing sign-in instead of trying again.
+/// single-flight. A refresh refused because the grant or the client is gone
+/// marks the server as needing sign-in instead of trying again.
 pub fn access(
   home: String,
   name: String,
@@ -289,10 +289,13 @@ fn refresh(
 }
 
 /// Refreshes `saved` at the token endpoint it signed in at. The settings lock
-/// is not held across the request, so the binding is checked again when the
-/// answer is stored, under that lock: a refresh in flight when the configured
-/// client is bound to another issuer still goes to the issuer `saved` came
-/// from, and its answer is discarded and the record loses its tokens.
+/// is not held across the request, so the answer is applied under that lock
+/// only to the record the refresh read: one whose refresh token and client are
+/// still the ones it sent. A newer sign-in, or a refresh that already replaced
+/// them, keeps its own tokens and registration, and its access token is
+/// returned instead. A refresh in flight when the configured client is bound to
+/// another issuer still goes to the issuer `saved` came from, and its answer is
+/// discarded and the record loses its tokens.
 fn refresh_with_token(
   home: String,
   name: String,
@@ -314,30 +317,33 @@ fn refresh_with_token(
     #("refresh_token", refresh_token),
     #("resource", resource),
   ]
+  let read = fn(current) {
+    protocol.text(current, "refresh") == Some(refresh_token)
+    && protocol.text(current, "clientId") == protocol.text(saved, "clientId")
+  }
   case protocol.token_request(targets.server(url), saved, form) {
     Tokens(tokens) -> {
       let next =
         protocol.with_tokens(saved, tokens, protocol.field(saved, "scope"))
-      let checked = fn(secrets, _) {
+      settle(home, name, url, guard, read, fn(secrets, _) {
         case from_binding(secrets, next) {
-          Ok(Nil) -> Ok(#(next, None))
-          Error(reason) -> Ok(#(needs_sign_in(next, reason), Some(reason)))
+          Ok(Nil) -> #(next, Ok(protocol.text(next, "access")))
+          Error(reason) -> #(needs_sign_in(next, reason), Error(reason))
+        }
+      })
+    }
+    Refused(_) -> expired(home, name, url, guard, read, fn(record) { record })
+    // The registration is gone with the client, so the next sign-in
+    // registers again. Only the registration this refresh used goes; one a
+    // newer sign-in saved stays.
+    Unregistered(_) -> {
+      let drop = fn(record) {
+        case protocol.text(saved, "issuer"), protocol.text(saved, "clientId") {
+          Some(issuer), Some(id) -> without_registration(record, issuer, id)
+          _, _ -> record
         }
       }
-      case update_checked_with(home, name, url, guard, checked) {
-        Ok(Some(reason)) -> Error(reason)
-        Ok(None) -> Ok(protocol.text(next, "access"))
-        Error(reason) -> Error(reason)
-      }
-    }
-    Refused(_) -> {
-      let reason = "the saved sign-in expired; sign in again"
-      use _ <- result.try(
-        update_with(home, name, url, guard, fn(current) {
-          needs_sign_in(current, reason)
-        }),
-      )
-      Error(reason)
+      expired(home, name, url, guard, read, drop)
     }
     Unasked(reason) ->
       // The authorization server could not be asked: a token that has
@@ -349,6 +355,41 @@ fn refresh_with_token(
     // No refresh can succeed, so the expired token is not sent.
     MetadataInvalid(reason) -> Error(reason)
   }
+}
+
+/// Applies a refresh's answer under the settings lock when the record is
+/// still the one the refresh `read`; else sends the newer record's token.
+fn settle(
+  home: String,
+  name: String,
+  url: String,
+  guard: UpdateGuard,
+  read: fn(Object) -> Bool,
+  answer: fn(Dynamic, Object) -> #(Object, Result(Option(String), String)),
+) -> Result(Option(String), String) {
+  update_checked_with(home, name, url, guard, fn(secrets, current) {
+    case read(current) {
+      True -> Ok(answer(secrets, current))
+      False -> Ok(#(current, Ok(protocol.text(current, "access"))))
+    }
+  })
+  |> result.flatten
+}
+
+/// Error after the record loses its tokens and what `drop` takes from it,
+/// for a refresh the authorization server refused for good, when the record
+/// is still the one the refresh `read`.
+fn expired(
+  home: String,
+  name: String,
+  url: String,
+  guard: UpdateGuard,
+  read: fn(Object) -> Bool,
+  drop: fn(Object) -> Object,
+) -> Result(Option(String), String) {
+  let reason = "the saved sign-in expired; sign in again"
+  use _, current <- settle(home, name, url, guard, read)
+  #(drop(needs_sign_in(current, reason)), Error(reason))
 }
 
 /// Records what a 401 or 403 from the server says and returns the reason the
@@ -971,10 +1012,45 @@ pub fn exchange(
         }
         Ok(protocol.with_tokens(base, tokens, requested))
       }
-      Refused(reason) -> Error(Failed(reason))
-      Unasked(reason) | MetadataInvalid(reason) -> Error(Failed(reason))
+      Unregistered(reason) -> {
+        // Dead: the next sign-in registers again. Only the registration
+        // this exchange used goes; one a newer sign-in saved stays.
+        let drop = without_registration(_, plan.issuer, registered.id)
+        use _ <- result.try(
+          update(plan.home, plan.name, plan.url, drop)
+          |> result.map_error(Failed),
+        )
+        Error(Failed(reason))
+      }
+      Refused(reason) | Unasked(reason) | MetadataInvalid(reason) ->
+        Error(Failed(reason))
     }
   })
+}
+
+/// `record` without its registration when that is the one at `issuer` with
+/// client `id`.
+fn without_registration(record: Object, issuer: String, id: String) -> Object {
+  use <- bool.guard(
+    when: registration_of(record) != Ok(#(issuer, id)),
+    return: record,
+  )
+  dict.delete(record, "registration")
+}
+
+/// The issuer and client id of the registration `record` keeps.
+fn registration_of(record: Object) -> Result(#(String, String), Nil) {
+  let field = fn(object, key) {
+    option.to_result(protocol.text(object, key), Nil)
+  }
+  use registration <- result.try(protocol.decode_field(
+    record,
+    "registration",
+    protocol.object_decoder(),
+  ))
+  use issuer <- result.try(field(registration, "issuer"))
+  use id <- result.map(field(registration, "clientId"))
+  #(issuer, id)
 }
 
 /// The authorization server a sign-in's responses must come from, and

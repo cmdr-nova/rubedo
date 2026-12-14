@@ -12,6 +12,7 @@
 //// of a small set of answers.
 
 import albedo_bytes/ids
+import albedo_bytes/term
 import albedo_env
 import albedo_ext_mcp/client
 import albedo_ext_mcp/oauth
@@ -444,6 +445,109 @@ pub fn a_sign_in_names_its_issuer_to_the_flow_test() -> Nil {
   serve(server, [#(resource_path, answer(server, Resource))])
   let assert Some(Ok(login)) = sign_in.resolve(home, "mcp:web")
   assert login.issuer == Some(sdk_oauth.Issuer(server.origin <> "/as", False))
+}
+
+/// A code refused with `invalid_client` says the client albedo registered
+/// is gone: its registration goes, so the next sign-in registers again
+/// instead of offering the dead client forever.
+pub fn an_unknown_client_is_registered_again_test() -> Nil {
+  use server <- with_server
+  use home <- with_home(server, [])
+  let refused =
+    json.preprocessed_array([
+      json.int(401),
+      json.object([#("error", json.string("invalid_client"))]),
+    ])
+  serve(server, [
+    #(resource_path, answer(server, Resource)),
+    #("/as/token", refused),
+  ])
+  let _ = requested(server)
+  let assert Ok(plan) = oauth.discover(home, "web")
+  let assert Ok(_) = oauth.authorize(plan, grant())
+  let assert Error(_) =
+    oauth.exchange(plan, grant(), "code", Some(server.origin <> "/as"))
+  let assert Ok(_) = oauth.authorize(plan, grant())
+  let registered =
+    list.filter(requested(server), fn(seen) { seen.0 == "/as/register" })
+  assert list.length(registered) == 2
+}
+
+/// An exchange answered `invalid_client` drops only the registration it
+/// used: one a newer sign-in saved while it was in flight stays, and so
+/// does a saved registration when the exchange used a configured client.
+pub fn an_unknown_client_drops_only_its_own_registration_test() -> Nil {
+  use server <- with_server
+  let refused =
+    json.preprocessed_array([
+      json.int(401),
+      json.object([#("error", json.string("invalid_client"))]),
+    ])
+  let record = fn(id) {
+    #(
+      "oauth",
+      object([
+        #("resource", dynamic.string(server.origin <> "/mcp")),
+        #("state", dynamic.string("needs_sign_in")),
+        #(
+          "registration",
+          object([
+            #("issuer", dynamic.string(server.origin <> "/as")),
+            #("redirectUri", dynamic.string("http://127.0.0.1:1/callback")),
+            #("clientId", dynamic.string(id)),
+            #("clientSecret", term.json_null()),
+            #("authMethod", dynamic.string("none")),
+          ]),
+        ),
+      ]),
+    )
+  }
+  let registration = fn(home) {
+    let assert Ok(bytes) =
+      albedo_file.read(albedo_file.join(home, "creds.json"))
+    let path = ["mcp", "web", "oauth", "registration", "clientId"]
+    json.parse_bits(bytes, decode.at(path, decode.string))
+    |> result.replace_error(Nil)
+  }
+  let issuer = Some(server.origin <> "/as")
+  // The token endpoint saves a newer sign-in's registration as it answers.
+  let newer = {
+    use home <- with_home(server, [])
+    let creds =
+      object([#("mcp", object([#("web", object([record("newer")]))]))])
+      |> types.encode_value
+      |> json.to_string
+    serve(server, [
+      #(resource_path, answer(server, Resource)),
+      #(
+        "/as/token",
+        json.preprocessed_array([
+          json.int(401),
+          json.object([#("error", json.string("invalid_client"))]),
+          json.object([]),
+          json.object([
+            #(albedo_file.join(home, "creds.json"), json.string(creds)),
+          ]),
+        ]),
+      ),
+    ])
+    let assert Ok(plan) = oauth.discover(home, "web")
+    let assert Ok(_) = oauth.authorize(plan, grant())
+    let assert Error(_) = oauth.exchange(plan, grant(), "code", issuer)
+    registration(home)
+  }
+  let configured = {
+    serve(server, [
+      #(resource_path, answer(server, Resource)),
+      #("/as/token", refused),
+    ])
+    use home <- with_home(server, [record("kept"), ..unbound_client()])
+    let assert Ok(plan) = oauth.discover(home, "web")
+    let assert Error(_) = oauth.exchange(plan, grant(), "code", issuer)
+    registration(home)
+  }
+  assert newer == Ok("newer")
+  assert configured == Ok("kept")
 }
 
 /// An authorization endpoint that already carries a parameter albedo sets
@@ -944,7 +1048,10 @@ fn script() -> String {
     "class Handler(BaseHTTPRequestHandler):",
     "    def log_message(self, *args):",
     "        pass",
-    "    def send(self, status, body, headers={}):",
+    "    def send(self, status, body, headers={}, writes={}):",
+    "        for path, text in writes.items():",
+    "            with open(path, 'w') as f:",
+    "                f.write(text)",
     "        text = isinstance(body, str)",
     "        data = body.encode() if text else json.dumps(body).encode()",
     "        self.send_response(status)",
