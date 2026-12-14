@@ -573,6 +573,35 @@ pub fn preconditions_and_store_failures_answer_their_refusal_test() -> Nil {
   )
 }
 
+/// `agent` reaches a profile only through `config.json`, so a patch of the
+/// profile's other fields must keep it, and a patch cannot set it.
+pub fn a_profile_patch_keeps_a_hand_written_agent_test() -> Nil {
+  use home <- with_home
+  let agent =
+    "{\"command\": [\"agy\", \"acp\"], \"env\": {\"KEY\": {\"env\": \"AGY_KEY\"}}, \"fallback\": \"a\"}"
+  write(
+    home,
+    "config.json",
+    string.replace(config, "\"b\": {", "\"b\": {\"agent\": " <> agent <> ", "),
+  )
+  let assert Ok(expected) = json.parse(agent, decode.dynamic)
+  let assert Ok(tag) = etag(home, "providers")
+  patch(home, "providers", tag, "{\"profiles\": {\"b\": {\"model\": \"g\"}}}")
+  |> should_equal(Ok(""))
+  saved(home, "config.json", ["providers", "b", "model"])
+  |> should_equal(dynamic.string("g"))
+  saved(home, "config.json", ["providers", "b", "agent"])
+  |> should_equal(expected)
+  let assert Ok(tag) = etag(home, "providers")
+  patch(
+    home,
+    "providers",
+    tag,
+    "{\"profiles\": {\"b\": {\"agent\": " <> agent <> "}}}",
+  )
+  |> should_equal(Error(invalid))
+}
+
 fn etag(home: String, group: String) -> Result(String, settings.Refusal) {
   case settings.observe_group(home, group, [], Some(servers(home))) {
     Ok(settings.GroupSnapshot(_, Some(etag))) -> Ok(etag)

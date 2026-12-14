@@ -91,6 +91,46 @@ were OpenAI-compatible. Read a profile's extension with that default instead of
 naming the extension again. Do not assume every provider setting is a secret or
 that a presence indicator returns the credential value.
 
+### Agent launch on a profile
+
+A saved profile can carry an `agent` object, the command that starts an external
+agent for the profile, with its environment and options.
+[SDK profile decoding](../packages/albedo_sdk/src/albedo_sdk/profiles.gleam)
+reads it into `profiles.Agent` on both `Provider` and `SavedProfile`, and
+`normalize_profile` keeps it:
+
+```json
+"agent": {
+  "command": ["agy", "acp"],
+  "env": { "LOG_LEVEL": "debug", "API_KEY": { "env": "MY_AGENT_KEY" } },
+  "mode": "default",
+  "flavor": "antigravity",
+  "models": ["gemini-4-neon", "claude-opus-5-5"],
+  "fallback": "claude"
+}
+```
+
+- `command` is required. Its first item is the executable, a path or a name
+  found on `PATH`, and the rest are its arguments. It holds 1 to 256 items of at
+  most 4096 bytes each, with no NUL byte.
+- `env` maps variable names to a literal string or to `{"env": "VAR"}`, which
+  names a variable of the daemon's own environment. `config.json` is not a
+  secret store, so write a secret as a reference. A name holds ASCII letters,
+  digits and underscores and does not start with a digit.
+- `mode` is the value of the agent's `mode` option. Without it the agent keeps
+  its own.
+- `flavor` accepts only `antigravity`, which marks Google's `agy acp`. Without
+  it the agent is a generic one.
+- `models` lists the model ids the agent offers, up to 256.
+- `fallback` names another saved profile. It cannot be the profile's own name.
+
+A profile with an unknown `agent` field or an invalid value is invalid as a
+whole, like one with a bad model. `null` reads as no agent.
+
+Write `agent` in `config.json` by hand. A `providers` patch does not accept the
+field and answers `400 invalid_request`. A patch of the profile's other fields
+keeps the saved object.
+
 ### Profile renames and deletions
 
 A `providers` patch's `renames` moves a profile, its key, and the default to a
