@@ -6,6 +6,7 @@
 //// conversation it should not, or opened one it need not, shows here as a
 //// request the peer was or was not sent.
 
+import albedo/acp_client/backoff
 import albedo/acp_client/bridge
 import albedo/acp_client/connection
 import albedo/acp_client/keeper
@@ -324,12 +325,20 @@ pub fn isolated() -> Nil {
   let assert Ok(_) = keeper.open(solo, spec(host, fifth, resumes, "p", "large"))
   let assert Ok(Some(own)) = agent_conversations.load(ledger, "s")
   assert own.id == mine.conversation
-  // A retired conversation is forgotten: the session's next turn opens a
-  // new one in the same agent, which holds none of its turns.
+  // A fold that failed is remembered from turn to turn.
+  assert own.id == mine.conversation && mine.unfolded == None
+  keeper.unfolded(solo, Some(backoff.Failed(900, 1)))
+  let assert Ok(waiting) =
+    keeper.open(solo, spec(host, fifth, resumes, "p", "large"))
+  assert waiting.unfolded == Some(backoff.Failed(900, 1))
+  // A retired conversation is forgotten, with the fold that failed in it:
+  // the session's next turn opens a new one in the same agent, which holds
+  // none of its turns.
   keeper.retire(solo, ledger, "s")
   let assert Ok(after) =
     keeper.open(solo, spec(host, fifth, resumes, "p", "large"))
   assert after.fresh
+  assert after.unfolded == None
   assert after.agent == mine.agent
   assert after.conversation != mine.conversation
   assert after.conversation != aside.conversation

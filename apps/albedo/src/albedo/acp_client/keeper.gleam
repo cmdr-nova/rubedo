@@ -6,6 +6,7 @@
 //// leaves the agent as it was, and the keeper ends with its owner.
 
 import albedo/acp_client/agent_file
+import albedo/acp_client/backoff
 import albedo/acp_client/bridge
 import albedo/acp_client/connection.{type Connection}
 import albedo/acp_client/options
@@ -73,6 +74,9 @@ pub type Opened {
     through: Option(Int),
     /// What the agent last reported the conversation to hold.
     context: Option(Context),
+    /// The fold of the session's history that last failed, while none has
+    /// gone through since (`unfolded`).
+    unfolded: Option(backoff.Failed),
     /// The spec's system text when the conversation is new and the agent
     /// could not take it as a system prompt.
     unsaid: Option(String),
@@ -103,6 +107,7 @@ type Message {
   Told
   Reported(Context)
   Settled(through: Int)
+  Unfolded(Option(backoff.Failed))
   Close
   OwnerDown
   AgentDown
@@ -140,6 +145,8 @@ type State {
     owner_down: Monitor,
     events: Subject(connection.Event),
     running: Option(Running),
+    /// Kept with the keeper, so an agent started again does not forget it.
+    unfolded: Option(backoff.Failed),
   )
 }
 
@@ -157,6 +164,7 @@ pub fn start(owner: Pid) -> Keeper {
         owner_down: process.monitor(owner),
         events: process.new_subject(),
         running: None,
+        unfolded: None,
       ))
     })
   Keeper(process.receive_forever(ready), pid)
@@ -233,6 +241,12 @@ pub fn caught_up(keeper: Keeper, through: Int) -> Nil {
   process.send(keeper.subject, Settled(through))
 }
 
+/// Keeps the fold of the session's history that failed, or None once one
+/// was tried and did not fail. Retiring the conversation forgets it too.
+pub fn unfolded(keeper: Keeper, failed: Option(backoff.Failed)) -> Nil {
+  process.send(keeper.subject, Unfolded(failed))
+}
+
 /// Ends the agent and the keeper.
 pub fn close(keeper: Keeper) -> Nil {
   process.send(keeper.subject, Close)
@@ -303,6 +317,7 @@ fn noted(state: State, told: Message) -> State {
           False -> held
         }
       })
+    Unfolded(failed) -> State(..state, unfolded: failed)
     FromAgent(event) -> {
       heard(state, event)
       state
@@ -316,6 +331,7 @@ fn noted(state: State, told: Message) -> State {
         running: option.map(state.running, fn(running) {
           Running(..running, held: None)
         }),
+        unfolded: None,
       )
     }
     Close | OwnerDown | Open(..) | OpenScratch(..) -> state
@@ -394,6 +410,7 @@ fn opened(state: State, spec: Spec) -> #(State, Result(Opened, String)) {
               fresh:,
               through: held.conversation.through,
               context: held.conversation.context,
+              unfolded: state.unfolded,
               unsaid:,
             )),
           )

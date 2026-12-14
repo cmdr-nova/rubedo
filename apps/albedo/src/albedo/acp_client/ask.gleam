@@ -24,6 +24,9 @@ pub type Answer {
 pub type Failure {
   /// The calling worker was stopped before the agent answered.
   Stopped
+  /// The agent answered that it could not run the prompt. Its conversation
+  /// stands as it was, so the question can be asked again.
+  Refused(reason: String)
   Failed(reason: String)
 }
 
@@ -116,7 +119,7 @@ fn answered(
     Ok(Ok(wire.Stopped(stop, usage))) -> Ok(Answer(text, stop, usage))
     Ok(Error(_)) -> Error(Failed("the agent's answer could not be read"))
     Error(connection.Refused(rejection)) ->
-      Error(Failed("the agent refused the prompt: " <> rejection.message))
+      Error(Refused("the agent refused the prompt: " <> rejection.message))
     Error(connection.Gone(why)) -> Error(Failed(why))
     Error(connection.TimedOut) -> Error(Failed("the agent went silent"))
   }

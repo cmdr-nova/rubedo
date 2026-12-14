@@ -26,6 +26,7 @@ the daemon means an editor-attached session.
 | [`prompt`](../apps/albedo/src/albedo/acp_client/prompt.gleam)                        | A turn's prompt blocks, and the earlier conversation as text                            |
 | [`driver`](../apps/albedo/src/albedo/acp_client/driver.gleam)                        | One turn: stored rows, live output, python calls, steering, permission answers, stop    |
 | [`ask`](../apps/albedo/src/albedo/acp_client/ask.gleam)                              | One prompt whose answer is only its text, for a summary                                 |
+| [`backoff`](../apps/albedo/src/albedo/acp_client/backoff.gleam)                      | When a fold that failed is tried again                                                  |
 | [`bridge`](../apps/albedo/src/albedo/acp_client/bridge.gleam)                        | Conversation token to the turn that serves its python calls, and the listener's address |
 | [`mcp_server`](../apps/albedo/src/albedo/acp_client/mcp_server.gleam)                | The MCP server with one tool, `python`                                                  |
 | [`http_agent_mcp`](../apps/albedo/src/albedo/http/http_agent_mcp.gleam)              | The loopback route `POST /mcp/<token>`                                                  |
@@ -317,10 +318,21 @@ opening rows, so a fold happens at a turn's start and never inside one:
    the fold and the rows kept after it.
 4. A fold that failed leaves the conversation in use, tells the person in a note
    and logs a warning with the strategy's reason. A new conversation is then
-   given the history as the saved state shows it. The next turn tries the fold
-   again, so a strategy that keeps refusing, such as `rolling` under a window
-   barely larger than the instructions, spends its summary prompts at every turn
-   until the window is raised.
+   given the history as the saved state shows it.
+
+A strategy can refuse a fold after it spent the agent's summary prompts, as
+`rolling` does under a window barely larger than the instructions. A failed fold
+is therefore not tried again until the conversation has grown
+([`backoff`](../apps/albedo/src/albedo/acp_client/backoff.gleam)): by an eighth
+of the tokens it held when the fold failed, at least 1,024, and by twice as much
+after each further failure, up to as much again as it held. The measure is the
+one the strategy's trigger reads (`agent_handoff.weight`). The keeper holds the
+record, so it lasts until the conversation is retired or the session unloads.
+`/compact` always tries.
+
+A summary prompt the agent refuses, or answers only with its own executor error,
+is asked once more (`agent_handoff.summarize`). A stop, a dead agent or a silent
+one is not.
 
 `/compact` works the same way through `session_agent.compact`: it folds now,
 publishes the compaction as the model loop does, and retires the conversation so

@@ -6,6 +6,7 @@
 //// prompt to `driver.run`.
 
 import albedo/acp_client/agent_file
+import albedo/acp_client/backoff
 import albedo/acp_client/connection
 import albedo/acp_client/driver
 import albedo/acp_client/keeper.{type Keeper}
@@ -542,8 +543,9 @@ type Handed {
 /// that holds them goes on, with the rows written since it last read the
 /// transcript, unless a fold was just saved: the turns it holds are folded
 /// then, so it is retired and a new conversation is given what the fold
-/// left. A fold that failed leaves the conversation in use, and the person
-/// is told.
+/// left. A fold that failed leaves the conversation in use, the person is
+/// told, and it is tried again once the conversation has grown
+/// (`backoff`).
 fn handed(
   from: From,
   opened: keeper.Opened,
@@ -558,8 +560,22 @@ fn handed(
       0,
     )
   use <- bool.guard(before == [], Ok(Handed(opened, None, unfolded)))
+  // A fold that failed is not tried again until the conversation has
+  // grown: nothing else changed, and trying spends the agent's prompts.
+  let weight = fn() { agent_handoff.weight(from.handoff, opened, before) }
+  let waits = case opened.unfolded {
+    Some(failed) -> !backoff.due(Some(failed), weight())
+    None -> False
+  }
+  use <- bool.lazy_guard(waits, fn() { kept(from, opened, before, unfolded) })
   let prepared =
     agent_handoff.prepare(from.handoff, opened, before, hook.Automatic)
+  case prepared, opened.unfolded {
+    Ok(_), Some(_) -> keeper.unfolded(turn.keeper, None)
+    Error(_), earlier ->
+      keeper.unfolded(turn.keeper, Some(backoff.failed(earlier, weight())))
+    Ok(_), None -> Nil
+  }
   case prepared, opened.fresh {
     Ok(shown), True -> Ok(Handed(opened, earlier(before, shown), shown))
     Ok(shown), False if shown.compacted -> {
@@ -573,7 +589,7 @@ fn handed(
       Handed(opened, earlier(before, shown), shown)
     }
     Ok(shown), False -> Ok(Handed(opened, since(before, opened), shown))
-    Error(why), fresh -> {
+    Error(why), _ -> {
       log.warning(
         "session "
         <> turn.session
@@ -583,33 +599,45 @@ fn handed(
       let _told =
         turn.tools.publish(view.note(
           "compaction",
-          "the session's history was not compacted for its agent: " <> why,
+          "the session's history was not compacted for its agent: "
+            <> why
+            <> ". It is tried again once the conversation has grown.",
         ))
-      case fresh {
-        False -> Ok(Handed(opened, since(before, opened), unfolded))
-        // A new conversation still has to be told the history: as the
-        // strategy's saved state shows it, without folding.
-        True ->
-          runtime.project_view_scoped(
-            turn.tools.host,
-            turn.tools.prepared,
-            turn.choice.model,
-            provider_request.request_source(
-              from.handoff.upstream,
-              turn.choice.model,
-            ),
-            Some(from.handoff.upstream),
-            from.handoff.instructions,
-            unfolded.inputs,
-            None,
-            None,
-          )
-          |> result.map(fn(shown) {
-            Handed(opened, earlier(before, shown), shown)
-          })
-          |> result.map_error(RunFailed)
-      }
+      kept(from, opened, before, unfolded)
     }
+  }
+}
+
+/// The conversation with the history as it stands, when no fold is tried
+/// or one failed. One that holds the session's turns goes on with the rows
+/// written since it last read the transcript. A new one still has to be
+/// told the history: as the strategy's saved state shows it.
+fn kept(
+  from: From,
+  opened: keeper.Opened,
+  before: List(transcript.Entry),
+  unfolded: compaction.Prepared,
+) -> Result(Handed, Failure) {
+  let turn = from.turn
+  case opened.fresh {
+    False -> Ok(Handed(opened, since(before, opened), unfolded))
+    True ->
+      runtime.project_view_scoped(
+        turn.tools.host,
+        turn.tools.prepared,
+        turn.choice.model,
+        provider_request.request_source(
+          from.handoff.upstream,
+          turn.choice.model,
+        ),
+        Some(from.handoff.upstream),
+        from.handoff.instructions,
+        unfolded.inputs,
+        None,
+        None,
+      )
+      |> result.map(fn(shown) { Handed(opened, earlier(before, shown), shown) })
+      |> result.map_error(RunFailed)
   }
 }
 

@@ -7,8 +7,10 @@
 //// albedo's model instead of the agent; a fold saved while the agent goes
 //// on in the conversation that still holds the folded turns; a new
 //// conversation given neither the summary nor the rows kept after it; a
-//// failed summary that loses the conversation; `/compact` refused or
-//// leaving the old conversation in use; hooks around the fold not asked.
+//// failed summary that loses the conversation, that is not asked a second
+//// time, or that is asked again at every turn while the conversation has
+//// not grown; `/compact` refused or leaving the old conversation in use;
+//// hooks around the fold not asked.
 //// The listener's port is VM-wide, so it runs in a VM of its own.
 
 import albedo/acp_client/bridge
@@ -311,6 +313,13 @@ fn prompts(peer: String) -> List(#(String, List(String))) {
   })
 }
 
+/// How many prompts asked the peer for a summary.
+fn asked_summaries(peer: String) -> Int {
+  list.count(prompts(peer), fn(prompt) {
+    list.any(prompt.1, string.contains(_, "Write a summary"))
+  })
+}
+
 /// How many MCP servers each conversation the peer opened was given.
 fn opened(peer: String) -> List(Int) {
   agent_peer.heard(peer)
@@ -489,33 +498,54 @@ pub fn isolated() -> Nil {
     == Some(size.Total(120_000, False, 0, None))
   io.println("filled")
 
-  // A summary the agent fails to write leaves everything as it was: the
-  // turn runs in the conversation that holds the history.
+  // A summary the agent fails to write is asked for once more, and a fold
+  // that fails leaves everything as it was: the turn runs in the
+  // conversation that holds the history. From here a prompt fills the
+  // conversation by only 1,000 tokens.
   let assert Ok(Nil) =
     albedo_file.write(peer <> "/fail-summary", bit_array.from_string("x"))
+  let assert Ok(Nil) =
+    albedo_file.write(peer <> "/used-step", bit_array.from_string("1000"))
   turn(a, "NOW-zq")
   assert opened(peer) == [1]
   assert loaded(folds, "a") == None
+  assert asked_summaries(peer) == 2
   let assert Ok(#("conv-1", ["NOW-zq"])) = list.last(prompts(peer))
   assert saved(ledger, "a", fn(id) { id == Some("conv-1") }, 100)
     == Some("conv-1")
   io.println("summary failed, conversation kept")
 
-  // The next turn finds the fold still due. The agent writes the summary
-  // as the last prompt of the conversation that holds the turns, the fold
-  // is saved, and the turn runs in a new conversation that starts from the
-  // fold: the summary, the rows kept after it, then the turn's own words.
+  // The fold is still due, and is not tried while the conversation has
+  // barely grown since it failed: no summary is asked for.
+  turn(a, "STILL-zq")
+  assert asked_summaries(peer) == 2
+  assert list.last(prompts(peer)) == Ok(#("conv-1", ["STILL-zq"]))
   albedo_file.delete(peer <> "/fail-summary")
+  albedo_file.delete(peer <> "/used-step")
+  turn(a, "GROWN-zq")
+  assert asked_summaries(peer) == 2
+  assert opened(peer) == [1]
+  io.println("not tried again until the conversation grew")
+
+  // That turn filled the conversation by 40,000 tokens, so the next one
+  // tries the fold. The agent refuses the summary once and writes it when
+  // asked again, as the last prompt of the conversation that holds the
+  // turns. The fold is saved, and the turn runs in a new conversation that
+  // starts from the fold: the summary, the rows kept after it, then the
+  // turn's own words.
+  let assert Ok(Nil) =
+    albedo_file.write(peer <> "/fail-summary-once", bit_array.from_string("x"))
   turn(a, "AGAIN-zq")
   assert opened(peer) == [1, 1]
+  assert asked_summaries(peer) == 4
   let assert Some(#("SUMMARY-zq", _)) = loaded(folds, "a")
   let assert [#("conv-1", [asked]), #("conv-2", [_, earlier, "AGAIN-zq"])] =
     list.reverse(prompts(peer)) |> list.take(2) |> list.reverse
   assert string.contains(asked, "Write a summary of the conversation so far.")
   assert string.contains(earlier, "earlier-conversation")
   assert string.contains(earlier, "FOLD-zq SUMMARY-zq")
-  assert string.contains(earlier, "NOW-zq")
-  assert string.contains(earlier, "heard NOW-zq")
+  assert string.contains(earlier, "GROWN-zq")
+  assert string.contains(earlier, "heard GROWN-zq")
   assert !string.contains(earlier, "FACT1-zq")
   assert !string.contains(earlier, "AGAIN-zq")
   assert saved(ledger, "a", fn(id) { id == Some("conv-2") }, 100)
@@ -524,7 +554,7 @@ pub fn isolated() -> Nil {
   let assert Ok(last) = list.last(h.transcript(a))
   let assert types.Replay(_) = last.input
   // The transcript keeps every row: a fold only changes what is shown.
-  assert list.length(h.transcript(a)) == 10
+  assert list.length(h.transcript(a)) == 14
   io.println("folded into a new conversation")
 
   // Later turns go on in the new conversation, which is nowhere near full.
@@ -546,7 +576,7 @@ pub fn isolated() -> Nil {
     list.last(prompts(peer))
   assert string.contains(earlier, "FOLD-zq SUMMARY-zq")
   assert string.contains(earlier, "heard AFTER-zq")
-  assert !string.contains(earlier, "NOW-zq")
+  assert !string.contains(earlier, "GROWN-zq")
   io.println("compacted by hand")
 
   // A session that comes to the agent with history its window cannot hold

@@ -91,13 +91,27 @@ pub fn prepare(
         case replayed(opened, "hook", question) {
           Ok(answer) -> Ok(answer.text)
           Error(ask.Stopped) -> Error("cancelled")
-          Error(ask.Failed(why)) -> Error(why)
+          Error(ask.Failed(why)) | Error(ask.Refused(why)) -> Error(why)
         }
       },
     ),
     entries,
     trigger,
   )
+}
+
+/// The tokens `entries`, oldest first, weigh as the strategy is shown them
+/// for the conversation `opened`: what a fold's trigger compares with the
+/// window.
+pub fn weight(
+  from: Handoff,
+  opened: keeper.Opened,
+  entries: List(transcript.Entry),
+) -> Int {
+  sizing(from, opened, route(from, opened), entries).request(
+    list.map(entries, fn(entry) { entry.input }),
+  )
+  |> size.total_tokens
 }
 
 /// The profile's upstream, with the window the agent reports for its
@@ -171,19 +185,54 @@ fn sizing(
   )
 }
 
-/// A summary the strategy asks for. One that replays the request is asked
-/// as the last prompt of the conversation that holds it; one of rows on
-/// their own is asked in a conversation opened for it, without a tool.
+/// A summary the strategy asks for, asked once more when the agent could
+/// not run the prompt: a model's own summarizer call is tried again after
+/// a failure that may pass, too.
 fn summarize(
   from: Handoff,
   opened: keeper.Opened,
   request: compaction.SummaryRequest,
 ) -> Result(compaction.Summary, compaction.SummaryError) {
+  from.compacting(compaction.CallStarted)
+  let answer = case asked(from, opened, request) {
+    Error(ask.Refused(_)) -> asked(from, opened, request)
+    other -> other
+  }
+  from.compacting(compaction.CallFinished)
+  case answer {
+    Error(ask.Stopped) -> Error(compaction.Failed("cancelled"))
+    Error(ask.Failed(why)) | Error(ask.Refused(why)) ->
+      Error(compaction.Failed("the agent wrote no summary: " <> why))
+    Ok(#(ask.Answer(text, stop, _), row)) ->
+      compaction.reply_text(
+        text,
+        case stop {
+          wire.EndTurn -> types.Complete
+          wire.MaxTokens -> types.LengthLimit
+          wire.Refusal -> types.ContentFiltered
+          wire.MaxTurnRequests -> types.OtherFinish("max_turn_requests")
+          wire.Cancelled -> types.OtherFinish("cancelled")
+          wire.OtherStop(name) -> types.OtherFinish(name)
+        },
+        row,
+      )
+  }
+}
+
+/// One summary prompt and the request row it was recorded as. A summary
+/// that replays the request is asked as the last prompt of the conversation
+/// that holds it; one of rows on their own is asked in a conversation
+/// opened for it, without a tool. An answer that is only the agent saying
+/// it could not run the prompt is a refusal.
+fn asked(
+  from: Handoff,
+  opened: keeper.Opened,
+  request: compaction.SummaryRequest,
+) -> Result(#(ask.Answer, Option(Int)), ask.Failure) {
   let compaction.SummaryPrompt(instructions, task) =
     compaction.summary_prompt(request, from.kernel.compaction_policy)
-  from.compacting(compaction.CallStarted)
   let asked_ms = albedo_clock.system_ms()
-  let answer = case request.replay, task {
+  use answer <- result.try(case request.replay, task {
     Some(_), Some(_) ->
       Error(ask.Failed(
         "a custom compaction system prompt requires a standalone request with source history",
@@ -198,35 +247,14 @@ fn summarize(
         instructions,
       )
     None, _ -> standalone(from, request, instructions, task)
-  }
-  from.compacting(compaction.CallFinished)
-  case answer {
-    Error(ask.Stopped) -> Error(compaction.Failed("cancelled"))
-    Error(ask.Failed(why)) ->
-      Error(compaction.Failed("the agent wrote no summary: " <> why))
-    Ok(ask.Answer(text, stop, usage)) -> {
-      let row =
-        option.then(usage, fn(used) {
-          from.recorded(asked_ms, albedo_clock.system_ms(), wire.reported(used))
-        })
-      case wire.executor_error(text) {
-        Some(failure) ->
-          Error(compaction.Failed("the agent wrote no summary: " <> failure))
-        None ->
-          compaction.reply_text(
-            text,
-            case stop {
-              wire.EndTurn -> types.Complete
-              wire.MaxTokens -> types.LengthLimit
-              wire.Refusal -> types.ContentFiltered
-              wire.MaxTurnRequests -> types.OtherFinish("max_turn_requests")
-              wire.Cancelled -> types.OtherFinish("cancelled")
-              wire.OtherStop(name) -> types.OtherFinish(name)
-            },
-            row,
-          )
-      }
-    }
+  })
+  let row =
+    option.then(answer.usage, fn(used) {
+      from.recorded(asked_ms, albedo_clock.system_ms(), wire.reported(used))
+    })
+  case wire.executor_error(answer.text) {
+    Some(failure) -> Error(ask.Refused(failure))
+    None -> Ok(#(answer, row))
   }
 }
 

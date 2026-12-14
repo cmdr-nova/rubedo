@@ -6,9 +6,11 @@
 //// every request it receives to `log.ndjson` in its directory, and each
 //// tool result it read as a `test/result` entry. With `PEER_USED_STEP` it
 //// reports each conversation as that many tokens fuller per prompt, in a
-//// window of `PEER_WINDOW`. A prompt whose last block asks for a summary
-//// is answered `SUMMARY-zq`, or refused while a file `fail-summary` is in
-//// its directory.
+//// window of `PEER_WINDOW`; a file `used-step` in its directory names
+//// another step. A prompt whose last block asks for a summary is answered
+//// `SUMMARY-zq`, or refused while a file `fail-summary` is in its
+//// directory, and refused once for a file `fail-summary-once`, which it
+//// deletes.
 
 import albedo/acp_client/connection
 import albedo_file
@@ -96,13 +98,22 @@ for line in sys.stdin:
         last = said[-1] if said else ''
         done = {'stopReason': 'end_turn', 'usage': {'inputTokens': 10, 'outputTokens': 2, 'cachedReadTokens': 5, 'cachedWriteTokens': 0, 'thoughtTokens': 1}}
         if 'summary' in last.lower():
-            if os.path.exists(os.path.join(home, 'fail-summary')):
+            once = os.path.join(home, 'fail-summary-once')
+            if os.path.exists(once):
+                os.remove(once)
+                refuse(i, 'no summary this time')
+            elif os.path.exists(os.path.join(home, 'fail-summary')):
                 refuse(i, 'no summary today')
             else:
                 chunk(session, 'SUMMARY-zq')
                 result(i, done)
             continue
         step = int(os.environ.get('PEER_USED_STEP', '0'))
+        try:
+            with open(os.path.join(home, 'used-step')) as stepped:
+                step = int(stepped.read())
+        except OSError:
+            pass
         if step:
             used[session] = used.get(session, 0) + step
             update(session, {'sessionUpdate': 'usage_update', 'used': used[session], 'size': int(os.environ.get('PEER_WINDOW', '1000000'))})

@@ -69,7 +69,7 @@ pub fn a_question_is_answered_by_what_the_agent_wrote_test() -> Nil {
       Some(wire.Usage(10, 2, 5, 0, 1)),
     ))
   assert said("refuse")
-    == Error(ask.Failed("the agent refused the prompt: out of quota"))
+    == Error(ask.Refused("the agent refused the prompt: out of quota"))
   // A stopped worker tells the agent and waits no longer.
   let asker = process.self()
   process.spawn(fn() { turn.cancel_call(asker, turn.latch()) })
