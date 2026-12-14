@@ -234,7 +234,7 @@ pub fn patch_group(
     })
     use #(next, validation) <- result.try(candidate(inputs, patch, documents))
     use _ <- result.try(case group {
-      "providers" -> validate_provider_accounts(inputs, next)
+      "providers" -> validate_provider_accounts(inputs, documents, next)
       _ -> Ok(Nil)
     })
     let probe =
@@ -997,11 +997,17 @@ fn upsert_key_account(
 }
 
 /// Every profile's credential choice names an account its provider holds,
-/// and a profile with a saved key selects no account.
+/// and a profile with a saved key selects no account. A profile `saved`
+/// already held as it is, under an extension that is no longer installed,
+/// is left alone: it cannot run, and it must not block edits to the others.
 fn validate_provider_accounts(
   inputs: Inputs,
+  saved: Object,
   next: Object,
 ) -> Result(Nil, Refusal) {
+  use before <- result.try(
+    saved_config(saved) |> result.try(patch.section(_, "providers")),
+  )
   use config <- result.try(saved_config(next))
   use creds <- result.try(document(next, "creds.json"))
   use accounts <- result.try(patch.section(creds, "accounts"))
@@ -1017,6 +1023,11 @@ fn validate_provider_accounts(
       |> result.unwrap("")
     }
     let extension = text_field("extension")
+    use <- bool.guard(
+      !list.contains(inputs.providers, extension)
+        && dict.get(before, name) == Ok(profile),
+      Ok(Nil),
+    )
     use _ <- result.try(
       patch.ensure(list.contains(inputs.providers, extension), #(
         400,

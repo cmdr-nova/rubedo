@@ -184,6 +184,13 @@ A profile that is gone leaves its rows to no profile. Their notes name
 Sessions on a deleted profile keep naming it. Do not move rows between profiles
 by name alone.
 
+A `providers` patch checks that each profile's extension is installed and that
+its account belongs to that provider. A profile that was saved under an
+extension that is no longer installed, and that the patch leaves as it is, is
+not checked (`settings.validate_provider_accounts`), so it does not block edits
+to the other profiles. Changing it, renaming it or adding another one for that
+extension is `400 provider_unknown`, and deleting it works.
+
 ## Typed extension updates
 
 [`settings.update`](../packages/albedo_sdk/src/albedo_sdk/settings.gleam)

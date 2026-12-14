@@ -573,6 +573,46 @@ pub fn preconditions_and_store_failures_answer_their_refusal_test() -> Nil {
   )
 }
 
+/// A profile saved under an extension that is no longer installed stays as
+/// it is and does not block edits to the others. It cannot be changed or
+/// made anew, and it can be deleted.
+pub fn a_profile_of_a_removed_extension_blocks_no_other_edit_test() -> Nil {
+  use home <- with_home
+  let gone =
+    "{\"extension\": \"gone\", \"model\": \"old\", \"protocol\": \"chat_completions\", \"accountId\": \"x9\"}"
+  write(
+    home,
+    "config.json",
+    string.replace(config, "\"b\": {", "\"old\": " <> gone <> ", \"b\": {"),
+  )
+  let unknown = #(
+    400,
+    "provider_unknown",
+    "Provider extension is not installed",
+  )
+  let edit = fn(patch_text) {
+    let assert Ok(tag) = etag(home, "providers")
+    patch(home, "providers", tag, patch_text)
+  }
+  edit("{\"profiles\": {\"b\": {\"model\": \"g\"}}}") |> should_equal(Ok(""))
+  saved(home, "config.json", ["providers", "b", "model"])
+  |> should_equal(dynamic.string("g"))
+  saved(home, "config.json", ["providers", "old"]) |> should_equal(parsed(gone))
+  edit("{\"profiles\": {\"old\": {\"model\": \"new\"}}}")
+  |> should_equal(Error(unknown))
+  edit("{\"profiles\": {\"n\": {\"extension\": \"gone\", \"model\": \"q\"}}}")
+  |> should_equal(Error(unknown))
+  edit("{\"renames\": {\"old\": \"older\"}}") |> should_equal(Error(unknown))
+  saved(home, "config.json", ["providers", "old"]) |> should_equal(parsed(gone))
+  edit("{\"profiles\": {\"old\": null}}") |> should_equal(Ok(""))
+  let assert Ok(left) =
+    decode.run(
+      saved(home, "config.json", ["providers"]),
+      decode.dict(decode.string, decode.dynamic),
+    )
+  dict.keys(left) |> list.sort(string.compare) |> should_equal(["a", "b", "c"])
+}
+
 /// A patch of a profile's other fields keeps the agent it holds.
 pub fn a_profile_patch_keeps_its_agent_test() -> Nil {
   use home <- with_home
