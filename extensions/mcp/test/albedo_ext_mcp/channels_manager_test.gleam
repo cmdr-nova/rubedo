@@ -13,6 +13,8 @@ import albedo_ext_mcp/channels_manager.{
 }
 import albedo_ext_mcp/client
 import albedo_process/pinned
+import albedo_protect
+import albedo_sdk/network_context
 import gleam/dynamic
 import gleam/erlang/process.{type Subject}
 import gleam/int
@@ -324,4 +326,43 @@ pub fn a_listener_ends_with_its_manager_test() -> Nil {
   let connection = listening(heard)
   stop(manager)
   ended(connection) |> should.be_true
+}
+
+/// A worker that does not start in time is killed, and the manager it is
+/// linked to lives on and starts another.
+pub fn a_worker_that_does_not_start_in_time_leaves_its_manager_running_test() -> Nil {
+  let key = "slow-start"
+  save(key, Facts([#("fake", "f1")], [pair], True, [], []))
+  let heard = process.new_subject()
+  let spawned = process.new_subject()
+  // Each worker waits for the test before it starts.
+  let spawn = fn(run: fn() -> Nil) {
+    network_context.spawn(fn() {
+      let go = process.new_subject()
+      process.send(spawned, #(process.self(), go))
+      process.receive_forever(go)
+      run()
+    })
+  }
+  let assert Ok(manager) =
+    channels_manager.start_spawning(seams(key, heard), spawn)
+  process.unlink(manager.pid)
+  let manager_down = process.monitor(manager.pid)
+  use <- albedo_protect.finally(after: fn() { stop(manager.pid) })
+  let assert Ok(#(first, _)) = process.receive(spawned, channel_support.wait_ms)
+  let first_down = process.monitor(first)
+  let assert Ok(Nil) =
+    process.new_selector()
+    |> process.select_specific_monitor(first_down, fn(_) { Nil })
+    |> process.selector_receive(channel_support.wait_ms)
+    as "the worker that did not start was left running"
+  let next =
+    process.new_selector()
+    |> process.select_map(spawned, Ok)
+    |> process.select_specific_monitor(manager_down, fn(_) { Error(Nil) })
+    |> process.selector_receive(channel_support.wait_ms)
+  let assert Ok(Ok(#(_, go))) = next as "the manager ended with its worker"
+  process.send(go, Nil)
+  let _ = listening(heard)
+  Nil
 }

@@ -240,6 +240,8 @@ type State {
     refused: List(#(String, String)),
     /// The stored pairs whose server offers no channel, as last reported.
     unoffered: Set(Pair),
+    /// Spawns a worker linked to the manager.
+    spawn: fn(fn() -> Nil) -> Pid,
   )
 }
 
@@ -285,6 +287,14 @@ type Wait {
 }
 
 pub fn start(seams: Seams) -> Result(actor.Started(Nil), actor.StartError) {
+  start_spawning(seams, network_context.spawn)
+}
+
+/// `start`, with each worker spawned by `spawn`, so a test can hold one back.
+pub fn start_spawning(
+  seams: Seams,
+  spawn: fn(fn() -> Nil) -> Pid,
+) -> Result(actor.Started(Nil), actor.StartError) {
   actor.new_with_initialiser(startup_timeout_ms, fn(self) {
     process.send(self, Tick)
     Ok(
@@ -295,6 +305,7 @@ pub fn start(seams: Seams) -> Result(actor.Started(Nil), actor.StartError) {
         leases.new(max_network_leases),
         [],
         set.new(),
+        spawn,
       ))
       |> actor.returning(Nil),
     )
@@ -443,11 +454,11 @@ fn spawn_worker(
   want: #(Server, Int),
 ) -> Result(Worker, Nil) {
   let #(server, debounce_ms) = want
-  let State(seams:, self: manager, ..) = state
+  let State(seams:, self: manager, spawn:, ..) = state
   let started = process.new_subject()
   // Linked: a manager that is killed takes its workers with it.
   let pid =
-    network_context.spawn(fn() {
+    spawn(fn() {
       let wake = process.new_subject()
       process.send(started, wake)
       let context = Context(seams, manager, pair, wake, process.new_subject())
@@ -461,6 +472,8 @@ fn spawn_worker(
     Ok(wake) -> Ok(Worker(pid, wake, Sent(server.fingerprint, debounce_ms)))
     // Without the kill it would listen beside the worker that replaces it.
     Error(Nil) -> {
+      // Unlinked first, so the kill does not end the manager too.
+      process.unlink(pid)
       process.kill(pid)
       Error(Nil)
     }
