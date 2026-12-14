@@ -138,6 +138,19 @@ pub fn start(owner: Pid) -> Keeper {
   Keeper(process.receive_forever(ready), pid)
 }
 
+/// `held` while its process runs, else a new keeper for `owner`. A keeper
+/// that died took its agent with it, and nothing else starts another.
+pub fn living(held: Option(Keeper), owner: Pid) -> Keeper {
+  case held {
+    Some(keeper) ->
+      case process.is_alive(keeper.pid) {
+        True -> keeper
+        False -> start(owner)
+      }
+    None -> start(owner)
+  }
+}
+
 /// Readies the agent for a turn of the calling process, which may be
 /// stopped meanwhile (`turn.select_stop`).
 pub fn open(keeper: Keeper, spec: Spec) -> Result(Opened, Failure) {

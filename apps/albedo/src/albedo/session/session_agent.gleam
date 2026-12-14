@@ -31,16 +31,11 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
-/// The session's keeper, started when it has none. Call it from the session
-/// actor, which the keeper ends with.
+/// The session's keeper, started when it has none or the one it had died.
+/// Call it from the session actor, which the keeper ends with.
 pub fn keeper(state: State(message)) -> #(State(message), Keeper) {
-  case state.agent {
-    Some(held) -> #(state, held)
-    None -> {
-      let started = keeper.start(process.self())
-      #(session_state.State(..state, agent: Some(started)), started)
-    }
-  }
+  let kept = keeper.living(state.agent, process.self())
+  #(session_state.State(..state, agent: Some(kept)), kept)
 }
 
 /// Ends the session's agent and forgets its conversation, for a session

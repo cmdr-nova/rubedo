@@ -243,6 +243,19 @@ pub fn isolated() -> Nil {
   assert ended(connection.pid(theirs.agent))
   io.println("ended")
 
+  // A session keeps the keeper it has while that one lives. One that died
+  // answers no turn, so the session's next turn gets another.
+  let lone = keeper.start(process.self())
+  assert keeper.living(Some(lone), process.self()) == lone
+  keeper.close(lone)
+  let assert Error(keeper.Failed(_)) =
+    keeper.open(lone, spec(host, third, [], "q", "small"))
+  let heir = keeper.living(Some(lone), process.self())
+  assert heir != lone
+  let assert Ok(_) = keeper.open(heir, spec(host, third, [], "q", "small"))
+  keeper.close(heir)
+  io.println("replaced")
+
   runtime.stop(host)
   list.each([first, second, third, fourth], scratch.cleanup)
 }
