@@ -1,8 +1,11 @@
 //// Daemon-owned Claude Code channel listeners. A session subscribes to a
-//// configured server whose saved settings turn `channel` on
+//// configured server whose saved settings turn `channel` on, or to a server
+//// its editor supplies whose name the settings list in `editorChannels`
 //// (`channels_ledger`), and one linked worker per stored (session, server)
 //// pair holds that pair's own persistent client and posts each event the
 //// server pushes into the session's inbox, so an event wakes an idle session.
+//// While the editor supplies no server of that name, the pair has no worker
+//// and reports why.
 ////
 //// The manager rereads the stored pairs once a tick, and the channel
 //// settings while any pair is stored. It starts a worker for a new pair,
@@ -13,31 +16,38 @@
 //// manager it is linked to, after which the client's owner death closes the
 //// connection. A restarted manager therefore never leaves a listener behind.
 ////
+//// A worker reports where its listener stands through the manager, which
+//// records only what the pair's current worker says: one it told to stop
+//// cannot overwrite what the manager reported since. A pair gets no new
+//// worker until the one told to stop is down.
+////
 //// Notifications carry no id and are never acknowledged, so nothing dedupes
 //// or replays them: one pushed while no listener is connected is lost.
 
 import albedo_clock
 import albedo_env/log
+import albedo_ext_mcp/catalogue
 import albedo_ext_mcp/channels_config.{type Config, type Server}
 import albedo_ext_mcp/channels_ledger.{type Deliverable}
 import albedo_ext_mcp/channels_wire
 import albedo_ext_mcp/client
 import albedo_ext_mcp/endpoint
+import albedo_ext_mcp/events_config
 import albedo_ext_mcp/identity
 import albedo_ext_mcp/leases.{type Leases}
+import albedo_ext_mcp/origin.{type Origin, type Source}
 import albedo_protect
 import albedo_sdk/input
 import albedo_sdk/network_context
 import albedo_sdk/storage
+import gleam/bool
 import gleam/dict.{type Dict}
-import gleam/dynamic/decode
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/result
-import gleam/set.{type Set}
 
 /// How often the manager rereads the stored pairs.
 const tick_ms = 2000
@@ -74,7 +84,7 @@ pub type Standing {
 
 /// A (session, server) pair; each has at most one worker.
 pub type Pair =
-  #(String, String)
+  #(String, Origin)
 
 /// One open connection, as its worker holds it.
 pub type Opened {
@@ -105,7 +115,11 @@ pub type Seams {
     config: fn() -> Result(Config, String),
     /// The stored subscriptions, read once a tick.
     pairs: fn() -> Result(List(Pair), String),
-    standing: fn(String) -> Standing,
+    /// A session's standing for the subscriptions to servers from a source.
+    standing: fn(String, Source) -> Standing,
+    /// The server a session's editor supplies under a name, read each tick
+    /// for each of its pairs that `editorChannels` names.
+    supplied: fn(String, String) -> Result(Server, events_config.Missing),
     /// Removes the subscriptions of a session that ended.
     end_session: fn(String) -> Nil,
     /// Opens one server's client for the calling worker, which owns it.
@@ -123,12 +137,16 @@ pub fn seams(
   scope: storage.Storage,
   inbox: input.Inbox,
   deliverable: Deliverable,
-  standing: fn(String) -> Standing,
+  standing: fn(String, Source) -> Standing,
+  editor: events_config.Editor,
 ) -> Seams {
   Seams(
     config: channels_config.read,
     pairs: fn() { channels_ledger.pairs(scope) },
     standing:,
+    supplied: fn(session, server) {
+      channels_config.editor(session, server, editor)
+    },
     end_session: fn(session) {
       let _removed = channels_ledger.end_session(scope, session)
       Nil
@@ -176,9 +194,7 @@ fn open(
       }
     }),
   )
-  let http =
-    decode.run(server.definition, decode.at(["type"], decode.string))
-    == Ok("http")
+  let http = catalogue.is_http(server.definition)
   let unusable = case client.channel(opened.client) {
     False -> Some("the server declared no claude/channel capability")
     // A 2026-07-28 HTTP server streams only the list changes a client
@@ -210,6 +226,13 @@ type Message {
   Tick
   Claim(worker: Pid, reply: Subject(Nil))
   Release(worker: Pid)
+  /// Where `worker`'s listener for `pair` stands now.
+  Reported(
+    worker: Pid,
+    pair: Pair,
+    status: channels_ledger.Status,
+    detail: Option(String),
+  )
 }
 
 /// What the manager tells a worker.
@@ -238,8 +261,11 @@ type State {
     /// The servers that turn their channel on but cannot be opened as saved,
     /// as last logged, so each change is logged once.
     refused: List(#(String, String)),
-    /// The stored pairs whose server offers no channel, as last reported.
-    unoffered: Set(Pair),
+    /// The stored pairs that are not listened to, with why, as last
+    /// reported.
+    unoffered: Dict(Pair, String),
+    /// The workers told to stop that are not yet down.
+    stopping: Dict(Pair, Pid),
     /// Spawns a worker linked to the manager.
     spawn: fn(fn() -> Nil) -> Pid,
   )
@@ -304,7 +330,8 @@ pub fn start_spawning(
         dict.new(),
         leases.new(max_network_leases),
         [],
-        set.new(),
+        dict.new(),
+        dict.new(),
         spawn,
       ))
       |> actor.returning(Nil),
@@ -324,12 +351,22 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       actor.continue(
         State(..state, leases: leases.release(state.leases, worker)),
       )
+    Reported(worker, pair, status, detail) -> {
+      case dict.get(state.workers, pair) {
+        Ok(held) if held.pid == worker ->
+          state.seams.report(pair, status, detail)
+        _ -> Nil
+      }
+      actor.continue(state)
+    }
     Tick -> {
       let workers =
         dict.filter(state.workers, fn(_, worker) {
           process.is_alive(worker.pid)
         })
-      let state = reconcile(State(..state, workers:))
+      let stopping =
+        dict.filter(state.stopping, fn(_, pid) { process.is_alive(pid) })
+      let state = reconcile(State(..state, workers:, stopping:))
       let _timer = albedo_clock.send_after(state.self, tick_ms, Tick)
       actor.continue(State(..state, leases: leases.sweep(state.leases)))
     }
@@ -343,24 +380,29 @@ fn reconcile(state: State) -> State {
   case state.seams.pairs(), dict.is_empty(state.workers) {
     Error(_), _ -> state
     // Nothing is subscribed and nothing listens, so the settings are not
-    // read at all.
-    Ok([]), True -> state
+    // read at all. What was reported goes, so a pair subscribed again says
+    // again why it is not listened to.
+    Ok([]), True -> State(..state, unoffered: dict.new())
     Ok(pairs), _ ->
       case state.seams.config() {
         Error(_) -> state
         Ok(config) -> {
           let refused = logged(state.refused, config.refused)
           let #(wanted, unoffered) = wanted(state.seams, config, pairs)
-          set.difference(unoffered, state.unoffered)
-          |> set.each(state.seams.report(
-            _,
-            channels_ledger.Unavailable,
-            Some("the server is not configured as a channel"),
-          ))
-          let workers = apply(state, wanted)
-          State(..state, workers:, refused:, unoffered:)
+          report_unoffered(state, unoffered)
+          let #(workers, stopping) = apply(state, wanted)
+          State(..state, workers:, refused:, unoffered:, stopping:)
         }
       }
+  }
+}
+
+/// Report each pair that is not listened to, once per change of why.
+fn report_unoffered(state: State, unoffered: Dict(Pair, String)) -> Nil {
+  use pair, detail <- dict.each(unoffered)
+  case dict.get(state.unoffered, pair) == Ok(detail) {
+    True -> Nil
+    False -> state.seams.report(pair, channels_ledger.Unavailable, Some(detail))
   }
 }
 
@@ -380,72 +422,102 @@ fn logged(
   refused
 }
 
-/// The pairs to listen on, with what each worker needs, and the pairs whose
-/// server offers no channel. A session that ended has its subscriptions
-/// removed; a suspended one is asked again next tick.
+/// The pairs to listen on, with what each worker needs, and the pairs of
+/// listening sessions that are not listened to, with why. A session that
+/// ended has its subscriptions removed; a suspended one is asked again next
+/// tick.
 fn wanted(
   seams: Seams,
   config: Config,
   pairs: List(Pair),
-) -> #(Dict(Pair, #(Server, Int)), Set(Pair)) {
-  let servers =
-    dict.from_list(
-      list.map(config.servers, fn(server) { #(server.name, server) }),
-    )
+) -> #(Dict(Pair, #(Server, Int)), Dict(Pair, String)) {
   let standings =
-    list.map(pairs, fn(pair) { pair.0 })
+    list.map(pairs, fn(pair) { #(pair.0, origin.source(pair.1)) })
     |> list.unique
-    |> list.map(fn(session) { #(session, seams.standing(session)) })
+    |> list.map(fn(key) { #(key, seams.standing(key.0, key.1)) })
     |> dict.from_list
-  dict.each(standings, fn(session, standing) {
+  dict.each(standings, fn(key, standing) {
     case standing {
-      Ended -> seams.end_session(session)
+      Ended -> seams.end_session(key.0)
       Listening | Suspended -> Nil
     }
   })
-  list.fold(pairs, #(dict.new(), set.new()), fn(found, pair) {
-    case dict.get(standings, pair.0), dict.get(servers, pair.1) {
-      Ok(Listening), Ok(server) -> #(
-        dict.insert(found.0, pair, #(server, config.debounce_ms)),
-        found.1,
-      )
-      Ok(Listening), Error(Nil) -> #(found.0, set.insert(found.1, pair))
-      _, _ -> found
+  list.fold(pairs, #(dict.new(), dict.new()), fn(found, pair) {
+    case dict.get(standings, #(pair.0, origin.source(pair.1))) {
+      Ok(Listening) ->
+        case offered(seams, config, pair.1) {
+          Ok(server) -> #(
+            dict.insert(found.0, pair, #(server, config.debounce_ms)),
+            found.1,
+          )
+          Error(detail) -> #(found.0, dict.insert(found.1, pair, detail))
+        }
+      _ -> found
     }
   })
 }
 
+/// The channel server `server` names now, or why it is not listened to.
+fn offered(
+  seams: Seams,
+  config: Config,
+  server: Origin,
+) -> Result(Server, String) {
+  case server {
+    origin.ConfiguredServer(name) ->
+      list.find(config.servers, fn(server) { server.name == name })
+      |> result.replace_error("the server is not configured as a channel")
+    origin.EditorServer(name, session) -> {
+      use <- bool.guard(
+        !list.contains(config.editor_channels, name),
+        Error(channels_config.unlisted(name)),
+      )
+      seams.supplied(session, name)
+      |> result.map_error(events_config.missing_text)
+    }
+  }
+}
+
+/// The workers to keep and the ones told to stop. A wanted pair whose
+/// stopped worker is still up waits for a later tick.
 fn apply(
   state: State,
   wanted: Dict(Pair, #(Server, Int)),
-) -> Dict(Pair, Worker) {
-  let kept =
-    dict.fold(state.workers, dict.new(), fn(kept, pair, worker) {
-      case dict.get(wanted, pair) {
-        Error(Nil) -> {
-          process.send(worker.tell, Stop)
-          kept
-        }
-        Ok(#(server, debounce_ms)) -> {
-          let sent = Sent(server.fingerprint, debounce_ms)
-          case sent == worker.sent {
-            True -> Nil
-            False -> process.send(worker.tell, Keep(server, debounce_ms))
+) -> #(Dict(Pair, Worker), Dict(Pair, Pid)) {
+  let #(kept, stopping) =
+    dict.fold(
+      state.workers,
+      #(dict.new(), state.stopping),
+      fn(found, pair, worker) {
+        let #(kept, stopping) = found
+        case dict.get(wanted, pair) {
+          Error(Nil) -> {
+            process.send(worker.tell, Stop)
+            #(kept, dict.insert(stopping, pair, worker.pid))
           }
-          dict.insert(kept, pair, Worker(..worker, sent:))
+          Ok(#(server, debounce_ms)) -> {
+            let sent = Sent(server.fingerprint, debounce_ms)
+            case sent == worker.sent {
+              True -> Nil
+              False -> process.send(worker.tell, Keep(server, debounce_ms))
+            }
+            #(dict.insert(kept, pair, Worker(..worker, sent:)), stopping)
+          }
         }
+      },
+    )
+  let workers =
+    dict.fold(wanted, kept, fn(workers, pair, want) {
+      case dict.has_key(workers, pair) || dict.has_key(stopping, pair) {
+        True -> workers
+        False ->
+          case spawn_worker(state, pair, want) {
+            Ok(worker) -> dict.insert(workers, pair, worker)
+            Error(Nil) -> workers
+          }
       }
     })
-  dict.fold(wanted, kept, fn(workers, pair, want) {
-    case dict.has_key(workers, pair) {
-      True -> workers
-      False ->
-        case spawn_worker(state, pair, want) {
-          Ok(worker) -> dict.insert(workers, pair, worker)
-          Error(Nil) -> workers
-        }
-    }
-  })
+  #(workers, stopping)
 }
 
 fn spawn_worker(
@@ -555,15 +627,11 @@ fn step_armed(
     // dropping its connection cannot spin the worker.
     Lost -> {
       let reason = "the connection to the server ended"
-      context.seams.report(
-        context.pair,
-        channels_ledger.Connecting,
-        Some(reason),
-      )
+      report(context, channels_ledger.Connecting, Some(reason))
       step(context, server, debounce_ms, retrying(1))
     }
     Idle -> {
-      context.seams.report(context.pair, channels_ledger.Listening, None)
+      report(context, channels_ledger.Listening, None)
       step(context, server, debounce_ms, held)
     }
   }
@@ -572,9 +640,6 @@ fn step_armed(
 /// Open `server`'s client under a lease and register the callback, and
 /// report where the listener stands now.
 fn open_held(context: Context, server: Server, failures: Int) -> Held {
-  let report = fn(status, detail) {
-    context.seams.report(context.pair, status, detail)
-  }
   let opened =
     leases.hold(context.manager, Claim, Release, claim_timeout_ms, fn() {
       context.seams.open(context.pair.0, server)
@@ -583,16 +648,16 @@ fn open_held(context: Context, server: Server, failures: Int) -> Held {
     // No lease came in time, so nothing was opened.
     Error(Nil) -> retrying(failures + 1)
     Ok(Error(Unreachable(reason))) -> {
-      report(channels_ledger.Connecting, Some(reason))
+      report(context, channels_ledger.Connecting, Some(reason))
       retrying(failures + 1)
     }
     Ok(Error(Unusable(reason))) -> {
-      report(channels_ledger.Unavailable, Some(reason))
+      report(context, channels_ledger.Unavailable, Some(reason))
       Unarmed(server.fingerprint)
     }
     Ok(Ok(opened)) -> {
       opened.listen(process.send(context.pushed, _))
-      report(channels_ledger.Listening, None)
+      report(context, channels_ledger.Listening, None)
       Armed(Connected(
         server.fingerprint,
         process.monitor(opened.pid),
@@ -600,6 +665,18 @@ fn open_held(context: Context, server: Server, failures: Int) -> Held {
       ))
     }
   }
+}
+
+/// Tell the manager where this worker's listener stands.
+fn report(
+  context: Context,
+  status: channels_ledger.Status,
+  detail: Option(String),
+) -> Nil {
+  process.send(
+    context.manager,
+    Reported(process.self(), context.pair, status, detail),
+  )
 }
 
 /// Post one pushed event into the pair's session. One the session no longer

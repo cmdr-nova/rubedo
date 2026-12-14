@@ -705,7 +705,8 @@ a pair is stored. It starts a worker for a new pair, restarts one whose server
 fingerprint changed, and stops the pairs that unsubscribed, whose server no
 longer offers a channel, or whose session stopped taking MCP events
 (`selection.deliverable`). A closed child or peer has its subscriptions removed.
-A failed read changes nothing.
+A failed read changes nothing. A pair gets no new worker until the one told to
+stop is down.
 
 A worker holds its pair's own client, independent of the session's tool bundle
 and Python kernel, so an event wakes an idle session and listening resumes after
@@ -721,7 +722,9 @@ up to a minute. A server that opens without the capability, or a 2026-07-28 HTTP
 server (which streams only the list changes a client subscribes to), is closed
 and not tried again until its fingerprint changes. Each worker reports
 `connecting`, `listening`, or `unavailable` with a reason, which
-`mcp.channels.subscriptions()` shows.
+`mcp.channels.subscriptions()` shows. It reports through the manager, which
+records only what the pair's current worker says, so a worker stopped while it
+opened cannot overwrite the `unavailable` the manager reported since.
 
 ### Events
 

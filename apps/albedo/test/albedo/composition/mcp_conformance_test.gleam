@@ -27,6 +27,10 @@ import albedo/transfer/transfers
 import albedo_bytes/term
 import albedo_clock
 import albedo_ext_mcp/catalogue
+import albedo_ext_mcp/channels_config
+import albedo_ext_mcp/channels_ledger
+import albedo_ext_mcp/channels_manager
+import albedo_ext_mcp/channels_rpc
 import albedo_ext_mcp/client
 import albedo_ext_mcp/client_progress
 import albedo_ext_mcp/client_subscriptions
@@ -1770,6 +1774,60 @@ pub fn the_resource_routes_keep_to_the_calling_session_test() -> Nil {
     |> result.map(list.length)
     == Ok(1)
   assert store.close(db) == Ok(Nil)
+}
+
+/// A 2026-07-28 HTTP server streams only the list changes a client
+/// subscribes to, so the channel it declares is unusable, whether the server
+/// is configured or an editor's.
+pub fn a_modern_http_channel_is_unusable_from_either_source_test() -> Nil {
+  let fake = fake(["--modern", "--channel"])
+  let #(db, scope) = events_store([session])
+  use <- albedo_protect.finally(after: fn() {
+    let _closed = store.close(db)
+    stop(fake)
+  })
+  let seams =
+    channels_manager.seams(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      fn(_, _) { channels_manager.Listening },
+      no_editor(),
+    )
+  list.each(["http", "editor_http"], fn(kind) {
+    let definition =
+      json_input("{\"type\":\"" <> kind <> "\",\"url\":\"" <> fake.url <> "\"}")
+    let server =
+      channels_config.Server("chat", definition, json_input("{}"), "print")
+    let assert Error(channels_manager.Unusable(reason)) =
+      seams.open(session, server)
+    assert string.contains(reason, "no stream for its channel")
+  })
+}
+
+/// An editor's server whose definition cannot be opened refuses a channel
+/// subscription with why, storing nothing, before the settings are asked
+/// whether its name may push.
+pub fn an_unusable_editor_server_refuses_a_channel_subscription_test() -> Nil {
+  let #(db, _) = events_store(["route-owner"])
+  let scope = storage.new(db, "mcp", channels_ledger.tables)
+  let assert Ok(_) = channels_ledger.initialise(scope)
+  use <- albedo_protect.finally(after: fn() { store.close(db) })
+  let chat = editor_mcp.McpServer("chat", "/bin/cat", [], [])
+  let editor =
+    events_config.Editor(
+      fn(_) { Some([editor_mcp.Supplied(chat, "chat-endpoint")]) },
+      fn(_) { Error("the workspace cannot be read") },
+    )
+  let context = mcp_owner_support.route_context(db, scope, "route-owner")
+  let assert Error(#("mcp", reason)) =
+    channels_rpc.handler(origin.Editor, editor)(
+      context,
+      "editor_mcp_channels.subscribe",
+      args(json.object([#("server", json.string("chat"))])),
+    )
+  assert string.contains(reason, "the workspace cannot be read")
+  assert channels_ledger.list(scope, "route-owner", origin.Editor) == Ok([])
 }
 
 /// A storage failure while an unsubscribe looks for the subscription is the

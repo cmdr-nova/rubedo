@@ -116,8 +116,11 @@ class Server(ThreadingHTTPServer):
         events_page_size: int = 1,
         events_poll_delay: float = 0.0,
         acknowledge: bool = True,
+        channel: bool = False,
     ) -> None:
         super().__init__(("127.0.0.1", 0), Handler)
+        # Whether it declares the claude/channel capability.
+        self.channel = channel
         # Whether a `subscriptions/listen` stream starts with its
         # acknowledgement, as a server must send it.
         self.acknowledge = acknowledge
@@ -186,6 +189,7 @@ class Server(ThreadingHTTPServer):
                 if self.events
                 else {}
             ),
+            **({"experimental": {"claude/channel": {}}} if self.channel else {}),
         }
 
     @property
@@ -1287,6 +1291,7 @@ def serve(arguments: Sequence[str] | None) -> None:
     parser.add_argument("--events-page-size", type=int, default=1)
     parser.add_argument("--events-poll-delay", type=float, default=0.0)
     parser.add_argument("--unacknowledged", action="store_true")
+    parser.add_argument("--channel", action="store_true")
     options = parser.parse_args(arguments)
     server = Server(
         modern=options.modern,
@@ -1299,6 +1304,7 @@ def serve(arguments: Sequence[str] | None) -> None:
         events_page_size=options.events_page_size,
         events_poll_delay=options.events_poll_delay,
         acknowledge=not options.unacknowledged,
+        channel=options.channel,
     ).start()
     print(json.dumps(server.url), flush=True)
     for line in sys.stdin:

@@ -80,7 +80,7 @@ fn post(
   ledger.post(
     scope,
     inbox.extension_inbox(),
-    fn(connection, session) {
+    fn(connection, session, _) {
       selection.deliverable_in(scope, connection, session, "mcp")
     },
     server,

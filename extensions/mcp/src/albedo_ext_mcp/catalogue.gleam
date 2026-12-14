@@ -341,7 +341,7 @@ fn tool_operation(
   )
   let schema = field(tool, "inputSchema", empty_object())
   let headers = param_headers.parse(schema)
-  case http(config), headers {
+  case is_http(config), headers {
     True, Error(Nil) -> {
       invalid_annotation(name, text(raw))
       Ok(None)
@@ -383,7 +383,9 @@ fn tool_operation(
   }
 }
 
-fn http(config: Dynamic) -> Bool {
+/// Whether a server's definition is Streamable HTTP, configured or an
+/// editor's.
+pub fn is_http(config: Dynamic) -> Bool {
   list.contains(
     ["http", "editor_http"],
     text(field(config, "type", dynamic.nil())),

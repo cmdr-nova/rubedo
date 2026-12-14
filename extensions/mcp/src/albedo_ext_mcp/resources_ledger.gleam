@@ -8,6 +8,7 @@ import albedo_clock
 import albedo_env/log
 import albedo_ext_mcp/channels_ledger.{type Deliverable, type Status}
 import albedo_ext_mcp/generated/sql/resources_sql
+import albedo_ext_mcp/origin
 import albedo_ext_mcp/resources_wire
 import albedo_sdk/input
 import albedo_sdk/letter
@@ -194,7 +195,7 @@ pub fn post(
     |> list.filter(fn(row) { resources_wire.covers(row.uri, uri) })
     |> list.map(fn(row) { row.session })
     |> list.unique
-    |> list.filter(deliverable(connection, _))
+    |> list.filter(deliverable(connection, _, origin.Configured))
   list.try_fold(sessions, 0, fn(posted, session) {
     let letter =
       input.Input(

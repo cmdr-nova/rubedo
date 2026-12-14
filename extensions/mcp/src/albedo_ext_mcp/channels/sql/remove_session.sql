@@ -1,2 +1,2 @@
 -- albedo: columns server:TEXT
-DELETE FROM mcp_channel_subscriptions WHERE session=@session RETURNING server
+DELETE FROM /* albedo: identifier */ mcp_channel_subscriptions /* albedo: end identifier */ WHERE session=@session RETURNING server

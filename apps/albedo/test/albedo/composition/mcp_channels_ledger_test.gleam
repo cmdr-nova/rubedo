@@ -16,6 +16,7 @@ import albedo/support/store_fixture
 import albedo/transfer/moves
 import albedo/transfer/transfers
 import albedo_ext_mcp/channels_ledger as ledger
+import albedo_ext_mcp/origin
 import albedo_model
 import albedo_sdk/selection
 import albedo_sdk/session_info
@@ -25,6 +26,7 @@ import gleam/dynamic/decode
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 import gleam/set
 import sqlight
 
@@ -64,17 +66,30 @@ fn open() -> #(store.Store, storage.Storage) {
   #(db, scope)
 }
 
-/// Posts one event from `server` as the extension does.
+/// Posts one event from the configured `server` as the extension does.
 fn post(
   scope: storage.Storage,
   server: String,
   debounce_ms: Int,
 ) -> Result(Bool, String) {
+  post_from(scope, origin.ConfiguredServer(server), debounce_ms)
+}
+
+fn post_from(
+  scope: storage.Storage,
+  server: origin.Origin,
+  debounce_ms: Int,
+) -> Result(Bool, String) {
   ledger.post(
     scope,
     inbox.extension_inbox(),
-    fn(connection, session) {
-      selection.deliverable_in(scope, connection, session, "mcp")
+    fn(connection, session, source) {
+      selection.deliverable_in(
+        scope,
+        connection,
+        session,
+        origin.extension(source),
+      )
     },
     session,
     server,
@@ -130,11 +145,14 @@ fn rows(db: store.Store) -> List(Row) {
 pub fn an_event_reaches_only_a_session_that_subscribed_test() -> Nil {
   let #(db, scope) = open()
   assert post(scope, "fake", 1500) == Ok(False)
-  let assert Ok(subscribed) = ledger.subscribe(scope, session, "fake")
+  let assert Ok(subscribed) =
+    ledger.subscribe(scope, session, origin.Configured, "fake")
   assert subscribed.status == ledger.Connecting
   // Subscribing again answers the one stored.
-  assert ledger.subscribe(scope, session, "fake") == Ok(subscribed)
-  assert ledger.pairs(scope) == Ok([#(session, "fake")])
+  assert ledger.subscribe(scope, session, origin.Configured, "fake")
+    == Ok(subscribed)
+  assert ledger.pairs(scope)
+    == Ok([#(session, origin.ConfiguredServer("fake"))])
   assert post(scope, "fake", 1500) == Ok(True)
   // Another server's event is not this subscription's.
   assert post(scope, "other", 1500) == Ok(False)
@@ -143,13 +161,16 @@ pub fn an_event_reaches_only_a_session_that_subscribed_test() -> Nil {
   assert row.kind == "event"
   assert row.body == body
   assert row.deliver == "wait"
+  // A configured server's group is the one every build files it under.
   assert row.group == Some("mcp-channel:fake")
   // Held for the quiet window the posting transaction set, and no longer.
   let assert Some(held_until) = row.held_until
   assert held_until > row.created_at
   assert held_until <= row.created_at + 1500 + 10
-  assert ledger.unsubscribe(scope, session, "fake") == Ok(True)
-  assert ledger.unsubscribe(scope, session, "fake") == Ok(False)
+  assert ledger.unsubscribe(scope, session, origin.Configured, "fake")
+    == Ok(True)
+  assert ledger.unsubscribe(scope, session, origin.Configured, "fake")
+    == Ok(False)
   assert post(scope, "fake", 1500) == Ok(False)
   assert list.length(rows(db)) == 1
   assert store.close(db) == Ok(Nil)
@@ -159,7 +180,7 @@ pub fn an_event_reaches_only_a_session_that_subscribed_test() -> Nil {
 /// hundred rows.
 pub fn every_event_is_stored_under_a_key_of_its_own_test() -> Nil {
   let #(db, scope) = open()
-  let assert Ok(_) = ledger.subscribe(scope, session, "fake")
+  let assert Ok(_) = ledger.subscribe(scope, session, origin.Configured, "fake")
   let posts =
     int.range(from: 0, to: 200, with: [], run: fn(posts, _) {
       [post(scope, "fake", 0), ..posts]
@@ -175,12 +196,13 @@ pub fn every_event_is_stored_under_a_key_of_its_own_test() -> Nil {
 
 pub fn a_session_that_stopped_taking_mcp_events_gets_none_test() -> Nil {
   let #(db, scope) = open()
-  let assert Ok(_) = ledger.subscribe(scope, session, "fake")
+  let assert Ok(_) = ledger.subscribe(scope, session, origin.Configured, "fake")
   let assert Ok(_) = store_fixture.publish_defaults(db, [])
   assert post(scope, "fake", 0) == Ok(False)
   assert rows(db) == []
   // The subscription stays for when it opts in again.
-  assert ledger.pairs(scope) == Ok([#(session, "fake")])
+  assert ledger.pairs(scope)
+    == Ok([#(session, origin.ConfiguredServer("fake"))])
   assert store.close(db) == Ok(Nil)
 }
 
@@ -191,12 +213,13 @@ pub fn a_session_holds_a_bounded_number_of_subscriptions_test() -> Nil {
       ["server-" <> int.to_string(n), ..names]
     })
   list.each(names, fn(name) {
-    let assert Ok(_) = ledger.subscribe(scope, session, name)
+    let assert Ok(_) = ledger.subscribe(scope, session, origin.Configured, name)
   })
-  let assert Error(_) = ledger.subscribe(scope, session, "one-more")
+  let assert Error(_) =
+    ledger.subscribe(scope, session, origin.Configured, "one-more")
   // One it already holds is still answered at the limit.
   let assert [held, ..] = names
-  let assert Ok(_) = ledger.subscribe(scope, session, held)
+  let assert Ok(_) = ledger.subscribe(scope, session, origin.Configured, held)
   assert store.close(db) == Ok(Nil)
 }
 
@@ -204,14 +227,103 @@ pub fn a_session_holds_a_bounded_number_of_subscriptions_test() -> Nil {
 /// removes what it held.
 pub fn a_report_shows_in_the_list_and_an_ended_session_holds_nothing_test() -> Nil {
   let #(db, scope) = open()
-  let assert Ok(_) = ledger.subscribe(scope, session, "fake")
+  let assert Ok(_) = ledger.subscribe(scope, session, origin.Configured, "fake")
   let why = Some("the server declared no claude/channel capability")
-  assert ledger.report(scope, session, "fake", ledger.Unavailable, why)
+  assert ledger.report(
+      scope,
+      session,
+      origin.ConfiguredServer("fake"),
+      ledger.Unavailable,
+      why,
+    )
     == Ok(Nil)
-  let assert Ok([listed]) = ledger.list(scope, session)
+  let assert Ok([listed]) = ledger.list(scope, session, origin.Configured)
   assert listed.status == ledger.Unavailable
   assert listed.detail == why
   assert ledger.end_session(scope, session) == Ok(Nil)
-  assert ledger.list(scope, session) == Ok([])
+  assert ledger.list(scope, session, origin.Configured) == Ok([])
+  assert store.close(db) == Ok(Nil)
+}
+
+/// An editor's server delivers while the session takes `editor-mcp`, whether
+/// or not it takes `mcp`, and turning `editor-mcp` off holds only its events.
+pub fn an_editor_servers_event_follows_the_editor_extension_test() -> Nil {
+  let #(db, scope) = open()
+  let editor = origin.EditorServer("fake", session)
+  let assert Ok(subscribed) =
+    ledger.subscribe(scope, session, origin.Editor, "fake")
+  assert subscribed.source == origin.Editor
+  assert ledger.pairs(scope) == Ok([#(session, editor)])
+  // The configured list does not show it.
+  assert ledger.list(scope, session, origin.Configured) == Ok([])
+  let assert Ok(_) = store_fixture.publish_defaults(db, ["editor-mcp"])
+  assert post_from(scope, editor, 0) == Ok(True)
+  // A configured server of the same name is not this subscription's.
+  assert post(scope, "fake", 0) == Ok(False)
+  let assert Ok(_) = store_fixture.publish_defaults(db, ["mcp"])
+  assert post_from(scope, editor, 0) == Ok(False)
+  assert list.length(rows(db)) == 1
+  assert store.close(db) == Ok(Nil)
+}
+
+/// The servers `table` keeps subscriptions to.
+fn servers_in(db: store.Store, table: String) -> List(String) {
+  let assert Ok(servers) =
+    store_fixture.read(
+      db,
+      "SELECT server FROM " <> table <> " ORDER BY server",
+      [],
+      decode.field(0, decode.string, decode.success),
+    )
+  servers
+}
+
+/// An editor's subscription is kept in the editor table and a configured
+/// server's in the configured one, under one name; each source's report,
+/// unsubscribe and inbox group keep to its own, and the session's limit
+/// counts both.
+pub fn each_source_keeps_its_subscriptions_in_its_own_table_test() -> Nil {
+  let #(db, scope) = open()
+  let assert Ok(_) = store_fixture.publish_defaults(db, ["mcp", "editor-mcp"])
+  let assert Ok(editor) =
+    ledger.subscribe(scope, session, origin.Editor, "fake")
+  let assert Ok(configured) =
+    ledger.subscribe(scope, session, origin.Configured, "fake")
+  assert configured.source == origin.Configured
+  assert ledger.subscribe(scope, session, origin.Editor, "fake") == Ok(editor)
+  assert servers_in(db, "mcp_editor_channel_subscriptions") == ["fake"]
+  assert servers_in(db, "mcp_channel_subscriptions") == ["fake"]
+  let why = Some("the editor does not supply it")
+  assert ledger.report(
+      scope,
+      session,
+      origin.EditorServer("fake", session),
+      ledger.Unavailable,
+      why,
+    )
+    == Ok(Nil)
+  assert ledger.list(scope, session, origin.Configured) == Ok([configured])
+  assert post_from(scope, origin.EditorServer("fake", session), 0) == Ok(True)
+  let assert [row] = rows(db)
+  assert row.group == Some("mcp-editor-channel:fake")
+  // The configured subscription and the editor's fill the limit together.
+  list.each(
+    int.range(from: 2, to: ledger.per_session, with: [], run: fn(names, n) {
+      ["server-" <> int.to_string(n), ..names]
+    }),
+    fn(name) {
+      let assert Ok(_) =
+        ledger.subscribe(scope, session, origin.Configured, name)
+    },
+  )
+  let assert Error(_) =
+    ledger.subscribe(scope, session, origin.Editor, "one-more")
+  assert ledger.unsubscribe(scope, session, origin.Editor, "fake") == Ok(True)
+  assert servers_in(db, "mcp_editor_channel_subscriptions") == []
+  assert ledger.list(scope, session, origin.Configured)
+    |> result.map(list.length)
+    == Ok(ledger.per_session - 1)
+  assert ledger.end_session(scope, session) == Ok(Nil)
+  assert servers_in(db, "mcp_channel_subscriptions") == []
   assert store.close(db) == Ok(Nil)
 }

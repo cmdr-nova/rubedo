@@ -6,10 +6,12 @@
 import albedo_bytes/ids
 import albedo_clock
 import albedo_ext_mcp/generated/sql/channels_sql
+import albedo_ext_mcp/origin.{type Origin, type Source}
 import albedo_sdk/input
 import albedo_sdk/letter
 import albedo_sdk/storage
 import albedo_sqlite
+import albedo_sqlite/identifier
 import gleam/bool
 import gleam/list
 import gleam/option.{type Option}
@@ -36,6 +38,8 @@ pub type Status {
 pub type Subscription {
   Subscription(
     session: String,
+    /// Which definitions `server` is read from.
+    source: Source,
     server: String,
     status: Status,
     /// Why the listener is not listening, when it said.
@@ -44,10 +48,10 @@ pub type Subscription {
   )
 }
 
-/// Whether a session still takes MCP events, read on the posting
-/// transaction's connection (`events_ledger.Deliverable`).
+/// Whether a session still takes MCP events from servers of a source, read
+/// on the posting transaction's connection (`events_ledger.Deliverable`).
 pub type Deliverable =
-  fn(sqlight.Connection, String) -> Bool
+  fn(sqlight.Connection, String, Source) -> Bool
 
 pub fn initialise(scope: storage.Storage) -> Result(Nil, String) {
   storage.writing(scope, channels_sql.initialise_schema(db: _))
@@ -56,6 +60,7 @@ pub fn initialise(scope: storage.Storage) -> Result(Nil, String) {
 fn subscription(row: channels_sql.ChannelRow) -> Subscription {
   Subscription(
     row.session,
+    origin.parse(row.source),
     row.server,
     status(row.status),
     row.detail,
@@ -80,27 +85,52 @@ pub fn status_name(status: Status) -> String {
   }
 }
 
-/// Stores `session`'s subscription to `server`, or answers the one it has.
+/// Stores `session`'s subscription to `server` from `source`, or answers the
+/// one it has. Subscriptions of both sources count toward `per_session`.
 pub fn subscribe(
   scope: storage.Storage,
   session: String,
+  source: Source,
   server: String,
 ) -> Result(Subscription, String) {
   use connection <- storage.writing(scope)
   use <- storage.transaction(connection)
-  use held <- result.try(channels_sql.list(db: connection, session: session))
-  case list.find(held, fn(row) { row.server == server }) {
+  use held <- result.try(
+    list.try_map([origin.Configured, origin.Editor], fn(source) {
+      channels_sql.list(
+        db: connection,
+        session: session,
+        source: origin.name(source),
+      )
+    })
+    |> result.map(list.flatten),
+  )
+  let name = origin.name(source)
+  case list.find(held, fn(row) { row.source == name && row.server == server }) {
     Ok(row) -> Ok(subscription(row))
     Error(Nil) -> {
       use <- bool.guard(
         list.length(held) >= per_session,
         Error("this session already listens to as many channels as it may"),
       )
-      channels_sql.insert(
+      use table <- result.try(table(source))
+      use _ <- result.try(
+        channels_sql.insert(
+          db: connection,
+          table: table,
+          session: session,
+          server: server,
+          created_at: albedo_clock.system_ms(),
+        )
+        |> albedo_sqlite.first(
+          missing: "the channel subscription was not stored",
+        ),
+      )
+      channels_sql.held(
         db: connection,
         session: session,
+        source: name,
         server: server,
-        created_at: albedo_clock.system_ms(),
       )
       |> albedo_sqlite.first(missing: "the channel subscription was not stored")
       |> result.map(subscription)
@@ -108,33 +138,54 @@ pub fn subscribe(
   }
 }
 
-/// Removes `session`'s subscription to `server`. False when it had none.
+/// Removes `session`'s subscription to `server` from `source`. False when it
+/// had none.
 pub fn unsubscribe(
   scope: storage.Storage,
   session: String,
+  source: Source,
   server: String,
 ) -> Result(Bool, String) {
+  use table <- result.try(table(source))
   use connection <- storage.writing(scope)
-  channels_sql.unsubscribe(db: connection, session: session, server: server)
+  channels_sql.unsubscribe(
+    db: connection,
+    table: table,
+    session: session,
+    server: server,
+  )
   |> result.map(fn(removed) { removed != [] })
 }
 
+/// `session`'s subscriptions to servers from `source`.
 pub fn list(
   scope: storage.Storage,
   session: String,
+  source: Source,
 ) -> Result(List(Subscription), String) {
   use connection <- storage.reading(scope)
-  channels_sql.list(db: connection, session: session)
+  channels_sql.list(
+    db: connection,
+    session: session,
+    source: origin.name(source),
+  )
   |> result.map(list.map(_, subscription))
 }
 
-/// Every stored (session, server) pair.
+/// Every stored subscription, as its session and its server.
 pub fn pairs(
   scope: storage.Storage,
-) -> Result(List(#(String, String)), String) {
+) -> Result(List(#(String, Origin)), String) {
   use connection <- storage.reading(scope)
   channels_sql.pairs(db: connection)
-  |> result.map(list.map(_, fn(row) { #(row.session, row.server) }))
+  |> result.map(
+    list.map(_, fn(row) {
+      #(
+        row.session,
+        origin.of(origin.parse(row.source), row.session, row.server),
+      )
+    }),
+  )
 }
 
 /// Removes every subscription of a session that ended.
@@ -143,27 +194,49 @@ pub fn end_session(
   session: String,
 ) -> Result(Nil, String) {
   use connection <- storage.writing(scope)
-  channels_sql.remove_session(db: connection, session: session)
-  |> result.replace(Nil)
+  use <- storage.transaction(connection)
+  list.try_each([origin.Configured, origin.Editor], fn(source) {
+    use table <- result.try(table(source))
+    channels_sql.remove_session(db: connection, table: table, session: session)
+  })
 }
 
 /// Records where a pair's listener stands, for `subscriptions()` to show.
 pub fn report(
   scope: storage.Storage,
   session: String,
-  server: String,
+  server: Origin,
   status: Status,
   detail: Option(String),
 ) -> Result(Nil, String) {
+  use table <- result.try(table(origin.source(server)))
   use connection <- storage.writing(scope)
   channels_sql.report(
     db: connection,
+    table: table,
     status: status_name(status),
     detail: detail,
     session: session,
-    server: server,
+    server: server.server,
   )
   |> result.replace(Nil)
+}
+
+/// The inbox group of `server`'s events: a configured server's as every
+/// build files it, and an editor's under a prefix of its own.
+fn group(source: Source, server: String) -> String {
+  case source {
+    origin.Configured -> "mcp-channel:" <> server
+    origin.Editor -> "mcp-editor-channel:" <> server
+  }
+}
+
+/// The table `source`'s subscriptions are kept in.
+fn table(source: Source) -> Result(identifier.Identifier, String) {
+  identifier.parse(case source {
+    origin.Configured -> "mcp_channel_subscriptions"
+    origin.Editor -> "mcp_editor_channel_subscriptions"
+  })
 }
 
 /// Posts one channel event to `session` as external conversation from
@@ -176,19 +249,24 @@ pub fn post(
   inbox: input.Inbox,
   deliverable: Deliverable,
   session: String,
-  server: String,
+  server: Origin,
   body: String,
   debounce_ms: Int,
 ) -> Result(Bool, String) {
-  let group = "mcp-channel:" <> server
+  let source = origin.source(server)
+  let group = group(source, server.server)
   use connection <- storage.writing(scope)
   use <- storage.transaction(connection)
   use held <- result.try(channels_sql.held(
     db: connection,
     session: session,
-    server: server,
+    source: origin.name(source),
+    server: server.server,
   ))
-  use <- bool.guard(held == [] || !deliverable(connection, session), Ok(False))
+  use <- bool.guard(
+    held == [] || !deliverable(connection, session, source),
+    Ok(False),
+  )
   use _ <- result.try(
     inbox.post_in(
       connection,

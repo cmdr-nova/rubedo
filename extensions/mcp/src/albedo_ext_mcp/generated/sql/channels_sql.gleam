@@ -1,4 +1,5 @@
 import albedo_sqlite
+import albedo_sqlite/identifier
 import albedo_sqlite/marmot_script
 import gleam/dynamic/decode
 import gleam/option.{type Option}
@@ -6,7 +7,6 @@ import sqlight
 
 /// Shared return type for queries in this directory:
 ///   src/albedo_ext_mcp/channels/sql/held.sql
-///   src/albedo_ext_mcp/channels/sql/insert.sql
 ///   src/albedo_ext_mcp/channels/sql/list.sql
 pub type ChannelRow {
   ChannelRow(
@@ -15,13 +15,14 @@ pub type ChannelRow {
     status: String,
     detail: Option(String),
     created_at: Int,
+    source: String,
   )
 }
 
 /// Shared return type for queries in this directory:
 ///   src/albedo_ext_mcp/channels/sql/pairs.sql
 pub type PairRow {
-  PairRow(session: String, server: String)
+  PairRow(session: String, source: String, server: String)
 }
 
 fn channel_row_decoder() -> decode.Decoder(ChannelRow) {
@@ -30,25 +31,35 @@ fn channel_row_decoder() -> decode.Decoder(ChannelRow) {
   use status <- decode.field(2, decode.string)
   use detail <- decode.field(3, decode.optional(decode.string))
   use created_at <- decode.field(4, decode.int)
-  decode.success(ChannelRow(session:, server:, status:, detail:, created_at:))
+  use source <- decode.field(5, decode.string)
+  decode.success(ChannelRow(
+    session:,
+    server:,
+    status:,
+    detail:,
+    created_at:,
+    source:,
+  ))
 }
 
 fn pair_row_decoder() -> decode.Decoder(PairRow) {
   use session <- decode.field(0, decode.string)
-  use server <- decode.field(1, decode.string)
-  decode.success(PairRow(session:, server:))
+  use source <- decode.field(1, decode.string)
+  use server <- decode.field(2, decode.string)
+  decode.success(PairRow(session:, source:, server:))
 }
 
 /// Generated from src/albedo_ext_mcp/channels/sql/held.sql
 pub fn held(
   db db: sqlight.Connection,
   session session: String,
+  source source: String,
   server server: String,
 ) -> Result(List(ChannelRow), String) {
   albedo_sqlite.rows(
-    "SELECT session AS session,server AS server,status AS status,detail,created_at AS created_at FROM mcp_channel_subscriptions WHERE session=@session AND server=@server",
+    "SELECT session,server,status,detail,created_at,source FROM ( SELECT 'configured' AS source,session,server,status,detail,created_at FROM mcp_channel_subscriptions UNION ALL SELECT 'editor' AS source,session,server,status,detail,created_at FROM mcp_editor_channel_subscriptions ) AS subscriptions WHERE session=@session AND source=@source AND server=@server",
     on: db,
-    with: [sqlight.text(session), sqlight.text(server)],
+    with: [sqlight.text(session), sqlight.text(source), sqlight.text(server)],
     expecting: channel_row_decoder(),
   )
 }
@@ -67,15 +78,18 @@ pub fn initialise_schema(db db: sqlight.Connection) -> Result(Nil, String) {
 /// Generated from src/albedo_ext_mcp/channels/sql/insert.sql
 pub fn insert(
   db db: sqlight.Connection,
+  table table: identifier.Identifier,
   session session: String,
   server server: String,
   created_at created_at: Int,
-) -> Result(List(ChannelRow), String) {
+) -> Result(List(String), String) {
   albedo_sqlite.rows(
-    "INSERT INTO mcp_channel_subscriptions(session,server,created_at) VALUES(@session,@server,@created_at) RETURNING session AS session,server AS server,status AS status,detail,created_at AS created_at",
+    "INSERT INTO "
+      <> identifier.sql(table)
+      <> " (session,server,created_at) VALUES(@session,@server,@created_at) RETURNING server",
     on: db,
     with: [sqlight.text(session), sqlight.text(server), sqlight.int(created_at)],
-    expecting: channel_row_decoder(),
+    expecting: decode.field(0, decode.string, decode.success),
   )
 }
 
@@ -83,11 +97,12 @@ pub fn insert(
 pub fn list(
   db db: sqlight.Connection,
   session session: String,
+  source source: String,
 ) -> Result(List(ChannelRow), String) {
   albedo_sqlite.rows(
-    "SELECT session AS session,server AS server,status AS status,detail,created_at AS created_at FROM mcp_channel_subscriptions WHERE session=@session ORDER BY server LIMIT 64",
+    "SELECT session,server,status,detail,created_at,source FROM ( SELECT 'configured' AS source,session,server,status,detail,created_at FROM mcp_channel_subscriptions UNION ALL SELECT 'editor' AS source,session,server,status,detail,created_at FROM mcp_editor_channel_subscriptions ) AS subscriptions WHERE session=@session AND source=@source ORDER BY server LIMIT 64",
     on: db,
-    with: [sqlight.text(session)],
+    with: [sqlight.text(session), sqlight.text(source)],
     expecting: channel_row_decoder(),
   )
 }
@@ -95,7 +110,7 @@ pub fn list(
 /// Generated from src/albedo_ext_mcp/channels/sql/pairs.sql
 pub fn pairs(db db: sqlight.Connection) -> Result(List(PairRow), String) {
   albedo_sqlite.rows(
-    "SELECT session AS session,server AS server FROM mcp_channel_subscriptions ORDER BY session,server LIMIT 4096",
+    "SELECT session,source,server FROM ( SELECT 'configured' AS source,session,server,status,detail,created_at FROM mcp_channel_subscriptions UNION ALL SELECT 'editor' AS source,session,server,status,detail,created_at FROM mcp_editor_channel_subscriptions ) AS subscriptions ORDER BY session,source,server LIMIT 4096",
     on: db,
     with: [],
     expecting: pair_row_decoder(),
@@ -105,10 +120,13 @@ pub fn pairs(db db: sqlight.Connection) -> Result(List(PairRow), String) {
 /// Generated from src/albedo_ext_mcp/channels/sql/remove_session.sql
 pub fn remove_session(
   db db: sqlight.Connection,
+  table table: identifier.Identifier,
   session session: String,
 ) -> Result(List(String), String) {
   albedo_sqlite.rows(
-    "DELETE FROM mcp_channel_subscriptions WHERE session=@session RETURNING server",
+    "DELETE FROM "
+      <> identifier.sql(table)
+      <> " WHERE session=@session RETURNING server",
     on: db,
     with: [sqlight.text(session)],
     expecting: decode.field(0, decode.string, decode.success),
@@ -118,13 +136,16 @@ pub fn remove_session(
 /// Generated from src/albedo_ext_mcp/channels/sql/report.sql
 pub fn report(
   db db: sqlight.Connection,
+  table table: identifier.Identifier,
   status status: String,
   detail detail: Option(String),
   session session: String,
   server server: String,
 ) -> Result(List(String), String) {
   albedo_sqlite.rows(
-    "UPDATE mcp_channel_subscriptions SET status=@status,detail=@detail WHERE session=@session AND server=@server AND (status<>@status OR detail IS NOT @detail) RETURNING server",
+    "UPDATE "
+      <> identifier.sql(table)
+      <> " SET status=@status,detail=@detail WHERE session=@session AND server=@server AND (status<>@status OR detail IS NOT @detail) RETURNING server",
     on: db,
     with: [
       sqlight.text(status),
@@ -139,11 +160,14 @@ pub fn report(
 /// Generated from src/albedo_ext_mcp/channels/sql/unsubscribe.sql
 pub fn unsubscribe(
   db db: sqlight.Connection,
+  table table: identifier.Identifier,
   session session: String,
   server server: String,
 ) -> Result(List(String), String) {
   albedo_sqlite.rows(
-    "DELETE FROM mcp_channel_subscriptions WHERE session=@session AND server=@server RETURNING server",
+    "DELETE FROM "
+      <> identifier.sql(table)
+      <> " WHERE session=@session AND server=@server RETURNING server",
     on: db,
     with: [sqlight.text(session), sqlight.text(server)],
     expecting: decode.field(0, decode.string, decode.success),

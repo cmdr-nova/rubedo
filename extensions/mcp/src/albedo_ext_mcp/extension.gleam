@@ -129,6 +129,13 @@ fn config_section() -> settings.Section(Config) {
         decode.dict(decode.string, server_decoder()),
       )
       use retry_ms <- settings.value(retry())
+      // Read by `channels_config`; a save that is not a list of names is
+      // refused here.
+      use _ <- decode.optional_field(
+        "editorChannels",
+        [],
+        decode.list(decode.string),
+      )
       decode.success(Config(servers, retry_ms))
     },
     Ok,
@@ -851,17 +858,22 @@ fn start_listeners(
   host: extension.Startup,
 ) -> Result(List(extension.Started), String) {
   let db = host.storage
-  let deliverable_in = fn(connection, session) {
-    selection.deliverable_in(db, connection, session, "mcp")
-  }
+  let deliverable_in = deliverable(db)
   let editor = editor_reader(host)
+  let channel_standing =
+    standing(
+      db,
+      channels_manager.Ended,
+      channels_manager.Listening,
+      channels_manager.Suspended,
+    )
   // A closed child or peer takes no more mail, so its subscriptions end. A
   // failed read ends nothing, and a suspended session is asked again later.
   let events =
     events_manager.Host(
       host.storage,
       host.inbox,
-      deliverable(db),
+      deliverable_in,
       host.kernel_events,
     )
   let channels =
@@ -869,14 +881,15 @@ fn start_listeners(
       host.storage,
       host.inbox,
       deliverable_in,
-      channel_standing(db, _),
+      channel_standing,
+      editor,
     )
   let resources =
     resources_manager.seams(
       host.storage,
       host.inbox,
       deliverable_in,
-      channel_standing(db, _),
+      resource_standing(db, _),
       editor,
     )
   use _ <- result.map(
@@ -937,8 +950,8 @@ fn start_listeners(
 /// The Events, channel and resource routes of one source's servers, named
 /// for its extension: `mcp_events` or `editor_mcp_events`, and so on. Each
 /// source writes its own tables, all of which `mcp` declares; the editor
-/// extension shares its directory. Only Events serves an editor's servers
-/// yet.
+/// extension shares its directory. Resources serve configured
+/// servers only yet.
 fn subscription_routes(
   host: extension.Startup,
   source: origin.Source,
@@ -949,11 +962,9 @@ fn subscription_routes(
     events_rpc.Served(host.inbox, deliverable(host.storage), source, editor)
   [
     #(prefix <> "_events", events_rpc.handler(served)),
+    #(prefix <> "_channels", channels_rpc.handler(source, editor)),
     ..case source {
-      origin.Configured -> [
-        #("mcp_channels", channels_rpc.handle),
-        #("mcp_resources", resources_rpc.handle),
-      ]
+      origin.Configured -> [#("mcp_resources", resources_rpc.handle)]
       origin.Editor -> []
     }
   ]
@@ -979,7 +990,7 @@ fn editor_reader(host: extension.Startup) -> events_config.Editor {
   })
 }
 
-fn channel_standing(
+fn resource_standing(
   db: storage.Storage,
   session: String,
 ) -> channels_manager.Standing {

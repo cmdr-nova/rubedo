@@ -1,2 +1,5 @@
+-- albedo: columns session:TEXT, source:TEXT, server:TEXT
 -- returns: PairRow
-SELECT session AS session!,server AS server! FROM mcp_channel_subscriptions ORDER BY session,server LIMIT 4096
+SELECT session,source,server FROM (
+-- albedo: include sourced.sql.inc
+) AS subscriptions ORDER BY session,source,server LIMIT 4096

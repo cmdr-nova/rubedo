@@ -1,6 +1,9 @@
 //// The saved channel settings: which configured servers sessions may listen
-//// to (`channel: true`), and the quiet window an event waits.
+//// to (`channel: true`), which names of an editor's servers they may listen
+//// to (`editorChannels`), and the quiet window an event waits.
 
+import albedo_ext_mcp/events_config
+import albedo_ext_mcp/origin
 import albedo_ext_mcp/secrets
 import albedo_ext_mcp/servers
 import albedo_sdk/settings
@@ -18,7 +21,9 @@ const default_debounce_ms = 1500
 /// The longest quiet window the settings accept.
 const max_debounce_ms = 7000
 
-/// One configured server whose saved settings turn its channel on.
+/// One server a session may listen to: a configured one whose saved settings
+/// turn its channel on, or an editor's that `editorChannels` names.
+/// `fingerprint` changes with the definition or its secrets.
 pub type Server {
   Server(
     name: String,
@@ -28,13 +33,15 @@ pub type Server {
   )
 }
 
-/// The channel servers in name order, the quiet window, and the servers that
-/// turn their channel on but cannot be opened as saved, with why.
+/// The channel servers in name order, the quiet window, the servers that
+/// turn their channel on but cannot be opened as saved, with why, and the
+/// names of an editor's servers a session may listen to.
 pub type Config {
   Config(
     servers: List(Server),
     debounce_ms: Int,
     refused: List(#(String, String)),
+    editor_channels: List(String),
   )
 }
 
@@ -80,7 +87,39 @@ pub fn read() -> Result(Config, String) {
     |> list.filter(fn(entry) { flag(entry.1, "channel", False) })
     |> list.map(fn(entry) { server(entry.0, entry.1) })
     |> result.partition
-  Ok(Config(list.reverse(servers), debounce_ms, list.reverse(refused)))
+  let editor_channels =
+    dict.get(section, "editorChannels")
+    |> result.try(fn(value) {
+      decode.run(value, decode.list(decode.string)) |> result.replace_error(Nil)
+    })
+    |> result.unwrap([])
+  Ok(Config(
+    list.reverse(servers),
+    debounce_ms,
+    list.reverse(refused),
+    editor_channels,
+  ))
+}
+
+/// The server `session`'s editor supplies as `server`, as a channel server.
+/// The caller checks that `editorChannels` names it.
+pub fn editor(
+  session: String,
+  server: String,
+  editor: events_config.Editor,
+) -> Result(Server, events_config.Missing) {
+  events_config.read(origin.EditorServer(server, session), editor)
+  |> result.map(fn(config) {
+    Server(server, config.definition, config.secret, config.connection)
+  })
+}
+
+/// Why an editor's server is not listened to, naming what to add: only the
+/// person who saves the settings lets an editor's server push into sessions.
+pub fn unlisted(server: String) -> String {
+  "an editor's MCP server is listened to only when the mcp settings name it: add \""
+  <> server
+  <> "\" to editorChannels"
 }
 
 /// One channel server as it can be opened, or its name and why it cannot.
