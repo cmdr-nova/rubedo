@@ -60,6 +60,9 @@
       current = false;
     };
   });
+  // A cell says it failed in its result; a tool of an external agent's own
+  // says it in the call's status.
+  const failed = $derived(entry.tool?.status === 'failed' || !!result?.failed);
   const summary = $derived(
     describe(entry.tool?.title, args) ?? (entry.content_complete ? '' : '…'),
   );
@@ -128,7 +131,7 @@
   class:open
   class:asleep
   bind:this={root}
-  class:failed={result?.failed}
+  class:failed
   class:lit={traceLink.entry === entry.id}
   data-entry={entry.id}
   role="presentation"
@@ -139,7 +142,7 @@
   <button class="line" onclick={toggle} aria-expanded={open}>
     {#if !done}<span class="spinner" aria-label="running"></span>{/if}
     <span class="name">{name}</span>
-    {#if result?.failed}<span class="failed-label">failed</span>{/if}
+    {#if failed}<span class="failed-label">failed</span>{/if}
     <span class="summary">{summary}</span>
   </button>
   {#if open}
