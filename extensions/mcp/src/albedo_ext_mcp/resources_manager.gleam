@@ -335,7 +335,9 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
 fn reconcile(state: State) -> State {
   case state.seams.watches(), dict.is_empty(state.workers) {
     Error(_), _ -> state
-    Ok([]), True -> state
+    // What was reported goes, so a server watched again says again why it is
+    // not listened to.
+    Ok([]), True -> State(..state, refused: dict.new())
     Ok(watches), _ -> {
       let #(wanted, refused) =
         watched(state.seams, watches)

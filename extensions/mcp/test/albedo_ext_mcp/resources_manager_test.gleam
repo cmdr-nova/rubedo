@@ -463,3 +463,53 @@ pub fn a_server_without_resource_subscriptions_is_not_reopened_test() -> Nil {
   |> should.be_false
   stop(manager)
 }
+
+/// A server that is not listened to says why again when it is watched again
+/// after a tick with nothing watched: its new row starts at connecting.
+pub fn a_server_watched_again_says_again_why_it_is_not_listened_to_test() -> Nil {
+  let key = "watched-again"
+  let watching =
+    Facts([Watch("s1", "fake", "file:///a")], "modern", True, "f1", [], [])
+  save(key, watching)
+  let heard = process.new_subject()
+  let reads = process.new_subject()
+  let refusal = "unknown configured MCP server"
+  let assert Ok(manager) =
+    resources_manager.start(
+      resources_manager.Seams(
+        ..seams(key, heard),
+        watches: fn() {
+          process.send(reads, Nil)
+          Ok(facts(key).watches)
+        },
+        config: fn(_) { Error(refusal) },
+      ),
+    )
+  let refused = fn(message) {
+    case message {
+      Report(["file:///a"], channels_ledger.Unavailable, option.Some(detail)) ->
+        detail == refusal
+      _ -> False
+    }
+  }
+  hears(heard, fake.wait_ms, refused) |> should.be_true
+  save(key, Facts([], "modern", True, "f1", [], []))
+  // The second read begins after a whole tick with nothing watched.
+  reads_after(reads, 2)
+  save(key, watching)
+  hears(heard, fake.wait_ms, refused) |> should.be_true
+  stop(manager.pid)
+}
+
+/// Waits for `count` more reads of the watches, one a tick, than were made
+/// before.
+fn reads_after(reads: Subject(Nil), count: Int) -> Nil {
+  case process.receive(reads, 0) {
+    Ok(Nil) -> reads_after(reads, count)
+    Error(Nil) ->
+      list.each(list.repeat(Nil, count), fn(_) {
+        let assert Ok(Nil) = process.receive(reads, fake.wait_ms)
+          as "the manager stopped reading its watches"
+      })
+  }
+}
