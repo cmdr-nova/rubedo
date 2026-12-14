@@ -128,6 +128,8 @@ type State {
     suspended: Dict(String, Int),
     /// The monotonic time of the next sweep for ended sessions.
     sweep_at: Int,
+    /// Spawns a worker linked to the manager.
+    spawn: fn(fn() -> Nil) -> Pid,
   )
 }
 
@@ -218,6 +220,16 @@ pub fn start_with(
   host: Host,
   seams: Seams,
 ) -> Result(actor.Started(Nil), actor.StartError) {
+  start_spawning(host, seams, network_context.spawn)
+}
+
+/// `start_with`, with each worker spawned by `spawn`, so a test can hold one
+/// back.
+pub fn start_spawning(
+  host: Host,
+  seams: Seams,
+  spawn: fn(fn() -> Nil) -> Pid,
+) -> Result(actor.Started(Nil), actor.StartError) {
   actor.new_with_initialiser(startup_timeout_ms, fn(self) {
     process.send(self, Tick)
     Ok(
@@ -229,6 +241,7 @@ pub fn start_with(
         leases.new(max_network_leases),
         dict.new(),
         albedo_clock.monotonic_ms(),
+        spawn,
       ))
       |> actor.returning(Nil),
     )
@@ -323,10 +336,10 @@ fn wake_pair(state: State, pair: Pair) -> State {
 }
 
 fn spawn_worker(state: State, pair: Pair) -> Result(Worker, Nil) {
-  let State(host:, seams:, self: manager, ..) = state
+  let State(host:, seams:, self: manager, spawn:, ..) = state
   let started = process.new_subject()
   let pid =
-    network_context.spawn(fn() {
+    spawn(fn() {
       let wake = process.new_subject()
       process.send(started, wake)
       let _completed =
@@ -335,8 +348,15 @@ fn spawn_worker(state: State, pair: Pair) -> Result(Worker, Nil) {
         })
       Nil
     })
-  process.receive(started, startup_timeout_ms)
-  |> result.map(Worker(pid, _))
+  case process.receive(started, startup_timeout_ms) {
+    Ok(wake) -> Ok(Worker(pid, wake))
+    // Without the kill it would poll beside the worker that replaces it.
+    Error(Nil) -> {
+      process.unlink(pid)
+      process.kill(pid)
+      Error(Nil)
+    }
+  }
 }
 
 /// Poll the pair's due subscriptions and keep its push streams open, then

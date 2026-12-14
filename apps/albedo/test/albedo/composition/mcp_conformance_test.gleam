@@ -44,8 +44,10 @@ import albedo_ext_mcp/resources_listing
 import albedo_ext_mcp/resources_rpc
 import albedo_model
 import albedo_ports
+import albedo_protect
 import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/kernel as sdk_kernel
+import albedo_sdk/network_context
 import albedo_sdk/selection
 import albedo_sdk/session_info
 import albedo_sdk/storage
@@ -1640,6 +1642,50 @@ pub fn events_manager_resumes_an_idle_subscription_after_restart_test() -> Nil {
   end_manager(second.pid)
   assert store.close(db) == Ok(Nil)
   stop(fake)
+}
+
+/// A worker that does not start in time is killed, not left to poll beside
+/// the one the next tick starts.
+pub fn events_manager_kills_a_worker_that_does_not_start_in_time_test() -> Nil {
+  let #(db, scope) = events_store(["owner"])
+  let _ = events_subscribe(scope, "owner", "slow")
+  set_next_at(db, "owner", 0)
+  let host =
+    events_manager.Host(
+      scope,
+      inbox.extension_inbox(),
+      fn(connection, session) {
+        selection.deliverable_in(scope, connection, session, "mcp")
+      },
+      sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    )
+  let seams =
+    events_manager.Seams(
+      fn(_) { Ok(events_config_for("http://127.0.0.1:9/mcp")) },
+      fn(_) { events_manager.Polling },
+      fn(_, _, _) { Ok(Nil) },
+    )
+  // No worker ever starts.
+  let spawned = process.new_subject()
+  let spawn = fn(_run: fn() -> Nil) {
+    network_context.spawn(fn() {
+      process.send(spawned, process.self())
+      process.sleep_forever()
+    })
+  }
+  let assert Ok(manager) = events_manager.start_spawning(host, seams, spawn)
+  use <- albedo_protect.finally(after: fn() {
+    end_manager(manager.pid)
+    let _closed = store.close(db)
+  })
+  let assert Ok(first) = process.receive(spawned, 10_000)
+  let first_down = process.monitor(first)
+  let killed =
+    process.new_selector()
+    |> process.select_specific_monitor(first_down, fn(_) { True })
+    |> process.select_map(spawned, fn(_) { False })
+    |> process.selector_receive(20_000)
+  assert killed == Ok(True)
 }
 
 /// The resource routes answer and remove only the calling session's own
