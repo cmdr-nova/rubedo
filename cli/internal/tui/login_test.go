@@ -216,7 +216,7 @@ func TestAccountsInlineSignInAsksNothingAndEscGoesBack(t *testing.T) {
 		t.Fatalf("adding a Claude account asked a question: step %v flow %q", m.Step, m.LoginFlow)
 	}
 	view := plainView(m)
-	if !strings.Contains(view, "code or callback URL") || !strings.Contains(view, "signing in… finish in your browser") || !strings.Contains(view, "esc cancel sign-in") {
+	if !strings.Contains(view, "callback URL") || strings.Contains(view, "code or callback URL") || !strings.Contains(view, "enter submit URL") || !strings.Contains(view, "signing in… finish in your browser") || !strings.Contains(view, "esc cancel sign-in") {
 		t.Fatalf("the sign-in is not on the list:\n%s", view)
 	}
 	if m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape}); m.Step != StepChoose || m.inline || m.Status != "sign-in cancelled" {

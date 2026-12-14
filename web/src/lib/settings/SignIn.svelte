@@ -7,8 +7,9 @@
   import { SignInFlow } from './sign-in-flow.svelte';
 
   // One daemon sign-in, start to finish: open the provider's page, poll the
-  // login every second, and take a pasted code or callback address when the
-  // provider allows it (a browser on another machine). Cancelling, retrying,
+  // login every second, and take the pasted address the page ended on, or a
+  // code alone in a manual sign-in, when the provider allows it (a browser on
+  // another machine). Cancelling, retrying,
   // or leaving the page cancels the login so its listener closes. A provider
   // whose terms forbid this sign-in outside its own apps says so first.
   let {
@@ -28,6 +29,11 @@
   let code = $state('');
   let warned = $state(false);
   const warning = $derived(warned ? null : provider.terms);
+  const asked = $derived(
+    signIn.codeAlone
+      ? 'the code, or the address the page ended on'
+      : 'the whole address the page ended on',
+  );
 
   onMount(() => {
     if (!warning) signIn.start();
@@ -106,11 +112,13 @@
           <label class="grow">
             <span>
               {paired
-                ? 'After you sign in, paste the code, or the address the page ended on'
-                : 'Signing in on another machine? Paste the code or the address the page ended on'}
+                ? `After you sign in, paste ${asked}`
+                : `Signing in on another machine? Paste ${asked}`}
             </span><input
               bind:value={code}
-              placeholder="code, or the full address"
+              placeholder={signIn.codeAlone
+                ? 'code, or the full address'
+                : 'the full address'}
               spellcheck="false"
               autocomplete="off"
             />

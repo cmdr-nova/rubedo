@@ -497,8 +497,8 @@ func (m *LoginModel) beginSignIn(login daemon.SignIn) tea.Cmd {
 	m.SignInURL = ""
 	m.Error = ""
 	if len(login.Flows) > 1 && m.inline {
-		// An inline sign-in asks nothing: the browser flow also takes a
-		// pasted code, so it serves another machine too.
+		// An inline sign-in asks nothing: the browser flow also takes the
+		// pasted address its page ended on, so it serves another machine too.
 		m.LoginFlow = login.Flows[0]
 		if slices.Contains(login.Flows, "browser") {
 			m.LoginFlow = "browser"

@@ -556,6 +556,10 @@ fn start_login(
       login,
       keep,
       intent,
+      case flow {
+        "manual" -> oauth_flows.Manual
+        _ -> oauth_flows.Browser
+      },
       first_profile(host, provider),
     )
     |> result.map_error(http_api.native_failure),

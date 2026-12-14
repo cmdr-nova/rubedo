@@ -6,7 +6,7 @@
   import { SignInFlow } from './sign-in-flow.svelte';
 
   // A sign-in as one row of the accounts list, in the group it adds to:
-  // SignIn.svelte's flow (open the page, poll, take a pasted code, cancel the
+  // SignIn.svelte's flow (open the page, poll, take a pasted answer, cancel the
   // daemon's login on Cancel or when the row goes away), worded for a list.
   // A provider whose terms forbid this sign-in outside its apps says so first.
   let {
@@ -36,6 +36,11 @@
   let warned = $state(false);
   const warning = $derived(warned ? null : provider.terms);
   const manual = $derived(provider.flows.includes('manual'));
+  const asked = $derived(
+    signIn.codeAlone
+      ? 'the code, or the address the sign-in page ended on'
+      : 'the whole address the sign-in page ended on',
+  );
 
   onMount(() => {
     if (!warning) signIn.start();
@@ -105,7 +110,7 @@
                 aria-expanded={pasting}
                 onclick={() => (pasting = !pasting)}
               >
-                paste code
+                {signIn.codeAlone ? 'paste code' : 'paste address'}
               </button>{/if}
           </p>
         {/if}
@@ -134,12 +139,12 @@
       >
         <label class="grow">
           <span>
-            {paired
-              ? 'After you sign in, paste the code, or the address the page ended on'
-              : 'The code, or the address the sign-in page ended on'}
+            {paired ? `After you sign in, paste ${asked}` : `Paste ${asked}`}
           </span><input
             bind:value={code}
-            placeholder="code, or the full address"
+            placeholder={signIn.codeAlone
+              ? 'code, or the full address'
+              : 'the full address'}
             spellcheck="false"
             autocomplete="off"
             {@attach (node) => node.focus()}

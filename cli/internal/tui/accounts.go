@@ -730,7 +730,10 @@ func (m *LoginModel) pendingPane(width int) []string {
 		lines = append(lines, paneNote(m.LoginInstructions, width)...)
 	}
 	lines = append(lines, "")
-	note := "then paste the code above."
+	note := "then paste the whole address the page ends on above."
+	if m.LoginFlow == "manual" {
+		note = "then paste the code above."
+	}
 	g := serviceGroup{}
 	for _, group := range m.serviceGroups() {
 		if group.Extension == m.Provider {
@@ -776,7 +779,7 @@ func (m *LoginModel) inlineSignInHints() []chrome.Hint {
 	}
 	var hints []chrome.Hint
 	if m.acceptsSignInInput() {
-		hints = append(hints, chrome.Hint{Key: "enter", Does: "submit code"})
+		hints = append(hints, m.submitHint())
 	}
 	if m.openBrowser != nil && m.SignInURL != "" {
 		hints = append(hints, chrome.Hint{Key: "ctrl+o", Does: "open browser"})

@@ -68,10 +68,22 @@ func (m *LoginModel) signInOver() bool {
 	return m.Step == StepOAuth && m.LoginID == "" && m.Error != ""
 }
 
-// fieldLabel is what the text input is asked for.
+// submitHint says what enter sends: a code only in a manual sign-in.
+func (m *LoginModel) submitHint() chrome.Hint {
+	if m.LoginFlow == "manual" {
+		return chrome.Hint{Key: "enter", Does: "submit code"}
+	}
+	return chrome.Hint{Key: "enter", Does: "submit URL"}
+}
+
+// fieldLabel is what the text input is asked for. Only a manual sign-in takes
+// a code alone; a browser one takes the callback URL, which carries its state.
 func (m *LoginModel) fieldLabel() string {
 	if m.Step == StepOAuth {
-		return "code or callback URL"
+		if m.LoginFlow == "manual" {
+			return "code or callback URL"
+		}
+		return "callback URL"
 	}
 	label, _ := m.question()
 	return label
@@ -392,7 +404,7 @@ func (m *LoginModel) textStepHints() []chrome.Hint {
 		if !m.acceptsSignInInput() {
 			return []chrome.Hint{{Key: "esc", Does: "cancel"}}
 		}
-		return []chrome.Hint{{Key: "enter", Does: "submit code"}, {Key: "esc", Does: "cancel"}}
+		return []chrome.Hint{m.submitHint(), {Key: "esc", Does: "cancel"}}
 	case m.Step == StepAPIKey && m.Draft.APIKey != "":
 		return []chrome.Hint{{Key: "enter", Does: "keep key"}, {Key: "esc", Does: "cancel"}}
 	case m.Step == StepRename:
@@ -492,7 +504,7 @@ func (m *LoginModel) signInHint() string {
 	if m.LoginFlow == "manual" {
 		return "paste the callback URL or code from the provider's page"
 	}
-	return "browser sign-in finishes on its own; paste the callback URL or code if it stalls"
+	return "browser sign-in finishes on its own; paste the whole callback URL if it stalls"
 }
 
 // footer is the keys, with an error or the catalog's note beside them.

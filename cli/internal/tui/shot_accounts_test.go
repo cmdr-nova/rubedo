@@ -28,7 +28,7 @@ func init() {
 			startInline(m, "claude", "")
 		})},
 		tuishots.State{Name: "signing-in-new-service", View: accountsShot(func(m *LoginModel) { startInline(m, "antigravity", "") })},
-		tuishots.State{Name: "signing-in-code-typed", View: accountsShot(func(m *LoginModel) { startInline(m, "claude", "") }, typedKeys("4/0AbCdEf-code")...)},
+		tuishots.State{Name: "signing-in-url-typed", View: accountsShot(func(m *LoginModel) { startInline(m, "claude", "") }, typedKeys("http://localhost:54545/callback?code=4/0AbCdEf&state=7f3c")...)},
 		tuishots.State{Name: "signing-in-failed", View: accountsShot(func(m *LoginModel) {
 			startInline(m, "claude", "")
 			*m, _ = m.Update(signInStatusMsg{ID: "login-1", Gen: m.Generation, State: "failed", Message: "The sign-in was denied in the browser (access_denied)."})

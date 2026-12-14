@@ -89,6 +89,15 @@ fn start(
   home: String,
   login: oauth.Login,
 ) -> #(String, String) {
+  start_as(flows, home, login, oauth_flows.Browser)
+}
+
+fn start_as(
+  flows: oauth_flows.Service,
+  home: String,
+  login: oauth.Login,
+  kind: oauth_flows.Flow,
+) -> #(String, String) {
   let id = uuid.v7()
   let assert Ok(#(True, flow)) =
     oauth_flows.start_identified(
@@ -99,6 +108,7 @@ fn start(
       Some(login),
       None,
       "{\"provider\":\"fake\"}",
+      kind,
       fn() { None },
     )
   #(id, flow)
@@ -132,6 +142,7 @@ fn sign_in_using(
       Some(login),
       None,
       login.provider,
+      oauth_flows.Browser,
       fn() { first },
     )
   let assert Ok(state) = list.key_find(query(field(flow, "url")), "state")
@@ -398,6 +409,25 @@ pub fn a_pasted_code_for_another_attempt_is_rejected_test() -> Nil {
   scratch.cleanup(root)
 }
 
+/// Only a sign-in started as manual takes a pasted code alone; a browser
+/// sign-in needs the address its redirect ended on, with its state.
+pub fn only_a_manual_sign_in_takes_a_pasted_code_alone_test() -> Nil {
+  let #(root, _, home) = scratch.fixture()
+  let flows = service()
+  let login = ephemeral()
+  let pasted = fn(kind) {
+    let #(id, flow) = start_as(flows, home, login, kind)
+    let assert Ok(_) =
+      oauth_flows.input_identified(flows, home, id, etag.strong(flow), "cy", [
+        login,
+      ])
+    field(settle(flows, home, id, login, soon()), "state")
+  }
+  assert pasted(oauth_flows.Browser) == "failed"
+  assert pasted(oauth_flows.Manual) == "complete"
+  scratch.cleanup(root)
+}
+
 fn device_login() -> oauth.Login {
   oauth.Login(
     "fake-device",
@@ -450,6 +480,7 @@ pub fn a_device_code_flow_publishes_instructions_and_completes_test() -> Nil {
       Some(login),
       None,
       "{\"provider\":\"fake-device\"}",
+      oauth_flows.Browser,
       fn() { None },
     )
   assert field(flow, "url") == "https://auth.example/device?user_code=ABCD-1234"
@@ -605,6 +636,7 @@ pub fn a_kept_sign_in_completes_beside_a_malformed_providers_section_test() -> N
       Some(login),
       Some(fn(creds, _credential) { Ok(creds) }),
       "{\"provider\":\"fake\"}",
+      oauth_flows.Browser,
       fn() { None },
     )
   let assert Ok(state) = list.key_find(query(field(flow, "url")), "state")

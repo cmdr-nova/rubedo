@@ -433,6 +433,7 @@ fn sign_in(home: String, service: oauth_flows.Service) -> Result(Nil, String) {
       Some(login),
       Some(fn(creds, credential) { sign_in.keep(creds, provider, credential) }),
       intent,
+      oauth_flows.Browser,
       fn() { None },
     )
     |> result.map_error(fn(failure) { failure.2 }),

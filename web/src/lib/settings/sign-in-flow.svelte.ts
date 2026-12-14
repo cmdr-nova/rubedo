@@ -40,6 +40,15 @@ export class SignInFlow {
     this.#ondone = ondone;
   }
 
+  /**
+   * Whether a pasted code alone is taken: only by a manual sign-in, which
+   * starts when the provider has no browser flow. A browser sign-in takes the
+   * whole address its page ended on, which carries the sign-in's state.
+   */
+  get codeAlone(): boolean {
+    return !this.#provider().flows.includes('browser');
+  }
+
   /** Starts a sign-in, cancelling the one before it (Try again). */
   async start() {
     this.stop();
@@ -53,7 +62,7 @@ export class SignInFlow {
       const provider = this.#provider();
       const login = await startLogin(
         provider.id,
-        provider.flows.includes('browser') ? 'browser' : 'manual',
+        this.codeAlone ? 'manual' : 'browser',
       );
       if (mine !== this.#attempt) {
         cancelLogin(login.id).catch(() => {});

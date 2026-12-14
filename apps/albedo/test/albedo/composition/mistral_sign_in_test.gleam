@@ -396,6 +396,7 @@ pub fn cancellation_stops_the_poll_worker_without_saving_a_key_test() -> Nil {
       Some(login),
       None,
       "{}",
+      oauth_flows.Browser,
       fn() { None },
     )
   let assert Ok(worker) = process.receive(waiting, 10_000)

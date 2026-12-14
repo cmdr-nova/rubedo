@@ -98,6 +98,14 @@ pub fn start() -> Result(Service, actor.StartError) {
   |> result.map(fn(started) { started.data })
 }
 
+/// How a sign-in started: `Browser` opens the authorization page and waits
+/// for its redirect, `Manual` shows it and waits for what the person pastes,
+/// which may be the code alone. Both take a pasted redirect address.
+pub type Flow {
+  Browser
+  Manual
+}
+
 /// Start sign-in `id` for `provider`, or return the one already started for
 /// the same intent. `login` is the provider's declaration, `None` when no
 /// extension names it. `keep` stores the credential when the login's resolver
@@ -113,6 +121,7 @@ pub fn start_identified(
   login: Option(Login),
   keep: Option(Keep),
   intent: String,
+  flow: Flow,
   first_profile: FirstProfile,
 ) -> Result(#(Bool, String), Failure) {
   call(service, Create(
@@ -122,6 +131,7 @@ pub fn start_identified(
     login,
     keep,
     intent,
+    flow,
     first_profile,
     _,
   ))
@@ -182,6 +192,7 @@ pub opaque type Message {
     login: Option(Login),
     keep: Option(Keep),
     intent: String,
+    flow: Flow,
     first_profile: FirstProfile,
     reply: Subject(Result(#(Bool, String), Failure)),
   )
@@ -311,9 +322,19 @@ fn call(
 
 fn handle(owner: Owner, message: Message) -> actor.Next(Owner, Message) {
   let flows = case message {
-    Create(home, id, provider, login, keep, intent, first_profile, reply) -> {
+    Create(home, id, provider, login, keep, intent, flow, first_profile, reply) -> {
       use <- reply_guarded(owner, reply)
-      create(owner, home, id, provider, login, keep, intent, first_profile)
+      create(
+        owner,
+        home,
+        id,
+        provider,
+        login,
+        keep,
+        intent,
+        flow,
+        first_profile,
+      )
     }
     Read(home, id, logins, reply) -> {
       use <- reply_guarded(owner, reply)
@@ -459,6 +480,7 @@ fn create(
   login: Option(Login),
   keep: Option(Keep),
   intent: String,
+  flow: Flow,
   first_profile: FirstProfile,
 ) -> Result(#(#(Bool, String), Dict(String, Active)), Failure) {
   use admission <- result.try(
@@ -525,6 +547,7 @@ fn create(
         record,
         login,
         keep,
+        flow,
         first_profile,
       )
   }
@@ -538,11 +561,22 @@ fn start_new_flow(
   record: Record,
   login: Login,
   keep: Option(Keep),
+  flow: Flow,
   first_profile: FirstProfile,
 ) -> Result(#(#(Bool, String), Dict(String, Active)), Failure) {
   let ready = process.new_subject()
   let pid =
-    spawn_flow(owner, home, id, provider, login, keep, first_profile, ready)
+    spawn_flow(
+      owner,
+      home,
+      id,
+      provider,
+      login,
+      keep,
+      flow,
+      first_profile,
+      ready,
+    )
   process.monitor(pid)
   let started = await_started(owner, pid, record, login, ready)
   publish_started(owner, home, id, pid, started, login)
@@ -555,6 +589,7 @@ fn spawn_flow(
   provider: String,
   login: Login,
   keep: Option(Keep),
+  flow: Flow,
   first_profile: FirstProfile,
   ready: Subject(Started),
 ) -> Pid {
@@ -580,6 +615,7 @@ fn spawn_flow(
       id,
       provider,
       login,
+      flow,
       save,
       ready,
     )
@@ -617,6 +653,7 @@ fn start_flow_process(
   id: String,
   provider: String,
   login: Login,
+  flow: Flow,
   save: Save,
   ready: Subject(Started),
 ) -> Nil {
@@ -627,7 +664,7 @@ fn start_flow_process(
   case network.resolve(service) {
     Ok(route) ->
       network_context.with_route(route, fn() {
-        run_flow(owner_pid, direct, id, login, save, ready)
+        run_flow(owner_pid, direct, id, login, flow, save, ready)
       })
     Error(reason) -> {
       process.send(ready, StartFailed(reason))
@@ -1009,6 +1046,7 @@ fn run_flow(
   direct: Subject(Message),
   id: String,
   login: Login,
+  flow: Flow,
   save: Save,
   ready: Subject(Started),
 ) -> Nil {
@@ -1017,7 +1055,17 @@ fn run_flow(
   case login.callback {
     oauth.Device(start) -> run_device_flow(login, save, settle, ready, start)
     oauth.Callback(host:, port:, path:, fixed:) ->
-      run_callback_flow(login, save, settle, ready, host, port, path, fixed)
+      run_callback_flow(
+        login,
+        flow,
+        save,
+        settle,
+        ready,
+        host,
+        port,
+        path,
+        fixed,
+      )
   }
 }
 
@@ -1051,6 +1099,7 @@ fn run_device_flow(
 
 fn run_callback_flow(
   login: Login,
+  flow: Flow,
   save: Save,
   settle: fn(Status) -> Nil,
   ready: Subject(Started),
@@ -1094,6 +1143,7 @@ fn run_callback_flow(
         )
       authorize_callback_flow(
         login,
+        flow,
         save,
         settle,
         ready,
@@ -1107,6 +1157,7 @@ fn run_callback_flow(
 
 fn authorize_callback_flow(
   login: Login,
+  flow: Flow,
   save: Save,
   settle: fn(Status) -> Nil,
   ready: Subject(Started),
@@ -1121,13 +1172,14 @@ fn authorize_callback_flow(
     }
     Ok(url) -> {
       process.send(ready, Ready(url, None))
-      await_callback_flow(login, save, settle, open, callbacks, grant)
+      await_callback_flow(login, flow, save, settle, open, callbacks, grant)
     }
   }
 }
 
 fn await_callback_flow(
   login: Login,
+  flow: Flow,
   save: Save,
   settle: fn(Status) -> Nil,
   open: listener.Listener,
@@ -1136,7 +1188,7 @@ fn await_callback_flow(
 ) -> Nil {
   let timeout = process.new_subject()
   albedo_clock.send_after(timeout, flow_timeout_ms, TimedOut)
-  let outcome = wait(grant.state, callbacks, timeout)
+  let outcome = wait(grant.state, flow, callbacks, timeout)
   listener.close(open)
   case outcome {
     Error(reason) -> settle(Failed(reason))
@@ -1253,6 +1305,7 @@ type Event {
 /// Returns the code and the issuer the response named.
 fn wait(
   state: String,
+  flow: Flow,
   callbacks: Subject(Dict(String, String)),
   timeout: Subject(Event),
 ) -> Result(#(String, Option(String)), String) {
@@ -1262,73 +1315,94 @@ fn wait(
     |> process.select(timeout)
     |> oauth.select_input(Pasted)
     |> process.selector_receive_forever
-  case event {
-    Callback(query) -> handle_callback(query, state, callbacks, timeout)
-    Pasted(text) -> handle_pasted(text, state)
-    TimedOut -> Error("sign-in timed out waiting for the browser")
+  let answer = case event {
+    Callback(query) -> callback_answer(query, state)
+    Pasted(text) -> pasted_answer(text, state, flow)
+    TimedOut -> Ends("sign-in timed out waiting for the browser")
+  }
+  case answer {
+    Code(code, issuer) -> Ok(#(code, issuer))
+    Ends(reason) -> Error(reason)
+    Elsewhere -> wait(state, flow, callbacks, timeout)
   }
 }
 
-fn handle_callback(
-  query: Dict(String, String),
-  state: String,
-  callbacks: Subject(Dict(String, String)),
-  timeout: Subject(Event),
-) -> Result(#(String, Option(String)), String) {
-  case dict.get(query, "error") {
-    Ok(error) ->
-      case dict.get(query, "state") |> result.unwrap(state) == state {
-        True ->
-          Error(
-            "authorization failed: "
-            <> { dict.get(query, "error_description") |> result.unwrap(error) },
-          )
-        False -> wait(state, callbacks, timeout)
-      }
-    Error(Nil) ->
-      case dict.get(query, "code"), dict.get(query, "state") {
-        Ok(code), Ok(returned) if code != "" && returned == state ->
-          Ok(#(code, dict.get(query, "iss") |> option.from_result))
-        _, _ -> wait(state, callbacks, timeout)
+/// What a callback or a pasted input means for the sign-in waiting with
+/// `state`.
+@internal
+pub type Answer {
+  /// The authorization code and the issuer the response named.
+  Code(code: String, issuer: Option(String))
+  /// The sign-in ends, for this reason.
+  Ends(reason: String)
+  /// The answer of another sign-in, or of none: the wait goes on.
+  Elsewhere
+}
+
+/// A callback is this sign-in's only when it carries its state, an error
+/// as much as a code, so another page cannot end the sign-in.
+@internal
+pub fn callback_answer(query: Dict(String, String), state: String) -> Answer {
+  case dict.get(query, "state") == Ok(state), dict.get(query, "error") {
+    False, _ -> Elsewhere
+    True, Ok(error) ->
+      Ends(
+        "authorization failed: "
+        <> { dict.get(query, "error_description") |> result.unwrap(error) },
+      )
+    True, Error(Nil) ->
+      case dict.get(query, "code") {
+        Ok(code) if code != "" ->
+          Code(code, dict.get(query, "iss") |> option.from_result)
+        _ -> Elsewhere
       }
   }
 }
 
-fn handle_pasted(
-  text: String,
-  state: String,
-) -> Result(#(String, Option(String)), String) {
+/// A pasted redirect address, `code#state` or query string must carry this
+/// sign-in's state. A code alone is taken only by a `Manual` sign-in, whose
+/// provider's page may show nothing else.
+@internal
+pub fn pasted_answer(text: String, state: String, flow: Flow) -> Answer {
   let issuer = input_issuer(text)
-  case parse_input(text) {
-    #("", _) -> Error("missing authorization code")
-    #(code, "") -> Ok(#(code, issuer))
-    #(code, returned) if returned == state -> Ok(#(code, issuer))
-    _ -> Error("oauth state mismatch")
+  case parse_input(text), flow {
+    BareCode(""), _ | Returned("", _), _ -> Ends("missing authorization code")
+    BareCode(code), Manual -> Code(code, issuer)
+    BareCode(_), Browser ->
+      Ends("a code alone is taken only by a manual sign-in")
+    Returned(code, returned), _ if returned == state -> Code(code, issuer)
+    Returned(_, ""), _ -> Ends("the pasted address carries no state")
+    Returned(_, _), _ -> Ends("oauth state mismatch")
   }
 }
 
-/// A pasted redirect url, `code#state`, a query string, or a bare code, as
-/// its code and state.
-fn parse_input(text: String) -> #(String, String) {
+/// What was pasted: a code alone, or a code with the state it came back with.
+type Input {
+  BareCode(String)
+  Returned(code: String, state: String)
+}
+
+/// A pasted redirect url, `code#state`, a query string, or a code alone.
+fn parse_input(text: String) -> Input {
   let text = string.trim(text)
   case uri.parse(text) {
     Ok(uri.Uri(scheme: Some(_), host: Some(_), query: Some(query), ..)) ->
       query_pair(query)
     _ ->
       case string.split_once(text, "#") {
-        Ok(pair) -> pair
+        Ok(#(code, state)) -> Returned(code, state)
         Error(Nil) ->
           case string.contains(text, "code=") {
-            False -> #(text, "")
+            False -> BareCode(text)
             True -> query_pair(trim_leading(text))
           }
       }
   }
 }
 
-fn query_pair(query: String) -> #(String, String) {
+fn query_pair(query: String) -> Input {
   let fields = listener.parse_query(query)
-  #(
+  Returned(
     dict.get(fields, "code") |> result.unwrap(""),
     dict.get(fields, "state") |> result.unwrap(""),
   )

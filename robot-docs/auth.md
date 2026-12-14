@@ -460,6 +460,13 @@ submitted values. At most eight sign-ins are active at once. A flow waits five
 minutes for the browser or a pasted code, and a finished record stays readable
 for fifteen minutes.
 
+A browser callback is a flow's answer only when it carries the flow's `state`,
+an error as much as a code, so another page cannot end a sign-in. A pasted
+redirect address, `code#state` or query string must carry it too. A code alone
+is taken only by a sign-in started with flow `manual` (`oauth_flows.Manual`),
+whose provider page may show nothing else; `http_auth` passes the flow the
+request names.
+
 Each flow process owns the listening socket of its loopback callback listener,
 [`albedo_oauth/listener`](../packages/albedo_oauth/src/albedo_oauth/listener.gleam),
 a small HTTP/1.1 server over `gen_tcp` that serves the pages `oauth_flows`
