@@ -42,13 +42,14 @@ pub fn initialize_result_names_what_the_agent_takes_test() -> Nil {
       appends_system_prompt: True,
       resumes: True,
       forks: True,
+      pictures: True,
       auth_methods: ["oauth-personal", "gemini-api-key", "agent-platform"],
     )
 }
 
 pub fn an_agent_that_says_little_reads_as_taking_little_test() -> Nil {
   assert read("{\"protocolVersion\":1}", wire.agent())
-    == wire.Agent(1, "", "", False, False, False, False, [])
+    == wire.Agent(1, "", "", False, False, False, False, False, [])
 }
 
 pub fn new_session_result_carries_its_options_test() -> Nil {
@@ -241,7 +242,10 @@ pub fn request_params_carry_the_fields_the_agent_reads_test() -> Nil {
     == Ok("1.2.3")
   let prompt =
     json.to_string(
-      wire.prompt("s", [wire.Text("hello"), wire.Image("image/png", "AAAA")]),
+      wire.prompt("s", [
+        wire.Text("hello"),
+        wire.Image("image/png", json.string("AAAA")),
+      ]),
     )
   assert json.parse(prompt, decode.at(["sessionId"], decode.string)) == Ok("s")
   assert json.parse(

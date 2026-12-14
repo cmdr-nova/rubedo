@@ -36,6 +36,8 @@ pub type Agent {
     appends_system_prompt: Bool,
     resumes: Bool,
     forks: Bool,
+    /// Whether a prompt may carry images.
+    pictures: Bool,
     auth_methods: List(String),
   )
 }
@@ -94,6 +96,7 @@ pub fn agent() -> Decoder(Agent) {
   )
   use resumes <- decode.then(capability(["sessionCapabilities", "resume"]))
   use forks <- decode.then(capability(["sessionCapabilities", "fork"]))
+  use pictures <- decode.then(capability(["promptCapabilities", "image"]))
   use auth_methods <- decode.optional_field(
     "authMethods",
     [],
@@ -107,6 +110,7 @@ pub fn agent() -> Decoder(Agent) {
     appends_system_prompt:,
     resumes:,
     forks:,
+    pictures:,
     auth_methods:,
   ))
 }
@@ -123,6 +127,14 @@ pub fn new_session(
   servers: List(McpServer),
   append: Option(String),
 ) -> Json {
+  json.object(session_fields(cwd, servers, append))
+}
+
+fn session_fields(
+  cwd: String,
+  servers: List(McpServer),
+  append: Option(String),
+) -> List(#(String, Json)) {
   let meta = case append {
     None -> []
     Some(text) -> [
@@ -139,11 +151,11 @@ pub fn new_session(
       ),
     ]
   }
-  json.object([
+  [
     #("cwd", json.string(cwd)),
     #("mcpServers", json.array(servers, mcp_server)),
     ..meta
-  ])
+  ]
 }
 
 fn mcp_server(server: McpServer) -> Json {
@@ -210,10 +222,10 @@ fn choice() -> Decoder(Choice) {
   decode.success(Choice(value, name))
 }
 
-/// One block of a prompt. `data` is base64.
+/// One block of a prompt. `data` is a JSON string of base64.
 pub type Block {
   Text(String)
-  Image(mime_type: String, data: String)
+  Image(mime_type: String, data: Json)
 }
 
 pub fn prompt(session: String, blocks: List(Block)) -> Json {
@@ -231,7 +243,7 @@ fn block(block: Block) -> Json {
       json.object([
         #("type", json.string("image")),
         #("mimeType", json.string(mime_type)),
-        #("data", json.string(data)),
+        #("data", data),
       ])
   }
 }
