@@ -178,6 +178,7 @@ fn settled(indexed: List(#(Int, String, Call))) -> types.Turn {
     types.ToolCalls,
     None,
     list.map(ordered, fn(entry) { #(entry.1, entry.0) }),
+    None,
   )
 }
 

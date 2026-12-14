@@ -85,6 +85,7 @@ pub fn stream_for_mode(
     on_event,
     thread.recovery(encoded_mode),
   )
+  |> result.map(fn(turn) { #(encoded_mode, turn) })
 }
 
 /// The Claude Code release requests claim to be. Anthropic refuses newer models

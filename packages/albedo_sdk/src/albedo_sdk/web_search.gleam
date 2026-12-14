@@ -120,7 +120,7 @@ pub fn listen(
   let heard = process.new_subject()
   let done = fn(state) {
     process.send(heard, state)
-    Ok(types.Turn(None, [], [], None, types.Complete, None, []))
+    Ok(types.Turn(None, [], [], None, types.Complete, None, [], None))
   }
   let reducer =
     albedo_model_stream.wrap(

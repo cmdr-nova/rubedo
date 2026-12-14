@@ -88,6 +88,7 @@ pub fn stream(
     on_event,
     thread.recovery(encoded_mode),
   )
+  |> result.map(fn(turn) { #(encoded_mode, turn) })
 }
 
 /// The gateway's Files API, beside its `/messages`.

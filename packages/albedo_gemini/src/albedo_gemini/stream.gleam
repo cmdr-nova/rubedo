@@ -216,7 +216,16 @@ fn finish(state: State) -> Result(types.Turn, types.Error) {
       )
       let call_indices =
         list.index_map(calls, fn(call, index) { #(call.id, index) })
-      types.Turn(None, [item], calls, state.usage, finish, None, call_indices)
+      types.Turn(
+        None,
+        [item],
+        calls,
+        state.usage,
+        finish,
+        None,
+        call_indices,
+        None,
+      )
     }
   }
 }

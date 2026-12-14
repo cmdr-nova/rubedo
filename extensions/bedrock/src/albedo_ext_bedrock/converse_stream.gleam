@@ -919,5 +919,14 @@ fn finish(state: State) -> Result(types.Turn, types.Error) {
         None -> Error(Nil)
       }
     })
-  Ok(types.Turn(None, [item], calls, Some(usage), reason, None, call_indices))
+  Ok(types.Turn(
+    None,
+    [item],
+    calls,
+    Some(usage),
+    reason,
+    None,
+    call_indices,
+    None,
+  ))
 }

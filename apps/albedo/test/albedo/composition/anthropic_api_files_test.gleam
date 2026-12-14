@@ -9,6 +9,7 @@ import albedo/support/scratch
 import albedo/support/tcp
 import albedo_bytes
 import albedo_ext_anthropic_api/wire
+import albedo_ext_proxy/responses
 import albedo_model as types
 import albedo_openai
 import albedo_protect
@@ -103,6 +104,7 @@ fn check_thread_replay(status: Int, refusal: String) -> Nil {
       types.Continue
     })
   assert turn.response_id == Some("msg_1")
+  assert turn.thread == Some("msg_1")
   let assert Ok(types.Responded(200)) = process.receive(events, 0)
   let assert Ok(types.Started("msg_1")) = process.receive(events, 0)
   let assert Ok(delta) = process.receive(seen, 0)
@@ -133,6 +135,103 @@ fn check_thread_replay(status: Int, refusal: String) -> Nil {
   let name = decode.at(["tool_choice", "name"], decode.string)
   assert json.parse(delta, name) == Ok("lookup")
   assert json.parse(full, name) == Ok("lookup")
+}
+
+const unsupported_thread =
+  "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"threads unavailable\",\"details\":{\"error_code\":\"thread_unsupported_request\"}}}"
+
+pub fn an_unsupported_create_replays_without_a_thread_test() -> Nil {
+  check_unthreaded_replay(types.StartThread, [])
+}
+
+pub fn a_lost_thread_then_unsupported_create_replays_without_a_thread_test() -> Nil {
+  check_unthreaded_replay(types.ContinueThread("msg_previous"), [
+    #(
+      404,
+      "application/json",
+      "{\"error\":{\"details\":{\"error_code\":\"thread_not_found\"}}}",
+    ),
+  ])
+}
+
+fn check_unthreaded_replay(
+  mode: types.Thread,
+  earlier: List(#(Int, String, String)),
+) -> Nil {
+  use client, seen <- with_thread_server(
+    list.append(earlier, [
+      #(400, "application/json", unsupported_thread),
+      #(200, "text/event-stream", stream),
+      #(200, "text/event-stream", stream),
+    ]),
+  )
+  let events = process.new_subject()
+  let request = thread_request()
+  let options = types.Options(..request.options, thread: Some(mode))
+  let assert Ok(turn) =
+    wire.stream(None, client, types.Request(..request, options:), fn(event) {
+      process.send(events, event)
+      types.Continue
+    })
+  // The plain reply still has an id, but no thread holds it.
+  assert turn.response_id == Some("msg_1")
+  assert turn.thread == None
+  let assert Ok(types.Responded(200)) = process.receive(events, 0)
+  let assert Ok(types.Started("msg_1")) = process.receive(events, 0)
+  let thread_type = decode.at(["thread", "type"], decode.string)
+  case mode {
+    types.ContinueThread(_) -> {
+      let assert Ok(delta) = process.receive(seen, 0)
+      assert json.parse(http_request.text(delta), thread_type) == Ok("continue")
+    }
+    types.StartThread -> Nil
+  }
+  let assert Ok(create) = process.receive(seen, 0)
+  let assert Ok(plain) = process.receive(seen, 0)
+  assert dict.get(create.headers, "anthropic-beta")
+    == Ok("message-threads-2026-08-12")
+  assert dict.get(plain.headers, "anthropic-beta") == Error(Nil)
+  let create_body = http_request.text(create)
+  let plain_body = http_request.text(plain)
+  assert json.parse(create_body, thread_type) == Ok("create")
+  let assert Error(_) =
+    json.parse(plain_body, decode.at(["thread"], decode.dynamic))
+  list.each(["messages", "system", "tools", "tool_choice"], fn(field) {
+    let decoder = decode.at([field], decode.dynamic)
+    let assert Ok(value) = json.parse(create_body, decoder)
+    assert json.parse(plain_body, decoder) == Ok(value)
+  })
+  assert string.contains(plain_body, "\"text\":\"old user\"")
+  assert string.contains(plain_body, "\"text\":\"new two\"")
+  // The proxy keeps that reply without a thread, so the next request of its
+  // chain starts one rather than continuing one that was never created.
+  let first =
+    proxy_request("{\"model\":\"claude/claude-haiku-4-5\",\"input\":\"hi\"}")
+  let assert Ok(first) = responses.prepare(first, [], "resp_1")
+  let kept = responses.kept(first, turn)
+  assert kept.thread == None
+  let next =
+    proxy_request(
+      "{\"model\":\"claude/claude-haiku-4-5\",\"previous_response_id\":\"resp_1\",\"input\":\"again\"}",
+    )
+  let assert Ok(next) = responses.prepare(next, [kept], "resp_2")
+  let thread = next.completion.request.options.thread
+  assert thread == Some(types.StartThread)
+  let options = types.Options(..request.options, thread:)
+  let assert Ok(turn) =
+    wire.stream(None, client, types.Request(..request, options:), fn(_) {
+      types.Continue
+    })
+  assert turn.thread == Some("msg_1")
+  let assert Ok(again) = process.receive(seen, 0)
+  assert process.receive(seen, 0) == Error(Nil)
+  assert json.parse(http_request.text(again), thread_type) == Ok("create")
+}
+
+fn proxy_request(body: String) -> responses.Request {
+  let assert Ok(raw) = json.parse(body, decode.dynamic)
+  let assert Ok(request) = responses.parse(raw)
+  request
 }
 
 pub fn an_unrelated_messages_404_is_not_replayed_test() -> Nil {

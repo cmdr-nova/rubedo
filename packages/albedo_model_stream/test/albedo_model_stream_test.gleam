@@ -39,6 +39,7 @@ fn turn(seen: String) -> types.Turn {
     finish: types.Complete,
     thought_ms: None,
     call_indices: [],
+    thread: None,
   )
 }
 

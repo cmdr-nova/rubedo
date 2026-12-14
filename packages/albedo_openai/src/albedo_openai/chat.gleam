@@ -545,6 +545,7 @@ fn finish(
       finish,
       None,
       call_indices,
+      None,
     )),
   ))
 }

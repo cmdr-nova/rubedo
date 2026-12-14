@@ -209,6 +209,7 @@ fn tool_turn(call_id: String) -> types.Turn {
     finish: types.ToolCalls,
     thought_ms: None,
     call_indices: [#(call_id, 0)],
+    thread: None,
   )
 }
 
@@ -229,6 +230,7 @@ fn text_turn(body: String) -> types.Turn {
     finish: types.Complete,
     thought_ms: None,
     call_indices: [],
+    thread: None,
   )
 }
 

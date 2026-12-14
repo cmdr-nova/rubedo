@@ -312,7 +312,7 @@ fn upstream(
     protocol: types.ChatCompletions,
     stream: fn(request: types.Request, _) {
       process.send(calls, Streamed(profile, request.input))
-      Ok(types.Turn(None, [], [], None, types.Complete, None, []))
+      Ok(types.Turn(None, [], [], None, types.Complete, None, [], None))
     },
     explain: fn(_) { None },
     account: fn() { None },

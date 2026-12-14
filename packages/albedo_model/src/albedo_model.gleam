@@ -856,7 +856,7 @@ pub type Options {
 /// continue sends all of it instead.
 pub type Thread {
   /// Keep this conversation, with the reply, so a later request can continue
-  /// it. `Turn.response_id` names the reply to continue from.
+  /// it. `Turn.thread` names the reply to continue from.
   StartThread
   /// The provider's thread already holds everything up to and including its
   /// reply `previous`, the input's last assistant turn: send only what
@@ -1232,6 +1232,11 @@ pub type Turn {
     /// This correlates streamed argument deltas with calls after provider ID
     /// deduplication without relying on list position.
     call_indices: List(#(String, Int)),
+    /// The reply a later request continues the provider's kept conversation
+    /// from (`ContinueThread`), when the provider kept one. A request that
+    /// asked for a thread and was answered without one has none, whatever
+    /// its `response_id`.
+    thread: Option(String),
   )
 }
 

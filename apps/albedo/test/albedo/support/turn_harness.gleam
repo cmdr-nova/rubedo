@@ -121,6 +121,7 @@ pub fn text_turn(body: String) -> types.Turn {
     finish: types.Complete,
     thought_ms: None,
     call_indices: [],
+    thread: None,
   )
 }
 
@@ -146,17 +147,16 @@ pub fn call(call_id: String, name: String, code: String) -> Reply {
     )
   Reply(
     [types.ArgumentsDelta(0, name, arguments)],
-    Ends(
-      types.Turn(
-        response_id: None,
-        output: [item],
-        tool_calls: [types.ToolCall(call_id, name, arguments)],
-        usage: None,
-        finish: types.ToolCalls,
-        thought_ms: None,
-        call_indices: [#(call_id, 0)],
-      ),
-    ),
+    Ends(types.Turn(
+      response_id: None,
+      output: [item],
+      tool_calls: [types.ToolCall(call_id, name, arguments)],
+      usage: None,
+      finish: types.ToolCalls,
+      thought_ms: None,
+      call_indices: [#(call_id, 0)],
+      thread: None,
+    )),
   )
 }
 

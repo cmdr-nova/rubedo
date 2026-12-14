@@ -63,17 +63,16 @@ fn says_then_calls(said: types.ReplayItem) -> h.Reply {
       types.TextDelta(0, 0, message_content.output_text(said)),
       types.ArgumentsDelta(1, "python", arguments),
     ],
-    h.Ends(
-      types.Turn(
-        response_id: None,
-        output: [said, call],
-        tool_calls: [types.ToolCall("phase-call", "python", arguments)],
-        usage: None,
-        finish: types.ToolCalls,
-        thought_ms: None,
-        call_indices: [#("phase-call", 1)],
-      ),
-    ),
+    h.Ends(types.Turn(
+      response_id: None,
+      output: [said, call],
+      tool_calls: [types.ToolCall("phase-call", "python", arguments)],
+      usage: None,
+      finish: types.ToolCalls,
+      thought_ms: None,
+      call_indices: [#("phase-call", 1)],
+      thread: None,
+    )),
   )
 }
 

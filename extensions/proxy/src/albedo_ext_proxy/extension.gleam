@@ -857,20 +857,15 @@ fn save_carried(daemon: extension.Daemon, token: String) -> Keep {
   }
 }
 
-/// Keeps a stored response, with the provider's id for its reply when the
-/// request asked the provider to keep the conversation. A response that was
-/// not kept fails, so the client does not drop history it still needs.
+/// Keeps a stored response, with the provider's thread when it kept one. A
+/// response that was not kept fails, so the client does not drop history it
+/// still needs.
 fn save_response(
   daemon: extension.Daemon,
   prepared: responses.Prepared,
 ) -> Keep {
   fn(turn: types.Turn, _, _, _) {
-    let thread = case prepared.completion.request.options.thread {
-      option.Some(_) -> turn.response_id
-      option.None -> option.None
-    }
-    let response =
-      chains.Response(..prepared.kept, thread:, output: turn.output)
+    let response = responses.kept(prepared, turn)
     case prepared.store {
       False -> Ok(Nil)
       True ->

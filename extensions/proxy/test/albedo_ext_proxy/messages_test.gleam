@@ -240,6 +240,7 @@ fn settled(calls: List(Planned)) -> types.Turn {
     },
     thought_ms: None,
     call_indices: list.index_map(calls, fn(_, index) { #(id(index), index) }),
+    thread: None,
   )
 }
 

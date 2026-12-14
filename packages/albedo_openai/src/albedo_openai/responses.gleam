@@ -385,6 +385,7 @@ fn completed(
       finish,
       None,
       call_indices,
+      None,
     )),
   ))
 }
@@ -409,17 +410,16 @@ fn incomplete(
   Ok(#(
     State(..state, terminal: True),
     started,
-    Some(
-      types.Turn(
-        state.response_id,
-        output,
-        [],
-        response.usage,
-        finish,
-        None,
-        [],
-      ),
-    ),
+    Some(types.Turn(
+      state.response_id,
+      output,
+      [],
+      response.usage,
+      finish,
+      None,
+      [],
+      None,
+    )),
   ))
 }
 

@@ -63,30 +63,42 @@ fn suffix(
   }
 }
 
-/// Only a continuation can be recovered by replaying history.
+/// A thread request can be recovered before any events, unlike a plain one.
 pub fn recovery(mode: Option(types.Thread)) -> Option(fn(Int, String) -> Bool) {
-  case mode {
-    Some(types.ContinueThread(_)) -> Some(recoverable)
-    _ -> None
-  }
+  option.map(mode, fn(_) { recoverable })
 }
 
-/// A continue request may be replayed as a create once, before any events.
+/// Replay a refused continuation as a create, and a refused create without
+/// a thread. `send` reports its encoded mode: a continuation without an
+/// encoded assistant message may already have sent a create. The turn names
+/// a thread only when the request that answered sent one.
 pub fn exchange(
   mode: Option(types.Thread),
-  send: fn(Option(types.Thread)) -> Result(Option(types.Turn), types.Error),
+  send: fn(Option(types.Thread)) ->
+    Result(#(Option(types.Thread), Option(types.Turn)), types.Error),
 ) -> Result(types.Turn, types.Error) {
-  use turn <- result.try(send(mode))
-  case turn, mode {
-    Some(turn), _ -> Ok(turn)
-    None, Some(types.ContinueThread(_)) -> {
+  use #(sent, turn) <- result.try(send(mode))
+  case turn, mode, sent {
+    Some(turn), _, _ ->
+      Ok(
+        types.Turn(
+          ..turn,
+          thread: option.then(sent, fn(_) { turn.response_id }),
+        ),
+      )
+    None, Some(types.ContinueThread(_)), Some(types.ContinueThread(_)) -> {
       log.debug(
         "Anthropic refused a message thread continuation; replaying full history",
       )
-      use turn <- result.try(send(Some(types.StartThread)))
-      option.to_result(turn, types.UnexpectedEnd)
+      exchange(Some(types.StartThread), send)
     }
-    None, _ -> Error(types.UnexpectedEnd)
+    None, Some(_), Some(types.StartThread) -> {
+      log.debug(
+        "Anthropic refused to create a message thread; replaying without a thread",
+      )
+      exchange(None, send)
+    }
+    None, _, _ -> Error(types.UnexpectedEnd)
   }
 }
 

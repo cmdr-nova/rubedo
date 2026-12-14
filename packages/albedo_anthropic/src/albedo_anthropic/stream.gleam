@@ -405,6 +405,7 @@ fn finish(state: State) -> Result(types.Turn, types.Error) {
     finish,
     None,
     call_indices,
+    None,
   ))
 }
 

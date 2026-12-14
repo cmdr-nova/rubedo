@@ -223,6 +223,7 @@ pub fn a_stream_numbers_its_events_and_settles_what_it_streamed_test() -> Nil {
       finish: types.ToolCalls,
       thought_ms: None,
       call_indices: [#("c1", 3)],
+      thread: None,
     )
   let #(_, settled) = responses.closing(stream, reply, turn)
   let events = list.flatten([opened, streamed, settled])

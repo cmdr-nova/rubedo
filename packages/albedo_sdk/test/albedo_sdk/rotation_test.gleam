@@ -388,7 +388,7 @@ fn attempt(account: Account) -> Result(types.Turn, types.Error) {
     refused(types.RateLimited(types.RateLimit(Some(kind), None, scope)))
   }
   case outcome {
-    Answer -> Ok(types.Turn(None, [], [], None, types.Complete, None, []))
+    Answer -> Ok(types.Turn(None, [], [], None, types.Complete, None, [], None))
     Brief -> limited(types.Brief, None)
     Lasting -> limited(types.Lasting, None)
     Unattributed -> limited(types.Brief, Some("unattributed"))

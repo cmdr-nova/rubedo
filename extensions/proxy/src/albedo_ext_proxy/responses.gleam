@@ -534,6 +534,13 @@ pub fn prepare(
   ))
 }
 
+/// What `chains` keeps once `turn` answers `prepared`: its output, and the
+/// provider's thread only when the provider kept one, whatever the request
+/// asked for.
+pub fn kept(prepared: Prepared, turn: types.Turn) -> chains.Response {
+  chains.Response(..prepared.kept, thread: turn.thread, output: turn.output)
+}
+
 /// The leading system and developer messages of a chain's first input,
 /// which are its instructions from then on, and the input after them.
 /// Anywhere else they are notes where the client put them.

@@ -24,9 +24,12 @@ redirects and lists all returned models.
 For gateways that support Anthropic's message-threads beta, a caller can opt in
 while still supplying the full history. The wire sends only messages after the
 last assistant turn on a continuation and omits `system` and `tools`. On a
-thread-specific HTTP refusal it retries once with a new thread and the full
-request before delivering any events. The completed turn's `response_id` is the
-message ID for the next continuation. Token counting does not use threads.
+thread-specific continuation refusal it retries once with a new thread and the
+full request. If the server refuses the create with a thread error, the wire
+sends the full request once without a thread or its beta. Both retries happen
+before delivering any events. The completed turn's `thread` is the message ID
+for the next continuation, and is empty when the reply came without a thread.
+Token counting does not use threads.
 
 [`thinking.gleam`](src/albedo_ext_anthropic_api/thinking.gleam) maps Claude
 model aliases (`thinking.claude_id`) to catalog facts and supported efforts

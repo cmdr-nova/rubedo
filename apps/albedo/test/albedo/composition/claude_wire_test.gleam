@@ -120,6 +120,8 @@ pub fn claude_threads_keep_fixed_fields_and_trim_to_the_new_turn_test() -> Nil {
     types.Options(
       ..base.options,
       effort: Some(types.Low),
+      cache: True,
+      shared_instructions: 2,
       thread: Some(types.StartThread),
     )
   let start =
@@ -155,6 +157,10 @@ pub fn claude_threads_keep_fixed_fields_and_trim_to_the_new_turn_test() -> Nil {
     )) = wire.encode(home, auth, continued)
     let full = parsed(full)
     let delta = parsed(delta)
+    // Two system blocks, the last tool, and the last input. The continuation
+    // sends only the last input's mark; the thread retains system and tools.
+    assert cache_mark_count(full) == 4
+    assert cache_mark_count(delta) == 1
     let role = decode.at(["role"], decode.string)
     let roles = decode.at(["messages"], decode.list(role))
     let assert Ok(["user", "assistant", "user"]) = decode.run(full, roles)
@@ -197,6 +203,13 @@ pub fn claude_threads_keep_fixed_fields_and_trim_to_the_new_turn_test() -> Nil {
     let assert Ok(count_betas) = dict_header(count_headers)
     assert !string.contains(count_betas, "message-threads")
   })
+}
+
+fn cache_mark_count(body: dynamic.Dynamic) -> Int {
+  json.to_string(types.encode_value(body))
+  |> string.split("\"cache_control\"")
+  |> list.length
+  |> fn(parts) { parts - 1 }
 }
 
 pub fn threaded_claude_without_thinking_does_not_request_a_thinking_edit_test() -> Nil {

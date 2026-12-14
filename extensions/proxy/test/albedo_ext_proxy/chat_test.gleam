@@ -228,6 +228,7 @@ fn responses_turn() -> types.Turn {
     types.ToolCalls,
     None,
     [#("call_1", 0), #("call_2", 1)],
+    None,
   )
 }
 
