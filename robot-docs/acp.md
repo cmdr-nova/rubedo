@@ -272,6 +272,17 @@ tell the user". The session warns about it, its watcher probes it with the
 editor's own environment and headers, and it joins once it opens. Only an
 invalid definition fails the overlay.
 
+An HTTP server the editor gives no `Authorization` header signs in with OAuth
+when it answers 401, as a configured server does, and its note, context line and
+refused calls tell the user to run `/mcp-sign-in <server>` in the editor. Its
+sign-in belongs to the session's workspace and the server's canonical URL:
+sessions of that workspace whose editor supplies the URL share it, and another
+workspace signs in for itself. Nothing is written for the server until the user
+signs in; until then its last 401 challenge lives in memory with the overlay. A
+server the editor does give one never signs in, and a 401 makes it offline until
+the editor's credentials change. See
+[MCP](../extensions/mcp/README.md#editor-servers-over-acp).
+
 [`http_acp`](../apps/albedo/src/albedo/http/http_acp.gleam) starts candidates
 with the installed `EditorMcpPlugin`. Both plugins respond while their
 extensions are disabled. Without an `McpServersPlugin`, no names are reserved.

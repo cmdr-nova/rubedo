@@ -167,11 +167,20 @@ pub fn mcp_secrets(home: String) -> Result(Dict(String, Dynamic), Dynamic) {
   credential_store.mcp(home) |> result.map_error(atom.to_dynamic)
 }
 
+/// The `mcp_editor` section of `creds.json`: the sign-ins of editor MCP
+/// servers, by the hex SHA-256 of their workspace and canonical server URL.
+/// An absent file has none.
+pub fn mcp_editor_secrets(
+  home: String,
+) -> Result(Dict(String, Dynamic), Dynamic) {
+  credential_store.mcp_editor(home) |> result.map_error(atom.to_dynamic)
+}
+
 /// The `creds.json` sections extensions may rewrite through `update_section`,
 /// each named for the extension that owns it. Every other section, `accounts`
 /// above all, belongs to the host's credential store. Add a section here when
 /// an extension takes ownership of one.
-const extension_sections = ["discord", "honcho", "mcp", "webhooks"]
+const extension_sections = ["discord", "honcho", "mcp", "mcp_editor", "webhooks"]
 
 /// Atomically read, change, and save one extension-owned section of
 /// `creds.json` (`extension_sections`) under `home`'s settings lock. Unchanged

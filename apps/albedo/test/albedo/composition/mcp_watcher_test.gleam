@@ -122,6 +122,8 @@ pub fn an_editor_server_that_changed_asks_its_session_to_refresh_test() -> Nil {
       [mcp_owner_support.fake_editor_server("fake", control)],
       fn(_, _) { Some(stale) },
       fn(_, _, _) { Nil },
+      fn(_) { Nil },
+      fn(_, _) { Nil },
     )
   let #(managed, _) =
     mcp_owner_support.prepare_editor(overlay, process.new_subject())
@@ -175,6 +177,8 @@ pub fn late_editor_server() -> Nil {
       ],
       fn(_, _) { None },
       fn(_, _, _) { Nil },
+      fn(_) { Nil },
+      fn(_, _) { Nil },
     )
   let #(managed, _) =
     mcp_owner_support.prepare_editor(overlay, process.new_subject())

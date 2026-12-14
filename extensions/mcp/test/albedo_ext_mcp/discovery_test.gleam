@@ -328,7 +328,7 @@ fn refreshing() -> client.Auth {
 fn discover(mode: String) -> Result(endpoint.Catalogue, endpoint.Refusal) {
   let #(server, url) = fake(mode)
   use home <- with_home(url)
-  let auth = oauth.auth(home, "fake", url)
+  let auth = oauth.auth(home, "fake", url, [])
   let assert Ok(connection) =
     client.start(client.Http(url, [], Some(auth)), 5000, process.self())
   let opened =

@@ -118,13 +118,41 @@ pub fn unavailable(name: String) -> String {
   "MCP server '" <> name <> "' is unavailable"
 }
 
-/// A request the server refused before running it, for want of a sign-in.
-pub fn needs_sign_in(name: String, reason: String) -> String {
-  "MCP server '"
-  <> name
-  <> "' needs the user to sign in: "
-  <> reason
-  <> ". The request did not run; ask the user to sign in from the MCP settings."
+/// What a session is told of a server that needs a sign-in, which differs
+/// by where the user signs in to it: the model's context line for a server's
+/// name and reason, the session's warning for its name, and the error of a
+/// request it refused for its name and reason.
+pub type Advice {
+  Advice(
+    context: fn(String, String) -> String,
+    warning: fn(String) -> String,
+    call: fn(String, String) -> String,
+  )
+}
+
+/// The advice for configured servers, which sign in from the MCP settings.
+pub fn settings_advice() -> Advice {
+  Advice(
+    context: fn(name, reason) {
+      "MCP server '"
+      <> name
+      <> "' needs the user to sign in ("
+      <> reason
+      <> "); its tools join once they sign in from the MCP settings."
+    },
+    warning: fn(name) {
+      "MCP server '"
+      <> name
+      <> "' needs you to sign in; sign in from /mcp and its tools join the session"
+    },
+    call: fn(name, reason) {
+      "MCP server '"
+      <> name
+      <> "' needs the user to sign in: "
+      <> reason
+      <> ". The request did not run; ask the user to sign in from the MCP settings."
+    },
+  )
 }
 
 fn object(fields: List(#(String, Dynamic))) -> Dynamic {

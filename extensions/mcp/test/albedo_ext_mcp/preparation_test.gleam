@@ -44,6 +44,7 @@ pub fn an_unavailable_server_is_warned_about_with_why_test() -> Nil {
         #("locked", dynamic.nil(), preparation.NeedsSignIn("sign in")),
       ],
       "mcp",
+      fn(name, _) { name },
     )
   assert list.map(described.unavailable, preparation.unavailable_warning)
     == [

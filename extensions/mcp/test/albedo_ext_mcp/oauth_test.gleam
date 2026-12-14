@@ -151,7 +151,7 @@ pub fn stale_challenge_does_not_replace_changed_server_sign_in_test() -> Nil {
   )
 
   let client.Auth(token: _, challenged:) =
-    oauth.auth(home, "docs", "https://old.example/mcp")
+    oauth.auth(home, "docs", "https://old.example/mcp", [])
   assert challenged(401, "Bearer")
     == "MCP server configuration changed; reload before updating its sign-in"
   assert oauth.access(home, "docs", "https://old.example/mcp", None)
@@ -161,7 +161,7 @@ pub fn stale_challenge_does_not_replace_changed_server_sign_in_test() -> Nil {
 pub fn candidate_challenge_records_sign_in_before_server_is_saved_test() -> Nil {
   use home <- with_temp_home("candidate_challenge")
   let client.Auth(token: _, challenged:) =
-    oauth.candidate_auth(home, "web", "https://new.example/mcp")
+    oauth.candidate_auth(home, "web", "https://new.example/mcp", [])
   assert challenged(401, "Bearer") == "the server asks you to sign in"
   assert oauth.access(home, "web", "https://new.example/mcp", None)
     == Error("the server asks you to sign in")
@@ -663,7 +663,7 @@ pub fn a_server_cannot_grow_its_sign_in_record_test() -> Nil {
   use home <- with_temp_home("record_bounds")
   use endpoint <- with_token_endpoint(home, "big")
   write_bound_sign_in(home, url, "https://one.example", 0, endpoint)
-  let client.Auth(token: _, challenged:) = oauth.auth(home, "docs", url)
+  let client.Auth(token: _, challenged:) = oauth.auth(home, "docs", url, [])
   let kept = fn(named) {
     let _ = challenged(401, "Bearer resource_metadata=\"" <> named <> "\"")
     let assert Ok(servers) = credentials.mcp_secrets(home)
@@ -744,7 +744,7 @@ pub fn a_step_up_keeps_only_scope_tokens_test() -> Nil {
     |> list.append(extra)
     |> string.join(" ")
   let header = "Bearer error=\"insufficient_scope\", scope=\"" <> scope <> "\""
-  let client.Auth(token: _, challenged:) = oauth.auth(home, "docs", url)
+  let client.Auth(token: _, challenged:) = oauth.auth(home, "docs", url, [])
   let reason = challenged(403, header)
   let field = fn(key) {
     let assert Ok(servers) = credentials.mcp_secrets(home)

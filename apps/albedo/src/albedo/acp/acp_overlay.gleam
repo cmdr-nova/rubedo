@@ -52,6 +52,10 @@ pub fn resolve(
               catalogue,
             )
           },
+          report: acp_attachments.report(session, revision, _),
+          challenged: fn(server, challenge) {
+            acp_attachments.challenged(session, revision, server, challenge)
+          },
         ),
       )
     }

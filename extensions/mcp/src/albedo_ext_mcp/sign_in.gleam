@@ -17,13 +17,15 @@ import gleam/result
 /// `http://127.0.0.1:33418/callback`.
 const callback_port = 33_418
 
-/// The sign-in for `provider` when it names an MCP server as `mcp:<server>`.
+/// The sign-in for `provider` when it names an MCP server as `mcp:<server>`,
+/// shown as named.
 pub fn resolve(
   home: String,
   provider: String,
-) -> Option(Result(oauth.Login, String)) {
+) -> Option(Result(oauth.Resolved, String)) {
   case provider {
-    "mcp:" <> name -> Some(login(home, name))
+    "mcp:" <> name ->
+      Some(login(home, name) |> result.map(oauth.Resolved(_, provider)))
     _ -> None
   }
 }

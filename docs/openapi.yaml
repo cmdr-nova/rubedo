@@ -15956,7 +15956,7 @@ components:
           type: string
           description: HTTP or HTTPS endpoint with no userinfo or fragment.
           minLength: 1
-          maxLength: 4096
+          maxLength: 2048
           x-go-type-skip-optional-pointer: true
         headers:
           type: array

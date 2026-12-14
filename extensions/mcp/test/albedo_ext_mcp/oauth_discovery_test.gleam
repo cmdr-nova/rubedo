@@ -158,7 +158,7 @@ pub fn a_server_that_claims_2025_03_26_needs_the_pin_test() -> Nil {
 /// a sign-in.
 fn refused(server: Server, home: String) -> Nil {
   let url = server.origin <> "/mcp"
-  let auth = Some(oauth.auth(home, "web", url))
+  let auth = Some(oauth.auth(home, "web", url, []))
   let assert Ok(connection) =
     client.start(client.Http(url, [], auth), 5000, process.self())
   let assert Error(client.Unauthorized(_)) =
@@ -443,7 +443,8 @@ pub fn a_sign_in_names_its_issuer_to_the_flow_test() -> Nil {
   use server <- with_server
   use home <- with_home(server, [])
   serve(server, [#(resource_path, answer(server, Resource))])
-  let assert Some(Ok(login)) = sign_in.resolve(home, "mcp:web")
+  let assert Some(Ok(sdk_oauth.Resolved(login:, ..))) =
+    sign_in.resolve(home, "mcp:web")
   assert login.issuer == Some(sdk_oauth.Issuer(server.origin <> "/as", False))
 }
 

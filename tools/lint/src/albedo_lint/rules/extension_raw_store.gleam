@@ -42,7 +42,7 @@ const host_only_modules = [
   ]),
   #("albedo_sdk/peers", ["start", "empty", "denied", "scope", "retain"]),
   #("albedo_sdk/credential_store", [
-    "migrate", "migrated", "config", "profile", "mcp",
+    "migrate", "migrated", "config", "profile", "mcp", "mcp_editor",
   ]),
   #("albedo_sdk/settings_store", [
     "recover", "read_capabilities", "guarded", "read", "read_dynamic", "object",

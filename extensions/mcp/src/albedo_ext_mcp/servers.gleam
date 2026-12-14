@@ -9,6 +9,7 @@ import albedo_bytes/term
 import albedo_bytes/term_codec
 import albedo_env
 import albedo_ext_mcp/client
+import albedo_ext_mcp/editor_oauth
 import albedo_ext_mcp/oauth
 import albedo_ext_mcp/oauth_discovery
 import albedo_file
@@ -383,7 +384,8 @@ fn valid_target(field: String, target: String) -> Bool {
 }
 
 /// The client's transport. An HTTP server without an authorization header
-/// of its own may sign in with OAuth, unless its `oauth` is false. A stdio
+/// of its own may sign in with OAuth, unless its `oauth` is false; an
+/// editor's server with one never does (`editor_oauth.refused`). A stdio
 /// server runs through the launcher with only the safe daemon variables and
 /// its own. A socket server names no program: the client connects to its path.
 /// The error says why the definition cannot start on this host, such as a
@@ -393,7 +395,17 @@ pub fn transport(
   config: Dynamic,
   secrets: Dynamic,
 ) -> Result(client.Transport, String) {
-  transport_with(name, config, secrets, oauth.auth)
+  transport_with(name, config, secrets, Auths(oauth.auth, fn(_) { Nil }))
+}
+
+/// `transport` for the servers of an editor overlay: the challenge one
+/// answers while it has no sign-in goes to `remember(name, challenge)`.
+pub fn editor_transport(
+  remember: fn(String, editor_mcp.Challenge) -> Nil,
+) -> fn(String, Dynamic, Dynamic) -> Result(client.Transport, String) {
+  fn(name, config, secrets) {
+    transport_with(name, config, secrets, Auths(oauth.auth, remember(name, _)))
+  }
 }
 
 /// Transport for an unpublished `PATCH /settings/mcp` candidate probe.
@@ -402,20 +414,37 @@ pub fn candidate_transport(
   config: Dynamic,
   secrets: Dynamic,
 ) -> Result(client.Transport, String) {
-  transport_with(name, config, secrets, oauth.candidate_auth)
+  transport_with(
+    name,
+    config,
+    secrets,
+    Auths(oauth.candidate_auth, fn(_) { Nil }),
+  )
+}
+
+/// How an HTTP transport signs its requests: a configured server's sign-in
+/// from `configured(home, name, url, sent)`, and where an editor server's
+/// challenge goes while it has none.
+type Auths {
+  Auths(
+    configured: fn(String, String, String, List(String)) -> client.Auth,
+    remember: fn(editor_mcp.Challenge) -> Nil,
+  )
 }
 
 fn transport_with(
   name: String,
   config: Dynamic,
   secrets: Dynamic,
-  make_auth: fn(String, String, String) -> client.Auth,
+  auths: Auths,
 ) -> Result(client.Transport, String) {
   use fields <- result.try(defined(object(config)))
   let kind = text(field_or(fields, "type", term.json_null()))
+  let sent = sent(config, secrets)
   case kind {
-    Ok("http") -> http_transport(name, False, fields, secrets, make_auth)
-    Ok("editor_http") -> http_transport(name, True, fields, secrets, make_auth)
+    Ok("http") -> http_transport(name, False, fields, secrets, sent, auths)
+    Ok("editor_http") ->
+      http_transport(name, True, fields, secrets, sent, auths)
     Ok("stdio") -> stdio_transport(fields, secrets)
     Ok("socket") -> socket_transport(fields)
     _ -> Error(invalid_definition)
@@ -493,7 +522,8 @@ fn http_transport(
   editor: Bool,
   fields: Dict(String, Dynamic),
   secrets: Dynamic,
-  make_auth: fn(String, String, String) -> client.Auth,
+  sent: List(String),
+  auths: Auths,
 ) -> Result(client.Transport, String) {
   use url <- result.try(
     defined(text(field_or(fields, "url", term.json_null()))),
@@ -507,12 +537,38 @@ fn http_transport(
     })
   let oauth_off =
     field_or(fields, "oauth", dynamic.bool(True)) == dynamic.bool(False)
+  let workspace =
+    text(field_or(fields, "workspace", term.json_null())) |> result.unwrap("")
+  let home = settings.home()
   Ok(
-    client.Http(url, headers, case authorised || oauth_off || editor {
-      True -> None
-      False -> Some(make_auth(settings.home(), name, url))
+    client.Http(url, headers, case editor, authorised || oauth_off {
+      True, True -> Some(editor_oauth.refused())
+      True, False ->
+        Some(editor_oauth.auth(home, workspace, url, sent, auths.remember))
+      False, True -> None
+      False, False -> Some(auths.configured(home, name, url, sent))
     }),
   )
+}
+
+/// An editor HTTP server's URL, and whether the editor gave it an
+/// `Authorization` header.
+pub fn editor_http(
+  config: Dynamic,
+  secrets: Dynamic,
+) -> Result(#(String, Bool), Nil) {
+  use fields <- result.try(object(config))
+  use url <- result.try(text(field_or(fields, "url", term.json_null())))
+  case text(field_or(fields, "type", term.json_null())) {
+    Ok("editor_http") -> {
+      let headers = object(member(secrets, "headers", dynamic.properties([])))
+      Ok(#(
+        url,
+        result.unwrap(headers, dict.new()) |> dict.has_key("authorization"),
+      ))
+    }
+    _ -> Error(Nil)
+  }
 }
 
 fn stdio_transport(
@@ -839,6 +895,7 @@ pub fn overlay_candidates(
       properties([
         #("type", dynamic.string("editor_http")),
         #("url", dynamic.string(url)),
+        #("workspace", dynamic.string(workspace)),
       ])
     let normalized =
       list.map(headers, fn(header) { #(string.lowercase(header.0), header.1) })

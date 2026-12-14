@@ -19,6 +19,7 @@ import albedo_ports/subprocess
 import albedo_sdk/capabilities
 import albedo_sdk/editor_mcp
 import albedo_sdk/extension
+import albedo_sdk/mcp_check
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/json
@@ -202,6 +203,8 @@ fn editor_route(
       [mcp_owner_support.fake_editor_server("fake", control)],
       fn(_, _) { None },
       fn(_, _, _) { Nil },
+      fn(_) { Nil },
+      fn(_, _) { Nil },
     )
   let #(managed, context) = mcp_owner_support.prepare_editor(overlay, frames)
   let assert Ok(route) = list.key_find(managed.routes, "editor_mcp")
@@ -212,8 +215,12 @@ fn editor_route(
   #(call, managed.close)
 }
 
+/// One editor server that does not start leaves the others callable, and
+/// the preparation reports it to the host with the kind and the reason its
+/// warning gives, so clients and the session say the same.
 pub fn an_editor_server_that_does_not_start_leaves_the_others_callable_test() -> Nil {
   let control = scratch.directory("albedo-mcp-call-")
+  let reported = process.new_subject()
   let overlay =
     editor_mcp.Overlay(
       [
@@ -222,6 +229,8 @@ pub fn an_editor_server_that_does_not_start_leaves_the_others_callable_test() ->
       ],
       fn(_, _) { None },
       fn(_, _, _) { Nil },
+      process.send(reported, _),
+      fn(_, _) { Nil },
     )
   let #(managed, context) =
     mcp_owner_support.prepare_editor(overlay, process.new_subject())
@@ -229,6 +238,16 @@ pub fn an_editor_server_that_does_not_start_leaves_the_others_callable_test() ->
     == [
       "MCP server 'gone' is unavailable (/nonexistent/albedo-mcp-server is not a file); its tools join the session once it connects",
     ]
+  assert process.receive(reported, 0)
+    == Ok([
+      #(
+        "gone",
+        editor_mcp.Unavailable(mcp_check.Failure(
+          mcp_check.Unstartable,
+          "/nonexistent/albedo-mcp-server is not a file",
+        )),
+      ),
+    ])
   // The editor's servers bring the routes that serve them, and only then.
   assert list.map(managed.routes, fn(route) { route.0 })
     == [

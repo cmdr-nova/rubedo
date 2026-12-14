@@ -153,6 +153,32 @@ pub fn creation_intent_carries_server_identities_never_their_values_test() -> Ni
   scratch.cleanup(home)
 }
 
+/// An editor's HTTP server URL is bounded at creation as at sign-in, by
+/// `editor_mcp.max_url_bytes`, so no server attaches whose sign-in could
+/// never start for its length.
+pub fn an_editor_server_url_has_one_bound_test() -> Nil {
+  let attach = fn(length) {
+    let url = "https://example.test/" <> string.repeat("a", length - 21)
+    let server =
+      json.object([
+        #("name", json.string("remote")),
+        #("type", json.string("http")),
+        #("url", json.string(url)),
+        #("headers", json.preprocessed_array([])),
+      ])
+    http_api.creation(request_with(
+      Some(token),
+      json.object([
+        #("kind", json.string("acp")),
+        #("workspace", json.string("/work")),
+        #("mcp_servers", json.preprocessed_array([server])),
+      ]),
+    ))
+  }
+  let assert Ok(_) = attach(editor_mcp.max_url_bytes)
+  assert code(attach(editor_mcp.max_url_bytes + 1)) == "invalid_request"
+}
+
 fn unwrap(bytes: Result(BitArray, Nil)) -> BitArray {
   let assert Ok(bytes) = bytes
   bytes

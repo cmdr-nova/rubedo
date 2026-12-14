@@ -412,7 +412,7 @@ fn as_person(
 /// one sign-in service, with this process as the browser.
 fn sign_in(home: String, service: oauth_flows.Service) -> Result(Nil, String) {
   let provider = "mcp:" <> server
-  use login <- result.try(
+  use resolved <- result.try(
     sign_in.resolve(home, provider)
     |> option.unwrap(Error("no sign-in for " <> provider)),
   )
@@ -430,7 +430,8 @@ fn sign_in(home: String, service: oauth_flows.Service) -> Result(Nil, String) {
       home,
       id,
       provider,
-      Some(login),
+      resolved.shown,
+      Some(resolved.login),
       Some(fn(creds, credential) { sign_in.keep(creds, provider, credential) }),
       intent,
       oauth_flows.Browser,

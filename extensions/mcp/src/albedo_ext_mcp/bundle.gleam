@@ -9,6 +9,7 @@ import albedo_ext_mcp/client
 import albedo_ext_mcp/client_progress
 import albedo_ext_mcp/connection.{type Link}
 import albedo_ext_mcp/dispatch
+import albedo_ext_mcp/editor_oauth
 import albedo_ext_mcp/endpoint.{type Seams}
 import albedo_ext_mcp/preparation.{type Joined}
 import albedo_ext_mcp/progress
@@ -21,6 +22,7 @@ import albedo_sdk/editor_mcp
 import albedo_sdk/extension
 import albedo_sdk/mcp_check
 import albedo_sdk/network_context
+import albedo_sdk/settings
 import albedo_sdk/worker
 import gleam/bool
 import gleam/dict
@@ -37,11 +39,13 @@ import gleam/string
 pub opaque type Bundle {
   Bundle(
     links: List(Link),
-    offline: List(#(String, String)),
-    sign_in: List(String),
+    advice: dispatch.Advice,
+    notes: List(String),
     warnings: List(String),
     watcher: Watcher,
     context: String,
+    /// The servers that did not open, each with why, in name order.
+    unopened: List(#(String, preparation.Failure)),
   )
 }
 
@@ -50,7 +54,7 @@ pub opaque type Bundle {
 /// process that holds it, so a route that captured the operations would copy
 /// every schema with it; 5,000 tools cost 11 MiB a copy that way.
 pub opaque type Servers {
-  Servers(links: List(Link))
+  Servers(links: List(Link), advice: dispatch.Advice)
 }
 
 /// What adoption and close need: the processes, not the catalogue, since
@@ -114,6 +118,7 @@ pub fn prepare(
     offline,
     retry,
     "Configured MCP servers",
+    dispatch.settings_advice(),
     owner,
     fn(name, config) { fn() { endpoint.probe(name, config, session) } },
     session,
@@ -126,18 +131,24 @@ pub fn prepare(
 /// not open is offline and joins when it connects, as a configured server
 /// does: the watcher first probes it `retry` ms after preparation. `env`
 /// values are literal and stay in memory, passed through the same secrets map
-/// creds.json fills.
+/// creds.json fills. A server whose editor credentials a 401 refused is
+/// offline for that reason rather than needing a sign-in. The challenge a
+/// server without a sign-in answers goes to `challenged(name, challenge)`.
 pub fn prepare_overlay(
   servers: String,
   workspace: String,
   retry: Int,
   lookup: Lookup,
   save: preparation.Save,
+  challenged: fn(String, editor_mcp.Challenge) -> Nil,
   owner: extension.PreparationOwner,
   session: Option(client.Identity),
 ) -> Result(Bundle, String) {
   prepare_overlay_with(
-    endpoint.seams(),
+    endpoint.Seams(
+      ..endpoint.seams(),
+      transport: servers.editor_transport(challenged),
+    ),
     servers,
     workspace,
     retry,
@@ -171,9 +182,18 @@ pub fn prepare_overlay_with(
       endpoint.Preparing(owner),
       fn(name, config, secrets, cache, owners) {
         join(name, config, secrets, cache, owners, session, seams)
+        |> editor_refused(servers.editor_http(config, secrets))
       },
     ),
   )
+  let editor_servers =
+    list.filter_map(candidates, fn(server) {
+      use #(url, authorised) <- result.map(servers.editor_http(
+        server.1,
+        server.2,
+      ))
+      #(server.0, url, authorised)
+    })
   let literals =
     dict.from_list(list.map(candidates, fn(server) { #(server.0, server.2) }))
   finish(
@@ -181,6 +201,7 @@ pub fn prepare_overlay_with(
     offline,
     retry,
     "The editor's MCP servers",
+    editor_oauth.advice(settings.home(), workspace, editor_servers),
     owner,
     fn(name, config) {
       let secrets = dict.get(literals, name) |> result.unwrap(dynamic.nil())
@@ -190,6 +211,22 @@ pub fn prepare_overlay_with(
     seams,
     invalid_overlay,
   )
+}
+
+/// A join of an editor server whose `Authorization` header the editor gave
+/// that ended for want of a sign-in: the server refused the editor's
+/// credentials, which albedo never signs in over.
+fn editor_refused(
+  joined: Result(Joined, preparation.Failure),
+  server: Result(#(String, Bool), Nil),
+) -> Result(Joined, preparation.Failure) {
+  case joined, server {
+    Error(preparation.NeedsSignIn(reason)), Ok(#(_, True)) ->
+      Error(
+        preparation.Unavailable(mcp_check.Failure(mcp_check.Refused, reason)),
+      )
+    _, _ -> joined
+  }
 }
 
 /// The catalogues of the editor's servers that open, with no saved catalogue
@@ -318,6 +355,7 @@ fn finish(
   offline: List(preparation.Offline),
   retry: Int,
   label: String,
+  advice: dispatch.Advice,
   owner: extension.PreparationOwner,
   probe: fn(String, Dynamic) -> fn() -> Bool,
   session: Option(client.Identity),
@@ -326,7 +364,7 @@ fn finish(
 ) -> Result(Bundle, String) {
   let offline =
     list.sort(offline, fn(left, right) { string.compare(left.0, right.0) })
-  let described = preparation.describe(joined, offline, label)
+  let described = preparation.describe(joined, offline, label, advice.context)
   let probes =
     list.map(offline, fn(server) { #(server.0, probe(server.0, server.1)) })
   case watcher.start(owner, probes, retry) {
@@ -361,11 +399,15 @@ fn finish(
         Ok(links) ->
           Ok(Bundle(
             links:,
-            offline: described.unavailable,
-            sign_in: described.sign_in,
+            advice:,
+            notes: list.append(
+              list.map(described.unavailable, preparation.unavailable_warning),
+              list.map(described.sign_in, advice.warning),
+            ),
             warnings: described.warnings,
             watcher:,
             context: described.context,
+            unopened: list.map(offline, fn(server) { #(server.0, server.2) }),
           ))
         Error(_) -> Error(invalid)
       }
@@ -377,13 +419,18 @@ pub fn context(bundle: Bundle) -> String {
   bundle.context
 }
 
+/// The servers that did not open, each with why, in name order.
+pub fn unopened(bundle: Bundle) -> List(#(String, preparation.Failure)) {
+  bundle.unopened
+}
+
 /// Why servers lost operations to the catalogue bounds.
 pub fn warnings(bundle: Bundle) -> List(String) {
   bundle.warnings
 }
 
 pub fn servers(bundle: Bundle) -> Servers {
-  Servers(bundle.links)
+  Servers(bundle.links, bundle.advice)
 }
 
 /// Where a listing continues: a server's name, an offset into its
@@ -640,18 +687,13 @@ fn resolve(
 /// `links` as the routes hold them, for tests of what a route answers.
 @internal
 pub fn test_servers(links: List(Link)) -> Servers {
-  Servers(links)
+  Servers(links, dispatch.settings_advice())
 }
 
-/// The servers that were configured and enabled but could not be reached,
-/// each with why.
-pub fn offline(bundle: Bundle) -> List(#(String, String)) {
-  bundle.offline
-}
-
-/// The servers left out because they need the user to sign in.
-pub fn sign_in(bundle: Bundle) -> List(String) {
-  bundle.sign_in
+/// The session's warning for each server that could not be reached, with
+/// why, and for each that needs the user to sign in, with how.
+pub fn notes(bundle: Bundle) -> List(String) {
+  bundle.notes
 }
 
 pub fn observer(bundle: Bundle) -> watcher.Observer {
@@ -705,7 +747,7 @@ pub fn call(
 ) -> Result(Called, #(String, String)) {
   use #(operation, link) <- result.try(resolve(served, name))
   albedo_protect.attempt(fn() {
-    call_link(link, operation, arguments, key, forward)
+    call_link(link, operation, arguments, key, forward, served.advice)
   })
   |> result.unwrap(Error("MCP request failed before dispatch"))
   |> result.map(fn(answer) { Called(answer.0, operation, answer.1) })
@@ -737,6 +779,7 @@ fn call_link(
   arguments: String,
   key: String,
   forward: fn(progress.Progress) -> Nil,
+  advice: dispatch.Advice,
 ) -> Result(#(String, Bool), String) {
   let name = connection.name(link)
   let decoded =
@@ -761,14 +804,13 @@ fn call_link(
                 "MCP request timed out; outcome unknown. Inspect effects before any retry.",
               )
             Error(client.Unauthorized(reason)) ->
-              Error(dispatch.needs_sign_in(name, reason))
+              Error(advice.call(name, reason))
             Error(_) ->
               Error(
                 "MCP request failed; outcome unknown. Inspect effects before any retry.",
               )
           }
-        connection.NeedsSignIn(reason) ->
-          Error(dispatch.needs_sign_in(name, reason))
+        connection.NeedsSignIn(reason) -> Error(advice.call(name, reason))
         connection.Unavailable -> Error(dispatch.unavailable(name))
       }
   }
@@ -787,7 +829,7 @@ pub fn server(
       case connection.request(link) {
         connection.Available(server) -> Ok(server)
         connection.NeedsSignIn(reason) ->
-          Error(#("mcp", dispatch.needs_sign_in(name, reason)))
+          Error(#("mcp", served.advice.call(name, reason)))
         connection.Unavailable -> Error(#("mcp", dispatch.unavailable(name)))
       }
   }

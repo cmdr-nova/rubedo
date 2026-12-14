@@ -67,6 +67,13 @@ pub type Issuer {
   Issuer(id: String, promised: Bool)
 }
 
+/// A sign-in a resolver names at request time, and `shown`, the provider its
+/// sign-in record shows clients and logs: the provider itself unless that
+/// holds a secret, such as an editor server's full URL.
+pub type Resolved {
+  Resolved(login: Login, shown: String)
+}
+
 /// Puts a completed sign-in's credential into creds.json: given the current
 /// document and the credential, the next document, or an error. It runs under
 /// the settings lock, so it must be pure. A sign-in without one is stored as

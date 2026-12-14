@@ -394,6 +394,7 @@ pub fn cancellation_stops_the_poll_worker_without_saving_a_key_test() -> Nil {
       home,
       id,
       "mistral",
+      "mistral",
       Some(login),
       None,
       "{}",

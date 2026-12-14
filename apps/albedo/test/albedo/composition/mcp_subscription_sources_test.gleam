@@ -450,7 +450,15 @@ pub fn a_session_without_editor_servers_keeps_the_routes_to_its_subscriptions_te
     })
   }
   let empty =
-    Some(editor_mcp.Overlay([], fn(_, _) { None }, fn(_, _, _) { Nil }))
+    Some(
+      editor_mcp.Overlay(
+        [],
+        fn(_, _) { None },
+        fn(_, _, _) { Nil },
+        fn(_) { Nil },
+        fn(_, _) { Nil },
+      ),
+    )
   let both = ["mcp", "editor-mcp"]
   let #(db, scope) = open(both, fresh)
   assert prepared(db, None, both) == None
@@ -502,6 +510,8 @@ pub fn editor_subscriptions_join_only_a_session_with_editor_servers_test() -> Ni
       [mcp_owner_support.fake_editor_server("docs", control)],
       fn(_, _) { None },
       fn(_, _, _) { Nil },
+      fn(_) { Nil },
+      fn(_, _) { Nil },
     )
   let #(managed, _) =
     mcp_owner_support.prepare_editor(overlay, process.new_subject())

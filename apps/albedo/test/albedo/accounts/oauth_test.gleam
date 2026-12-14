@@ -1,15 +1,19 @@
 // OAuth callback races, state validation, and fixed-port contention are timing-sensitive and cannot be scripted as an E2E model turn.
 import albedo/support/scratch
 import albedo/support/uuid
+import albedo_bytes/ids
 import albedo_clock
 import albedo_ext_codex
 import albedo_ext_codex/catalog
 import albedo_http
 import albedo_http/buffered
 import albedo_property
+import albedo_protect
 import albedo_sdk/auth_accounts
+import albedo_sdk/editor_mcp
 import albedo_sdk/extension
 import albedo_sdk/key_environment
+import albedo_sdk/network
 import albedo_sdk/oauth
 import albedo_sdk/oauth_flows
 import albedo_sdk/oauth_page
@@ -19,6 +23,7 @@ import gleam/bit_array
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/json
 import gleam/list
@@ -106,6 +111,7 @@ fn start_as(
       home,
       id,
       "fake",
+      "fake",
       Some(login),
       None,
       "{\"provider\":\"fake\"}",
@@ -139,6 +145,7 @@ fn sign_in_using(
       flows,
       home,
       id,
+      login.provider,
       login.provider,
       Some(login),
       None,
@@ -519,6 +526,7 @@ pub fn a_device_code_flow_publishes_instructions_and_completes_test() -> Nil {
       home,
       id,
       "fake-device",
+      "fake-device",
       Some(login),
       None,
       "{\"provider\":\"fake-device\"}",
@@ -743,6 +751,7 @@ pub fn a_kept_sign_in_completes_beside_a_malformed_providers_section_test() -> N
       home,
       id,
       "fake",
+      "fake",
       Some(login),
       Some(fn(creds, _credential) { Ok(creds) }),
       "{\"provider\":\"fake\"}",
@@ -766,6 +775,132 @@ pub fn a_kept_sign_in_completes_beside_a_malformed_providers_section_test() -> N
   assert read == complete
   scratch.cleanup(root)
 }
+
+/// A sign-in authorizes and exchanges on its service's network route: an
+/// editor's MCP server takes the MCP route, as a configured one does, not
+/// one named for its URL.
+pub fn an_mcp_sign_in_takes_the_mcp_route_test() -> Nil {
+  assert oauth_flows.service("mcp:docs") == network.Mcp
+  assert oauth_flows.service(
+      editor_mcp.sign_in_prefix <> "https://mcp.example/mcp?key=query",
+    )
+    == network.Mcp
+  assert oauth_flows.service("openai") == network.Extension("openai")
+}
+
+/// An editor server's sign-in names it by origin to clients and the log,
+/// and keeps the exact provider private: its URL's path and query may hold
+/// secrets. A provider shown as itself is shown whole.
+pub fn a_sign_in_shows_clients_and_the_log_only_its_shown_provider_test() -> Nil {
+  let #(root, _, home) = scratch.fixture()
+  let flows = service()
+  let provider = "mcp-editor:https://mcp.example/private/path?key=query-secret"
+  let shown = "mcp-editor:https://mcp.example"
+  let login =
+    oauth.Login(
+      ..ephemeral(),
+      provider:,
+      issuer: Some(oauth.Issuer("https://as.example", True)),
+    )
+  let log = root <> "/warnings.log"
+  let handler = add_log_handler(log)
+  let id = uuid.v7()
+  use <- logging(handler, root)
+  let assert Ok(#(True, flow)) =
+    oauth_flows.start_identified(
+      flows,
+      home,
+      id,
+      provider,
+      shown,
+      Some(login),
+      None,
+      "{}",
+      oauth_flows.Browser,
+      fn() { None },
+    )
+  let assert Ok(read) = oauth_flows.get_identified(flows, home, id, [])
+  // An answer from another authorization server ends the sign-in.
+  let pairs = query(field(flow, "url"))
+  let assert Ok(redirect) = list.key_find(pairs, "redirect_uri")
+  let assert Ok(state) = list.key_find(pairs, "state")
+  let _ =
+    fetch(redirect <> "?code=cb&state=" <> state <> "&iss=https://evil.example")
+  let failed = settle(flows, home, id, login, soon())
+  assert field(failed, "state") == "failed"
+  let logged = flushed(handler, log)
+  assert string.contains(logged, id <> " (" <> shown <> ") failed")
+  list.each([flow, read, failed, logged], fn(text) {
+    assert !string.contains(text, "private/path")
+    assert !string.contains(text, "query-secret")
+  })
+  assert field(flow, "provider") == shown
+  assert field(read, "provider") == shown
+
+  let #(_, plain) = start(flows, home, ephemeral())
+  assert field(plain, "provider") == "fake"
+}
+
+/// Sends warnings to the file `path` through a handler of this call's own,
+/// and returns its id.
+fn add_log_handler(path: String) -> atom.Atom {
+  let handler = atom.create("oauth_test_warnings_" <> ids.random_hex(8))
+  let config =
+    dynamic.properties([
+      #(
+        key("config"),
+        dynamic.properties([
+          #(key("file"), charlist(path)),
+        ]),
+      ),
+      #(key("level"), key("warning")),
+    ])
+  assert logger_add_handler(handler, atom.create("logger_std_h"), config)
+    == key("ok")
+  handler
+}
+
+fn key(name: String) -> dynamic.Dynamic {
+  atom.to_dynamic(atom.create(name))
+}
+
+/// Runs `body`, then removes `handler` and the scratch `root`, whether or not
+/// it passed: a logger handler outlives the test otherwise.
+fn logging(handler: atom.Atom, root: String, body: fn() -> Nil) -> Nil {
+  albedo_protect.finally(body, fn() {
+    remove_log_handler(handler)
+    scratch.cleanup(root)
+  })
+}
+
+fn remove_log_handler(handler: atom.Atom) -> Nil {
+  let _ = logger_remove_handler(handler)
+  Nil
+}
+
+/// What `handler` has written to `path` so far.
+fn flushed(handler: atom.Atom, path: String) -> String {
+  let _ = logger_std_h_filesync(handler)
+  let assert Ok(bytes) = read_file(path)
+  let assert Ok(text) = bit_array.to_string(bytes)
+  text
+}
+
+@external(erlang, "logger", "add_handler")
+fn logger_add_handler(
+  id: atom.Atom,
+  module: atom.Atom,
+  config: dynamic.Dynamic,
+) -> dynamic.Dynamic
+
+@external(erlang, "logger", "remove_handler")
+fn logger_remove_handler(id: atom.Atom) -> dynamic.Dynamic
+
+@external(erlang, "logger_std_h", "filesync")
+fn logger_std_h_filesync(id: atom.Atom) -> dynamic.Dynamic
+
+@external(erlang, "unicode", "characters_to_list")
+fn charlist(text: String) -> dynamic.Dynamic
 
 fn service() -> oauth_flows.Service {
   let assert Ok(service) = oauth_flows.start()

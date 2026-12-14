@@ -434,9 +434,13 @@ pub fn token_request(
           "application/x-www-form-urlencoded",
           bit_array.from_string(oauth.form_query(form)),
         )
+      let told = fn(status, answer) {
+        described("the token request", status, answer)
+        |> without(form_secrets(form, secret))
+      }
       case fetch_json(server, "post", endpoint, headers, Some(body)) {
-        Ok(#(200, Some(answer))) -> decode_token_response(answer)
-        Ok(#(status, answer)) -> unsuccessful(status, answer)
+        Ok(#(200, Some(answer))) -> decode_token_response(answer, told)
+        Ok(#(status, answer)) -> unsuccessful(status, answer, told)
         Error(reason) -> Unasked(reason)
       }
     }
@@ -448,8 +452,12 @@ pub fn token_request(
 /// `invalid_grant` with a 400, and `invalid_client` with a 400 or a 401, say
 /// the grant or the client is gone, so only a new sign-in helps; any other,
 /// such as a rate limit or a server error whatever its body says, may pass.
-fn unsuccessful(status: Int, answer: Option(Dynamic)) -> TokenAnswer {
-  let reason = described("the token request", status, answer)
+fn unsuccessful(
+  status: Int,
+  answer: Option(Dynamic),
+  told: fn(Int, Option(Dynamic)) -> String,
+) -> TokenAnswer {
+  let reason = told(status, answer)
   let error =
     option.to_result(answer, Nil)
     |> result.try(fn(answer) {
@@ -464,12 +472,15 @@ fn unsuccessful(status: Int, answer: Option(Dynamic)) -> TokenAnswer {
   }
 }
 
-fn decode_token_response(answer: Dynamic) -> TokenAnswer {
+fn decode_token_response(
+  answer: Dynamic,
+  told: fn(Int, Option(Dynamic)) -> String,
+) -> TokenAnswer {
   case decode.run(answer, object_decoder()) {
-    Error(_) -> Unasked(described("the token request", 200, Some(answer)))
+    Error(_) -> Unasked(told(200, Some(answer)))
     Ok(tokens) ->
       case text(tokens, "access_token"), sendable(tokens), storable(tokens) {
-        None, _, _ -> Unasked(described("the token request", 200, Some(answer)))
+        None, _, _ -> Unasked(told(200, Some(answer)))
         Some(_), True, True -> Tokens(tokens)
         Some(_), False, _ ->
           Refused("the authorization server issued a token albedo cannot send")
@@ -477,6 +488,41 @@ fn decode_token_response(answer: Dynamic) -> TokenAnswer {
           Refused("the authorization server issued a token albedo cannot store")
       }
   }
+}
+
+/// The values of a token request an answer must not repeat: its code, code
+/// verifier and refresh token, the client's secret, and the resource with
+/// each value of its query, which may hold a server's secret.
+fn form_secrets(
+  form: List(#(String, String)),
+  secret: Option(String),
+) -> List(String) {
+  form
+  |> list.flat_map(fn(field) {
+    case field.0 {
+      "code" | "code_verifier" | "refresh_token" -> [field.1]
+      "resource" -> [field.1, ..query_values(field.1)]
+      _ -> []
+    }
+  })
+  |> list.append(option.values([secret]))
+}
+
+fn query_values(url: String) -> List(String) {
+  case uri.parse(url) {
+    Ok(uri.Uri(query: Some(query), ..)) ->
+      string.split(query, "&")
+      |> list.filter_map(fn(parameter) {
+        string.split_once(parameter, "=") |> result.map(fn(pair) { pair.1 })
+      })
+    _ -> []
+  }
+}
+
+/// `text` on one bounded line without any of `secrets`, whatever their case
+/// or percent-encoding (`open_failure.line`).
+fn without(text: String, secrets: List(String)) -> String {
+  open_failure.line(text, secrets)
 }
 
 /// The token endpoint and client ID a token request uses: an http(s) URL

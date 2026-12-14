@@ -50,8 +50,8 @@ type (
 	// does; it then has no URL.
 	StartedSignIn struct{ ID, URL, ETag, Failure string }
 	SignInStatus  struct {
-		State, Message, ETag, Instructions, URL, Provider string
-		Accounts                                          []Account
+		State, Message, ETag, Instructions, URL string
+		Accounts                                []Account
 	}
 )
 
@@ -146,7 +146,7 @@ func loginValue(w protocol.Login, etag string) (SignInStatus, error) {
 			return SignInStatus{}, fieldError("login URL")
 		}
 	}
-	r := SignInStatus{State: w.State, Message: w.Progress, ETag: etag, Instructions: value(w.Instructions), URL: value(w.URL), Provider: w.Provider, Accounts: []Account{}}
+	r := SignInStatus{State: w.State, Message: w.Progress, ETag: etag, Instructions: value(w.Instructions), URL: value(w.URL), Accounts: []Account{}}
 	if w.Failure != nil {
 		r.Message = w.Failure.Detail
 	}
@@ -172,14 +172,14 @@ func StartSignInWithID(ctx context.Context, conn *Connection, id, provider, flow
 		return protocol.NewCreateLoginRequestWithBody(base, id, "application/json", body)
 	}, Body: json.RawMessage(frozen), Validator: &result.ETag, Policy: noRecovery, Timeout: signInTimeout}
 	for attempt := range 2 {
-		err = submitSignInAttempt(ctx, conn, op, id, provider, &result)
+		err = submitSignInAttempt(ctx, conn, op, id, &result)
 		if err == nil {
 			return result, nil
 		}
 		if !canRetryUncertainSignIn(ctx, err) {
 			return result, err
 		}
-		resolved, resolveErr := resolveUncertainSignIn(ctx, conn, id, provider, &result)
+		resolved, resolveErr := resolveUncertainSignIn(ctx, conn, id, &result)
 		if resolved {
 			return result, resolveErr
 		}
@@ -190,13 +190,16 @@ func StartSignInWithID(ctx context.Context, conn *Connection, id, provider, flow
 	panic("unreachable login retry budget")
 }
 
-func submitSignInAttempt(ctx context.Context, conn *Connection, op operation, id, provider string, result *StartedSignIn) error {
+// submitSignInAttempt starts the login and matches the answer on its id: a
+// resolver may show a provider other than the one asked for, such as an
+// editor server's origin for its full URL.
+func submitSignInAttempt(ctx context.Context, conn *Connection, op operation, id string, result *StartedSignIn) error {
 	return executeMutation(ctx, conn, op, []int{201, 200}, func(data []byte, _ int) error {
 		var wire protocol.Login
 		if decodeErr := json.Unmarshal(data, &wire); decodeErr != nil {
 			return decodeErr
 		}
-		if wire.ID != id || wire.Provider != provider {
+		if wire.ID != id {
 			return fieldError("login identity")
 		}
 		status, loginErr := loginValue(wire, result.ETag)
@@ -225,12 +228,9 @@ func canRetryUncertainSignIn(ctx context.Context, err error) bool {
 	return ctx == nil || ctx.Err() == nil
 }
 
-func resolveUncertainSignIn(ctx context.Context, conn *Connection, id, provider string, result *StartedSignIn) (bool, error) {
+func resolveUncertainSignIn(ctx context.Context, conn *Connection, id string, result *StartedSignIn) (bool, error) {
 	status, lookupErr := PollSignIn(ctx, conn, id)
 	if lookupErr == nil {
-		if status.Provider != provider {
-			return true, fieldError("login provider")
-		}
 		result.URL, result.ETag, result.Failure = status.URL, status.ETag, failureOf(status)
 		return true, nil
 	}

@@ -148,7 +148,19 @@ fn keys(profiles: Object) -> Dict(String, String) {
 /// Every MCP server's secrets, by server name. A missing creds.json has
 /// none.
 pub fn mcp(home: String) -> Result(Object, Atom) {
-  case section(path(home), "mcp") {
+  objects(home, "mcp")
+}
+
+/// Every editor MCP server's sign-in, by the hex SHA-256 of its workspace and
+/// canonical server URL. A missing creds.json has none.
+pub fn mcp_editor(home: String) -> Result(Object, Atom) {
+  objects(home, "mcp_editor")
+}
+
+/// The object members of one creds.json section. A missing creds.json has
+/// none.
+fn objects(home: String, name: String) -> Result(Object, Atom) {
+  case section(path(home), name) {
     Ok(servers) -> Ok(dict.filter(servers, fn(_, secret) { is_object(secret) }))
     Error(reason) ->
       case reason == atom.create("enoent") {

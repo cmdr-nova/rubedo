@@ -2158,7 +2158,7 @@ pub fn acpmcp_server_decoder() -> decode.Decoder(ACPMCPServer) {
           "url",
           albedo_wire.text(
             min_length: 1,
-            max_length: option.Some(4096),
+            max_length: option.Some(2048),
             min_bytes: 0,
             max_bytes: option.None,
           ),

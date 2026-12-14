@@ -162,7 +162,8 @@ fn joining(
 }
 
 /// What a session is told of its servers: how many operations each joined
-/// server may serve, by name, within the catalogue bounds; the context; the
+/// server may serve, by name, within the catalogue bounds; the context, with
+/// `sign_in(name, reason)`'s line for each server that needs a sign-in; the
 /// servers offline, each with why, and those needing a sign-in; and a warning
 /// for each server that lost operations to the bounds.
 pub type Described {
@@ -179,21 +180,16 @@ pub fn describe(
   joined: List(Joined),
   offline: List(Offline),
   label: String,
+  sign_in: fn(String, String) -> String,
 ) -> Described {
   let #(catalogues, warnings) =
     list.map(joined, fn(server) { #(server.0, server.3.0, server.3.1) })
     |> catalogue.bounded
-  let sign_in = sign_in_reasons(offline)
+  let needing = sign_in_reasons(offline)
   let context =
     list.append(
       catalogue.catalogue_context(label, catalogues),
-      list.map(sign_in, fn(server) {
-        "MCP server '"
-        <> server.0
-        <> "' needs the user to sign in ("
-        <> server.1
-        <> "); its tools join once they sign in from the MCP settings."
-      }),
+      list.map(needing, fn(server) { sign_in(server.0, server.1) }),
     )
     |> string.join("\n")
   let unavailable =
@@ -207,7 +203,7 @@ pub fn describe(
     limits: dict.from_list(catalogue.allowances(catalogues)),
     context:,
     unavailable:,
-    sign_in: list.map(sign_in, fn(server) { server.0 }),
+    sign_in: list.map(needing, fn(server) { server.0 }),
     warnings:,
   )
 }

@@ -59,6 +59,11 @@ pub type Overlay {
     catalogues: Dict(#(String, String), BitArray),
     /// Each server's endpoint fingerprint by name (`acp.endpoints`).
     endpoints: Dict(String, String),
+    /// Why each server that did not open at the session's last preparation
+    /// did not; None until the session prepares with this overlay.
+    unopened: Option(Dict(String, editor_mcp.Unopened)),
+    /// The last challenge each server answered a request with.
+    challenges: Dict(String, editor_mcp.Challenge),
   )
 }
 
@@ -123,6 +128,17 @@ pub opaque type Message {
     server: String,
     fingerprint: String,
     catalogue: BitArray,
+  )
+  Report(
+    session: String,
+    revision: Int,
+    unopened: List(#(String, editor_mcp.Unopened)),
+  )
+  Challenged(
+    session: String,
+    revision: Int,
+    server: String,
+    challenge: editor_mcp.Challenge,
   )
 }
 
@@ -317,6 +333,10 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       actor.continue(
         State(..state, entries: dict.delete(state.entries, session)),
       )
+    Report(session, revision, unopened) ->
+      handle_report(state, session, revision, unopened)
+    Challenged(session, revision, server, challenge) ->
+      handle_challenged(state, session, revision, server, challenge)
     SaveCatalogue(session, revision, server, fingerprint, catalogue) ->
       handle_save_catalogue(
         state,
@@ -489,6 +509,8 @@ fn handle_publish(
               #(identity.name, identity.fingerprint)
             }),
           ),
+          None,
+          dict.new(),
         )
       let next_overlay = case servers {
         [] -> None
@@ -506,6 +528,82 @@ fn handle_publish(
     }
     _ -> reply_with(state, reply, Error(Nil))
   }
+}
+
+/// Keep why the overlay's servers did not open at a preparation under
+/// `revision`, replacing the last report; a server the overlay does not hold
+/// is left out.
+pub fn report(
+  session: String,
+  revision: Int,
+  unopened: List(#(String, editor_mcp.Unopened)),
+) -> Nil {
+  process.send(subject(), Report(session, revision, unopened))
+}
+
+/// Keep the last challenge `server` of the overlay under `revision`
+/// answered with.
+pub fn challenged(
+  session: String,
+  revision: Int,
+  server: String,
+  challenge: editor_mcp.Challenge,
+) -> Nil {
+  process.send(subject(), Challenged(session, revision, server, challenge))
+}
+
+fn handle_report(
+  state: State,
+  session: String,
+  revision: Int,
+  unopened: List(#(String, editor_mcp.Unopened)),
+) -> actor.Next(State, Message) {
+  use overlay <- current_overlay(state, session, revision)
+  let unopened =
+    list.filter(unopened, fn(server) { holds_server(overlay, server.0) })
+  Overlay(..overlay, unopened: Some(dict.from_list(unopened)))
+}
+
+fn handle_challenged(
+  state: State,
+  session: String,
+  revision: Int,
+  server: String,
+  challenge: editor_mcp.Challenge,
+) -> actor.Next(State, Message) {
+  use overlay <- current_overlay(state, session, revision)
+  case holds_server(overlay, server) {
+    True ->
+      Overlay(
+        ..overlay,
+        challenges: dict.insert(overlay.challenges, server, challenge),
+      )
+    False -> overlay
+  }
+}
+
+/// Replace the session's overlay with `change(overlay)` while its revision
+/// is still `revision`; otherwise nothing changes.
+fn current_overlay(
+  state: State,
+  session: String,
+  revision: Int,
+  change: fn(Overlay) -> Overlay,
+) -> actor.Next(State, Message) {
+  let entry = entry(state, session)
+  case entry.overlay {
+    Some(overlay) if overlay.revision == revision ->
+      actor.continue(put(
+        state,
+        session,
+        Entry(..entry, overlay: Some(change(overlay))),
+      ))
+    _ -> actor.continue(state)
+  }
+}
+
+fn holds_server(overlay: Overlay, name: String) -> Bool {
+  list.any(overlay.servers, fn(server) { server.name == name })
 }
 
 fn handle_save_catalogue(

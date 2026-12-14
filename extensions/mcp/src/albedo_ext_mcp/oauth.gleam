@@ -9,8 +9,8 @@
 //// service (oauth_flows) runs the browser half: its loopback listener, state
 //// check and paste race.
 ////
-//// Each server's sign-in lives in creds.json under mcp.<server>.oauth, never
-//// in extension settings. Its `state` is needs_sign_in, signed_in or
+//// Each server's sign-in lives in creds.json, never in extension settings:
+//// `oauth_store` says where. Its `state` is needs_sign_in, signed_in or
 //// signed_out. Its `resource` is the server URL it belongs to, so a record
 //// left by a server of the same name at another URL is never sent anywhere.
 
@@ -22,14 +22,14 @@ import albedo_ext_mcp/oauth_protocol.{
   type Failure, type Object, Broken, Failed, MetadataInvalid, Refused, Tokens,
   Unasked, Unregistered,
 } as protocol
+import albedo_ext_mcp/oauth_store.{type Store, Candidate, RequireConfigured}
 import albedo_ext_mcp/oauth_targets as targets
 import albedo_ext_mcp/open_failure
 import albedo_file
 import albedo_http/buffered
 import albedo_protect
-import albedo_sdk/credentials
+import albedo_sdk/editor_mcp
 import albedo_sdk/oauth
-import albedo_sdk/settings
 import gleam/bit_array
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -39,6 +39,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import gleam/uri
 
 const skew_ms = 60_000
 
@@ -49,7 +50,7 @@ const refresh_wait_ms = 30_000
 pub opaque type Plan {
   Plan(
     home: String,
-    name: String,
+    store: Store,
     url: String,
     /// The server as its sign-in's targets are judged, its host resolved
     /// once when discovery started.
@@ -77,37 +78,53 @@ type Registered {
   Registered(id: String, secret: Dynamic, method: Dynamic)
 }
 
-/// Whether a credential update must confirm `name` is already configured with
-/// `url` in `extensions.json`. Live connections require it so a stale client
-/// cannot clobber a newer URL's sign-in; `PATCH /settings/mcp` candidate probes
-/// skip it because they run before `extensions.json` is written.
-type UpdateGuard {
-  RequireConfigured
-  Candidate
-}
-
 // ---- tokens for requests ------------------------------------------------
 
 /// The client.Auth for one configured server's OAuth sign-in in `home`.
-pub fn auth(home: String, name: String, url: String) -> client.Auth {
-  auth_with(home, name, url, RequireConfigured)
-}
-
-/// The client.Auth for an unpublished `PATCH /settings/mcp` candidate probe.
-pub fn candidate_auth(home: String, name: String, url: String) -> client.Auth {
-  auth_with(home, name, url, Candidate)
-}
-
-fn auth_with(
+/// `sent` is what the server is sent besides a token (`servers.sent`), which
+/// nothing a challenge says keeps.
+pub fn auth(
   home: String,
   name: String,
   url: String,
-  guard: UpdateGuard,
+  sent: List(String),
+) -> client.Auth {
+  auth_in(home, oauth_store.Configured(name, RequireConfigured), url, sent)
+}
+
+/// The client.Auth for an unpublished `PATCH /settings/mcp` candidate probe.
+pub fn candidate_auth(
+  home: String,
+  name: String,
+  url: String,
+  sent: List(String),
+) -> client.Auth {
+  auth_in(home, oauth_store.Configured(name, Candidate), url, sent)
+}
+
+/// The client.Auth for the server at `url` whose sign-in `store` holds.
+fn auth_in(
+  home: String,
+  store: Store,
+  url: String,
+  sent: List(String),
+) -> client.Auth {
+  editor_auth(home, store, url, sent, fn(_) { Nil })
+}
+
+/// `auth_in` for an editor server: a challenge to one without a sign-in of
+/// its own writes nothing and goes to `remember` instead.
+pub fn editor_auth(
+  home: String,
+  store: Store,
+  url: String,
+  sent: List(String),
+  remember: fn(editor_mcp.Challenge) -> Nil,
 ) -> client.Auth {
   client.Auth(
-    fn(refused) { access_with(home, name, url, refused, guard) },
+    fn(refused) { access_in(home, store, url, refused) },
     fn(status, challenge) {
-      challenged_with(home, name, url, status, challenge, guard)
+      challenged(home, store, url, status, challenge, sent, remember)
     },
   )
 }
@@ -124,24 +141,32 @@ pub fn access(
   url: String,
   rejected: Option(String),
 ) -> Result(Option(String), String) {
-  access_with(home, name, url, rejected, RequireConfigured)
+  access_in(
+    home,
+    oauth_store.Configured(name, RequireConfigured),
+    url,
+    rejected,
+  )
 }
 
-fn access_with(
+fn access_in(
   home: String,
-  name: String,
+  store: Store,
   url: String,
   rejected: Option(String),
-  guard: UpdateGuard,
 ) -> Result(Option(String), String) {
-  use saved <- result.try(current(home, name, url, guard))
+  use saved <- result.try(current(home, store, url))
   case saved {
     None -> Ok(None)
     Some(saved) ->
-      case usable(saved, rejected) {
-        Ok(Some(token)) -> Ok(Some(token))
-        Ok(None) -> refreshed(home, name, url, rejected, guard)
-        Error(reason) -> Error(reason)
+      case usable(saved, rejected), store {
+        Ok(Some(token)), _ -> Ok(Some(token))
+        Ok(None), _ -> refreshed(home, store, url, rejected)
+        // An editor server's record without tokens, such as the client a
+        // cancelled sign-in registered, sends none: the server says whether
+        // it needs one.
+        Error(_), oauth_store.Editor(..) -> Ok(None)
+        Error(reason), _ -> Error(reason)
       }
   }
 }
@@ -152,13 +177,12 @@ fn access_with(
 /// its tokens.
 fn current(
   home: String,
-  name: String,
+  store: Store,
   url: String,
-  guard: UpdateGuard,
 ) -> Result(Option(Object), String) {
   let found = {
-    use secrets <- result.try(secrets_of(home, name))
-    use saved <- result.map(owned(secrets, url))
+    use secrets <- result.try(oauth_store.secrets(home, store))
+    use saved <- result.map(oauth_store.owned(store, secrets, url))
     #(secrets, saved)
   }
   case found {
@@ -166,7 +190,7 @@ fn current(
     Ok(#(secrets, saved)) ->
       case from_binding(secrets, saved) {
         Ok(Nil) -> Ok(Some(saved))
-        Error(reason) -> refused_elsewhere(home, name, url, guard, reason)
+        Error(reason) -> refused_elsewhere(home, store, url, reason)
       }
   }
 }
@@ -197,13 +221,12 @@ fn from_binding(secrets: Dynamic, record: Object) -> Result(Nil, String) {
 /// configured client's binding.
 fn refused_elsewhere(
   home: String,
-  name: String,
+  store: Store,
   url: String,
-  guard: UpdateGuard,
   reason: String,
 ) -> Result(a, String) {
   use _ <- result.try(
-    update_checked(home, name, url, guard, fn(secrets, record) {
+    oauth_store.update_checked(home, store, url, fn(secrets, record) {
       case from_binding(secrets, record) {
         Ok(Nil) -> Ok(record)
         Error(dropped) -> Ok(needs_sign_in(record, dropped))
@@ -236,26 +259,25 @@ fn usable(
 
 fn refreshed(
   home: String,
-  name: String,
+  store: Store,
   url: String,
   rejected: Option(String),
-  guard: UpdateGuard,
 ) -> Result(Option(String), String) {
   let run = fn() {
-    use saved <- result.try(current(home, name, url, guard))
+    use saved <- result.try(current(home, store, url))
     case saved {
       None -> Ok(None)
       Some(saved) ->
         case usable(saved, rejected) {
           Ok(Some(token)) -> Ok(Some(token))
           Error(reason) -> Error(reason)
-          Ok(None) -> refresh(home, name, url, saved, rejected, guard)
+          Ok(None) -> refresh(home, store, url, saved, rejected)
         }
     }
   }
   case
     albedo_file.with_lock(
-      albedo_file.join(home, "mcp-oauth/" <> name),
+      oauth_store.lock(home, store),
       albedo_file.Within(refresh_wait_ms),
       run,
     )
@@ -267,19 +289,18 @@ fn refreshed(
 
 fn refresh(
   home: String,
-  name: String,
+  store: Store,
   url: String,
   saved: Object,
   rejected: Option(String),
-  guard: UpdateGuard,
 ) -> Result(Option(String), String) {
   case protocol.text(saved, "refresh") {
     Some(refresh_token) ->
-      refresh_with_token(home, name, url, saved, rejected, refresh_token, guard)
+      refresh_with_token(home, store, url, saved, rejected, refresh_token)
     None -> {
       let reason = "the sign-in expired; sign in again"
       use _ <- result.try(
-        update_with(home, name, url, guard, fn(current) {
+        oauth_store.update(home, store, url, fn(current) {
           needs_sign_in(current, reason)
         }),
       )
@@ -298,12 +319,11 @@ fn refresh(
 /// discarded and the record loses its tokens.
 fn refresh_with_token(
   home: String,
-  name: String,
+  store: Store,
   url: String,
   saved: Object,
   rejected: Option(String),
   refresh_token: String,
-  guard: UpdateGuard,
 ) -> Result(Option(String), String) {
   let resource =
     dict.get(saved, "resourceParameter")
@@ -325,14 +345,14 @@ fn refresh_with_token(
     Tokens(tokens) -> {
       let next =
         protocol.with_tokens(saved, tokens, protocol.field(saved, "scope"))
-      settle(home, name, url, guard, read, fn(secrets, _) {
+      settle(home, store, url, read, fn(secrets, _) {
         case from_binding(secrets, next) {
           Ok(Nil) -> #(next, Ok(protocol.text(next, "access")))
           Error(reason) -> #(needs_sign_in(next, reason), Error(reason))
         }
       })
     }
-    Refused(_) -> expired(home, name, url, guard, read, fn(record) { record })
+    Refused(_) -> expired(home, store, url, read, fn(record) { record })
     // The registration is gone with the client, so the next sign-in
     // registers again. Only the registration this refresh used goes; one a
     // newer sign-in saved stays.
@@ -343,7 +363,7 @@ fn refresh_with_token(
           _, _ -> record
         }
       }
-      expired(home, name, url, guard, read, drop)
+      expired(home, store, url, read, drop)
     }
     Unasked(reason) ->
       // The authorization server could not be asked: a token that has
@@ -361,13 +381,12 @@ fn refresh_with_token(
 /// still the one the refresh `read`; else sends the newer record's token.
 fn settle(
   home: String,
-  name: String,
+  store: Store,
   url: String,
-  guard: UpdateGuard,
   read: fn(Object) -> Bool,
   answer: fn(Dynamic, Object) -> #(Object, Result(Option(String), String)),
 ) -> Result(Option(String), String) {
-  update_checked_with(home, name, url, guard, fn(secrets, current) {
+  oauth_store.update_checked_with(home, store, url, fn(secrets, current) {
     case read(current) {
       True -> Ok(answer(secrets, current))
       False -> Ok(#(current, Ok(protocol.text(current, "access"))))
@@ -381,14 +400,13 @@ fn settle(
 /// is still the one the refresh `read`.
 fn expired(
   home: String,
-  name: String,
+  store: Store,
   url: String,
-  guard: UpdateGuard,
   read: fn(Object) -> Bool,
   drop: fn(Object) -> Object,
 ) -> Result(Option(String), String) {
   let reason = "the saved sign-in expired; sign in again"
-  use _, current <- settle(home, name, url, guard, read)
+  use _, current <- settle(home, store, url, read)
   #(drop(needs_sign_in(current, reason)), Error(reason))
 }
 
@@ -397,90 +415,132 @@ fn expired(
 /// token was refused even after a refresh, needs sign-in. A 403
 /// insufficient_scope keeps the token and asks for the wider scope, the
 /// union of what was asked before and what the challenge names (2026-07-28
-/// basic/authorization, "Step-Up Authorization Flow").
-fn challenged_with(
+/// basic/authorization, "Step-Up Authorization Flow"). Nothing kept or said
+/// holds a token or anything in `sent`. An editor server without a sign-in
+/// of its own writes nothing: its challenge goes to `remember`.
+fn challenged(
   home: String,
-  name: String,
+  store: Store,
   url: String,
   status: Int,
   header: String,
-  guard: UpdateGuard,
+  sent: List(String),
+  remember: fn(editor_mcp.Challenge) -> Nil,
 ) -> String {
   let challenge = protocol.parse_challenge(header)
   // Kept only when discovery could use it.
-  let metadata = case dict.get(challenge, "resource_metadata") {
-    Ok(value) ->
-      case
-        protocol.url_allowed(value)
-        && string.code_unit_size(value) <= protocol.max_url_bytes
-      {
-        True -> Some(value)
-        False -> None
-      }
-    Error(Nil) -> None
-  }
-  let prior = record(home, name, url)
-  let tokens =
+  let metadata =
+    dict.get(challenge, "resource_metadata")
+    |> result.try(metadata_url)
+    |> option.from_result
+  let prior = oauth_store.record(home, store, url)
+  let withheld =
     list.filter_map(["access", "refresh"], fn(key) {
       option.then(prior, protocol.text(_, key)) |> option.to_result(Nil)
     })
+    |> list.append(sent)
   let scope = case
-    dict.get(challenge, "scope") |> result.map(scopes(_, tokens))
+    dict.get(challenge, "scope") |> result.map(scopes(_, withheld))
   {
     Ok("") | Error(Nil) -> None
     Ok(scope) -> Some(scope)
   }
-  case status, dict.get(challenge, "error") {
-    403, Ok("insufficient_scope") -> {
-      let wider =
-        protocol.union(option.then(prior, protocol.requested), scope)
-        |> scopes(tokens)
-      let reason =
-        open_failure.line(
-          "the server needs wider access ("
-            <> wider
-            <> "); sign in again to grant it",
-          tokens,
-        )
-      let saved =
-        update_with(home, name, url, guard, fn(current) {
-          current
-          |> dict.insert("stepUp", dynamic.string(wider))
-          |> dict.insert("reason", dynamic.string(reason))
-          |> with_challenge(metadata, None)
-        })
-      case saved {
-        Ok(_) -> reason
-        Error(error) -> error
-      }
+  case store, prior {
+    oauth_store.Editor(..), None -> {
+      remember(editor_mcp.Challenge(metadata, scope))
+      "the server asks you to sign in"
     }
-    _, _ -> {
-      let reason = case
-        option.then(record(home, name, url), protocol.text(_, "state"))
-      {
-        Some("signed_in") ->
-          "the server refused the saved sign-in; sign in again"
-        Some("signed_out") -> "signed out"
-        _ -> "the server asks you to sign in"
+    _, _ ->
+      case status, dict.get(challenge, "error") {
+        403, Ok("insufficient_scope") -> {
+          let wider =
+            protocol.union(option.then(prior, protocol.requested), scope)
+            |> scopes(withheld)
+          let reason =
+            open_failure.line(
+              "the server needs wider access ("
+                <> wider
+                <> "); sign in again to grant it",
+              withheld,
+            )
+          let saved =
+            oauth_store.update(home, store, url, fn(current) {
+              current
+              |> dict.insert("stepUp", dynamic.string(wider))
+              |> dict.insert("reason", dynamic.string(reason))
+              |> with_challenge(metadata, None)
+            })
+          case saved {
+            Ok(_) -> reason
+            Error(error) -> error
+          }
+        }
+        _, _ -> {
+          let reason = case option.then(prior, protocol.text(_, "state")) {
+            Some("signed_in") ->
+              "the server refused the saved sign-in; sign in again"
+            Some("signed_out") -> "signed out"
+            _ -> "the server asks you to sign in"
+          }
+          let saved =
+            oauth_store.update(home, store, url, fn(current) {
+              needs_sign_in(current, reason) |> with_challenge(metadata, scope)
+            })
+          case saved {
+            Ok(_) -> reason
+            Error(error) -> error
+          }
+        }
       }
-      let saved =
-        update_with(home, name, url, guard, fn(current) {
-          needs_sign_in(current, reason) |> with_challenge(metadata, scope)
-        })
-      case saved {
-        Ok(_) -> reason
-        Error(error) -> error
-      }
-    }
   }
 }
 
-/// The scope tokens of `value` that hold none of the sign-in's `tokens`: a
-/// server may name anything in a challenge, and this is saved and shown.
-fn scopes(value: String, tokens: List(String)) -> String {
+/// A challenge's `resource_metadata` when it is a URL albedo may fetch and
+/// at most `protocol.max_url_bytes`; anything else is dropped.
+fn metadata_url(value: String) -> Result(String, Nil) {
+  use <- bool.guard(
+    when: !protocol.url_allowed(value)
+      || string.code_unit_size(value) > protocol.max_url_bytes,
+    return: Error(Nil),
+  )
+  Ok(value)
+}
+
+/// The scope tokens of `value` that hold none of `withheld`, compared without
+/// case and percent-decoded: a server may name anything in a challenge, and
+/// this is saved and shown.
+fn scopes(value: String, withheld: List(String)) -> String {
+  let withheld =
+    list.filter(withheld, fn(secret) { secret != "" })
+    |> list.map(string.lowercase)
   protocol.scope_tokens(value)
-  |> list.filter(fn(word) { !list.any(tokens, string.contains(word, _)) })
+  |> list.filter(fn(word) {
+    let forms = [
+      string.lowercase(word),
+      uri.percent_decode(word) |> result.unwrap(word) |> string.lowercase,
+    ]
+    !list.any(withheld, fn(secret) {
+      list.any(forms, string.contains(_, secret))
+    })
+  })
   |> string.join(" ")
+}
+
+fn store_is_editor(store: Store) -> Bool {
+  case store {
+    oauth_store.Editor(..) -> True
+    oauth_store.Configured(..) -> False
+  }
+}
+
+/// What an editor server without a record is known by: the challenge its
+/// overlay kept, if any.
+fn challenge_record(challenge: Option(editor_mcp.Challenge)) -> Object {
+  case challenge {
+    None -> dict.new()
+    Some(editor_mcp.Challenge(resource_metadata:, scope:)) ->
+      with_challenge(dict.new(), resource_metadata, scope)
+  }
 }
 
 fn with_challenge(
@@ -533,16 +593,43 @@ fn reason(saved: Object) -> String {
 /// protected resource metadata, its authorization server's metadata, the
 /// scope to ask for and how albedo is known to that server.
 pub fn discover(home: String, name: String) -> Result(Plan, String) {
+  discover_in(home, oauth_store.Configured(name, RequireConfigured))
+}
+
+/// `discover` for the server whose sign-in `store` holds.
+fn discover_in(home: String, store: Store) -> Result(Plan, String) {
+  discover_with(home, store, None)
+}
+
+/// `discover_in` with the last challenge an editor server answered with,
+/// which its overlay holds in memory while the server has no record. Once it
+/// has one, the record's challenge, which later challenges update, is used.
+pub fn discover_with(
+  home: String,
+  store: Store,
+  challenge: Option(editor_mcp.Challenge),
+) -> Result(Plan, String) {
   answer("could not prepare the sign-in", fn() {
-    use #(url, pinned) <- result.try(server_url(home, name))
+    use #(url, pinned) <- result.try(oauth_store.server_url(home, store))
     use <- bool.guard(
       when: !protocol.url_allowed(url),
       return: Error(Failed(protocol.url_refusal)),
     )
     let server = targets.server(url)
-    let saved = record(home, name, url) |> option.unwrap(dict.new())
+    let saved = case oauth_store.record(home, store, url) {
+      Some(saved) -> saved
+      None -> challenge_record(challenge)
+    }
     let named = protocol.field(saved, "resourceMetadata")
     use found <- result.try(discovery.protected_resource(server, named))
+    // Only a configured server's settings can pin a version that signs in
+    // without protected resource metadata.
+    use <- bool.guard(
+      when: found == None && store_is_editor(store),
+      return: Error(Failed(
+        "the server publishes no protected resource metadata, which an editor's MCP server needs to sign in",
+      )),
+    )
     let resource = option.unwrap(found, dict.new())
     use parameter <- result.try(resource_parameter(url, found))
     use #(issuer, metadata) <- result.try(discovery.authorization_server(
@@ -550,12 +637,12 @@ pub fn discover(home: String, name: String) -> Result(Plan, String) {
       found,
       pinned,
     ))
-    use source <- result.try(client_source(home, name, metadata))
+    use source <- result.try(client_source(home, store, metadata))
     use _ <- result.try(bound(source, issuer))
     use scope <- result.try(scope(saved, resource, metadata))
     Ok(Plan(
       home:,
-      name:,
+      store:,
       url:,
       server:,
       resource: parameter,
@@ -566,52 +653,6 @@ pub fn discover(home: String, name: String) -> Result(Plan, String) {
       scope:,
     ))
   })
-}
-
-/// A server's URL and the protocol version its settings pin, if any.
-fn server_url(
-  home: String,
-  name: String,
-) -> Result(#(String, Option(String)), Failure) {
-  use mcp <- result.try(
-    settings.read_extension_section(home, "mcp")
-    |> result.replace_error(Broken),
-  )
-  use servers <- result.try(case dict.get(mcp, "servers") {
-    Error(Nil) -> Ok(dict.new())
-    Ok(value) ->
-      decode.run(value, protocol.object_decoder())
-      |> result.replace_error(Broken)
-  })
-  case dict.get(servers, name) {
-    Error(Nil) -> Error(Failed("no MCP server is named " <> name))
-    Ok(server) ->
-      case server == term.json_null() {
-        True -> Error(Failed("no MCP server is named " <> name))
-        False ->
-          case decode.run(server, http_server_decoder()) {
-            Ok(#(url, True, pinned)) -> Ok(#(url, pinned))
-            Ok(#(_, False, _)) ->
-              Error(Failed("OAuth sign-in is disabled for this server"))
-            Error(_) -> Error(Failed("only HTTP MCP servers sign in"))
-          }
-      }
-  }
-}
-
-fn http_server_decoder() -> decode.Decoder(#(String, Bool, Option(String))) {
-  use kind <- decode.field("type", decode.string)
-  use url <- decode.field("url", decode.string)
-  use oauth <- decode.optional_field("oauth", True, decode.bool)
-  use pinned <- decode.optional_field(
-    "protocolVersion",
-    None,
-    decode.optional(decode.string),
-  )
-  case kind {
-    "http" -> decode.success(#(url, oauth, pinned))
-    _ -> decode.failure(#(url, oauth, pinned), "HTTP server")
-  }
 }
 
 /// The resource parameter: for a server that publishes no resource
@@ -707,10 +748,10 @@ fn scope(
 /// URL albedo can host the document at, and a local daemon has none.
 fn client_source(
   home: String,
-  name: String,
+  store: Store,
   metadata: Object,
 ) -> Result(ClientSource, Failure) {
-  case configured_client(home, name) {
+  case configured_client(home, store) {
     Some(source) -> Ok(source)
     None ->
       case
@@ -718,15 +759,22 @@ fn client_source(
       {
         Ok(endpoint) -> Ok(Register(endpoint))
         Error(Nil) ->
-          Error(Failed(
-            "the authorization server offers no client registration; configure a client id for this server",
-          ))
+          Error(
+            Failed(case store {
+              oauth_store.Editor(..) ->
+                "the authorization server offers no client registration, which an editor's MCP server signs in with"
+              oauth_store.Configured(..) ->
+                "the authorization server offers no client registration; configure a client id for this server"
+            }),
+          )
       }
   }
 }
 
-fn configured_client(home: String, name: String) -> Option(ClientSource) {
-  secrets_of(home, name) |> option.from_result |> option.then(configured_in)
+fn configured_client(home: String, store: Store) -> Option(ClientSource) {
+  oauth_store.secrets(home, store)
+  |> option.from_result
+  |> option.then(configured_in)
 }
 
 /// The client configured in one server's `secrets`, if any.
@@ -809,13 +857,13 @@ fn registered(plan: Plan, redirect: String) -> Result(Registered, Failure) {
       // A sign-in for an earlier configuration of the server must not bind
       // the client its current one uses.
       use _ <- result.try(
-        still_configured(plan.home, plan.name, plan.url)
+        oauth_store.still_current(plan.home, plan.store, plan.url)
         |> result.map_error(Failed),
       )
       // Read again: a sign-in that finished since discovery may have bound
       // the client to another authorization server.
       use current <- result.try(
-        configured_client(plan.home, plan.name)
+        configured_client(plan.home, plan.store)
         |> option.to_result(Failed(
           "the configured OAuth client was removed; sign in again",
         )),
@@ -837,16 +885,16 @@ fn registered(plan: Plan, redirect: String) -> Result(Registered, Failure) {
     }
     Register(endpoint) -> {
       use _ <- result.try(
-        still_configured(plan.home, plan.name, plan.url)
+        oauth_store.still_current(plan.home, plan.store, plan.url)
         |> result.map_error(Failed),
       )
-      use _ <- result.try(case configured_client(plan.home, plan.name) {
+      use _ <- result.try(case configured_client(plan.home, plan.store) {
         Some(_) ->
           Error(Failed("a configured OAuth client was added; sign in again"))
         None -> Ok(Nil)
       })
       let saved =
-        record(plan.home, plan.name, plan.url)
+        oauth_store.record(plan.home, plan.store, plan.url)
         |> option.then(fn(saved) {
           decode.run(
             saved |> protocol.to_dynamic,
@@ -982,7 +1030,7 @@ fn save_registration(
       #("authMethod", dynamic.string(method)),
     ])
   use _ <- result.try(
-    update(plan.home, plan.name, plan.url, fn(current) {
+    oauth_store.update(plan.home, plan.store, plan.url, fn(current) {
       dict.insert(current, "registration", protocol.to_dynamic(registration))
     })
     |> result.map_error(Failed),
@@ -1042,7 +1090,7 @@ pub fn exchange(
         // this exchange used goes; one a newer sign-in saved stays.
         let drop = without_registration(_, plan.issuer, registered.id)
         use _ <- result.try(
-          update(plan.home, plan.name, plan.url, drop)
+          oauth_store.update(plan.home, plan.store, plan.url, drop)
           |> result.map_error(Failed),
         )
         Error(Failed(reason))
@@ -1210,128 +1258,6 @@ fn client_id(client: Object) -> Option(String) {
 /// bearer token, in any case, or one with no `token_type` at all.
 pub fn sendable(tokens: Dict(String, Dynamic)) -> Bool {
   protocol.sendable(tokens)
-}
-
-// ---- creds.json ---------------------------------------------------------
-
-/// This server's sign-in record when it belongs to `url`.
-fn record(home: String, name: String, url: String) -> Option(Object) {
-  secrets_of(home, name) |> result.try(owned(_, url)) |> option.from_result
-}
-
-/// One server's saved secrets in `home`.
-fn secrets_of(home: String, name: String) -> Result(Dynamic, Nil) {
-  use servers <- result.try(
-    credentials.mcp_secrets(home) |> result.replace_error(Nil),
-  )
-  dict.get(servers, name)
-}
-
-/// The `oauth` record in one server's secrets when it belongs to `url`.
-fn owned(secrets: Dynamic, url: String) -> Result(Object, Nil) {
-  use saved <- result.try(
-    decode.run(secrets, decode.at(["oauth"], protocol.object_decoder()))
-    |> result.replace_error(Nil),
-  )
-  case protocol.text(saved, "resource") {
-    Some(resource) if resource == url -> Ok(saved)
-    _ -> Error(Nil)
-  }
-}
-
-/// Replaces this server's record with `change(current)` under the settings
-/// lock. A record for another URL is started afresh.
-fn update(
-  home: String,
-  name: String,
-  url: String,
-  change: fn(Object) -> Object,
-) -> Result(Nil, String) {
-  update_with(home, name, url, RequireConfigured, change)
-}
-
-fn update_with(
-  home: String,
-  name: String,
-  url: String,
-  guard: UpdateGuard,
-  change: fn(Object) -> Object,
-) -> Result(Nil, String) {
-  update_checked(home, name, url, guard, fn(_, current) { Ok(change(current)) })
-}
-
-/// `update_with` whose `change` also reads the server's secrets as they are
-/// under the lock, and writes nothing when it returns an Error.
-fn update_checked(
-  home: String,
-  name: String,
-  url: String,
-  guard: UpdateGuard,
-  change: fn(Dynamic, Object) -> Result(Object, String),
-) -> Result(Nil, String) {
-  update_checked_with(home, name, url, guard, fn(secrets, current) {
-    change(secrets, current) |> result.map(fn(next) { #(next, Nil) })
-  })
-}
-
-fn update_checked_with(
-  home: String,
-  name: String,
-  url: String,
-  guard: UpdateGuard,
-  change: fn(Dynamic, Object) -> Result(#(Object, a), String),
-) -> Result(a, String) {
-  credentials.update_section_with(home, "mcp", fn(servers) {
-    use _ <- result.try(case guard {
-      RequireConfigured -> still_configured(home, name, url)
-      Candidate -> Ok(Nil)
-    })
-    use secrets <- result.try(
-      dict.get(servers, name)
-      |> result.unwrap(protocol.to_dynamic(dict.new()))
-      |> decode.run(protocol.object_decoder())
-      |> result.replace_error("invalid settings"),
-    )
-    let current = case owned(protocol.to_dynamic(secrets), url) {
-      Ok(current) -> current
-      Error(Nil) ->
-        dict.from_list([
-          #("resource", dynamic.string(url)),
-          #("state", dynamic.string("needs_sign_in")),
-        ])
-    }
-    use #(next, outcome) <- result.try(change(
-      protocol.to_dynamic(secrets),
-      current,
-    ))
-    case next == current {
-      True -> Ok(#(servers, outcome))
-      False -> {
-        let secrets = dict.insert(secrets, "oauth", protocol.to_dynamic(next))
-        Ok(#(dict.insert(servers, name, protocol.to_dynamic(secrets)), outcome))
-      }
-    }
-  })
-}
-
-/// Ok while `name` is still configured with `url`. A connection built for an
-/// earlier configuration must not write the sign-in of the current one, so
-/// `update_checked` asks this under the settings lock that also guards
-/// `extensions.json`.
-fn still_configured(
-  home: String,
-  name: String,
-  url: String,
-) -> Result(Nil, String) {
-  case server_url(home, name) {
-    Ok(#(configured, _)) if configured == url -> Ok(Nil)
-    Ok(_) ->
-      Error(
-        "MCP server configuration changed; reload before updating its sign-in",
-      )
-    Error(Failed(reason)) -> Error(reason)
-    Error(Broken) -> Error("could not read MCP server configuration")
-  }
 }
 
 // ---- values -------------------------------------------------------------

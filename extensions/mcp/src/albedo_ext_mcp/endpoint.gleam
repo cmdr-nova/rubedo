@@ -59,11 +59,19 @@ pub type Seams {
     discover: fn(Endpoint) -> Result(Catalogue, Refusal),
     transfer: fn(client.Client, Pid) -> Result(Nil, Nil),
     before_link: fn(String) -> Nil,
+    /// The transport a server's client opens over: `servers.transport`, or
+    /// for an editor overlay one that keeps the challenges its servers answer.
+    transport: fn(String, Dynamic, Dynamic) -> Result(client.Transport, String),
   )
 }
 
 pub fn seams() -> Seams {
-  Seams(discover:, transfer: client.transfer, before_link: fn(_) { Nil })
+  Seams(
+    discover:,
+    transfer: client.transfer,
+    before_link: fn(_) { Nil },
+    transport: servers.transport,
+  )
 }
 
 /// Discovery through the catalogue's guarded entrypoint. A list the server
@@ -115,6 +123,18 @@ pub fn open(
   session: Option(client.Identity),
 ) -> Result(Endpoint, Refusal) {
   open_with(name, config, secrets, owners, session, servers.transport)
+}
+
+/// `open` over the transport `seams` make.
+pub fn open_through(
+  name: String,
+  config: Dynamic,
+  secrets: Dynamic,
+  owners: Owners,
+  session: Option(client.Identity),
+  seams: Seams,
+) -> Result(Endpoint, Refusal) {
+  open_with(name, config, secrets, owners, session, seams.transport)
 }
 
 /// Starts an unpublished `PATCH /settings/mcp` candidate client so a 401
@@ -198,7 +218,14 @@ pub fn connect(
   session: Option(client.Identity),
   seams: Seams,
 ) -> Result(#(Endpoint, Catalogue), Refusal) {
-  use endpoint <- result.try(open(name, config, secrets, owners, session))
+  use endpoint <- result.try(open_through(
+    name,
+    config,
+    secrets,
+    owners,
+    session,
+    seams,
+  ))
   case seams.discover(endpoint) {
     Ok(catalogue) -> Ok(#(endpoint, catalogue))
     Error(refusal) -> {

@@ -19,6 +19,7 @@ import albedo_oauth/listener
 import albedo_protect
 import albedo_sdk/auth_accounts
 import albedo_sdk/credential_store
+import albedo_sdk/editor_mcp
 import albedo_sdk/http_api
 import albedo_sdk/log
 import albedo_sdk/network
@@ -107,17 +108,19 @@ pub type Flow {
 }
 
 /// Start sign-in `id` for `provider`, or return the one already started for
-/// the same intent. `login` is the provider's declaration, `None` when no
-/// extension names it. `keep` stores the credential when the login's resolver
-/// supplies one. `first_profile` names the model and protocol of the
-/// profile a model sign-in creates when no profile uses its extension (see
-/// `auth_accounts.joined`); the flow asks it outside the settings lock, and
-/// only then. Returns whether it was created, and its JSON.
+/// the same intent. Its JSON and the log name it as `shown`, which a resolver
+/// sets when `provider` holds a secret. `login` is the provider's
+/// declaration, `None` when no extension names it. `keep` stores the
+/// credential when the login's resolver supplies one. `first_profile` names
+/// the model and protocol of the profile a model sign-in creates when no
+/// profile uses its extension (see `auth_accounts.joined`); the flow asks it
+/// outside the settings lock, and only then. Returns whether it was created, and its JSON.
 pub fn start_identified(
   service: Service,
   home: String,
   id: String,
   provider: String,
+  shown: String,
   login: Option(Login),
   keep: Option(Keep),
   intent: String,
@@ -128,6 +131,7 @@ pub fn start_identified(
     home,
     id,
     provider,
+    shown,
     login,
     keep,
     intent,
@@ -189,6 +193,7 @@ pub opaque type Message {
     home: String,
     id: String,
     provider: String,
+    shown: String,
     login: Option(Login),
     keep: Option(Keep),
     intent: String,
@@ -264,11 +269,16 @@ type Active {
   Active(home: String, pid: Pid, record: Record)
 }
 
-/// A sign-in's durable record in `oauth-logins.json`.
+/// A sign-in's durable record in `oauth-logins.json`, a `0600` file. `shown`
+/// is the provider clients and the log see; `provider` stays private. `url`
+/// is the authorization link, which may name a server's full URL as its
+/// `resource`: it is kept because a client polling the login must be able to
+/// show it, and it is never logged.
 type Record {
   Record(
     id: String,
     provider: String,
+    shown: String,
     intent: String,
     url: Option(String),
     state: String,
@@ -325,13 +335,25 @@ fn call(
 
 fn handle(owner: Owner, message: Message) -> actor.Next(Owner, Message) {
   let flows = case message {
-    Create(home, id, provider, login, keep, intent, flow, first_profile, reply) -> {
+    Create(
+      home,
+      id,
+      provider,
+      shown,
+      login,
+      keep,
+      intent,
+      flow,
+      first_profile,
+      reply,
+    ) -> {
       use <- reply_guarded(owner, reply)
       create(
         owner,
         home,
         id,
         provider,
+        shown,
         login,
         keep,
         intent,
@@ -484,6 +506,7 @@ fn create(
   home: String,
   id: String,
   provider: String,
+  shown: String,
   login: Option(Login),
   keep: Option(Keep),
   intent: String,
@@ -521,6 +544,7 @@ fn create(
             Record(
               id:,
               provider:,
+              shown:,
               intent: digest,
               url: None,
               state: "waiting",
@@ -654,6 +678,19 @@ fn flow_join(
   }
 }
 
+/// The network service a sign-in for `provider` runs on: a configured MCP
+/// server's and an ACP editor's MCP server's take the MCP route.
+pub fn service(provider: String) -> network.Service {
+  case provider {
+    "mcp:" <> _ -> network.Mcp
+    _ ->
+      case string.starts_with(provider, editor_mcp.sign_in_prefix) {
+        True -> network.Mcp
+        False -> network.Extension(provider)
+      }
+  }
+}
+
 fn start_flow_process(
   owner_pid: Pid,
   direct: Subject(Message),
@@ -664,11 +701,7 @@ fn start_flow_process(
   save: Save,
   ready: Subject(Started),
 ) -> Nil {
-  let service = case provider {
-    "mcp:" <> _ -> network.Mcp
-    name -> network.Extension(name)
-  }
-  case network.resolve(service) {
+  case network.resolve(service(provider)) {
     Ok(route) ->
       network_context.with_route(route, fn() {
         run_flow(owner_pid, direct, id, login, flow, save, ready)
@@ -1430,7 +1463,7 @@ fn log_failure(record: Record, reason: String) -> Nil {
     "provider sign-in "
     <> record.id
     <> " ("
-    <> record.provider
+    <> record.shown
     <> ") failed: "
     <> json.to_string(json.string(reason)),
   )
@@ -1440,6 +1473,7 @@ fn decode_record(value: Dynamic) -> Result(Record, Failure) {
   decode.run(value, {
     use id <- decode.field("id", decode.string)
     use provider <- decode.field("provider", decode.string)
+    use shown <- decode.optional_field("shown", provider, decode.string)
     use intent <- decode.field("intent", decode.string)
     use url <- decode.field("url", decode.optional(decode.string))
     use state <- decode.field("state", decode.string)
@@ -1461,6 +1495,7 @@ fn decode_record(value: Dynamic) -> Result(Record, Failure) {
     decode.success(Record(
       id:,
       provider:,
+      shown:,
       intent:,
       url:,
       state:,
@@ -1483,6 +1518,7 @@ fn encode_record(record: Record) -> Dynamic {
   [
     #("id", dynamic.string(record.id)),
     #("provider", dynamic.string(record.provider)),
+    #("shown", dynamic.string(record.shown)),
     #("intent", dynamic.string(record.intent)),
     #("url", optional(record.url, dynamic.string)),
     #("state", dynamic.string(record.state)),
@@ -1545,7 +1581,7 @@ fn encode_login(
   }
   dict.from_list([
     #("id", dynamic.string(record.id)),
-    #("provider", dynamic.string(record.provider)),
+    #("provider", dynamic.string(record.shown)),
     #("url", option.map(record.url, dynamic.string) |> option.unwrap(null())),
     #("state", dynamic.string(record.state)),
     #("instructions", dynamic.string(record.instructions)),

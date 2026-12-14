@@ -697,7 +697,10 @@ fn mcp_http() -> decode.Decoder(editor_mcp.McpServer) {
   sdk_http_api.object(["name", "type", "url", "headers"], {
     use name <- decode.field("name", mcp_name())
     use kind <- decode.field("type", decode.string)
-    use url <- decode.field("url", sdk_http_api.bounded_string(4096, True))
+    use url <- decode.field(
+      "url",
+      sdk_http_api.bounded_string(editor_mcp.max_url_bytes, True),
+    )
     use headers <- decode.field(
       "headers",
       decode.list(

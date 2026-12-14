@@ -524,10 +524,14 @@ fn dialled(
 ) -> Result(Dial, Nil) {
   case purpose {
     Redial ->
-      Ok(case endpoint.open(name, config, secrets, owner, session) {
-        Ok(server) -> Opened(server, None)
-        Error(refusal) -> Refused(refusal)
-      })
+      Ok(
+        case
+          endpoint.open_through(name, config, secrets, owner, session, seams)
+        {
+          Ok(server) -> Opened(server, None)
+          Error(refusal) -> Refused(refusal)
+        },
+      )
     Confirm(expected, fingerprint, store) ->
       case endpoint.connect(name, config, secrets, owner, session, seams) {
         Ok(#(server, found)) if found == expected ->

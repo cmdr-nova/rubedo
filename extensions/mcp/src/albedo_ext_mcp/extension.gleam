@@ -35,6 +35,7 @@ import albedo_sdk/extension
 import albedo_sdk/family
 import albedo_sdk/host
 import albedo_sdk/kernel
+import albedo_sdk/mcp_check
 import albedo_sdk/migration
 import albedo_sdk/peers
 import albedo_sdk/rpc
@@ -437,16 +438,39 @@ fn open_editor(
     retry_ms,
     overlay.lookup,
     overlay.save,
+    overlay.challenged,
     owner,
     session,
   ))
+  overlay.report(list.map(bundle.unopened(handle), unopened))
   finish_preparation(
     handle,
     "editor_mcp",
-    list.map(bundle.offline(handle), preparation.unavailable_warning),
+    bundle.notes(handle),
     progress_frames(events),
     subscriptions,
   )
+}
+
+/// An editor server that did not open, as the host keeps it. An invalid
+/// definition fails the whole overlay, so it never reaches here.
+fn unopened(
+  server: #(String, preparation.Failure),
+) -> #(String, editor_mcp.Unopened) {
+  case server.1 {
+    preparation.NeedsSignIn(reason) -> #(
+      server.0,
+      editor_mcp.NeedsSignIn(reason),
+    )
+    preparation.Unavailable(failure) -> #(
+      server.0,
+      editor_mcp.Unavailable(failure),
+    )
+    preparation.Invalid(reason) -> #(
+      server.0,
+      editor_mcp.Unavailable(mcp_check.Failure(mcp_check.Unstartable, reason)),
+    )
+  }
 }
 
 /// The tables the configured MCP extension keeps, an editor's subscriptions
@@ -508,16 +532,13 @@ fn prepare(
     owner,
     identity.of(scope, session),
   ))
-  let warnings =
-    list.append(
-      list.map(bundle.offline(handle), preparation.unavailable_warning),
-      list.map(bundle.sign_in(handle), fn(name) {
-        "MCP server '"
-        <> name
-        <> "' needs you to sign in; sign in from /mcp and its tools join the session"
-      }),
-    )
-  finish_preparation(handle, "mcp", warnings, progress_frames(events), [])
+  finish_preparation(
+    handle,
+    "mcp",
+    bundle.notes(handle),
+    progress_frames(events),
+    [],
+  )
   |> result.map(Some)
 }
 

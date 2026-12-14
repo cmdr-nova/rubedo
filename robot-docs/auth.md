@@ -11,11 +11,12 @@ and [quota](quota.md) for consumers of those choices.
 owns `creds.json` under the Albedo home. Its `accounts` section holds provider
 and service accounts (including Honcho OAuth service credentials under
 `accounts.honcho`), `providers` holds profile API keys, `mcp` holds MCP
-credentials, `discord` holds Discord bot tokens keyed by bot ID, and `webhooks`
-holds webhook HMAC secrets keyed by hook ID. The file can contain secrets,
-though account records also contain metadata. Its default write uses a temporary
-file with mode `0600`, syncs it, and renames it into place. Mutations use the
-settings lock.
+credentials, `mcp_editor` holds the sign-ins of the HTTP MCP servers ACP editors
+supply, keyed by the digest of the workspace and the canonical server URL,
+`discord` holds Discord bot tokens keyed by bot ID, and `webhooks` holds webhook
+HMAC secrets keyed by hook ID. The file can contain secrets, though account
+records also contain metadata. Its default write uses a temporary file with mode
+`0600`, syncs it, and renames it into place. Mutations use the settings lock.
 
 Discord bot tokens and webhook HMAC secrets live in `creds.json`, and their
 SQLite columns select them by reference. See
@@ -608,9 +609,18 @@ A `LoginResolverPlugin` names sign-ins at request time and supplies `keep`.
 through the installed extensions, enabled or not, and passes `keep` to
 `oauth_flows.start_identified`. The sign-in service then calls `keep` under the
 settings lock instead of storing a provider account. The sign-in's public id is
-its login's `store` key. Keep `keep` pure. MCP resource-bound OAuth and cloud
-signing and process authentication retain their separate owners, and ordinary
-credential snapshots do not replace their contracts.
+its login's `store` key. Keep `keep` pure. A resolver also names the provider
+the sign-in shows (`oauth.Resolved`): the login's `provider` in every answer and
+the log line of a failed sign-in use it, while its record keeps the exact
+provider for `keep`. An editor server's provider is `mcp-editor:<identity>`, the
+digest of its workspace and canonical URL, and it shows as
+`mcp-editor:<origin>`, since the URL's path and query may hold secrets; its
+record in `oauth-logins.json` (mode `0600`) holds the URL only inside the
+authorization link, which a client polling the login must be able to show.
+Clients match a started login on its id, never on the provider they asked for.
+MCP resource-bound OAuth and cloud signing and process authentication retain
+their separate owners, and ordinary credential snapshots do not replace their
+contracts.
 
 ### Terms warnings
 

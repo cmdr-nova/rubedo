@@ -843,12 +843,13 @@ pub type Plugin {
   LoginPlugin(login: oauth.Login)
   /// Sign-ins named at request time, such as one per configured MCP server.
   /// `resolve(home, provider)` is None for a provider it does not serve, and
-  /// may reach the network to describe one it does. `keep(creds, provider,
+  /// may reach the network to describe one it does, with the provider its
+  /// record shows. `keep(creds, provider,
   /// credential)` returns creds.json with a completed sign-in's credential
   /// in place, instead of storing it as a provider account. It runs under
   /// the settings lock, so it must be pure.
   LoginResolverPlugin(
-    resolve: fn(String, String) -> Option(Result(oauth.Login, String)),
+    resolve: fn(String, String) -> Option(Result(oauth.Resolved, String)),
     keep: fn(Dynamic, String, Dynamic) -> Result(Dynamic, String),
   )
   /// HTTP routes the daemon serves under `/extensions/<extension>/` while the extension
@@ -3266,7 +3267,7 @@ pub fn resolve_login(
   installed: List(Extension),
   home: String,
   provider: String,
-) -> Option(Result(#(oauth.Login, oauth.Keep), String)) {
+) -> Option(Result(#(oauth.Resolved, oauth.Keep), String)) {
   plugin_values(installed, fn(_, plugin) {
     case plugin {
       LoginResolverPlugin(resolve, keep) -> Ok(#(resolve, keep))
@@ -3318,6 +3319,15 @@ pub fn mcp_servers(installed: List(Extension)) -> Option(McpServers) {
   })
   |> list.first
   |> option.from_result
+}
+
+/// Where an editor HTTP MCP server's stored sign-in stands: none until the
+/// user signs in, then signed in, or needed again for `reason`. `issuer` is
+/// the authorization server it signs in at.
+pub type EditorSignIn {
+  EditorNoSignIn
+  EditorNeedsSignIn(reason: String, issuer: Option(String))
+  EditorSignedIn(issuer: Option(String))
 }
 
 /// The first installed editor MCP probe, in registry order, whether or not

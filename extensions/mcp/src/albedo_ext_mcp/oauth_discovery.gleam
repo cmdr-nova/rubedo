@@ -191,8 +191,8 @@ const plaintext_defaults =
 /// endpoints, which inherit its scheme: over https, or over plain http only
 /// at a loopback address, where a local server is tested (2025-03-26
 /// basic/authorization, "All authorization endpoints MUST be served over
-/// HTTPS"). Internal so the rule can be checked without a server.
-@internal
+/// HTTPS"). An editor's server, whose URL is not the user's choice, signs in
+/// only where this holds.
 pub fn default_endpoints_allowed(url: String) -> Bool {
   case uri.parse(url) {
     Ok(uri.Uri(scheme: Some(scheme), host: Some(host), ..)) ->

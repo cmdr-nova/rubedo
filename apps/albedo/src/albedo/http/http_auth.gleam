@@ -538,7 +538,7 @@ fn start_login(
       #("values", json.object([])),
     ])
     |> json.to_string
-  use #(login, keep) <- result.try(resolve_login_provider(
+  use #(login, keep, shown) <- result.try(resolve_login_provider(
     config,
     registry,
     logins,
@@ -564,6 +564,7 @@ fn start_login(
       config.home,
       id,
       provider,
+      shown,
       login,
       keep,
       intent,
@@ -590,32 +591,41 @@ fn start_login(
   })
 }
 
+/// The sign-in `provider` names, how it keeps its credential, and the
+/// provider its record shows.
 fn resolve_login_provider(
   config: Config,
   registry: Subject(Message),
   logins: List(oauth.Login),
   provider: String,
-) -> Result(#(Option(oauth.Login), Option(oauth.Keep)), sdk_http_api.Failure) {
+) -> Result(
+  #(Option(oauth.Login), Option(oauth.Keep), String),
+  sdk_http_api.Failure,
+) {
   case list.find(logins, fn(login) { login.provider == provider }) {
-    Ok(login) -> Ok(#(Some(login), None))
+    Ok(login) -> Ok(#(Some(login), None, provider))
     Error(Nil) -> resolved_login(config, registry, provider)
   }
 }
 
 /// A sign-in an extension names at request time, such as an MCP server's,
-/// and how it keeps the credential. One it names but cannot start yet is
-/// refused with its reason.
+/// how it keeps the credential, and the provider its record shows. One it
+/// names but cannot start yet is refused with its reason.
 fn resolved_login(
   config: Config,
   registry: Subject(Message),
   provider: String,
-) -> Result(#(Option(oauth.Login), Option(oauth.Keep)), sdk_http_api.Failure) {
+) -> Result(
+  #(Option(oauth.Login), Option(oauth.Keep), String),
+  sdk_http_api.Failure,
+) {
   use host <- result.try(
     registry.host(registry) |> result.map_error(refusal.failure),
   )
   case extension.resolve_login(runtime.installed(host), config.home, provider) {
-    None -> Ok(#(None, None))
-    Some(Ok(#(login, keep))) -> Ok(#(Some(login), Some(keep)))
+    None -> Ok(#(None, None, provider))
+    Some(Ok(#(resolved, keep))) ->
+      Ok(#(Some(resolved.login), Some(keep), resolved.shown))
     Some(Error(reason)) ->
       Error(refusal.failure(refusal.SignInUnavailable(reason)))
   }

@@ -327,6 +327,7 @@ pub fn cached_bundle_is_ready_before_transports_open_test() -> Nil {
       30_000,
       lookup,
       fn(_, _, _) { panic as "a cached bundle saved a catalogue" },
+      fn(_, _) { Nil },
       extension.preparation_owner(runtime.pid),
       None,
     )
@@ -365,6 +366,7 @@ pub fn failed_cold_cache_save_closes_the_entire_partial_bundle_test() -> Nil {
             _ -> Nil
           }
         },
+        fn(_, _) { Nil },
         owner,
         None,
       )
@@ -418,6 +420,7 @@ fn cold(mode: Cold) -> Nil {
         30_000,
         never_saved,
         held_save(at, after),
+        fn(_, _) { Nil },
         owner,
         None,
       )
@@ -768,6 +771,7 @@ fn prepare_attempt(
           False -> stale_catalogue
         },
         held_save(at, after),
+        fn(_, _) { Nil },
         owner,
         None,
       )

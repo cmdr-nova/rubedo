@@ -214,20 +214,22 @@ through `settings.read_extension_section` in
 and reads saved secrets through `credentials.mcp_secrets` in
 [`albedo_sdk/credentials`](../../packages/albedo_sdk/src/albedo_sdk/credentials.gleam).
 Token responses must use `bearer` (case-insensitive) or omit `token_type`, and
-refreshes per server are single-flight. A token request needs a saved
-`tokenEndpoint` that is an `http` or `https` URL with a host and a nonempty
-`clientId`. Saved metadata without them can never refresh, so an expired token
-fails with the metadata error instead of being sent. Only a refresh refused with
-`invalid_grant` (400) or `invalid_client` (400 or 401) (RFC 6749 section 5.2)
-drops the tokens and asks for a new sign-in; any other refusal, a rate limit or
-an outage keeps the refresh token for the next try, whatever error its body
-names. `invalid_client`, at a refresh or a code exchange, drops the saved
-registration too, so the next sign-in registers again. A refresh's answer is
-applied only to the record it read, one with the refresh token and client it
-sent, and an exchange drops only the registration it used: a sign-in saved while
-either was in flight keeps its tokens and registration. A server's `error` and
-`error_description` are cut to 64 and 512 characters before they are logged or
-stored. Record updates hold the settings lock through
+refreshes per server are single-flight. A token request's failure that repeats
+the request's code, code verifier or refresh token, the client secret, or the
+resource or a value of its query has each replaced with `[redacted]`. A token
+request needs a saved `tokenEndpoint` that is an `http` or `https` URL with a
+host and a nonempty `clientId`. Saved metadata without them can never refresh,
+so an expired token fails with the metadata error instead of being sent. Only a
+refresh refused with `invalid_grant` (400) or `invalid_client` (400 or 401) (RFC
+6749 section 5.2) drops the tokens and asks for a new sign-in; any other
+refusal, a rate limit or an outage keeps the refresh token for the next try,
+whatever error its body names. `invalid_client`, at a refresh or a code
+exchange, drops the saved registration too, so the next sign-in registers again.
+A refresh's answer is applied only to the record it read, one with the refresh
+token and client it sent, and an exchange drops only the registration it used: a
+sign-in saved while either was in flight keeps its tokens and registration. A
+server's `error` and `error_description` are cut to 64 and 512 characters before
+they are logged or stored. Record updates hold the settings lock through
 `credentials.update_section` in
 [`albedo_sdk/credentials`](../../packages/albedo_sdk/src/albedo_sdk/credentials.gleam).
 
@@ -327,7 +329,9 @@ connection check's answer. The kind says where the client stopped:
   surface an error to the user if no compatible version exists").
 
 A 401 is not a failure: the server asks for a sign-in, which the session and
-settings record as `needs_sign_in`.
+settings record as `needs_sign_in`. An editor's server whose own `Authorization`
+header a 401 refused is the exception: it is `Refused`, since albedo never signs
+in over the editor's credentials.
 
 A reason can hold text the server sent, so
 [`open_failure.gleam`](src/albedo_ext_mcp/open_failure.gleam) builds every one,
@@ -1096,7 +1100,63 @@ name their source does not know, so the binding asks the other route, as
 
 Editors can forward `stdio` or Streamable HTTP servers (HTTP or HTTPS with host,
 no userinfo or fragment, literal headers, outbound `mcp` route, no redirects on
-cleanup). Editor credentials stay isolated from daemon OAuth and `creds.json`.
+cleanup). The editor's header and env values reach only the server's own
+requests and are never written anywhere.
+
+[`editor_oauth.gleam`](src/albedo_ext_mcp/editor_oauth.gleam) signs in to an
+editor's HTTP server that the editor gave no `Authorization` header, as
+[HTTP OAuth](#http-oauth) describes for a configured one, with these
+differences:
+
+- Its sign-in belongs to the session's workspace and the server's canonical URL
+  (`oauth_protocol.canonical`), never to the editor's name for it. It lives in
+  `creds.json` under `mcp_editor`, keyed by the SHA-256 of both
+  (`oauth_store.editor_key`), so no name can shadow an entry, sessions of one
+  workspace whose editor supplies the URL share one sign-in, and another
+  workspace signs in for itself: a workspace whose files name the user's server
+  never reads, wipes or steps up another workspace's sign-in. Two spellings of
+  one canonical URL (a trailing slash, an uppercase host) are one sign-in. Its
+  refreshes are single-flight under `mcp-oauth/editor-<that key>`.
+- Nothing is written for a server until the user signs in. A 401 or 403 to a
+  server without a sign-in keeps its challenge (a `resource_metadata` URL albedo
+  may fetch, at most 2 KiB, and the scope) in memory with the overlay
+  (`editor_mcp.Overlay.challenged`), where the next one replaces it and which
+  goes with the overlay; that the server needs a sign-in is the preparation's
+  report (`editor_mcp.Overlay.report`), not a stored entry. Only a completed
+  sign-in, and what its refresh or step-up needs, is stored.
+- Nothing a challenge says is kept or shown with anything the server was sent:
+  the scope loses every word that holds a header value, env value, query value
+  or token (`servers.sent`), in any case or percent-encoding, before it reaches
+  the overlay, a stored step-up, its reason, `acp.mcp_servers` or another
+  session's context line.
+- [`oauth_store.gleam`](src/albedo_ext_mcp/oauth_store.gleam) owns where both
+  kinds of sign-in live. It keeps at most `editor_cap` (256) `mcp_editor`
+  entries: a new one evicts the entry changed longest ago that is not signed in,
+  and when every entry is signed in its sign-in is refused instead.
+- albedo registers by Dynamic Client Registration, never with a client of its
+  own: ACP has no field for one. A registration is reused only at the issuer and
+  redirect it was made for, so a server whose metadata names a new issuer
+  registers there, and that sign-in's tokens replace the old ones (2026-07-28
+  client-registration, "Authorization Server Binding": clients "MUST NOT reuse
+  client credentials from a different authorization server and MUST re-register
+  with the new authorization server").
+- The login's provider is `mcp-editor:<that key>` and it shows as
+  `mcp-editor:<origin>` in every answer and in the daemon log. The URL is at
+  most `editor_mcp.max_url_bytes` (2 KiB), at attach as at sign-in. The sign-in
+  goes to the URL the editor supplied and discovers its authorization server
+  from the overlay's challenge, else the well-known locations. A server over
+  plain http signs in only at a loopback address, since its URL is not the
+  user's choice and its authorization endpoints could then be plain http as
+  well.
+- The session's note, the context line and a refused call's error name the
+  server, its origin, once known its issuer, and the workspace the sign-in is
+  for, and tell the user to run `/mcp-sign-in <server>` in the editor
+  ([ACP](../../robot-docs/acp.md#mcp-overlays)).
+
+A server the editor did give an `Authorization` header never signs in: a 401 or
+403 records nothing, and the server is offline because "the editor's credentials
+were refused (HTTP 401); update them in the editor".
+
 Shared types live in
 [`editor_mcp.gleam`](../../packages/albedo_sdk/src/albedo_sdk/editor_mcp.gleam),
 and `Preparation.editor_overlay` binds to
