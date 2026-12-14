@@ -7,6 +7,7 @@ import albedo/generated/sql/history/conversation/range_sizes_sql
 import albedo/generated/sql/history/conversation_sql
 import albedo/generated/sql/session/family_sql
 import albedo/generated/sql/session/session_configuration_sql
+import albedo/generated/sql/storage/agent_conversations_sql
 import albedo/generated/sql/storage/operations_sql
 import albedo/generated/sql/storage/requests_sql
 import albedo/generated/sql/storage/session_personas_sql
@@ -501,6 +502,7 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
         use _ <- result.try(operations.recover_compactions_in(db))
         use _ <- result.try(conversation_columns.apply(db))
         use _ <- result.try(session_personas_sql.initialise_schema(db:))
+        use _ <- result.try(agent_conversations_sql.initialise_schema(db:))
         use _ <- result.try(conversation_sql.index_transcript_uploads(db:))
         use _ <- result.try(session_configuration.initialise_in(db))
         use _ <- result.try(session_workspace.initialise_in(db))
@@ -1102,6 +1104,7 @@ fn delete_in(
     #("session_profiles", conversation_sql.delete_session_session_profiles),
     #("session_prompts", conversation_sql.delete_session_session_prompts),
     #("session_personas", session_personas_sql.delete_for_session),
+    #("agent_conversations", agent_conversations_sql.forget),
     #(
       "session_side_questions",
       conversation_sql.delete_session_session_side_questions,

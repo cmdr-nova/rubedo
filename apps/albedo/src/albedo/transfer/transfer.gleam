@@ -117,6 +117,10 @@ pub fn adapter() -> transfer.Adapter {
         ),
         transfer.Excluded("transfers", "this daemon's own transfer receipts"),
         transfer.Excluded(
+          "agent_conversations",
+          "an external agent keeps its conversation on the machine it ran on; the target opens a new one from the transcript",
+        ),
+        transfer.Excluded(
           "mail_outbox",
           "letters waiting for or sent to another daemon; a later move starts fresh",
         ),
