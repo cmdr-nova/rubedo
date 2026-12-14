@@ -161,6 +161,21 @@ def wait_until_file(path: Path, timeout: float) -> str:
     )
 
 
+def heard(client: AcpClient, session: str) -> None:
+    """Wait for the editor to be told, as agent text, that the `broken`
+    server did not start."""
+    client.wait_for(
+        lambda: any(
+            "MCP server 'broken' is unavailable"
+            in update.get("content", {}).get("text", "")
+            for update in client.updates(session)
+            if update["sessionUpdate"] == "agent_message_chunk"
+        ),
+        timeout=15,
+        message="the editor to hear that its server did not start",
+    )
+
+
 def overlay_server(root: Path) -> Path:
     """An absolute executable that records its cwd and env, then runs the fake MCP
     server."""
@@ -743,8 +758,9 @@ class AcpMcp(AcpSessionCase):
         """J5: the overlay server runs in the workspace with the literal env and
         its tool reaches the model; a reattachment with the same servers keeps
         the same process; a reattachment that adds a server which cannot start
-        is accepted and the other server still serves the model; forgetting
-        the session ends the server. The secret is never stored."""
+        is accepted, the other server still serves the model, and the editor
+        is told which one is unavailable; forgetting the session ends the
+        server. The secret is never stored."""
         self.call_overlay_tool()
         client = self.connect()
         self.initialize(client)
@@ -801,6 +817,7 @@ class AcpMcp(AcpSessionCase):
             "command": "/nonexistent/editor-mcp",
         }
         self.result(resume([*self.overlay_servers, broken]))
+        heard(second, session)
         before = len(self.provider.requests)
         assert (
             self.stop_reason(self.prompt(second, session, text_block("and again")))
@@ -809,6 +826,14 @@ class AcpMcp(AcpSessionCase):
         assert "overlay/echo" in mcp_operations(
             self.provider.requests[before]["request"]
         )
+        # A new session's preparation warns at its first turn.
+        self.script = lambda request: text("hello")
+        fresh = self.new_session(second, servers=[broken])
+        assert (
+            self.stop_reason(self.prompt(second, fresh, text_block("hello")))
+            == "end_turn"
+        )
+        heard(second, fresh)
 
         # The changed overlay restarted the overlay server.
         def running() -> int | None:

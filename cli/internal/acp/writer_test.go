@@ -5,9 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
+
+	"albedo/cli/internal/property"
+
+	"pgregory.net/rapid"
 )
 
 func chunk(text string) textChunk {
@@ -126,5 +131,103 @@ func TestWriterBoundsCoalescingOfEscapedText(t *testing.T) {
 	}
 	if joined.String() != strings.Repeat(piece, 4096) {
 		t.Fatal("coalescing changed text")
+	}
+}
+
+// Whatever mix of messages and notices waits, the notice counts match the
+// queue, at most maxQueuedNotices notices wait within maxNoticeBytes, and
+// every notice queued or dropped is either still queued, written, or counted
+// in the next notice's dropped.
+func TestWriterBoundsQueuedNotices(t *testing.T) {
+	property.Check(t, func(t *rapid.T) {
+		writer := newWriter(io.Discard)
+		queued, reported, made := 0, 0, 0
+		for range rapid.IntRange(1, 300).Draw(t, "steps") {
+			switch rapid.IntRange(0, 2).Draw(t, "op") {
+			case 0:
+				size := rapid.IntRange(0, 64*1024).Draw(t, "size")
+				queued++
+				made++
+				marker, told := fmt.Sprintf("notice %d ", made), 0
+				if err := writer.enqueueNotice(func(dropped int) []any {
+					told = dropped
+					return []any{marker + strings.Repeat("n", size)}
+				}); err != nil {
+					t.Fatal(err)
+				}
+				writer.mu.Lock()
+				if last := len(writer.queue) - 1; last >= 0 && writer.queue[last].notice && bytes.Contains(writer.queue[last].data, []byte(marker)) {
+					reported += told
+				}
+				writer.mu.Unlock()
+			case 1:
+				size := rapid.SampledFrom([]int{7, 1024, 2 * 1024 * 1024}).Draw(t, "message")
+				writer.mu.Lock()
+				full := writer.unsent+size+3 > maxUnsent
+				writer.mu.Unlock()
+				if full {
+					continue
+				}
+				if _, err := writer.enqueue(strings.Repeat("m", size), false); err != nil {
+					t.Fatal(err)
+				}
+			case 2:
+				writer.mu.Lock()
+				waiting := len(writer.queue) > 0
+				writer.mu.Unlock()
+				if !waiting {
+					continue
+				}
+				item, _ := writer.nextItem(t.Context())
+				writer.writeItem(item.data)
+				if item.notice {
+					queued--
+				}
+			}
+			writer.mu.Lock()
+			notices, bytes := 0, 0
+			for _, item := range writer.queue {
+				if item.notice {
+					notices++
+					bytes += len(item.data)
+				}
+			}
+			if notices != writer.notices || bytes != writer.noticeBytes || notices > maxQueuedNotices || bytes > maxNoticeBytes {
+				t.Fatalf("queued %d notices of %d bytes, counted %d of %d", notices, bytes, writer.notices, writer.noticeBytes)
+			}
+			if queued != notices+reported+writer.dropped {
+				t.Fatalf("%d notices: %d queued, %d reported dropped, %d pending", queued, notices, reported, writer.dropped)
+			}
+			writer.mu.Unlock()
+		}
+	})
+}
+
+// A notice that does not fit beside the output still waiting is dropped, and
+// the next notice that fits reports every notice dropped before it.
+func TestWriterCountsEveryDroppedNotice(t *testing.T) {
+	writer := newWriter(io.Discard)
+	if _, err := writer.enqueue(strings.Repeat("x", maxUnsent-100), false); err != nil {
+		t.Fatal(err)
+	}
+	notice := func(dropped int) []any { return []any{strings.Repeat("n", 1000)} }
+	for range 5 {
+		if err := writer.enqueueNotice(notice); err != nil {
+			t.Fatal(err)
+		}
+	}
+	item, _ := writer.nextItem(t.Context())
+	if !writer.writeItem(item.data) {
+		t.Fatal("the waiting output was not written")
+	}
+	reported := -1
+	if err := writer.enqueueNotice(func(dropped int) []any {
+		reported = dropped
+		return []any{"notice"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if reported != 5 {
+		t.Fatalf("the notice that fit reported %d dropped, want 5", reported)
 	}
 }

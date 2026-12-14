@@ -16,6 +16,7 @@ import albedo/session/session_activity
 import albedo/session/session_lookup
 import albedo/storage/operations
 import albedo/workspace/locations
+import albedo_bytes/scalars
 import albedo_sdk/editor_mcp
 import albedo_sdk/extension
 import albedo_sdk/history
@@ -359,7 +360,7 @@ pub fn attach(
     })
     let created = !acp_attachments.holds(id, digest)
     use #(lease, generation) <- result.try(take_attachment(ledger, id, digest))
-    use _ <- result.try(
+    use warnings <- result.try(
       publish_overlay_and_reload(worker, #(digest, generation), candidate)
       |> abandon_on_error(id, digest, created),
     )
@@ -373,17 +374,20 @@ pub fn attach(
     )
     Ok(sdk_http_api.reply(
       200,
-      encode_attachment(id, lease, active_turn, capture),
+      encode_attachment(id, lease, active_turn, capture, warnings),
     ))
   }
   http_api.answer(outcome)
 }
 
+/// The attach answer. Of the reload's `warnings`, the first 64 are kept, each
+/// cut to 4 KiB, as the contract bounds them.
 fn encode_attachment(
   id: String,
   lease: acp_attachments.Lease,
   active_turn: Option(wire_sessions.ACPActiveTurn),
   capture: session.Capture,
+  warnings: List(String),
 ) -> json.Json {
   let pending =
     list.filter_map(capture.pending_inputs, fn(input) {
@@ -411,16 +415,18 @@ fn encode_attachment(
       )
     }),
     history_cutoff: capture.history_high_water,
+    warnings: list.take(warnings, 64)
+      |> list.map(scalars.take_bytes(_, 4096)),
   ))
 }
 
 /// Preparation and key access finish before publication; the actor keeps the
-/// idle boundary until reload settles.
+/// idle boundary until reload settles. The answer is the reload's warnings.
 fn publish_overlay_and_reload(
   worker: session.Session,
   attachment: #(acp.Digest, Int),
   candidate: Option(acp_session.Candidate),
-) -> Result(Nil, sdk_http_api.Failure) {
+) -> Result(List(String), sdk_http_api.Failure) {
   let #(digest, generation) = attachment
   session.publish_acp_overlay(worker, digest, generation, candidate)
   |> result.map_error(fn(failure) {

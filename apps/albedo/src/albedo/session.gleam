@@ -553,7 +553,7 @@ pub type Message {
     acp.Digest,
     Int,
     Option(acp_session.Candidate),
-    Subject(Result(Nil, acp_session.Failure)),
+    Subject(Result(List(String), acp_session.Failure)),
   )
 }
 
@@ -1506,12 +1506,14 @@ fn admitted(
   }
 }
 
+/// Installs the editor's overlay at the session's idle boundary: the warnings
+/// of the reload it made, empty when there was none to make.
 pub fn publish_acp_overlay(
   worker: Session,
   digest: acp.Digest,
   generation: Int,
   candidate: Option(acp_session.Candidate),
-) -> Result(Nil, acp_session.Failure) {
+) -> Result(List(String), acp_session.Failure) {
   actor_call.try_call(worker, 15_000, PublishACPOverlay(
     digest,
     generation,

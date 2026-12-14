@@ -16163,6 +16163,17 @@ components:
             cursor and output_boundaries (0 when there is none). Entries at or
             before it are history; everything later arrives on the stream after
             cursor.
+        warnings:
+          type: array
+          description:
+            What preparing the session warned about when this attach replaced
+            the editor's MCP servers, such as a server that did not start; empty
+            when it replaced nothing. These come before cursor, so the stream
+            never carries them.
+          items:
+            type: string
+            maxLength: 4096
+          maxItems: 64
       required:
         [
           session_id,
@@ -16172,6 +16183,7 @@ components:
           pending_input_ids,
           output_boundaries,
           history_cutoff,
+          warnings,
         ]
       additionalProperties: false
     ACPOutputBoundary:

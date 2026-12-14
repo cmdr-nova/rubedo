@@ -30,7 +30,14 @@ The v1 adapter pins schema v1.32.0 in
 advertises `loadSession`, the `resume`, `list`, `close`, and `delete` session
 capabilities, MCP HTTP support, and the `image` and `embeddedContext` prompt
 capabilities. Audio prompt blocks are unsupported because the shared provider
-model has no audio input type.
+model has no audio input type. The adapter sends each live note the daemon
+makes, such as the warning that one of the editor's MCP servers did not start,
+as a `notice` update when the editor advertises `session.notices`, and otherwise
+as agent text, which the schema's `Notice` allows ("Otherwise, Agents may use an
+agent message when the information should still be surfaced to the user"). An
+attach that replaces the editor's MCP servers answers what preparing the session
+warned about in `warnings`, since those come before the stream it starts, and
+the adapter tells the editor them the same way once it has the session.
 
 ## ACP v2 draft
 

@@ -18,7 +18,7 @@ func FuzzParseJSONRPC(f *testing.F) {
 		`[]`,
 		`{}`,
 		`{"jsonrpc":"1.0","id":1,"method":"initialize","params":{}}`,
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"plan":{},"session":{"compaction":{}}}}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"plan":{},"session":{"compaction":{},"notices":{}}}}}`,
 		`{"jsonrpc":"2.0","id":"req-1","method":"session/new","params":{"cwd":"/tmp","mcpServers":[]}}`,
 		`{"jsonrpc":"2.0","id":"req-2","method":"session/load","params":{"cwd":"/tmp","sessionId":"0194f2a0-1234-7000-8000-000000000001"}}`,
 		`{"jsonrpc":"2.0","id":"req-3","method":"session/resume","params":{"cwd":"relative","sessionId":"bad"}}`,
@@ -125,7 +125,7 @@ func checkClientCapabilities(t *testing.T, params json.RawMessage, got clientCap
 	t.Helper()
 	var raw map[string]any
 	if json.Unmarshal(params, &raw) != nil {
-		if got.plan || got.compaction {
+		if got.plan || got.compaction || got.notices {
 			t.Fatalf("invalid params produced non-zero capabilities: %+v", got)
 		}
 		return
@@ -134,7 +134,8 @@ func checkClientCapabilities(t *testing.T, params json.RawMessage, got clientCap
 	_, wantPlan := cc["plan"].(map[string]any)
 	session, _ := cc["session"].(map[string]any)
 	_, wantCompaction := session["compaction"].(map[string]any)
-	if got.plan != wantPlan || got.compaction != wantCompaction {
-		t.Fatalf("decodeClientCapabilities(%s) = %+v, want {plan:%v compaction:%v}", params, got, wantPlan, wantCompaction)
+	_, wantNotices := session["notices"].(map[string]any)
+	if got.plan != wantPlan || got.compaction != wantCompaction || got.notices != wantNotices {
+		t.Fatalf("decodeClientCapabilities(%s) = %+v, want {plan:%v compaction:%v notices:%v}", params, got, wantPlan, wantCompaction, wantNotices)
 	}
 }

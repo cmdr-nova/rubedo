@@ -16,6 +16,7 @@ const (
 	updateSessionInfo  updateKind = "session_info_update"
 	updateUsage        updateKind = "usage_update"
 	updateCompaction   updateKind = "compaction_update"
+	updateNotice       updateKind = "notice"
 )
 
 func (k updateKind) coalesces() bool {
@@ -34,6 +35,13 @@ type contentChunk struct {
 
 func chunkOf(kind updateKind, messageID, text string) contentChunk {
 	return contentChunk{Kind: kind, MessageID: messageID, Content: textContent(text)}
+}
+
+// noticeUpdate is ACP's live notice for the user, which is not history.
+type noticeUpdate struct {
+	Kind     updateKind `json:"sessionUpdate"`
+	Severity string     `json:"severity"`
+	Title    string     `json:"title"`
 }
 
 type configOptionsUpdate struct {

@@ -50,6 +50,8 @@ func TestPinnedSchema(t *testing.T) {
 	}
 	s.update(progressedTool("running"))
 	s.compacted(daemon.StreamEvent{Type: daemon.EventCompacted, Sequence: 4, Summary: "kept context"})
+	s.notices = true
+	s.notice("Warning: MCP server 'gone' is unavailable", "acp-notice-5")
 	s.advertiseCommands([]daemon.SessionCommand{{Name: "/research", SkillName: "research", Description: "Research a topic"}})
 	s.publishTitle("Test title")
 	s.publishTitle("")

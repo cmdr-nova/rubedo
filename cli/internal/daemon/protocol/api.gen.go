@@ -49,6 +49,9 @@ type ACPAttachment struct {
 
 	// SessionID Opaque identity. Never infer a resource type or route from its contents.
 	SessionID ID `json:"session_id"`
+
+	// Warnings What preparing the session warned about when this attach replaced the editor's MCP servers, such as a server that did not start; empty when it replaced nothing. These come before cursor, so the stream never carries them.
+	Warnings []string `json:"warnings"`
 }
 
 // ACPEmbeddedResourceBlock defines model for ACPEmbeddedResourceBlock.
@@ -180,7 +183,7 @@ type ACPSessionIntent struct {
 	Workspace Workspace `json:"workspace"`
 }
 
-// ACPSessionRequest Creates an ACP-owned session. The overlay is prepared strictly before the creation decision commits (any server failure rejects the creation with 409 mcp_overlay_failed); the durable ACP marker, the initial attachment for the Albedo-Attachment-Token header and the overlay are installed before the first session preparation. Resending the identical request under the same session ID is the recovery path; see robot-docs/acp.md.
+// ACPSessionRequest Creates an ACP-owned session. The overlay is prepared strictly before the creation decision commits (an invalid server definition rejects the creation with 409 mcp_overlay_failed; a server that does not open joins the session offline and is warned about); the durable ACP marker, the initial attachment for the Albedo-Attachment-Token header and the overlay are installed before the first session preparation. Resending the identical request under the same session ID is the recovery path; see robot-docs/acp.md.
 type ACPSessionRequest struct {
 	Kind       string         `json:"kind"`
 	MCPServers []ACPMCPServer `json:"mcp_servers"`

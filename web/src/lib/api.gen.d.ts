@@ -5033,7 +5033,7 @@ export interface components {
             name: string;
             fingerprint: string;
         };
-        /** @description Creates an ACP-owned session. The overlay is prepared strictly before the creation decision commits (any server failure rejects the creation with 409 mcp_overlay_failed); the durable ACP marker, the initial attachment for the Albedo-Attachment-Token header and the overlay are installed before the first session preparation. Resending the identical request under the same session ID is the recovery path; see robot-docs/acp.md. */
+        /** @description Creates an ACP-owned session. The overlay is prepared strictly before the creation decision commits (an invalid server definition rejects the creation with 409 mcp_overlay_failed; a server that does not open joins the session offline and is warned about); the durable ACP marker, the initial attachment for the Albedo-Attachment-Token header and the overlay are installed before the first session preparation. Resending the identical request under the same session ID is the recovery path; see robot-docs/acp.md. */
         ACPSessionRequest: {
             /** @constant */
             kind: "acp";
@@ -5084,6 +5084,8 @@ export interface components {
             output_boundaries: components["schemas"]["ACPOutputBoundary"][];
             /** @description Position of the newest durable history entry at the same capture as cursor and output_boundaries (0 when there is none). Entries at or before it are history; everything later arrives on the stream after cursor. */
             history_cutoff: components["schemas"]["Counter"];
+            /** @description What preparing the session warned about when this attach replaced the editor's MCP servers, such as a server that did not start; empty when it replaced nothing. These come before cursor, so the stream never carries them. */
+            warnings: string[];
         };
         ACPOutputBoundary: {
             live_id: components["schemas"]["ID"];

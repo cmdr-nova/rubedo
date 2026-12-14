@@ -47,6 +47,8 @@ type fakeDaemon struct {
 	requests   []string
 	mu         sync.Mutex
 	noProvider bool
+	// warnings are what every attach answers that its reload warned about.
+	warnings []any
 }
 
 type fakeSession struct {
@@ -240,6 +242,7 @@ func (d *fakeDaemon) attachment(current *fakeSession) map[string]any {
 		"cursor":            map[string]any{"generation": current.generation, "sequence": current.sequence},
 		"pending_input_ids": []any{},
 		"output_boundaries": []any{},
+		"warnings":          append([]any{}, d.warnings...),
 	}
 }
 
@@ -629,9 +632,9 @@ func attachParams(session string) map[string]any {
 	return map[string]any{"sessionId": session, "cwd": workspace, "mcpServers": []any{}}
 }
 
-func (e *fakeEditor) newSession(cwd string) string {
+func (e *fakeEditor) newSession() string {
 	e.t.Helper()
-	result := e.result(e.request("session/new", map[string]any{"cwd": cwd, "mcpServers": []any{}}))
+	result := e.result(e.request("session/new", map[string]any{"cwd": workspace, "mcpServers": []any{}}))
 	return result["sessionId"].(string)
 }
 

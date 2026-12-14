@@ -99,6 +99,7 @@ func initialize(version string) sdk.InitializeResponse {
 
 type clientCapabilities struct {
 	compaction bool
+	notices    bool
 	plan       bool
 }
 
@@ -108,15 +109,24 @@ func decodeClientCapabilities(params json.RawMessage) clientCapabilities {
 			Plan    json.RawMessage `json:"plan"`
 			Session struct {
 				Compaction json.RawMessage `json:"compaction"`
+				Notices    json.RawMessage `json:"notices"`
 			} `json:"session"`
 		} `json:"clientCapabilities"`
 	}
 	if json.Unmarshal(params, &payload) != nil {
 		return clientCapabilities{}
 	}
-	advertised := payload.ClientCapabilities.Session.Compaction
-	plan := payload.ClientCapabilities.Plan
-	return clientCapabilities{plan: len(plan) > 0 && plan[0] == '{', compaction: len(advertised) > 0 && advertised[0] == '{'}
+	session := payload.ClientCapabilities.Session
+	return clientCapabilities{
+		plan:       advertised(payload.ClientCapabilities.Plan),
+		compaction: advertised(session.Compaction),
+		notices:    advertised(session.Notices),
+	}
+}
+
+// advertised is whether a capability is given as an object.
+func advertised(capability json.RawMessage) bool {
+	return len(capability) > 0 && capability[0] == '{'
 }
 
 func decodeParams(raw json.RawMessage, target any) error {

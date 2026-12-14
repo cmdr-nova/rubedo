@@ -71,9 +71,19 @@ func (s *session) chunk(kind updateKind, id, text string) {
 		}
 		if !s.seenMessages[id] {
 			s.seenMessages[id] = true
-			s.update(map[string]any{"sessionUpdate": strings.TrimSuffix(string(kind), "_chunk"), "messageId": id, "content": []any{}})
+			s.update(startedMessage(kind, id))
 		}
 	}
+	s.sendChunk(kind, id, text)
+}
+
+// startedMessage opens message id in v2, which sends a message before its
+// chunks.
+func startedMessage(kind updateKind, id string) map[string]any {
+	return map[string]any{"sessionUpdate": strings.TrimSuffix(string(kind), "_chunk"), "messageId": id, "content": []any{}}
+}
+
+func (s *session) sendChunk(kind updateKind, id, text string) {
 	if err := s.adapter.writer.enqueueText(textChunk{SessionID: s.id, Chunk: chunkOf(kind, id, text)}); err != nil {
 		s.adapter.cancel()
 	}
@@ -125,9 +135,13 @@ func (s *session) update(update any) {
 			update = map[string]any{"sessionUpdate": updateCommands, "availableCommands": commands}
 		}
 	}
-	if _, err := s.adapter.writer.enqueue(map[string]any{"jsonrpc": "2.0", "method": sdk.ClientMethodSessionUpdate, "params": map[string]any{"sessionId": s.id, "update": update}}, false); err != nil {
+	if _, err := s.adapter.writer.enqueue(s.updateMessage(update), false); err != nil {
 		s.adapter.cancel()
 	}
+}
+
+func (s *session) updateMessage(update any) map[string]any {
+	return map[string]any{"jsonrpc": "2.0", "method": sdk.ClientMethodSessionUpdate, "params": map[string]any{"sessionId": s.id, "update": update}}
 }
 
 func (s *session) durableMessage(event daemon.StreamEvent) {

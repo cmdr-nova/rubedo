@@ -56,9 +56,16 @@ type session struct {
 	mu              sync.Mutex
 	// compactionEnabled is whether the editor advertised compaction updates.
 	compactionEnabled bool
-	planUpdates       bool
-	v2                bool
-	replayV2          bool
+	// notices is whether the editor advertised notice updates.
+	notices bool
+	// warnings are the attach's, until the editor has been told them.
+	warnings []string
+	// heldNotes wait for the turn to end, for an editor without notices.
+	heldNotes    []heldNote
+	droppedNotes int
+	planUpdates  bool
+	v2           bool
+	replayV2     bool
 }
 
 func newSession(a *adapter, attachment protocol.ACPAttachment) *session {
@@ -73,6 +80,7 @@ func newSession(a *adapter, attachment protocol.ACPAttachment) *session {
 		lease:           attachment.Lease,
 		historyCutoff:   attachment.HistoryCutoff,
 		observedHistory: attachment.HistoryCutoff,
+		warnings:        attachment.Warnings,
 		reconciler:      newReconciler(),
 		watch:           a.watch,
 	}
@@ -385,6 +393,7 @@ func (s *session) runEffects(effects []effect) {
 	if s.observation == lost && len(s.held) > 0 {
 		s.rejectHeld(s.failure)
 	}
+	s.releaseNotes()
 }
 
 func (s *session) compactionID(event daemon.StreamEvent) string {
@@ -544,7 +553,102 @@ func (s *session) observeSessionEvent(event daemon.StreamEvent) bool {
 		s.compacted(event)
 		return true
 	}
+	if event.Type == daemon.EventNote && event.Origin == "daemon" {
+		s.notice(event.Text, fmt.Sprintf("acp-notice-%d", event.Sequence))
+		return true
+	}
 	return false
+}
+
+// notice tells the editor `text` the daemon says, such as that one of its MCP
+// servers did not start: as a notice when the editor presents them, else as
+// agent text under `id`, which ACP allows when a notice cannot be sent, held
+// while a turn runs so it never joins the reply.
+func (s *session) notice(text, id string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	if !s.notices && (s.active != nil || s.blocked()) {
+		s.holdNote(heldNote{id: id, text: text})
+		return
+	}
+	s.sendNotice(id, text)
+}
+
+// sendNotice queues a notice the editor may miss: an editor that stops
+// reading loses the oldest, then hears how many it lost, and never ends the
+// adapter. The text is a whole message, so v2 never needs to remember its id.
+func (s *session) sendNotice(id, text string) {
+	err := s.adapter.writer.enqueueNotice(func(dropped int) []any {
+		var messages []any
+		if dropped > 0 {
+			messages = s.noticeMessages(id+"-dropped", fmt.Sprintf("albedo dropped %d notices the editor had not read.", dropped))
+		}
+		return append(messages, s.noticeMessages(id, text)...)
+	})
+	if err != nil {
+		s.adapter.cancel()
+	}
+}
+
+func (s *session) noticeMessages(id, text string) []any {
+	if s.notices {
+		return []any{s.updateMessage(noticeUpdate{Kind: updateNotice, Severity: "info", Title: text})}
+	}
+	var messages []any
+	if s.v2 {
+		messages = append(messages, s.updateMessage(startedMessage(updateAgentChunk, id)))
+	}
+	return append(messages, s.updateMessage(chunkOf(updateAgentChunk, id, text)))
+}
+
+type heldNote struct{ id, text string }
+
+const maxHeldNotes = 16
+
+// holdNote keeps a note until the turn ends, once per text, dropping the
+// oldest past maxHeldNotes.
+func (s *session) holdNote(note heldNote) {
+	if slices.ContainsFunc(s.heldNotes, func(held heldNote) bool { return held.text == note.text }) {
+		return
+	}
+	if len(s.heldNotes) == maxHeldNotes {
+		s.heldNotes = slices.Delete(s.heldNotes, 0, 1)
+		s.droppedNotes++
+	}
+	s.heldNotes = append(s.heldNotes, note)
+}
+
+// releaseNotes sends the held notes once no turn or prompt is running.
+func (s *session) releaseNotes() {
+	if len(s.heldNotes) == 0 || s.active != nil || s.blocked() {
+		return
+	}
+	if s.droppedNotes > 0 {
+		s.sendNotice(s.heldNotes[0].id+"-dropped", fmt.Sprintf("albedo dropped %d earlier notes it held during the turn.", s.droppedNotes))
+	}
+	for _, note := range s.heldNotes {
+		s.sendNotice(note.id, note.text)
+	}
+	s.heldNotes, s.droppedNotes = nil, 0
+}
+
+// announceWarnings tells the editor what preparing the session warned about
+// when the attach replaced its MCP servers, before any live update: the
+// stream starts after the attach, so it never carries them.
+func (s *session) announceWarnings() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.announceWarningsLocked()
+}
+
+func (s *session) announceWarningsLocked() {
+	for i, warning := range s.warnings {
+		if warning = strings.TrimSpace(warning); warning != "" {
+			s.notice("Warning: "+warning, fmt.Sprintf("acp-attach-notice-%d-%d", s.cursor.Sequence, i))
+		}
+	}
+	s.warnings = nil
 }
 
 func (s *session) observeTurnEvent(event daemon.StreamEvent) {

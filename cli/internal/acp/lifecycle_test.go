@@ -23,6 +23,7 @@ type lifecycleBackend struct {
 
 	onResume   func(context.Context) error
 	releases   chan string
+	warnings   []string
 	deletes    chan string
 	releaseErr error
 	deleteErr  error
@@ -42,7 +43,7 @@ func (b *lifecycleBackend) Resume(ctx context.Context, id, _ string, _ []protoco
 			return protocol.ACPAttachment{}, err
 		}
 	}
-	return protocol.ACPAttachment{SessionID: id, Lease: protocol.ACPLease{HeartbeatMs: 60_000, LeaseMs: 120_000}}, nil
+	return protocol.ACPAttachment{SessionID: id, Lease: protocol.ACPLease{HeartbeatMs: 60_000, LeaseMs: 120_000}, Warnings: b.warnings}, nil
 }
 
 func (b *lifecycleBackend) Release(_ context.Context, id string) error {

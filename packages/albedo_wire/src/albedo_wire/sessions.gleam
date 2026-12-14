@@ -2207,7 +2207,7 @@ pub fn acp_env_variable_decoder() -> decode.Decoder(ACPEnvVariable) {
   })
 }
 
-/// Creates an ACP-owned session. The overlay is prepared strictly before the creation decision commits (any server failure rejects the creation with 409 mcp_overlay_failed); the durable ACP marker, the initial attachment for the Albedo-Attachment-Token header and the overlay are installed before the first session preparation. Resending the identical request under the same session ID is the recovery path; see robot-docs/acp.md.
+/// Creates an ACP-owned session. The overlay is prepared strictly before the creation decision commits (an invalid server definition rejects the creation with 409 mcp_overlay_failed; a server that does not open joins the session offline and is warned about); the durable ACP marker, the initial attachment for the Albedo-Attachment-Token header and the overlay are installed before the first session preparation. Resending the identical request under the same session ID is the recovery path; see robot-docs/acp.md.
 ///
 /// The `ACPSessionRequest` schema.
 pub type ACPSessionRequest {
@@ -2357,6 +2357,7 @@ pub type ACPAttachment {
     pending_input_ids: List(common.ID),
     output_boundaries: List(ACPOutputBoundary),
     history_cutoff: common.Counter,
+    warnings: List(String),
   )
 }
 
@@ -2381,6 +2382,7 @@ pub fn encode_acp_attachment(value: ACPAttachment) -> json.Json {
       "history_cutoff",
       common.encode_counter(value.history_cutoff),
     ),
+    albedo_wire.required("warnings", json.array(value.warnings, json.string)),
   ])
 }
 

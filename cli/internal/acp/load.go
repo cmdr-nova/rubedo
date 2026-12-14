@@ -129,6 +129,7 @@ func (s *session) load(message request) (failure error) {
 		return err
 	}
 	s.adapter.respond(message.ID, s.configResult(configOptions(s.settings)), nil)
+	s.announceWarningsLocked()
 	return s.drainBufferedLocked()
 }
 
@@ -421,6 +422,7 @@ func (a *adapter) buildReconnectedSession(attachment protocol.ACPAttachment, pri
 	current.cwd, current.servers = prior.cwd, prior.servers
 	current.settings = settings
 	current.compactionEnabled = prior.compactionEnabled
+	current.notices = prior.notices
 	current.planUpdates = prior.planUpdates
 	current.v2 = prior.v2
 	current.acceptedKeys = prior.acceptedKeys
@@ -453,6 +455,7 @@ func (s *session) finishReconnect() error {
 	if s.observation == lost {
 		return s.failure
 	}
+	s.announceWarningsLocked()
 	if err := s.drainBufferedLocked(); err != nil {
 		return err
 	}

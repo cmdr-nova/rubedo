@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"sync"
 
 	sdk "github.com/coder/acp-go-sdk"
@@ -13,6 +14,12 @@ import (
 const maxUnsent = 4 * 1024 * 1024
 
 const maxCoalescedBytes = 32 * 1024
+
+// Notices wait unsent within these bounds; past them the oldest is dropped.
+const (
+	maxQueuedNotices = 64
+	maxNoticeBytes   = 256 * 1024
+)
 
 type textChunk struct {
 	SessionID string
@@ -37,6 +44,7 @@ type queuedMessage struct {
 	chunk   *textChunk
 	barrier chan struct{}
 	data    []byte
+	notice  bool
 }
 
 type writer struct {
@@ -47,6 +55,11 @@ type writer struct {
 	queue  []queuedMessage
 	mu     sync.Mutex
 	unsent int
+	// notices and noticeBytes count the queued notices; dropped counts
+	// those dropped since a notice was last queued.
+	notices     int
+	noticeBytes int
+	dropped     int
 }
 
 func newWriter(output io.Writer) *writer {
@@ -119,6 +132,64 @@ func (w *writer) enqueueMessage(value any, barrier bool, chunk *textChunk) (<-ch
 	}
 	return item.barrier, nil
 }
+
+// enqueueNotice queues the messages build makes for a notice the editor may
+// miss, given how many notices were dropped since one was last queued. It
+// drops the oldest queued notice rather than fail, and returns only the
+// writer's failure.
+func (w *writer) enqueueNotice(build func(dropped int) []any) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.err != nil {
+		return w.err
+	}
+	for w.notices >= maxQueuedNotices {
+		w.dropOldestNotice()
+	}
+	reported := w.dropped
+	var data []byte
+	for _, value := range build(reported) {
+		line, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		data = append(append(data, line...), '\n')
+	}
+	for w.notices > 0 && w.noticeBytes+len(data) > maxNoticeBytes {
+		w.dropOldestNotice()
+	}
+	if len(data) > maxNoticeBytes || w.unsent+len(data) > maxUnsent {
+		w.dropped++
+		return nil
+	}
+	w.dropped -= reported
+	w.queue = append(w.queue, queuedMessage{data: data, notice: true})
+	w.unsent += len(data)
+	w.notices++
+	w.noticeBytes += len(data)
+	select {
+	case w.wake <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+// dropOldestNotice requires w.mu and a queued notice.
+func (w *writer) dropOldestNotice() {
+	index := slices.IndexFunc(w.queue, func(item queuedMessage) bool { return item.notice })
+	w.forgetNotice(w.queue[index])
+	w.unsent -= len(w.queue[index].data)
+	w.queue = slices.Delete(w.queue, index, index+1)
+	w.dropped++
+}
+
+func (w *writer) forgetNotice(item queuedMessage) {
+	if item.notice {
+		w.notices--
+		w.noticeBytes -= len(item.data)
+	}
+}
+
 func (w *writer) failure() error { w.mu.Lock(); defer w.mu.Unlock(); return w.err }
 func (w *writer) run(ctx context.Context) {
 	defer close(w.done)
@@ -147,6 +218,7 @@ func (w *writer) nextItem(ctx context.Context) (queuedMessage, bool) {
 			item := w.queue[0]
 			w.queue[0] = queuedMessage{}
 			w.queue = w.queue[1:]
+			w.forgetNotice(item)
 			w.mu.Unlock()
 			return item, true
 		}

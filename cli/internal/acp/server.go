@@ -402,6 +402,7 @@ func (a *adapter) buildAttachedSession(
 func (a *adapter) activateAttachedSession(message request, current *session, loading bool) {
 	a.mu.Lock()
 	current.compactionEnabled = a.capabilities.compaction
+	current.notices = a.capabilities.notices
 	current.planUpdates = a.v2 || a.capabilities.plan
 	a.sessions[current.id] = current
 	if loading {
@@ -418,6 +419,7 @@ func (a *adapter) activateAttachedSession(message request, current *session, loa
 		result.SessionID = current.id
 	}
 	a.respond(message.ID, result, nil)
+	current.announceWarnings()
 	current.start()
 	a.mu.Unlock()
 }

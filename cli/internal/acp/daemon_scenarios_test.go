@@ -61,7 +61,7 @@ func TestCancelledPromptAnswersCancelledWhenTheDaemonStops(t *testing.T) {
 	}
 	e := startEditor(t, d.start())
 	e.initialize()
-	session := e.newSession(workspace)
+	session := e.newSession()
 	pending := e.prompt(session, "hold through cancel")
 	e.waitUntil("the prompt's admission", func() bool { return d.count("PUT /sessions/"+session+"/inputs/") == 1 })
 	e.notify("session/cancel", map[string]any{"sessionId": session})
@@ -87,7 +87,7 @@ func TestPromptAfterAFailedReattachCarriesTheResumeRemedy(t *testing.T) {
 	d := newFakeDaemon(t)
 	e := startEditor(t, d.start())
 	e.initialize()
-	session := e.newSession(workspace)
+	session := e.newSession()
 	if reason := e.stopReason(e.response(e.prompt(session, "warm"))); reason != "end_turn" {
 		t.Fatalf("first prompt answered %q", reason)
 	}
@@ -127,7 +127,7 @@ func TestReconnectRequiresALoadAfterAnotherEditorChangedHistory(t *testing.T) {
 	connect := d.start()
 	first := startEditor(t, connect)
 	first.initialize()
-	session := first.newSession(workspace)
+	session := first.newSession()
 	first.waitUntil("the session stream", func() bool { return d.subscribed(session) })
 	// A daemon restart ends the stream of the idle session and its lease. A
 	// prompt sent before the adapter reads that loss is admitted to the dead
