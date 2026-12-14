@@ -397,11 +397,13 @@ fn encode_pair(name: String, value: String) -> json.Json {
   json.object([#("name", json.string(name)), #("value", json.string(value))])
 }
 
-/// The tables the configured MCP extension keeps. The editor extension
-/// shares the directory and keeps nothing.
+/// The tables the configured MCP extension keeps, an editor's subscriptions
+/// in tables of their own. The editor extension shares the directory and
+/// keeps nothing.
 pub const tables = [
   "mcp_catalogues", "mcp_channel_subscriptions", "mcp_event_subscriptions",
-  "mcp_resource_subscriptions",
+  "mcp_resource_subscriptions", "mcp_editor_channel_subscriptions",
+  "mcp_editor_event_subscriptions", "mcp_editor_resource_subscriptions",
 ]
 
 /// The last catalogue each server answered, under the fingerprint of the

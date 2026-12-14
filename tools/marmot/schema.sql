@@ -315,6 +315,44 @@ CREATE TABLE mcp_channel_subscriptions (
  created_at INTEGER NOT NULL,
  PRIMARY KEY(session, server)
 ) WITHOUT ROWID;
+CREATE TABLE mcp_editor_channel_subscriptions (
+ session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ server TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'connecting' CHECK(status IN ('connecting','listening','unavailable')),
+ detail TEXT,
+ created_at INTEGER NOT NULL,
+ PRIMARY KEY(session, server)
+) WITHOUT ROWID;
+CREATE TABLE mcp_editor_event_subscriptions (
+ id TEXT PRIMARY KEY,
+ session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ server TEXT NOT NULL,
+ fingerprint TEXT NOT NULL,
+ name TEXT NOT NULL,
+ arguments TEXT NOT NULL,
+ cursor TEXT,
+ max_age_ms INTEGER,
+ next_at INTEGER NOT NULL,
+ failures INTEGER NOT NULL DEFAULT 0 CHECK(failures >= 0),
+ status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','paused')),
+ detail TEXT,
+ truncated INTEGER NOT NULL DEFAULT 0 CHECK(truncated IN (0,1)),
+ seen TEXT NOT NULL DEFAULT '[]',
+ seen_bytes INTEGER NOT NULL DEFAULT 2 CHECK(seen_bytes >= 0),
+ created_at INTEGER NOT NULL,
+ filtered INTEGER NOT NULL DEFAULT 0 CHECK(filtered IN (0,1)),
+ filter TEXT,
+ pending TEXT
+);
+CREATE TABLE mcp_editor_resource_subscriptions (
+ session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ server TEXT NOT NULL,
+ uri TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'connecting' CHECK(status IN ('connecting','listening','unavailable')),
+ detail TEXT,
+ created_at INTEGER NOT NULL,
+ PRIMARY KEY(session, server, uri)
+) WITHOUT ROWID;
 CREATE TABLE mcp_event_subscriptions (
  id TEXT PRIMARY KEY,
  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -681,6 +719,8 @@ CREATE INDEX mail_outgoing ON mail(sender,recipient,created_at);
 CREATE INDEX mail_waiting ON mail(recipient,position) WHERE
 delivered_at IS NULL AND dropped_at IS NULL
 ;
+CREATE INDEX mcp_editor_event_subscriptions_due ON mcp_editor_event_subscriptions(status,next_at);
+CREATE INDEX mcp_editor_event_subscriptions_session ON mcp_editor_event_subscriptions(session);
 CREATE INDEX mcp_event_subscriptions_due ON mcp_event_subscriptions(status,next_at);
 CREATE INDEX mcp_event_subscriptions_session ON mcp_event_subscriptions(session);
 CREATE INDEX mcp_resource_subscriptions_server ON mcp_resource_subscriptions(server, uri);
@@ -787,6 +827,20 @@ CREATE TRIGGER kernel_records_update INSTEAD OF UPDATE ON kernel_records BEGIN
 CREATE TRIGGER link_revision_delete AFTER DELETE ON workspace_links BEGIN UPDATE link_revision_clock SET value=value+1 WHERE id=1; INSERT OR REPLACE INTO link_revisions SELECT workspace,(SELECT value FROM link_revision_clock WHERE id=1) FROM workspace_links WHERE grp=OLD.grp; INSERT OR REPLACE INTO link_revisions VALUES(OLD.workspace,(SELECT value FROM link_revision_clock WHERE id=1)); END;
 CREATE TRIGGER link_revision_insert AFTER INSERT ON workspace_links BEGIN UPDATE link_revision_clock SET value=value+1 WHERE id=1; INSERT OR REPLACE INTO link_revisions SELECT workspace,(SELECT value FROM link_revision_clock WHERE id=1) FROM workspace_links WHERE grp=NEW.grp; END;
 CREATE TRIGGER link_revision_update AFTER UPDATE OF grp ON workspace_links BEGIN UPDATE link_revision_clock SET value=value+1 WHERE id=1; INSERT OR REPLACE INTO link_revisions SELECT workspace,(SELECT value FROM link_revision_clock WHERE id=1) FROM workspace_links WHERE grp IN (OLD.grp,NEW.grp); END;
+CREATE TRIGGER mcp_editor_event_subscriptions_capacity
+BEFORE INSERT ON mcp_editor_event_subscriptions
+WHEN (SELECT count(*) FROM mcp_event_subscriptions) + (SELECT count(*) FROM mcp_editor_event_subscriptions) >= 4096
+  OR (SELECT count(*) FROM mcp_event_subscriptions WHERE session=NEW.session) + (SELECT count(*) FROM mcp_editor_event_subscriptions WHERE session=NEW.session) >= 1024
+BEGIN
+ SELECT RAISE(ABORT, 'MCP Events stored subscription capacity exceeded');
+END;
+CREATE TRIGGER mcp_editor_resource_subscriptions_capacity
+BEFORE INSERT ON mcp_editor_resource_subscriptions
+WHEN (SELECT count(*) FROM mcp_resource_subscriptions) + (SELECT count(*) FROM mcp_editor_resource_subscriptions) >= 4096
+  OR (SELECT count(*) FROM mcp_resource_subscriptions WHERE session=NEW.session) + (SELECT count(*) FROM mcp_editor_resource_subscriptions WHERE session=NEW.session) >= 64
+BEGIN
+ SELECT RAISE(ABORT, 'MCP resource subscription capacity exceeded');
+END;
 CREATE TRIGGER mcp_event_subscriptions_capacity
 BEFORE INSERT ON mcp_event_subscriptions
 WHEN (SELECT count(*) FROM mcp_event_subscriptions) >= 4096

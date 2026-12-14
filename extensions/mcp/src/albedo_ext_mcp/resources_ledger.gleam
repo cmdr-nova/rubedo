@@ -18,7 +18,9 @@ import gleam/list
 import gleam/option.{type Option}
 import gleam/result
 
-pub const tables = ["mcp_resource_subscriptions"]
+pub const tables = [
+  "mcp_resource_subscriptions", "mcp_editor_resource_subscriptions",
+]
 
 /// Resources one session may watch.
 pub const per_session = 64

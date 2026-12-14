@@ -27,7 +27,7 @@ import gleam/result
 import gleam/string
 import sqlight
 
-pub const tables = ["mcp_event_subscriptions"]
+pub const tables = ["mcp_event_subscriptions", "mcp_editor_event_subscriptions"]
 
 pub type Limits {
   Limits(per_session: Int, overall: Int)

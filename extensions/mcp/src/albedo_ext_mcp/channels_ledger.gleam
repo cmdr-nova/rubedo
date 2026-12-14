@@ -16,7 +16,9 @@ import gleam/option.{type Option}
 import gleam/result
 import sqlight
 
-pub const tables = ["mcp_channel_subscriptions"]
+pub const tables = [
+  "mcp_channel_subscriptions", "mcp_editor_channel_subscriptions",
+]
 
 /// Channel servers one session may listen to.
 pub const per_session = 16
