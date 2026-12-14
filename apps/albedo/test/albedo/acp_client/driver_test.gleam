@@ -128,6 +128,7 @@ fn play(
         token: "tok",
         server: "albedo",
         model: "peer",
+        pictures: False,
         prompt: [wire.Text(prompt)],
         tools: ToolStep(
           host:,

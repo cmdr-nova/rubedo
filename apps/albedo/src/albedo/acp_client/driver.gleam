@@ -6,6 +6,7 @@
 import albedo/acp_client/bridge
 import albedo/acp_client/connection.{type Connection}
 import albedo/acp_client/jsonrpc
+import albedo/acp_client/prompt
 import albedo/acp_client/wire
 import albedo/history/conversation
 import albedo/model_loop/loop.{type Failure, ModelStopped, RunFailed}
@@ -54,6 +55,8 @@ pub type AgentTurn {
     /// The name the agent knows albedo's MCP server by.
     server: String,
     model: String,
+    /// Whether the agent takes pictures in a prompt.
+    pictures: Bool,
     prompt: List(wire.Block),
     /// The turn's commit, publish, kernel and progress callbacks.
     tools: ToolStep,
@@ -111,7 +114,7 @@ pub fn run(turn: AgentTurn) -> Result(Option(String), Failure) {
       turn:,
       events:,
       calls:,
-      latest: prompt(turn, turn.prompt),
+      latest: send(turn, turn.prompt),
       step: 0,
       text: "",
       thinking: "",
@@ -124,7 +127,7 @@ pub fn run(turn: AgentTurn) -> Result(Option(String), Failure) {
   outcome
 }
 
-fn prompt(turn: AgentTurn, blocks: List(wire.Block)) -> connection.Reply {
+fn send(turn: AgentTurn, blocks: List(wire.Block)) -> connection.Reply {
   connection.call(
     turn.agent,
     wire.prompt_method,
@@ -532,17 +535,9 @@ fn steered(state: State) -> Result(State, Failure) {
   use #(_, inputs) <- result.map(
     state.turn.drain_steering() |> result.map_error(RunFailed),
   )
-  case list.flat_map(inputs, blocks) {
+  case prompt.blocks(inputs, state.turn.pictures) {
     [] -> state
-    blocks -> State(..state, latest: prompt(state.turn, blocks))
-  }
-}
-
-fn blocks(input: types.Input) -> List(wire.Block) {
-  case input {
-    types.User(text) -> [wire.Text(text)]
-    types.UserImage(text, _) -> [wire.Text(text)]
-    types.Assistant(_) | types.ToolOutput(..) | types.Replay(_) -> []
+    blocks -> State(..state, latest: send(state.turn, blocks))
   }
 }
 

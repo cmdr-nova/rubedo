@@ -88,6 +88,7 @@ pub fn main() -> Nil {
         token:,
         server: "albedo",
         model: "gemini-4-hydrogen",
+        pictures: False,
         prompt: [
           wire.Text(
             "Use the albedo python tool to compute 6*7 with print, then tell me the number in one short sentence.",
