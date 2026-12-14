@@ -62,12 +62,14 @@ pub fn protected_resource(
     protocol.resource_metadata_locations(targets.url(server))
     |> result.replace_error(Broken),
   )
+  // RFC 9728 section 2: `resource` is required.
   let names_servers = fn(document) {
     result.is_ok(protocol.decode_field(
       document,
       "authorization_servers",
       decode.list(decode.dynamic),
     ))
+    && protocol.text(document, "resource") != None
   }
   let missing = Failed("the server publishes no protected resource metadata")
   case decode.run(named, decode.string) {

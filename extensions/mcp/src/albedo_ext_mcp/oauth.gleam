@@ -492,10 +492,7 @@ pub fn discover(home: String, name: String) -> Result(Plan, String) {
     let named = protocol.field(saved, "resourceMetadata")
     use found <- result.try(discovery.protected_resource(server, named))
     let resource = option.unwrap(found, dict.new())
-    use parameter <- result.try(resource_parameter(
-      url,
-      protocol.field(resource, "resource"),
-    ))
+    use parameter <- result.try(resource_parameter(url, found))
     use #(issuer, metadata) <- result.try(discovery.authorization_server(
       server,
       found,
@@ -565,28 +562,28 @@ fn http_server_decoder() -> decode.Decoder(#(String, Bool, Option(String))) {
   }
 }
 
-/// The resource parameter: the metadata's `resource` when the server URL is
-/// it or lies under it (RFC 9728 section 3.3), else the server URL.
+/// The resource parameter: for a server that publishes no resource
+/// metadata, its URL; else the metadata's `resource` when the server URL is
+/// it or lies under it (RFC 9728 section 3.3).
 fn resource_parameter(
   url: String,
-  resource: Dynamic,
+  found: Option(Object),
 ) -> Result(String, Failure) {
-  case resource == term.json_null(), decode.run(resource, decode.string) {
-    True, _ -> protocol.canonical(url) |> result.replace_error(Broken)
-    _, Ok(resource) -> {
+  use server <- result.try(
+    protocol.canonical(url) |> result.replace_error(Broken),
+  )
+  case option.map(found, protocol.text(_, "resource")) {
+    None -> Ok(server)
+    Some(Some(resource)) -> {
       use canonical_resource <- result.try(
         protocol.canonical(resource) |> result.replace_error(Broken),
-      )
-      use server <- result.try(
-        protocol.canonical(url) |> result.replace_error(Broken),
       )
       case protocol.within(server, canonical_resource) {
         True -> Ok(canonical_resource)
         False -> Error(Failed("the server's metadata names another resource"))
       }
     }
-    _, Error(_) ->
-      Error(Failed("the server's metadata names no valid resource"))
+    Some(None) -> Error(Failed("the server's metadata names no valid resource"))
   }
 }
 

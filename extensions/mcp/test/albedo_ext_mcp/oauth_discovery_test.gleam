@@ -52,6 +52,9 @@ type Answer {
   Resource
   /// A JSON object that names no authorization server.
   Unnamed
+  /// Protected resource metadata naming the authorization server at
+  /// `<origin>/as` but no `resource`, which RFC 9728 section 2 requires.
+  Anonymous
   /// Authorization server metadata for the origin, with its endpoints under
   /// `<origin>/oauth`.
   Metadata
@@ -70,7 +73,7 @@ type Outcome {
 pub fn a_sign_in_goes_where_the_well_known_answers_send_it_test_() -> albedo_property.Timed {
   use <- albedo_property.within(120)
   use server <- with_server
-  let resource_answers = [Missing, Denied, Page, Resource, Unnamed]
+  let resource_answers = [Missing, Denied, Page, Resource, Unnamed, Anonymous]
   let cases = {
     use path <- list.flat_map(resource_answers)
     use root <- list.flat_map(resource_answers)
@@ -103,10 +106,14 @@ pub fn a_sign_in_goes_where_the_well_known_answers_send_it_test_() -> albedo_pro
 pub fn named_metadata_that_is_not_there_is_never_fallen_back_from_test() -> Nil {
   use server <- with_server
   let outcomes =
-    list.map([Missing, Denied, Page, Failing, Unnamed, Resource], fn(named) {
-      sign_in_named(server, [#(named_path, answer(server, named))])
-    })
-  assert outcomes == [Refused, Refused, Refused, Refused, Refused, Named]
+    list.map(
+      [Missing, Denied, Page, Failing, Unnamed, Anonymous, Resource],
+      fn(named) {
+        sign_in_named(server, [#(named_path, answer(server, named))])
+      },
+    )
+  assert outcomes
+    == [Refused, Refused, Refused, Refused, Refused, Refused, Named]
 }
 
 /// Only a server whose settings pin 2025-03-26 or 2024-11-05 signs in at
@@ -555,6 +562,12 @@ fn answer(server: Server, answer: Answer) -> Json {
     Unnamed -> #(
       200,
       json.object([#("resource", json.string(origin <> "/mcp"))]),
+    )
+    Anonymous -> #(
+      200,
+      json.object([
+        #("authorization_servers", json.array([origin <> "/as"], json.string)),
+      ]),
     )
     Metadata -> #(200, metadata(origin, origin <> "/oauth"))
     Stranger -> #(200, metadata("https://stranger.example", origin <> "/oauth"))
