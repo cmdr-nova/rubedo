@@ -1,0 +1,478 @@
+//// Agent Client Protocol v1 as albedo's client uses it: the params it sends,
+//// and typed readings of what an agent answers and reports. Fields an agent
+//// may omit read as absent instead of failing the message.
+
+import albedo_json
+import gleam/dynamic/decode.{type Decoder}
+import gleam/json.{type Json}
+import gleam/option.{type Option, None, Some}
+
+pub const protocol_version = 1
+
+pub const initialize_method = "initialize"
+
+pub const new_session_method = "session/new"
+
+pub const prompt_method = "session/prompt"
+
+pub const cancel_method = "session/cancel"
+
+pub const set_option_method = "session/set_config_option"
+
+pub const update_method = "session/update"
+
+pub const permission_method = "session/request_permission"
+
+/// What an agent said about itself answering `initialize`.
+pub type Agent {
+  Agent(
+    protocol: Int,
+    name: String,
+    version: String,
+    /// Whether `session/new` takes an HTTP MCP server.
+    http_mcp: Bool,
+    /// Whether `session/new` takes `_meta.antigravity.systemPrompt.append`.
+    appends_system_prompt: Bool,
+    resumes: Bool,
+    forks: Bool,
+    auth_methods: List(String),
+  )
+}
+
+/// `initialize` params. The client serves no file or terminal requests, so
+/// the agent keeps its own readers and editors.
+pub fn initialize(client_version: String) -> Json {
+  json.object([
+    #("protocolVersion", json.int(protocol_version)),
+    #(
+      "clientCapabilities",
+      json.object([
+        #(
+          "fs",
+          json.object([
+            #("readTextFile", json.bool(False)),
+            #("writeTextFile", json.bool(False)),
+          ]),
+        ),
+        #("terminal", json.bool(False)),
+      ]),
+    ),
+    #(
+      "clientInfo",
+      json.object([
+        #("name", json.string("albedo")),
+        #("title", json.string("Albedo")),
+        #("version", json.string(client_version)),
+      ]),
+    ),
+  ])
+}
+
+pub fn agent() -> Decoder(Agent) {
+  let capability = fn(path) {
+    decode.optionally_at(
+      ["agentCapabilities", ..path],
+      False,
+      decode.one_of(decode.bool, [decode.success(True)]),
+    )
+  }
+  use protocol <- decode.field("protocolVersion", decode.int)
+  use name <- decode.then(decode.optionally_at(
+    ["agentInfo", "name"],
+    "",
+    decode.string,
+  ))
+  use version <- decode.then(decode.optionally_at(
+    ["agentInfo", "version"],
+    "",
+    decode.string,
+  ))
+  use http_mcp <- decode.then(capability(["mcpCapabilities", "http"]))
+  use appends_system_prompt <- decode.then(
+    capability(["_meta", "antigravity", "systemPrompt", "append"]),
+  )
+  use resumes <- decode.then(capability(["sessionCapabilities", "resume"]))
+  use forks <- decode.then(capability(["sessionCapabilities", "fork"]))
+  use auth_methods <- decode.optional_field(
+    "authMethods",
+    [],
+    decode.list(decode.at(["id"], decode.string)),
+  )
+  decode.success(Agent(
+    protocol:,
+    name:,
+    version:,
+    http_mcp:,
+    appends_system_prompt:,
+    resumes:,
+    forks:,
+    auth_methods:,
+  ))
+}
+
+/// An MCP server a new session is given.
+pub type McpServer {
+  HttpMcp(name: String, url: String, headers: List(#(String, String)))
+}
+
+/// `session/new` params. `append` is system prompt text for an agent whose
+/// `appends_system_prompt` is true; pass None to any other.
+pub fn new_session(
+  cwd: String,
+  servers: List(McpServer),
+  append: Option(String),
+) -> Json {
+  let meta = case append {
+    None -> []
+    Some(text) -> [
+      #(
+        "_meta",
+        json.object([
+          #(
+            "antigravity",
+            json.object([
+              #("systemPrompt", json.object([#("append", json.string(text))])),
+            ]),
+          ),
+        ]),
+      ),
+    ]
+  }
+  json.object([
+    #("cwd", json.string(cwd)),
+    #("mcpServers", json.array(servers, mcp_server)),
+    ..meta
+  ])
+}
+
+fn mcp_server(server: McpServer) -> Json {
+  let HttpMcp(name, url, headers) = server
+  json.object([
+    #("type", json.string("http")),
+    #("name", json.string(name)),
+    #("url", json.string(url)),
+    #(
+      "headers",
+      json.array(headers, fn(header) {
+        json.object([
+          #("name", json.string(header.0)),
+          #("value", json.string(header.1)),
+        ])
+      }),
+    ),
+  ])
+}
+
+pub type Choice {
+  Choice(value: String, name: String)
+}
+
+/// A setting the agent offers for a session, such as its model.
+pub type ConfigOption {
+  ConfigOption(
+    id: String,
+    name: String,
+    category: String,
+    current: String,
+    choices: List(Choice),
+  )
+}
+
+pub type Opened {
+  Opened(session: String, options: List(ConfigOption))
+}
+
+pub fn opened() -> Decoder(Opened) {
+  use session <- decode.field("sessionId", decode.string)
+  use options <- decode.then(options())
+  decode.success(Opened(session, options))
+}
+
+/// The `configOptions` of a `session/new` or `session/set_config_option`
+/// result, or of a `config_option_update`; empty when the agent sent none.
+pub fn options() -> Decoder(List(ConfigOption)) {
+  decode.optionally_at(["configOptions"], [], decode.list(config_option()))
+}
+
+fn config_option() -> Decoder(ConfigOption) {
+  use id <- decode.field("id", decode.string)
+  use name <- decode.optional_field("name", id, decode.string)
+  use category <- decode.optional_field("category", "", decode.string)
+  use current <- decode.optional_field("currentValue", "", decode.string)
+  use choices <- decode.optional_field("options", [], decode.list(choice()))
+  decode.success(ConfigOption(id, name, category, current, choices))
+}
+
+fn choice() -> Decoder(Choice) {
+  use value <- decode.field("value", decode.string)
+  use name <- decode.optional_field("name", value, decode.string)
+  decode.success(Choice(value, name))
+}
+
+/// One block of a prompt. `data` is base64.
+pub type Block {
+  Text(String)
+  Image(mime_type: String, data: String)
+}
+
+pub fn prompt(session: String, blocks: List(Block)) -> Json {
+  json.object([
+    #("sessionId", json.string(session)),
+    #("prompt", json.array(blocks, block)),
+  ])
+}
+
+fn block(block: Block) -> Json {
+  case block {
+    Text(text) ->
+      json.object([#("type", json.string("text")), #("text", json.string(text))])
+    Image(mime_type, data) ->
+      json.object([
+        #("type", json.string("image")),
+        #("mimeType", json.string(mime_type)),
+        #("data", json.string(data)),
+      ])
+  }
+}
+
+pub type StopReason {
+  EndTurn
+  MaxTokens
+  MaxTurnRequests
+  Refusal
+  Cancelled
+  OtherStop(String)
+}
+
+/// Tokens of one prompt's requests, as the agent counted them.
+pub type Usage {
+  Usage(
+    input: Int,
+    output: Int,
+    cached_read: Int,
+    cached_write: Int,
+    thought: Int,
+  )
+}
+
+pub type Stopped {
+  Stopped(reason: StopReason, usage: Option(Usage))
+}
+
+pub fn stopped() -> Decoder(Stopped) {
+  use name <- decode.field("stopReason", decode.string)
+  use usage <- decode.optional_field("usage", None, decode.optional(usage()))
+  decode.success(Stopped(
+    case name {
+      "end_turn" -> EndTurn
+      "max_tokens" -> MaxTokens
+      "max_turn_requests" -> MaxTurnRequests
+      "refusal" -> Refusal
+      "cancelled" -> Cancelled
+      other -> OtherStop(other)
+    },
+    usage,
+  ))
+}
+
+fn usage() -> Decoder(Usage) {
+  let count = fn(name, next) {
+    decode.optional_field(name, 0, decode.int, next)
+  }
+  use input <- count("inputTokens")
+  use output <- count("outputTokens")
+  use cached_read <- count("cachedReadTokens")
+  use cached_write <- count("cachedWriteTokens")
+  use thought <- count("thoughtTokens")
+  decode.success(Usage(input, output, cached_read, cached_write, thought))
+}
+
+/// `session/cancel` notification params.
+pub fn cancel(session: String) -> Json {
+  json.object([#("sessionId", json.string(session))])
+}
+
+pub fn set_option(session: String, option: String, value: String) -> Json {
+  json.object([
+    #("sessionId", json.string(session)),
+    #("configId", json.string(option)),
+    #("value", json.string(value)),
+  ])
+}
+
+pub type ToolStatus {
+  Pending
+  InProgress
+  Completed
+  Failed
+}
+
+/// A tool call as one update describes it. Only `id` is always present: a
+/// later update repeats or adds fields. `input` and `output` are JSON text,
+/// except an output the agent sent as a string, which is that string.
+pub type ToolCall {
+  ToolCall(
+    id: String,
+    name: Option(String),
+    title: Option(String),
+    kind: Option(String),
+    status: Option(ToolStatus),
+    input: Option(String),
+    output: Option(String),
+    /// The text blocks of its content.
+    text: List(String),
+  )
+}
+
+pub type Update {
+  MessageChunk(text: String)
+  ThoughtChunk(text: String)
+  ToolCalled(ToolCall)
+  ToolChanged(ToolCall)
+  /// Tokens the conversation holds, and the window it fills.
+  ContextUsed(used: Int, size: Int)
+  OptionsChanged(List(ConfigOption))
+  Titled(String)
+  /// An update this client does not read, by its `sessionUpdate` name.
+  Unread(kind: String)
+}
+
+/// The session and update of `session/update` params.
+pub fn update() -> Decoder(#(String, Update)) {
+  use session <- decode.field("sessionId", decode.string)
+  use update <- decode.field("update", {
+    use kind <- decode.field("sessionUpdate", decode.string)
+    case kind {
+      "agent_message_chunk" -> chunk(kind) |> decode.map(read(_, MessageChunk))
+      "agent_thought_chunk" -> chunk(kind) |> decode.map(read(_, ThoughtChunk))
+      "tool_call" -> tool_call() |> decode.map(ToolCalled)
+      "tool_call_update" -> tool_call() |> decode.map(ToolChanged)
+      "usage_update" -> {
+        use used <- decode.optional_field("used", 0, decode.int)
+        use size <- decode.optional_field("size", 0, decode.int)
+        decode.success(ContextUsed(used, size))
+      }
+      "config_option_update" -> options() |> decode.map(OptionsChanged)
+      "session_info_update" -> {
+        use title <- decode.optional_field("title", "", decode.string)
+        decode.success(Titled(title))
+      }
+      other -> decode.success(Unread(other))
+    }
+  })
+  decode.success(#(session, update))
+}
+
+/// A chunk's text, or the kind of a chunk that carries something else.
+fn chunk(kind: String) -> Decoder(Result(String, String)) {
+  decode.optionally_at(
+    ["content", "text"],
+    Error(kind),
+    decode.string |> decode.map(Ok),
+  )
+}
+
+fn read(
+  chunk: Result(String, String),
+  as_update: fn(String) -> Update,
+) -> Update {
+  case chunk {
+    Ok(text) -> as_update(text)
+    Error(kind) -> Unread(kind)
+  }
+}
+
+fn tool_call() -> Decoder(ToolCall) {
+  let text = fn(name, next) {
+    decode.optional_field(name, None, decode.optional(decode.string), next)
+  }
+  use id <- decode.field("toolCallId", decode.string)
+  use name <- text("name")
+  use title <- text("title")
+  use kind <- text("kind")
+  use status <- text("status")
+  use input <- decode.optional_field("rawInput", None, json_text())
+  use output <- decode.optional_field("rawOutput", None, json_text())
+  use content <- decode.optional_field(
+    "content",
+    [],
+    decode.list(decode.optionally_at(
+      ["content", "text"],
+      None,
+      decode.string |> decode.map(Some),
+    )),
+  )
+  decode.success(ToolCall(
+    id:,
+    name:,
+    title:,
+    kind:,
+    status: option.then(status, fn(status) {
+      case status {
+        "pending" -> Some(Pending)
+        "in_progress" -> Some(InProgress)
+        "completed" -> Some(Completed)
+        "failed" -> Some(Failed)
+        _ -> None
+      }
+    }),
+    input:,
+    output:,
+    text: option.values(content),
+  ))
+}
+
+/// A JSON value as text: a string as it is, anything else re-encoded, and
+/// null as absent.
+fn json_text() -> Decoder(Option(String)) {
+  decode.one_of(decode.string |> decode.map(Some), [
+    decode.optional(decode.dynamic)
+    |> decode.map(option.map(_, albedo_json.encode)),
+  ])
+}
+
+pub type PermissionOption {
+  PermissionOption(id: String, name: String, kind: String)
+}
+
+/// The agent asking whether a tool call may run.
+pub type Permission {
+  Permission(session: String, call: ToolCall, options: List(PermissionOption))
+}
+
+/// `session/request_permission` params.
+pub fn permission() -> Decoder(Permission) {
+  use session <- decode.field("sessionId", decode.string)
+  use call <- decode.field("toolCall", tool_call())
+  use options <- decode.optional_field(
+    "options",
+    [],
+    decode.list({
+      use id <- decode.field("optionId", decode.string)
+      use name <- decode.optional_field("name", id, decode.string)
+      use kind <- decode.optional_field("kind", "", decode.string)
+      decode.success(PermissionOption(id, name, kind))
+    }),
+  )
+  decode.success(Permission(session, call, options))
+}
+
+/// The answer that picks one of a permission request's options.
+pub fn selected(option: String) -> Json {
+  json.object([
+    #(
+      "outcome",
+      json.object([
+        #("outcome", json.string("selected")),
+        #("optionId", json.string(option)),
+      ]),
+    ),
+  ])
+}
+
+/// The answer to a permission request whose turn was cancelled.
+pub fn cancelled() -> Json {
+  json.object([
+    #("outcome", json.object([#("outcome", json.string("cancelled"))])),
+  ])
+}

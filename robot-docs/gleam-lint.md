@@ -923,16 +923,16 @@ module.
 
 Subsystems are ordered into eight tiers (0 through 7):
 
-| Tier | Subsystems                                                               | Allowed core imports                              |
-| ---- | ------------------------------------------------------------------------ | ------------------------------------------------- |
-| 0    | `generated`                                                              | Same subsystem only (no other `albedo/*` imports) |
-| 1    | `refusal`, `network`, `accounts`                                         | Same subsystem and tier 0 (no peer cross-imports) |
-| 2    | `settings`, `usage`, `storage`, `attachments`, `workspace`               | Tiers 0–2                                         |
-| 3    | `kernel`, `commands`, `history`, `observation`, `acp`                    | Tiers 0–3                                         |
-| 4    | `composition`, `context`, `model_loop`, `runtime`, `session`, `transfer` | Tiers 0–4                                         |
-| 5    | `http`                                                                   | Tiers 0–5                                         |
-| 6    | `lifecycle`                                                              | Tiers 0–6                                         |
-| 7    | `albedo` (exact root CLI entrypoint only, not `albedo/albedo/*`)         | Tiers 0–7                                         |
+| Tier | Subsystems                                                                             | Allowed core imports                              |
+| ---- | -------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| 0    | `generated`                                                                            | Same subsystem only (no other `albedo/*` imports) |
+| 1    | `refusal`, `network`, `accounts`                                                       | Same subsystem and tier 0 (no peer cross-imports) |
+| 2    | `settings`, `usage`, `storage`, `attachments`, `workspace`                             | Tiers 0–2                                         |
+| 3    | `kernel`, `commands`, `history`, `observation`, `acp`                                  | Tiers 0–3                                         |
+| 4    | `acp_client`, `composition`, `context`, `model_loop`, `runtime`, `session`, `transfer` | Tiers 0–4                                         |
+| 5    | `http`                                                                                 | Tiers 0–5                                         |
+| 6    | `lifecycle`                                                                            | Tiers 0–6                                         |
+| 7    | `albedo` (exact root CLI entrypoint only, not `albedo/albedo/*`)                       | Tiers 0–7                                         |
 
 Three hard boundaries have zero exceptions (not even via `edges`):
 
