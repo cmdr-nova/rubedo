@@ -89,6 +89,7 @@ pub fn isolated() -> Nil {
   let assert Ok(plain) = profiles.named(home, "plain")
   let whole =
     AgentChoice(
+      command: ["sh", "-c", "exit 0"],
       executable: sh,
       arguments: ["-c", "exit 0"],
       environment: [#("KEY", "from-the-daemon"), #("LEVEL", "debug")],

@@ -2,6 +2,8 @@
 
 import albedo_sdk/session_info
 
+import albedo/acp_client/offers
+import albedo/acp_client/wire
 import albedo/composition/selection
 import albedo/history/conversation
 import albedo/refusal.{type Refusal}
@@ -168,9 +170,36 @@ pub fn runs_agent(
   |> result.unwrap(False)
 }
 
+/// What the agent of `profile` offers a model picker: what it reported the
+/// last time a conversation opened on the profile, and until one has, the
+/// ids the profile's `agent.models` lists. None for a profile no installed
+/// extension runs through an agent.
+pub fn agent_offers(
+  host: runtime.Runtime,
+  home: String,
+  profile: configuration.Provider,
+) -> option.Option(offers.Offers) {
+  use agent <- option.then(profile.agent)
+  use _ <- option.map(extension.agent_launch(
+    runtime.installed(host),
+    profile.extension,
+  ))
+  offers.read(home, profile.name, agent.command)
+  |> option.lazy_unwrap(fn() {
+    offers.Offers(
+      command: agent.command,
+      models: list.map(agent.models, fn(id) { wire.Choice(id, id) }),
+      levels: dict.new(),
+    )
+  })
+}
+
 /// The external agent that runs a session's turns, as its profile names it.
 pub type AgentChoice {
   AgentChoice(
+    /// The profile's command as it is saved, which names the agent among
+    /// those a profile has had (`offers`).
+    command: List(String),
     /// The path of the agent's program.
     executable: String,
     arguments: List(String),
@@ -212,17 +241,6 @@ pub fn configured_agent(
     option.None -> Ok(option.None)
     option.Some(launch) -> {
       use fallback <- result.try(agent_fallback(host, home, profile))
-      use effort <- result.map(
-        runtime.resolve_effort(
-          host,
-          home,
-          profile.name,
-          profile.extension,
-          info.model,
-          info.effort,
-        )
-        |> result.map_error(runtime.effort_error_text),
-      )
       let accepted =
         runtime.profile_efforts(
           host,
@@ -231,7 +249,21 @@ pub fn configured_agent(
           profile.extension,
           info.model,
         )
+      // An agent's default level is its own, whatever a catalog says of a
+      // model another provider serves under the same id.
+      use effort <- result.map(
+        runtime.decide_effort(
+          info.effort,
+          profile.effort,
+          fn() { accepted },
+          fn() { option.None },
+          profile.extension,
+        )
+        |> result.map_error(runtime.effort_error_text),
+      )
       option.Some(AgentChoice(
+        command: option.map(profile.agent, fn(agent) { agent.command })
+          |> option.unwrap([]),
         executable: launch.executable,
         arguments: launch.arguments,
         environment: launch.environment,

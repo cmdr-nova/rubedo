@@ -20,6 +20,7 @@ import albedo/session
 import albedo/session/session_activity
 import albedo/session/session_configuration as config
 import albedo/session/session_fixture
+import albedo/session/session_provider
 import albedo/session/turn as queued
 import albedo/storage/agent_conversations
 import albedo/support/agent_peer
@@ -37,10 +38,12 @@ import albedo_sdk/extension
 import albedo_sdk/history
 import albedo_sdk/hook
 import albedo_sdk/message_content
+import albedo_sdk/profiles
 import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/bit_array
+import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/io
@@ -397,10 +400,25 @@ pub fn isolated() -> Nil {
     |> mist.start
   bridge.publish(port)
 
+  // Before any conversation the profile offers the models it lists, with
+  // nothing known of their levels. A profile no agent runs offers nothing.
+  let assert Ok(saved) = profiles.named(home, "agent")
+  let assert Ok(plain) = profiles.named(home, "plain")
+  let assert Some(listed) = session_provider.agent_offers(host, home, saved)
+  assert list.map(listed.models, fn(model) { model.value })
+    == ["small", "large"]
+  assert listed.levels == dict.new()
+  assert session_provider.agent_offers(host, home, plain) == None
+
   // A turn goes to the agent, whose python call runs in the session's
   // kernel, and its rows land in the order they happened.
   let a = begin(host, home, workspace, "a", "agent", "large", Some("high"))
   turn(a, "python print(6*7)")
+  // The turn's conversation taught the profile what its agent offers.
+  let assert Some(learned) = session_provider.agent_offers(host, home, saved)
+  assert list.map(learned.models, fn(model) { model.value })
+    == ["small", "large"]
+  assert dict.get(learned.levels, "large") == Ok(["low", "high"])
   let assert [
     types.User("python print(6*7)"),
     types.Replay(_) as called,

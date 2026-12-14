@@ -9,6 +9,7 @@ import albedo/acp_client/agent_file
 import albedo/acp_client/connection
 import albedo/acp_client/driver
 import albedo/acp_client/keeper.{type Keeper}
+import albedo/acp_client/offers
 import albedo/acp_client/options
 import albedo/acp_client/prompt
 import albedo/context/provider_request
@@ -293,6 +294,15 @@ fn spec(turn: Turn, arguments: List(String), system: String) -> keeper.Spec {
       option.map(choice.effort, types.effort_name),
       choice.mode,
     ),
+    offered: fn(reported) {
+      case offers.record(turn.home, turn.profile, choice.command, reported) {
+        Ok(Nil) -> Nil
+        Error(why) ->
+          log.warning(
+            "what profile " <> turn.profile <> "'s agent offers: " <> why,
+          )
+      }
+    },
   )
 }
 

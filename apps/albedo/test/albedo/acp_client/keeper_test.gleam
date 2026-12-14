@@ -9,7 +9,9 @@
 import albedo/acp_client/bridge
 import albedo/acp_client/connection
 import albedo/acp_client/keeper
+import albedo/acp_client/offers.{Offers}
 import albedo/acp_client/options
+import albedo/acp_client/wire.{Choice}
 import albedo/runtime
 import albedo/session/session_fixture
 import albedo/storage/agent_conversations.{Context, Conversation}
@@ -18,6 +20,7 @@ import albedo/support/fresh_vm
 import albedo/support/scratch
 import albedo_property
 import albedo_protect
+import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/io
@@ -48,8 +51,17 @@ fn spec(
     launch: agent_peer.launch(directory, flags),
     system: "SYSTEM",
     wanted: options.wanted(model, Some("high"), None),
+    // Kept under the peer's own directory, as a daemon keeps it in its home.
+    offered: fn(reported) {
+      let assert Ok(Nil) = offers.record(directory, profile, peer, reported)
+      Nil
+    },
   )
 }
+
+/// The command the fixture's profiles are saved with, as far as what an
+/// agent offers is kept by it.
+const peer = ["peer"]
 
 fn sets(directory: String) -> List(#(String, String)) {
   agent_peer.heard(directory)
@@ -117,6 +129,15 @@ pub fn isolated() -> Nil {
   assert Ok(given(first, "session/new"))
     == result_list(bridge.address(opened.token))
   assert sets(first) == [#("model", "large"), #("thought_level", "high")]
+  // What the agent offers was learned from its reports: its models, and the
+  // levels of each model the conversation was on.
+  let both = [Choice("small", "small"), Choice("large", "large")]
+  assert offers.read(first, "p", peer)
+    == Some(Offers(
+      peer,
+      both,
+      dict.from_list([#("small", ["low", "high"]), #("large", ["low", "high"])]),
+    ))
   // A conversation no turn has prompted is not the session's yet: a turn
   // stopped here must find it new again.
   assert agent_conversations.load(ledger, "s") == Ok(None)
@@ -316,8 +337,19 @@ pub fn isolated() -> Nil {
   keeper.close(solo)
   io.println("scratch and retire")
 
+  // A profile whose model the agent refuses still learns what the agent
+  // offers, since that is reported before any setting is asked for.
+  let sixth = scratch.directory("albedo-keeper-peer-")
+  let unlucky = keeper.start(process.self())
+  let assert Error(keeper.Failed(_)) =
+    keeper.open(unlucky, spec(host, sixth, [], "r", "refused"))
+  assert offers.read(sixth, "r", peer)
+    == Some(Offers(peer, both, dict.from_list([#("small", ["low", "high"])])))
+  keeper.close(unlucky)
+  io.println("offers")
+
   runtime.stop(host)
-  list.each([first, second, third, fourth, fifth], scratch.cleanup)
+  list.each([first, second, third, fourth, fifth, sixth], scratch.cleanup)
 }
 
 fn result_list(address: Result(String, Nil)) -> Result(List(String), Nil) {

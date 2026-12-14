@@ -49,6 +49,10 @@ pub type Spec {
     /// System prompt text for a new conversation, when there is any.
     system: String,
     wanted: List(options.Wanted),
+    /// Told the options the agent reports for a conversation, as it reports
+    /// them and before any is set, so a turn whose model the agent refuses
+    /// still learns what it offers.
+    offered: fn(List(wire.ConfigOption)) -> Nil,
   )
 }
 
@@ -440,7 +444,7 @@ fn scratched(state: State, spec: Spec) -> #(State, Result(Scratch, String)) {
             spec.session,
             False,
           ),
-          spec.wanted,
+          spec,
           list.length(spec.wanted),
         )
       }
@@ -533,7 +537,7 @@ fn conversed(
       }
     }
   })
-  settled(state, running, held, spec.wanted, list.length(spec.wanted))
+  settled(state, running, held, spec, list.length(spec.wanted))
 }
 
 fn servers(token: String) -> Result(List(wire.McpServer), String) {
@@ -576,6 +580,7 @@ fn resumed(
   case answer {
     Ok(result) -> {
       let options = decode.run(result, wire.options()) |> result.unwrap([])
+      spec.offered(options)
       Ok(Some(Held(conversation, options, spec.ledger, spec.session, True)))
     }
     Error(connection.Refused(_)) -> Ok(None)
@@ -600,6 +605,7 @@ fn begun(state: State, running: Running, spec: Spec) -> Result(Held, String) {
     decode.run(answer, wire.opened())
     |> result.replace_error("the agent's new conversation could not be read"),
   )
+  spec.offered(options)
   Held(
     Conversation(spec.profile, id, token, None, None),
     options,
@@ -616,10 +622,10 @@ fn settled(
   state: State,
   running: Running,
   held: Held,
-  wanted: List(options.Wanted),
+  spec: Spec,
   rounds: Int,
 ) -> Result(Held, String) {
-  case options.changes(held.options, wanted), rounds > 0 {
+  case options.changes(held.options, spec.wanted), rounds > 0 {
     [], _ | _, False -> Ok(held)
     [#(option, value), ..], True -> {
       use answer <- result.try(
@@ -635,10 +641,13 @@ fn settled(
         )),
       )
       let options = case decode.run(answer, wire.options()) {
-        Ok([_, ..] as reported) -> reported
+        Ok([_, ..] as reported) -> {
+          spec.offered(reported)
+          reported
+        }
         _ -> options.applied(held.options, option, value)
       }
-      settled(state, running, Held(..held, options:), wanted, rounds - 1)
+      settled(state, running, Held(..held, options:), spec, rounds - 1)
     }
   }
 }
