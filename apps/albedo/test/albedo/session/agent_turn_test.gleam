@@ -235,15 +235,16 @@ fn results(peer: String) -> List(String) {
   })
 }
 
-/// Whether the peer logs `method` before `tries` short waits pass: it reads
-/// a notification once it has finished the prompt it was answering.
-fn heard_within(peer: String, method: String, tries: Int) -> Bool {
-  case count(peer, method) > 0, tries {
+/// Whether the peer logs `method` more than `before` times within `tries`
+/// short waits: it reads a message once it has finished the prompt it was
+/// answering.
+fn heard_more(peer: String, method: String, before: Int, tries: Int) -> Bool {
+  case count(peer, method) > before, tries {
     True, _ -> True
     False, 0 -> False
     False, _ -> {
       process.sleep(20)
-      heard_within(peer, method, tries - 1)
+      heard_more(peer, method, before, tries - 1)
     }
   }
 }
@@ -269,6 +270,37 @@ fn configure(harness: Harness, profile: String, model: String) -> Nil {
         provider_profile: Some(profile),
         model: Some(model),
         effort: None,
+        fast: None,
+        cyber_access: None,
+        context_window: None,
+        pinned: None,
+        archived: None,
+        pin_before: None,
+        selection: config.SelectionPatch(None, None, None, None),
+        catalog_revision: None,
+        prompts: None,
+        assistant_name: None,
+      ),
+      None,
+    )
+  Nil
+}
+
+/// Drops the session's reasoning effort, which the plain profile's model
+/// does not take.
+fn calm(harness: Harness) -> Nil {
+  let assert Ok(captured) =
+    conversation.capture(runtime.ledger(harness.host), harness.id)
+  let current = captured.configuration
+  let assert Ok(_) =
+    session.change_configuration(
+      harness.session,
+      config.Version(current.revision, current.family.revision),
+      config.Patch(
+        name: None,
+        provider_profile: None,
+        model: None,
+        effort: Some(None),
         fast: None,
         cyber_access: None,
         context_window: None,
@@ -448,7 +480,7 @@ pub fn isolated() -> Nil {
   let assert Ok(last) = list.last(h.transcript(a))
   let assert types.ToolOutput(..) = last.input
   assert stage(a) == session_info.Idle
-  assert heard_within(peer, "session/cancel", 100)
+  assert heard_more(peer, "session/cancel", 0, 100)
   io.println("ended quietly")
 
   // The hooks around a turn are asked for an agent's turn too. A blocked
@@ -469,6 +501,24 @@ pub fn isolated() -> Nil {
   let assert Ok(last) = list.last(h.transcript(a))
   assert string.contains(said(last.input), "GO-ON-zq")
   io.println("hooked")
+
+  // A model switch a parent queues while a call runs applies where a model's
+  // next request would be built: the agent is set to it before it reads the
+  // call's result, and reads the session's note of the switch with it.
+  let sets = count(peer, "session/set_config_option")
+  let _ = h.say(a, "python await asyncio.sleep(2); print(8)")
+  process.sleep(400)
+  assert session.switch_model(a.session, "tester", "agent", "small") == Ok(True)
+  rest(a, 1200)
+  assert heard_more(peer, "session/set_config_option", sets, 100)
+  let assert Ok(#("session/set_config_option", set)) =
+    list.last(agent_peer.heard(peer))
+  assert decode.run(set, decode.at(["value"], decode.string)) == Ok("small")
+  let assert Ok(carried) = list.last(results(peer))
+  assert string.contains(carried, "switched this session")
+  let assert Ok(last) = list.last(h.transcript(a))
+  assert said(last.input) == "it printed 8"
+  io.println("switched")
 
   // A request outside a turn goes to the fallback profile, as its model.
   let _ = session.generate_title(a.session)
@@ -494,6 +544,28 @@ pub fn isolated() -> Nil {
   assert count(peer, "session/resume") == 1
   assert count(peer, "session/new") == 1
   io.println("restarted")
+
+  // A switch that takes the session off the agent mid-turn ends the agent's
+  // part there: the call's result is stored, the agent is stopped, and the
+  // model the session now runs on finishes the turn.
+  calm(a)
+  let _ = h.say(a, "python await asyncio.sleep(2); print(9)")
+  process.sleep(400)
+  assert session.switch_model(a.session, "tester", "plain", "plain-model")
+    == Ok(True)
+  rest(a, 1200)
+  let assert Ok(last) = list.last(h.transcript(a))
+  assert said(last.input) == "native answer"
+  assert list.any(h.transcript(a), fn(entry) {
+    case entry.input {
+      types.ToolOutput(_, output, _) ->
+        string.contains(output, "\"output\":\"9")
+      _ -> False
+    }
+  })
+  assert agent_conversations.load(ledger, "a") == Ok(None)
+  assert native_turns(asked, 0) == 1
+  io.println("left")
 
   // A session that already has history gives it to the conversation the
   // agent opens, ahead of the first prompt.

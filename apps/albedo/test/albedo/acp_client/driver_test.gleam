@@ -82,6 +82,18 @@ while True:
         done(i)
         chunk('heard: ' + steer['params']['prompt'][0]['text'])
         done(steer['id'])
+    elif text == 'reset':
+        update({'sessionUpdate': 'tool_call', 'toolCallId': 'c7', 'name': 'call_mcp_tool', 'status': 'in_progress', 'rawInput': mcp})
+        asked = read()
+        send({'jsonrpc': '2.0', 'id': asked['id'], 'result': {}})
+        read()
+        chunk('on ' + asked['params']['value'])
+        done(i)
+    elif text == 'leave':
+        update({'sessionUpdate': 'tool_call', 'toolCallId': 'c8', 'name': 'call_mcp_tool', 'status': 'in_progress', 'rawInput': mcp})
+        got = gather(2)
+        chunk('still talking')
+        done(i, 'cancelled' if 'session/cancel' in got else 'end_turn')
     elif text == 'held':
         chunk('first')
         done(i)
@@ -143,7 +155,7 @@ fn play(
   scene: Scene,
   prompt: String,
   steering: List(#(types.Input, Bool)),
-) -> #(Result(Option(String), loop.Failure), List(String)) {
+) -> #(Result(driver.Ended, loop.Failure), List(String)) {
   let Scene(host, agent, log) = scene
   let assert Ok(prepared) = runtime.prepare_session(host, "s", "/tmp")
   let steers = process.new_subject()
@@ -202,6 +214,14 @@ fn play(
         )
       },
       permit: driver.allow_once,
+      refresh: fn() {
+        Ok(case prompt {
+          "reset" ->
+            driver.Reset([#("model", "large")], Some("switched to large"))
+          "leave" -> driver.Gone
+          _ -> driver.Steady
+        })
+      },
       stopping: fn(reply, held) {
         process.send(log, "stopping:" <> reply <> ":" <> int.to_string(held))
         Ok(case prompt, held {
@@ -310,7 +330,7 @@ pub fn a_turn_stores_and_shows_what_the_agent_reports_in_order_test() -> Nil {
 
   // Text and thinking stream live, then become one final stored message.
   assert play(scene, "plain", [])
-    == #(Ok(None), [
+    == #(Ok(driver.Finished(None)), [
       "started", "taken", "responding", "thinking:hm", "text@run-1:0:0:0:hel",
       "text@run-1:0:0:0:lo", "context:1200/4000", "request:15/2",
       "Idle assistant:hello|hm phase=final usage", "stopping:hello:0",
@@ -319,7 +339,7 @@ pub fn a_turn_stores_and_shows_what_the_agent_reports_in_order_test() -> Nil {
   // The agent's own tool: text before it is stored first, then the call and
   // its result, and the answer after it is a new message.
   assert play(scene, "tool", [])
-    == #(Ok(None), [
+    == #(Ok(driver.Finished(None)), [
       "started", "taken", "responding", "text@run-1:0:0:0:looking",
       "Tool assistant:looking| phase=commentary", "running:read_file",
       "finished:gen:run-1:1:1:0", "Tool call:read_file:{\"path\":\"a.txt\"}",
@@ -329,12 +349,12 @@ pub fn a_turn_stores_and_shows_what_the_agent_reports_in_order_test() -> Nil {
     ])
 
   // A permission request is answered with the once-only option.
-  let assert #(Ok(None), log) = play(scene, "ask", [])
+  let assert #(Ok(driver.Finished(None)), log) = play(scene, "ask", [])
   assert list.contains(log, "text@run-1:0:0:0:chose once")
 
   // A `Stopping` hook that adds something keeps the turn going: the answer
   // so far is stored, and what the hook added is the agent's next prompt.
-  let assert #(Ok(None), log) = play(scene, "held", [])
+  let assert #(Ok(driver.Finished(None)), log) = play(scene, "held", [])
   assert list.drop(log, 3)
     == [
       "text@run-1:0:0:0:first", "request:15/2",
@@ -347,7 +367,7 @@ pub fn a_turn_stores_and_shows_what_the_agent_reports_in_order_test() -> Nil {
   // Steering that arrives during a tool becomes a second prompt, and the
   // first prompt's early answer does not end the turn: it is one request
   // more.
-  let assert #(Ok(None), log) =
+  let assert #(Ok(driver.Finished(None)), log) =
     play(scene, "steer", [
       #(types.User("a note"), True),
       #(types.User("also this"), False),
@@ -373,7 +393,7 @@ pub fn a_python_call_over_the_bridge_is_stored_once_by_the_turn_test() -> Nil {
     })
   // A note that joined the turn while the call ran is read with its result,
   // and is no prompt: the peer here would answer one with an error.
-  let assert #(Ok(None), log) =
+  let assert #(Ok(driver.Finished(None)), log) =
     play(scene, "python", [#(types.User("the kernel restarted"), True)])
   assert !process.is_alive(caller)
   // The prompt's request is recorded as the turn ends, the served line as
@@ -418,18 +438,42 @@ pub fn a_cell_that_ends_the_turn_stops_the_agent_and_keeps_nothing_after_test() 
   // The agent is cancelled as it reads the cell's result. What it wrote
   // after is not stored, and the turn ends finished, not failed.
   call()
-  let assert #(Ok(None), log) = play(scene, "quiet", [])
+  let assert #(Ok(driver.Finished(None)), log) = play(scene, "quiet", [])
   assert !list.any(log, string.contains(_, "nothing more to say"))
   assert list.last(log) == Ok("request:15/2")
   // Words that ask for an answer keep the turn going, and clear the quiet.
   call()
-  let assert #(Ok(None), log) =
+  let assert #(Ok(driver.Finished(None)), log) =
     play(scene, "quiet then asked", [#(types.User("one more thing"), False)])
   assert list.contains(log, "unquiet")
   assert list.contains(
     log,
     "Idle assistant:heard: one more thing| phase=final usage",
   )
+  close(scene)
+}
+
+pub fn a_request_boundary_follows_the_session_s_settings_test() -> Nil {
+  let scene = scene()
+  let call = fn() {
+    process.spawn(fn() {
+      process.send(scene.log, "served:" <> served(0))
+      connection.notify(scene.agent, "test/continue", json.null())
+    })
+  }
+  // A model the session switched to is set on the conversation before the
+  // agent reads the result, which carries the session's note of it.
+  call()
+  let assert #(Ok(driver.Finished(None)), log) = play(scene, "reset", [])
+  let assert Ok("served:" <> read) =
+    list.find(log, string.starts_with(_, "served:"))
+  assert string.ends_with(read, "\n\nswitched to large")
+  assert list.contains(log, "Idle assistant:on large| phase=final usage")
+  // A session that left the agent answers the call, stops the agent and
+  // ends the agent's part of the turn, keeping nothing it says after.
+  call()
+  let assert #(Ok(driver.Left), log) = play(scene, "leave", [])
+  assert !list.any(log, string.contains(_, "still talking"))
   close(scene)
 }
 

@@ -18,7 +18,7 @@ import albedo/model_loop/tool_step.{type ToolStep}
 import albedo/observation/stream_trace
 import albedo/runtime
 import albedo/session/session_history
-import albedo/session/session_provider.{type AgentChoice}
+import albedo/session/session_provider.{type AgentChoice, AgentChoice}
 import albedo/session/session_state.{type State}
 import albedo/session/turn
 import albedo/storage/agent_conversations.{Context}
@@ -29,7 +29,7 @@ import albedo_model as types
 import albedo_sdk/context_block
 import albedo_sdk/profiles
 import albedo_sdk/transcript
-import gleam/erlang/process
+import gleam/erlang/process.{type Subject}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -75,6 +75,9 @@ pub type Turn {
     /// What opened the turn.
     inputs: List(types.Input),
     tools: ToolStep,
+    /// Reads the session's settings again where a model's request would be
+    /// built (`session_run`'s `refresh_fn`).
+    refresh: fn() -> Result(loop.Refresh, String),
     /// Asks the `Prompted` hooks about the turn's newest message: what they
     /// add for the agent to read after it, or None when one blocked it
     /// (`loop.prompt_hooks`).
@@ -93,9 +96,43 @@ pub type Turn {
   )
 }
 
+/// How an agent's turn ended without failing.
+pub type Ended {
+  /// The agent finished it.
+  Done(answer: Option(String))
+  /// A model switch took the session to a profile this agent does not run.
+  /// The model loop goes on from `selection`, at `step`: 0 before the turn
+  /// asked its `Prompted` hooks, 1 after.
+  Native(selection: loop.Selection, step: Int)
+}
+
 /// Runs the turn to its end in the calling worker. `upper` is the
 /// transcript's newest seq right after the turn's opening commit.
-pub fn run(turn: Turn, upper: Int) -> Result(Option(String), Failure) {
+pub fn run(turn: Turn, upper: Int) -> Result(Ended, Failure) {
+  // The session's settings are read where a model's first request would be
+  // built: a switch its parent queued applies before the agent hears of
+  // the turn.
+  use refreshed <- result.try(turn.refresh() |> result.map_error(RunFailed))
+  case refreshed {
+    loop.Switched(selection) if selection.profile != turn.profile ->
+      Ok(Native(selection, 0))
+    loop.Switched(selection) ->
+      hooked(
+        Turn(
+          ..turn,
+          choice: AgentChoice(
+            ..turn.choice,
+            model: selection.model,
+            effort: selection.effort,
+          ),
+        ),
+        upper,
+      )
+    loop.Unchanged | loop.Reloaded(_) -> hooked(turn, upper)
+  }
+}
+
+fn hooked(turn: Turn, upper: Int) -> Result(Ended, Failure) {
   // The hooks hear the turn's newest message before the agent does. A
   // block ends the turn there, with the message kept in the transcript.
   use added <- result.try(case list.last(turn.inputs) {
@@ -104,8 +141,29 @@ pub fn run(turn: Turn, upper: Int) -> Result(Option(String), Failure) {
     _ -> Ok(Some([]))
   })
   case added {
-    None -> Ok(None)
+    None -> Ok(Done(None))
     Some(added) -> converse(turn, upper, added)
+  }
+}
+
+/// What a request boundary inside the turn found. A switch that leaves the
+/// agent's profile is put on `left` for whoever goes on with the turn.
+fn boundary(
+  turn: Turn,
+  left: Subject(loop.Selection),
+) -> Result(driver.Boundary, String) {
+  use refreshed <- result.map(turn.refresh())
+  case refreshed {
+    loop.Switched(selection) if selection.profile == turn.profile ->
+      driver.Reset([#("model", selection.model)], case selection.inputs {
+        [transcript.Entry(input: types.User(note), ..), ..] -> Some(note)
+        _ -> None
+      })
+    loop.Switched(selection) -> {
+      process.send(left, selection)
+      driver.Gone
+    }
+    loop.Unchanged | loop.Reloaded(_) -> driver.Steady
   }
 }
 
@@ -115,7 +173,7 @@ fn converse(
   turn: Turn,
   upper: Int,
   added: List(types.Input),
-) -> Result(Option(String), Failure) {
+) -> Result(Ended, Failure) {
   let prepared = turn.tools.prepared
   let instructions = runtime.instructions(prepared)
   let context =
@@ -160,6 +218,7 @@ fn converse(
     [] -> Error(RunFailed("the turn opened with nothing to send its agent"))
     said -> {
       turn.sent(turn.inputs)
+      let left = process.new_subject()
       let ended =
         driver.run(
           driver.AgentTurn(
@@ -179,6 +238,7 @@ fn converse(
               keeper.reported(turn.keeper, Context(used, size))
             },
             permit: driver.allow_once,
+            refresh: fn() { boundary(turn, left) },
             stopping: turn.stopping,
             quieted: turn.quieted,
             unquiet: turn.unquiet,
@@ -190,7 +250,13 @@ fn converse(
           ),
         )
       settle(turn)
-      ended
+      case ended, process.receive(left, 0) {
+        Ok(driver.Finished(answer)), _ -> Ok(Done(answer))
+        Ok(driver.Left), Ok(selection) -> Ok(Native(selection, 1))
+        Ok(driver.Left), Error(Nil) ->
+          Error(RunFailed("the session left its agent mid-turn"))
+        Error(failure), _ -> Error(failure)
+      }
     }
   }
 }

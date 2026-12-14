@@ -75,6 +75,9 @@ pub type AgentTurn {
     /// to answer that the request was cancelled. `allow_once` is the only
     /// policy today.
     permit: fn(wire.Permission) -> Option(String),
+    /// Reads the session's settings again at a request boundary: after a
+    /// python result is stored, before the agent reads it.
+    refresh: fn() -> Result(Boundary, String),
     /// Asks the `Stopping` hooks as the turn would end with the agent's
     /// reply, having held it this many times already. What they add is
     /// committed, and keeps the turn going as the agent's next prompt.
@@ -138,8 +141,32 @@ type State {
   )
 }
 
-/// Runs the turn to its end. `Ok(None)` is a finished turn.
-pub fn run(turn: AgentTurn) -> Result(Option(String), Failure) {
+/// What a request boundary found: where a python result is stored, a model's
+/// own loop would build its next request, and the session's settings are
+/// read again.
+pub type Boundary {
+  /// Nothing the agent need hear.
+  Steady
+  /// The session's settings changed and the agent still runs its turns: the
+  /// conversation's options to set, and what the session noted of it.
+  Reset(options: List(#(String, String)), note: Option(String))
+  /// The session's profile no longer names this agent.
+  Gone
+}
+
+/// How a turn ended without failing.
+pub type Ended {
+  /// The agent finished it. The text answers an input that asked for one
+  /// outside the transcript, and no turn here has one yet.
+  Finished(answer: Option(String))
+  /// The session left the agent at a request boundary (`Gone`): the python
+  /// result is stored and answered, the agent's prompt is cancelled, and
+  /// whoever runs the session's turns now goes on from the transcript.
+  Left
+}
+
+/// Runs the turn to its end.
+pub fn run(turn: AgentTurn) -> Result(Ended, Failure) {
   let events = process.new_subject()
   let calls = process.new_subject()
   let driver = process.self()
@@ -198,7 +225,7 @@ fn ask(
   answer
 }
 
-fn loop(state: State) -> Result(Option(String), Failure) {
+fn loop(state: State) -> Result(Ended, Failure) {
   let selector =
     process.new_selector()
     |> process.select_map(state.events, FromAgent)
@@ -219,10 +246,7 @@ fn loop(state: State) -> Result(Option(String), Failure) {
   }
 }
 
-fn received_message(
-  state: State,
-  message: Message,
-) -> Result(Option(String), Failure) {
+fn received_message(state: State, message: Message) -> Result(Ended, Failure) {
   case message {
     // An agent holds other conversations too, and reports on each.
     FromAgent(connection.Notified(method, params)) ->
@@ -265,7 +289,7 @@ fn called(
   state: State,
   arguments: String,
   reply: Subject(bridge.Answer),
-) -> Result(Option(String), Failure) {
+) -> Result(Ended, Failure) {
   case state.announced > 0 {
     True ->
       serve(State(..state, announced: state.announced - 1), arguments, reply)
@@ -299,7 +323,7 @@ fn superseded(
 }
 
 /// Serves the oldest python call that waits for its announcement.
-fn serve_waiting(state: State) -> Result(Option(String), Failure) {
+fn serve_waiting(state: State) -> Result(Ended, Failure) {
   case state.waiting {
     [] -> loop(state)
     [#(arguments, reply), ..waiting] ->
@@ -311,13 +335,16 @@ fn serve(
   state: State,
   arguments: String,
   reply: Subject(bridge.Answer),
-) -> Result(Option(String), Failure) {
+) -> Result(Ended, Failure) {
   use #(state, served) <- result.try(python(state, arguments))
   // What joined the turn while the call ran is read with its result, as a
   // model's next request carries both. Only words that ask for an answer
   // are a prompt of their own.
   use #(_, joined) <- result.try(
     state.turn.drain_steering(True) |> result.map_error(RunFailed),
+  )
+  use boundary <- result.try(
+    state.turn.refresh() |> result.map_error(RunFailed),
   )
   let #(riding, asking) = list.partition(joined, fn(row) { row.1 })
   let notes =
@@ -327,31 +354,61 @@ fn serve(
         _ -> Error(Nil)
       }
     })
+  let noted = case boundary {
+    Reset(options, note) -> {
+      list.each(options, reset(state, _))
+      option.values([note])
+    }
+    Steady | Gone -> []
+  }
   process.send(
     reply,
     bridge.Answered(bridge.Served(
-      string.join(
-        list.filter([served.text, ..notes], fn(text) { text != "" }),
-        "\n\n",
-      ),
+      list.flatten([[served.text], notes, noted])
+        |> list.filter(fn(text) { text != "" })
+        |> string.join("\n\n"),
       served.images,
     )),
   )
   let asking = list.map(asking, fn(row) { row.0 })
-  case state.turn.quieted(), asking {
-    True, [] -> held(state, "", fn() { hush(state) })
-    True, _ -> {
+  case boundary, state.turn.quieted(), asking {
+    Gone, _, _ -> {
+      cancel(state)
+      Ok(Left)
+    }
+    _, True, [] ->
+      held(state, "", fn() {
+        cancel(state)
+        Ok(Finished(None))
+      })
+    _, True, _ -> {
       state.turn.unquiet()
       loop(asked(state, asking))
     }
-    False, _ -> loop(asked(state, asking))
+    _, False, _ -> loop(asked(state, asking))
   }
 }
 
-/// A cell ended the turn: the agent is stopped as it reads the cell's
-/// result, and nothing it writes after is kept. The turn waits for the
-/// prompt's answer, so a late report does not reach the session's next turn.
-fn hush(state: State) -> Result(Option(String), Failure) {
+/// Asks the agent to set one option of the conversation while it waits on
+/// a python result, so its next request is made under it. The answer is not
+/// waited for: an agent that reads one message at a time takes the request
+/// once its prompt ends, and the session's next turn holds it to the value
+/// either way.
+fn reset(state: State, option: #(String, String)) -> Nil {
+  let _answer =
+    connection.call(
+      state.turn.agent,
+      wire.set_option_method,
+      wire.set_option(state.turn.conversation, option.0, option.1),
+    )
+  Nil
+}
+
+/// Stops the agent as it reads a python result: a cell ended the turn, or
+/// the session left the agent. Nothing it writes after is kept, and waiting
+/// for the prompt's answer keeps a late report out of the session's next
+/// turn.
+fn cancel(state: State) -> Nil {
   connection.notify(
     state.turn.agent,
     wire.cancel_method,
@@ -367,13 +424,9 @@ fn hush(state: State) -> Result(Option(String), Failure) {
     }
     _ -> Nil
   }
-  Ok(None)
 }
 
-fn updated(
-  state: State,
-  update: wire.Update,
-) -> Result(Option(String), Failure) {
+fn updated(state: State, update: wire.Update) -> Result(Ended, Failure) {
   let publish = state.turn.tools.publish
   let run_id = state.turn.tools.run_id
   case update {
@@ -726,7 +779,7 @@ fn reported(used: wire.Usage) -> types.Usage {
 fn answered(
   state: State,
   outcome: Result(decode.Dynamic, connection.Failure),
-) -> Result(Option(String), Failure) {
+) -> Result(Ended, Failure) {
   let state = case outcome {
     Ok(_) -> took(state)
     Error(_) -> state
@@ -766,10 +819,7 @@ fn answered(
 /// it is the agent saying it could not run the turn. The turn ends there
 /// unless something still asks for an answer: words that arrived as the
 /// agent finished, or a `Stopping` hook.
-fn finished(
-  state: State,
-  used: Option(wire.Usage),
-) -> Result(Option(String), Failure) {
+fn finished(state: State, used: Option(wire.Usage)) -> Result(Ended, Failure) {
   case wire.executor_error(state.text) {
     Some(failure) -> Error(RunFailed(failure))
     None -> {
@@ -784,7 +834,7 @@ fn finished(
       use state <- result.try(steered(state))
       case state.open {
         True -> loop(state)
-        False -> held(state, reply, fn() { Ok(None) })
+        False -> held(state, reply, fn() { Ok(Finished(None)) })
       }
     }
   }
@@ -796,8 +846,8 @@ fn finished(
 fn held(
   state: State,
   reply: String,
-  otherwise: fn() -> Result(Option(String), Failure),
-) -> Result(Option(String), Failure) {
+  otherwise: fn() -> Result(Ended, Failure),
+) -> Result(Ended, Failure) {
   use added <- result.try(
     state.turn.stopping(reply, state.held) |> result.map_error(RunFailed),
   )
@@ -813,7 +863,7 @@ fn held(
 
 /// The turn was stopped: the agent is told, what it streamed is kept, and
 /// the turn ends without waiting long for the agent to agree.
-fn stop(state: State) -> Result(Option(String), Failure) {
+fn stop(state: State) -> Result(Ended, Failure) {
   connection.notify(
     state.turn.agent,
     wire.cancel_method,

@@ -769,6 +769,7 @@ fn agent_turn(
       commit: worker.commit,
       publish: worker.publish,
     ),
+    refresh: worker.refresh,
     prompted: fn(text) {
       loop.prompt_hooks(worker, text)
       |> result.map(option.map(_, list.map(_, fn(entry) { entry.input })))
@@ -821,7 +822,29 @@ fn execute_work(
     // history read then is at least that commit's.
     turn.Turn(..) ->
       case turn.await_open(stop), history, agent {
-        Some(upper), _, Some(agent) -> session_agent.run(agent, upper)
+        Some(upper), _, Some(agent) ->
+          case session_agent.run(agent, upper) {
+            Ok(session_agent.Done(answer)) -> Ok(answer)
+            // The session's turns are a model's now: the loop goes on
+            // from the transcript, as it does after any switch.
+            Ok(session_agent.Native(selected, step)) ->
+              loop.run(
+                loop.Loop(
+                  ..worker,
+                  model: selected.model,
+                  effort: selected.effort,
+                  profile: selected.profile,
+                  upstream: selected.upstream,
+                  reported: None,
+                  warned_small: False,
+                  window: None,
+                ),
+                worker.run_id,
+                selected.inputs,
+                step,
+              )
+            Error(failure) -> Error(failure)
+          }
         Some(_), Given(inputs), None ->
           loop.run(worker, worker.run_id, inputs, 0)
         Some(upper), ThroughOpening, None -> {
