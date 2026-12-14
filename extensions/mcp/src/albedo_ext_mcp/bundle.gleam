@@ -115,19 +115,22 @@ pub fn prepare(
     retry,
     "Configured MCP servers",
     owner,
+    fn(name, config) { fn() { endpoint.probe(name, config, session) } },
     session,
     seams,
     invalid_configuration,
   )
 }
 
-/// An editor's servers for one session (see robot-docs/acp.md). Every one
-/// must start and answer discovery, or none is kept: unlike configured
-/// servers, a partial overlay is a failure. `env` values are literal and
-/// stay in memory, passed through the same secrets map creds.json fills.
+/// An editor's servers for one session (see robot-docs/acp.md). One that does
+/// not open is offline and joins when it connects, as a configured server
+/// does: the watcher first probes it `retry` ms after preparation. `env`
+/// values are literal and stay in memory, passed through the same secrets map
+/// creds.json fills.
 pub fn prepare_overlay(
   servers: String,
   workspace: String,
+  retry: Int,
   lookup: Lookup,
   save: preparation.Save,
   owner: extension.PreparationOwner,
@@ -137,6 +140,7 @@ pub fn prepare_overlay(
     endpoint.seams(),
     servers,
     workspace,
+    retry,
     lookup,
     save,
     owner,
@@ -149,6 +153,7 @@ pub fn prepare_overlay_with(
   seams: Seams,
   servers: String,
   workspace: String,
+  retry: Int,
   lookup: Lookup,
   save: preparation.Save,
   owner: extension.PreparationOwner,
@@ -159,10 +164,9 @@ pub fn prepare_overlay_with(
     servers.overlay_candidates(servers, workspace)
     |> result.replace_error(invalid_overlay),
   )
-  use joined <- result.try(
+  use #(joined, offline) <- result.try(
     preparation.overlay(
       candidates,
-      [],
       #(lookup, save),
       endpoint.Preparing(owner),
       fn(name, config, secrets, cache, owners) {
@@ -170,19 +174,26 @@ pub fn prepare_overlay_with(
       },
     ),
   )
+  let literals =
+    dict.from_list(list.map(candidates, fn(server) { #(server.0, server.2) }))
   finish(
     joined,
-    [],
-    servers.default_retry(),
+    offline,
+    retry,
     "The editor's MCP servers",
     owner,
+    fn(name, config) {
+      let secrets = dict.get(literals, name) |> result.unwrap(dynamic.nil())
+      fn() { endpoint.probe_with(name, config, secrets, session) }
+    },
     session,
     seams,
     invalid_overlay,
   )
 }
 
-/// Probes with no saved catalogue or global writes. A rejected candidate
+/// The catalogues of the editor's servers that open, with no saved catalogue
+/// or global writes; one that does not open has none. A rejected candidate
 /// owns no cache entries, and every connection closes before this returns.
 pub fn probe_overlay(
   servers: String,
@@ -194,10 +205,9 @@ pub fn probe_overlay(
     |> result.replace_error(invalid_overlay),
   )
   let seams = endpoint.seams()
-  use joined <- result.try(
+  use #(joined, _) <- result.try(
     preparation.overlay(
       candidates,
-      [],
       #(fn(_, _) { None }, fn(_, _, _) { Nil }),
       endpoint.Owner(process.self()),
       fn(name, config, secrets, cache, owners) {
@@ -301,12 +311,15 @@ fn join(
   |> result.unwrap(Error(preparation.Invalid(invalid_configuration)))
 }
 
+/// The bundle of `joined`, with a watcher that asks `probe(name, config)`
+/// whether each `offline` server opens now.
 fn finish(
   joined: List(Joined),
   offline: List(preparation.Offline),
   retry: Int,
   label: String,
   owner: extension.PreparationOwner,
+  probe: fn(String, Dynamic) -> fn() -> Bool,
   session: Option(client.Identity),
   seams: Seams,
   invalid: String,
@@ -314,8 +327,9 @@ fn finish(
   let offline =
     list.sort(offline, fn(left, right) { string.compare(left.0, right.0) })
   let described = preparation.describe(joined, offline, label)
-  let offline = list.map(offline, fn(server) { #(server.0, server.1) })
-  case watcher.start(owner, offline, retry, session) {
+  let probes =
+    list.map(offline, fn(server) { #(server.0, probe(server.0, server.1)) })
+  case watcher.start(owner, probes, retry) {
     Error(Nil) -> {
       preparation.close_joined(joined)
       Error(invalid)

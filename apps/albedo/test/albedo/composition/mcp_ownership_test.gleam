@@ -324,6 +324,7 @@ pub fn cached_bundle_is_ready_before_transports_open_test() -> Nil {
     bundle.prepare_overlay(
       servers,
       "",
+      30_000,
       lookup,
       fn(_, _, _) { panic as "a cached bundle saved a catalogue" },
       extension.preparation_owner(runtime.pid),
@@ -353,6 +354,7 @@ pub fn failed_cold_cache_save_closes_the_entire_partial_bundle_test() -> Nil {
       bundle.prepare_overlay(
         overlay(["a", "b"], None),
         "",
+        30_000,
         never_saved,
         fn(name, _, _) {
           case name {
@@ -413,6 +415,7 @@ fn cold(mode: Cold) -> Nil {
       bundle.prepare_overlay(
         overlay(["a", "b"], None),
         "",
+        30_000,
         never_saved,
         held_save(at, after),
         owner,
@@ -524,6 +527,7 @@ fn interrupted_discovery(owner: Owner) -> Nil {
         seams,
         overlay(["a", "b"], None),
         "",
+        30_000,
         never_saved,
         fn(_, _, _) { Nil },
         owner,
@@ -579,6 +583,7 @@ fn interrupted_links(stage: Linking) -> Nil {
         seams,
         overlay(["a", "b"], None),
         "",
+        30_000,
         never_saved,
         fn(_, _, _) { process.send(cold, port_clients(process.self())) },
         owner,
@@ -757,6 +762,7 @@ fn prepare_attempt(
       bundle.prepare_overlay(
         overlay(["a"], Some(control)),
         "",
+        30_000,
         case refreshing {
           True -> never_saved
           False -> stale_catalogue
@@ -834,6 +840,7 @@ pub fn a_discovery_sign_in_refusal_reaches_the_caller_test() -> Nil {
         seams,
         overlay(["a"], None),
         "",
+        30_000,
         stale_catalogue,
         fn(_, _, _) { Nil },
         owner,
@@ -881,6 +888,7 @@ fn transfer_attempt(mode: Transfer) -> Nil {
         seams,
         overlay(["a"], None),
         "",
+        30_000,
         stale_catalogue,
         fn(_, _, _) { Nil },
         owner,

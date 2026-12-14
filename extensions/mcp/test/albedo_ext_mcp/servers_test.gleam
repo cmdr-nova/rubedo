@@ -610,3 +610,23 @@ pub fn a_command_path_that_cannot_run_says_why_test() -> Nil {
   albedo_file.delete(path)
   assert built == Error("the command " <> path <> " is not executable")
 }
+
+/// An editor's literal header and environment values travel in the secrets
+/// record, not the definition, and are among what an error about its server
+/// must not repeat.
+pub fn an_editors_literal_values_are_withheld_from_errors_test() -> Nil {
+  let local =
+    "{\"name\":\"local\",\"command\":\"/bin/cat\",\"args\":[],\"env\":[{\"name\":\"TOKEN\",\"value\":\"env-secret-value\"}]}"
+  let remote =
+    "{\"name\":\"remote\",\"url\":\"https://example.com/mcp?key=query\",\"headers\":[{\"name\":\"Authorization\",\"value\":\"Bearer header-secret-value\"}]}"
+  let overlay = "[" <> local <> "," <> remote <> "]"
+  let assert Ok(candidates) = servers.overlay_candidates(overlay, "/tmp")
+  let sent =
+    list.flat_map(candidates, fn(candidate) {
+      servers.sent(candidate.1, candidate.2)
+    })
+  assert list.contains(sent, "env-secret-value")
+  assert list.contains(sent, "Bearer header-secret-value")
+  assert list.contains(sent, "header-secret-value")
+  assert list.contains(sent, "query")
+}

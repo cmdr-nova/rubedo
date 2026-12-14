@@ -241,7 +241,9 @@ searches connected servers with `mcp.search`, `mcp.tools`, and `mcp.describe`:
 > File a GitHub issue for that failing test with a minimal reproducer.
 
 When an editor runs `albedo acp`, editor-advertised MCP servers join the same
-`mcp` Python interface alongside configured servers.
+`mcp` Python interface alongside configured servers. An editor's server that
+does not start is warned about and joins once it opens, as a configured one
+does; the session starts with the others.
 
 The agent sees each tool's title and the server's annotations (such as
 `readOnlyHint`) in `mcp.tools` and `mcp.search`, and its output schema in

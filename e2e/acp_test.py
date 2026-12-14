@@ -742,8 +742,9 @@ class AcpMcp(AcpSessionCase):
     def overlay_server_lifetime_follows_the_session(self) -> None:
         """J5: the overlay server runs in the workspace with the literal env and
         its tool reaches the model; a reattachment with the same servers keeps
-        the same process, a reattachment whose server cannot start keeps it
-        too, and forgetting the session ends it. The secret is never stored."""
+        the same process; a reattachment that adds a server which cannot start
+        is accepted and the other server still serves the model; forgetting
+        the session ends the server. The secret is never stored."""
         self.call_overlay_tool()
         client = self.connect()
         self.initialize(client)
@@ -784,8 +785,6 @@ class AcpMcp(AcpSessionCase):
                 },
             )
 
-        broken = [{**self.overlay_servers[0], "command": "/nonexistent/editor-mcp"}]
-        self.expect_error(resume(broken), -32602, "mcp_overlay_failed")
         self.result(resume(self.overlay_servers))
         assert alive(pid), "the overlay server ended on reattachment"
         assert (
@@ -793,6 +792,30 @@ class AcpMcp(AcpSessionCase):
             == "end_turn"
         )
         assert int((self.app.root / "overlay-pid").read_text()) == pid
+
+        # ACP session setup: "If a server fails to launch or connect, the
+        # Agent SHOULD continue without that server and tell the user".
+        broken = {
+            **self.overlay_servers[0],
+            "name": "broken",
+            "command": "/nonexistent/editor-mcp",
+        }
+        self.result(resume([*self.overlay_servers, broken]))
+        before = len(self.provider.requests)
+        assert (
+            self.stop_reason(self.prompt(second, session, text_block("and again")))
+            == "end_turn"
+        )
+        assert "overlay/echo" in mcp_operations(
+            self.provider.requests[before]["request"]
+        )
+
+        # The changed overlay restarted the overlay server.
+        def running() -> int | None:
+            current = int(wait_until_file(self.app.root / "overlay-pid", 30))
+            return current if alive(current) else None
+
+        pid = wait_until(running, 30, "the overlay server to run again")
         self.app.idle(session)
         assert stored_with(self.app.home, SECRET) == []
 

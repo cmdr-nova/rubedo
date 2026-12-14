@@ -342,12 +342,18 @@ fn open_editor(
   use handle <- result.try(bundle.prepare_overlay(
     encode_editor(overlay.servers),
     workspace,
+    servers.default_retry(),
     overlay.lookup,
     overlay.save,
     owner,
     session,
   ))
-  finish_preparation(handle, "editor_mcp", [], progress_frames(events))
+  finish_preparation(
+    handle,
+    "editor_mcp",
+    list.map(bundle.offline(handle), preparation.unavailable_warning),
+    progress_frames(events),
+  )
 }
 
 fn encode_editor(servers: List(editor_mcp.McpServer)) -> String {

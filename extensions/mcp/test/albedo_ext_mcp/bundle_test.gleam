@@ -78,7 +78,7 @@ pub fn a_silent_connector_times_out_rather_than_being_unknown_test() -> Nil {
   let owner = extension.preparation_owner(process.self())
   let assert Ok(config) =
     json.parse("{\"type\":\"stdio\",\"command\":\"true\"}", decode.dynamic)
-  let assert Ok(watching) = watcher.start(owner, [], 30_000, None)
+  let assert Ok(watching) = watcher.start(owner, [], 30_000)
   let found = #([], catalogue.Summary("", [], [], []))
   let assert Ok(link) =
     connection.start(
@@ -233,7 +233,7 @@ const kernel_frame = 8_388_608
 pub fn a_listing_past_the_kernel_frame_is_paged_across_servers_test_() -> albedo_property.Timed {
   use <- albedo_property.within(60)
   let owner = extension.preparation_owner(process.self())
-  let assert Ok(watching) = watcher.start(owner, [], 30_000, None)
+  let assert Ok(watching) = watcher.start(owner, [], 30_000)
   let alpha = tools("alpha", 1100)
   let beta = tools("beta", 1100)
   let links = [
@@ -265,7 +265,7 @@ pub fn a_listing_past_the_kernel_frame_is_paged_across_servers_test_() -> albedo
 pub fn a_huge_query_is_cut_before_the_lookup_deadline_test_() -> albedo_property.Timed {
   use <- albedo_property.within(60)
   let owner = extension.preparation_owner(process.self())
-  let assert Ok(watching) = watcher.start(owner, [], 30_000, None)
+  let assert Ok(watching) = watcher.start(owner, [], 30_000)
   let link = serving("big", tools("big", catalogue.server_bound), watching)
   let query =
     "tool9999 " <> string.repeat("lorem ipsum dolor sit amet ", 1_250_000)
@@ -314,7 +314,7 @@ fn with_two(
   check: fn(bundle.Servers) -> a,
 ) -> a {
   let owner = extension.preparation_owner(process.self())
-  let assert Ok(watching) = watcher.start(owner, [], 30_000, None)
+  let assert Ok(watching) = watcher.start(owner, [], 30_000)
   let links = [
     serving("alpha", alpha, watching),
     serving("beta", beta, watching),
@@ -490,7 +490,7 @@ pub fn a_refresh_between_pages_makes_the_cursor_stale_test_() -> albedo_property
     )
   list.each([[added, ..before], kept], fn(after) {
     let owner = extension.preparation_owner(process.self())
-    let assert Ok(watching) = watcher.start(owner, [], 30_000, None)
+    let assert Ok(watching) = watcher.start(owner, [], 30_000)
     let #(link, server) = refreshing(before, after, watching)
     let served = bundle.test_servers([link])
     let bytes =
@@ -584,7 +584,7 @@ pub fn a_connector_holds_its_catalogue_within_the_budget_test_() -> albedo_prope
     catalogue.keep_tools(catalogue.no_tools, tools, "big", 5000, stdio)
   let operations = catalogue.kept_operations("big", kept)
   let owner = extension.preparation_owner(process.self())
-  let assert Ok(watching) = watcher.start(owner, [], 30_000, None)
+  let assert Ok(watching) = watcher.start(owner, [], 30_000)
   let link = serving("big", operations, watching)
   let memory = held(worker.pid(connection.handle(link)))
   worker.close_all(
@@ -599,7 +599,7 @@ pub fn a_connector_holds_its_catalogue_within_the_budget_test_() -> albedo_prope
 /// the kernel can hold its `structuredContent` to a JSON object.
 pub fn a_call_says_its_server_is_legacy_test() -> Nil {
   let owner = extension.preparation_owner(process.self())
-  let assert Ok(watching) = watcher.start(owner, [], 30_000, None)
+  let assert Ok(watching) = watcher.start(owner, [], 30_000)
   let tools = sized("alpha", [10])
   let #(link, _) = refreshing(tools, tools, watching)
   let assert [tool] = tools
@@ -641,7 +641,7 @@ pub fn a_cancel_for_a_disconnected_server_dials_nothing_test() -> Nil {
       #(dynamic.string("oauth"), dynamic.bool(False)),
     ])
   let owner = extension.preparation_owner(process.self())
-  let assert Ok(watching) = watcher.start(owner, [], 30_000, None)
+  let assert Ok(watching) = watcher.start(owner, [], 30_000)
   // The confirming dial finds the server's one tool.
   let found = #([], catalogue.Summary("", [], [], []))
   let assert Ok(link) =

@@ -6,7 +6,9 @@
 //// that outlives or falls short of its deadline, a re-attach that changes the
 //// holder's generation, an overlay published for a stale generation or an
 //// expired lease, a late catalogue save that changes an overlay it does not
-//// belong to, a deletion claim taken while an editor holds the session, and
+//// belong to or adds a second configuration of one of its servers, a server
+//// that did not answer the attach probe never getting its catalogue saved,
+//// a deletion claim taken while an editor holds the session, and
 //// state that survives an actor restart. The end-to-end tests waited out the
 //// real 20 s lease; the actor reads its clock through `start_with_clock`, so
 //// a fake clock crosses the boundary exactly, one millisecond either side.
@@ -39,6 +41,7 @@ import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/set.{type Set}
+import gleam/string
 import gleeunit/should
 import qcheck.{type Generator}
 import sqlight
@@ -67,27 +70,39 @@ pub fn catalogues_follow_the_accepted_overlay_test() -> Nil {
   let assert Ok(Ok(Ok(old))) = process.receive(completed, 10_000)
   let assert Ok(Ok(_)) =
     attachments.publish("session", digest, generation, [], [])
+  // `missed` did not answer the attach probe, so it has no catalogue yet.
+  let missed = editor_mcp.McpServer("missed", "/missed", [], [])
   let current = [#("server", "current", bit_array.from_string("current"))]
   let assert Ok(Ok(installed)) =
-    attachments.publish("session", digest, generation, [server], current)
-  attachments.save_catalogue(
-    "session",
-    old.revision,
-    "server",
-    "first",
-    bit_array.from_string("late"),
-  )
-  attachments.save_catalogue(
-    "session",
-    installed.revision,
-    "server",
-    "unvalidated",
-    bit_array.from_string("invalid"),
-  )
-  // This synchronous read is the barrier after both asynchronous saves.
+    attachments.publish(
+      "session",
+      digest,
+      generation,
+      [server, missed],
+      current,
+    )
+  let save = fn(revision, server, fingerprint, text) {
+    attachments.save_catalogue(
+      "session",
+      revision,
+      server,
+      fingerprint,
+      bit_array.from_string(text),
+    )
+  }
+  save(old.revision, "server", "first", "late")
+  save(installed.revision, "server", "unvalidated", "invalid")
+  save(installed.revision, "missed", "joined", "joined")
+  save(installed.revision, "missed", "another", "invalid")
+  save(installed.revision, "stranger", "joined", "invalid")
+  // This synchronous read is the barrier after the asynchronous saves.
   let assert #(_, Some(overlay)) = attachments.read("session")
   dict.to_list(overlay.catalogues)
-  |> should.equal([#(#("server", "current"), bit_array.from_string("current"))])
+  |> list.sort(fn(left, right) { string.compare(left.0.0, right.0.0) })
+  |> should.equal([
+    #(#("missed", "joined"), bit_array.from_string("joined")),
+    #(#("server", "current"), bit_array.from_string("current")),
+  ])
   attachments.release("session", digest) |> should.be_ok
   let #(_, kept) = attachments.read("session")
   kept |> should.equal(Some(overlay))
@@ -265,7 +280,9 @@ type Op {
   RecordFailure(on: Bool)
   Reloaded(session: String)
   Forget(session: String)
-  SaveCatalogue(session: String, current: Bool, known: Bool)
+  /// Save a catalogue for the server and fingerprint `key`, under the
+  /// session's current overlay revision or a stale one.
+  SaveCatalogue(session: String, current: Bool, key: #(String, String))
   ClaimUnused(session: String)
   ReleaseClaim(session: String)
   Restart
@@ -348,7 +365,7 @@ fn op() -> Generator(Op) {
     #(6, qcheck.map2(s, qcheck.bounded_int(-1, 1), ToDeadline)),
     #(1, qcheck.map(s, Reloaded)),
     #(1, qcheck.map(s, Forget)),
-    #(2, qcheck.map3(s, qcheck.bool(), qcheck.bool(), SaveCatalogue)),
+    #(2, qcheck.map3(s, qcheck.bool(), catalogue_key(), SaveCatalogue)),
     #(2, qcheck.map(s, ClaimUnused)),
     #(1, qcheck.map(s, ReleaseClaim)),
     #(1, qcheck.constant(Restart)),
@@ -383,14 +400,21 @@ fn servers(count: Int) -> List(editor_mcp.McpServer) {
   )
 }
 
+/// The probe's catalogues for `servers(count)`: `y` never answers it.
 fn catalogues(count: Int) -> attachments.Catalogues {
-  list.take(
-    [
-      #("x", "fx", bit_array.from_string("x0")),
-      #("y", "fy", bit_array.from_string("y0")),
-    ],
-    count,
-  )
+  list.take([#("x", "fx", bit_array.from_string("x0"))], count)
+}
+
+/// A catalogue's server and fingerprint: `x`'s validated one, `y`'s whose
+/// probe failed, another configuration of either, or a server no overlay
+/// supplies.
+fn catalogue_key() -> Generator(#(String, String)) {
+  qcheck.from_generators(qcheck.constant(#("x", "fx")), [
+    qcheck.constant(#("x", "unvalidated")),
+    qcheck.constant(#("y", "fy")),
+    qcheck.constant(#("y", "unvalidated")),
+    qcheck.constant(#("z", "fz")),
+  ])
 }
 
 pub fn leases_and_overlays_follow_the_model_test_() -> albedo_property.Timed {
@@ -719,7 +743,7 @@ fn save_catalogue_step(
   pid: process.Pid,
   session: String,
   current: Bool,
-  known: Bool,
+  key: #(String, String),
 ) -> #(Model, process.Pid) {
   let bytes = bit_array.from_string(int.to_string(model.catalogue))
   let model = Model(..model, catalogue: model.catalogue + 1)
@@ -727,14 +751,10 @@ fn save_catalogue_step(
     True, Some(overlay) -> overlay.revision
     _, _ -> list.fold(model.revisions, 0, int.min) - 1
   }
-  let key = case known {
-    True -> #("x", "fx")
-    False -> #("x", "unvalidated")
-  }
   attachments.save_catalogue(session, revision, key.0, key.1, bytes)
   case model_entry(model, session).overlay {
     Some(overlay) if overlay.revision == revision ->
-      case dict.has_key(overlay.catalogues, key) {
+      case saves(overlay, key) {
         True -> {
           let overlay =
             attachments.Overlay(
@@ -753,6 +773,19 @@ fn save_catalogue_step(
         False -> #(model, pid)
       }
     _ -> #(model, pid)
+  }
+}
+
+/// Whether `overlay` takes a catalogue for `key`: it replaces one saved
+/// under the same configuration, or is the first for a server the overlay
+/// supplies.
+fn saves(overlay: attachments.Overlay, key: #(String, String)) -> Bool {
+  let #(server, _) = key
+  let supplied = list.map(overlay.servers, fn(supplied) { supplied.name })
+  let saved = list.map(dict.keys(overlay.catalogues), fn(saved) { saved.0 })
+  case dict.has_key(overlay.catalogues, key) {
+    True -> True
+    False -> list.contains(supplied, server) && !list.contains(saved, server)
   }
 }
 

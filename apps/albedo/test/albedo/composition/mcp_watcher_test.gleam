@@ -7,10 +7,12 @@
 //// the retry, ask for a refresh only at a turn's end, and keep every reason
 //// until the watcher is replaced. An editor's server reaches its session
 //// through the same watcher as a configured one: one whose catalogue changed
-//// asks the session to refresh when a turn ends.
+//// asks the session to refresh when a turn ends, and one that did not start
+//// is probed with the editor's own environment until it does.
 
 import albedo/composition/mcp_owner_support
 import albedo/support/scratch
+import albedo_ext_mcp/bundle
 import albedo_ext_mcp/catalogue
 import albedo_ext_mcp/watcher
 import albedo_property
@@ -20,6 +22,7 @@ import albedo_sdk/extension
 import albedo_sdk/worker
 import gleam/erlang/process
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
@@ -84,7 +87,7 @@ pub fn recovery_waits_for_turn_end_and_repeats_until_replaced_test() -> Nil {
 pub fn queued_turn_end_uses_first_callback_and_runtime_death_stops_watcher_test() -> Nil {
   let runtime = mcp_owner_support.start_runtime()
   let assert Ok(watching) =
-    watcher.start(extension.preparation_owner(runtime.pid), [], 100, None)
+    watcher.start(extension.preparation_owner(runtime.pid), [], 100)
   let refreshed = process.new_subject()
   let wrong = process.new_subject()
   let observer = watcher.observer(watching)
@@ -134,7 +137,8 @@ pub fn an_editor_server_that_changed_asks_its_session_to_refresh_test() -> Nil {
       process.send(refreshed, _),
       fn() { False },
     )
-  assert turn_ends_until_refreshed(managed, session, refreshed, 100)
+  let turn_end = fn() { managed.observe(session, extension.TurnEnded(False)) }
+  assert turn_ends_until(turn_end, refreshed, 100)
     == Ok("MCP server fake changed what it offers")
 }
 
@@ -143,20 +147,86 @@ fn closed(close: fn() -> Nil, body: fn() -> Nil) -> Nil {
   albedo_protect.finally(body, close)
 }
 
-/// Ends a turn every 100 ms, `left` times at most, until the session is asked
-/// to refresh.
-fn turn_ends_until_refreshed(
-  managed: extension.Managed,
-  session: extension.Session,
+/// The editor's `late` server has no program when the session prepares, so
+/// it is offline; once its program exists, and runs only with the variable
+/// the editor gave it, the watcher's probe finds it up and the session is
+/// asked to refresh.
+pub fn an_editor_server_that_starts_late_asks_its_session_to_refresh_test() -> Nil {
+  let control = scratch.directory("albedo-mcp-watcher-")
+  let program = control <> "/late-server"
+  let servers =
+    json.array(
+      [
+        json.object([
+          #("name", json.string("late")),
+          #("command", json.string(program)),
+          #("args", json.array([], json.string)),
+          #(
+            "env",
+            json.array(
+              [
+                #("ALBEDO_EDITOR_SECRET", "literal"),
+                #("FAKE_MCP_CONTROL", control),
+              ],
+              fn(pair) {
+                json.object([
+                  #("name", json.string(pair.0)),
+                  #("value", json.string(pair.1)),
+                ])
+              },
+            ),
+          ),
+        ]),
+      ],
+      fn(server) { server },
+    )
+    |> json.to_string
+  let assert Ok(prepared) =
+    bundle.prepare_overlay(
+      servers,
+      "",
+      1,
+      fn(_, _) { None },
+      fn(_, _, _) { Nil },
+      extension.preparation_owner(process.self()),
+      None,
+    )
+  let assert Ok(Nil) = bundle.adopt(bundle.closer(prepared))
+  assert list.map(bundle.offline(prepared), fn(server) { server.0 }) == ["late"]
+  let _ =
+    scratch.write(
+      control,
+      "late-server",
+      "#!/bin/sh\n[ \"$ALBEDO_EDITOR_SECRET\" = literal ] || exit 3\nexec python3 "
+        <> absname("../../e2e/fake_mcp_server.py")
+        <> "\n",
+    )
+  scratch.chmod(control, "late-server", 0o755)
+  let refreshed = process.new_subject()
+  let observer = bundle.observer(prepared)
+  let refresh = process.send(refreshed, _)
+  assert turn_ends_until(
+      fn() { watcher.observe(observer, True, refresh) },
+      refreshed,
+      100,
+    )
+    == Ok("MCP server late is reachable again")
+  bundle.close(bundle.closer(prepared))
+  scratch.cleanup(control)
+}
+
+/// Ends a turn with `turn_end` every 100 ms, `left` times at most, until the
+/// session is asked to refresh.
+fn turn_ends_until(
+  turn_end: fn() -> Nil,
   refreshed: process.Subject(String),
   left: Int,
 ) -> Result(String, Nil) {
-  managed.observe(session, extension.TurnEnded(False))
+  turn_end()
   case process.receive(refreshed, 100), left {
     Ok(reason), _ -> Ok(reason)
     Error(Nil), 0 -> Error(Nil)
-    Error(Nil), _ ->
-      turn_ends_until_refreshed(managed, session, refreshed, left - 1)
+    Error(Nil), _ -> turn_ends_until(turn_end, refreshed, left - 1)
   }
 }
 
@@ -299,3 +369,6 @@ fn pow2(n: Int) -> Int {
     _ -> 2 * pow2(n - 1)
   }
 }
+
+@external(erlang, "filename", "absname")
+fn absname(path: String) -> String

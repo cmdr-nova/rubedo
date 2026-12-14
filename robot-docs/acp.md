@@ -258,7 +258,12 @@ Remaining stdio servers require absolute command paths and unique environment
 variable names, while remaining HTTP servers require case-insensitively unique
 header names and an endpoint accepted by the MCP extension. The daemon compares,
 probes, fingerprints, and stores this effective overlay, leaving an empty
-overlay if all names are configured.
+overlay if all names are configured. A server that does not start or answer
+discovery does not fail the overlay, as ACP's session setup asks: "If a server
+fails to launch or connect, the Agent SHOULD continue without that server and
+tell the user". The session warns about it, its watcher probes it with the
+editor's own environment and headers, and it joins once it opens. Only an
+invalid definition fails the overlay.
 
 [`http_acp`](../apps/albedo/src/albedo/http/http_acp.gleam) starts candidates
 with the installed `EditorMcpPlugin`. Both plugins respond while their

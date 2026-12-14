@@ -5,7 +5,8 @@
 //// editor's server goes the same way through the `editor_mcp` route the
 //// editor extension prepares: its progress reaches the calling session's
 //// kernel as `mcp_progress` frames, and `editor_mcp.cancel` cancels the call
-//// on the server. This is the daemon side of `mcp.call` without a kernel;
+//// on the server. An editor's server that does not start is warned about
+//// and leaves the others callable. This is the daemon side of `mcp.call` without a kernel;
 //// the kernel's side is in test/harness/mcp_progress_test.py, and the
 //// client's own rules are in extensions/mcp/test and mcp_conformance_test.
 
@@ -209,6 +210,31 @@ fn editor_route(
     route(context, method, args)
   }
   #(call, managed.close)
+}
+
+pub fn an_editor_server_that_does_not_start_leaves_the_others_callable_test() -> Nil {
+  let control = scratch.directory("albedo-mcp-call-")
+  let overlay =
+    editor_mcp.Overlay(
+      [
+        mcp_owner_support.fake_editor_server("fake", control),
+        editor_mcp.McpServer("gone", "/nonexistent/albedo-mcp-server", [], []),
+      ],
+      fn(_, _) { None },
+      fn(_, _, _) { Nil },
+    )
+  let #(managed, context) =
+    mcp_owner_support.prepare_editor(overlay, process.new_subject())
+  assert managed.warnings
+    == [
+      "MCP server 'gone' is unavailable (/nonexistent/albedo-mcp-server is not a file); its tools join the session once it connects",
+    ]
+  let assert [#("editor_mcp", route)] = managed.routes
+  let assert Ok(args) =
+    json.parse(json.to_string(echo_args("hello", "k")), decode.dynamic)
+  let assert Ok(_) = route(context, "editor_mcp.call", args)
+  managed.close()
+  scratch.cleanup(control)
 }
 
 /// The `editor_mcp.call` arguments for `fake/echo` with `message`, under

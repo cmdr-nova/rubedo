@@ -216,15 +216,25 @@ pub fn probe(
   session: Option(client.Identity),
 ) -> Bool {
   case servers.valid_name(name), secrets.server(name) {
-    True, Ok(secrets) ->
-      case open(name, config, secrets, Owner(process.self()), session) {
-        Ok(endpoint) -> {
-          close(endpoint)
-          True
-        }
-        Error(_) -> False
-      }
+    True, Ok(secrets) -> probe_with(name, config, secrets, session)
     _, _ -> False
+  }
+}
+
+/// Whether a server opens now with `secrets`, such as an editor's literal
+/// ones. The client is closed before this returns.
+pub fn probe_with(
+  name: String,
+  config: Dynamic,
+  secrets: Dynamic,
+  session: Option(client.Identity),
+) -> Bool {
+  case open(name, config, secrets, Owner(process.self()), session) {
+    Ok(endpoint) -> {
+      close(endpoint)
+      True
+    }
+    Error(_) -> False
   }
 }
 

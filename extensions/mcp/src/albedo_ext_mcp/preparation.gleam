@@ -93,36 +93,26 @@ pub fn join(
   }
 }
 
-/// Editor bundles are all-or-nothing, using the captured overlay's callbacks.
+/// An editor's servers in order, joined as configured ones are but without
+/// capability preferences: the editor chose them. An invalid one closes
+/// those already joined and fails the preparation; one that does not open is
+/// offline (ACP session setup: "If a server fails to launch or connect, the
+/// Agent SHOULD continue without that server and tell the user").
 pub fn overlay(
   candidates: List(#(String, Dynamic, Dynamic)),
-  joined: List(Joined),
   cache: Cache,
   owners: Owners,
   join: fn(String, Dynamic, Dynamic, Cache, Owners) -> Result(Joined, Failure),
-) -> Result(List(Joined), String) {
-  case candidates {
-    [] -> Ok(list.reverse(joined))
-    [#(name, config, secrets), ..rest] -> {
-      case join(name, config, secrets, cache, owners) {
-        Ok(server) -> overlay(rest, [server, ..joined], cache, owners, join)
-        Error(Invalid(_)) -> {
-          close_joined(joined)
-          Error("editor MCP servers are invalid")
-        }
-        Error(Unavailable(failure)) -> {
-          close_joined(joined)
-          Error(
-            "editor MCP server " <> name <> " did not start: " <> failure.reason,
-          )
-        }
-        Error(NeedsSignIn(_)) -> {
-          close_joined(joined)
-          Error("editor MCP server " <> name <> " did not start")
-        }
-      }
-    }
-  }
+) -> Result(#(List(Joined), List(Offline)), String) {
+  joining(candidates, [], [], fn(candidate) {
+    let #(name, config, secrets) = candidate
+    #(
+      name,
+      config,
+      join(name, config, secrets, cache, owners) |> result.map(Some),
+    )
+  })
+  |> result.replace_error("editor MCP servers are invalid")
 }
 
 /// Configured servers in order. An invalid one closes those already joined
@@ -134,44 +124,40 @@ pub fn configured(
   owners: Owners,
   join: fn(String, Dynamic, Cache, Owners) -> Result(Joined, Failure),
 ) -> Result(#(List(Joined), List(Offline)), String) {
-  configured_loop(candidates, [], [], preferences, fn(name, config) {
-    join(name, config, cache, owners)
+  joining(candidates, [], [], fn(candidate) {
+    let #(name, config) = candidate
+    let attempt = case selected(name, config, preferences) {
+      Ok(False) -> Ok(None)
+      Ok(True) -> join(name, config, cache, owners) |> result.map(Some)
+      Error(reason) -> Error(Invalid(reason))
+    }
+    #(name, config, attempt)
   })
 }
 
-fn configured_loop(
-  candidates: List(#(String, Dynamic)),
+/// Each candidate's attempt in order: a server it joins, one it leaves out,
+/// or one that does not open and is offline. An invalid one closes those
+/// already joined and fails with its reason.
+fn joining(
+  candidates: List(candidate),
   joined: List(Joined),
   offline: List(Offline),
-  preferences: Preferences,
-  join: fn(String, Dynamic) -> Result(Joined, Failure),
+  attempt: fn(candidate) -> #(String, Dynamic, Result(Option(Joined), Failure)),
 ) -> Result(#(List(Joined), List(Offline)), String) {
   case candidates {
     [] -> Ok(#(list.reverse(joined), list.reverse(offline)))
-    [#(name, config), ..rest] -> {
-      let attempt = case selected(name, config, preferences) {
-        Ok(False) -> Ok(None)
-        Ok(True) -> join(name, config) |> result.map(Some)
-        Error(reason) -> Error(Invalid(reason))
-      }
-      case attempt {
-        Ok(None) -> configured_loop(rest, joined, offline, preferences, join)
-        Ok(Some(server)) ->
-          configured_loop(rest, [server, ..joined], offline, preferences, join)
-        Error(Invalid(reason)) -> {
+    [candidate, ..rest] ->
+      case attempt(candidate) {
+        #(_, _, Ok(None)) -> joining(rest, joined, offline, attempt)
+        #(_, _, Ok(Some(server))) ->
+          joining(rest, [server, ..joined], offline, attempt)
+        #(_, _, Error(Invalid(reason))) -> {
           close_joined(joined)
           Error(reason)
         }
-        Error(failure) ->
-          configured_loop(
-            rest,
-            joined,
-            [#(name, config, failure), ..offline],
-            preferences,
-            join,
-          )
+        #(name, config, Error(failure)) ->
+          joining(rest, joined, [#(name, config, failure), ..offline], attempt)
       }
-    }
   }
 }
 

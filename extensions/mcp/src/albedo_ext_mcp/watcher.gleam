@@ -2,12 +2,9 @@
 //// it, probes offline servers, and asks the session to refresh.
 
 import albedo_clock
-import albedo_ext_mcp/client
-import albedo_ext_mcp/endpoint
 import albedo_sdk/extension
 import albedo_sdk/worker
 import gleam/bool
-import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/list
@@ -105,12 +102,12 @@ type Next {
   Observed(Event)
 }
 
-/// Starts the watcher for `offline` servers, each a name and configuration.
+/// Starts the watcher for `offline` servers, each a name and whether it
+/// opens now.
 pub fn start(
   owner: extension.PreparationOwner,
-  offline: List(#(String, Dynamic)),
+  offline: List(#(String, fn() -> Bool)),
   retry_ms: Int,
-  session: Option(client.Identity),
 ) -> Result(Watcher, Nil) {
   use #(handle, #(changes, events)) <- result.map(
     worker.spawn_owned(
@@ -125,7 +122,6 @@ pub fn start(
           inboxes.0,
           inboxes.1,
           offline,
-          session,
           new(retry_ms, albedo_clock.monotonic_ms()),
           lifetime,
         )
@@ -162,8 +158,7 @@ pub fn observe(
 fn watch(
   changes: Subject(String),
   events: Subject(Event),
-  offline: List(#(String, Dynamic)),
-  session: Option(client.Identity),
+  offline: List(#(String, fn() -> Bool)),
   policy: State,
   lifetime: worker.Lifetime,
 ) -> Nil {
@@ -177,18 +172,18 @@ fn watch(
     Signal(worker.Ended) -> Nil
     Signal(worker.Adoption(caller, reply)) -> {
       worker.acknowledge(lifetime, caller, reply)
-      watch(changes, events, offline, session, policy, lifetime)
+      watch(changes, events, offline, policy, lifetime)
     }
     Changed(name) ->
-      watch(changes, events, offline, session, changed(policy, name), lifetime)
+      watch(changes, events, offline, changed(policy, name), lifetime)
     Observed(Event(turn_ended, refresh)) -> {
       let ended = folded(events, turn_ended)
-      let policy = maybe_probe(offline, session, policy)
+      let policy = maybe_probe(offline, policy)
       case refresh_reason(policy, ended) {
         Some(reason) -> refresh(reason)
         None -> Nil
       }
-      watch(changes, events, offline, session, policy, lifetime)
+      watch(changes, events, offline, policy, lifetime)
     }
   }
 }
@@ -202,18 +197,14 @@ fn folded(events: Subject(Event), turn_ended: Bool) -> Bool {
   }
 }
 
-fn maybe_probe(
-  offline: List(#(String, Dynamic)),
-  session: Option(client.Identity),
-  policy: State,
-) -> State {
+fn maybe_probe(offline: List(#(String, fn() -> Bool)), policy: State) -> State {
   use <- bool.guard(
     when: !should_probe(policy, offline != [], albedo_clock.monotonic_ms()),
     return: policy,
   )
   let back =
     list.filter_map(offline, fn(server) {
-      case endpoint.probe(server.0, server.1, session) {
+      case server.1() {
         True -> Ok(server.0)
         False -> Error(Nil)
       }

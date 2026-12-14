@@ -14,6 +14,7 @@ import albedo_process/actor_call
 import albedo_process/pinned
 import albedo_sdk/editor_mcp
 import albedo_sdk/store
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Subject}
@@ -509,9 +510,10 @@ fn handle_save_catalogue(
   case entry.overlay {
     Some(overlay) if overlay.revision == revision -> {
       let key = #(server, fingerprint)
-      // Runtime refreshes may replace an accepted catalogue, never add a
-      // configuration that was not part of this overlay's validation.
-      case dict.has_key(overlay.catalogues, key) {
+      // Runtime refreshes may replace an accepted catalogue, or give a server
+      // of this overlay that the probe did not reach its first one, never
+      // add a second configuration of a server.
+      case saves(overlay, key) {
         False -> actor.continue(state)
         True ->
           actor.continue(put(
@@ -531,6 +533,21 @@ fn handle_save_catalogue(
     }
     _ -> actor.continue(state)
   }
+}
+
+/// Whether `overlay` takes a catalogue saved under `key`: one it holds, or
+/// the first for one of its servers.
+fn saves(overlay: Overlay, key: #(String, String)) -> Bool {
+  use <- bool.guard(when: dict.has_key(overlay.catalogues, key), return: True)
+  uncatalogued(overlay, key.0)
+}
+
+/// Whether `server` is one of `overlay`'s servers and has no catalogue yet.
+fn uncatalogued(overlay: Overlay, server: String) -> Bool {
+  let supplied =
+    list.any(overlay.servers, fn(supplied) { supplied.name == server })
+  use <- bool.guard(when: !supplied, return: False)
+  !list.any(dict.keys(overlay.catalogues), fn(saved) { saved.0 == server })
 }
 
 fn entry(state: State, session: String) -> Entry {
