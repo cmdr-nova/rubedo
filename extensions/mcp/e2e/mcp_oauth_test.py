@@ -12,10 +12,17 @@ client's wire is apps/albedo/test/albedo/composition/mcp_conformance_test.gleam,
 and token storage and refresh validation are
 extensions/mcp/test/albedo_ext_mcp/oauth_test.gleam. Only the assembled daemon
 runs the login route, the loopback callback listener, and the session's calls
-against one stored token."""
+against one stored token. The second journey is an ACP editor's HTTP server:
+the editor hears it needs a sign-in, the session route the web and the
+terminal use starts one by the server's name, the adapter's `/mcp-sign-in`
+starts it, and its tools join the session, which needs the adapter, the daemon
+and the callback listener together."""
 
 import contextlib
+import hashlib
 import json
+import socket
+import stat
 import time
 import urllib.error
 import urllib.request
@@ -24,6 +31,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
+from acp_support import AcpClient
 from fake_mcp_http_server import SCHEMA, Server
 from fake_oauth_server import AuthServer
 from harness import (
@@ -262,3 +270,228 @@ def test_sign_in_refresh_and_step_up() -> None:
         assert (auth["state"], auth["account"]) == ("signed_out", None)
         creds = json.loads((app.home / "creds.json").read_text())
         assert "access" not in creds["mcp"]["web"]["oauth"]
+
+
+def agent_text(client: AcpClient, session: str) -> str:
+    return "".join(
+        update.get("content", {}).get("text", "")
+        for update in client.updates(session)
+        if update["sessionUpdate"] == "agent_message_chunk"
+    )
+
+
+def follow(link: str) -> None:
+    """Follows the authorization server's redirect to the daemon's loopback
+    callback, as a browser would."""
+    opener = urllib.request.build_opener(NoRedirect)
+    try:
+        opener.open(link, timeout=10)
+        pytest.fail("the authorization server did not redirect")
+    except urllib.error.HTTPError as redirect:
+        assert redirect.code == 302
+        callback = redirect.headers["location"]
+    with opener.open(callback, timeout=10) as response:
+        response.read()
+
+
+def test_an_editor_server_signs_in_through_the_adapter() -> None:
+    """An ACP editor's HTTP server that asks for OAuth: the editor hears it
+    needs a sign-in, `/mcp-sign-in` answers with the authorization link, the
+    browser's redirect to the daemon's callback signs in, the server's tools
+    join the session, and `/mcp-sign-out` drops the sign-in again. Only the
+    assembled system runs the adapter against the daemon's login route and
+    callback listener for an overlay server; the sign-in's rules are
+    extensions/mcp/test editor_oauth_test and the adapter's are
+    cli/internal/acp sign_in_test."""
+    with contextlib.ExitStack() as stack:
+        auth = AuthServer().start()
+        stack.callback(auth.stop)
+        server = Server(tools=TOOLS, oauth=auth).start()
+        stack.callback(server.stop)
+
+        def model(request: dict[str, Any]) -> Reply:
+            called = any(
+                item.get("type") == "function_call_output"
+                for item in request["input"][-1:]
+            )
+            if "web/echo" in mcp_operations(request) and not called:
+                return mcp_call("web/echo", message="hi")
+            return text("done")
+
+        provider = stack.enter_context(Provider(model))
+        app = stack.enter_context(
+            Albedo(provider, protocol="responses", prepare=prepare)
+        )
+        client = AcpClient(app.daemon.env)
+        stack.callback(client.kill)
+        client.request("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+        supplied = {
+            "type": "http",
+            "name": "web",
+            "url": server.url,
+            "headers": [{"name": "X-Editor-Trace", "value": "editor-header-value"}],
+        }
+        session = client.request(
+            "session/new",
+            {"cwd": str(app.workspace), "mcpServers": [supplied]},
+        ).response["result"]["sessionId"]
+
+        # A new session's preparation warns at its first turn: the editor hears
+        # that the server needs a sign-in, and how to start it, and so does the
+        # model.
+        client.request(
+            "session/prompt",
+            {"sessionId": session, "prompt": [{"type": "text", "text": "hello"}]},
+            timeout=60,
+        )
+        assert "/mcp-sign-in web" in json.dumps(provider.requests[-1]["request"])
+        client.wait_for(
+            lambda: "/mcp-sign-in web" in agent_text(client, session),
+            timeout=30,
+            message="the editor to hear that its server needs a sign-in",
+        )
+
+        # The web and the terminal start the same sign-in by the server's
+        # name, and the login names the server by its origin alone.
+        origin = server.url.removesuffix("/mcp")
+        login = operation_id()
+        route = f"/sessions/{session}/acp-mcp-sign-ins/{login}"
+        with app.api(route, {"server": "web"}, method="PUT") as response:
+            assert response.status == 201
+            started = json.load(response)
+        assert started["provider"] == f"mcp-editor:{origin}", started
+        assert started["url"].startswith(auth.issuer + "/"), started
+        # The sign-in's identity and intent are checked before anything is
+        # asked of the server: a repeated start answers the one already
+        # started, and a malformed identity or the manual flow, which an
+        # editor server's sign-in never offers, is refused, all without
+        # discovery.
+        metadata = "/.well-known/oauth-authorization-server"
+        discovered = len(auth.requests(metadata))
+        with app.api(route, {"server": "web"}, method="PUT") as response:
+            assert response.status == 200
+            assert json.load(response)["url"] == started["url"]
+        for login_id, body in (
+            ("not-an-id", {"server": "web"}),
+            (operation_id(), {"server": "web", "flow": "manual"}),
+        ):
+            with pytest.raises(urllib.error.HTTPError) as refused:
+                app.api(
+                    f"/sessions/{session}/acp-mcp-sign-ins/{login_id}",
+                    body,
+                    method="PUT",
+                ).close()
+            assert refused.value.code == 400, login_id
+        assert len(auth.requests(metadata)) == discovered
+        with app.api(f"/auth/logins/{login}") as response:
+            assert json.load(response)["provider"] == f"mcp-editor:{origin}"
+        app.api(f"/auth/logins/{login}", method="DELETE").close()
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            app.api(
+                f"/sessions/{session}/acp-mcp-sign-ins/{operation_id()}",
+                {"server": "elsewhere"},
+                method="PUT",
+            ).close()
+        assert refused.value.code == 404
+        assert json.load(refused.value)["code"] == "editor_mcp_server_unknown"
+
+        # PUT /auth/logins never starts an editor server's sign-in: it refuses
+        # before it asks anything of the URL the provider names.
+        listener = socket.create_server(("127.0.0.1", 0))
+        stack.callback(listener.close)
+        listener.settimeout(0)
+        named = f"http://127.0.0.1:{listener.getsockname()[1]}/mcp"
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            app.api(
+                f"/auth/logins/{operation_id()}",
+                {"provider": "mcp-editor:" + named, "flow": "browser", "values": {}},
+                method="PUT",
+            ).close()
+        assert refused.value.code == 409
+        assert json.load(refused.value)["code"] == "sign_in_unavailable"
+        with pytest.raises(BlockingIOError):
+            listener.accept()
+
+        before = len(agent_text(client, session))
+        exchange = client.request(
+            "session/prompt",
+            {
+                "sessionId": session,
+                "prompt": [{"type": "text", "text": "/mcp-sign-in"}],
+            },
+            timeout=60,
+        )
+        assert exchange.response["result"]["stopReason"] == "end_turn", exchange
+        answer = agent_text(client, session)[before:]
+        assert origin in answer, answer
+        link = next(
+            word for word in answer.split() if word.startswith(auth.issuer + "/")
+        )
+        follow(link)
+
+        def signed_in() -> dict[str, Any] | None:
+            with app.api(f"/sessions/{session}?tail=0") as response:
+                servers = json.load(response)["acp"]["mcp_servers"]
+            web = next(entry for entry in servers if entry["name"] == "web")
+            if web["auth"]["state"] == "signed_in":
+                return web
+            return None
+
+        web = client.wait_for(signed_in, timeout=30, message="the sign-in")
+        assert web["origin"] == origin
+        assert web["auth"]["issuer"] == auth.issuer
+        assert f"for workspace {web['auth']['workspace']}" in answer, answer
+        creds = (app.home / "creds.json").read_text()
+        # The sign-in and its login record stay the owner's alone.
+        for private in ("creds.json", "oauth-logins.json"):
+            assert stat.S_IMODE((app.home / private).stat().st_mode) == 0o600
+        # One sign-in per workspace and canonical URL (oauth_store.editor_key).
+        identity = f"{web['auth']['workspace']}\n{server.url.rstrip('/')}"
+        key = hashlib.sha256(identity.encode()).hexdigest()
+        entry = json.loads(creds)["mcp_editor"][key]
+        assert (entry["state"], entry["resource"]) == ("signed_in", server.url)
+        assert "editor-header-value" not in creds
+
+        # The next turn wakes the session's watcher, which finds the server
+        # open and refreshes the session after the turn ends; once that
+        # preparation reports the server open, its tools are there and its
+        # calls carry the token.
+        def opened() -> dict[str, Any] | None:
+            with app.api(f"/sessions/{session}?tail=0") as response:
+                servers = json.load(response)["acp"]["mcp_servers"]
+            web = next(entry for entry in servers if entry["name"] == "web")
+            return web if web["availability"]["state"] == "open" else None
+
+        def say(words: str) -> None:
+            client.request(
+                "session/prompt",
+                {"sessionId": session, "prompt": [{"type": "text", "text": words}]},
+                timeout=60,
+            )
+
+        say("wake")
+        client.wait_for(opened, timeout=30, message="the refresh")
+        before = len(provider.requests)
+        say("echo")
+        assert "web/echo" in mcp_operations(provider.requests[before]["request"])
+        assert "echoed" in json.dumps(provider.requests[-1]["request"]["input"][-1:])
+        assert server.seen[-1]["authorization"] == f"Bearer {entry['access']}"
+        told = json.dumps(client.messages())
+        assert entry["access"] not in told
+        assert entry["refresh"] not in told
+
+        # /mcp-sign-out drops the workspace's sign-in, and the editor hears
+        # which workspace lost it.
+        before = len(agent_text(client, session))
+        exchange = client.request(
+            "session/prompt",
+            {
+                "sessionId": session,
+                "prompt": [{"type": "text", "text": "/mcp-sign-out web"}],
+            },
+            timeout=60,
+        )
+        assert exchange.response["result"]["stopReason"] == "end_turn", exchange
+        answer = agent_text(client, session)[before:]
+        assert f"for workspace {web['auth']['workspace']}" in answer, answer
+        assert signed_in() is None
