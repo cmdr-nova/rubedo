@@ -35,6 +35,10 @@ Independent work starts together, not one after another: await parallel(a, b, ..
   /kernel [action] [session] (method: kernel): Show whether this session's python kernel is older than the daemon's bundle or modules, upgrade it now (the namespace carries over, live jobs stop), or restart it (the running turn stops, variables and jobs end). restart <session> restarts another session's kernel; the model may show the status, and restart only its own children's and peers' kernels, e.g. a child whose kernel stopped answering.
 ```
 
+## acp
+
+Adds no model tool or callable command.
+
 ## agents
 
 ```text

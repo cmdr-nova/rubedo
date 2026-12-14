@@ -213,6 +213,37 @@ A Converse profile refuses a switch when history holds native blocks that only
 their origin model can replay. See the
 [contract](plugins.md#provider-account-and-profile-contributions).
 
+## Agent profiles
+
+A saved profile of the [`acp` extension](../extensions/acp/README.md) names an
+external agent in its [`agent` object](settings.md#agent-launch-on-a-profile).
+An agent reports its models and options only once it has opened a session, so
+the [extension](../extensions/acp/src/albedo_ext_acp/extension.gleam) answers
+from the saved profiles instead:
+
+- **Model list.** The catalog lists the `agent.models` of every saved `acp`
+  profile, each id once, in profile order. `ModelCatalog.list` receives an
+  extension and an endpoint, not a profile, so profiles for different agents
+  list each other's ids. A profile without `models` adds nothing to the list.
+- **Model ids.**
+  [`session_configure`](../apps/albedo/src/albedo/session/session_configure.gleam)
+  does not check a session's model against the list, so a session on an agent
+  profile accepts any id.
+  [`child_models`](../apps/albedo/src/albedo/session/child_models.gleam) does
+  check it, so a child or a switched session takes the profile's `model` or a
+  listed id.
+- **Model facts.** The catalog answers a lookup at no endpoint for an id that an
+  `acp` profile lists or has as its `model`. The answer holds the efforts below
+  and no window, output limit, modalities or default effort, because those
+  belong to the agent. A provider's own catalog is asked first, so another
+  catalog's facts for the same id do not reach an agent profile. The extension
+  is registered after every other catalog, so it never answers ahead of a
+  catalog that knows the model.
+- **Efforts.** Its `ProfileModelPlugin` accepts `low`, `medium`, `high`, and
+  `xhigh` for every model on an `acp` profile. They are the values of the
+  `thought_level` option of `agy acp`. The default effort is unknown, so an
+  `inherit` or `default` choice resolves to no effort.
+
 ## Model lists
 
 [`model_lists`](../packages/albedo_sdk/src/albedo_sdk/model_lists.gleam) exposes

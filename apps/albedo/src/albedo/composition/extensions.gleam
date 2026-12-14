@@ -1,4 +1,5 @@
 import albedo/composition/extension_cache
+import albedo_ext_acp
 import albedo_ext_agents
 import albedo_ext_anthropic_api
 import albedo_ext_antigravity
@@ -124,6 +125,9 @@ pub fn declared() -> Config {
     albedo_ext_codex.extension(),
     albedo_ext_openai.extension(),
     albedo_ext_models.extension(),
+    // After every other catalog: it answers for any model id a saved agent
+    // profile names, so a catalog that knows the model answers first.
+    albedo_ext_acp.extension(),
     albedo_ext_snapcompact.extension(),
     albedo_ext_rolling.extension(),
     albedo_ext_lcm.memory_extension(),
@@ -161,7 +165,7 @@ pub fn declared() -> Config {
     "openai", "codex", "opencode-go", "opencode-zen", "bedrock", "claude",
     "vertex", "google-ai-studio", "rolling", "snapcompact-memory", "lcm-memory",
     "notes", "remote", "browser", "warm", "exa", "perplexity", "mistral",
-    "github-copilot", "web-search", "editor-mcp", "anthropic-api",
+    "github-copilot", "web-search", "editor-mcp", "anthropic-api", "acp",
   ]
   let names = list.map(installed, fn(item) { item.name })
   Config(installed, list.filter(defaults, list.contains(names, _)))

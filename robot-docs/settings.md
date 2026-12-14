@@ -121,7 +121,8 @@ reads it into `profiles.Agent` on both `Provider` and `SavedProfile`, and
   its own.
 - `flavor` accepts only `antigravity`, which marks Google's `agy acp`. Without
   it the agent is a generic one.
-- `models` lists the model ids the agent offers, up to 256.
+- `models` lists the model ids the agent offers, up to 256. See
+  [agent profiles](models.md#agent-profiles).
 - `fallback` names another saved profile. It cannot be the profile's own name.
 
 A profile with an unknown `agent` field or an invalid value is invalid as a

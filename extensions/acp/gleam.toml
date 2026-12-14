@@ -1,0 +1,17 @@
+name = "albedo_ext_acp"
+version = "0.1.0"
+description = "The acp extension: external coding agents over the Agent Client Protocol as a provider"
+# The albedo repository's licence; see robot-docs/workspace-packages.md.
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+albedo_env = { path = "../../packages/albedo_env" }
+albedo_model = { path = "../../packages/albedo_model" }
+albedo_ports = { path = "../../packages/albedo_ports" }
+albedo_sdk = { path = "../../packages/albedo_sdk" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

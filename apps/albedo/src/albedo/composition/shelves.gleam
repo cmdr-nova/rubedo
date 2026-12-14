@@ -43,6 +43,7 @@ const built_in = [
   #("google-ai-studio", #("providers", "gemini with an ai studio key")),
   #("perplexity", #("providers", "perplexity models and search")),
   #("mistral", #("providers", "mistral's own api")),
+  #("acp", #("providers", "external coding agents over acp")),
   #("models", #("providers", "models.dev catalog of limits")),
   #("run", #("builtins", "start programs without a shell")),
   #("direnv", #("builtins", "load allowed .envrc files for jobs")),

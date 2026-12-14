@@ -466,6 +466,7 @@ warm() ->
         'albedo_bytes@ids',
         'albedo_bytes@scalars',
         'albedo_bytes@term',
+        'albedo_ext_acp@extension',
         'albedo_ext_anthropic_api@accounts',
         'albedo_ext_anthropic_api@extension',
         'albedo_ext_antigravity@catalog',
