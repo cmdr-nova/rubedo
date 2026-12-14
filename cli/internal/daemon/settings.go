@@ -64,7 +64,7 @@ func GetSettings(ctx context.Context, conn *Connection) (Settings, error) {
 	}
 	result := Settings{Profiles: config.Profiles{Active: value(wire.Providers.DefaultProfile), Providers: map[string]config.Settings{}, ETag: wire.GroupResources.Providers.ETag}, MCP: map[string]config.MCPServer{}, Credentials: Credentials{MCP: map[string]MCPSecretNames{}}, ETags: map[string]string{"providers": wire.GroupResources.Providers.ETag, "mcp": wire.GroupResources.MCP.ETag, "extensions": wire.GroupResources.Extensions.ETag, "extension_settings": wire.GroupResources.ExtensionSettings.ETag, "capabilities": wire.GroupResources.Capabilities.ETag, "models": wire.GroupResources.Models.ETag, "ui": wire.GroupResources.UI.ETag}, Extensions: wire.Extensions.Defaults}
 	for name, profile := range wire.Providers.Profiles {
-		result.Profiles.Providers[name] = config.Settings{ProfileName: name, Extension: profile.Extension, API: value(profile.API), BaseURL: value(profile.Endpoint), Model: profile.Model, Protocol: profile.Protocol, HasKey: profile.HasKey, Effort: profile.Effort, ImageEdge: intPointer(profile.ImageEdge), AccountID: profile.AccountID, AccountIDs: idsToStrings(profile.AccountIDs), Rotation: profile.Rotation, Project: profile.Project, Location: profile.Location}
+		result.Profiles.Providers[name] = config.Settings{ProfileName: name, Extension: profile.Extension, API: value(profile.API), BaseURL: value(profile.Endpoint), Model: profile.Model, Protocol: profile.Protocol, HasKey: profile.HasKey, Effort: profile.Effort, ImageEdge: intPointer(profile.ImageEdge), AccountID: profile.AccountID, AccountIDs: idsToStrings(profile.AccountIDs), Rotation: profile.Rotation, Project: profile.Project, Location: profile.Location, Agent: agentValue(profile.Agent)}
 		if profile.HasKey {
 			result.Credentials.Providers = append(result.Credentials.Providers, name)
 		}
@@ -96,6 +96,45 @@ func sourceValues(values map[string]protocol.ValueSource) map[string]map[string]
 		result[name] = map[string]string{"source": value.Source, "value": value.Value}
 	}
 	return result
+}
+
+func agentValue(wire *protocol.ProviderAgent) *config.Agent {
+	if wire == nil {
+		return nil
+	}
+	agent := config.Agent{Command: wire.Command, Mode: value(wire.Mode), Flavor: value(wire.Flavor), Models: wire.Models, Fallback: value(wire.Fallback)}
+	if len(wire.Environment) > 0 {
+		agent.Env = make(map[string]*config.AgentValue, len(wire.Environment))
+	}
+	for name, variable := range wire.Environment {
+		agent.Env[name] = &config.AgentValue{Value: variable.Value, FromEnv: variable.Source == "env"}
+	}
+	return &agent
+}
+
+// agentPatch makes the saved agent hold what agent does: an empty member is
+// removed, and so is a variable whose value is nil.
+func agentPatch(agent config.Agent) protocol.ProviderAgentPatch {
+	patch := protocol.ProviderAgentPatch{
+		Command: protocol.SetPatch(agent.Command), Mode: nullablePatch(optionalText(agent.Mode)),
+		Flavor: nullablePatch(optionalText(agent.Flavor)), Fallback: nullablePatch(optionalText(agent.Fallback)),
+		Models: nullableSlicePatch(agent.Models),
+	}
+	if len(agent.Env) > 0 {
+		variables := make(map[string]*protocol.ValueSource, len(agent.Env))
+		for name, variable := range agent.Env {
+			variables[name] = nil
+			if variable != nil {
+				source := "literal"
+				if variable.FromEnv {
+					source = "env"
+				}
+				variables[name] = &protocol.ValueSource{Source: source, Value: variable.Value}
+			}
+		}
+		patch.Environment = protocol.SetNullablePatch(variables)
+	}
+	return patch
 }
 
 func ProviderProfiles(ctx context.Context, conn *Connection) (config.Profiles, error) {
@@ -190,6 +229,9 @@ func saveProvider(ctx context.Context, conn *Connection, name string, profile co
 	}
 	if profile.APIKey != "" {
 		profilePatch.APIKey = protocol.SetNullablePatch(profile.APIKey)
+	}
+	if profile.Agent != nil {
+		profilePatch.Agent = protocol.SetNullablePatch(agentPatch(*profile.Agent))
 	}
 	body := protocol.ProviderSettingsPatch{Profiles: protocol.SetPatch(map[string]*protocol.ProviderProfilePatch{name: &profilePatch})}
 	if selectDefault {

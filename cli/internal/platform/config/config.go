@@ -34,6 +34,8 @@ func HomeDir() string {
 // daemon's credential store. APIKey carries a newly entered draft value;
 // HasKey is presence metadata returned by the daemon.
 type Settings struct {
+	// Agent is set on a profile whose turns an external agent runs.
+	Agent       *Agent  `json:"agent,omitempty"`
 	ProfileName string  `json:"-"`
 	Effort      *string `json:"effort,omitempty"`
 	ImageEdge   *int    `json:"image_edge,omitempty"`
@@ -51,6 +53,54 @@ type Settings struct {
 	Protocol   string   `json:"protocol"`
 	AccountIDs []string `json:"account_ids,omitempty"`
 	HasKey     bool     `json:"hasKey,omitempty"`
+}
+
+// Agent is how a profile starts the external agent that runs its turns: a
+// program that speaks the Agent Client Protocol over its stdio. The agent
+// signs in by itself, so the profile has no key or account.
+type Agent struct {
+	// Env adds variables to the agent's environment. A nil value removes
+	// the saved variable when the profile is saved.
+	Env map[string]*AgentValue `json:"env,omitempty"`
+	// Mode is the agent's mode option. Empty keeps the agent's own.
+	Mode string `json:"mode,omitempty"`
+	// Flavor is AgentAntigravity for agy and empty for any other agent.
+	Flavor string `json:"flavor,omitempty"`
+	// Fallback names the profile that sends the session's own requests, such
+	// as titles.
+	Fallback string `json:"fallback,omitempty"`
+	// Command is the program, then its arguments.
+	Command []string `json:"command"`
+	// Models are the ids offered before the agent has reported its own.
+	Models []string `json:"models,omitempty"`
+}
+
+// AgentValue is one variable of an agent's environment: a literal, or with
+// FromEnv the name of a variable the daemon reads from its own environment.
+type AgentValue struct {
+	Value   string `json:"value"`
+	FromEnv bool   `json:"fromEnv,omitempty"`
+}
+
+// AgentAntigravity is the flavor of Google's Antigravity CLI, agy.
+const AgentAntigravity = "antigravity"
+
+var agentVariableRegex = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,255}$`)
+
+// validate checks what the daemon would refuse without saying why.
+func (a Agent) validate() error {
+	if len(a.Command) == 0 || strings.TrimSpace(a.Command[0]) == "" {
+		return errors.New("the agent needs a command to start it")
+	}
+	for name, value := range a.Env {
+		if !agentVariableRegex.MatchString(name) {
+			return errors.New("environment variable names use letters, digits and underscores: " + name)
+		}
+		if value != nil && value.FromEnv && !agentVariableRegex.MatchString(value.Value) {
+			return errors.New(name + " must name a variable of the daemon's environment after $")
+		}
+	}
+	return nil
 }
 
 func validateModel(value string) (string, error) {
@@ -110,6 +160,11 @@ func (s Settings) Validate() (Settings, error) {
 	if err := validateAPIKey(s.APIKey); err != nil {
 		return s, err
 	}
+	if s.Agent != nil {
+		if err := s.Agent.validate(); err != nil {
+			return s, err
+		}
+	}
 
 	return Settings{
 		ProfileName: s.ProfileName, Effort: s.Effort, ImageEdge: s.ImageEdge, AccountID: s.AccountID, AccountIDs: s.AccountIDs, Rotation: s.Rotation, Project: s.Project, Location: s.Location,
@@ -120,6 +175,7 @@ func (s Settings) Validate() (Settings, error) {
 		HasKey:    s.HasKey,
 		Model:     model,
 		Protocol:  s.Protocol,
+		Agent:     s.Agent,
 	}, nil
 }
 

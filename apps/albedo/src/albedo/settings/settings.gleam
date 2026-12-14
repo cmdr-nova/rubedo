@@ -525,6 +525,7 @@ fn providers_candidate(
       },
     ),
   )
+  use _ <- result.try(known_fallbacks(changes, profiles))
   let default = patch.get_or(patch, "default_profile", active)
   use _ <- result.try(
     patch.ensure(
@@ -571,7 +572,7 @@ fn profile_change(
     patch.fields_of(change, [
       "extension", "api", "endpoint", "protocol", "model", "effort",
       "image_edge", "account_id", "account_ids", "rotation", "project",
-      "location", "api_key",
+      "location", "api_key", "agent",
     ]),
   )
   use old <- result.try(
@@ -579,7 +580,7 @@ fn profile_change(
   )
   let public =
     patch.translate(dict.delete(change, "api_key"), provider_fields())
-  let complete = dict.merge(old, public)
+  use complete <- result.try(agent_change(change, dict.merge(old, public)))
   let endpoint = patch.get_or(complete, "baseUrl", dynamic.string(""))
   let endpoint = case patch.is_null(endpoint) {
     True -> dynamic.string("")
@@ -674,8 +675,112 @@ fn profile_change(
   Ok(#(dict.insert(profiles, name, patch.dynamic_of(bound)), keys, accounts))
 }
 
-/// A rename moves the profile, its key and the default to the new name. The
-/// sessions on it are the daemon's to move once this is published.
+/// `profile` with the `agent` of `change` merged into its saved one. Null
+/// removes the agent, and a change without one keeps what is saved.
+fn agent_change(change: Object, profile: Object) -> Result(Object, Refusal) {
+  case dict.get(change, "agent") |> result.map(patch.classify) {
+    Error(Nil) -> Ok(profile)
+    Ok(Null) -> Ok(dict.delete(profile, "agent"))
+    Ok(Present(agent)) -> {
+      use saved <- result.try(
+        patch.object_or_invalid(patch.get_or(profile, "agent", patch.empty())),
+      )
+      use merged <- result.map(merged_agent(agent, saved))
+      dict.insert(profile, "agent", patch.dynamic_of(merged))
+    }
+  }
+}
+
+/// `saved`, an `agent` as `config.json` holds it, with a patch's members
+/// over it: a null member is removed, and so is a null variable of
+/// `environment`, which is saved as `env` with a reference written as
+/// `{"env": NAME}`. The profile's owner validates the result.
+fn merged_agent(agent: Dynamic, saved: Object) -> Result(Object, Refusal) {
+  use agent <- result.try(
+    patch.fields_of(agent, [
+      "command", "environment", "mode", "flavor", "models", "fallback",
+    ]),
+  )
+  let merged =
+    dict.fold(dict.delete(agent, "environment"), saved, fn(merged, name, value) {
+      case patch.is_null(value) {
+        True -> dict.delete(merged, name)
+        False -> dict.insert(merged, name, value)
+      }
+    })
+  case dict.get(agent, "environment") |> result.map(patch.classify) {
+    Error(Nil) -> Ok(merged)
+    Ok(Null) -> Ok(dict.delete(merged, "env"))
+    Ok(Present(variables)) -> {
+      use variables <- result.try(patch.object_or_invalid(variables))
+      use held <- result.try(
+        patch.object_or_invalid(patch.get_or(saved, "env", patch.empty())),
+      )
+      use env <- result.map(
+        list.try_fold(dict.to_list(variables), held, fn(env, variable) {
+          use <- bool.guard(
+            patch.is_null(variable.1),
+            Ok(dict.delete(env, variable.0)),
+          )
+          use value <- result.map(saved_variable(variable.1))
+          dict.insert(env, variable.0, value)
+        }),
+      )
+      dict.insert(merged, "env", patch.dynamic_of(env))
+    }
+  }
+}
+
+/// A patch's `{source, value}` as an agent's `env` saves it.
+fn saved_variable(variable: Dynamic) -> Result(Dynamic, Refusal) {
+  use variable <- result.try(patch.fields_of(variable, ["source", "value"]))
+  case
+    dict.get(variable, "source") |> result.try(patch.text_of),
+    dict.get(variable, "value") |> result.try(patch.text_of)
+  {
+    Ok("literal"), Ok(value) -> Ok(dynamic.string(value))
+    Ok("env"), Ok(name) ->
+      Ok(patch.dynamic_of(dict.from_list([#("env", dynamic.string(name))])))
+    _, _ -> Error(patch.invalid())
+  }
+}
+
+/// Refuses a patch that gives a profile an agent whose fallback is not
+/// among `profiles`, the candidate after every change.
+fn known_fallbacks(changes: Object, profiles: Object) -> Result(Nil, Refusal) {
+  list.try_each(dict.values(changes), fn(change) {
+    case decode.run(change, decode.at(["agent", "fallback"], decode.string)) {
+      Ok(fallback) ->
+        patch.ensure(dict.has_key(profiles, fallback), #(
+          409,
+          "unknown_profile",
+          "no profile is named " <> fallback,
+        ))
+      Error(_) -> Ok(Nil)
+    }
+  })
+}
+
+/// `profile` with its agent's fallback renamed when it named `from`.
+fn fallback_renamed(profile: Dynamic, from: String, to: String) -> Dynamic {
+  let renamed = {
+    use fields <- result.try(patch.object_or_invalid(profile))
+    use agent <- result.try(
+      patch.object_or_invalid(patch.get_or(fields, "agent", patch.null())),
+    )
+    use <- bool.guard(
+      dict.get(agent, "fallback") != Ok(dynamic.string(from)),
+      Error(patch.invalid()),
+    )
+    let agent = dict.insert(agent, "fallback", dynamic.string(to))
+    Ok(patch.dynamic_of(dict.insert(fields, "agent", patch.dynamic_of(agent))))
+  }
+  result.unwrap(renamed, profile)
+}
+
+/// A rename moves the profile, its key and the default to the new name, and
+/// an agent profile that fell back to it follows. The sessions on it are the
+/// daemon's to move once this is published.
 fn rename_profiles(
   renames: Object,
   profiles: Object,
@@ -718,7 +823,9 @@ fn rename_profiles(
     }
     Ok(
       #(
-        dict.delete(profiles, from) |> dict.insert(to, profile),
+        dict.delete(profiles, from)
+          |> dict.insert(to, profile)
+          |> dict.map_values(fn(_, other) { fallback_renamed(other, from, to) }),
         keys,
         case default == dynamic.string(from) {
           True -> dynamic.string(to)

@@ -3684,6 +3684,25 @@ export interface components {
             project: string | null;
             location: string | null;
             has_key: boolean;
+            /** @description The external agent that runs this profile's turns. Null or omission means the profile sends its own model requests. */
+            agent?: components["schemas"]["ProviderAgent"] | null;
+        };
+        /** @description How a profile starts the external agent that runs its turns, a program that speaks the Agent Client Protocol over its stdio. The agent signs in by itself, so no credential is kept for it. */
+        ProviderAgent: {
+            /** @description The program, a path or a name on the daemon's PATH, then its arguments. */
+            command: string[];
+            /** @description Variables added to the agent's environment. A literal value is saved in config.json and returned as written, so name a secret by an env source instead. A value is at most 4096 bytes. */
+            environment: {
+                [key: string]: components["schemas"]["ValueSource"];
+            };
+            /** @description The agent's mode option. Null keeps the agent's own. */
+            mode: string | null;
+            /** @description Which agent this is, for features only that agent has. Null is any agent. */
+            flavor: "antigravity" | null;
+            /** @description Model ids the profile offers before its agent has reported its own. GET /models lists what the agent reported once a conversation has opened on the profile. */
+            models: string[];
+            /** @description Another profile, which sends the session's own requests, such as titles and side questions. It must not run an agent itself. */
+            fallback: components["schemas"]["ID"] | null;
         };
         /** @description Partial existing profile; extension and model required when creating a new map entry. */
         ProviderProfilePatch: {
@@ -3711,6 +3730,20 @@ export interface components {
             project?: string | null;
             location?: string | null;
             api_key?: string | null;
+            /** @description Merged into the saved agent; null removes the agent and omission keeps it. A fallback that names no profile of the result is 409 unknown_profile. */
+            agent?: components["schemas"]["ProviderAgentPatch"] | null;
+        };
+        /** @description Partial agent. The result must hold a command. A null member is removed, an array replaces the saved one, and environment merges by variable. */
+        ProviderAgentPatch: {
+            command?: string[];
+            /** @description A null variable is removed; a null whole map clears the environment. */
+            environment?: {
+                [key: string]: components["schemas"]["ValueSource"] | null;
+            } | null;
+            mode?: string | null;
+            flavor?: "antigravity" | null;
+            models?: string[] | null;
+            fallback?: components["schemas"]["ID"] | null;
         };
         ProviderSettings: {
             default_profile: components["schemas"]["ID"] | null;

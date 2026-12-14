@@ -12721,6 +12721,13 @@ components:
             - type: 'null'
         has_key:
           type: boolean
+        agent:
+          anyOf:
+            - $ref: '#/components/schemas/ProviderAgent'
+            - type: 'null'
+          description:
+            The external agent that runs this profile's turns. Null or omission
+            means the profile sends its own model requests.
       required:
         [
           extension,
@@ -12736,6 +12743,67 @@ components:
           location,
           has_key,
         ]
+      additionalProperties: false
+    ProviderAgent:
+      type: object
+      description:
+        How a profile starts the external agent that runs its turns, a program
+        that speaks the Agent Client Protocol over its stdio. The agent signs in
+        by itself, so no credential is kept for it.
+      properties:
+        command:
+          type: array
+          items:
+            type: string
+            maxLength: 4096
+          minItems: 1
+          maxItems: 256
+          description:
+            The program, a path or a name on the daemon's PATH, then its
+            arguments.
+        environment:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/ValueSource'
+          maxProperties: 256
+          description:
+            Variables added to the agent's environment. A literal value is saved
+            in config.json and returned as written, so name a secret by an env
+            source instead. A value is at most 4096 bytes.
+        mode:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 512
+            - type: 'null'
+          description: The agent's mode option. Null keeps the agent's own.
+        flavor:
+          anyOf:
+            - type: string
+              enum: [antigravity]
+            - type: 'null'
+          description:
+            Which agent this is, for features only that agent has. Null is any
+            agent.
+        models:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 512
+          maxItems: 256
+          description:
+            Model ids the profile offers before its agent has reported its own.
+            GET /models lists what the agent reported once a conversation has
+            opened on the profile.
+        fallback:
+          anyOf:
+            - $ref: '#/components/schemas/ID'
+            - type: 'null'
+          description:
+            Another profile, which sends the session's own requests, such as
+            titles and side questions. It must not run an agent itself.
+      required: [command, environment, mode, flavor, models, fallback]
       additionalProperties: false
     ProviderProfilePatch:
       type: object
@@ -12821,9 +12889,66 @@ components:
               writeOnly: true
               maxLength: 16384
             - type: 'null'
+        agent:
+          anyOf:
+            - $ref: '#/components/schemas/ProviderAgentPatch'
+            - type: 'null'
+          description:
+            Merged into the saved agent; null removes the agent and omission
+            keeps it. A fallback that names no profile of the result is 409
+            unknown_profile.
       description:
         Partial existing profile; extension and model required when creating a
         new map entry.
+      additionalProperties: false
+    ProviderAgentPatch:
+      type: object
+      description:
+        Partial agent. The result must hold a command. A null member is removed,
+        an array replaces the saved one, and environment merges by variable.
+      properties:
+        command:
+          type: array
+          items:
+            type: string
+            maxLength: 4096
+          minItems: 1
+          maxItems: 256
+        environment:
+          anyOf:
+            - type: object
+              additionalProperties:
+                anyOf:
+                  - $ref: '#/components/schemas/ValueSource'
+                  - type: 'null'
+              maxProperties: 256
+            - type: 'null'
+          description:
+            A null variable is removed; a null whole map clears the environment.
+        mode:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 512
+            - type: 'null'
+        flavor:
+          anyOf:
+            - type: string
+              enum: [antigravity]
+            - type: 'null'
+        models:
+          anyOf:
+            - type: array
+              items:
+                type: string
+                minLength: 1
+                maxLength: 512
+              maxItems: 256
+            - type: 'null'
+        fallback:
+          anyOf:
+            - $ref: '#/components/schemas/ID'
+            - type: 'null'
       additionalProperties: false
     ProviderSettings:
       type: object

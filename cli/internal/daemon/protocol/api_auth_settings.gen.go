@@ -461,12 +461,48 @@ type ModelSettingsResource struct {
 	Value ModelSettings `json:"value"`
 }
 
+// ProviderAgent How a profile starts the external agent that runs its turns, a program that speaks the Agent Client Protocol over its stdio. The agent signs in by itself, so no credential is kept for it.
+type ProviderAgent struct {
+	// Command The program, a path or a name on the daemon's PATH, then its arguments.
+	Command []string `json:"command"`
+
+	// Environment Variables added to the agent's environment. A literal value is saved in config.json and returned as written, so name a secret by an env source instead. A value is at most 4096 bytes.
+	Environment map[string]ValueSource `json:"environment"`
+
+	// Fallback Another profile, which sends the session's own requests, such as titles and side questions. It must not run an agent itself.
+	Fallback *ID `json:"fallback" nullable:"true"`
+
+	// Flavor Which agent this is, for features only that agent has. Null is any agent.
+	Flavor *string `json:"flavor" nullable:"true"`
+
+	// Mode The agent's mode option. Null keeps the agent's own.
+	Mode *string `json:"mode" nullable:"true"`
+
+	// Models Model ids the profile offers before its agent has reported its own. GET /models lists what the agent reported once a conversation has opened on the profile.
+	Models []string `json:"models"`
+}
+
+// ProviderAgentPatch Partial agent. The result must hold a command. A null member is removed, an array replaces the saved one, and environment merges by variable.
+type ProviderAgentPatch struct {
+	Command PatchField[[]string] `json:"command,omitempty"`
+
+	// Environment A null variable is removed; a null whole map clears the environment.
+	Environment NullablePatchField[map[string]*ValueSource] `json:"environment,omitempty" nullable:"true"`
+	Fallback    NullablePatchField[ID]                      `json:"fallback,omitempty" nullable:"true"`
+	Flavor      NullablePatchField[string]                  `json:"flavor,omitempty" nullable:"true"`
+	Mode        NullablePatchField[string]                  `json:"mode,omitempty" nullable:"true"`
+	Models      NullablePatchField[[]string]                `json:"models,omitempty" nullable:"true"`
+}
+
 // ProviderProfile defines model for ProviderProfile.
 type ProviderProfile struct {
 	AccountID *ID `json:"account_id" nullable:"true"`
 
 	// AccountIDs Accounts this profile uses, in order, by id. Null when it does not rotate. Exclusive with `account_id`; with neither, a profile uses one account (its saved key, the environment key, or the provider's selected or first account) and never switches. `rotation` says how the list is used.
 	AccountIDs []ID `json:"account_ids" nullable:"true"`
+
+	// Agent The external agent that runs this profile's turns. Null or omission means the profile sends its own model requests.
+	Agent *ProviderAgent `json:"agent,omitempty" nullable:"true"`
 
 	// API Bedrock API mode. Null or omission means messages; replay protocol is unchanged.
 	API *string `json:"api,omitempty" nullable:"true"`
@@ -496,6 +532,9 @@ type ProviderProfilePatch struct {
 
 	// AccountIDs Accounts this profile uses, in order, by id. Null when it does not rotate. Exclusive with `account_id`; with neither, a profile uses one account (its saved key, the environment key, or the provider's selected or first account) and never switches. `rotation` says how the list is used.
 	AccountIDs NullablePatchField[[]ID] `json:"account_ids,omitempty" nullable:"true"`
+
+	// Agent Merged into the saved agent; null removes the agent and omission keeps it. A fallback that names no profile of the result is 409 unknown_profile.
+	Agent NullablePatchField[ProviderAgentPatch] `json:"agent,omitempty" nullable:"true"`
 
 	// API Bedrock API mode. Omission preserves an existing value; new and legacy profiles without a value use messages; converse selects streaming Converse.
 	API    PatchField[string]         `json:"api,omitempty"`

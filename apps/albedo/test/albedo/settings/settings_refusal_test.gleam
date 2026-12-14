@@ -573,9 +573,8 @@ pub fn preconditions_and_store_failures_answer_their_refusal_test() -> Nil {
   )
 }
 
-/// `agent` reaches a profile only through `config.json`, so a patch of the
-/// profile's other fields must keep it, and a patch cannot set it.
-pub fn a_profile_patch_keeps_a_hand_written_agent_test() -> Nil {
+/// A patch of a profile's other fields keeps the agent it holds.
+pub fn a_profile_patch_keeps_its_agent_test() -> Nil {
   use home <- with_home
   let agent =
     "{\"command\": [\"agy\", \"acp\"], \"env\": {\"KEY\": {\"env\": \"AGY_KEY\"}}, \"fallback\": \"a\"}"
@@ -584,22 +583,179 @@ pub fn a_profile_patch_keeps_a_hand_written_agent_test() -> Nil {
     "config.json",
     string.replace(config, "\"b\": {", "\"b\": {\"agent\": " <> agent <> ", "),
   )
-  let assert Ok(expected) = json.parse(agent, decode.dynamic)
   let assert Ok(tag) = etag(home, "providers")
   patch(home, "providers", tag, "{\"profiles\": {\"b\": {\"model\": \"g\"}}}")
   |> should_equal(Ok(""))
   saved(home, "config.json", ["providers", "b", "model"])
   |> should_equal(dynamic.string("g"))
   saved(home, "config.json", ["providers", "b", "agent"])
-  |> should_equal(expected)
+  |> should_equal(parsed(agent))
+}
+
+/// A patch's `agent` merges into the saved one and reads back as it stands.
+/// Its environment is saved as `config.json` spells it, a null member or
+/// variable is removed, and a null `agent` removes it.
+pub fn a_profile_patch_writes_and_removes_an_agent_test() -> Nil {
+  use home <- with_home
+  let written = fn(models) { "{\"command\": [\"agy\", \"acp\"],
+      \"environment\": {\"KEY\": {\"source\": \"env\", \"value\": \"AGY_KEY\"},
+        \"TERM\": {\"source\": \"literal\", \"value\": \"dumb\"}},
+      \"mode\": \"plan\", \"flavor\": \"antigravity\",
+      \"models\": " <> models <> ", \"fallback\": \"a\"}" }
+  set_agent(home, "b", written("[\"m1\", \"m2\", \"m1\"]"))
+  |> should_equal(Ok(""))
+  saved(home, "config.json", ["providers", "b", "agent"])
+  |> should_equal(parsed(
+    "{\"command\": [\"agy\", \"acp\"],
+      \"env\": {\"KEY\": {\"env\": \"AGY_KEY\"}, \"TERM\": \"dumb\"},
+      \"mode\": \"plan\", \"flavor\": \"antigravity\",
+      \"models\": [\"m1\", \"m2\"], \"fallback\": \"a\"}",
+  ))
+  projected_agent(home, "b")
+  |> should_equal(parsed(written("[\"m1\", \"m2\"]")))
+
+  // Members the patch leaves out stay, a null one goes, and the environment
+  // merges by variable.
+  set_agent(
+    home,
+    "b",
+    "{\"mode\": null, \"models\": [\"m3\"],
+      \"environment\": {\"KEY\": null,
+        \"LANG\": {\"source\": \"literal\", \"value\": \"C\"}}}",
+  )
+  |> should_equal(Ok(""))
+  saved(home, "config.json", ["providers", "b", "agent"])
+  |> should_equal(parsed(
+    "{\"command\": [\"agy\", \"acp\"],
+      \"env\": {\"LANG\": \"C\", \"TERM\": \"dumb\"},
+      \"flavor\": \"antigravity\", \"models\": [\"m3\"], \"fallback\": \"a\"}",
+  ))
+
+  set_agent(
+    home,
+    "b",
+    "{\"environment\": null, \"flavor\": null, \"models\": null,
+      \"fallback\": null}",
+  )
+  |> should_equal(Ok(""))
+  saved(home, "config.json", ["providers", "b", "agent"])
+  |> should_equal(parsed("{\"command\": [\"agy\", \"acp\"]}"))
+  projected_agent(home, "b")
+  |> should_equal(parsed(
+    "{\"command\": [\"agy\", \"acp\"], \"environment\": {}, \"mode\": null,
+      \"flavor\": null, \"models\": [], \"fallback\": null}",
+  ))
+
+  set_agent(home, "b", "null") |> should_equal(Ok(""))
+  saved(home, "config.json", ["providers", "b"])
+  |> decode.run(decode.dict(decode.string, decode.dynamic))
+  |> result.map(dict.has_key(_, "agent"))
+  |> should_equal(Ok(False))
+  projected_agent(home, "b") |> should_equal(parsed("null"))
+  projected_agent(home, "a") |> should_equal(parsed("null"))
+}
+
+/// An `agent` the profile's owner would not read is refused, and so is a
+/// fallback that names no profile. A refused patch saves nothing.
+pub fn a_profile_patch_refuses_an_agent_it_cannot_save_test() -> Nil {
+  use home <- with_home
+  let unknown = #(409, "unknown_profile", "no profile is named nope")
+  [
+    #("\"agy acp\"", invalid),
+    #("{}", invalid),
+    #("{\"mode\": \"plan\"}", invalid),
+    #("{\"command\": null}", invalid),
+    #("{\"command\": []}", invalid),
+    #("{\"command\": [\" \"]}", invalid),
+    #("{\"command\": [\"agy\"], \"args\": [\"acp\"]}", invalid),
+    #("{\"command\": [\"agy\"], \"environment\": []}", invalid),
+    #("{\"command\": [\"agy\"], \"environment\": {\"K\": \"v\"}}", invalid),
+    #(
+      "{\"command\": [\"agy\"], \"environment\": {\"K\": {\"source\": \"literal\", \"value\": \"v\", \"secret\": true}}}",
+      invalid,
+    ),
+    #(
+      "{\"command\": [\"agy\"], \"environment\": {\"K\": {\"source\": \"file\", \"value\": \"v\"}}}",
+      invalid,
+    ),
+    #(
+      "{\"command\": [\"agy\"], \"environment\": {\"1K\": {\"source\": \"literal\", \"value\": \"v\"}}}",
+      invalid,
+    ),
+    #(
+      "{\"command\": [\"agy\"], \"environment\": {\"K\": {\"source\": \"env\", \"value\": \"not a name\"}}}",
+      invalid,
+    ),
+    #("{\"command\": [\"agy\"], \"mode\": \"\"}", invalid),
+    #("{\"command\": [\"agy\"], \"flavor\": \"codex\"}", invalid),
+    #("{\"command\": [\"agy\"], \"models\": [\"\"]}", invalid),
+    #("{\"command\": [\"agy\"], \"fallback\": \"b\"}", invalid),
+    #("{\"command\": [\"agy\"], \"fallback\": \"nope\"}", unknown),
+  ]
+  |> list.each(fn(refused) {
+    case set_agent(home, "b", refused.0) == Error(refused.1) {
+      True -> Nil
+      False -> panic as { refused.0 <> " was not refused as expected" }
+    }
+  })
+  saved(home, "config.json", ["providers"])
+  |> should_equal(saved_fixture(["providers"]))
+}
+
+/// A fallback may name a profile the same patch creates, and follows that
+/// profile when it is renamed.
+pub fn an_agent_fallback_follows_its_profile_test() -> Nil {
+  use home <- with_home
   let assert Ok(tag) = etag(home, "providers")
   patch(
     home,
     "providers",
     tag,
-    "{\"profiles\": {\"b\": {\"agent\": " <> agent <> "}}}",
+    "{\"profiles\": {
+      \"n\": {\"extension\": \"openai\", \"model\": \"m\",
+        \"endpoint\": \"http://127.0.0.1:1/v1\"},
+      \"b\": {\"agent\": {\"command\": [\"agy\"], \"fallback\": \"n\"}}}}",
   )
-  |> should_equal(Error(invalid))
+  |> should_equal(Ok(""))
+  let assert Ok(tag) = etag(home, "providers")
+  patch(home, "providers", tag, "{\"renames\": {\"n\": \"later\"}}")
+  |> should_equal(Ok(""))
+  saved(home, "config.json", ["providers", "b", "agent", "fallback"])
+  |> should_equal(dynamic.string("later"))
+}
+
+fn set_agent(
+  home: String,
+  profile: String,
+  agent: String,
+) -> Result(String, settings.Refusal) {
+  use tag <- result.try(etag(home, "providers"))
+  patch(
+    home,
+    "providers",
+    tag,
+    "{\"profiles\": {\"" <> profile <> "\": {\"agent\": " <> agent <> "}}}",
+  )
+}
+
+/// A profile's `agent` as the providers group shows it.
+fn projected_agent(home: String, profile: String) -> Dynamic {
+  let assert Ok(settings.GroupSnapshot(value, _)) =
+    settings.observe_group(home, "providers", [], Some(servers(home)))
+  let assert Ok(agent) =
+    json.parse(value, decode.at(["profiles", profile, "agent"], decode.dynamic))
+  agent
+}
+
+fn parsed(text: String) -> Dynamic {
+  let assert Ok(value) = json.parse(text, decode.dynamic)
+  value
+}
+
+/// What the fixture `config.json` holds at `path`.
+fn saved_fixture(path: List(String)) -> Dynamic {
+  let assert Ok(value) = json.parse(config, decode.at(path, decode.dynamic))
+  value
 }
 
 fn etag(home: String, group: String) -> Result(String, settings.Refusal) {

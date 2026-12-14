@@ -70,6 +70,7 @@ pub type ProviderProfile {
     project: option.Option(String),
     location: option.Option(String),
     has_key: Bool,
+    agent: option.Option(ProviderAgent),
   )
 }
 
@@ -105,6 +106,7 @@ pub fn encode_provider_profile(value: ProviderProfile) -> json.Json {
     albedo_wire.required("project", json.nullable(value.project, json.string)),
     albedo_wire.required("location", json.nullable(value.location, json.string)),
     albedo_wire.required("has_key", json.bool(value.has_key)),
+    albedo_wire.optional("agent", value.agent, encode_provider_agent),
   ])
 }
 
@@ -197,6 +199,63 @@ pub fn encode_provider_profile_rotation(
   json.string(provider_profile_rotation_to_string(value))
 }
 
+/// How a profile starts the external agent that runs its turns, a program that speaks the Agent Client Protocol over its stdio. The agent signs in by itself, so no credential is kept for it.
+///
+/// The `ProviderAgent` schema.
+pub type ProviderAgent {
+  ProviderAgent(
+    command: List(String),
+    environment: dict.Dict(String, ValueSource),
+    mode: option.Option(String),
+    flavor: option.Option(ProviderAgentFlavor),
+    models: List(String),
+    fallback: option.Option(common.ID),
+  )
+}
+
+pub fn encode_provider_agent(value: ProviderAgent) -> json.Json {
+  albedo_wire.object([
+    albedo_wire.required("command", json.array(value.command, json.string)),
+    albedo_wire.required(
+      "environment",
+      albedo_wire.encode_dict(value.environment, encode_value_source),
+    ),
+    albedo_wire.required("mode", json.nullable(value.mode, json.string)),
+    albedo_wire.required(
+      "flavor",
+      json.nullable(value.flavor, encode_provider_agent_flavor),
+    ),
+    albedo_wire.required("models", json.array(value.models, json.string)),
+    albedo_wire.required(
+      "fallback",
+      json.nullable(value.fallback, common.encode_id),
+    ),
+  ])
+}
+
+pub type ProviderAgentFlavor {
+  ProviderAgentFlavorAntigravity
+}
+
+pub fn provider_agent_flavor_to_string(value: ProviderAgentFlavor) -> String {
+  case value {
+    ProviderAgentFlavorAntigravity -> "antigravity"
+  }
+}
+
+pub fn provider_agent_flavor_from_string(
+  value: String,
+) -> Result(ProviderAgentFlavor, Nil) {
+  case value {
+    "antigravity" -> Ok(ProviderAgentFlavorAntigravity)
+    _ -> Error(Nil)
+  }
+}
+
+pub fn encode_provider_agent_flavor(value: ProviderAgentFlavor) -> json.Json {
+  json.string(provider_agent_flavor_to_string(value))
+}
+
 /// Partial existing profile; extension and model required when creating a new map entry.
 ///
 /// The `ProviderProfilePatch` schema.
@@ -215,6 +274,7 @@ pub type ProviderProfilePatch {
     project: albedo_wire.Patch(String),
     location: albedo_wire.Patch(String),
     api_key: albedo_wire.Patch(String),
+    agent: albedo_wire.Patch(ProviderAgentPatch),
   )
 }
 
@@ -234,6 +294,7 @@ pub fn provider_profile_patch_decoder() -> decode.Decoder(ProviderProfilePatch) 
       "project",
       "location",
       "api_key",
+      "agent",
     ],
     {
       use extension <- decode.optional_field(
@@ -313,6 +374,11 @@ pub fn provider_profile_patch_decoder() -> decode.Decoder(ProviderProfilePatch) 
           max_bytes: option.None,
         )),
       )
+      use agent <- decode.optional_field(
+        "agent",
+        albedo_wire.Keep,
+        albedo_wire.patch_decoder(provider_agent_patch_decoder()),
+      )
       decode.success(ProviderProfilePatch(
         extension: extension,
         api: api,
@@ -327,6 +393,7 @@ pub fn provider_profile_patch_decoder() -> decode.Decoder(ProviderProfilePatch) 
         project: project,
         location: location,
         api_key: api_key,
+        agent: agent,
       ))
     },
   )
@@ -442,6 +509,126 @@ pub fn provider_profile_patch_rotation_decoder() -> decode.Decoder(
       decode.failure(
         ProviderProfilePatchRotationFailover,
         "ProviderProfilePatchRotation",
+      )
+  }
+}
+
+/// Partial agent. The result must hold a command. A null member is removed, an array replaces the saved one, and environment merges by variable.
+///
+/// The `ProviderAgentPatch` schema.
+pub type ProviderAgentPatch {
+  ProviderAgentPatch(
+    command: option.Option(List(String)),
+    environment: albedo_wire.Patch(
+      dict.Dict(String, option.Option(ValueSource)),
+    ),
+    mode: albedo_wire.Patch(String),
+    flavor: albedo_wire.Patch(ProviderAgentPatchFlavor),
+    models: albedo_wire.Patch(List(String)),
+    fallback: albedo_wire.Patch(common.ID),
+  )
+}
+
+pub fn provider_agent_patch_decoder() -> decode.Decoder(ProviderAgentPatch) {
+  albedo_wire.closed(
+    ["command", "environment", "mode", "flavor", "models", "fallback"],
+    {
+      use command <- decode.optional_field(
+        "command",
+        option.None,
+        decode.map(
+          albedo_wire.list_of(
+            albedo_wire.text_max(4096),
+            min_items: 1,
+            max_items: option.Some(256),
+          ),
+          option.Some,
+        ),
+      )
+      use environment <- decode.optional_field(
+        "environment",
+        albedo_wire.Keep,
+        albedo_wire.patch_decoder(albedo_wire.dict_of(
+          decode.optional(value_source_decoder()),
+          max_properties: option.Some(256),
+        )),
+      )
+      use mode <- decode.optional_field(
+        "mode",
+        albedo_wire.Keep,
+        albedo_wire.patch_decoder(albedo_wire.text(
+          min_length: 1,
+          max_length: option.Some(512),
+          min_bytes: 0,
+          max_bytes: option.None,
+        )),
+      )
+      use flavor <- decode.optional_field(
+        "flavor",
+        albedo_wire.Keep,
+        albedo_wire.patch_decoder(provider_agent_patch_flavor_decoder()),
+      )
+      use models_ <- decode.optional_field(
+        "models",
+        albedo_wire.Keep,
+        albedo_wire.patch_decoder(albedo_wire.list_max(
+          albedo_wire.text(
+            min_length: 1,
+            max_length: option.Some(512),
+            min_bytes: 0,
+            max_bytes: option.None,
+          ),
+          256,
+        )),
+      )
+      use fallback <- decode.optional_field(
+        "fallback",
+        albedo_wire.Keep,
+        albedo_wire.patch_decoder(common.id_decoder()),
+      )
+      decode.success(ProviderAgentPatch(
+        command: command,
+        environment: environment,
+        mode: mode,
+        flavor: flavor,
+        models: models_,
+        fallback: fallback,
+      ))
+    },
+  )
+}
+
+pub type ProviderAgentPatchFlavor {
+  ProviderAgentPatchFlavorAntigravity
+}
+
+pub fn provider_agent_patch_flavor_to_string(
+  value: ProviderAgentPatchFlavor,
+) -> String {
+  case value {
+    ProviderAgentPatchFlavorAntigravity -> "antigravity"
+  }
+}
+
+pub fn provider_agent_patch_flavor_from_string(
+  value: String,
+) -> Result(ProviderAgentPatchFlavor, Nil) {
+  case value {
+    "antigravity" -> Ok(ProviderAgentPatchFlavorAntigravity)
+    _ -> Error(Nil)
+  }
+}
+
+pub fn provider_agent_patch_flavor_decoder() -> decode.Decoder(
+  ProviderAgentPatchFlavor,
+) {
+  use value <- decode.then(decode.string)
+  case provider_agent_patch_flavor_from_string(value) {
+    Ok(found) -> decode.success(found)
+    Error(Nil) ->
+      decode.failure(
+        ProviderAgentPatchFlavorAntigravity,
+        "ProviderAgentPatchFlavor",
       )
   }
 }
