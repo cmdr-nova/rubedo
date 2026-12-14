@@ -1,5 +1,5 @@
-# Evaluates the flake and builds the packaged daemon, CLI, and web assets, which
-# test.sh never does: it runs from the checkout, not the packaged outputs.
+# Builds the packaged daemon, CLI, web assets, and Linux desktop app.
+# test.sh exercises the checkout.
 # Cross-system evaluation, default.nix evaluation, and the full `nix flake check`
 # suite (whose linters and workspace package tests duplicate checks.yml and
 # tests.yml) run when Nix, packaging, manifest, or lockfile inputs change, and
@@ -44,7 +44,7 @@ steps:
       sys="$(uname -m)-linux"
       nix build -L --print-out-paths \
         ".#checks.${sys}.home-manager" \
-        .#albedo .#albedo-lint .#albedo_sdk.library \
+        .#albedo .#albedo-desktop .#albedo-lint .#albedo_sdk.library \
         .#albedo_sqlite.library .#albedo_ext_mcp.library > /tmp/albedo-store-paths
   - name: upload packages to Cachix
     command: |

@@ -92,10 +92,11 @@ outputs retain their names, and [default.nix](../default.nix) exposes the same
 flake outputs through flake-compat.
 
 [The Nix workflow](../.tangled/workflows/nix.yml) evaluates every system and the
-compatibility entrypoint, runs package checks, and builds Albedo, lint, and
-representative production libraries. It also builds the web client as a static
-site. See [workspace Nix builds](workspace-packages.md#nix) for shared package
-ownership and source selection.
+compatibility entrypoint, runs package checks, and builds Albedo, the Linux
+desktop app (`albedo-desktop`), lint, and representative production libraries.
+It also builds the web client as a static site. See
+[workspace Nix builds](workspace-packages.md#nix) for shared package ownership
+and source selection.
 
 ## Testing
 
