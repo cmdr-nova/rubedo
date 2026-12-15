@@ -240,10 +240,10 @@ fn converse(
     )
   let own = list.append(turn.inputs, added)
   // A conversation that holds the session's turns was measured by its agent
-  // when it last reported, which a session without a strategy shows.
-  let begun = case shown.observation, opened.fresh, opened.context {
-    None, False, Some(context) -> Some(sized(None, context))
-    observation, _, _ -> observation
+  // when it last reported, which says more than a strategy's estimate.
+  let begun = case opened.fresh, opened.context {
+    False, Some(context) -> Some(sized(shown.observation, context))
+    _, _ -> shown.observation
   }
   turn.observed(request(from, shown, own), begun, shown.compacted)
   // The request the inspector reads, as the agent's report sizes it: what

@@ -32,6 +32,7 @@ import albedo/support/fresh_vm
 import albedo/support/scratch
 import albedo/support/store_fixture
 import albedo/support/turn_harness.{type Harness, Harness} as h
+import albedo/usage/usage
 import albedo_env
 import albedo_ext_acp
 import albedo_file
@@ -633,6 +634,14 @@ pub fn isolated() -> Nil {
       decode.at(["model_context_tokens"], decode.int),
     )
     == Ok(200_000)
+  // What a client shows after the answer is that size too. The answer's own
+  // usage is not: it counts every request the prompt took.
+  let assert Ok(session.Summary(
+    usage: Some(usage.Metadata(tokens: Some(shown), size: Some(sized), ..)),
+    ..,
+  )) = session.summary(c.session)
+  assert shown.prompt_tokens == 40_000
+  assert sized == size.total([size.Measured(40_000, size.ReportedUsage)])
   io.println("inspected mid-turn")
 
   session.close(a.session)

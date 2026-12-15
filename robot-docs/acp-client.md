@@ -348,7 +348,15 @@ the prompt's span and the tokens the agent reported. A prompt a later one
 steered is recorded when its early answer arrives. A summary the agent writes is
 a `summarizer` row. An agent names no price, so the rows carry no cost and add
 nothing to the session's spend, while [usage totals](provider-requests.md) count
-their tokens. The answer's row carries the same usage for the footer.
+their tokens.
+
+The answer's row does not carry those tokens for the footer. An agent counts a
+prompt's tokens over every request it made for it, so a prompt with many tool
+calls reports several times what the conversation holds, and past the window.
+The row carries the size the agent last reported for the conversation this turn
+(`driver.metadata`), marked as a size (`usage.Metadata.size`), so the clients
+show it as a reported size with no cached share. A turn in which the agent
+reported none carries no tokens.
 
 `session_agent` records a [context snapshot](context.md) at the start of each
 turn, again each time the agent reports what its conversation holds
@@ -363,8 +371,7 @@ turn's own rows and the size the agent last reported.
   strategy's description of an estimate is replaced with the report's.
 - **Request tokens.** `provider_input_tokens` stays empty. An agent counts a
   prompt's tokens over every request it made for it, so no figure is one
-  request's input. The usage an answer carries would otherwise replace the size,
-  which is why the turn's end records the report again.
+  request's input. The turn's end records the report again after the answer.
 - **Media.** Pictures and clips are priced on the route's own limits, so
   `media_tokens` counts the clips a Gemini model on `agy` is sent.
 - **Window.** `/compact-at` and the snapshot's `window` fall back to the size

@@ -14,6 +14,7 @@ import albedo/observation/events as view
 import albedo/runtime
 import albedo/session/session_fixture
 import albedo/session/turn
+import albedo/usage/usage
 import albedo_model as types
 import albedo_ports/subprocess
 import gleam/dynamic/decode
@@ -316,6 +317,9 @@ fn row(
     None -> ""
   }
   <> case follow.usage {
+    // The conversation's size, when the agent reported one this turn.
+    Some(usage.Metadata(tokens: Some(tokens), size: Some(_), ..)) ->
+      " usage=" <> int.to_string(tokens.prompt_tokens)
     Some(_) -> " usage"
     None -> ""
   }
@@ -353,7 +357,7 @@ pub fn a_turn_stores_and_shows_what_the_agent_reports_in_order_test() -> Nil {
     == #(Ok(driver.Finished(Some("hello"))), [
       "started", "taken", "responding", "thinking:hm", "text@run-1:0:0:0:hel",
       "text@run-1:0:0:0:lo", "context:1200/4000", "request:15/2",
-      "Idle assistant:hello|hm phase=final usage", "stopping:hello:0",
+      "Idle assistant:hello|hm phase=final usage=1200", "stopping:hello:0",
     ])
 
   // The agent's own tool: text before it is stored first, then the call and

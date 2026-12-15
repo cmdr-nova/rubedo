@@ -18,6 +18,7 @@ import albedo/usage/usage
 import albedo_bytes/ids
 import albedo_clock
 import albedo_model as types
+import albedo_model/size
 import albedo_sdk/projection
 import albedo_sdk/session_info
 import gleam/bool
@@ -151,6 +152,8 @@ type State {
     taken: Bool,
     /// Whether the turn was stopped while it waited outside the loop.
     halted: Bool,
+    /// The tokens the agent last said its conversation holds, this turn.
+    context: Option(Int),
     started_ms: Int,
   )
 }
@@ -206,6 +209,7 @@ pub fn run(turn: AgentTurn) -> Result(Ended, Failure) {
       waiting: [],
       taken: False,
       halted: False,
+      context: None,
       started_ms: albedo_clock.monotonic_ms(),
     ))
   bridge.retire(turn.token)
@@ -482,7 +486,7 @@ fn updated(state: State, update: wire.Update) -> Result(Ended, Failure) {
       tool_reported(state, update, call)
     wire.ContextUsed(used, size) -> {
       state.turn.context(used, size)
-      loop(state)
+      loop(State(..state, context: Some(used)))
     }
     wire.OptionsChanged(options) -> {
       state.turn.options(options)
@@ -897,7 +901,7 @@ fn finished(state: State, used: Option(wire.Usage)) -> Result(Ended, Failure) {
         state,
         session_info.Idle,
         Some("final"),
-        option.map(used, metadata(state, _)),
+        option.map(used, fn(_) { metadata(state) }),
         option.then(used, record(state, state.asked_ms, _)),
       ))
       use state <- result.try(steered(state))
@@ -972,13 +976,32 @@ fn settled(state: State) -> State {
   }
 }
 
-fn metadata(state: State, used: wire.Usage) -> usage.Metadata {
-  usage.from_completion(
-    state.turn.model,
-    Some(wire.reported(used)),
-    usage.now(),
-    None,
-    Some(albedo_clock.monotonic_ms() - state.started_ms),
-    None,
-  )
+/// What a client shows for the session after an answer: the size of the
+/// conversation as the agent last reported it. The answer's own usage is
+/// not that. An agent counts a prompt's tokens over every request it made
+/// for it, so a prompt with many tool calls reports several times what the
+/// conversation holds. Without a report there is no size to show.
+fn metadata(state: State) -> usage.Metadata {
+  let elapsed = Some(albedo_clock.monotonic_ms() - state.started_ms)
+  case state.context {
+    None ->
+      usage.from_completion(
+        state.turn.model,
+        None,
+        usage.now(),
+        None,
+        elapsed,
+        None,
+      )
+    Some(tokens) ->
+      usage.Metadata(
+        state.turn.model,
+        usage.now(),
+        Some(usage.Tokens(tokens, 0, None, None, None, None, None)),
+        None,
+        elapsed,
+        None,
+        Some(size.total([size.Measured(tokens, size.ReportedUsage)])),
+      )
+  }
 }
