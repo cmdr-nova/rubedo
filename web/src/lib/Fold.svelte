@@ -44,6 +44,7 @@
 {#if folded}
   <span class="more nodrag" bind:this={box}>
     <button
+      type="button"
       class="more-button"
       aria-haspopup="true"
       aria-expanded={open}

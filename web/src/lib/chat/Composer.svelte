@@ -25,7 +25,7 @@
   } from './attachments';
   import type { Draft } from './drafts';
   import Fold from '../Fold.svelte';
-  import { fitted } from '../popover';
+  import { dismissal, fitted } from '../popover';
 
   // Enter sends, Shift-Enter starts a new line. A draft survives until it is
   // sent, in `draft`, which outlives this composer. Images and files come by
@@ -243,7 +243,10 @@
     num.className = 'tile-num';
     num.textContent = `#${n}`;
     tile.append(face, num);
-    tile.addEventListener('pointerenter', () => showHover(n, tile));
+    // Touch sends enter and leave before click. Let click alone toggle the preview.
+    tile.addEventListener('pointerenter', (event) => {
+      if (event.pointerType !== 'touch') showHover(n, tile);
+    });
     tile.addEventListener('pointerleave', scheduleHideHover);
     tile.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -267,7 +270,8 @@
     hovered = { n, left: clamped, bottom };
   }
 
-  function scheduleHideHover() {
+  function scheduleHideHover(event: PointerEvent) {
+    if (event.pointerType === 'touch') return;
     clearTimeout(hoverTimer);
     hoverTimer = setTimeout(() => (hovered = null), 140);
   }
@@ -808,10 +812,28 @@
       !!feedback,
   );
 
+  function pressTool(event: MouseEvent) {
+    // A tap synthesizes mousedown after pointerup. Safari can blur the editor
+    // without focusing the tapped button, so give that button focus ourselves.
+    if (pointerInside || !composing || !(event.target instanceof Element))
+      return;
+    const button = event.target.closest<HTMLButtonElement>(
+      'button[aria-haspopup]',
+    );
+    if (!button) return;
+    event.preventDefault();
+    button.focus({ preventScroll: true });
+  }
+
   function leaveComposer(event: FocusEvent) {
     if (pointerInside) return;
     const form = event.currentTarget as HTMLFormElement;
-    // A picker or toolbar button is part of the same composing interaction.
+    // During an internal focus move, activeElement may still be the page body.
+    if (
+      event.relatedTarget instanceof Node &&
+      form.contains(event.relatedTarget)
+    )
+      return;
     queueMicrotask(() => {
       if (mounted && !form.contains(document.activeElement)) composing = false;
     });
@@ -825,6 +847,7 @@
 
 <form
   onpointerdowncapture={() => (pointerInside = true)}
+  onmousedowncapture={pressTool}
   class="composer"
   class:locked={!!locked}
   class:compact
@@ -863,6 +886,13 @@
     {@const shown = images.get(hovered.n)!}
     <div
       class="tile-loupe"
+      {@attach (node) =>
+        dismissal(
+          (target) =>
+            node.contains(target) ||
+            !!(editor?.contains(target) && target.closest('.inline-tile')),
+          () => (hovered = null),
+        )}
       role="group"
       aria-label="attached image {hovered.n}"
       style:left="{hovered.left}px"
@@ -1557,6 +1587,11 @@
     min-width: 0;
     opacity: 1;
     transition: opacity 260ms ease;
+  }
+  @media (max-width: 760px) {
+    .tools {
+      --fold-button: 44px;
+    }
   }
   .composer:hover .tools,
   .composer:focus-within .tools,

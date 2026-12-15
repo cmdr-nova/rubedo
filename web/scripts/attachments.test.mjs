@@ -190,6 +190,9 @@ test('a clip is marked by its kind and numbered with the pictures', () => {
     },
   );
   assert.equal(unmark('hear [Audio #5] now', 5), 'hear now');
+  assert.equal(unmark('[Image #3] ', 3), '');
+  assert.equal(unmark('[Image #3] [Video #8] ', 3), '[Video #8] ');
+  assert.equal(unmark('[Image #3]   indented', 3), '  indented');
 });
 
 test('reader results preserve empty files and reject malformed or incomplete payloads before send', async () => {

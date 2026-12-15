@@ -560,10 +560,9 @@ export function splitForNote(
 
 /** The text without one image's markers. */
 export function unmark(text: string, n: number): string {
-  return text.replace(
-    new RegExp(` ?\\[(?:Image|Audio|Video) #${n}\\]`, 'g'),
-    '',
-  );
+  const tile = `\\[(?:Image|Audio|Video) #${n}\\]`;
+  // At the start of the draft the spacing belongs after the tile, not before it.
+  return text.replace(new RegExp(`^${tile} ?| ?${tile}`, 'g'), '');
 }
 
 /** The text with each image marker it backs renumbered; other text is left alone. */

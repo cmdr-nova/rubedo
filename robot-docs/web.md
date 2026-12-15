@@ -1261,7 +1261,9 @@ permission and reset on page reload.
 The chat composer attaches images and other files from its picker, from paste,
 and from a drop anywhere on the chat. [`main.ts`](../web/src/main.ts) stops a
 file drop outside a chat from navigating the page. Images appear as tiles in the
-editor, while other files appear as removable cards showing their name and size.
+editor. Tap a tile to open its preview and remove button. Tap the tile again or
+press outside to close the preview. Other files appear as removable cards
+showing their name and size.
 [`Composer.svelte`](../web/src/lib/chat/Composer.svelte) and
 [`Chat.svelte`](../web/src/lib/chat/Chat.svelte) own this presentation.
 
@@ -1269,10 +1271,12 @@ On phones, an empty unfocused composer shows one row with the message field, the
 attachment button, and Send or Stop controls. Focusing the field expands it to
 show model and reasoning controls, and drafts, attachments, pending reads,
 notices, and edits keep it expanded. Moving focus into its toolbar or picker
-does not collapse it. Desktop composers keep their existing layout unless the
-browser preferences turn on both compact title bars and the compact composer. In
-that mode, a window's composer rests the same way at any width while keeping the
-context meter visible.
+keeps it expanded. A single tap opens a picker even with an empty draft. When
+space is tight, [Chat tools](../web/src/lib/Fold.svelte) opens the same controls
+without sending the draft. Desktop composers keep their existing layout unless
+the browser preferences turn on both compact title bars and the compact
+composer. In that mode, a window's composer rests the same way at any width
+while keeping the context meter visible.
 
 The composer uses the user-message bubble color instead of a persistent outline.
 Controls inside a composer use text and icons without pill backgrounds,
@@ -1398,10 +1402,12 @@ syntax remains a link rather than an automatically loaded remote image.
 [`ContextChip.svelte`](../web/src/lib/chat/ContextChip.svelte) owns the chat's
 context popup and undocked context meter. Its strategy menu selects a
 [compaction strategy](compaction.md) and independently toggles the notes layer
-for that session without changing global defaults. Changes made during a turn
-queue until the session is idle, then save and reload its extensions before any
-queued compaction. Its breakdown splits media into images, audio, and video
-using the context summary's `media_tokens`
+for that session without changing global defaults. Saving a context window keeps
+the popup open. You can open the strategy menu during the save, but its choices
+stay disabled until the save finishes and the choices are current. Changes made
+during a turn queue until the session is idle, then save and reload its
+extensions before any queued compaction. Its breakdown splits media into images,
+audio, and video using the context summary's `media_tokens`
 ([context inspector](context.md#request-composition)).
 
 ## Reasoning controls

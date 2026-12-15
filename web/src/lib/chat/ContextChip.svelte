@@ -246,18 +246,26 @@
           etag,
         );
         sessions.applyConfiguration(saved);
+        // The strategy menu can already be open. Advance only the revision
+        // our own window edit replaced, not an unrelated stale observation.
+        if (sid === session.id && strategyETag === etag)
+          strategyETag = saved.etag;
         etag = saved.etag;
-        patchQueue(sid, { etag });
-        patchQueue(sid, { window: undefined });
+        patchQueue(sid, { etag, window: undefined });
       }
       const extensions: Record<string, boolean> = {};
       if (nextNotes !== undefined) extensions.notes = nextNotes;
       if (!shouldCompact && nextStrategy !== undefined)
         extensions[nextStrategy] = true;
       if (Object.keys(extensions).length) {
-        sessions.applyConfiguration(
-          await configureSession(sid, { selection: { extensions } }, etag),
+        const saved = await configureSession(
+          sid,
+          { selection: { extensions } },
+          etag,
         );
+        sessions.applyConfiguration(saved);
+        if (sid === session.id && windowInfo?.etag === etag)
+          windowInfo = { ...windowInfo, etag: saved.etag };
         const reloaded = await reloadSession(sid, 'session');
         if (reloaded.session?.state === 'failed') {
           throw new Error(
@@ -438,6 +446,11 @@
     hoveredSeg ? (segments.find((s) => s.key === hoveredSeg) ?? null) : null,
   );
 
+  const strategyPending = $derived(
+    queue.inflight ||
+      !strategyETag ||
+      strategyETag !== session.configuration_etag,
+  );
   const strategyOptions = $derived(
     strategies.length ? strategies : DEFAULT_STRATEGIES,
   );
@@ -762,7 +775,6 @@
           type="button"
           class="pill-ctrl"
           aria-haspopup="menu"
-          disabled={queue.inflight}
           title={activeStrategy}
           aria-expanded={strategyOpen}
           onclick={() => (strategyOpen = !strategyOpen)}
@@ -781,7 +793,7 @@
               type="button"
               role="menuitemradio"
               aria-checked={activeStrategy === id}
-              disabled={queue.inflight}
+              disabled={strategyPending}
               class="item"
               onclick={() => pickStrategy(id)}
             >
@@ -795,7 +807,7 @@
               type="button"
               role="menuitemcheckbox"
               aria-checked={notesEnabled}
-              disabled={queue.inflight}
+              disabled={strategyPending}
               class="item"
               onclick={toggleNotes}
             >
@@ -933,6 +945,18 @@
         }}
         role="dialog"
         aria-label="context usage"
+        tabindex="-1"
+        onfocusout={(event) => {
+          // Saving can disable or remove the focused control. Keep the open
+          // panel in the composer without bringing the keyboard back up.
+          if (
+            shown &&
+            event.target !== event.currentTarget &&
+            !event.relatedTarget &&
+            document.hasFocus()
+          )
+            event.currentTarget.focus({ preventScroll: true });
+        }}
       >
         {@render meterContent()}
       </div>
