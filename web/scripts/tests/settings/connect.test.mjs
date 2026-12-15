@@ -14,6 +14,12 @@ const apiURL = moduleURL(`
   const deferred = (record) => new Promise((resolve, reject) => record.push({ resolve, reject }));
   export function saveKeyAccount(extension, endpoint, key, label) { return deferred(saves); }
   export function providerModels(extension, endpoint) { return new Promise((resolve, reject) => listings.push({ extension, endpoint, resolve, reject })); }
+  // An agent enquiry answers script[0] to its PUT, then the next entry to
+  // each read, the last one from then on.
+  export const enquiries = { script: [], begun: [], reads: 0, cancelled: [] };
+  export async function beginAgentEnquiry(profile, extension, agent) { enquiries.begun.push({ profile, extension, agent }); enquiries.reads = 0; return enquiries.script[0]; }
+  export async function readAgentEnquiry(profile) { enquiries.reads++; return enquiries.script[Math.min(enquiries.reads, enquiries.script.length - 1)]; }
+  export async function cancelAgentEnquiry(profile) { enquiries.cancelled.push(profile); }
 `);
 const api = await import(apiURL);
 const typeless = async (path) =>
@@ -133,23 +139,116 @@ test('closing the wizard drops a pending save and model listing', async () => {
 
 test('an agent setup asks for no key and lists no models from the daemon', async () => {
   const { flow } = wizard();
+  Object.assign(api.enquiries, { script: [], begun: [], cancelled: [] });
   flow.choose(option('agy'));
   assert.equal(flow.step, 'credentials');
   assert.equal(flow.agent.command, 'agy acp');
   assert.equal(flow.agent.flavor, 'antigravity');
-  await flow.toModel();
-  // The choice is among the ids the form lists: the agent's own list is not
-  // known until it has run, and no provider catalog is asked for it.
-  assert.equal(api.listings.length, 0);
-  assert.equal(flow.list, null);
-  assert.equal(flow.pick.model, 'gemini-4-neon');
-  assert.equal(flow.pick.name, 'agy');
 
+  // A form without a command asks nobody, and stays open on why.
   flow.choose(option('acp'));
   assert.equal(flow.agent.command, '');
   await flow.toModel();
-  assert.equal(flow.pick.model, '');
+  assert.equal(api.listings.length, 0);
+  assert.deepEqual(api.enquiries.begun, []);
+  assert.equal(flow.step, 'credentials');
+  assert.notEqual(flow.problem, '');
   // Another provider's form starts without the agent's.
   flow.choose(option('openrouter'));
   assert.equal(flow.agent, null);
 });
+
+// The page reads a running enquiry again after a pause, which these tests
+// do not wait out.
+function withoutPauses(run) {
+  return async () => {
+    const real = globalThis.setTimeout;
+    globalThis.setTimeout = (fn) => setImmediate(fn);
+    try {
+      await run();
+    } finally {
+      globalThis.setTimeout = real;
+    }
+  };
+}
+const enquiry = (state, message = null, models = []) => ({
+  profile: 'agy',
+  state,
+  message,
+  models,
+});
+function agentWizard(script) {
+  const { flow } = wizard();
+  Object.assign(api.enquiries, { script, begun: [], reads: 0, cancelled: [] });
+  flow.choose(option('agy'));
+  return flow;
+}
+
+test(
+  'an agent setup lists what its agent answered once the person signed in',
+  withoutPauses(async () => {
+    const models = [
+      { id: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+      { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' },
+    ];
+    const flow = agentWizard([
+      enquiry('asking'),
+      enquiry('signing_in', 'FINISH-zq'),
+      enquiry('answered', null, models),
+    ]);
+    const asked = flow.toModel();
+    await settled();
+    await settled();
+    assert.deepEqual(flow.asking, { message: 'FINISH-zq' });
+    await asked;
+    assert.equal(flow.asking, null);
+    assert.equal(flow.step, 'model');
+    assert.deepEqual(flow.agentModels, models);
+    assert.equal(flow.pick.model, 'gemini-4-neon');
+    assert.deepEqual(api.enquiries.begun, [
+      {
+        profile: 'agy',
+        extension: 'acp',
+        agent: {
+          command: ['agy', 'acp'],
+          environment: {},
+          flavor: 'antigravity',
+          fallback: null,
+        },
+      },
+    ]);
+    assert.deepEqual(api.enquiries.cancelled, []);
+  }),
+);
+
+test(
+  'an agent that could not be asked leaves its form open on why',
+  withoutPauses(async () => {
+    const flow = agentWizard([enquiry('failed', 'RUN-zq')]);
+    await flow.toModel();
+    assert.equal(flow.step, 'credentials');
+    assert.equal(flow.problem, 'RUN-zq');
+    assert.equal(flow.asking, null);
+  }),
+);
+
+test(
+  'leaving gives a running agent enquiry up, and its late answer changes nothing',
+  withoutPauses(async () => {
+    for (const leave of ['stopAsking', 'back', 'close']) {
+      const flow = agentWizard([
+        enquiry('signing_in', 'FINISH-zq'),
+        enquiry('signing_in', 'FINISH-zq'),
+        enquiry('answered', null, [{ id: 'late', name: 'late' }]),
+      ]);
+      const asked = flow.toModel();
+      await settled();
+      flow[leave]();
+      await asked;
+      assert.deepEqual(api.enquiries.cancelled, ['agy'], leave);
+      assert.equal(flow.asking, null, leave);
+      assert.deepEqual(flow.agentModels, [], leave);
+      if (leave !== 'close') assert.notEqual(flow.step, 'model', leave);
+    }
+  }),
+);

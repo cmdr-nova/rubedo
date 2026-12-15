@@ -22,24 +22,15 @@
       required
     />
   </label>
-  <div class="row">
-    <label class="grow">
-      <span>agent</span><select bind:value={draft.flavor}>
-        <option value="antigravity">Antigravity CLI (agy)</option><option
-          value=""
-        >
-          Another ACP agent
-        </option>
-      </select>
-    </label>
-    <label class="grow">
-      <span>mode <em>(optional, such as plan)</em></span><input
-        bind:value={draft.mode}
-        spellcheck="false"
-        placeholder="the agent's own"
-      />
-    </label>
-  </div>
+  <label>
+    <span>agent</span><select bind:value={draft.flavor}>
+      <option value="antigravity">Antigravity CLI (agy)</option><option
+        value=""
+      >
+        Another ACP agent
+      </option>
+    </select>
+  </label>
   <label>
     <span>
       environment <em>(optional, one per line)</em>
@@ -53,15 +44,6 @@
     <code>KEY=$VAR</code> reads VAR from the daemon's environment. Write a secret
     that way: a plain value is saved in config.json.
   </p>
-  <label>
-    <span>
-      models <em>(optional, listed until the agent reports its own)</em>
-    </span><input
-      bind:value={draft.models}
-      spellcheck="false"
-      placeholder="model ids, spaces between"
-    />
-  </label>
   <label>
     <span>
       fallback <em>(writes titles and answers side questions)</em>
@@ -85,14 +67,6 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
-  }
-  .row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-  .grow {
-    flex: 1 1 220px;
   }
   label {
     display: flex;

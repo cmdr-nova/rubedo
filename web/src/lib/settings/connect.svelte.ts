@@ -1,11 +1,15 @@
 import {
+  beginAgentEnquiry,
+  cancelAgentEnquiry,
   providerModels,
+  readAgentEnquiry,
   saveKeyAccount,
   type Account,
+  type AgentEnquiry,
   type Model,
   type ProviderSettings,
 } from '../api';
-import { agentDraft, draftModels, type AgentDraft } from './agent';
+import { agentChange, agentDraft, type AgentDraft } from './agent';
 import {
   freeName,
   keyAccountExtensions,
@@ -14,6 +18,9 @@ import {
 
 const message = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
+
+/** How often a running agent enquiry is read again. */
+const enquiryPollMs = 700;
 
 // The steps of connecting a provider (ConnectProvider.svelte). A key save
 // or model listing can still be pending when the user presses Back, chooses
@@ -34,6 +41,15 @@ export class ConnectFlow {
   });
   /** The agent form, for an option an external agent runs. */
   agent = $state<AgentDraft | null>(null);
+  /**
+   * Set while the daemon asks the agent which models it has: what the daemon
+   * says meanwhile, such as where to finish the agent's sign-in.
+   */
+  asking = $state<{ message: string } | null>(null);
+  /** The models the agent answered, under the names it gives them. */
+  agentModels = $state<AgentEnquiry['models']>([]);
+  /** The setup name a running enquiry is kept under, to give it up by. */
+  #enquiry: string | null = null;
   list = $state<Model[] | null | undefined>(undefined);
   pick = $state({ model: '', effort: '', name: '', start: false });
   busy = $state(false);
@@ -53,6 +69,13 @@ export class ConnectFlow {
   #begin() {
     this.#attempt++;
     this.busy = false;
+    this.asking = null;
+    if (this.#enquiry) {
+      // Nothing waits for the answer: the daemon ends the enquiry by itself
+      // when this did not reach it.
+      void cancelAgentEnquiry(this.#enquiry).catch(() => {});
+      this.#enquiry = null;
+    }
   }
 
   choose(next: ConnectOption) {
@@ -137,10 +160,8 @@ export class ConnectFlow {
       start: !settings.default_profile,
     };
     if (this.agent) {
-      // An agent's own list is known once it has opened a conversation; until
-      // then the choice is among the ids the form lists, or typed.
       this.list = null;
-      this.pick.model = draftModels(this.agent)[0] ?? '';
+      await this.#askAgent(option.extension, this.agent, attempt);
       return;
     }
     try {
@@ -158,5 +179,54 @@ export class ConnectFlow {
 
   chooseModel(id: string) {
     this.pick.model = id;
+  }
+
+  /** Gives up asking the agent and goes back to its form. */
+  stopAsking() {
+    this.#begin();
+    this.step = 'credentials';
+  }
+
+  /**
+   * Has the daemon ask the agent the form describes which models it has, and
+   * follows the enquiry until it answers. The agent may have the person sign
+   * in meanwhile. An agent that cannot be asked leaves the form open on why.
+   */
+  async #askAgent(extension: string, draft: AgentDraft, attempt: number) {
+    const change = agentChange(draft);
+    if (typeof change === 'string') return this.#unasked(change);
+    const name = this.pick.name;
+    this.asking = { message: '' };
+    this.agentModels = [];
+    this.#enquiry = name;
+    try {
+      let enquiry = await beginAgentEnquiry(name, extension, change);
+      while (enquiry.state === 'asking' || enquiry.state === 'signing_in') {
+        if (attempt !== this.#attempt) return;
+        this.asking = { message: enquiry.message ?? '' };
+        await new Promise((resolve) => setTimeout(resolve, enquiryPollMs));
+        if (attempt !== this.#attempt) return;
+        enquiry = await readAgentEnquiry(name);
+      }
+      if (attempt !== this.#attempt) return;
+      this.#enquiry = null;
+      if (enquiry.state !== 'answered' || !enquiry.models.length)
+        return this.#unasked(
+          enquiry.message ?? 'The agent named no models. Try again.',
+        );
+      this.asking = null;
+      this.agentModels = enquiry.models;
+      this.pick.model = enquiry.models[0].id;
+    } catch (error) {
+      if (attempt !== this.#attempt) return;
+      this.#enquiry = null;
+      this.#unasked(message(error));
+    }
+  }
+
+  #unasked(why: string) {
+    this.asking = null;
+    this.step = 'credentials';
+    this.problem = why;
   }
 }

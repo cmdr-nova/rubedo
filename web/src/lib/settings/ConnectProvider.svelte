@@ -7,7 +7,7 @@
     ProviderSettingsPatch,
   } from '../api';
   import AgentForm from './AgentForm.svelte';
-  import { agentChange, draftModels, fallbacksFor } from './agent';
+  import { agentChange, fallbacksFor } from './agent';
   import { ConnectFlow } from './connect.svelte';
   import SignIn from './SignIn.svelte';
   import ProviderIcon, { iconFor } from './ProviderIcon.svelte';
@@ -78,8 +78,6 @@
       !flow.option.scoped &&
       !flow.option.optional,
   );
-
-  const agentModels = $derived(flow.agent ? draftModels(flow.agent) : []);
 
   /** Moves on from the agent form once it reads as an agent. */
   function agentReady() {
@@ -258,6 +256,16 @@
         </div>
       </form>
     {/if}
+  {:else if flow.step === 'model' && flow.option && flow.asking}
+    <div class="grid" role="status">
+      <p>
+        Asking <code>{flow.agent?.command}</code> which models it has…
+      </p>
+      {#if flow.asking.message}<p class="waiting">{flow.asking.message}</p>{/if}
+      <div class="actions">
+        <button type="button" onclick={() => flow.stopAsking()}>cancel</button>
+      </div>
+    </div>
   {:else if flow.step === 'model' && flow.option}
     <form
       class="grid"
@@ -269,10 +277,14 @@
       <div class="row">
         <label class="grow">
           <span>model new sessions start with</span>
-          {#if agentModels.length}
+          {#if flow.agent}
             <select bind:value={flow.pick.model}>
-              {#each agentModels as id (id)}<option value={id}>
-                  {id}
+              {#each flow.agentModels as model (model.id)}<option
+                  value={model.id}
+                >
+                  {model.name === model.id
+                    ? model.id
+                    : `${model.name} (${model.id})`}
                 </option>{/each}
             </select>
           {:else if flow.list === undefined}<select disabled>
@@ -314,8 +326,8 @@
           </label>{/if}
       </div>
       {#if flow.agent}<p class="small muted">
-          The model picker lists the agent's own models and reasoning levels
-          once it has run a turn.
+          These are the models the agent says it has. Reasoning effort is chosen
+          in a session, from the levels the agent lists for its model.
         </p>{/if}
       <label>
         <span>
@@ -447,6 +459,10 @@
   }
   .bad {
     color: var(--danger);
+  }
+  .waiting {
+    border-left: 2px solid var(--accent);
+    padding-left: 10px;
   }
   .small {
     font-size: calc(var(--type-sm) * var(--ui-scale));

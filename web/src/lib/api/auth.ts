@@ -153,6 +153,44 @@ export async function readLogin(
   );
 }
 
+export type AgentEnquiry = components['schemas']['AgentEnquiry'];
+type AgentEnquiryRequest = components['schemas']['AgentEnquiryRequest'];
+
+/**
+ * Has the daemon ask the agent a setup named `profile` would run with
+ * `agent` saved, without saving it. The agent may open its sign-in in a
+ * browser on the daemon's machine.
+ */
+export async function beginAgentEnquiry(
+  profile: string,
+  extension: string,
+  agent: NonNullable<AgentEnquiryRequest['agent']>,
+): Promise<AgentEnquiry> {
+  return unwrap(
+    await apiClient.PUT('/agent-enquiries/{profile}', {
+      params: { path: { profile } },
+      body: { extension, agent },
+    }),
+  );
+}
+
+export async function readAgentEnquiry(profile: string): Promise<AgentEnquiry> {
+  return unwrap(
+    await apiClient.GET('/agent-enquiries/{profile}', {
+      params: { path: { profile } },
+    }),
+  );
+}
+
+/** Gives a running enquiry up, which ends a sign-in its agent waits for. */
+export async function cancelAgentEnquiry(profile: string): Promise<void> {
+  unwrap(
+    await apiClient.DELETE('/agent-enquiries/{profile}', {
+      params: { path: { profile } },
+    }),
+  );
+}
+
 export async function cancelLogin(id: string): Promise<void> {
   unwrap(
     await apiClient.DELETE('/auth/logins/{login_id}', {

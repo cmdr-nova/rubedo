@@ -16,15 +16,12 @@ export type AgentDraft = {
   flavor: '' | 'antigravity';
   /** One `KEY=value` or `KEY=$VAR` per line. */
   environment: string;
-  mode: string;
-  /** Model ids separated by spaces, commas or lines. */
-  models: string;
   fallback: string;
 };
 
 /** Where an agent's credentials come from, since no field asks for any. */
 export const agentSignIn =
-  'The agent signs in by itself: for agy, run `agy login` in a terminal once. Albedo keeps no key or account for it.';
+  "The agent keeps its own sign-in, and Albedo keeps no key or account for it. Continuing asks the agent which models it has. One that is not signed in opens its sign-in in a browser on the daemon's machine.";
 
 const variableName = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -79,21 +76,16 @@ export function agentDraft(agent?: Partial<Agent> | null): AgentDraft {
           : `${name}=${value.value}`,
       )
       .join('\n'),
-    mode: agent?.mode ?? '',
-    models: (agent?.models ?? []).join(' '),
     fallback: agent?.fallback ?? '',
   };
 }
 
-/** The model ids a draft lists, in order, each once. */
-export const draftModels = (draft: AgentDraft): string[] => [
-  ...new Set(draft.models.split(/[\s,]+/).filter(Boolean)),
-];
-
 /**
  * The change that makes the saved agent hold what the form does: an empty
  * field is removed, and so is a variable `saved` holds that the form no
- * longer names. A string is what is wrong with the form.
+ * longer names. It names neither `mode` nor `models`, which no field edits,
+ * so what a person wrote of them by hand stays. A string is what is wrong
+ * with the form.
  */
 export function agentChange(
   draft: AgentDraft,
@@ -118,13 +110,10 @@ export function agentChange(
         ? { source: 'env', value: value.slice(1) }
         : { source: 'literal', value };
   }
-  const models = draftModels(draft);
   return {
     command,
     environment,
-    mode: draft.mode.trim() || null,
     flavor: draft.flavor || null,
-    models: models.length ? models : null,
     fallback: draft.fallback || null,
   };
 }

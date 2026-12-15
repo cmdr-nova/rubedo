@@ -33,7 +33,6 @@ export type ConnectOption = {
   agent?: {
     command: string[];
     flavor: 'antigravity' | null;
-    models: string[];
   };
 };
 
@@ -206,33 +205,18 @@ const keyForms: ConnectOption[] = [
 ];
 
 /**
- * The external agents a setup can start. agy's model ids are the ones it
- * listed when this was written: they fill a new setup's list so its first
- * model can be picked, and the model picker shows what the agent reports
- * once it has run a turn.
+ * The external agents a setup can start. Each is asked for its own models
+ * once its form is confirmed, so none are listed here.
  */
 const agentForms: ConnectOption[] = [
   {
     id: 'agy',
     label: 'Antigravity CLI',
-    detail: 'agy runs the turns · signs in by itself',
+    detail: 'agy runs the turns · its own sign-in and models',
     extension: 'acp',
     name: 'agy',
     protocol: 'responses',
-    agent: {
-      command: ['agy', 'acp'],
-      flavor: 'antigravity',
-      models: [
-        'gemini-4-neon',
-        'gemini-4-carbon',
-        'gemini-4-hydrogen',
-        'gemini-pro-orchestrator-neon',
-        'gemini-pro-orchestrator',
-        'gemini-pro-orchestrator-argon',
-        'claude-opus-5-5',
-        'claude-sonnet-5-5',
-      ],
-    },
+    agent: { command: ['agy', 'acp'], flavor: 'antigravity' },
   },
   {
     id: 'acp',
@@ -241,7 +225,7 @@ const agentForms: ConnectOption[] = [
     extension: 'acp',
     name: 'agent',
     protocol: 'responses',
-    agent: { command: [], flavor: null, models: [] },
+    agent: { command: [], flavor: null },
   },
 ];
 

@@ -38,20 +38,19 @@ test('a saved agent reads into the form and back unchanged', () => {
     command: "agy acp --label 'two words'",
     flavor: 'antigravity',
     environment: 'KEY=$AGY_KEY\nTERM=dumb',
-    mode: 'plan',
-    models: 'gemini-4-neon gemini-4-hydrogen',
     fallback: 'claude',
   });
-  assert.deepEqual(agent.agentChange(draft, saved), saved);
+  // The change names neither mode nor models: no field edits what a person
+  // wrote of them by hand, and a member a merge patch leaves out is kept.
+  const { mode: _mode, models: _models, ...edited } = saved;
+  assert.deepEqual(agent.agentChange(draft, saved), edited);
 });
 
 test('an emptied field is removed and a dropped variable is cleared', () => {
   const draft = {
     ...agent.agentDraft(saved),
     environment: 'KEY=$AGY_KEY\n\n  PLAIN=a=b $x  ',
-    mode: '  ',
     flavor: '',
-    models: 'one, two\none',
     fallback: '',
   };
   assert.deepEqual(agent.agentChange(draft, saved), {
@@ -61,15 +60,9 @@ test('an emptied field is removed and a dropped variable is cleared', () => {
       TERM: null,
       PLAIN: { source: 'literal', value: 'a=b $x' },
     },
-    mode: null,
     flavor: null,
-    models: ['one', 'two'],
     fallback: null,
   });
-  assert.equal(
-    agent.agentChange({ ...draft, models: ' ' }, saved).models,
-    null,
-  );
 });
 
 test('a form that names no agent says what is wrong', () => {
@@ -88,9 +81,7 @@ test('a form that names no agent says what is wrong', () => {
   assert.deepEqual(agent.agentChange({ ...blank, command: 'agy' }), {
     command: ['agy'],
     environment: {},
-    mode: null,
     flavor: null,
-    models: null,
     fallback: null,
   });
 });
