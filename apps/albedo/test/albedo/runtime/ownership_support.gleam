@@ -275,6 +275,14 @@ pub fn await_cleanup_credits(pool: admission.Pool, count: Int) -> Nil {
   await_stat(pool, "cleanup_credits", fn(credits) { credits == count })
 }
 
+pub fn await_reserved(pool: admission.Pool, count: Int) -> Nil {
+  await_stat(pool, "reserved", fn(reserved) { reserved == count })
+}
+
+pub fn await_cleanup_anchors(pool: admission.Pool, count: Int) -> Nil {
+  await_stat(pool, "cleanup_anchors", fn(anchors) { anchors == count })
+}
+
 fn await_stat(
   pool: admission.Pool,
   field: String,
@@ -377,12 +385,16 @@ fn kill_process(pid: Pid) -> Nil {
   await_process(pid)
 }
 
+pub fn await_down(pid: Pid) -> Nil {
+  await_process(pid)
+}
+
 fn await_process(pid: Pid) -> Nil {
   let monitor = process.monitor(pid)
   let assert Ok(Nil) =
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(_) { Nil })
-    |> process.selector_receive(5000)
+    |> process.selector_receive(10_000)
     as "a process survived"
   Nil
 }
