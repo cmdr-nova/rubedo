@@ -14,6 +14,11 @@ include = [
   "pyproject.toml",
 ]
 
+[tool.ruff.per-file-target-version]
+"packages/albedo_file/priv/contained_read.py" = "py312"
+"python/mcp_stdio.py" = "py312"
+"scripts/api-reference.py" = "py312"
+
 [tool.ruff.lint]
 preview = true
 explicit-preview-rules = true
