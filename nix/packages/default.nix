@@ -55,11 +55,12 @@
         ../../cli/internal
         ../../cli/test
         ../../cli/third_party
+        ../../test/go_gosec_codes.py
       ];
     };
     goLintCheck =
       pkgs.runCommand "albedo-go-lint" {
-        nativeBuildInputs = [pkgs.go_1_27 pkgs.golangci-lint];
+        nativeBuildInputs = [pkgs.go_1_27 pkgs.golangci-lint pkgs.python315];
       } ''
         export HOME=$(mktemp -d)
         export GOCACHE="$HOME/go-build"
@@ -72,6 +73,7 @@
         chmod -R u+w src
         ln -s ${tui.vendorEnv} src/vendor
         cd src
+        python3 ${goLintSrc}/test/go_gosec_codes.py .
         golangci-lint run ./internal/... ./cmd/... ./test/...
         go vet ./...
         touch "$out"
