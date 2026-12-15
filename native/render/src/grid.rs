@@ -72,19 +72,18 @@ fn parse_bdf(bytes: &[u8]) -> Result<Bdf, String> {
             Some("ENDCHAR") => {
                 if let (Some(code), Some((w, h, x, y)), Some(rows)) =
                     (encoding, box_, bitmap.take())
+                    && rows.len() == h
                 {
-                    if rows.len() == h {
-                        glyphs.insert(
-                            code,
-                            Glyph {
-                                width: w,
-                                height: h,
-                                off_x: x,
-                                off_y: y,
-                                rows,
-                            },
-                        );
-                    }
+                    glyphs.insert(
+                        code,
+                        Glyph {
+                            width: w,
+                            height: h,
+                            off_x: x,
+                            off_y: y,
+                            rows,
+                        },
+                    );
                 }
                 encoding = None;
                 box_ = None;
@@ -181,7 +180,7 @@ fn paint(
             let x = cell as isize + glyph.off_x as isize;
             let baseline = (top + BASELINE) as isize;
             let glyph_top = baseline - (glyph.height as isize + glyph.off_y as isize);
-            let byte_bits = 8 * ((glyph.width + 7) / 8);
+            let byte_bits = 8 * glyph.width.div_ceil(8);
             for (r, bits) in glyph.rows.iter().enumerate() {
                 for c in 0..glyph.width {
                     if bits & (1 << (byte_bits - 1 - c)) != 0 {
@@ -201,7 +200,7 @@ fn paint(
 
 fn encode(width: usize, height: usize, pixels: Vec<u8>) -> Result<Frame, String> {
     // One bit per pixel, MSB first: ink is the 0 bit, white the 1 bit.
-    let stride = (width + 7) / 8;
+    let stride = width.div_ceil(8);
     let mut bits = vec![0xFFu8; stride * height];
     for (y, row) in pixels.chunks(width).enumerate() {
         for (x, ink) in row.iter().enumerate() {

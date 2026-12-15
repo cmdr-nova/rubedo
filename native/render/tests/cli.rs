@@ -95,7 +95,7 @@ fn a_range_becomes_pages_and_a_report() {
         let path = fields.next().unwrap().strip_prefix("image ").unwrap();
         assert_eq!(first, next_row, "pages lost or repeated rows");
         assert!(last >= first && last <= 300);
-        assert!(last - first + 1 <= 50, "exceeded the requested row cap");
+        assert!(last - first < 50, "exceeded the requested row cap");
         let (width, height) = png_size(Path::new(path));
         assert!(width > 0 && height > 0);
         assert_eq!(dimensions, format!("{width}x{height}"));
