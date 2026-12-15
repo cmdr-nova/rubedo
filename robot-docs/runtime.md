@@ -159,6 +159,48 @@ Session actors retain their preparation or kernel ticket and tag replies with a
 local generation, so a late reply cannot settle a newer turn's request. See
 [session cancellation](sessions.md#submissions-and-cancellation).
 
+An ordinary public request moves through the `Phase` states in
+[`admission_owner.gleam`](../apps/albedo/src/albedo/runtime/admission_owner.gleam)
+using the row transitions and two-cell `atomics` gate in
+[`admission.gleam`](../apps/albedo/src/albedo/runtime/admission.gleam) and
+[`boot.gleam`](../apps/albedo/src/albedo/runtime/boot.gleam). Gate cell 1 allows
+one terminal outcome (`1` delivered, `2` failed or cancelled), and gate cell 2
+counts the producer plus any anchored cleanup intents so a `Retained` row frees
+its lane slot only when cell 2 reaches `0`.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Reserved: submit swap
+    Reserved --> Queued: activate
+    Reserved --> Retained: owner stopped
+    Queued --> Forwarded: owner forward
+    Forwarded --> Running: worker started
+    Queued --> Terminal: complete
+    Forwarded --> Terminal: complete
+    Running --> Terminal: complete
+    Terminal --> Retained: release
+    Reserved --> Cancelling: cancel or death
+    Queued --> Cancelling: cancel or death
+    Forwarded --> Cancelling: cancel or death
+    Running --> Cancelling: cancel or death
+    Cancelling --> CancellingNotified: notify_cancel
+    Cancelling --> Retained: release
+    CancellingNotified --> Retained: release
+    Retained --> [*]: gate cell 2 is 0
+```
+
+Two non-public reservation kinds follow separate paths in
+[`admission.gleam`](../apps/albedo/src/albedo/runtime/admission.gleam):
+
+- `Background` recovery reservations (`admission.background`, `RecoverySlot`)
+  start in `Background`, move to `Running` when `start_background` spawns the
+  recovery worker, and delete their owned row directly when the worker finishes
+  or exits.
+- Owned cleanup (`admission.required`, `Owned` rows) and notice
+  (`admission.notice`, `NoticeSlot`) tickets start in `Queued`, bypass
+  `Retained`, and delete their row directly in `admission.release`, decrementing
+  any anchored preparation's gate cell 2.
+
 [`runtime/boot`](../apps/albedo/src/albedo/runtime/boot.gleam) schedules
 preparation and observation across four workers, leaving one slot in each class
 for the other. Kernel stops have two separate worker slots, and spare stops use
@@ -248,21 +290,54 @@ durable session record. See [sessions](sessions.md).
 [`reload.gleam`](../apps/albedo/src/albedo/runtime/reload.gleam) prepares and
 adopts a candidate composition before applying it to the kernel. The runtime
 retains the candidate, previous session, and reply recipient in a
-`ReloadApplication` through its queued or monitored work. The worker borrows
-these handles and closes neither composition.
+[`ReloadApplication`](../apps/albedo/src/albedo/runtime/state.gleam) through its
+queued or monitored work. The worker borrows these handles and closes neither
+composition.
 
-The worker reports a typed `ReloadOutcome` representing rebound routes, a
-replacement kernel, no live kernel, or a reported rejection. A worker that exits
-without a result produces an uncertain outcome through the existing admission
-monitor. Both paths reach `reload.settle`, which checks the session generation
-before deciding publication, retention, or reconciliation.
+The worker reports a typed
+[`ReloadOutcome`](../apps/albedo/src/albedo/runtime/state.gleam) with five
+variants: `RoutesRebound` (unchanged Python modules rebound in place),
+`KernelReplaced` (new kernel swapped in), `KernelAbsent` (no live kernel),
+`ReloadRejected` (reported error), or `ReloadUncertain` (worker exited without
+reporting through the admission monitor, or cleanup credits were exhausted).
+Both worker results and exits reach `reload.settle`, which validates the session
+generation before deciding publication, retention, or reconciliation.
 
-Successful application installs the candidate and retires the old composition. A
-reported rejection closes the candidate and retains the previous session only if
-its kernel still lives. If work ended without reporting, the adopted candidate
-becomes loaded and kernel ownership is reconciled through the stop owner. Do not
-restore the previous routes when the worker may already have changed them. An
-unconfirmed stop keeps the session fenced.
+Successful application (`RoutesRebound`, `KernelReplaced`, or `KernelAbsent`)
+installs the candidate, retires the old composition, and releases the generation
+cleanup credit. `ReloadRejected` closes the candidate and retains the previous
+session only if `surviving` confirms its kernel is alive and not stopped.
+`ReloadUncertain` publishes the adopted candidate as the loaded composition and
+queues
+[`kernels.reconcile_generation`](../apps/albedo/src/albedo/runtime/kernels.gleam)
+while keeping the generation credit. Do not restore the previous routes when the
+worker may already have changed them. If reconciliation or retirement cannot
+confirm termination,
+[`kernels.stopped`](../apps/albedo/src/albedo/runtime/kernels.gleam) records a
+[`FailedStop`](../apps/albedo/src/albedo/runtime/state.gleam) with its retry
+callback and retained credit, fencing later opens and reloads in
+[`handler.gleam`](../apps/albedo/src/albedo/runtime/handler.gleam). An unrelated
+older stop succeeding clears only the failures in its own `reconciles` list, so
+a newer `FailedStop` stays fenced until an explicit stop reconciles it.
+
+```mermaid
+stateDiagram-v2
+    [*] --> ReloadApplication: adopt candidate
+    ReloadApplication --> RoutesRebound: rebind ok
+    ReloadApplication --> KernelReplaced: upgrade ok
+    ReloadApplication --> KernelAbsent: no live kernel
+    ReloadApplication --> ReloadRejected: worker error
+    ReloadApplication --> ReloadUncertain: worker exit or budget full
+    RoutesRebound --> [*]: publish and release credit
+    KernelReplaced --> [*]: publish and release credit
+    KernelAbsent --> [*]: publish and release credit
+    ReloadRejected --> [*]: close candidate and check survivor
+    ReloadUncertain --> Reconciling: publish candidate and stop previous
+    Reconciling --> [*]: stop ok and release credit
+    Reconciling --> FailedStop: stop unconfirmed
+    FailedStop --> FailedStop: unrelated stop ok
+    FailedStop --> [*]: explicit stop reconciles failure
+```
 
 A result for an obsolete generation queues its resources for retirement rather
 than publishing them. If the runtime dies before acknowledging a result, the
