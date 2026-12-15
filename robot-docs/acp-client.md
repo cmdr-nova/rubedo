@@ -245,6 +245,27 @@ when its block is built (`prompt.payload`): `types.base64_string` gives a part
 that only an HTTP request body can write, and an agent's message is one line.
 Context a `Prompted` hook gives is sent after the turn's own blocks.
 
+### Long prompts
+
+`agy` cuts the text of one prompt at 192,000 bytes, counted over all its text
+blocks together, and drops the rest behind a `<truncated N bytes>` mark. The
+rest is the end: the newest history and the turn's own message. A text file sent
+as an embedded resource counts as text when it is given as `text`, and does not
+reach the model at all when it is given as `blob`.
+
+So a prompt for an `antigravity` agent holds at most
+`prompt.antigravity_text_bytes` (120,000) of text. `prompt.parts` cuts longer
+blocks into several prompts, between lines where it can, and every part but the
+last ends by saying that it continues. The driver and `ask.ask` send them in
+order. An agent answers the prompt it holds, with `end_turn` and no usage, as
+soon as it takes a later one, so each part after the first waits for the answer
+to the one before it, and the agent's model reads them all in one request as
+consecutive messages. Sent without that wait, three parts reached the model out
+of order. This holds for a turn's opening prompt, a message that steers it, the
+history a new conversation is handed and a summary's rows. A `GenericAgent` gets
+one prompt whatever its length: nothing is known of its limit or of how it takes
+a second prompt.
+
 A python result's pictures ride in the MCP result. Its audio and video do not:
 `agy` keeps a clip of an MCP result in a file and shows its model only the path,
 and it drops MCP audio content. The driver sends them as a prompt

@@ -247,6 +247,49 @@ pub fn a_row_that_only_shows_a_picture_has_no_label_test() -> Nil {
   assert string.contains(told, "[user]\n\n(1 attachments not shown)")
 }
 
+// A prompt with more text than an agent takes is cut into prompts that each
+// fit and that read as the same text together, in order.
+pub fn a_long_prompt_is_cut_into_parts_that_fit_test() -> Nil {
+  let frame = wire.Image("image/png", "AAAA")
+  let texts = fn(part: List(wire.Block)) {
+    list.filter_map(part, fn(block) {
+      case block {
+        wire.Text(text) -> Ok(text)
+        _ -> Error(Nil)
+      }
+    })
+  }
+  // An agent with no limit, or a prompt within it, gets one prompt.
+  let short = [wire.Text("one"), frame, wire.Text("two")]
+  assert prompt.parts(short, None) == [short]
+  assert prompt.parts(short, Some(6)) == [short]
+  // Blocks are kept whole while they fit, and a picture stays with the
+  // text before it. Every part but the last says that more follows.
+  let assert [[wire.Text("one"), same, wire.Text(more)], [wire.Text("two")]] =
+    prompt.parts(short, Some(5))
+  assert same == frame
+  assert string.contains(more, "continues in the next one")
+  // A block longer than the limit is cut between lines, and a line longer
+  // than the limit between characters, with nothing added or lost.
+  let long = "ab\ncd\n" <> string.repeat("é", 7) <> "\nlast"
+  let cut = prompt.parts([wire.Text(long), wire.Text("END")], Some(6))
+  let said =
+    list.index_map(cut, fn(part, index) {
+      case index == list.length(cut) - 1 {
+        True -> texts(part)
+        False -> list.take(texts(part), list.length(texts(part)) - 1)
+      }
+    })
+  assert string.concat(list.flatten(said)) == long <> "END"
+  assert list.all(list.flatten(said), fn(text) {
+    string.code_unit_size(text) <= 6
+  })
+  assert list.all(said, fn(part) {
+    list.fold(part, 0, fn(sum, text) { sum + string.code_unit_size(text) }) <= 6
+  })
+  assert list.length(cut) > 3
+}
+
 pub fn what_was_recorded_since_reads_in_order_test() -> Nil {
   let none = prompt.Takes(False, False, False)
   assert prompt.since([], none) == []

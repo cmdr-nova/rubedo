@@ -92,6 +92,7 @@ pub fn main() -> Nil {
         server: "albedo",
         model: "gemini-4-hydrogen",
         takes: prompt.takes(about),
+        text_bytes: Some(prompt.antigravity_text_bytes),
         prompt: [
           wire.Text(case albedo_env.get("ALBEDO_PROBE_PROMPT") {
             "" ->

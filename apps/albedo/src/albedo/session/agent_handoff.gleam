@@ -50,6 +50,9 @@ pub type Handoff {
     upstream: extension.Upstream,
     /// The instructions the agent runs under.
     instructions: String,
+    /// The most bytes of text the agent takes in one prompt, when it has a
+    /// limit.
+    text_bytes: Option(Int),
     publish: fn(view.Event) -> Bool,
     compacting: fn(compaction.ProgressUpdate) -> Nil,
     /// Records a summary the agent wrote as one provider request: when it
@@ -282,7 +285,13 @@ fn replayed(
 ) -> Result(ask.Answer, ask.Failure) {
   case opened {
     Some(keeper.Opened(fresh: False, agent:, conversation:, ..)) ->
-      ask.ask(agent, conversation, [wire.Text(note.wrap(origin, question))])
+      // A question is a few lines, which any agent takes in one prompt.
+      ask.ask(
+        agent,
+        conversation,
+        [wire.Text(note.wrap(origin, question))],
+        None,
+      )
     _ -> Error(ask.Failed("the agent holds none of this conversation yet"))
   }
 }
@@ -305,9 +314,14 @@ fn standalone(
     Error(keeper.Failed(why)) -> Error(ask.Failed(why))
     Ok(keeper.Scratch(agent, conversation) as scratch) -> {
       let answer =
-        ask.ask(agent, conversation, [
-          wire.Text(prompt.summary(instructions, task, request.previous, rows)),
-        ])
+        ask.ask(
+          agent,
+          conversation,
+          [
+            wire.Text(prompt.summary(instructions, task, request.previous, rows)),
+          ],
+          from.text_bytes,
+        )
       keeper.dismiss(from.keeper, scratch)
       answer
     }

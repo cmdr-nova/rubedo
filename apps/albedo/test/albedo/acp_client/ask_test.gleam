@@ -43,6 +43,14 @@ while True:
         done(i)
     elif text == 'refuse':
         send({'jsonrpc': '2.0', 'id': i, 'error': {'code': -32000, 'message': 'out of quota'}})
+    elif text.startswith('long'):
+        parts = [m]
+        while not parts[-1]['params']['prompt'][-1]['text'].endswith('END'):
+            later = read()
+            send({'jsonrpc': '2.0', 'id': parts[-1]['id'], 'result': {'stopReason': 'end_turn'}})
+            parts.append(later)
+        chunk(session, '%d prompts: %s' % (len(parts), ''.join(p['params']['prompt'][0]['text'] for p in parts).replace('\\n', '/')))
+        done(parts[-1]['id'])
     elif text == 'wait':
         chunk(session, 'working')
         read()
@@ -59,7 +67,7 @@ pub fn a_question_is_answered_by_what_the_agent_wrote_test() -> Nil {
       process.self(),
       process.new_subject(),
     )
-  let said = fn(text) { ask.ask(agent, "conv", [wire.Text(text)]) }
+  let said = fn(text) { ask.ask(agent, "conv", [wire.Text(text)], Some(12)) }
   // Text of another conversation and thinking are not the answer. A
   // permission request is answered as cancelled, and any other is refused.
   assert said("answer")
@@ -70,6 +78,14 @@ pub fn a_question_is_answered_by_what_the_agent_wrote_test() -> Nil {
     ))
   assert said("refuse")
     == Error(ask.Refused("the agent refused the prompt: out of quota"))
+  // More text than the agent takes in one prompt goes as several, in order,
+  // and the last one's answer is the answer.
+  assert said("long\nquestion\nto the END")
+    == Ok(ask.Answer(
+      "3 prompts: long/question/to the END",
+      wire.EndTurn,
+      Some(wire.Usage(10, 2, 5, 0, 1)),
+    ))
   // A stopped worker tells the agent and waits no longer.
   let asker = process.self()
   process.spawn(fn() { turn.cancel_call(asker, turn.latch()) })

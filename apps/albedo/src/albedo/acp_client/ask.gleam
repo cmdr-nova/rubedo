@@ -5,14 +5,19 @@
 //// turn's worker being stopped.
 
 import albedo/acp_client/connection.{type Connection}
+import albedo/acp_client/prompt
 import albedo/acp_client/wire
 import albedo/session/turn
 import albedo_clock
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/int
+import gleam/list
 import gleam/option.{type Option}
 import gleam/result
+
+/// How long a part of a long prompt waits for the agent to take it.
+const taken_wait_ms = 30_000
 
 /// How long the agent may stay silent before the question is given up.
 const silence_ms = 600_000
@@ -36,21 +41,31 @@ type Message {
   Stop
 }
 
-/// Sends `blocks` to `conversation` as one prompt and answers what the
-/// agent wrote back.
+/// Sends `blocks` to `conversation` as a prompt and answers what the agent
+/// wrote back. `text_bytes` is the most text the agent takes in one prompt,
+/// when it has a limit: longer blocks go as several prompts
+/// (`prompt.parts`), each after the first sent once the agent took the one
+/// before, which it shows by answering that one.
 pub fn ask(
   agent: Connection,
   conversation: String,
   blocks: List(wire.Block),
+  text_bytes: Option(Int),
 ) -> Result(Answer, Failure) {
   let events = process.new_subject()
   connection.listen(agent, events)
-  let reply =
-    connection.call(
-      agent,
-      wire.prompt_method,
-      wire.prompt(conversation, blocks),
-    )
+  let send = fn(part) {
+    connection.call(agent, wire.prompt_method, wire.prompt(conversation, part))
+  }
+  let reply = case prompt.parts(blocks, text_bytes) {
+    [] -> send(blocks)
+    [first, ..rest] ->
+      list.fold(rest, send(first), fn(earlier, part) {
+        let reply = send(part)
+        let _taken = process.receive(earlier, taken_wait_ms)
+        reply
+      })
+  }
   collect(agent, conversation, events, reply, "", deadline())
 }
 

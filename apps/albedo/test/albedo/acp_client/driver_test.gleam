@@ -123,6 +123,16 @@ while True:
         chunk('working')
         read()
         done(i, 'cancelled')
+    elif text.startswith('split'):
+        parts = [m]
+        while not parts[-1]['params']['prompt'][-1]['text'].endswith('c' * 40):
+            later = read()
+            send({'jsonrpc': '2.0', 'id': parts[-1]['id'], 'result': {'stopReason': 'end_turn'}})
+            parts.append(later)
+        whole = ''.join(p['params']['prompt'][0]['text'] for p in parts) == text[:6] + 'a' * 40 + '\\n' + 'b' * 40 + '\\n' + 'c' * 40
+        told = sum(1 for p in parts[:-1] if 'continues in the next one' in p['params']['prompt'][-1]['text'])
+        chunk('%d prompts, whole %s, %d continued' % (len(parts), whole, told))
+        done(parts[-1]['id'])
     elif text == 'long':
         done(i, 'max_tokens')
     elif text == 'refuse':
@@ -176,6 +186,8 @@ fn play(
       server: "albedo",
       model: "peer",
       takes: prompt.Takes(False, False, False),
+      // Every other scene's prompts are shorter than this.
+      text_bytes: Some(64),
       prompt: [wire.Text(prompt)],
       tools: ToolStep(
         host:,
@@ -421,6 +433,25 @@ pub fn a_turn_stores_and_shows_what_the_agent_reports_in_order_test() -> Nil {
       "Idle assistant:heard: also this| phase=final usage",
       "stopping:heard: also this:0",
     ]
+  close(scene)
+}
+
+// A prompt with more text than the agent takes in one goes as several, each
+// after the first sent once the agent answered the one before, and the
+// last one's answer is the turn's.
+pub fn a_prompt_longer_than_the_agent_takes_goes_as_several_test() -> Nil {
+  let scene = scene()
+  let line = fn(letter) { string.repeat(letter, 40) }
+  let assert #(Ok(driver.Finished(Some(answer))), log) =
+    play(
+      scene,
+      "split\n" <> line("a") <> "\n" <> line("b") <> "\n" <> line("c"),
+      [],
+    )
+  assert answer == "3 prompts, whole True, 2 continued"
+  // The earlier prompts were answered with no usage, so they are no
+  // requests of their own.
+  assert list.filter(log, string.starts_with(_, "request:")) == ["request:15/2"]
   close(scene)
 }
 

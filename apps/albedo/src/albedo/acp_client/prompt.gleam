@@ -7,6 +7,7 @@ import albedo_model as types
 import albedo_sdk/compaction
 import albedo_sdk/message_content
 import albedo_sdk/transcript
+import gleam/bit_array
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -282,6 +283,122 @@ fn said(input: types.Input, takes: Takes) -> List(Part) {
           )
         }),
       )
+  }
+}
+
+/// The most bytes of text `agy` is sent in one prompt. It cuts what a prompt's
+/// text blocks hold together at 192,000 bytes and drops the rest, which is
+/// the newest history and the turn's own message.
+pub const antigravity_text_bytes = 120_000
+
+/// What ends every part of a split prompt but the last.
+const continued = "\n\n(this message continues in the next one)"
+
+/// `blocks` as the prompts that carry them, in order: one when `limit` is
+/// None, and otherwise as many as keep each one's text within `limit`
+/// bytes. A text block is cut between lines, and inside a line longer than
+/// the limit. A block that is not text stays with the text before it.
+pub fn parts(
+  blocks: List(wire.Block),
+  limit: Option(Int),
+) -> List(List(wire.Block)) {
+  case limit {
+    None -> [blocks]
+    Some(limit) -> {
+      let #(done, part, _) =
+        list.flat_map(blocks, pieces(_, limit))
+        |> list.fold(#([], [], 0), fn(found, block) {
+          let #(done, part, held) = found
+          let more = weight(block)
+          case part != [] && held + more > limit {
+            True -> #(
+              [list.reverse([wire.Text(continued), ..part]), ..done],
+              [block],
+              more,
+            )
+            False -> #(done, [block, ..part], held + more)
+          }
+        })
+      list.reverse([list.reverse(part), ..done])
+    }
+  }
+}
+
+fn weight(block: wire.Block) -> Int {
+  case block {
+    wire.Text(text) -> string.code_unit_size(text)
+    _ -> 0
+  }
+}
+
+/// `block`, or a text block too long for one prompt as several that fit
+/// and read as the same text when joined.
+fn pieces(block: wire.Block, limit: Int) -> List(wire.Block) {
+  case block {
+    wire.Text(text) ->
+      case string.code_unit_size(text) > limit {
+        True ->
+          lines(text)
+          |> list.flat_map(cut(_, limit))
+          |> joined(limit)
+          |> list.map(wire.Text)
+        False -> [block]
+      }
+    _ -> [block]
+  }
+}
+
+/// `text` as its lines, each but the last with the newline that ends it.
+fn lines(text: String) -> List(String) {
+  case list.reverse(string.split(text, "\n")) {
+    [] -> []
+    [last, ..before] ->
+      list.reverse([last, ..list.map(before, fn(line) { line <> "\n" })])
+  }
+}
+
+/// `texts` joined in order into as few texts of at most `limit` bytes.
+fn joined(texts: List(String), limit: Int) -> List(String) {
+  let #(done, held) =
+    list.fold(texts, #([], ""), fn(found, text) {
+      let #(done, held) = found
+      case
+        held != ""
+        && string.code_unit_size(held) + string.code_unit_size(text) > limit
+      {
+        True -> #([held, ..done], text)
+        False -> #(done, held <> text)
+      }
+    })
+  list.reverse([held, ..done])
+}
+
+/// `line` as it is, or as the pieces of at most `limit` bytes it has to be
+/// cut into, each cut falling between two characters.
+fn cut(line: String, limit: Int) -> List(String) {
+  let bytes = bit_array.from_string(line)
+  let size = bit_array.byte_size(bytes)
+  case size <= limit {
+    True -> [line]
+    False -> {
+      let #(head, taken) = leading(bytes, limit)
+      let rest =
+        bit_array.slice(bytes, taken, size - taken)
+        |> result.try(bit_array.to_string)
+        |> result.unwrap("")
+      [head, ..cut(rest, limit)]
+    }
+  }
+}
+
+/// The longest text of at most `size` bytes `bytes` starts with, and its
+/// length. A character is at most four bytes, so a cut inside one moves
+/// back by fewer.
+fn leading(bytes: BitArray, size: Int) -> #(String, Int) {
+  case bit_array.slice(bytes, 0, size) |> result.try(bit_array.to_string) {
+    Ok(text) -> #(text, size)
+    Error(Nil) if size > 0 -> leading(bytes, size - 1)
+    Error(Nil) -> #("", 0)
   }
 }
 

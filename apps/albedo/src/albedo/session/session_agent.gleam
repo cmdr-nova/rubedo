@@ -271,6 +271,7 @@ fn converse(
             server: agent_file.server,
             model: turn.choice.model,
             takes:,
+            text_bytes: text_bytes(turn),
             prompt: prompt.led(opened.unsaid, earlier, said),
             tools: tool_step.ToolStep(
               ..turn.tools,
@@ -565,6 +566,15 @@ type From {
   )
 }
 
+/// The most bytes of text the session's agent takes in one prompt, when it
+/// is one whose limit is known.
+fn text_bytes(turn: Turn) -> Option(Int) {
+  case turn.choice.flavor {
+    profiles.Antigravity -> Some(prompt.antigravity_text_bytes)
+    profiles.GenericAgent -> None
+  }
+}
+
 fn handoff(
   turn: Turn,
   spec: keeper.Spec,
@@ -601,6 +611,7 @@ fn handoff(
           )
       },
       instructions:,
+      text_bytes: text_bytes(turn),
       publish: turn.tools.publish,
       compacting: turn.compacting,
       recorded: recorded(requests.Summarizer),

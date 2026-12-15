@@ -66,6 +66,9 @@ pub type AgentTurn {
     model: String,
     /// What the agent takes in a prompt beside text.
     takes: prompt.Takes,
+    /// The most bytes of text the agent takes in one prompt, when it has a
+    /// limit: a longer prompt is sent as several (`prompt.parts`).
+    text_bytes: Option(Int),
     prompt: List(wire.Block),
     /// The turn's commit, publish, kernel and progress callbacks.
     tools: ToolStep,
@@ -191,12 +194,16 @@ pub fn run(turn: AgentTurn) -> Result(Ended, Failure) {
   connection.listen(turn.agent, events)
   bridge.serve(turn.token, fn(arguments) { ask(driver, calls, arguments) })
   let _started = turn.tools.publish(view.ProviderStarted)
-  let outcome =
-    loop(State(
+  let #(first, rest) = case prompt.parts(turn.prompt, turn.text_bytes) {
+    [first, ..rest] -> #(first, rest)
+    [] -> #([], [])
+  }
+  let state =
+    State(
       turn:,
       events:,
       calls:,
-      latest: send(turn, turn.prompt),
+      latest: send(turn, first),
       open: True,
       asked_ms: albedo_clock.system_ms(),
       held: 0,
@@ -211,7 +218,11 @@ pub fn run(turn: AgentTurn) -> Result(Ended, Failure) {
       halted: False,
       context: None,
       started_ms: albedo_clock.monotonic_ms(),
-    ))
+    )
+  let outcome =
+    loop(
+      list.fold(rest, state, fn(state, part) { steered_by(sent(state, part)) }),
+    )
   bridge.retire(turn.token)
   outcome
 }
@@ -825,23 +836,33 @@ fn steered_by(state: State) -> State {
   }
 }
 
-/// `state` after sending `blocks` as a prompt, when there are any.
+/// `state` after sending `blocks` as a prompt, when there are any. Blocks
+/// with more text than the agent takes in one prompt go as several, each
+/// after the first sent once the agent took the one before, so they are
+/// read in order: an agent answers a prompt as soon as it takes a later one.
 fn prompted(state: State, blocks: List(wire.Block)) -> State {
-  case blocks {
-    [] -> state
-    blocks ->
-      State(
-        ..state,
-        latest: send(state.turn, blocks),
-        open: True,
-        asked_ms: albedo_clock.system_ms(),
-        // A prompt the agent already answered reports nothing more.
-        superseded: case state.open {
-          True -> [#(state.latest, state.asked_ms), ..state.superseded]
-          False -> state.superseded
-        },
-      )
+  case blocks, prompt.parts(blocks, state.turn.text_bytes) {
+    [], _ | _, [] -> state
+    _, [first, ..rest] ->
+      list.fold(rest, sent(state, first), fn(state, part) {
+        steered_by(sent(state, part))
+      })
   }
+}
+
+/// `state` after sending `blocks` as one prompt.
+fn sent(state: State, blocks: List(wire.Block)) -> State {
+  State(
+    ..state,
+    latest: send(state.turn, blocks),
+    open: True,
+    asked_ms: albedo_clock.system_ms(),
+    // A prompt the agent already answered reports nothing more.
+    superseded: case state.open {
+      True -> [#(state.latest, state.asked_ms), ..state.superseded]
+      False -> state.superseded
+    },
+  )
 }
 
 /// Records the prompt sent at `asked_ms` as a request answered now.
