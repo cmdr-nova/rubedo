@@ -1,4 +1,4 @@
-"""Tests for Albedo's Python AST convention linter (AL000-AL027)."""
+"""Tests for Albedo's Python AST convention linter (AL000-AL028)."""
 
 import sys
 from pathlib import Path
@@ -182,7 +182,7 @@ def test_noqa_suppression_and_unused_al000() -> None:
         (
             (
                 "from contextlib import suppress\n"
-                "with suppress(Exception):  # noqa: AL010\n    pass"
+                "with suppress(Exception):  # noqa: AL010 -- best effort\n    pass"
             ),
             [],
         ),
@@ -562,11 +562,92 @@ def test_object_mapping_field_al026(source: str, codes: list[str]) -> None:
     [
         ("from typing import cast\nx = cast(int, y)", ["AL027"]),
         ("import typing\nx = typing.cast('str', y)", ["AL027"]),
-        ("from typing import cast\nx = cast(int, y)  # noqa: AL027", []),
+        (
+            "from typing import cast\nx = cast(int, y)  # noqa: AL027 -- narrowed",
+            [],
+        ),
         ("x = int(y)", []),
     ],
 )
 def test_typing_cast_al027(source: str, codes: list[str]) -> None:
+    assert [item.code for item in check(source)] == codes
+
+
+@pytest.mark.parametrize(
+    "source,codes",
+    [
+        ("try:\n    work()\nexcept Exception:  # noqa: BLE001\n    pass\n", ["AL028"]),
+        (
+            "try:\n    work()\nexcept Exception:  # noqa: BLE001, S110\n    pass\n",
+            ["AL028"],
+        ),
+        (
+            (
+                "try:\n    work()\nexcept Exception:  # noqa: BLE001  # trailing hash\n"
+                "    pass\n"
+            ),
+            ["AL028"],
+        ),
+        (
+            "try:\n    work()\nexcept Exception:  # noqa: BLE001 --   \n    pass\n",
+            ["AL028"],
+        ),
+        (
+            (
+                "try:\n    work()\n"
+                "except Exception:  # noqa: BLE001 -- isolate plugin\n"
+                "    pass\n"
+            ),
+            [],
+        ),
+        (
+            (
+                "try:\n    work()\n"
+                "except Exception:  # noqa: BLE001, S110 -- best effort cleanup\n"
+                "    pass\n"
+            ),
+            [],
+        ),
+        ("subprocess.run(argv)  # noqa: S603\n", ["AL028"]),
+        ("subprocess.run(argv)  # noqa: S603 -- vetted argv list\n", []),
+        (
+            (
+                "from contextlib import suppress\n"
+                "with suppress(Exception):  # noqa: AL010\n    pass\n"
+            ),
+            ["AL028"],
+        ),
+        (
+            "from typing import cast\nx = cast(int, y)  # noqa: AL027\n",
+            ["AL028"],
+        ),
+        (
+            "try:\n    work()\nexcept Exception:  # noqa: BLE001, AL028\n    pass\n",
+            ["AL000", "AL028"],
+        ),
+        (
+            (
+                "from contextlib import suppress\n"
+                "with suppress(Exception):  # noqa: AL010, AL028\n    pass\n"
+            ),
+            ["AL000", "AL028"],
+        ),
+        (
+            "x = 1  # noqa: AL010 -- unused suppression still flagged\n",
+            ["AL000"],
+        ),
+        (
+            (
+                "from contextlib import suppress\n"
+                "with suppress(Exception):  # noqa: AL010, AL010 -- duplicate\n"
+                "    pass\n"
+            ),
+            ["AL000"],
+        ),
+        ("x = 1  # noqa: SIM105\n", []),
+    ],
+)
+def test_high_risk_noqa_requires_reason_al028(source: str, codes: list[str]) -> None:
     assert [item.code for item in check(source)] == codes
 
 

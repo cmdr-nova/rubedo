@@ -18,6 +18,8 @@ _NOQA_RE = re.compile(
     re.IGNORECASE,
 )
 _AL_CODE_RE = re.compile(r"^AL\d{3}$")
+_REASON_REQUIRED_CODES = frozenset({"BLE001", "S110", "S112", "S603", "AL010", "AL027"})
+_NOQA_REASON_RE = re.compile(r"^\s+--\s+\S")
 
 
 @dataclass(frozen=True)
@@ -28,9 +30,12 @@ class Finding:
     message: str
 
 
-def _parse_suppressions(source: str) -> dict[int, list[tuple[str, int]]]:
-    """Return ALxxx noqa directives by 1-based line number."""
+def _parse_suppressions(
+    source: str,
+) -> tuple[dict[int, list[tuple[str, int]]], list[Finding]]:
+    """Return ALxxx noqa directives by line and AL028 findings for missing reasons."""
     suppressions: dict[int, list[tuple[str, int]]] = defaultdict(list)
+    missing_reasons: list[Finding] = []
     tokens = tokenize.generate_tokens(io.StringIO(source).readline)
     for token in tokens:
         if token.type != tokenize.COMMENT:
@@ -38,24 +43,38 @@ def _parse_suppressions(source: str) -> dict[int, list[tuple[str, int]]]:
         match = _NOQA_RE.search(token.string)
         if match is None:
             continue
-        raw_codes = re.split(r"[\s,]+", match.group(1).strip())
+        codes = [raw.upper() for raw in re.split(r"[\s,]+", match.group(1).strip())]
         line = token.start[0]
         column = token.start[1] + match.start() + 1
-        for raw in raw_codes:
-            code = raw.upper()
+        required = list(
+            dict.fromkeys(code for code in codes if code in _REASON_REQUIRED_CODES)
+        )
+        if required and _NOQA_REASON_RE.match(token.string[match.end() :]) is None:
+            missing_reasons.append(
+                Finding(
+                    line,
+                    column,
+                    "AL028",
+                    f"Explain why {', '.join(required)} is suppressed "
+                    "with '-- <reason>'.",
+                )
+            )
+        for code in codes:
             if _AL_CODE_RE.match(code):
                 suppressions[line].append((code, column))
-    return suppressions
+    return suppressions, missing_reasons
 
 
 def _apply_suppressions(source: str, findings: list[Finding]) -> list[Finding]:
-    suppressions = _parse_suppressions(source)
+    suppressions, missing_reasons = _parse_suppressions(source)
     if not suppressions:
-        return findings
+        return [*findings, *missing_reasons]
     used: set[tuple[int, str]] = set()
     kept: list[Finding] = []
     for finding in findings:
-        line_codes = {code for code, _ in suppressions.get(finding.line, ())}
+        line_codes = {
+            code for code, _ in suppressions.get(finding.line, ()) if code != "AL028"
+        }
         if finding.code in line_codes:
             used.add((finding.line, finding.code))
         else:
@@ -74,6 +93,7 @@ def _apply_suppressions(source: str, findings: list[Finding]) -> list[Finding]:
                     )
                 )
             seen.add(key)
+    kept.extend(missing_reasons)
     return kept
 
 
