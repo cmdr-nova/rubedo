@@ -485,6 +485,18 @@ type PromptSource struct {
 	Workspace *string `json:"workspace,omitempty" nullable:"true"`
 }
 
+// ProviderAgentPatch Partial agent. The result must hold a command. A null member is removed, an array replaces the saved one, and environment merges by variable.
+type ProviderAgentPatch struct {
+	Command PatchField[[]string] `json:"command,omitempty"`
+
+	// Environment A null variable is removed; a null whole map clears the environment.
+	Environment NullablePatchField[map[string]*ValueSource] `json:"environment,omitempty" nullable:"true"`
+	Fallback    NullablePatchField[ID]                      `json:"fallback,omitempty" nullable:"true"`
+	Flavor      NullablePatchField[string]                  `json:"flavor,omitempty" nullable:"true"`
+	Mode        NullablePatchField[string]                  `json:"mode,omitempty" nullable:"true"`
+	Models      NullablePatchField[[]string]                `json:"models,omitempty" nullable:"true"`
+}
+
 // ResourceURL Daemon-relative URL, including any representation query. No foreign origin or fragment.
 type ResourceURL = string
 
@@ -647,6 +659,12 @@ type Turn struct {
 
 // UUIDv7 Client-generated lowercase UUIDv7. Retained decisions are checked before timestamp expiry.
 type UUIDv7 = string
+
+// ValueSource For env, value is a daemon-host environment variable name.
+type ValueSource struct {
+	Source string `json:"source"`
+	Value  string `json:"value"`
+}
 
 // Warnings defines model for Warnings.
 type Warnings = []SafeReason

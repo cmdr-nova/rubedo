@@ -691,6 +691,57 @@ fn agent_change(change: Object, profile: Object) -> Result(Object, Refusal) {
   }
 }
 
+/// The profile `name` as a providers patch that changes its `agent` by
+/// `change` would save it, without saving anything: the saved profile with
+/// the change merged into its agent, or a new profile of `extension`
+/// holding the change. Without a change it is the saved profile. A profile
+/// that is neither saved nor described is `404 profile_not_found`.
+pub fn profile_with_agent(
+  home: String,
+  name: String,
+  extension: Option(String),
+  change: Option(Dynamic),
+) -> Result(profiles.Provider, Refusal) {
+  let saved =
+    profiles.settings(home, name, decode.dynamic)
+    |> result.replace_error(Nil)
+    |> result.try(fn(profile) {
+      patch.object_or_invalid(profile) |> result.replace_error(Nil)
+    })
+  case saved, extension, change {
+    Ok(_), _, None ->
+      profiles.named(home, name) |> result.replace_error(patch.invalid())
+    Ok(profile), _, Some(agent) -> changed(name, profile, agent)
+    // The decoder wants a model and a protocol, which a profile gets once
+    // its agent has been asked for one.
+    Error(Nil), Some(extension), Some(agent) ->
+      changed(
+        name,
+        dict.from_list([
+          #("extension", dynamic.string(extension)),
+          #("model", dynamic.string("unset")),
+          #("protocol", dynamic.string("responses")),
+        ]),
+        agent,
+      )
+    Error(Nil), _, _ ->
+      Error(#(404, "profile_not_found", "no profile is named " <> name))
+  }
+}
+
+fn changed(
+  name: String,
+  profile: Object,
+  agent: Dynamic,
+) -> Result(profiles.Provider, Refusal) {
+  use profile <- result.try(agent_change(
+    dict.from_list([#("agent", agent)]),
+    profile,
+  ))
+  profiles.decode_saved(name, patch.dynamic_of(profile))
+  |> result.replace_error(patch.invalid())
+}
+
 /// `saved`, an `agent` as `config.json` holds it, with a patch's members
 /// over it: a null member is removed, and so is a null variable of
 /// `environment`, which is saved as `env` with a reference written as

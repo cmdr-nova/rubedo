@@ -2,7 +2,9 @@
 
 import albedo_sdk/session_info
 
+import albedo/acp_client/enquiry
 import albedo/acp_client/offers
+import albedo/acp_client/sign_in
 import albedo/acp_client/wire
 import albedo/composition/selection
 import albedo/history/conversation
@@ -12,7 +14,9 @@ import albedo/session/session_configuration
 import albedo/session/session_history
 import albedo/session/session_state
 import albedo/storage/agent_conversations
+import albedo_env/log
 import albedo_model as albedo_types
+import albedo_process/within
 import albedo_sdk/extension
 import albedo_sdk/profiles as configuration
 import gleam/dict
@@ -189,10 +193,11 @@ pub fn starts_agent(
   }
 }
 
-/// What the agent of `profile` offers a model picker: what it reported the
-/// last time a conversation opened on the profile, and until one has, the
-/// ids the profile's `agent.models` lists. None for a profile no installed
-/// extension runs through an agent.
+/// What the agent of `profile` offers, as it last reported it: when a
+/// conversation opened on the profile, or when it was asked
+/// (`enquiry.ask`). Until it has reported, the ids the profile's
+/// `agent.models` lists. None for a profile no installed extension runs
+/// through an agent. This starts no agent, so it answers at once.
 pub fn agent_offers(
   host: runtime.Runtime,
   home: String,
@@ -204,13 +209,67 @@ pub fn agent_offers(
     profile.extension,
   ))
   offers.read(home, profile.name, agent.command)
-  |> option.lazy_unwrap(fn() {
-    offers.Offers(
-      command: agent.command,
-      models: list.map(agent.models, fn(id) { wire.Choice(id, id) }),
-      levels: dict.new(),
-    )
-  })
+  |> option.lazy_unwrap(fn() { written(agent) })
+}
+
+/// The models a profile's `agent.models` lists by hand, with no levels.
+fn written(agent: configuration.Agent) -> offers.Offers {
+  offers.Offers(
+    command: agent.command,
+    models: list.map(agent.models, fn(id) { wire.Choice(id, id) }),
+    levels: dict.new(),
+  )
+}
+
+/// How long a model picker waits for an agent to say what it offers.
+const ask_wait_ms = 20_000
+
+/// `agent_offers` for a model picker, which asks the agent when nothing it
+/// reported is kept: a profile written by hand, or one whose command
+/// changed. The agent is not asked to sign anyone in, since a read must not
+/// open a browser. An agent that cannot be asked, does not answer in
+/// `ask_wait_ms` or wants a sign-in leaves the ids `agent.models` lists.
+pub fn asked_agent_offers(
+  host: runtime.Runtime,
+  home: String,
+  profile: configuration.Provider,
+) -> option.Option(offers.Offers) {
+  use agent <- option.then(profile.agent)
+  use launch <- option.map(extension.agent_launch(
+    runtime.installed(host),
+    profile.extension,
+  ))
+  use <- option.lazy_unwrap(offers.read(home, profile.name, agent.command))
+  let asked =
+    within.run(ask_wait_ms, fn() {
+      use launch <- result.try(launch(profile))
+      enquiry.ask(
+        home,
+        runtime.ledger(host),
+        enquiry.Agent(profile.name, agent.command, launch),
+        sign_in.ByHand(sign_in.advice(agent.flavor)),
+      )
+    })
+  case asked {
+    Ok(Ok(told)) -> told
+    Ok(Error(why)) -> {
+      log.warning(
+        "profile "
+        <> profile.name
+        <> "'s agent was not asked its models: "
+        <> why,
+      )
+      written(agent)
+    }
+    Error(Nil) -> {
+      log.warning(
+        "profile "
+        <> profile.name
+        <> "'s agent did not say what it offers in time",
+      )
+      written(agent)
+    }
+  }
 }
 
 /// The external agent that runs a session's turns, as its profile names it.

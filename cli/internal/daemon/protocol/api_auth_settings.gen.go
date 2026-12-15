@@ -475,23 +475,11 @@ type ProviderAgent struct {
 	// Flavor Which agent this is, for features only that agent has. Null is any agent.
 	Flavor *string `json:"flavor" nullable:"true"`
 
-	// Mode The agent's mode option. Null keeps the agent's own.
+	// Mode The agent's mode option, written by hand. Null keeps the agent's own.
 	Mode *string `json:"mode" nullable:"true"`
 
-	// Models Model ids the profile offers before its agent has reported its own. GET /models lists what the agent reported once a conversation has opened on the profile.
+	// Models Model ids written by hand, which GET /models lists only while the agent cannot be asked for its own.
 	Models []string `json:"models"`
-}
-
-// ProviderAgentPatch Partial agent. The result must hold a command. A null member is removed, an array replaces the saved one, and environment merges by variable.
-type ProviderAgentPatch struct {
-	Command PatchField[[]string] `json:"command,omitempty"`
-
-	// Environment A null variable is removed; a null whole map clears the environment.
-	Environment NullablePatchField[map[string]*ValueSource] `json:"environment,omitempty" nullable:"true"`
-	Fallback    NullablePatchField[ID]                      `json:"fallback,omitempty" nullable:"true"`
-	Flavor      NullablePatchField[string]                  `json:"flavor,omitempty" nullable:"true"`
-	Mode        NullablePatchField[string]                  `json:"mode,omitempty" nullable:"true"`
-	Models      NullablePatchField[[]string]                `json:"models,omitempty" nullable:"true"`
 }
 
 // ProviderProfile defines model for ProviderProfile.
@@ -681,12 +669,6 @@ type UISettingsResource struct {
 	// URL Daemon-relative URL, including any representation query. No foreign origin or fragment.
 	URL   ResourceURL `json:"url"`
 	Value UISettings  `json:"value"`
-}
-
-// ValueSource For env, value is a daemon-host environment variable name.
-type ValueSource struct {
-	Source string `json:"source"`
-	Value  string `json:"value"`
 }
 
 // AnswerLoginParams defines parameters for AnswerLogin.

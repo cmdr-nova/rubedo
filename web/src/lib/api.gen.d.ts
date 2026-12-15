@@ -1588,6 +1588,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent-enquiries/{profile}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read how far an agent enquiry is
+         * @description 404 `enquiry_not_found` when none was begun for the profile since the daemon started. Requires capability `agent_enquiries: 1`.
+         */
+        get: operations["getAgentEnquiry"];
+        /**
+         * Ask a profile's agent what it offers
+         * @description Starts the agent the profile would run with this request's `agent` change saved, opens one conversation without a prompt, keeps the models and reasoning levels it reported for GET /models, and ends the agent. Nothing is saved to settings and no model request is made. An agent that is not signed in is asked to sign the person in, which opens a browser on the daemon's machine: state is then `signing_in` until they finish, for at most five minutes. An enquiry already running for the same profile and agent is joined; any other is replaced. 404 `profile_not_found` when the profile is not saved and the request names no extension or agent, 409 `not_an_agent_profile` when its extension runs no agent, 429 `too_many_enquiries` while four others run. Requires capability `agent_enquiries: 1`.
+         */
+        put: operations["beginAgentEnquiry"];
+        post?: never;
+        /**
+         * Give an agent enquiry up
+         * @description Ends the agent a running enquiry started, and with it a sign-in the agent waits for. Idempotent. Requires capability `agent_enquiries: 1`.
+         */
+        delete: operations["cancelAgentEnquiry"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth": {
         parameters: {
             query?: never;
@@ -3695,14 +3723,37 @@ export interface components {
             environment: {
                 [key: string]: components["schemas"]["ValueSource"];
             };
-            /** @description The agent's mode option. Null keeps the agent's own. */
+            /** @description The agent's mode option, written by hand. Null keeps the agent's own. */
             mode: string | null;
             /** @description Which agent this is, for features only that agent has. Null is any agent. */
             flavor: "antigravity" | null;
-            /** @description Model ids the profile offers before its agent has reported its own. GET /models lists what the agent reported once a conversation has opened on the profile. */
+            /** @description Model ids written by hand, which GET /models lists only while the agent cannot be asked for its own. */
             models: string[];
             /** @description Another profile, which sends the session's own requests, such as titles and side questions. It must not run an agent itself. */
             fallback: components["schemas"]["ID"] | null;
+        };
+        /** @description Which agent to ask. Without `agent`, the saved profile's. With it, the agent the profile would hold once a providers settings patch saved that change, so a form asks before it saves. `extension` names the extension of a profile that is not saved yet; a saved profile keeps its own. */
+        AgentEnquiryRequest: {
+            extension?: components["schemas"]["ID"];
+            agent?: components["schemas"]["ProviderAgentPatch"];
+        };
+        /** @description How far asking a profile's agent what it offers got. It is kept in memory, so a daemon restart forgets it. */
+        AgentEnquiry: {
+            profile: components["schemas"]["ID"];
+            /**
+             * @description asking and signing_in still run. signing_in means the agent waits for the person to finish its sign-in.
+             * @enum {string}
+             */
+            state: "asking" | "signing_in" | "answered" | "failed" | "cancelled";
+            /** @description The agent's models, in its order. Empty until answered. */
+            models: components["schemas"]["AgentEnquiryModel"][];
+            /** @description What to tell the person. While signing_in, where to finish. When failed, why, and what to run by hand. */
+            message: string | null;
+        };
+        AgentEnquiryModel: {
+            id: string;
+            /** @description What the agent calls the model. */
+            name: string;
         };
         /** @description Partial existing profile; extension and model required when creating a new map entry. */
         ProviderProfilePatch: {
@@ -11330,6 +11381,99 @@ export interface operations {
             406: components["responses"]["Problem406"];
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getAgentEnquiry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentEnquiry"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    beginAgentEnquiry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        /** @description UTF-8 JSON; duplicate keys and unknown fields are rejected. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentEnquiryRequest"];
+            };
+        };
+        responses: {
+            /** @description The enquiry that runs, or the one this started. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentEnquiry"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    cancelAgentEnquiry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No enquiry of the profile runs. A finished one keeps its state. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
             503: components["responses"]["Problem503"];
         };
     };

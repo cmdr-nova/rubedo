@@ -6,6 +6,7 @@ import albedo/generated/sql/lifecycle/server_sql
 import albedo/http/api_digest
 import albedo/http/http_acp
 import albedo/http/http_active_output
+import albedo/http/http_agent_enquiries
 import albedo/http/http_agent_mcp
 import albedo/http/http_api
 import albedo/http/http_auth
@@ -1024,6 +1025,10 @@ fn daemon_route(
     Get, ["workspaces"] -> http_resources.workspaces(config, registry, req)
     Get, ["hosts"] -> http_resources.hosts(config, registry, req)
     Post, ["hosts", target, "probe"] -> http_resources.probe(target, req)
+    Put, ["agent-enquiries", profile]
+    | Get, ["agent-enquiries", profile]
+    | Delete, ["agent-enquiries", profile]
+    -> http_agent_enquiries.enquiry(config, registry, profile, req)
     Get, ["events"] -> http_events.attach(config, registry, live)
     Get, ["terminals", id] -> http_terminals.attach(registry, id, req, live)
     Delete, ["terminals", id] -> http_terminals.delete(id, req)
@@ -1318,6 +1323,7 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
     | ["sessions"]
     | ["events"] -> Some("GET")
     ["terminals", _] -> Some("GET, DELETE")
+    ["agent-enquiries", _] -> Some("GET, PUT, DELETE")
     ["settings"] -> Some("GET")
     ["settings", "providers"]
     | ["settings", "mcp"]
@@ -1513,6 +1519,7 @@ fn server_payload(
       "checkout_changes",
       "host_probes",
       "provider_auth",
+      "agent_enquiries",
       "history_rewind",
       "zstd_requests",
       "acp_attachment",

@@ -1097,7 +1097,7 @@ fn catalogue_models(
     option.then(profile, fn(name) {
       configuration.named(config.home, name)
       |> option.from_result
-      |> option.then(session_provider.agent_offers(host, config.home, _))
+      |> option.then(session_provider.asked_agent_offers(host, config.home, _))
     })
   let models = case offered, asked {
     Some(offers), _ -> agent_models(provider.0, offers, asked)

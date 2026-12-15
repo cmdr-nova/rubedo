@@ -4,8 +4,106 @@
 
 import albedo_wire
 import albedo_wire/common
+import gleam/dynamic/decode
 import gleam/json
 import gleam/option
+
+/// Which agent to ask. Without `agent`, the saved profile's. With it, the agent the profile would hold once a providers settings patch saved that change, so a form asks before it saves. `extension` names the extension of a profile that is not saved yet; a saved profile keeps its own.
+///
+/// The `AgentEnquiryRequest` schema.
+pub type AgentEnquiryRequest {
+  AgentEnquiryRequest(
+    extension: option.Option(common.ID),
+    agent: option.Option(common.ProviderAgentPatch),
+  )
+}
+
+pub fn agent_enquiry_request_decoder() -> decode.Decoder(AgentEnquiryRequest) {
+  albedo_wire.closed(["extension", "agent"], {
+    use extension <- decode.optional_field(
+      "extension",
+      option.None,
+      decode.map(common.id_decoder(), option.Some),
+    )
+    use agent <- decode.optional_field(
+      "agent",
+      option.None,
+      decode.map(common.provider_agent_patch_decoder(), option.Some),
+    )
+    decode.success(AgentEnquiryRequest(extension: extension, agent: agent))
+  })
+}
+
+/// How far asking a profile's agent what it offers got. It is kept in memory, so a daemon restart forgets it.
+///
+/// The `AgentEnquiry` schema.
+pub type AgentEnquiry {
+  AgentEnquiry(
+    profile: common.ID,
+    state: AgentEnquiryState,
+    models: List(AgentEnquiryModel),
+    message: option.Option(String),
+  )
+}
+
+pub fn encode_agent_enquiry(value: AgentEnquiry) -> json.Json {
+  albedo_wire.object([
+    albedo_wire.required("profile", common.encode_id(value.profile)),
+    albedo_wire.required("state", encode_agent_enquiry_state(value.state)),
+    albedo_wire.required(
+      "models",
+      json.array(value.models, encode_agent_enquiry_model),
+    ),
+    albedo_wire.required("message", json.nullable(value.message, json.string)),
+  ])
+}
+
+pub type AgentEnquiryState {
+  AgentEnquiryStateAsking
+  AgentEnquiryStateSigningIn
+  AgentEnquiryStateAnswered
+  AgentEnquiryStateFailed
+  AgentEnquiryStateCancelled
+}
+
+pub fn agent_enquiry_state_to_string(value: AgentEnquiryState) -> String {
+  case value {
+    AgentEnquiryStateAsking -> "asking"
+    AgentEnquiryStateSigningIn -> "signing_in"
+    AgentEnquiryStateAnswered -> "answered"
+    AgentEnquiryStateFailed -> "failed"
+    AgentEnquiryStateCancelled -> "cancelled"
+  }
+}
+
+pub fn agent_enquiry_state_from_string(
+  value: String,
+) -> Result(AgentEnquiryState, Nil) {
+  case value {
+    "asking" -> Ok(AgentEnquiryStateAsking)
+    "signing_in" -> Ok(AgentEnquiryStateSigningIn)
+    "answered" -> Ok(AgentEnquiryStateAnswered)
+    "failed" -> Ok(AgentEnquiryStateFailed)
+    "cancelled" -> Ok(AgentEnquiryStateCancelled)
+    _ -> Error(Nil)
+  }
+}
+
+pub fn encode_agent_enquiry_state(value: AgentEnquiryState) -> json.Json {
+  json.string(agent_enquiry_state_to_string(value))
+}
+
+/// The `AgentEnquiryModel` schema.
+pub type AgentEnquiryModel {
+  AgentEnquiryModel(id: String, name: String)
+}
+
+pub fn encode_agent_enquiry_model(value: AgentEnquiryModel) -> json.Json {
+  albedo_wire.object([
+    albedo_wire.required("id", json.string(value.id)),
+    albedo_wire.required("name", json.string(value.name)),
+  ])
+}
 
 /// The `Model` schema.
 pub type Model {

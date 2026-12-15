@@ -11,6 +11,38 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// AgentEnquiry How far asking a profile's agent what it offers got. It is kept in memory, so a daemon restart forgets it.
+type AgentEnquiry struct {
+	// Message What to tell the person. While signing_in, where to finish. When failed, why, and what to run by hand.
+	Message *string `json:"message" nullable:"true"`
+
+	// Models The agent's models, in its order. Empty until answered.
+	Models []AgentEnquiryModel `json:"models"`
+
+	// Profile Opaque identity. Never infer a resource type or route from its contents.
+	Profile ID `json:"profile"`
+
+	// State asking and signing_in still run. signing_in means the agent waits for the person to finish its sign-in.
+	State string `json:"state"`
+}
+
+// AgentEnquiryModel defines model for AgentEnquiryModel.
+type AgentEnquiryModel struct {
+	ID string `json:"id"`
+
+	// Name What the agent calls the model.
+	Name string `json:"name"`
+}
+
+// AgentEnquiryRequest Which agent to ask. Without `agent`, the saved profile's. With it, the agent the profile would hold once a providers settings patch saved that change, so a form asks before it saves. `extension` names the extension of a profile that is not saved yet; a saved profile keeps its own.
+type AgentEnquiryRequest struct {
+	// Agent Partial agent. The result must hold a command. A null member is removed, an array replaces the saved one, and environment merges by variable.
+	Agent *ProviderAgentPatch `json:"agent,omitempty"`
+
+	// Extension Opaque identity. Never infer a resource type or route from its contents.
+	Extension *ID `json:"extension,omitempty"`
+}
+
 // CachePolicyEntry defines model for CachePolicyEntry.
 type CachePolicyEntry struct {
 	Checked  string `json:"checked"`
@@ -592,6 +624,9 @@ type GetQuotaHistoryParams struct {
 	QuotaSince *Timestamp `form:"quota_since,omitempty" json:"quota_since,omitempty"`
 }
 
+// BeginAgentEnquiryJSONRequestBody defines body for BeginAgentEnquiry for application/json ContentType.
+type BeginAgentEnquiryJSONRequestBody = AgentEnquiryRequest
+
 // CreateProxyCompletionJSONRequestBody defines body for CreateProxyCompletion for application/json ContentType.
 type CreateProxyCompletionJSONRequestBody = ProxyCompletionRequest
 
@@ -603,6 +638,60 @@ type CreateProxyMessageJSONRequestBody = ProxyMessagesRequest
 
 // CreateProxyResponseJSONRequestBody defines body for CreateProxyResponse for application/json ContentType.
 type CreateProxyResponseJSONRequestBody = ProxyResponsesRequest
+
+// NewCancelAgentEnquiryRequest constructs an http.Request for the CancelAgentEnquiry method
+func NewCancelAgentEnquiryRequest(server string, profile ID) (*http.Request, error) {
+	pathParam0, err := stylePathParam("simple", false, "profile", profile, "string", "")
+	if err != nil {
+		return nil, err
+	}
+	queryURL, err := parseOperationURL(server, "/agent-enquiries/"+pathParam0)
+	if err != nil {
+		return nil, err
+	}
+	return http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+}
+
+// NewGetAgentEnquiryRequest constructs an http.Request for the GetAgentEnquiry method
+func NewGetAgentEnquiryRequest(server string, profile ID) (*http.Request, error) {
+	pathParam0, err := stylePathParam("simple", false, "profile", profile, "string", "")
+	if err != nil {
+		return nil, err
+	}
+	queryURL, err := parseOperationURL(server, "/agent-enquiries/"+pathParam0)
+	if err != nil {
+		return nil, err
+	}
+	return http.NewRequest(http.MethodGet, queryURL.String(), nil)
+}
+
+// NewBeginAgentEnquiryRequest calls the generic BeginAgentEnquiry builder with application/json body
+func NewBeginAgentEnquiryRequest(server string, profile ID, body BeginAgentEnquiryJSONRequestBody) (*http.Request, error) {
+	bodyReader, err := marshalJSONBody(body)
+	if err != nil {
+		return nil, err
+	}
+	return NewBeginAgentEnquiryRequestWithBody(server, profile, "application/json", bodyReader)
+}
+
+// NewBeginAgentEnquiryRequestWithBody constructs an http.Request for the BeginAgentEnquiry method, with any body, and a specified content type
+func NewBeginAgentEnquiryRequestWithBody(server string, profile ID, contentType string, body io.Reader) (*http.Request, error) {
+	pathParam0, err := stylePathParam("simple", false, "profile", profile, "string", "")
+	if err != nil {
+		return nil, err
+	}
+	queryURL, err := parseOperationURL(server, "/agent-enquiries/"+pathParam0)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
 
 // NewCreateProxyCompletionRequest calls the generic CreateProxyCompletion builder with application/json body
 func NewCreateProxyCompletionRequest(server string, body CreateProxyCompletionJSONRequestBody) (*http.Request, error) {

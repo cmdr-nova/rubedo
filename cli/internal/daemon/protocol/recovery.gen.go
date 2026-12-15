@@ -13,6 +13,12 @@ const (
 // OperationRecovery returns no automatic replay for unknown operations.
 func OperationRecovery(operation string) RecoveryPolicy {
 	switch operation {
+	case "getAgentEnquiry":
+		return RecoveryPolicy("safe-read")
+	case "beginAgentEnquiry":
+		return RecoveryPolicy("repeat-identical-intent")
+	case "cancelAgentEnquiry":
+		return RecoveryPolicy("repeat-identical-intent")
 	case "getAuth":
 		return RecoveryPolicy("safe-read")
 	case "patchAccount":
@@ -426,6 +432,7 @@ const (
 	ProblemCompactionUnknown     = "compaction_unknown"
 	ProblemConfigurationChanged  = "configuration_changed"
 	ProblemContinuationExpired   = "continuation_expired"
+	ProblemEnquiryNotFound       = "enquiry_not_found"
 	ProblemIdConflict            = "id_conflict"
 	ProblemIdentityExpired       = "identity_expired"
 	ProblemIdentityInvalid       = "identity_invalid"
@@ -448,13 +455,16 @@ const (
 	ProblemMcpServerTimeout      = "mcp_server_timeout"
 	ProblemMcpServerUnreachable  = "mcp_server_unreachable"
 	ProblemMcpServerUnstartable  = "mcp_server_unstartable"
+	ProblemNotAnAgentProfile     = "not_an_agent_profile"
 	ProblemObservedAnswerChanged = "observed_answer_changed"
 	ProblemPreconditionFailed    = "precondition_failed"
 	ProblemPreconditionRequired  = "precondition_required"
+	ProblemProfileNotFound       = "profile_not_found"
 	ProblemRequestUnavailable    = "request_unavailable"
 	ProblemSessionBusy           = "session_busy"
 	ProblemSessionNotFound       = "session_not_found"
 	ProblemShakeRefused          = "shake_refused"
+	ProblemTooManyEnquiries      = "too_many_enquiries"
 	ProblemUnsupportedMediaType  = "unsupported_media_type"
 	ProblemUploadsFull           = "uploads_full"
 )

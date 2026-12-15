@@ -6,6 +6,34 @@ restrict access.
 
 See [API workflows](http-api-workflows.md) for conditional edits and recovery.
 
+## getAgentEnquiry
+
+`GET /agent-enquiries/{profile}`
+
+Recovery: `safe-read`.
+
+Documented HTTP problem codes:
+
+- `enquiry_not_found`
+
+## beginAgentEnquiry
+
+`PUT /agent-enquiries/{profile}`
+
+Recovery: `repeat-identical-intent`.
+
+Documented HTTP problem codes:
+
+- `profile_not_found`
+- `not_an_agent_profile`
+- `too_many_enquiries`
+
+## cancelAgentEnquiry
+
+`DELETE /agent-enquiries/{profile}`
+
+Recovery: `repeat-identical-intent`.
+
 ## getAuth
 
 `GET /auth`

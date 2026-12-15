@@ -205,7 +205,7 @@ pub fn encode_provider_profile_rotation(
 pub type ProviderAgent {
   ProviderAgent(
     command: List(String),
-    environment: dict.Dict(String, ValueSource),
+    environment: dict.Dict(String, common.ValueSource),
     mode: option.Option(String),
     flavor: option.Option(ProviderAgentFlavor),
     models: List(String),
@@ -218,7 +218,7 @@ pub fn encode_provider_agent(value: ProviderAgent) -> json.Json {
     albedo_wire.required("command", json.array(value.command, json.string)),
     albedo_wire.required(
       "environment",
-      albedo_wire.encode_dict(value.environment, encode_value_source),
+      albedo_wire.encode_dict(value.environment, common.encode_value_source),
     ),
     albedo_wire.required("mode", json.nullable(value.mode, json.string)),
     albedo_wire.required(
@@ -274,7 +274,7 @@ pub type ProviderProfilePatch {
     project: albedo_wire.Patch(String),
     location: albedo_wire.Patch(String),
     api_key: albedo_wire.Patch(String),
-    agent: albedo_wire.Patch(ProviderAgentPatch),
+    agent: albedo_wire.Patch(common.ProviderAgentPatch),
   )
 }
 
@@ -377,7 +377,7 @@ pub fn provider_profile_patch_decoder() -> decode.Decoder(ProviderProfilePatch) 
       use agent <- decode.optional_field(
         "agent",
         albedo_wire.Keep,
-        albedo_wire.patch_decoder(provider_agent_patch_decoder()),
+        albedo_wire.patch_decoder(common.provider_agent_patch_decoder()),
       )
       decode.success(ProviderProfilePatch(
         extension: extension,
@@ -513,126 +513,6 @@ pub fn provider_profile_patch_rotation_decoder() -> decode.Decoder(
   }
 }
 
-/// Partial agent. The result must hold a command. A null member is removed, an array replaces the saved one, and environment merges by variable.
-///
-/// The `ProviderAgentPatch` schema.
-pub type ProviderAgentPatch {
-  ProviderAgentPatch(
-    command: option.Option(List(String)),
-    environment: albedo_wire.Patch(
-      dict.Dict(String, option.Option(ValueSource)),
-    ),
-    mode: albedo_wire.Patch(String),
-    flavor: albedo_wire.Patch(ProviderAgentPatchFlavor),
-    models: albedo_wire.Patch(List(String)),
-    fallback: albedo_wire.Patch(common.ID),
-  )
-}
-
-pub fn provider_agent_patch_decoder() -> decode.Decoder(ProviderAgentPatch) {
-  albedo_wire.closed(
-    ["command", "environment", "mode", "flavor", "models", "fallback"],
-    {
-      use command <- decode.optional_field(
-        "command",
-        option.None,
-        decode.map(
-          albedo_wire.list_of(
-            albedo_wire.text_max(4096),
-            min_items: 1,
-            max_items: option.Some(256),
-          ),
-          option.Some,
-        ),
-      )
-      use environment <- decode.optional_field(
-        "environment",
-        albedo_wire.Keep,
-        albedo_wire.patch_decoder(albedo_wire.dict_of(
-          decode.optional(value_source_decoder()),
-          max_properties: option.Some(256),
-        )),
-      )
-      use mode <- decode.optional_field(
-        "mode",
-        albedo_wire.Keep,
-        albedo_wire.patch_decoder(albedo_wire.text(
-          min_length: 1,
-          max_length: option.Some(512),
-          min_bytes: 0,
-          max_bytes: option.None,
-        )),
-      )
-      use flavor <- decode.optional_field(
-        "flavor",
-        albedo_wire.Keep,
-        albedo_wire.patch_decoder(provider_agent_patch_flavor_decoder()),
-      )
-      use models_ <- decode.optional_field(
-        "models",
-        albedo_wire.Keep,
-        albedo_wire.patch_decoder(albedo_wire.list_max(
-          albedo_wire.text(
-            min_length: 1,
-            max_length: option.Some(512),
-            min_bytes: 0,
-            max_bytes: option.None,
-          ),
-          256,
-        )),
-      )
-      use fallback <- decode.optional_field(
-        "fallback",
-        albedo_wire.Keep,
-        albedo_wire.patch_decoder(common.id_decoder()),
-      )
-      decode.success(ProviderAgentPatch(
-        command: command,
-        environment: environment,
-        mode: mode,
-        flavor: flavor,
-        models: models_,
-        fallback: fallback,
-      ))
-    },
-  )
-}
-
-pub type ProviderAgentPatchFlavor {
-  ProviderAgentPatchFlavorAntigravity
-}
-
-pub fn provider_agent_patch_flavor_to_string(
-  value: ProviderAgentPatchFlavor,
-) -> String {
-  case value {
-    ProviderAgentPatchFlavorAntigravity -> "antigravity"
-  }
-}
-
-pub fn provider_agent_patch_flavor_from_string(
-  value: String,
-) -> Result(ProviderAgentPatchFlavor, Nil) {
-  case value {
-    "antigravity" -> Ok(ProviderAgentPatchFlavorAntigravity)
-    _ -> Error(Nil)
-  }
-}
-
-pub fn provider_agent_patch_flavor_decoder() -> decode.Decoder(
-  ProviderAgentPatchFlavor,
-) {
-  use value <- decode.then(decode.string)
-  case provider_agent_patch_flavor_from_string(value) {
-    Ok(found) -> decode.success(found)
-    Error(Nil) ->
-      decode.failure(
-        ProviderAgentPatchFlavorAntigravity,
-        "ProviderAgentPatchFlavor",
-      )
-  }
-}
-
 /// The `ProviderSettings` schema.
 pub type ProviderSettings {
   ProviderSettings(
@@ -698,62 +578,6 @@ pub fn provider_settings_patch_decoder() -> decode.Decoder(
       renames: renames,
     ))
   })
-}
-
-/// For env, value is a daemon-host environment variable name.
-///
-/// The `ValueSource` schema.
-pub type ValueSource {
-  ValueSource(source: ValueSourceSource, value: String)
-}
-
-pub fn encode_value_source(value: ValueSource) -> json.Json {
-  albedo_wire.object([
-    albedo_wire.required("source", encode_value_source_source(value.source)),
-    albedo_wire.required("value", json.string(value.value)),
-  ])
-}
-
-pub fn value_source_decoder() -> decode.Decoder(ValueSource) {
-  albedo_wire.closed(["source", "value"], {
-    use source <- decode.field("source", value_source_source_decoder())
-    use value_ <- decode.field("value", albedo_wire.text_max(16_384))
-    decode.success(ValueSource(source: source, value: value_))
-  })
-}
-
-pub type ValueSourceSource {
-  ValueSourceSourceLiteral
-  ValueSourceSourceEnv
-}
-
-pub fn value_source_source_to_string(value: ValueSourceSource) -> String {
-  case value {
-    ValueSourceSourceLiteral -> "literal"
-    ValueSourceSourceEnv -> "env"
-  }
-}
-
-pub fn value_source_source_from_string(
-  value: String,
-) -> Result(ValueSourceSource, Nil) {
-  case value {
-    "literal" -> Ok(ValueSourceSourceLiteral)
-    "env" -> Ok(ValueSourceSourceEnv)
-    _ -> Error(Nil)
-  }
-}
-
-pub fn encode_value_source_source(value: ValueSourceSource) -> json.Json {
-  json.string(value_source_source_to_string(value))
-}
-
-pub fn value_source_source_decoder() -> decode.Decoder(ValueSourceSource) {
-  use value <- decode.then(decode.string)
-  case value_source_source_from_string(value) {
-    Ok(found) -> decode.success(found)
-    Error(Nil) -> decode.failure(ValueSourceSourceLiteral, "ValueSourceSource")
-  }
 }
 
 /// The `SecretPresence` schema.
@@ -881,8 +705,8 @@ pub type MCPDefinition {
     arguments: List(String),
     cwd: option.Option(common.Workspace),
     url: option.Option(String),
-    environment: dict.Dict(String, ValueSource),
-    headers: dict.Dict(String, ValueSource),
+    environment: dict.Dict(String, common.ValueSource),
+    headers: dict.Dict(String, common.ValueSource),
     bearer_token_env_var: option.Option(String),
     oauth: Bool,
     enabled_tools: option.Option(List(String)),
@@ -914,11 +738,11 @@ pub fn encode_mcp_definition(value: MCPDefinition) -> json.Json {
     albedo_wire.required("url", json.nullable(value.url, json.string)),
     albedo_wire.required(
       "environment",
-      albedo_wire.encode_dict(value.environment, encode_value_source),
+      albedo_wire.encode_dict(value.environment, common.encode_value_source),
     ),
     albedo_wire.required(
       "headers",
-      albedo_wire.encode_dict(value.headers, encode_value_source),
+      albedo_wire.encode_dict(value.headers, common.encode_value_source),
     ),
     albedo_wire.required(
       "bearer_token_env_var",
@@ -1148,9 +972,11 @@ pub type MCPDefinitionPatch {
     cwd: albedo_wire.Patch(common.Workspace),
     url: albedo_wire.Patch(String),
     environment: albedo_wire.Patch(
-      dict.Dict(String, option.Option(ValueSource)),
+      dict.Dict(String, option.Option(common.ValueSource)),
     ),
-    headers: albedo_wire.Patch(dict.Dict(String, option.Option(ValueSource))),
+    headers: albedo_wire.Patch(
+      dict.Dict(String, option.Option(common.ValueSource)),
+    ),
     bearer_token_env_var: albedo_wire.Patch(String),
     oauth: option.Option(Bool),
     enabled_tools: albedo_wire.Patch(List(String)),
@@ -1235,7 +1061,7 @@ pub fn mcp_definition_patch_decoder() -> decode.Decoder(MCPDefinitionPatch) {
         albedo_wire.Keep,
         albedo_wire.patch_decoder(decode.dict(
           decode.string,
-          decode.optional(value_source_decoder()),
+          decode.optional(common.value_source_decoder()),
         )),
       )
       use headers <- decode.optional_field(
@@ -1243,7 +1069,7 @@ pub fn mcp_definition_patch_decoder() -> decode.Decoder(MCPDefinitionPatch) {
         albedo_wire.Keep,
         albedo_wire.patch_decoder(decode.dict(
           decode.string,
-          decode.optional(value_source_decoder()),
+          decode.optional(common.value_source_decoder()),
         )),
       )
       use bearer_token_env_var <- decode.optional_field(

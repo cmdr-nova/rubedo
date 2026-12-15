@@ -5468,6 +5468,145 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+  /agent-enquiries/{profile}:
+    put:
+      operationId: beginAgentEnquiry
+      summary: Ask a profile's agent what it offers
+      tags:
+        - models
+      responses:
+        '200':
+          description: The enquiry that runs, or the one this started.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentEnquiry'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      description:
+        'Starts the agent the profile would run with this request''s `agent`
+        change saved, opens one conversation without a prompt, keeps the models
+        and reasoning levels it reported for GET /models, and ends the agent.
+        Nothing is saved to settings and no model request is made. An agent
+        that is not signed in is asked to sign the person in, which opens a
+        browser on the daemon''s machine: state is then `signing_in` until they
+        finish, for at most five minutes. An enquiry already running for the
+        same profile and agent is joined; any other is replaced. 404
+        `profile_not_found` when the profile is not saved and the request
+        names no extension or agent, 409 `not_an_agent_profile` when its
+        extension runs no agent, 429 `too_many_enquiries` while four others
+        run. Requires capability `agent_enquiries: 1`.'
+      parameters:
+        - name: profile
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentEnquiryRequest'
+        description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
+      x-albedo-audience: client
+      x-albedo-recovery: repeat-identical-intent
+      x-albedo-problem-codes:
+        - profile_not_found
+        - not_an_agent_profile
+        - too_many_enquiries
+    get:
+      operationId: getAgentEnquiry
+      summary: Read how far an agent enquiry is
+      tags:
+        - models
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentEnquiry'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      description:
+        '404 `enquiry_not_found` when none was begun for the profile since the
+        daemon started. Requires capability `agent_enquiries: 1`.'
+      parameters:
+        - name: profile
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      x-albedo-audience: client
+      x-albedo-recovery: safe-read
+      x-albedo-problem-codes:
+        - enquiry_not_found
+    delete:
+      operationId: cancelAgentEnquiry
+      summary: Give an agent enquiry up
+      tags:
+        - models
+      responses:
+        '204':
+          description:
+            No enquiry of the profile runs. A finished one keeps its state.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      description:
+        'Ends the agent a running enquiry started, and with it a sign-in the
+        agent waits for. Idempotent. Requires capability `agent_enquiries:
+        1`.'
+      parameters:
+        - name: profile
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      x-albedo-audience: client
+      x-albedo-recovery: repeat-identical-intent
   /auth:
     get:
       operationId: getAuth
@@ -12776,7 +12915,8 @@ components:
               minLength: 1
               maxLength: 512
             - type: 'null'
-          description: The agent's mode option. Null keeps the agent's own.
+          description:
+            The agent's mode option, written by hand. Null keeps the agent's own.
         flavor:
           anyOf:
             - type: string
@@ -12793,9 +12933,8 @@ components:
             maxLength: 512
           maxItems: 256
           description:
-            Model ids the profile offers before its agent has reported its own.
-            GET /models lists what the agent reported once a conversation has
-            opened on the profile.
+            Model ids written by hand, which GET /models lists only while the
+            agent cannot be asked for its own.
         fallback:
           anyOf:
             - $ref: '#/components/schemas/ID'
@@ -12804,6 +12943,63 @@ components:
             Another profile, which sends the session's own requests, such as
             titles and side questions. It must not run an agent itself.
       required: [command, environment, mode, flavor, models, fallback]
+      additionalProperties: false
+    AgentEnquiryRequest:
+      type: object
+      description:
+        Which agent to ask. Without `agent`, the saved profile's. With it, the
+        agent the profile would hold once a providers settings patch saved
+        that change, so a form asks before it saves. `extension` names the
+        extension of a profile that is not saved yet; a saved profile keeps
+        its own.
+      properties:
+        extension:
+          $ref: '#/components/schemas/ID'
+        agent:
+          $ref: '#/components/schemas/ProviderAgentPatch'
+      additionalProperties: false
+    AgentEnquiry:
+      type: object
+      description:
+        How far asking a profile's agent what it offers got. It is kept in
+        memory, so a daemon restart forgets it.
+      properties:
+        profile:
+          $ref: '#/components/schemas/ID'
+        state:
+          type: string
+          enum: [asking, signing_in, answered, failed, cancelled]
+          description:
+            asking and signing_in still run. signing_in means the agent waits
+            for the person to finish its sign-in.
+        models:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentEnquiryModel'
+          maxItems: 256
+          description: The agent's models, in its order. Empty until answered.
+        message:
+          anyOf:
+            - type: string
+              maxLength: 4096
+            - type: 'null'
+          description:
+            What to tell the person. While signing_in, where to finish. When
+            failed, why, and what to run by hand.
+      required: [profile, state, models, message]
+      additionalProperties: false
+    AgentEnquiryModel:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 512
+        name:
+          type: string
+          maxLength: 512
+          description: What the agent calls the model.
+      required: [id, name]
       additionalProperties: false
     ProviderProfilePatch:
       type: object
