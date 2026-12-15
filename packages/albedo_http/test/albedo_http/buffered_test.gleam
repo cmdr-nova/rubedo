@@ -5,6 +5,7 @@
 import albedo_http
 import albedo_http/buffered
 import albedo_http/loopback
+import albedo_http/route
 import albedo_http/scripted
 import albedo_http/test_server.{ContentLength}
 import albedo_http/tls
@@ -222,4 +223,139 @@ pub fn fresh_requests_never_share_a_connection_test() -> Nil {
   assert scripted.accepted(server) == 2
   scripted.stop(server)
   assert list.all([first, second], string.contains(_, "connection: close\r\n"))
+}
+
+pub fn direct_and_routed_redirects_respect_follow_flag_test() -> Nil {
+  let creds = [#("authorization", "Bearer secret-token")]
+  let check_no_redirect = fn(opts, method, body, expected_status) {
+    let seen = process.new_subject()
+    let server =
+      scripted.start(fn(_, socket) {
+        let head = scripted.request(socket)
+        process.send(seen, head)
+        let status_line = case expected_status {
+          307 -> "HTTP/1.1 307 Temporary Redirect"
+          _ -> "HTTP/1.1 302 Found"
+        }
+        let _ =
+          loopback.send(
+            socket,
+            bit_array.from_string(
+              status_line
+              <> "\r\nLocation: /leaked\r\nContent-Length: 3\r\nConnection: close\r\n\r\nhop",
+            ),
+          )
+        Nil
+      })
+    let outcome =
+      buffered.send(
+        opts,
+        method,
+        scripted.url(server, "/start"),
+        creds,
+        body,
+        buffered.Timeouts(3000, 3000),
+        follow_redirects: False,
+      )
+    let assert Ok(buffered.Response(status, headers, <<"hop">>)) = outcome
+    assert status == expected_status
+    assert list.any(headers, fn(header) {
+      string.lowercase(header.0) == "location" && header.1 == "/leaked"
+    })
+    assert scripted.accepted(server) == 1
+    let assert Ok(first_head) = process.receive(seen, 1000)
+    assert string.contains(first_head, " /start HTTP/1.1")
+    assert process.receive(seen, 50) == Error(Nil)
+    scripted.stop(server)
+  }
+
+  let post_body = Some(buffered.Body("application/json", <<"{}">>))
+  check_no_redirect(options(), "GET", None, 302)
+  check_no_redirect(options(), "POST", post_body, 307)
+  check_no_redirect(guarded(), "GET", None, 302)
+  check_no_redirect(guarded(), "POST", post_body, 307)
+
+  // Proxied SOCKS5 route also honours follow_redirects: False for GET and POST.
+  let asked = process.new_subject()
+  let proxy_seen = process.new_subject()
+  let proxy =
+    scripted.socks5(asked, fn(_, socket) {
+      let head = scripted.request(socket)
+      process.send(proxy_seen, head)
+      let status_line = case string.starts_with(head, "POST ") {
+        True -> "HTTP/1.1 307 Temporary Redirect"
+        False -> "HTTP/1.1 302 Found"
+      }
+      let _ =
+        loopback.send(
+          socket,
+          bit_array.from_string(
+            status_line
+            <> "\r\nLocation: http://127.0.0.1:9/leaked\r\nContent-Length: 3\r\nConnection: close\r\n\r\nhop",
+          ),
+        )
+      Nil
+    })
+  let proxied =
+    albedo_http.Options(
+      ..options(),
+      route: route.Proxy(route.Socks5h, "127.0.0.1", scripted.port(proxy)),
+    )
+  let assert Ok(buffered.Response(302, _, <<"hop">>)) =
+    buffered.send(
+      proxied,
+      "GET",
+      "http://127.0.0.1:9/start",
+      creds,
+      None,
+      buffered.Timeouts(3000, 3000),
+      follow_redirects: False,
+    )
+  let assert Ok(buffered.Response(307, _, <<"hop">>)) =
+    buffered.send(
+      proxied,
+      "POST",
+      "http://127.0.0.1:9/start",
+      creds,
+      post_body,
+      buffered.Timeouts(3000, 3000),
+      follow_redirects: False,
+    )
+  assert scripted.accepted(proxy) == 2
+  let assert Ok(h1) = process.receive(proxy_seen, 1000)
+  let assert Ok(h2) = process.receive(proxy_seen, 1000)
+  assert string.contains(h1, "GET /start HTTP/1.1")
+  assert string.contains(h2, "POST /start HTTP/1.1")
+  assert process.receive(proxy_seen, 50) == Error(Nil)
+  scripted.stop(proxy)
+
+  // Both direct and routed GET follow redirects when explicitly asked.
+  let check_follow = fn(opts) {
+    let server =
+      scripted.start(fn(count, socket) {
+        let _ = scripted.request(socket)
+        let reply = case count {
+          1 ->
+            "HTTP/1.1 302 Found\r\nLocation: /final\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+          _ ->
+            "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nlanded"
+        }
+        let _ = loopback.send(socket, bit_array.from_string(reply))
+        Nil
+      })
+    let assert Ok(buffered.Response(200, _, <<"landed">>)) =
+      buffered.send(
+        opts,
+        "GET",
+        scripted.url(server, "/start"),
+        [],
+        None,
+        buffered.Timeouts(3000, 3000),
+        follow_redirects: True,
+      )
+    assert scripted.accepted(server) == 2
+    scripted.stop(server)
+  }
+  check_follow(options())
+  check_follow(guarded())
 }

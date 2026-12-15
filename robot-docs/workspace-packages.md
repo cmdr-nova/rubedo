@@ -336,10 +336,10 @@ The SDK enforces albedo's network policy and wraps its host services:
   passes the current route and the trusted roots lent through
   [`sdk/host_resources`](../packages/albedo_sdk/src/albedo_sdk/host_resources.gleam).
   [`sdk/http`](../packages/albedo_sdk/src/albedo_sdk/http.gleam) passes those
-  options to `albedo_http/buffered` on every call and formats its failures as
-  text. Parallel map workers keep the caller's route by passing
-  `network_context.carried` as `map_carrying`'s `carry`. A stored image is a
-  deferred part, and Claude's billing digest is a digest part (see
+  options to `albedo_http/buffered` with `follow_redirects: False` on every call
+  and formats its failures as text. Parallel map workers keep the caller's route
+  by passing `network_context.carried` as `map_carrying`'s `carry`. A stored
+  image is a deferred part, and Claude's billing digest is a digest part (see
   [provider requests](provider-requests.md#transport)).
 - [`sdk/store`](../packages/albedo_sdk/src/albedo_sdk/store.gleam) owns the
   writer, grouped commits, post-commit `after_commit` callbacks, schema-batch

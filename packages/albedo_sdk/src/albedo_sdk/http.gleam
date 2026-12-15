@@ -3,8 +3,10 @@
 ////
 //// Each call sends through `albedo_http/buffered` with
 //// `network_context.connection_options`: the calling process's route and
-//// albedo's trusted roots. This module words failures for albedo's callers;
-//// requests, bodies, responses and timeouts are the package's types.
+//// albedo's trusted roots. Redirects are not followed so credential-bearing
+//// requests never forward secrets or bodies to a redirected target. This
+//// module words failures for albedo's callers; requests, bodies, responses
+//// and timeouts are the package's types.
 
 import albedo_bytes
 import albedo_http/buffered.{type Body, type Response, type Timeouts}
@@ -28,14 +30,14 @@ pub fn form_encode(fields: List(#(String, String))) -> String {
 @external(erlang, "uri_string", "quote")
 fn quote(text: String) -> String
 
-/// GET a buffered response as `#(status, body)`, including non-2xx statuses.
-/// Transport failures return an error string.
+/// GET a buffered response as `#(status, body)` without following redirects,
+/// including non-2xx statuses. Transport failures return an error string.
 pub fn get(
   url: String,
   headers: List(#(String, String)),
   timeouts: Timeouts,
 ) -> Result(#(Int, BitArray), String) {
-  buffered("GET", url, headers, None, timeouts, True)
+  buffered("GET", url, headers, None, timeouts, False)
 }
 
 /// GET a buffered response without following redirects. Non-2xx statuses
@@ -48,9 +50,10 @@ pub fn get_no_redirect(
   buffered("GET", url, headers, None, timeouts, False)
 }
 
-/// Serialize and POST JSON with application/json content type.
-/// Return status and buffered bytes even on non-2xx responses. Transport and
-/// timeout failures return errors; callers validate status and decode the body.
+/// Serialize and POST JSON with application/json content type without
+/// following redirects. Return status and buffered bytes even on non-2xx
+/// responses. Transport and timeout failures return errors; callers validate
+/// status and decode the body.
 pub fn post_json(
   url: String,
   headers: List(#(String, String)),
@@ -58,11 +61,12 @@ pub fn post_json(
   timeouts: Timeouts,
 ) -> Result(#(Int, BitArray), String) {
   let body = buffered.Body("application/json", <<json.to_string(body):utf8>>)
-  buffered("POST", url, headers, Some(body), timeouts, True)
+  buffered("POST", url, headers, Some(body), timeouts, False)
 }
 
 /// POST URL-encoded fields with application/x-www-form-urlencoded content
-/// type. Return status and buffered bytes, including non-2xx responses.
+/// type without following redirects. Return status and buffered bytes,
+/// including non-2xx responses.
 pub fn post_form(
   url: String,
   headers: List(#(String, String)),
@@ -73,25 +77,27 @@ pub fn post_form(
     buffered.Body("application/x-www-form-urlencoded", <<
       form_encode(fields):utf8,
     >>)
-  buffered("POST", url, headers, Some(body), timeouts, True)
+  buffered("POST", url, headers, Some(body), timeouts, False)
 }
 
-/// GET a buffered response as `#(status, headers, body)`, including non-2xx
-/// statuses. Timeout and transport failures return errors.
+/// GET a buffered response as `#(status, headers, body)` without following
+/// redirects, including non-2xx statuses. Timeout and transport failures
+/// return errors.
 pub fn get_with_headers(
   url: String,
   headers: List(#(String, String)),
   timeouts: Timeouts,
 ) -> Result(#(Int, List(#(String, String)), BitArray), String) {
-  send("GET", url, headers, None, timeouts, True)
+  send("GET", url, headers, None, timeouts, False)
   |> result.map(fn(response) {
     #(response.status, response.headers, response.body)
   })
   |> result.map_error(unreachable)
 }
 
-/// Make an ordinary HTTP request. Non-success statuses remain responses.
-/// Transport errors contain the native detail, printed on one line.
+/// Make an ordinary HTTP request without following redirects. Non-success
+/// statuses remain responses. Transport errors contain the native detail,
+/// printed on one line.
 pub fn request(
   method: String,
   url: String,
@@ -99,7 +105,7 @@ pub fn request(
   body: Option(Body),
   timeouts: Timeouts,
 ) -> Result(Response, String) {
-  send(method, url, headers, body, timeouts, True)
+  send(method, url, headers, body, timeouts, False)
   |> result.map_error(fn(error) {
     case error {
       buffered.UnsupportedMethod -> "unsupported HTTP method"
