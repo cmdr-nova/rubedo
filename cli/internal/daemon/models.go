@@ -248,7 +248,7 @@ func SetModelCaps(ctx context.Context, conn *Connection, request ModelCapsReques
 		patch["raised_caps"] = map[string]bool{request.Model: *request.Raise}
 	}
 	if request.CompactAt != nil {
-		patch["compact_at"] = map[string]any{request.Model: optionalWindow(*request.CompactAt)}
+		patch["compact_at"] = map[string]*int{request.Model: optionalWindow(*request.CompactAt)}
 	}
 	var change protocol.ModelSettingsChange
 	err := patchSettingsGroup(ctx, conn, "models", request.ETag, patch, &change)
@@ -256,11 +256,11 @@ func SetModelCaps(ctx context.Context, conn *Connection, request ModelCapsReques
 }
 
 // optionalWindow is a window for the settings patch, null for none.
-func optionalWindow(tokens int) any {
+func optionalWindow(tokens int) *int {
 	if tokens == 0 {
 		return nil
 	}
-	return tokens
+	return &tokens
 }
 
 func ReadEffort(ctx context.Context, conn *Connection, session Session) (EffortResult, error) {

@@ -85,7 +85,7 @@ type toolCall struct {
 	ToolKind  sdk.ToolKind           `json:"kind,omitempty"`
 	Status    sdk.ToolCallStatus     `json:"status,omitempty"`
 	RawInput  any                    `json:"rawInput,omitempty"`
-	RawOutput any                    `json:"rawOutput,omitempty"`
+	RawOutput map[string]string      `json:"rawOutput,omitempty"`
 	Content   []any                  `json:"content,omitempty"`
 	Locations []sdk.ToolCallLocation `json:"locations,omitempty"`
 }

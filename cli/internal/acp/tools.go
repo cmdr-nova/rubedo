@@ -113,8 +113,7 @@ func shortened(update toolCall) toolCall {
 }
 
 func lastResult(update toolCall) string {
-	result, _ := update.RawOutput.(map[string]string)
-	return result["result"]
+	return update.RawOutput["result"]
 }
 
 func boundedText(text string, limit int) string {
