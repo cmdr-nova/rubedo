@@ -284,7 +284,22 @@ pub fn a_summary_of_rows_is_asked_with_all_it_needs_test() -> Nil {
 pub fn what_leads_a_prompt_comes_before_it_test() -> Nil {
   let own = [wire.Text("now")]
   assert prompt.led(None, [], own) == own
-  let assert [wire.Text(instructions), wire.Text("EARLIER"), wire.Text("now")] =
-    prompt.led(Some("RULES"), [wire.Text("EARLIER")], own)
+  // An agent joins text blocks as they are, so each one that leads ends
+  // with a blank line, around a picture too.
+  let frame = wire.Image("image/png", "AAAA")
+  let assert [
+    wire.Text(instructions),
+    wire.Text("EARLIER\n\n"),
+    shown,
+    wire.Text("</earlier>\n\n"),
+    wire.Text("now"),
+  ] =
+    prompt.led(
+      Some("RULES"),
+      [wire.Text("EARLIER"), frame, wire.Text("</earlier>")],
+      own,
+    )
+  assert shown == frame
   assert string.contains(instructions, "RULES")
+  assert string.ends_with(instructions, "</instructions>\n\n")
 }

@@ -286,7 +286,9 @@ fn said(input: types.Input, takes: Takes) -> List(Part) {
 }
 
 /// What goes ahead of a turn's own blocks: instructions an agent could not
-/// be given as its system prompt, then the earlier conversation.
+/// be given as its system prompt, then the earlier conversation. Each text
+/// block of them ends with a blank line, since an agent joins a prompt's
+/// text blocks with nothing between them.
 pub fn led(
   instructions: Option(String),
   earlier: List(wire.Block),
@@ -296,5 +298,12 @@ pub fn led(
     Some(text) -> [wire.Text("<instructions>\n" <> text <> "\n</instructions>")]
     None -> []
   }
-  list.flatten([told, earlier, blocks])
+  let leading =
+    list.map(list.append(told, earlier), fn(block) {
+      case block {
+        wire.Text(text) -> wire.Text(text <> "\n\n")
+        shown -> shown
+      }
+    })
+  list.append(leading, blocks)
 }
