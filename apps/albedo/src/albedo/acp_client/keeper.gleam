@@ -29,7 +29,6 @@ import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/string
 
 /// The version albedo names itself by to an agent.
 const client_version = "1"
@@ -349,19 +348,7 @@ fn loop(state: State) -> Nil {
   }
   case process.selector_receive_forever(selector) {
     Close | OwnerDown -> stop(state)
-    End -> {
-      stop(state)
-      case state.running {
-        Some(running) -> {
-          let _down =
-            process.new_selector()
-            |> process.select_specific_monitor(running.down, fn(_) { Nil })
-            |> process.selector_receive(end_wait_ms)
-          Nil
-        }
-        None -> Nil
-      }
-    }
+    End -> ended(state)
     OpenScratch(spec, reply) ->
       answered(scratched(state, spec, asker(reply)), reply)
     Open(spec, reply) -> answered(opened(state, spec, asker(reply)), reply)
@@ -492,6 +479,22 @@ fn saved(held: Held) -> Held {
 fn stop(state: State) -> Nil {
   case state.running {
     Some(running) -> connection.close(running.agent)
+    None -> Nil
+  }
+}
+
+/// `stop`, returning once the agent's process is gone or `end_wait_ms`
+/// passed.
+fn ended(state: State) -> Nil {
+  stop(state)
+  case state.running {
+    Some(running) -> {
+      let _down =
+        process.new_selector()
+        |> process.select_specific_monitor(running.down, fn(_) { Nil })
+        |> process.selector_receive(end_wait_ms)
+      Nil
+    }
     None -> Nil
   }
 }
@@ -987,9 +990,9 @@ fn admitted(
         ->
           Error(SignedOut(
             advised(
-              "the agent still asks for a sign-in after one finished: "
-                <> message,
+              "the agent still asks for a sign-in after one finished",
               spec.sign_in.advice,
+              message,
             ),
             False,
           ))
@@ -1033,7 +1036,7 @@ fn signed_in(
         Ok(_) -> Ok(Nil)
         Error(connection.Refused(rejection)) ->
           Error(SignedOut(
-            advised("the agent's sign-in failed: " <> rejection.message, advice),
+            advised("the agent's sign-in failed", advice, rejection.message),
             False,
           ))
         Error(connection.TimedOut) ->
@@ -1047,13 +1050,10 @@ fn signed_in(
   }
 }
 
-/// `why`, which may end as an agent's own words do, and then `advice`.
-fn advised(why: String, advice: String) -> String {
-  let why = case string.ends_with(why, ".") {
-    True -> string.drop_end(why, 1)
-    False -> why
-  }
-  why <> ". " <> advice
+/// What went wrong, what to do by hand, and last the agent's own words,
+/// which end as the agent ended them.
+fn advised(what: String, advice: String, said: String) -> String {
+  what <> ". " <> advice <> " The agent said: " <> said
 }
 
 /// `go` unless the request left the agent waiting for a sign-in nobody is

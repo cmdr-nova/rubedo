@@ -201,10 +201,8 @@ func (m *Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m.handleKeyAccountSaved(msg)
 	case loginModelsLoadedMsg:
 		return m.handleModelsLoaded(msg)
-	case agentEnquiryMsg:
-		return m.handleAgentEnquiry(msg)
-	case agentEnquiryPollMsg:
-		return m.pollAgentEnquiry(msg)
+	case agentEnquiryMsg, agentEnquiryPollMsg:
+		return m.handleAgentAsked(msg)
 	case providerSavedMsg:
 		return m.handleProviderSaved(msg)
 	case tea.KeyPressMsg:

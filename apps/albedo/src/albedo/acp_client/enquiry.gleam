@@ -20,6 +20,7 @@ import albedo_process/registry.{type Registry}
 import albedo_protect
 import albedo_sdk/extension
 import albedo_sdk/store
+import gleam/bool
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Pid}
 import gleam/list
@@ -157,41 +158,45 @@ pub fn begin(
       }
     _ -> None
   }
-  case running {
-    Some(progress) -> Ok(progress)
-    None -> {
-      cancel(home, agent.profile)
-      case count_running() >= most_running {
-        True -> Error(Busy)
-        False -> {
-          let started = process.new_subject()
-          let runner =
-            process.spawn_unlinked(fn() {
-              // Its entry is written before it asks, so what it learns
-              // never lands under an entry that is not its own.
-              let go = process.new_subject()
-              process.send(started, go)
-              process.receive_forever(go)
-              let runner = process.self()
-              let how =
-                sign_in.ThroughAgent(
-                  advice:,
-                  patience_ms: sign_in.patience_ms,
-                  waiting: fn() { reached(key, agent, runner, SigningIn(note)) },
-                )
-              reached(key, agent, runner, case ask(home, ledger, agent, how) {
-                Ok(offers) -> Answered(offers)
-                Error(why) -> Failed(why)
-              })
-            })
-          let go = process.receive_forever(started)
-          registry.register(enquiries(), key, Enquiry(agent, runner, Asking))
-          process.send(go, Nil)
-          Ok(Asking)
-        }
-      }
-    }
-  }
+  use <- option.lazy_unwrap(option.map(running, Ok))
+  cancel(home, agent.profile)
+  use <- bool.guard(count_running() >= most_running, Error(Busy))
+  let started = process.new_subject()
+  let runner =
+    process.spawn_unlinked(fn() {
+      // Its entry is written before it asks, so what it learns never lands
+      // under an entry that is not its own.
+      let go = process.new_subject()
+      process.send(started, go)
+      process.receive_forever(go)
+      asked(key, home, ledger, agent, advice, note)
+    })
+  let go = process.receive_forever(started)
+  registry.register(enquiries(), key, Enquiry(agent, runner, Asking))
+  process.send(go, Nil)
+  Ok(Asking)
+}
+
+/// Asks `agent` in the calling runner and records what its enquiry reached.
+fn asked(
+  key: #(String, String),
+  home: String,
+  ledger: store.Store,
+  agent: Agent,
+  advice: String,
+  note: String,
+) -> Nil {
+  let runner = process.self()
+  let how =
+    sign_in.ThroughAgent(
+      advice:,
+      patience_ms: sign_in.patience_ms,
+      waiting: fn() { reached(key, agent, runner, SigningIn(note)) },
+    )
+  reached(key, agent, runner, case ask(home, ledger, agent, how) {
+    Ok(offers) -> Answered(offers)
+    Error(why) -> Failed(why)
+  })
 }
 
 /// How far the enquiry of `profile` got, when one was begun since the

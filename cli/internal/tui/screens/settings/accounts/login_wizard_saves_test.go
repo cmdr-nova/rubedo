@@ -59,6 +59,7 @@ func enquiry(state, message string, models ...string) map[string]any {
 
 // enquire answers one request for the enquiry of the profile named name.
 func (d *wizardDaemon) enquire(t *testing.T, w http.ResponseWriter, r *http.Request, name string) {
+	t.Helper()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	switch r.Method {
@@ -85,7 +86,11 @@ func (d *wizardDaemon) enquire(t *testing.T, w http.ResponseWriter, r *http.Requ
 	script := d.enquiries[len(d.asked)-1]
 	answer := maps.Clone(script[min(d.read, len(script)-1)])
 	answer["profile"] = name
-	_ = json.NewEncoder(w).Encode(answer)
+	data, err := json.Marshal(answer)
+	if err != nil {
+		t.Errorf("enquiry answer is not JSON: %v", err)
+	}
+	_, _ = w.Write(data)
 }
 
 func (d *wizardDaemon) savedKeys() []map[string]any {

@@ -330,6 +330,18 @@ func (m *Model) handleAgentEnquiry(msg agentEnquiryMsg) (Model, tea.Cmd) {
 	return m.handleModelsLoaded(loginModelsLoadedMsg{Models: ids, Gen: msg.Gen})
 }
 
+// handleAgentAsked routes what asking a new profile's agent sends back: an
+// answer from the daemon, or the tick to read the enquiry again.
+func (m *Model) handleAgentAsked(msg tea.Msg) (Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case agentEnquiryPollMsg:
+		return m.pollAgentEnquiry(msg)
+	case agentEnquiryMsg:
+		return m.handleAgentEnquiry(msg)
+	}
+	return *m, nil
+}
+
 // pollAgentEnquiry reads the enquiry again when its tick is still wanted.
 func (m *Model) pollAgentEnquiry(msg agentEnquiryPollMsg) (Model, tea.Cmd) {
 	if msg.Gen != m.Generation || m.Step != StepModels {

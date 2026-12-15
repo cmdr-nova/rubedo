@@ -69,7 +69,7 @@ func decodeAgentEnquiry(data []byte, name string, result *AgentEnquiry) error {
 	if wire.Profile != name {
 		return fieldError("enquiry profile")
 	}
-	*result = AgentEnquiry{State: string(wire.State), Message: value(wire.Message), Models: make([]AgentModel, len(wire.Models))}
+	*result = AgentEnquiry{State: wire.State, Message: value(wire.Message), Models: make([]AgentModel, len(wire.Models))}
 	for i, model := range wire.Models {
 		result.Models[i] = AgentModel{ID: model.ID, Name: model.Name}
 	}

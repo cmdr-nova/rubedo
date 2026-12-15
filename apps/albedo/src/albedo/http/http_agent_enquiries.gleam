@@ -39,11 +39,13 @@ pub fn enquiry(
         use _ <- result.try(sdk_http_api.empty_body(req))
         enquiry.progress(config.home, profile)
         |> result.map(answer(profile, _))
-        |> result.replace_error(sdk_http_api.Failure(
-          404,
-          "enquiry_not_found",
-          "no enquiry was begun for profile " <> profile,
-        ))
+        |> result.replace_error(
+          http_api.native_failure(#(
+            404,
+            "enquiry_not_found",
+            "no enquiry was begun for profile " <> profile,
+          )),
+        )
       }
       _ -> {
         use _ <- result.map(sdk_http_api.empty_body(req))
@@ -94,17 +96,17 @@ pub fn begun(
 ) -> Result(enquiry.Progress, sdk_http_api.Failure) {
   use profile <- result.try(
     settings.profile_with_agent(home, name, extension, change)
-    |> result.map_error(fn(refused) {
-      sdk_http_api.Failure(refused.0, refused.1, refused.2)
-    }),
+    |> result.map_error(http_api.native_failure),
   )
   use launch <- result.try(
     extension.agent_launch(runtime.installed(host), profile.extension)
-    |> option.to_result(sdk_http_api.Failure(
-      409,
-      "not_an_agent_profile",
-      "extension " <> profile.extension <> " runs no agent for its profiles",
-    )),
+    |> option.to_result(
+      http_api.native_failure(#(
+        409,
+        "not_an_agent_profile",
+        "extension " <> profile.extension <> " runs no agent for its profiles",
+      )),
+    ),
   )
   // What a turn would refuse the profile for is how the enquiry failed: a
   // form shows either the same way.
@@ -123,11 +125,11 @@ pub fn begun(
   }
   result.replace_error(
     begun,
-    sdk_http_api.Failure(
+    http_api.native_failure(#(
       429,
       "too_many_enquiries",
       "other agents are being asked. Try again once they have answered",
-    ),
+    )),
   )
 }
 
