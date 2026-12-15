@@ -1,5 +1,8 @@
 import { readdir, readFile } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parse as parseSvelte } from 'svelte/compiler';
+import ts from 'typescript';
 
 // Mistakes this client has made, each with what to do instead.
 const rules = [
@@ -34,6 +37,82 @@ const fileRules = [
   },
 ];
 
+const EXPLICIT_ANY_WHY =
+  'do not use explicit any; narrow unknown or declare the actual type';
+
+function lineAt(text, offset) {
+  let line = 1;
+  for (let i = 0; i < offset && i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) line++;
+  }
+  return line;
+}
+
+/** 1-based line numbers of every explicit `any` type node in a `.ts` or `.svelte` file. */
+export function findExplicitAny(filename, text) {
+  if (filename.endsWith('.gen.d.ts')) return [];
+  if (filename.endsWith('.ts')) {
+    const sourceFile = ts.createSourceFile(
+      filename,
+      text,
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    const lines = [];
+    const visit = (node) => {
+      if (node.kind === ts.SyntaxKind.AnyKeyword) {
+        lines.push(
+          sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile))
+            .line + 1,
+        );
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
+    return lines;
+  }
+  if (filename.endsWith('.svelte')) {
+    const ast = parseSvelte(text, { modern: true });
+    const offsets = [];
+    const walk = (node) => {
+      if (!node || typeof node !== 'object') return;
+      if (Array.isArray(node)) {
+        for (const item of node) walk(item);
+        return;
+      }
+      if (node.type === 'TSAnyKeyword' && typeof node.start === 'number') {
+        offsets.push(node.start);
+      }
+      for (const value of Object.values(node)) walk(value);
+    };
+    walk(ast);
+    offsets.sort((a, b) => a - b);
+    return offsets.map((offset) => lineAt(text, offset));
+  }
+  return [];
+}
+
+/** Lint a single source file (relative to `web/src`) and return diagnostic lines. */
+export function lintSource(rel, text) {
+  const errors = [];
+  if (rel.endsWith('.gen.d.ts')) return errors;
+  const lines = text.split('\n');
+  lines.forEach((line, at) => {
+    for (const { pattern, why } of rules) {
+      if (!pattern.test(line)) continue;
+      errors.push(`src/${rel}:${at + 1}: ${why}`);
+    }
+  });
+  for (const { test, why } of fileRules) {
+    if (!test(text)) continue;
+    errors.push(`src/${rel}: ${why}`);
+  }
+  for (const line of findExplicitAny(rel, text)) {
+    errors.push(`src/${rel}:${line}: ${EXPLICIT_ANY_WHY}`);
+  }
+  return errors;
+}
+
 const root = new URL('../src', import.meta.url).pathname;
 
 async function* sources(dir) {
@@ -48,20 +127,16 @@ async function* sources(dir) {
   }
 }
 
-for await (const path of sources(root)) {
-  const rel = relative(root, path);
-  const text = await readFile(path, 'utf8');
-  const lines = text.split('\n');
-  lines.forEach((line, at) => {
-    for (const { pattern, why } of rules) {
-      if (!pattern.test(line)) continue;
-      console.error(`src/${rel}:${at + 1}: ${why}`);
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  for await (const path of sources(root)) {
+    const rel = relative(root, path);
+    const text = await readFile(path, 'utf8');
+    for (const message of lintSource(rel, text)) {
+      console.error(message);
       process.exitCode = 1;
     }
-  });
-  for (const { test, why } of fileRules) {
-    if (!test(text)) continue;
-    console.error(`src/${rel}: ${why}`);
-    process.exitCode = 1;
   }
 }
