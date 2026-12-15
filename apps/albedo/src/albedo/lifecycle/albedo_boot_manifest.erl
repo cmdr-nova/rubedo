@@ -124,7 +124,6 @@ ready() ->
         'albedo_ext_worktrees@extension',
         'albedo_file@info',
         'albedo_file@journal',
-        'albedo_gemini@schema',
         'albedo_json',
         'albedo_lcm',
         'albedo_lcm@graph',
