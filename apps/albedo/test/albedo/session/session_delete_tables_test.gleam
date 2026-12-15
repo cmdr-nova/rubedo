@@ -22,8 +22,9 @@ import albedo_sqlite
 import gleam/dynamic/decode
 import gleam/int
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/set.{type Set}
 import gleam/string
 import sqlight
 
@@ -158,6 +159,104 @@ pub fn deleting_a_session_drops_its_ended_moves_only_test() -> Nil {
   assert ids("SELECT id FROM moves ORDER BY id") == ["other", "running"]
   assert ids("SELECT move FROM move_occurrences ORDER BY move")
     == ["other", "running"]
+  runtime.stop(host)
+}
+
+pub fn cleaners_do_not_redundantly_delete_cascade_reachable_tables_test() -> Nil {
+  let assert Ok(host) = runtime.start(":memory:")
+  let ledger = runtime.ledger(host)
+  let assert Ok(_) = registry.initialise_core(ledger)
+  let assert Ok(_) = mail.initialise(ledger)
+  create(ledger, "doomed")
+  create(ledger, "survivor")
+  let assert Ok(cascade_tables) = store.query(ledger, cascade_reachable_tables)
+  assert list.length(cascade_tables) > 10
+  let assert Ok(Nil) = seed_cascade_fixture(ledger, cascade_tables)
+  // Seed a surviving work item whose parent belongs to the deleted session,
+  // confirming work's parent-column update does not false-positive.
+  let assert Ok(survivor_work_id) = seed_work_parent_child(ledger)
+  let before = total_counts(ledger, cascade_tables)
+  assert list.length(list.filter(before, fn(count) { count.1 >= 2 })) > 10
+  // Run cleaners before deleting the session row to observe their effects
+  // independently of ON DELETE CASCADE.
+  let assert Ok(Nil) =
+    store.query(ledger, fn(db) {
+      list.try_each(runtime.cleaners(host), fn(clean) { clean(db, "doomed") })
+    })
+  let after_cleaners = total_counts(ledger, cascade_tables)
+  assert deleted_tables(before, after_cleaners) == []
+  assert work_state_after_clean(ledger, survivor_work_id) == #(0, 1, None)
+  // Confirm ON DELETE CASCADE removes the doomed session's seeded rows once
+  // the session row itself is deleted, while keeping the survivor's rows.
+  let assert Ok(Nil) =
+    store.query(ledger, fn(db) {
+      albedo_sqlite.run("DELETE FROM sessions WHERE id=?", on: db, with: [
+        sqlight.text("doomed"),
+      ])
+    })
+  let after_cascade = total_counts(ledger, cascade_tables)
+  let unchanged_seeded =
+    list.zip(before, after_cascade)
+    |> list.filter(fn(pair) {
+      let #(#(_, count_before), #(_, count_after)) = pair
+      count_before == 2 && count_after != 1
+    })
+  assert unchanged_seeded == []
+  runtime.stop(host)
+}
+
+pub fn redundant_cascade_cleanup_detection_catches_direct_and_transitive_fks_test() -> Nil {
+  let assert Ok(host) = runtime.start(":memory:")
+  let ledger = runtime.ledger(host)
+  let assert Ok(_) = registry.initialise_core(ledger)
+  let assert Ok(_) = mail.initialise(ledger)
+  create(ledger, "doomed")
+  create(ledger, "survivor")
+  let assert Ok(Nil) =
+    store.query(ledger, fn(db) {
+      use _ <- result.try(albedo_sqlite.exec(
+        "CREATE TABLE cascade_parent_probe (
+           id INTEGER PRIMARY KEY,
+           session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE
+         );
+         CREATE TABLE cascade_child_probe (
+           id INTEGER PRIMARY KEY,
+           parent_id INTEGER NOT NULL REFERENCES cascade_parent_probe(id) ON DELETE CASCADE
+         );",
+        on: db,
+      ))
+      Ok(Nil)
+    })
+  let assert Ok(cascade_tables) = store.query(ledger, cascade_reachable_tables)
+  assert list.contains(cascade_tables, "cascade_parent_probe")
+  assert list.contains(cascade_tables, "cascade_child_probe")
+  let probe_tables = ["cascade_parent_probe", "cascade_child_probe"]
+  let assert Ok(Nil) = seed_cascade_fixture(ledger, probe_tables)
+  let before = total_counts(ledger, probe_tables)
+  assert before == [#("cascade_parent_probe", 2), #("cascade_child_probe", 2)]
+  let redundant_child_cleaner = fn(db: sqlight.Connection, session: String) {
+    albedo_sqlite.run(
+      "DELETE FROM cascade_child_probe
+       WHERE parent_id IN (SELECT id FROM cascade_parent_probe WHERE session=?)",
+      on: db,
+      with: [sqlight.text(session)],
+    )
+  }
+  let assert Ok(Nil) = store.query(ledger, redundant_child_cleaner(_, "doomed"))
+  let after_child_clean = total_counts(ledger, probe_tables)
+  assert deleted_tables(before, after_child_clean) == ["cascade_child_probe"]
+  let redundant_parent_cleaner = fn(db: sqlight.Connection, session: String) {
+    albedo_sqlite.run(
+      "DELETE FROM cascade_parent_probe WHERE session=?",
+      on: db,
+      with: [sqlight.text(session)],
+    )
+  }
+  let assert Ok(Nil) =
+    store.query(ledger, redundant_parent_cleaner(_, "doomed"))
+  let after_parent_clean = total_counts(ledger, probe_tables)
+  assert deleted_tables(after_child_clean, after_parent_clean)
+    == ["cascade_parent_probe"]
   runtime.stop(host)
 }
 
@@ -394,5 +493,261 @@ fn counts(
         )
       })
     #(table, count)
+  })
+}
+
+type ForeignKey {
+  ForeignKey(
+    parent: String,
+    from: String,
+    to: Option(String),
+    on_delete: String,
+  )
+}
+
+fn foreign_keys(
+  db: sqlight.Connection,
+  table: String,
+) -> Result(List(ForeignKey), String) {
+  albedo_sqlite.rows(
+    "SELECT \"table\", \"from\", \"to\", upper(on_delete)
+       FROM pragma_foreign_key_list(?)",
+    on: db,
+    with: [sqlight.text(table)],
+    expecting: {
+      use parent <- decode.field(0, decode.string)
+      use from <- decode.field(1, decode.string)
+      use to <- decode.field(2, decode.optional(decode.string))
+      use on_delete <- decode.field(3, decode.string)
+      decode.success(ForeignKey(parent:, from:, to:, on_delete:))
+    },
+  )
+}
+
+/// Every table reachable from `sessions(id)` via one or more `ON DELETE CASCADE`
+/// foreign keys (direct or transitive).
+fn cascade_reachable_tables(
+  db: sqlight.Connection,
+) -> Result(List(String), String) {
+  use tables <- result.try(albedo_sqlite.rows(
+    "SELECT name FROM sqlite_master WHERE type='table'
+       AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    on: db,
+    with: [],
+    expecting: decode.field(0, decode.string, decode.success),
+  ))
+  use table_fks <- result.try(
+    list.try_map(tables, fn(table) {
+      use fks <- result.map(foreign_keys(db, table))
+      #(table, fks)
+    }),
+  )
+  let direct =
+    list.fold(table_fks, set.new(), fn(acc, entry) {
+      let #(table, fks) = entry
+      case table != "sessions" && list.any(fks, is_sessions_cascade) {
+        True -> set.insert(acc, table)
+        False -> acc
+      }
+    })
+  let reachable = expand_cascade_closure(table_fks, direct)
+  Ok(set.to_list(reachable) |> list.sort(string.compare))
+}
+
+fn is_sessions_cascade(fk: ForeignKey) -> Bool {
+  fk.parent == "sessions"
+  && fk.on_delete == "CASCADE"
+  && { fk.to == Some("id") || fk.to == None }
+}
+
+fn expand_cascade_closure(
+  table_fks: List(#(String, List(ForeignKey))),
+  reachable: Set(String),
+) -> Set(String) {
+  let next =
+    list.fold(table_fks, reachable, fn(acc, entry) {
+      let #(table, fks) = entry
+      let cascades_from_reachable =
+        list.any(fks, fn(fk) {
+          fk.on_delete == "CASCADE" && set.contains(acc, fk.parent)
+        })
+      case table != "sessions" && cascades_from_reachable {
+        True -> set.insert(acc, table)
+        False -> acc
+      }
+    })
+  case set.size(next) == set.size(reachable) {
+    True -> next
+    False -> expand_cascade_closure(table_fks, next)
+  }
+}
+
+fn seed_cascade_fixture(
+  ledger: store.Store,
+  tables: List(String),
+) -> Result(Nil, String) {
+  let table_set = set.from_list(tables)
+  store.query(ledger, fn(db) {
+    use _ <- result.try(albedo_sqlite.exec("PRAGMA foreign_keys=OFF", on: db))
+    use _ <- result.try(
+      list.try_each(tables, fn(table) {
+        use _ <- result.try(seed_cascade(db, table, table_set, "doomed", 1))
+        seed_cascade(db, table, table_set, "survivor", 2)
+      }),
+    )
+    use _ <- result.try(drop_orphans(db))
+    albedo_sqlite.exec("PRAGMA foreign_keys=ON", on: db)
+  })
+}
+
+fn seed_cascade(
+  db: sqlight.Connection,
+  table: String,
+  cascade_tables: Set(String),
+  session: String,
+  n: Int,
+) -> Result(Nil, String) {
+  use columns <- result.try(columns(db, table))
+  use fks <- result.try(foreign_keys(db, table))
+  use definition <- result.try(definition(db, table))
+  let cascade_fk_cols =
+    list.filter_map(fks, fn(fk) {
+      case
+        fk.on_delete == "CASCADE"
+        && {
+          fk.parent == "sessions" || set.contains(cascade_tables, fk.parent)
+        }
+      {
+        True -> Ok(#(fk.from, fk))
+        False -> Error(Nil)
+      }
+    })
+  let filled =
+    list.filter(columns, fn(column) {
+      let is_cascade_col =
+        list.any(cascade_fk_cols, fn(entry) { entry.0 == column.name })
+      column.name == "session"
+      || is_cascade_col
+      || { column.required && !column.rowid }
+    })
+  let sql =
+    "INSERT OR IGNORE INTO \""
+    <> table
+    <> "\" ("
+    <> string.join(
+      list.map(filled, fn(column) { "\"" <> column.name <> "\"" }),
+      ",",
+    )
+    <> ") VALUES ("
+    <> string.join(list.map(filled, fn(_) { "?" }), ",")
+    <> ")"
+  let values =
+    list.map(filled, fn(column) {
+      cascade_column_value(column, cascade_fk_cols, definition, session, n)
+    })
+  albedo_sqlite.rows(sql, on: db, with: values, expecting: decode.success(Nil))
+  |> result.replace(Nil)
+  |> result.map_error(fn(error) { table <> ": " <> error })
+}
+
+fn cascade_column_value(
+  column: Column,
+  cascade_fk_cols: List(#(String, ForeignKey)),
+  definition: String,
+  session: String,
+  n: Int,
+) -> sqlight.Value {
+  let fk = list.key_find(cascade_fk_cols, column.name)
+  case column.name, fk {
+    "session", _ -> sqlight.text(session)
+    _, Ok(ForeignKey(parent: "sessions", ..)) -> sqlight.text(session)
+    _, Ok(ForeignKey(to: Some("session"), ..)) -> sqlight.text(session)
+    _, _ ->
+      case allowed(definition, column.name) {
+        Ok(literal) -> literal
+        Error(Nil) -> value(column.kind, n)
+      }
+  }
+}
+
+fn seed_work_parent_child(ledger: store.Store) -> Result(Int, String) {
+  store.query(ledger, fn(db) {
+    use parent_id <- result.try(
+      albedo_sqlite.rows(
+        "INSERT INTO work(title, session, cwd) VALUES('doomed-parent', 'doomed', '/tmp') RETURNING id",
+        on: db,
+        with: [],
+        expecting: decode.field(0, decode.int, decode.success),
+      )
+      |> albedo_sqlite.first(missing: "inserted parent work id"),
+    )
+    albedo_sqlite.rows(
+      "INSERT INTO work(title, parent, session, cwd) VALUES('survivor-child', ?, 'survivor', '/tmp') RETURNING id",
+      on: db,
+      with: [sqlight.int(parent_id)],
+      expecting: decode.field(0, decode.int, decode.success),
+    )
+    |> albedo_sqlite.first(missing: "inserted child work id")
+  })
+}
+
+fn work_state_after_clean(
+  ledger: store.Store,
+  survivor_work_id: Int,
+) -> #(Int, Int, Option(Int)) {
+  let assert Ok([doomed_count]) =
+    store.query(ledger, fn(db) {
+      albedo_sqlite.rows(
+        "SELECT count(*) FROM work WHERE session='doomed'",
+        on: db,
+        with: [],
+        expecting: decode.field(0, decode.int, decode.success),
+      )
+    })
+  let assert Ok([#(survivor_count, parent)]) =
+    store.query(ledger, fn(db) {
+      albedo_sqlite.rows(
+        "SELECT count(*), max(parent) FROM work WHERE id=?",
+        on: db,
+        with: [sqlight.int(survivor_work_id)],
+        expecting: {
+          use count <- decode.field(0, decode.int)
+          use parent <- decode.field(1, decode.optional(decode.int))
+          decode.success(#(count, parent))
+        },
+      )
+    })
+  #(doomed_count, survivor_count, parent)
+}
+
+fn total_counts(
+  ledger: store.Store,
+  tables: List(String),
+) -> List(#(String, Int)) {
+  list.map(tables, fn(table) {
+    let assert Ok([count]) =
+      store.query(ledger, fn(db) {
+        albedo_sqlite.rows(
+          "SELECT count(*) FROM \"" <> table <> "\"",
+          on: db,
+          with: [],
+          expecting: decode.field(0, decode.int, decode.success),
+        )
+      })
+    #(table, count)
+  })
+}
+
+fn deleted_tables(
+  before: List(#(String, Int)),
+  after: List(#(String, Int)),
+) -> List(String) {
+  list.zip(before, after)
+  |> list.filter_map(fn(pair) {
+    let #(#(table, count_before), #(_, count_after)) = pair
+    case count_after < count_before {
+      True -> Ok(table)
+      False -> Error(Nil)
+    }
   })
 }
