@@ -33,7 +33,7 @@ func TestDaemonServiceLifecycle(t *testing.T) {
 	}
 	env := append(slices.Clone(suite.env), "ALBEDO_HOME="+home, "XDG_CONFIG_HOME="+t.TempDir(), "ALBEDO_SYSTEMCTL="+filepath.Join(suite.root, "cli/test/e2e/login_service_stub.py"))
 	runContext := func(ctx context.Context, extra []string, args ...string) (string, error) {
-		cmd := exec.CommandContext(ctx, suite.cli, args...) //nolint:gosec // e2e harness runs built CLI binary
+		cmd := exec.CommandContext(ctx, suite.cli, args...) //nolint:gosec // G204: e2e harness runs built CLI binary
 		cmd.Env = append(slices.Clone(env), extra...)
 		output, err := cmd.CombinedOutput()
 		return string(output), err

@@ -136,7 +136,7 @@ func (m Manifest) RunsOtherBuild(build string) bool {
 // ExecutableBuild identifies an executable by the SHA-256 of its bytes. It is
 // empty when the file cannot be read.
 func ExecutableBuild(path string) string {
-	file, err := os.Open(path) //nolint:gosec // hashes caller-supplied executable path
+	file, err := os.Open(path) //nolint:gosec // G304: hashes caller-supplied executable path
 	if err != nil {
 		return ""
 	}
@@ -166,7 +166,7 @@ func ManifestPath() string { return filepath.Join(config.HomeDir(), "web.json") 
 
 // ReadManifest reads and decodes a web listener manifest.
 func ReadManifest(path string) (Manifest, error) {
-	data, err := os.ReadFile(path) //nolint:gosec // reads caller-selected web.json manifest path
+	data, err := os.ReadFile(path) //nolint:gosec // G304: reads caller-selected web.json manifest path
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -182,7 +182,7 @@ func WriteManifest(path string, manifest Manifest) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	data, err := json.Marshal(manifest) //nolint:gosec // web.json persists the private gateway secret with 0600 permissions
+	data, err := json.Marshal(manifest) //nolint:gosec // G117: web.json persists the private gateway secret with 0600 permissions
 	if err != nil {
 		return err
 	}

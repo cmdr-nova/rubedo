@@ -199,7 +199,7 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request, key string) {
 	// 400 days is the longest a browser keeps one. --new-link revokes it.
 	// Secure over https, so a plain-http request to the same name never
 	// carries it; a browser refuses a Secure cookie from a plain-http page.
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: s.key, Path: "/", MaxAge: 400 * 24 * 60 * 60, HttpOnly: true, Secure: s.secure(r), SameSite: http.SameSiteStrictMode}) //nolint:gosec // Secure follows s.secure(r) because plain-http loopback refuses Secure cookies
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: s.key, Path: "/", MaxAge: 400 * 24 * 60 * 60, HttpOnly: true, Secure: s.secure(r), SameSite: http.SameSiteStrictMode}) //nolint:gosec // G124: Secure follows s.secure(r) because plain-http loopback refuses Secure cookies
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 

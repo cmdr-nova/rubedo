@@ -207,7 +207,7 @@ var tailscale = runTailscale
 func runTailscale(ctx context.Context, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, tailscaleTimeout)
 	defer cancel()
-	command := exec.CommandContext(ctx, "tailscale", args...) //nolint:gosec // invokes fixed tailscale CLI with internal subcommand arguments
+	command := exec.CommandContext(ctx, "tailscale", args...) //nolint:gosec // G204: invokes fixed tailscale CLI with internal subcommand arguments
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := command.Run(); err != nil {

@@ -194,7 +194,7 @@ func freePort(ctx context.Context) (int, error) {
 }
 
 func runSSH(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "ssh", args...) //nolint:gosec // invokes ssh with internally constructed ControlMaster args
+	cmd := exec.CommandContext(ctx, "ssh", args...) //nolint:gosec // G204: invokes ssh with internally constructed ControlMaster args
 	// a master ssh leaves running may hold its pipes open past its exit
 	cmd.WaitDelay = time.Second
 	var stderr bytes.Buffer

@@ -461,7 +461,7 @@ func TestLaunchdHomeManagerDeclarationDoesNotGrantOwnership(t *testing.T) {
 	if _, parseErr := unit.parseLaunchdDefinition([]byte(source)); parseErr == nil {
 		t.Fatal("HM plist acquired file ownership")
 	}
-	if err = os.WriteFile(unit.path, []byte(source), 0o600); err != nil { //nolint:gosec // writes test fixture plist into t.TempDir()
+	if err = os.WriteFile(unit.path, []byte(source), 0o600); err != nil { //nolint:gosec // G703: writes test fixture plist into t.TempDir()
 		t.Fatal(err)
 	}
 	fakeLaunchctl(t, 113, "", fmt.Sprintf("Could not find service %q in domain for user gui: %d\n", unit.name, os.Getuid()))

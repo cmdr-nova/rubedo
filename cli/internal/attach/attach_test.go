@@ -105,7 +105,7 @@ func TestOpenCancelsTheForwardWhenTheDaemonDoesNotAnswer(t *testing.T) {
 }
 
 func TestOpenNamesAHostWithoutADaemon(t *testing.T) {
-	for name, file := range map[string]string{"empty": "", "no token": `{"port": 1}`, "bad port": `{"port": 0, "token": "t"}`} { //nolint:gosec // test fixture JSON, not real credentials
+	for name, file := range map[string]string{"empty": "", "no token": `{"port": 1}`, "bad port": `{"port": 0, "token": "t"}`} { //nolint:gosec // G101: test fixture JSON, not real credentials
 		ssh := &fakeSSH{file: file}
 		_, err := Open(t.Context(), "vassago", "", Options{Run: ssh.run, Config: noConfig})
 		if err == nil || !strings.Contains(err.Error(), "no albedo daemon is running on vassago") {

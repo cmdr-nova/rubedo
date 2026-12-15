@@ -63,7 +63,7 @@ func newServer(t *testing.T, daemonHandler http.HandlerFunc) (*Server, *fakeUpst
 func request(method, target, cookie string) *http.Request {
 	r := httptest.NewRequestWithContext(context.Background(), method, "http://127.0.0.1:4317"+target, nil)
 	if cookie != "" {
-		r.AddCookie(&http.Cookie{Name: cookieName, Value: cookie}) //nolint:gosec // test request cookie sent to httptest handler
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: cookie}) //nolint:gosec // G124: test request cookie sent to httptest handler
 	}
 	return r
 }
@@ -328,12 +328,12 @@ func TestABareUnspecifiedAddressIsRefused(t *testing.T) {
 // seeded random addresses: the network holds the address, keeps every octet
 // up to the last nonzero one, and is never the whole address space.
 func TestTrailingZerosNeverWidenPastTheGivenOctets(t *testing.T) {
-	random := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // deterministic PRNG for reproducible test
+	random := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // G404: deterministic PRNG for reproducible test
 	for range 10000 {
 		var octets [4]byte
 		for i := range octets {
 			if random.IntN(3) > 0 {
-				octets[i] = byte(random.IntN(256)) //nolint:gosec // IntN(256) is in [0, 255]
+				octets[i] = byte(random.IntN(256)) //nolint:gosec // G115: IntN(256) is in [0, 255]
 			}
 		}
 		ip := net.IPv4(octets[0], octets[1], octets[2], octets[3])
@@ -538,7 +538,7 @@ func TestTheShellRevalidatesByItsBytesAndAssetsAreImmutable(t *testing.T) {
 		}
 		_ = os.Chtimes(index, epoch, epoch)
 	}
-	random := rand.New(rand.NewPCG(3, 4)) //nolint:gosec // deterministic PRNG for reproducible test
+	random := rand.New(rand.NewPCG(3, 4)) //nolint:gosec // G404: deterministic PRNG for reproducible test
 	for range 50 {
 		pick := func() string { return "<!doctype html><p>" + string("abc"[random.IntN(3)]) + "</p>" }
 		before, after := pick(), pick()
@@ -864,7 +864,7 @@ func TestWebSocketUpgradeKeepsTokenBehindProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	call.AddCookie(&http.Cookie{Name: cookieName, Value: server.key}) //nolint:gosec // test request cookie sent to local httptest server
+	call.AddCookie(&http.Cookie{Name: cookieName, Value: server.key}) //nolint:gosec // G124: test request cookie sent to local httptest server
 	call.Header.Set("Origin", proxy.URL)
 	call.Header.Set("Authorization", "Bearer browser-supplied")
 	call.Header.Set("Referer", proxy.URL+"/")

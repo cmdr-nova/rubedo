@@ -63,7 +63,7 @@ func (m *herdrModel) report(ctx context.Context, binary, pane string) {
 	run := func(args ...string) error {
 		runCtx, cancel := context.WithTimeout(baseCtx, time.Second)
 		defer cancel()
-		return exec.CommandContext(runCtx, binary, args...).Run() //nolint:gosec // binary is the configured herdr executable path
+		return exec.CommandContext(runCtx, binary, args...).Run() //nolint:gosec // G204: binary is the configured herdr executable path
 	}
 	for activity := range m.changes {
 		args := []string{"pane", "report-agent", pane, "--source", "custom:albedo", "--agent", "albedo", "--state", activity.State}

@@ -31,7 +31,7 @@ func TestCompanionResolvesOnlyBesideItsInstallation(t *testing.T) {
 	if _, err := beside(self, "web"); ExitCode(err) != 126 {
 		t.Fatalf("companion it cannot run: exit %d, %v", ExitCode(err), err)
 	}
-	if err := os.Chmod(companion, 0o700); err != nil { //nolint:gosec // executable fixture
+	if err := os.Chmod(companion, 0o700); err != nil { //nolint:gosec // G302: executable fixture
 		t.Fatal(err)
 	}
 	if path, err := beside(self, "web"); err != nil || path != companion {

@@ -85,10 +85,10 @@ func TestMaintenanceOwnershipAndRelease(t *testing.T) {
 				}
 				_, err = helper.apply(ctx, false, daemon.StorageReport{})
 			case "deletion failure":
-				if err = os.Chmod(directory, 0o500); err != nil { //nolint:gosec // test makes directory read-only to verify deletion failure handling
+				if err = os.Chmod(directory, 0o500); err != nil { //nolint:gosec // G302: test makes directory read-only to verify deletion failure handling
 					t.Fatal(err)
 				}
-				defer func() { _ = os.Chmod(directory, 0o700) }() //nolint:gosec // restore directory permissions for temp cleanup
+				defer func() { _ = os.Chmod(directory, 0o700) }() //nolint:gosec // G302: restore directory permissions for temp cleanup
 				_, err = helper.apply(ctx, false, daemon.StorageReport{})
 			case "vacuum failure":
 				_, err = helper.apply(ctx, true, daemon.StorageReport{Database: 4096, DB: daemon.StorageDatabase{FreePages: 1}})

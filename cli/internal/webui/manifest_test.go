@@ -33,7 +33,7 @@ func TestManifestKeepsTheFlatWebJSONShape(t *testing.T) {
 		t.Fatalf("public origin %v", origin)
 	}
 
-	encoded, err := json.Marshal(Manifest{Port: 4317, Public: "https://albedo.example.ts.net", PID: 42, URL: "http://127.0.0.1:4317"}) //nolint:gosec // test verifies flat JSON key shape of Manifest without populating Secret
+	encoded, err := json.Marshal(Manifest{Port: 4317, Public: "https://albedo.example.ts.net", PID: 42, URL: "http://127.0.0.1:4317"}) //nolint:gosec // G117: test verifies flat JSON key shape of Manifest without populating Secret
 	if err != nil {
 		t.Fatal(err)
 	}

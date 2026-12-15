@@ -59,7 +59,7 @@ func LoadKey(rotate bool) (string, error) {
 		return "", err
 	}
 	if !rotate {
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // path is the configured proxy key file under albedo home
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: path is the configured proxy key file under albedo home
 		if errors.Is(err, os.ErrExist) {
 			return readKey()
 		}

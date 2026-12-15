@@ -6,7 +6,7 @@ package websocket
 import (
 	"bufio"
 	"crypto/rand"
-	"crypto/sha1" //nolint:gosec // RFC 6455 defines the accept key with SHA-1
+	"crypto/sha1" //nolint:gosec // G505: RFC 6455 defines the accept key with SHA-1
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -73,7 +73,7 @@ func NewKey() (string, error) {
 
 // AcceptKey is the Sec-WebSocket-Accept a server answers for key.
 func AcceptKey(key string) string {
-	sum := sha1.Sum([]byte(key + acceptGUID)) //nolint:gosec // fixed by RFC 6455
+	sum := sha1.Sum([]byte(key + acceptGUID)) //nolint:gosec // G401: fixed by RFC 6455
 	return base64.StdEncoding.EncodeToString(sum[:])
 }
 

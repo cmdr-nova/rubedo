@@ -407,7 +407,7 @@ func busctl(ctx context.Context, args ...string) (string, error) {
 	args = append([]string{"--user", "--json=short"}, args...)
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, name, args...) //nolint:gosec // invokes busctl (or ALBEDO_BUSCTL test override)
+	command := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: invokes busctl (or ALBEDO_BUSCTL test override)
 	var stderr strings.Builder
 	command.Stderr = &stderr
 	output, err := command.Output()

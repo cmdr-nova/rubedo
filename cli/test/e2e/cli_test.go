@@ -35,7 +35,7 @@ func TestSendTurnReachesProviderAndTranscript(t *testing.T) {
 	if err := os.Link(suite.cli, client); err != nil {
 		t.Fatal(err)
 	}
-	send := exec.CommandContext(t.Context(), client, "send", id, prompt) //nolint:gosec // runs the linked e2e CLI binary
+	send := exec.CommandContext(t.Context(), client, "send", id, prompt) //nolint:gosec // G204: runs the linked e2e CLI binary
 	send.Env = suite.env
 	out, err := send.Output()
 	if err != nil {

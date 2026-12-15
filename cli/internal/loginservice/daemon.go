@@ -144,7 +144,7 @@ func (s DaemonUnit) command(ctx context.Context, budget time.Duration, args ...s
 		text, err = run(ctx, args...)
 		output = []byte(text)
 	} else {
-		output, err = exec.CommandContext(ctx, name, append([]string{"--user"}, args...)...).CombinedOutput() //nolint:gosec // invokes systemctl (or ALBEDO_SYSTEMCTL test override)
+		output, err = exec.CommandContext(ctx, name, append([]string{"--user"}, args...)...).CombinedOutput() //nolint:gosec // G204: invokes systemctl (or ALBEDO_SYSTEMCTL test override)
 	}
 	if err != nil {
 		return "", fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(output)))
@@ -244,7 +244,7 @@ func systemdUnavailable(observation Observation) bool {
 const serviceFileLimit = 64 * 1024
 
 func readServiceFile(path string) ([]byte, error) {
-	file, err := os.Open(path) //nolint:gosec // reads service unit file at configured unit path
+	file, err := os.Open(path) //nolint:gosec // G304: reads service unit file at configured unit path
 	if err != nil {
 		return nil, err
 	}
@@ -604,7 +604,7 @@ func publishServiceFile(path string, data []byte) (os.FileInfo, error) {
 	if err = os.Rename(file.Name(), path); err != nil {
 		return nil, err
 	}
-	dir, err := os.Open(directory) //nolint:gosec // opens service unit directory for fsync
+	dir, err := os.Open(directory) //nolint:gosec // G304: opens service unit directory for fsync
 	if err != nil {
 		return nil, err
 	}

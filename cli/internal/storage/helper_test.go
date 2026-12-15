@@ -23,7 +23,7 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		command := exec.CommandContext(context.Background(), "../../../test/snapshot-daemon.sh", filepath.Join(snapshot, "daemon")) //nolint:gosec // test helper builds snapshot daemon from repo script
+		command := exec.CommandContext(context.Background(), "../../../test/snapshot-daemon.sh", filepath.Join(snapshot, "daemon")) //nolint:gosec // G204: test helper builds snapshot daemon from repo script
 		command.Stderr = os.Stderr
 		output, err := command.Output()
 		if err != nil {
@@ -41,5 +41,5 @@ func TestMain(m *testing.M) {
 }
 
 func testCommand(ctx context.Context, args ...string) (*exec.Cmd, error) {
-	return exec.CommandContext(ctx, testDaemon, args...), nil //nolint:gosec // invokes test daemon binary built by TestMain
+	return exec.CommandContext(ctx, testDaemon, args...), nil //nolint:gosec // G204: invokes test daemon binary built by TestMain
 }

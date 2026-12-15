@@ -99,4 +99,4 @@ func WriteProblem(w http.ResponseWriter, status int, code, detail string) {
 
 // AttachmentToken is a well-formed ACP attachment capability: 32 bytes in
 // unpadded base64url, as the adapter generates.
-const AttachmentToken = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8" //nolint:gosec // deterministic test fixture token, not a real secret
+const AttachmentToken = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8" //nolint:gosec // G101: deterministic test fixture token, not a real secret
