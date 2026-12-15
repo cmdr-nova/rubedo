@@ -1713,11 +1713,13 @@ all web and terminal clients connected to the daemon. Press Enter or leave the
 field to save, or clear it to restore `albedo`.
 
 [`Settings.svelte`](../web/src/lib/Settings.svelte) owns the settings interface.
-The **extensions** directory lists enabled services and extensions with declared
-fields. Choose an entry to configure it, **manage extensions** to change which
-ones are enabled, or **all settings** to search every declaration. The client
-builds [settings panes](extensions.md#settings-panes) from the global inventory
-and field declarations. Use the
+Each board has its own settings window; opening settings reveals the current
+board's window instead of switching to another board's. The **extensions**
+directory lists enabled services and extensions with declared fields. Choose an
+entry to configure it, **manage extensions** to change which ones are enabled,
+or **all settings** to search every declaration. The client builds
+[settings panes](extensions.md#settings-panes) from the global inventory and
+field declarations. Use the
 [page heading](../web/src/lib/settings/SettingsHeading.svelte) to display them
 with their scope, the
 [settings pane](../web/src/lib/settings/SettingsPane.svelte) for vertical

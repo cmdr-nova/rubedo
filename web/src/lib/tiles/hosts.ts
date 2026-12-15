@@ -64,7 +64,7 @@ class Hosts {
   #maxKeptBoards = DEFAULT_KEPT_BOARDS;
   #keptBoards = new Map<string, (window: string) => boolean>();
   /** The slot showing each window, by window id: only one board is on screen at a time. */
-  #slots = new Map<string, HTMLElement>();
+  #slots = new Map<string, { board: string; slot: HTMLElement }>();
   /** Each host's last laid-out size, for parking one whose slot is already gone. */
   #sizes = new WeakMap<Element, [number, number]>();
   #sizer: ResizeObserver | null = null;
@@ -110,7 +110,7 @@ class Hosts {
       });
     }
     entry.slot = slot;
-    this.#slots.set(window, slot);
+    this.#slots.set(window, { board, slot });
     // A slot svelte is still building joins the page within the task; moved in
     // before that, the window would leave the page and lose its scroll.
     if (slot.isConnected || !entry.host.isConnected)
@@ -163,7 +163,7 @@ class Hosts {
 
   /** The slot is going; its window is parked, and unmounted next frame unless another slot claims it first. */
   release(board: string, window: string, slot: HTMLElement) {
-    if (this.#slots.get(window) === slot) this.#slots.delete(window);
+    if (this.#slots.get(window)?.slot === slot) this.#slots.delete(window);
     const entry = this.#entries.get(hostKey(board, window));
     if (!entry || entry.slot !== slot) return;
     // The parked window keeps the size it had, so nothing inside it reflows on the way to its next slot.
@@ -181,10 +181,11 @@ class Hosts {
     this.#sweep ||= requestAnimationFrame(() => this.#collect());
   }
 
-  /** The element `window` is shown in, while it is on screen. */
-  slot(window: string): HTMLElement | null {
-    const slot = this.#slots.get(window);
-    return slot?.isConnected ? slot : null;
+  /** The element `window` is shown in, while it is on screen; with `board`, only that board's slot. */
+  slot(window: string, board?: string): HTMLElement | null {
+    const shown = this.#slots.get(window);
+    if (!shown || (board !== undefined && shown.board !== board)) return null;
+    return shown.slot.isConnected ? shown.slot : null;
   }
 
   /** Keeps a parked window mounted. Independent reasons (a carry, a live settings draft) release only their own hold. */

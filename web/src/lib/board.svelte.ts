@@ -1138,7 +1138,7 @@ export class Board {
     this.#open({ id: 'usage', type: 'usage', data: {} }, USAGE.width);
   }
 
-  /** One settings window per board; the board collection reuses one on another board too. */
+  /** One settings window per board. */
   openSettings() {
     if (this.expanded && this.expanded !== 'settings') this.collapse();
     this.#open({ id: 'settings', type: 'settings', data: {} }, 940);
@@ -1148,7 +1148,7 @@ export class Board {
       .then(() =>
         requestAnimationFrame(() =>
           hosts
-            .slot('settings')
+            .slot('settings', this.id)
             ?.querySelector<HTMLElement>('[aria-current=page]')
             ?.focus({ preventScroll: true }),
         ),

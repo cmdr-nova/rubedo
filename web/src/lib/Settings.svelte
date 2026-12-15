@@ -32,7 +32,12 @@
   let {
     onclose,
     showHeader = false,
-  }: { onclose: () => void; showHeader?: boolean } = $props();
+    boardId = null,
+  }: {
+    onclose: () => void;
+    showHeader?: boolean;
+    boardId?: string | null;
+  } = $props();
   let confirmDisconnect = $state(false);
   let disconnectError = $state(false);
   async function disconnectBrowser() {
@@ -236,18 +241,18 @@
   }
 
   // Another surface (the palette) can ask to open Settings on a section.
+  // Only the target board's settings window (or the phone dialog) consumes it.
   $effect(() => {
-    if (settingsNav.request) {
-      const id = settingsNav.request;
-      const target = [
-        ...groups.flatMap((g) => g.sections),
-        ...extensionTools,
-        ...contributed,
-      ].find((s) => s.id === id);
-      if (!target && !inventoryReady) return;
-      choose(target?.id ?? 'extension-directory');
-      settingsNav.request = null;
-    }
+    const request = settingsNav.request;
+    if (!request || request.board !== boardId) return;
+    const target = [
+      ...groups.flatMap((g) => g.sections),
+      ...extensionTools,
+      ...contributed,
+    ].find((s) => s.id === request.section);
+    if (!target && !inventoryReady) return;
+    choose(target?.id ?? 'extension-directory');
+    settingsNav.request = null;
   });
 
   $effect(() => {

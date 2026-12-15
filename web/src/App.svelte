@@ -108,7 +108,11 @@
   let paletteStart = $state('');
   let settingsOpen = $state(false);
   function openSettings(section?: string) {
-    if (section) settingsNav.request = section;
+    if (section)
+      settingsNav.request = {
+        section,
+        board: layout.phone ? null : (boards.board?.id ?? null),
+      };
     if (layout.phone) settingsOpen = true;
     else boards.openSettings();
   }

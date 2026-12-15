@@ -20,8 +20,8 @@
     owner.guardClose(id, () => discarding || (view?.canClose() ?? true)),
   );
   $effect(() => {
-    // Keep just this singleton editor mounted while its board is hidden: drafts
-    // and in-flight saves are not serialized into the saved layout.
+    // Keep this board's settings editor mounted while its board is hidden:
+    // drafts and in-flight saves are not serialized into the saved layout.
     if (boardOf(owner.id)?.windows[id]) hosts.hold(owner.id, id, 'settings');
     else hosts.free(owner.id, id, 'settings');
   });
@@ -33,5 +33,5 @@
 </script>
 
 <WindowFrame {id} {selected} title="settings" canPopOut={false}>
-  <Settings bind:this={view} onclose={close} />
+  <Settings bind:this={view} onclose={close} boardId={owner.id} />
 </WindowFrame>

@@ -209,15 +209,9 @@ class Boards {
     this.openSession(session);
   }
 
-  /** Reveal the existing settings window on any board, including a closed board, before making one. */
+  /** Reveals the current board's own settings window, opening one if it has none. Each board has one. */
   openSettings() {
     layout.unfocus();
-    const existing = this.board?.windows.settings
-      ? this.board
-      : [...this.#boards.values()].find(
-          (board) => board.windows.settings?.type === 'settings',
-        );
-    if (existing) this.show(existing.id);
     this.board?.openSettings();
   }
 
