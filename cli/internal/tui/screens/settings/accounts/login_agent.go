@@ -57,7 +57,13 @@ var agentFields = []string{agentCommand, agentKind, agentEnv, agentFallback}
 
 // agentSignIn says where an agent's credentials come from, since no step
 // of the form asks for any.
-const agentSignIn = "The agent keeps its own sign-in, and albedo keeps no key or account for it. Saving asks the agent which models it has. One that is not signed in opens its sign-in in a browser on the daemon's machine. Write a secret the agent needs as KEY=$VAR, which the daemon reads from its own environment."
+const agentSignIn = "The agent keeps its own sign-in, and albedo keeps no key or account for it. Saving asks the agent which models it has. One that is not signed in opens its sign-in in a browser on the daemon's machine. " + agentSecrets
+
+// agentEditing is agentSignIn for a saved setup, whose form saves without
+// asking the agent anything.
+const agentEditing = "The agent keeps its own sign-in, and albedo keeps no key or account for it. The setup keeps its model, and the model picker lists what the agent has. " + agentSecrets
+
+const agentSecrets = "Write a secret the agent needs as KEY=$VAR, which the daemon reads from its own environment."
 
 // newAgentForm starts from agent, offering fallbacks as the profiles that
 // can send the session's own requests.
@@ -199,7 +205,11 @@ func (f *agentForm) view(width int, pick *terminalui.RowPick) []string {
 		}
 		return rows
 	}
-	return append(rows, widgets.PaneNote(agentSignIn, max(1, width-2))...)
+	note := agentSignIn
+	if f.Editing {
+		note = agentEditing
+	}
+	return append(rows, widgets.PaneNote(note, max(1, width-2))...)
 }
 
 // footer explains the focused field and lists the form's keys.
