@@ -232,8 +232,10 @@ Nothing a home saved for the extension is deleted or rewritten:
 
 A saved profile of the [`acp` extension](../extensions/acp/README.md) names an
 external agent in its [`agent` object](settings.md#agent-launch-on-a-profile).
-An agent reports its models and options only once it has opened a conversation,
-so two sources answer for a profile.
+An agent reports its models and options in the options of a conversation, so the
+daemon learns them when a turn opens one and when it
+[asks the agent](#asking-the-agent) without a turn. Two sources answer for a
+profile.
 
 ### What the agent reported
 
@@ -243,7 +245,7 @@ choices of its `thought_level` option under the model the conversation was on at
 the time. The [keeper](acp-client.md#the-agents-process) hands each
 `configOptions` it reads to `Spec.offered` before it sets anything, so a turn
 whose model the agent refuses still learns the list. `session_agent` records it
-with `offers.record`.
+with `offers.record`, and so does [`enquiry.ask`](#asking-the-agent).
 
 The record is one file per profile, `<home>/acp/models/<profile>.json`:
 
@@ -256,25 +258,75 @@ The record is one file per profile, `<home>/acp/models/<profile>.json`:
   as having learned nothing, since another command is another agent.
 - A renamed profile starts over, and a deleted one leaves its file behind.
 
-[`session_provider.agent_offers`](../apps/albedo/src/albedo/session/session_provider.gleam)
-is the one reader. It answers the recorded offers, or the profile's
-`agent.models` with no levels until a conversation has opened, and `None` for a
-profile no installed extension runs through an agent. Two callers use it:
+[`session_provider`](../apps/albedo/src/albedo/session/session_provider.gleam)
+holds the two readers. Both answer `None` for a profile no installed extension
+runs through an agent.
 
-- `GET /models?provider_profile=<name>`
-  ([`http_resources.catalogue_models`](../apps/albedo/src/albedo/http/http_resources.gleam)),
-  which the terminal `/model` picker and the web picker read. Each model is
-  named as the agent names it and carries no window, default effort or price,
-  because another catalog's facts for the same id belong to another provider.
-  Its efforts are the ones the profile accepts, cut to the levels the agent
-  listed for that model (`offers.efforts`). A model the agent listed no levels
-  for keeps all of them.
-- [`child_models`](../apps/albedo/src/albedo/session/child_models.gleam), so a
-  child or a switched session takes the profile's `model` or an id the agent
-  offers.
+- `agent_offers` answers the recorded offers, or the profile's `agent.models`
+  with no levels when nothing is recorded. It starts no agent.
+  [`child_models`](../apps/albedo/src/albedo/session/child_models.gleam) uses
+  it, so a child or a switched session takes the profile's `model` or an id the
+  agent offers, and resolving a model across every profile starts no program.
+- `asked_agent_offers` asks the agent first when nothing is recorded
+  ([asking the agent](#asking-the-agent)), within `ask_wait_ms` (20 s) and
+  without a sign-in, and falls back as `agent_offers` does.
+  `GET /models?provider_profile=<name>`
+  ([`http_resources.catalogue_models`](../apps/albedo/src/albedo/http/http_resources.gleam))
+  uses it, which the terminal `/model` picker and the web picker read. Each
+  model is named as the agent names it and carries no window, default effort or
+  price, because another catalog's facts for the same id belong to another
+  provider. Its efforts are the ones the profile accepts, cut to the levels the
+  agent listed for that model (`offers.efforts`). A model the agent listed no
+  levels for keeps all of them.
+
+`agent.models` is optional and written by hand. Nothing asks a person for it. It
+is what a picker lists while the agent cannot be asked: its program is missing,
+it is not signed in, or it did not answer in time.
 
 A thought level the agent names that is not one of Albedo's efforts cannot be
 chosen.
+
+### Asking the agent
+
+[`enquiry.ask`](../apps/albedo/src/albedo/acp_client/enquiry.gleam) learns what
+an agent offers without a turn:
+
+1. It starts a [keeper](acp-client.md#the-agents-process) of its own and opens a
+   scratch conversation (`keeper.scratch`) in `<home>/acp/enquiries`, with no
+   MCP server and no setting. The launch is the profile's, resolved by its
+   extension as for a turn, without the `--agent` definition a turn of an
+   `antigravity` profile adds. So an enquiry writes nothing under `~/.gemini`.
+2. The keeper hands the conversation's options to `offers.record`.
+3. It has the agent close the conversation (`keeper.dismiss`) and ends the agent
+   (`keeper.end`), which answers once the program was killed.
+
+No prompt is sent, so no model request is made and no `provider_requests` row is
+written. `agy` 1.5.30 answers in about two seconds. `agy` keeps the empty
+conversation in its own store, as it keeps every closed one.
+
+A caller chooses whether an agent that is not signed in is
+[asked to sign the person in](acp-client.md#signing-in). A model picker's read
+passes `sign_in.ByHand`, so a read never opens a browser.
+
+A setup form asks through `/agent-enquiries/{profile}`
+([`http_agent_enquiries`](../apps/albedo/src/albedo/http/http_agent_enquiries.gleam),
+[behavior](../docs/http-api-design.md#agent-enquiries)):
+
+- `settings.profile_with_agent` builds the profile as the form's `agent` patch
+  would save it, without saving.
+- `enquiry.begin` asks in a process of its own and keeps how far it got in the
+  ETS table `albedo_acp_client_enquiries`, by home and profile name: `Asking`,
+  `SigningIn`, `Answered`, `Failed` or `Cancelled`. It signs in through the
+  agent. A second `begin` for the same agent joins a running enquiry, and
+  `most_running` (4) bounds how many agents run at once.
+- `enquiry.cancel` kills the asking process. Its keeper ends with it and takes
+  the agent, and with the agent a sign-in it waits for.
+- What the agent answered is recorded under the name the form used. A profile
+  saved under another name is asked again by its first model list.
+
+A launch that cannot be resolved, such as a program that is not found, is a
+`Failed` enquiry with the reason a turn would give, so a form shows one kind of
+failure.
 
 ### What the extension answers
 

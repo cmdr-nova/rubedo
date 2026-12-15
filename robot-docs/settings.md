@@ -117,12 +117,15 @@ reads it into `profiles.Agent` on both `Provider` and `SavedProfile`, and
   names a variable of the daemon's own environment. `config.json` is not a
   secret store, so write a secret as a reference. A name holds ASCII letters,
   digits and underscores and does not start with a digit.
-- `mode` is the value of the agent's `mode` option. Without it the agent keeps
-  its own.
+- `mode` is the value of the agent's `mode` option, such as `plan` for `agy`. It
+  is optional and written by hand: no client asks for it, and a client that
+  saves the profile keeps it. Without it the agent keeps its own.
 - `flavor` accepts only `antigravity`, which marks Google's `agy acp`. Without
   it the agent is a generic one.
-- `models` lists the model ids the profile offers before its agent has reported
-  its own, up to 256. See [agent profiles](models.md#agent-profiles).
+- `models` lists up to 256 model ids. It is optional and written by hand: no
+  client asks for it, and a client that saves the profile keeps it. A model
+  picker lists it only while the agent cannot be asked for its own models. See
+  [agent profiles](models.md#agent-profiles).
 - `fallback` names another saved profile. It cannot be the profile's own name.
   The session's [requests outside a turn](acp-client.md#requests-outside-a-turn)
   go to it.
@@ -153,6 +156,12 @@ web clients set an agent up without a hand edit of `config.json`:
 
 A literal variable is saved in `config.json` and returned by `GET` as written.
 The clients say to write a secret as a reference.
+
+A form asks the agent which models it has before it saves.
+`PUT /agent-enquiries/{profile}` takes the same `agent` patch, and
+[`settings.profile_with_agent`](../apps/albedo/src/albedo/settings/settings.gleam)
+merges it as a save would, without saving. See
+[asking the agent](models.md#asking-the-agent).
 
 ### Profile renames and deletions
 

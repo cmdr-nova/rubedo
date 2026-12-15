@@ -3,8 +3,10 @@
 `"acp"` ([`extension.gleam`](src/albedo_ext_acp/extension.gleam), on by default)
 is the provider for saved profiles whose turns an external coding agent runs.
 The agent is any program that speaks the Agent Client Protocol over its stdio,
-such as Google's `agy acp`. It signs in by itself, so the extension holds no
-credential and has no sign-in.
+such as Google's `agy acp`. The agent keeps its own sign-in, so the extension
+holds no credential and has no sign-in of its own. The daemon asks an agent that
+is not signed in to sign the person in
+([signing in](../../robot-docs/acp-client.md#signing-in)).
 
 - **Requires**: `[]`
 - **Uses**: `[]`
@@ -25,7 +27,9 @@ models and efforts.
   `{"env": "VAR"}` reference from the daemon's environment. A profile without an
   `agent` object, a program that is not found, and a reference to an unset
   variable are errors that name what is missing.
-- The catalog lists the `agent.models` of every saved `acp` profile.
+- The catalog lists the `agent.models` of every saved `acp` profile, the ids a
+  person wrote by hand. Most profiles list none, since the clients ask the agent
+  instead ([asking the agent](../../robot-docs/models.md#asking-the-agent)).
   `ModelCatalog.list` receives the extension and an endpoint, not a profile, so
   two `acp` profiles for different agents list each other's ids. A lookup
   answers only for an id an `acp` profile lists or has as its `model`, with the

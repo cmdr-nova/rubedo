@@ -3,8 +3,11 @@
 Run a session's turns through an external coding agent that speaks the Agent
 Client Protocol (ACP) over its stdio, such as Google's `agy acp`.
 
-The `acp` extension is on by default. The agent signs in by itself. For `agy`,
-run `agy login` once in a terminal.
+The `acp` extension is on by default. The agent keeps its own sign-in, and
+Albedo holds no key or account for it. When the agent is not signed in, Albedo
+asks it to sign you in, and `agy` then opens its sign-in in a browser on the
+machine the daemon runs on. On a machine with no browser, run
+`agy login --no-browser` in a terminal there instead.
 
 The agent runs each turn of a session on the profile. Albedo keeps the session:
 its transcript, its python kernel, its inbox. The agent reaches Albedo's python
@@ -13,13 +16,24 @@ tool over MCP, and with `agy` it has no other tool.
 ## Add an agent profile
 
 In the terminal, open `/accounts` and choose **Coding agent**, then
-**Antigravity CLI** or **ACP agent**. Name the setup, fill in the form, press
-Ctrl+S, and pick the model new sessions start with. In the web client, open
-settings, then **providers**, and choose **Coding agent**. Both list a saved
-setup under **advanced**, where its **agent** form edits it.
+**Antigravity CLI** or **ACP agent**. In the web client, open settings, then
+**providers**, and choose **Coding agent**.
 
-The form holds the fields below. Its environment takes `KEY=value` or
-`KEY=$VAR`, which reads `VAR` from the daemon's environment.
+1. Name the setup, or keep the name it suggests.
+2. Check the form. **Antigravity CLI** is filled in already. **ACP agent** needs
+   the command that starts your agent. The environment and the fallback are
+   optional. The environment takes `KEY=value` or `KEY=$VAR`, which reads `VAR`
+   from the daemon's environment.
+3. Press Ctrl+S, or **continue** in the web client. Albedo starts the agent and
+   asks it which models it has. This sends no prompt and uses no model quota.
+4. If the agent is not signed in, finish the sign-in in the browser it opened.
+   The screen says so while it waits, for up to five minutes. Esc, or **back**,
+   gives up.
+5. Pick the model new sessions start with.
+
+If the agent cannot be asked, the form stays open and says why, with the command
+to run by hand. Both clients list a saved setup under **advanced**, where its
+**agent** form edits it.
 
 The same profile in `providers` in `config.json` in the Albedo home:
 
@@ -33,16 +47,6 @@ The same profile in `providers` in `config.json` in the Albedo home:
       "agent": {
         "command": ["agy", "acp"],
         "flavor": "antigravity",
-        "models": [
-          "gemini-4-neon",
-          "gemini-4-carbon",
-          "gemini-4-hydrogen",
-          "gemini-pro-orchestrator-neon",
-          "gemini-pro-orchestrator",
-          "gemini-pro-orchestrator-argon",
-          "claude-opus-5-5",
-          "claude-sonnet-5-5"
-        ],
         "fallback": "claude"
       }
     }
@@ -56,35 +60,44 @@ The same profile in `providers` in `config.json` in the Albedo home:
   `{ "env": "VAR" }`, which reads `VAR` from the daemon's environment when the
   agent starts. Write secrets as references. `config.json` is not a secret
   store.
-- **`mode`** is the agent's mode, such as `default` or `plan` for `agy`. Without
-  it the agent keeps its own.
 - **`flavor`** is `antigravity` for `agy`. Leave it out for any other agent.
-- **`models`** lists the model ids the picker offers before the agent has run.
-  Without it the picker has no list for the profile until the agent's first
-  turn.
 - **`fallback`** names another profile of yours, which must be an ordinary
   provider profile. Titles and side questions use it, with its own model.
   Without one a session on the profile gets no generated title, and a side
   question fails.
 
+Two more fields are optional and only written by hand. No form asks for them,
+and saving a form keeps them:
+
+- **`mode`** sets the agent's own permission mode for its own tools, such as
+  `default`, `accept-edits`, `auto` or `plan` for `agy`. Without it the agent
+  keeps its own. With `agy` Albedo replaces the agent's tools with its python
+  tool, so the mode changes little there.
+- **`models`** lists model ids for the picker to show while the agent cannot be
+  asked for its own, for example while it is signed out.
+
 ## Choose a model and reasoning effort
 
-An agent says which models it has when it opens its first conversation. From
-then on the model picker (`/model`, or the picker under the composer in the web
-client) lists the agent's own models under the names it gives them, and each
-model offers the thinking levels the agent listed for it. Albedo remembers the
-list for the profile across restarts. Before the first turn the picker lists the
-profile's `models`.
+Albedo asks the agent which models it has when you set the profile up, and again
+whenever it has no list for the profile, such as after you changed its command.
+The model picker (`/model`, or the picker under the composer in the web client)
+lists the agent's own models under the names it gives them, and each model
+offers the thinking levels the agent listed for it. Albedo remembers the list
+for the profile across restarts. Opening the picker never starts a sign-in.
+While the agent is signed out the picker lists the profile's `models`, if you
+wrote any.
 
 Reasoning effort is `low`, `medium`, `high`, or `xhigh`, which the agent takes
 as its thinking level. Leave effort on automatic to keep the agent's own level.
 
 ## What a session on an agent profile does
 
-- The first turn starts the agent and opens a conversation in it. Later turns
-  use the same process and conversation. A session that already has history
-  gives it to a new conversation ahead of the first prompt, as text with the
-  pictures and clips the agent takes.
+- The first turn starts the agent and opens a conversation in it. If the agent
+  is not signed in, the turn asks it to sign you in, says so in the session, and
+  goes on once you finished in the browser. Stopping the turn gives the sign-in
+  up. Later turns use the same process and conversation. A session that already
+  has history gives it to a new conversation ahead of the first prompt, as text
+  with the pictures and clips the agent takes.
 - The agent is ended when the session unloads or closes. Its next turn starts
   the agent again and resumes the conversation when the agent can.
 - Changing the session's model or effort changes the agent's options at the next
@@ -125,10 +138,11 @@ Albedo used to reach Gemini through an `antigravity` extension that signed in as
 Google's Antigravity IDE. Google acts against that sign-in, so the extension is
 gone, and `agy` takes its place:
 
-1. Install the Antigravity CLI and run `agy login` once in a terminal. Albedo
-   does not sign in for it and holds no Google credential.
+1. Install the Antigravity CLI. Albedo holds no Google credential: `agy` keeps
+   its own sign-in.
 2. Add a **Coding agent** setup for **Antigravity CLI**, as
-   [above](#add-an-agent-profile), and pick its model.
+   [above](#add-an-agent-profile), sign in when `agy` opens its page, and pick
+   its model.
 3. Move a session with `/model`, which lists the new profile's models.
 
 A profile saved for the old extension stays in `config.json` and its sign-in in

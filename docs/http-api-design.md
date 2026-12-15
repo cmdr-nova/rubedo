@@ -51,18 +51,18 @@ including routes not shown here.
 [`server.gleam`](../apps/albedo/src/albedo/lifecycle/server.gleam) dispatches
 core requests, while extensions dispatch their own services.
 
-| Resource family                                                                    | Behavior in this guide                                                                               |
-| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `/server`, `/server/shutdown`                                                      | [Readiness and instance-targeted shutdown](#server-identity-and-shutdown).                           |
-| `/settings`, `/storage`, `/usage`                                                  | [Shared settings and accounting](#server-settings-and-storage).                                      |
-| `/sessions` and `/sessions/{session_id}`                                           | [Browsing, creation, configuration, deletion, and input](http-sessions.md).                          |
-| `/sessions/{session_id}/shell-commands/{command_id}`                               | [Human shell commands](http-sessions.md#human-shell-commands), stop, and output reads.               |
-| `/sessions/{session_id}/side-questions/{question_id}`                              | [Side questions](http-sessions.md#side-questions) and cancellation.                                  |
-| Session history and active-output resources                                        | [Durable content](#durable-history) and [unfinished-output recovery](http-streams.md#session-watch). |
-| Session context, catalog, reload, kernel, and compaction resources                 | [Observation and runtime changes](#history-context-catalogs-and-runtime).                            |
-| `/models`, `/workspaces`, `/hosts`, and session file and checkout-change resources | [Models and workspace observations](#models-workspaces-hosts-and-provider-login).                    |
-| `/auth` and its login and account resources                                        | [Provider login](#models-workspaces-hosts-and-provider-login).                                       |
-| `/extensions/{extension_name}`                                                     | [Extension-owned operations](http-extensions.md).                                                    |
+| Resource family                                                                                                  | Behavior in this guide                                                                               |
+| ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `/server`, `/server/shutdown`                                                                                    | [Readiness and instance-targeted shutdown](#server-identity-and-shutdown).                           |
+| `/settings`, `/storage`, `/usage`                                                                                | [Shared settings and accounting](#server-settings-and-storage).                                      |
+| `/sessions` and `/sessions/{session_id}`                                                                         | [Browsing, creation, configuration, deletion, and input](http-sessions.md).                          |
+| `/sessions/{session_id}/shell-commands/{command_id}`                                                             | [Human shell commands](http-sessions.md#human-shell-commands), stop, and output reads.               |
+| `/sessions/{session_id}/side-questions/{question_id}`                                                            | [Side questions](http-sessions.md#side-questions) and cancellation.                                  |
+| Session history and active-output resources                                                                      | [Durable content](#durable-history) and [unfinished-output recovery](http-streams.md#session-watch). |
+| Session context, catalog, reload, kernel, and compaction resources                                               | [Observation and runtime changes](#history-context-catalogs-and-runtime).                            |
+| `/models`, `/agent-enquiries/{profile}`, `/workspaces`, `/hosts`, and session file and checkout-change resources | [Models and workspace observations](#models-workspaces-hosts-and-provider-login).                    |
+| `/auth` and its login and account resources                                                                      | [Provider login](#models-workspaces-hosts-and-provider-login).                                       |
+| `/extensions/{extension_name}`                                                                                   | [Extension-owned operations](http-extensions.md).                                                    |
 
 Session creation uses the `SessionCreationRequest` union in OpenAPI. History
 kinds come from `HistoryEntry`, and published event variants come from
@@ -657,10 +657,44 @@ code.
 
 For a profile whose turns an external agent runs, the list is what that agent
 last reported: its models under its own names, each with the reasoning levels
-the agent listed for it. Until the agent has opened a conversation the list is
-the ids the profile's `agent.models` names. No limit, default effort or price is
-known for such a model, so those stay `null`. See
-[agent profiles](../robot-docs/models.md#agent-profiles).
+the agent listed for it. When nothing it reported is kept, the read starts the
+agent and asks it, which takes about two seconds for `agy` and at most 20. It
+sends no prompt and never has the agent sign anyone in. An agent that cannot be
+asked leaves the ids the profile's `agent.models` names by hand, which may be
+none. No limit, default effort or price is known for such a model, so those stay
+`null`. See [agent profiles](../robot-docs/models.md#agent-profiles).
+
+### Agent enquiries
+
+`PUT /agent-enquiries/{profile}` asks the agent of a profile which models it
+has, for a setup form that has not saved the profile yet. The body's `agent` is
+the change a `providers` settings patch would save, and `extension` names the
+extension of a profile that is not saved. Without `agent` the saved profile is
+asked again. The daemon starts the agent, opens one conversation with no prompt
+and no MCP server, keeps what it reported for `GET /models`, and ends the agent.
+It saves no settings and makes no model request.
+
+The enquiry is named by the profile, so there is at most one per profile:
+
+- A `PUT` for the agent an enquiry is already asking joins it. Any other `PUT`
+  replaces what was there: a running enquiry is given up, and a finished one is
+  asked again.
+- `GET` reads its `state`: `asking`, `signing_in`, `answered`, `failed` or
+  `cancelled`. Poll it while it is `asking` or `signing_in`.
+- `signing_in` means the agent wants a sign-in and was asked to provide one,
+  which opens a browser on the daemon's machine. `message` says where to finish.
+  The person has five minutes.
+- `failed` carries the reason in `message`, with what to run by hand when the
+  agent's own sign-in did not work. A program that is not found or an unset
+  environment reference fails the enquiry the same way.
+- `DELETE` gives a running enquiry up, which ends the agent and its sign-in. It
+  is idempotent, and a finished enquiry keeps its state.
+
+Enquiries live in memory. A daemon restart forgets them, and `GET` then returns
+`404 enquiry_not_found`. At most four run at once, and a fifth `PUT` is
+`429 too_many_enquiries`. A `PUT` whose response was lost can be repeated: it
+joins the running enquiry or asks again, and neither spends model quota.
+Capability `agent_enquiries: 1` covers the three operations.
 
 ### Workspaces, files, and checkout changes
 

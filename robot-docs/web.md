@@ -1827,14 +1827,27 @@ not show profile or provider wording outside **Advanced**.
 **Coding agent**, beside the services not yet connected, opens the same wizard
 with only the [external agents](acp-client.md) a setup can start (`agentForms`
 in `providers.ts`). An agent option replaces the key step with
-[`AgentForm.svelte`](../web/src/lib/settings/AgentForm.svelte) and picks the
-first model among the ids the form lists, since an agent's own list is known
-only once it has run. Under **Advanced** a setup with an agent shows the form in
-place of its accounts, key and endpoint.
+[`AgentForm.svelte`](../web/src/lib/settings/AgentForm.svelte), which asks for
+the command, the kind of agent, the environment and the fallback. Under
+**Advanced** a setup with an agent shows the form in place of its accounts, key
+and endpoint.
+
+**continue** has the daemon [ask the agent](models.md#asking-the-agent) for its
+models (`ConnectFlow.toModel` in
+[`connect.svelte.ts`](../web/src/lib/settings/connect.svelte.ts)). The wizard
+says the agent is being asked and reads the enquiry again every 700 ms. While
+the agent waits for a sign-in it shows what the daemon says. An answer fills the
+model step's list with the agent's models under the agent's names. An agent that
+could not be asked puts the form back with the daemon's reason. **back**,
+choosing another provider and closing the wizard each start a new attempt, which
+gives a running enquiry up with `DELETE` and drops its late reply.
+[`connect.test.mjs`](../web/scripts/connect.test.mjs) verifies both.
+
 [`agent.ts`](../web/src/lib/settings/agent.ts) turns the form into the
 [`agent` patch](settings.md#agent-launch-on-a-profile) and back: it splits the
 command without a shell, reads `KEY=$VAR` as a reference, and clears a saved
-variable the form no longer names.
+variable the form no longer names. The patch names neither `mode` nor `models`,
+so a save keeps what a person wrote of them by hand.
 [`agent.test.mjs`](../web/scripts/agent.test.mjs) verifies those rules.
 
 Rotation is configured per service in the UI, while the daemon stores it per

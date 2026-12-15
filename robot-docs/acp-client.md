@@ -22,6 +22,8 @@ the daemon means an editor-attached session.
 | [`keeper`](../apps/albedo/src/albedo/acp_client/keeper.gleam)                        | One session's agent across turns: its process, its conversation and its settings        |
 | [`options`](../apps/albedo/src/albedo/acp_client/options.gleam)                      | Which `session/set_config_option` requests a conversation needs                         |
 | [`offers`](../apps/albedo/src/albedo/acp_client/offers.gleam)                        | The models and thought levels an agent reported, kept by profile                        |
+| [`enquiry`](../apps/albedo/src/albedo/acp_client/enquiry.gleam)                      | Asking an agent what it offers without a turn, and the enquiries a setup form follows   |
+| [`sign_in`](../apps/albedo/src/albedo/acp_client/sign_in.gleam)                      | Whether an agent is asked to sign a person in, and what to run by hand                  |
 | [`agent_file`](../apps/albedo/src/albedo/acp_client/agent_file.gleam)                | The agent definition Antigravity is launched with, and its manifest entry               |
 | [`prompt`](../apps/albedo/src/albedo/acp_client/prompt.gleam)                        | A turn's prompt blocks, and the earlier conversation as text                            |
 | [`driver`](../apps/albedo/src/albedo/acp_client/driver.gleam)                        | One turn: stored rows, live output, python calls, steering, permission answers, stop    |
@@ -88,7 +90,10 @@ Each turn's worker calls `keeper.open(keeper, spec)`. The keeper then:
    process was first given. `agy` keeps a server's name for the first address it
    came with and gives a second address a name of its own, such as
    `albedo_f83fbe07`, which the instructions do not name, so a conversation that
-   replaced a folded one could not call python.
+   replaced a folded one could not call python. An agent that refuses to resume
+   or open a conversation until someone has signed in is
+   [asked to sign the person in](#signing-in), and is sent the request once
+   more.
 6. Hands the options the agent reported for the conversation to `spec.offered`,
    which records [what the agent offers](models.md#what-the-agent-reported) for
    the profile. This comes before any setting is sent, so a turn whose model the
@@ -111,6 +116,43 @@ While the keeper readies the agent it refuses the agent's requests and drops its
 notifications. After a turn the agent's events still go to that turn's worker,
 which is gone, so they are dropped until the next `open` takes them back. A
 request the agent makes between turns is therefore not answered.
+
+### Signing in
+
+An agent signs in by itself and keeps its own credential. One that is not signed
+in refuses `session/new` and `session/resume` with the protocol's
+`auth_required` error (`-32000`, `wire.auth_required`). `keeper.admitted` then
+follows `Spec.sign_in`
+([`sign_in.SignIn`](../apps/albedo/src/albedo/acp_client/sign_in.gleam)):
+
+- `ThroughAgent` sends `authenticate` with the first id of the `authMethods` the
+  agent advertised in its greeting, and tells `waiting` that it did. `agy` then
+  opens its sign-in in a browser on the daemon's machine and answers once the
+  person finished. The keeper waits `patience_ms` for that, five minutes
+  (`sign_in.patience_ms`) for a turn and for a setup form. It then sends the
+  refused request again, once.
+- `ByHand` sends nothing, so nothing opens a browser. A model picker's read of
+  the agent's models uses it.
+
+Every failure ends with `advice`, what to run by hand: for an `antigravity`
+profile `agy login`, or `agy login --no-browser` on a machine with no browser,
+and for any other agent its own sign-in command (`sign_in.advice`). That covers
+an agent that advertises no way to sign in, a sign-in the agent refused, one
+nobody finished in time, and an agent that still refuses after a sign-in.
+
+A turn says it is waiting with a note in the session (`sign_in.waiting`), which
+names the browser and the command. The wait is the only one in the keeper that a
+person ends:
+
+- A worker whose turn is stopped tells the keeper so (the keeper's `asked` sends
+  the worker's pid on its `stops` subject), and the keeper watches for the
+  worker's exit as well, since a killed worker says nothing.
+- An enquiry that is given up kills the process that owns its keeper.
+
+Either ends the agent's program, because the keeper has no other way to end an
+`authenticate` it sent, and the sign-in page `agy` serves goes with the program.
+The next turn starts a new agent. A sign-in that timed out ends the agent the
+same way.
 
 ### Reports of an earlier prompt
 
@@ -499,12 +541,15 @@ and settings as for a model's session:
 
 - **Setup.** The terminal's `/accounts` and the web client's providers page
   create and edit an agent profile through the
-  [`providers` settings](settings.md#agent-launch-on-a-profile). See the
+  [`providers` settings](settings.md#agent-launch-on-a-profile). A new setup
+  [asks the agent](models.md#asking-the-agent) for its models before it is
+  saved, signing the person in through the agent when it wants that. See the
   [terminal accounts screen](tui.md#accounts) and the
   [web accounts page](web.md#accounts-rotation-and-sign-in).
 - **Model picker.** `GET /models?provider_profile=<name>` answers
   [what the agent reported](models.md#what-the-agent-reported), so both pickers
-  list the agent's own models and each model's levels.
+  list the agent's own models and each model's levels. It asks the agent when
+  nothing was reported yet.
 - **Tool calls.** A call of the agent's own tool is a tool row under the agent's
   name for it, with the agent's `title` and a `failed` status when the agent
   said so. The terminal shows the title beside the name (`toolSummary` and
@@ -537,9 +582,16 @@ process and resumes the saved conversation.
 
 1. Add an agent profile to a private home, as the
    [guide](../extensions/acp/guide.md) shows.
-2. Start a daemon on that home and submit a turn that needs python.
-3. Read the transcript: the user row, a `python` call, its result, and the
+2. Start a daemon on that home and read `GET /models?provider_profile=<name>`.
+   It lists the agent's models before any turn.
+3. Submit a turn that needs python.
+4. Read the transcript: the user row, a `python` call, its result, and the
    agent's answer.
+
+To see the sign-in without signing `agy` out, give the profile's agent an `env`
+with `HOME` set to an empty directory and `PATH` starting with a directory that
+holds a script named `open` which only records its arguments. `agy` then finds
+no sign-in and runs that `open` with its onboarding address.
 
 [`acp_probe`](../apps/albedo/test/albedo/manual/acp_probe.gleam) and
 [`acp_turn_probe`](../apps/albedo/test/albedo/manual/acp_turn_probe.gleam) run

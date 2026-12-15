@@ -279,17 +279,33 @@ agent**. In `/accounts`, **tool sign-ins** opens service accounts when a service
 is available.
 
 **Coding agent** lists the [external agents](acp-client.md) a setup can start:
-**Antigravity CLI**, which starts from `agy acp` and the model ids in
-`agyModels`, and **ACP agent** for any other program. Both are `customProviders`
-rows with an `Agent`, so they ask for a name and then open
-[`agentForm`](../cli/internal/tui/login_agent.go) (`StepAgent`) instead of an
-endpoint and a key. The form holds the profile's whole
-[`agent` object](settings.md#agent-launch-on-a-profile) on one screen. Ctrl+S
-checks it. A new setup then asks for its model, among the ids the form lists or
-typed when it lists none, and is saved with it. An edited setup is saved as the
-form stands. No step signs in, and the form says the agent does that itself. The
-setups list shows the same two rows under **coding agents**, and editing a saved
-agent setup reopens the form.
+**Antigravity CLI**, which starts from `agy acp`, and **ACP agent** for any
+other program. Both are `customProviders` rows with an `Agent`, so they ask for
+a name and then open [`agentForm`](../cli/internal/tui/login_agent.go)
+(`StepAgent`) instead of an endpoint and a key. The form holds the command, the
+kind of agent, the environment and the fallback of the profile's
+[`agent` object](settings.md#agent-launch-on-a-profile). It has no field for
+`mode` or `models`: the form carries what the profile holds of them and saves
+them back unchanged.
+
+Ctrl+S checks the form. A new setup then has the daemon
+[ask the agent](models.md#asking-the-agent) for its models (`askAgentModel`,
+`daemon.BeginAgentEnquiry`):
+
+1. The screen says the agent is being asked, and reads the enquiry again every
+   `signInPollInterval`. While the agent waits for a sign-in it shows what the
+   daemon says, which is where to finish.
+2. An answer lists the agent's models, under the names the agent gives them, and
+   the setup is saved with the one picked.
+3. An agent that could not be asked puts the form back with the daemon's reason
+   under its fields, which says what to run by hand.
+
+Esc while the agent is asked goes back to the form and gives the enquiry up
+(`daemon.CancelAgentEnquiry`), and so does closing the screen. A reply for an
+enquiry that was left is dropped by its page generation. An edited setup is
+saved as the form stands and asks the agent nothing. The setups list shows the
+same two rows under **coding agents**, and editing a saved agent setup reopens
+the form.
 
 Press Enter to start sign-in or renew an account that needs it. The row stays in
 its section while sign-in runs. For a device grant, confirm the displayed code

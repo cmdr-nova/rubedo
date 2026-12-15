@@ -5504,18 +5504,18 @@ paths:
         '503':
           $ref: '#/components/responses/Problem503'
       description:
-        'Starts the agent the profile would run with this request''s `agent`
+        "Starts the agent the profile would run with this request's `agent`
         change saved, opens one conversation without a prompt, keeps the models
         and reasoning levels it reported for GET /models, and ends the agent.
-        Nothing is saved to settings and no model request is made. An agent
-        that is not signed in is asked to sign the person in, which opens a
-        browser on the daemon''s machine: state is then `signing_in` until they
-        finish, for at most five minutes. An enquiry already running for the
-        same profile and agent is joined; any other is replaced. 404
-        `profile_not_found` when the profile is not saved and the request
-        names no extension or agent, 409 `not_an_agent_profile` when its
-        extension runs no agent, 429 `too_many_enquiries` while four others
-        run. Requires capability `agent_enquiries: 1`.'
+        Nothing is saved to settings and no model request is made. An agent that
+        is not signed in is asked to sign the person in, which opens a browser
+        on the daemon's machine: state is then `signing_in` until they finish,
+        for at most five minutes. An enquiry already running for the same
+        profile and agent is joined; any other is replaced. 404
+        `profile_not_found` when the profile is not saved and the request names
+        no extension or agent, 409 `not_an_agent_profile` when its extension
+        runs no agent, 429 `too_many_enquiries` while four others run. Requires
+        capability `agent_enquiries: 1`."
       parameters:
         - name: profile
           in: path
@@ -5597,8 +5597,7 @@ paths:
           $ref: '#/components/responses/Problem503'
       description:
         'Ends the agent a running enquiry started, and with it a sign-in the
-        agent waits for. Idempotent. Requires capability `agent_enquiries:
-        1`.'
+        agent waits for. Idempotent. Requires capability `agent_enquiries: 1`.'
       parameters:
         - name: profile
           in: path
@@ -12916,7 +12915,8 @@ components:
               maxLength: 512
             - type: 'null'
           description:
-            The agent's mode option, written by hand. Null keeps the agent's own.
+            The agent's mode option, written by hand. Null keeps the agent's
+            own.
         flavor:
           anyOf:
             - type: string
@@ -12948,10 +12948,9 @@ components:
       type: object
       description:
         Which agent to ask. Without `agent`, the saved profile's. With it, the
-        agent the profile would hold once a providers settings patch saved
-        that change, so a form asks before it saves. `extension` names the
-        extension of a profile that is not saved yet; a saved profile keeps
-        its own.
+        agent the profile would hold once a providers settings patch saved that
+        change, so a form asks before it saves. `extension` names the extension
+        of a profile that is not saved yet; a saved profile keeps its own.
       properties:
         extension:
           $ref: '#/components/schemas/ID'
