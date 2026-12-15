@@ -258,12 +258,10 @@
     {/if}
   {:else if flow.step === 'model' && flow.option && flow.asking}
     <div class="grid" role="status">
-      <p>
-        Asking <code>{flow.agent?.command}</code> which models it has…
-      </p>
+      <p>Asking {flow.agent?.command} which models it has…</p>
       {#if flow.asking.message}<p class="waiting">{flow.asking.message}</p>{/if}
       <div class="actions">
-        <button type="button" onclick={() => flow.stopAsking()}>cancel</button>
+        <button type="button" onclick={() => flow.stopAsking()}>back</button>
       </div>
     </div>
   {:else if flow.step === 'model' && flow.option}

@@ -99,7 +99,7 @@ func init() {
 			{ID: "gemini-4-neon", Name: "Gemini 4 Neon"}, {ID: "gemini-4-carbon", Name: "Gemini 4 Carbon"}, {ID: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen"},
 			{ID: "gemini-pro-orchestrator", Name: "Gemini Pro Orchestrator"}, {ID: "claude-opus-5-5", Name: "Claude Opus 5.5"}, {ID: "claude-sonnet-5-5", Name: "Claude Sonnet 5.5"},
 		}})},
-		tuishots.State{Name: "agent-unasked", View: agentEnquiryShot(daemon.AgentEnquiry{State: "failed", Message: "the agent's sign-in failed: Sign-in was cancelled.. Run `agy login` in a terminal on the daemon's machine, or `agy login --no-browser` when that machine has no browser."})},
+		tuishots.State{Name: "agent-unasked", View: agentEnquiryShot(daemon.AgentEnquiry{State: "failed", Message: "the agent's sign-in failed: Sign-in was cancelled. Run `agy login` in a terminal on the daemon's machine, or `agy login --no-browser` when that machine has no browser."})},
 		tuishots.State{Name: "agent-profile-pane", View: loginShot(func(m *Model) {
 			agentProfile(m)
 			m.buildChoosePicker()
