@@ -219,6 +219,16 @@ export function readPalette(value: unknown, mode: Mode): Palette {
 
 const DEFAULT_SESSION_FILTER = '-is:worktree -is:empty';
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function readTheme(value: unknown): Theme {
+  return value === 'light' || value === 'dark' || value === 'system'
+    ? value
+    : 'system';
+}
+
 function load(): Saved {
   const fallback: Saved = {
     theme: 'system',
@@ -244,16 +254,12 @@ function load(): Saved {
     text: { ...TEXT_DEFAULTS },
   };
   try {
-    const saved = (readCookie() ??
-      JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')) as Record<
-      string,
-      any
-    > | null;
-    if (saved) {
+    const saved: unknown =
+      readCookie() ?? JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
+    if (isRecord(saved)) {
+      const palettes = isRecord(saved.palettes) ? saved.palettes : undefined;
       return {
-        theme: ['system', 'light', 'dark'].includes(saved.theme)
-          ? saved.theme
-          : 'system',
+        theme: readTheme(saved.theme),
         dots: saved.dots !== false,
         canvasOnPhone: saved.canvasOnPhone === true,
         tiledBoards: saved.tiledBoards === true,
@@ -275,8 +281,8 @@ function load(): Saved {
         blinkCursor: saved.blinkCursor !== false,
         keptBoards: readKeptBoards(saved.keptBoards),
         palettes: {
-          light: readPalette(saved.palettes?.light, 'light'),
-          dark: readPalette(saved.palettes?.dark, 'dark'),
+          light: readPalette(palettes?.light, 'light'),
+          dark: readPalette(palettes?.dark, 'dark'),
         },
         fonts: readFonts(saved.fonts),
         text: readText(saved.text),
@@ -284,12 +290,12 @@ function load(): Saved {
     }
     // Earlier versions' theme and dots carry over; their colours give way to madoromi.
     for (const key of EARLIER_KEYS) {
-      const earlier = JSON.parse(localStorage.getItem(key) ?? 'null');
+      const earlier: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
       localStorage.removeItem(key);
-      if (earlier)
+      if (isRecord(earlier))
         return {
           ...fallback,
-          theme: earlier.theme ?? 'system',
+          theme: readTheme(earlier.theme),
           dots: earlier.dots !== false,
         };
     }

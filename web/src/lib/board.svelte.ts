@@ -487,21 +487,42 @@ export function everyBoard(): Board[] {
   return [...all.values()];
 }
 
-function read(key: string): any {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function read(key: string): Record<string, unknown> | null {
   try {
-    return JSON.parse(localStorage.getItem(key) ?? '');
+    const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? '');
+    return isRecord(parsed) ? parsed : null;
   } catch {
     return null;
   }
 }
 
+type LegacyNode = Window & {
+  position?: { x: number; y: number };
+  width?: number;
+  height?: number;
+};
+
+type LegacyPlaced = Placed & { name?: string };
+
+function isViewport(value: unknown): value is Viewport {
+  return (
+    isRecord(value) &&
+    typeof value.x === 'number' &&
+    typeof value.y === 'number' &&
+    typeof value.zoom === 'number' &&
+    !!value.zoom
+  );
+}
+
 /** A board saved before layouts: one canvas, its windows where they sat. */
-function fromCanvas(saved: any): Saved {
-  const nodes: (Window & {
-    position?: { x: number; y: number };
-    width?: number;
-    height?: number;
-  })[] = Array.isArray(saved?.nodes) ? saved.nodes : [];
+function fromCanvas(saved: Record<string, unknown> | null): Saved {
+  const nodes: LegacyNode[] = Array.isArray(saved?.nodes)
+    ? (saved.nodes as LegacyNode[])
+    : [];
   const windows: Record<string, Window> = {};
   const children: Placed[] = [];
   nodes.forEach((node, at) => {
@@ -522,7 +543,10 @@ function fromCanvas(saved: any): Saved {
   });
   return {
     windows,
-    root: emptyCanvas(children, saved?.viewport?.zoom ? saved.viewport : VIEW),
+    root: emptyCanvas(
+      children,
+      isViewport(saved?.viewport) ? saved.viewport : VIEW,
+    ),
     floats: [],
     left: null,
     away: {},
@@ -530,9 +554,9 @@ function fromCanvas(saved: any): Saved {
 }
 
 /** A tree saved before tiles had names: a group's name was on its place on the canvas, and tabs held windows and named the shown one. */
-function named(tile: any): Tile {
+function named(tile: Tile): Tile {
   if (tile?.kind === 'canvas' && Array.isArray(tile.children)) {
-    for (const placed of tile.children) {
+    for (const placed of tile.children as LegacyPlaced[]) {
       if (placed?.name !== undefined && placed.tile)
         placed.tile.name ??= placed.name;
       delete placed?.name;
@@ -543,24 +567,29 @@ function named(tile: any): Tile {
     Array.isArray(tile.children)
   ) {
     tile.children.forEach(named);
-    const shown =
-      tile.kind === 'tabs' &&
-      tile.children.find(
-        (child: any) => child?.kind === 'leaf' && child.window === tile.active,
+    if (tile.kind === 'tabs') {
+      const shown = tile.children.find(
+        (child) => child?.kind === 'leaf' && child.window === tile.active,
       );
-    if (shown) tile.active = shown.id;
+      if (shown) tile.active = shown.id;
+    }
   }
   return tile;
 }
 
 function load(id: string): Saved {
   const saved = read(`albedo.board.v3:${id}`);
-  if (!saved?.root?.kind || typeof saved.windows !== 'object')
+  if (
+    !saved ||
+    !isRecord(saved.root) ||
+    typeof saved.root.kind !== 'string' ||
+    !isRecord(saved.windows)
+  )
     return fromCanvas(read(`albedo.board.v2:${id}`));
   const windows: Record<string, Window> = {};
   for (const window of Object.values(saved.windows as Record<string, Window>))
     if (window?.id) windows[window.id] = cleaned(window);
-  let root: Tile = named(saved.root);
+  let root: Tile = named(saved.root as Tile);
   for (const missing of windowsIn(root).filter((window) => !windows[window]))
     root = removeWindow(root, missing);
   if (!valid(root))
@@ -575,9 +604,9 @@ function load(id: string): Saved {
       })),
     );
   const floats: Float[] = (
-    Array.isArray(saved.floats) ? saved.floats : []
+    Array.isArray(saved.floats) ? (saved.floats as Float[]) : []
   ).filter(
-    (float: Float) =>
+    (float) =>
       float?.tile?.kind === 'leaf' &&
       windows[float.tile.window] &&
       !pathTo(root, float.tile.window),
@@ -602,15 +631,22 @@ function load(id: string): Saved {
   for (const window of Object.keys(windows))
     if (!shown.has(window)) delete windows[window];
   const left =
-    saved.left?.canvas?.kind === 'canvas' && saved.left.tiled?.kind
+    isRecord(saved.left) &&
+    isRecord(saved.left.canvas) &&
+    saved.left.canvas.kind === 'canvas' &&
+    isRecord(saved.left.tiled) &&
+    typeof saved.left.tiled.kind === 'string'
       ? {
-          canvas: named(saved.left.canvas) as Canvas,
-          tiled: named(saved.left.tiled),
+          canvas: named(saved.left.canvas as Canvas) as Canvas,
+          tiled: named(saved.left.tiled as Tile),
         }
       : null;
   const away: Record<string, Away> = {};
   for (const [id, gone] of Object.entries(
-    (saved.away ?? {}) as Record<string, Away & { window?: Window }>,
+    (isRecord(saved.away) ? saved.away : {}) as Record<
+      string,
+      Away & { window?: Window }
+    >,
   )) {
     const root = gone?.root?.kind ? gone.root : undefined;
     // Saved when only a window popped out, as `window`.
