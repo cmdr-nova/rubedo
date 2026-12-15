@@ -169,12 +169,19 @@ def _check_page_links(
     page: Path, generated_api_ref: Path, problems: list[str]
 ) -> set[Path]:
     label = str(page.relative_to(ROOT))
+    bundled_skills = (ROOT / "apps/albedo/priv/skills").resolve()
+    in_bundled_skills = page.resolve().is_relative_to(bundled_skills)
     links = set()
     for target, anchor in re.findall(r"\]\(([^)#\s]*)(?:#([^)\s]*))?\)", prose(page)):
         if re.match(r"[a-z]+:", target):
             continue
         file = (page.parent / target).resolve() if target else page.resolve()
         links.add(file)
+        if in_bundled_skills and not file.is_relative_to(bundled_skills):
+            problems.append(
+                f"{label}: link to {target} escapes apps/albedo/priv/skills/"
+            )
+            continue
         if file == generated_api_ref:
             continue
         if not file.exists():

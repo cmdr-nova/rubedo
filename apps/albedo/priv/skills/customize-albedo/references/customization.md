@@ -69,8 +69,7 @@ directly to `agents.self.spawn(..., prompts=value)` or
 `agents.start(..., prompts=value)`. `prompts.compose` adds ordered instruction
 text. Agent creation does not look up a persona ID or infer model and effort
 defaults from the value. Assistant display attribution uses a separate
-`assistant_name` argument. A source label is not an identity instruction. See
-[prompt values](../../../../../../robot-docs/prompts.md).
+`assistant_name` argument. A source label is not an identity instruction.
 
 For example, save `.albedo/personas/reviewer.md`:
 
