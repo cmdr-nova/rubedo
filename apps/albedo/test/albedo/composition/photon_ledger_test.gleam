@@ -49,8 +49,8 @@ type Op {
 }
 
 type Entry {
-  Pending(send_key: String, text: String)
-  Sent(send_key: String, text: String, receipt: String)
+  Pending(send_key: String, content: ledger.Content)
+  Sent(send_key: String, content: ledger.Content, receipt: String)
 }
 
 type Model {
@@ -75,8 +75,25 @@ fn key_text(name: KeyName) -> String {
   }
 }
 
-fn body_text(n: Int) -> String {
-  "alert-" <> int.to_string(n)
+fn body_content(n: Int) -> ledger.Content {
+  case n {
+    0 -> ledger.TextContent("alert-0")
+    1 -> ledger.TextContent("alert-1")
+    2 ->
+      ledger.AttachmentContent(
+        filename: "report.pdf",
+        sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        size: 1024,
+        audio: False,
+      )
+    _ ->
+      ledger.AttachmentContent(
+        filename: "voice.m4a",
+        sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        size: 2048,
+        audio: True,
+      )
+  }
 }
 
 fn receipt_text(n: Int) -> String {
@@ -100,10 +117,10 @@ fn op_gen() -> Generator(Op) {
   qcheck.from_weighted_generators(
     #(
       6,
-      qcheck.map3(pair_gen(), key_gen(), qcheck.bounded_int(0, 2), ReserveKeyed),
+      qcheck.map3(pair_gen(), key_gen(), qcheck.bounded_int(0, 3), ReserveKeyed),
     ),
     [
-      #(3, qcheck.map2(pair_gen(), qcheck.bounded_int(0, 2), ReserveUnkeyed)),
+      #(3, qcheck.map2(pair_gen(), qcheck.bounded_int(0, 3), ReserveUnkeyed)),
       #(
         4,
         qcheck.map3(pair_gen(), key_gen(), qcheck.bounded_int(0, 9), RecordSent),
@@ -114,7 +131,7 @@ fn op_gen() -> Generator(Op) {
         qcheck.map3(
           pair_gen(),
           key_gen(),
-          qcheck.bounded_int(0, 2),
+          qcheck.bounded_int(0, 3),
           OfflineCheck,
         ),
       ),
@@ -248,8 +265,8 @@ fn reserve_keyed_step(
 ) -> Model {
   let pair = pair_for(pair_id)
   let key = key_text(key_name)
-  let text = body_text(text_id)
-  let actual = ledger.reserve_send(db, pair, Some(key), text)
+  let content = body_content(text_id)
+  let actual = ledger.reserve_send(db, pair, Some(key), content)
   case dict.get(model.entries, #(pair_id, key)) {
     Error(Nil) -> {
       let assert Ok(ledger.SendMessage(send_key, client_id)) = actual
@@ -258,13 +275,13 @@ fn reserve_keyed_step(
         entries: dict.insert(
           model.entries,
           #(pair_id, key),
-          Pending(send_key, text),
+          Pending(send_key, content),
         ),
         seen_send_keys: set.insert(model.seen_send_keys, send_key),
         seen_client_ids: set.insert(model.seen_client_ids, client_id),
       )
     }
-    Ok(Pending(_, prior)) if prior == text -> {
+    Ok(Pending(_, prior)) if prior == content -> {
       let assert Error(_) = actual
       model
     }
@@ -272,7 +289,7 @@ fn reserve_keyed_step(
       let assert Error(_) = actual
       model
     }
-    Ok(Sent(_, prior, receipt)) if prior == text -> {
+    Ok(Sent(_, prior, receipt)) if prior == content -> {
       let assert Ok(ledger.SendAlreadySent(got)) = actual
       got |> should.equal(receipt)
       model
@@ -291,9 +308,9 @@ fn reserve_unkeyed_step(
   text_id: Int,
 ) -> Model {
   let pair = pair_for(pair_id)
-  let text = body_text(text_id)
+  let content = body_content(text_id)
   let assert Ok(ledger.SendMessage(send_key, client_id)) =
-    ledger.reserve_send(db, pair, None, text)
+    ledger.reserve_send(db, pair, None, content)
   assert !set.contains(model.seen_send_keys, send_key)
   assert !set.contains(model.seen_client_ids, client_id)
   Model(
@@ -313,7 +330,7 @@ fn record_sent_step(
   let pair = pair_for(pair_id)
   let key = key_text(key_name)
   case dict.get(model.entries, #(pair_id, key)) {
-    Ok(Pending(send_key, text)) -> {
+    Ok(Pending(send_key, content)) -> {
       let receipt = receipt_text(receipt_id)
       ledger.record_send_sent(db, pair, send_key, receipt)
       |> should.equal(Ok(receipt))
@@ -322,7 +339,7 @@ fn record_sent_step(
         entries: dict.insert(
           model.entries,
           #(pair_id, key),
-          Sent(send_key, text, receipt),
+          Sent(send_key, content, receipt),
         ),
       )
     }
@@ -339,11 +356,12 @@ fn offline_check_step(
 ) -> Model {
   let pair = pair_for(pair_id)
   let key = key_text(key_name)
-  let text = body_text(text_id)
-  let actual = ledger.offline_send_receipt(db, pair, key, text, "disconnected")
+  let content = body_content(text_id)
+  let actual =
+    ledger.offline_send_receipt(db, pair, key, content, "disconnected")
   case dict.get(model.entries, #(pair_id, key)) {
     Error(Nil) -> actual |> should.equal(Error("disconnected"))
-    Ok(Sent(_, prior, receipt)) if prior == text ->
+    Ok(Sent(_, prior, receipt)) if prior == content ->
       actual |> should.equal(Ok(receipt))
     Ok(_) -> {
       let assert Error(reason) = actual
@@ -368,11 +386,91 @@ pub fn duplicate_reply_refusal_names_photon_send_test() -> Nil {
       Some(ledger.Received(ledger.Text("incoming-1", "hello", []))),
     )
   let assert Ok(ledger.Send) =
-    ledger.reserve_reply(db, pair, "incoming-1", "first answer")
+    ledger.reserve_reply(
+      db,
+      pair,
+      "incoming-1",
+      ledger.TextContent("first answer"),
+    )
   let assert Ok("sent-1") = ledger.record_sent(db, pair, "incoming-1", "sent-1")
   let assert Error(reason) =
-    ledger.reserve_reply(db, pair, "incoming-1", "second answer")
+    ledger.reserve_reply(
+      db,
+      pair,
+      "incoming-1",
+      ledger.TextContent("second answer"),
+    )
   assert string.contains(reason, "photon.send")
+  assert store.close(ledger_store) == Ok(Nil)
+}
+
+/// Text and attachment content must never collide even when the text body
+/// spells the exact JSON fingerprint of an attachment, across both sends and
+/// replies.
+pub fn text_and_attachment_kinds_stay_distinct_test() -> Nil {
+  let #(ledger_store, db) = open_store()
+  let pair = pair_for(0)
+  let attachment =
+    ledger.AttachmentContent(
+      filename: "report.pdf",
+      sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      size: 42,
+      audio: False,
+    )
+  let forged_json =
+    "{\"filename\":\"report.pdf\",\"sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"size\":42,\"audio\":false}"
+
+  // Keyed send: attachment reserved then retried identically returns receipt,
+  // while text with the exact JSON fingerprint or a changed audio flag fails.
+  let assert Ok(ledger.SendMessage(send_key, _)) =
+    ledger.reserve_send(db, pair, Some("att-key"), attachment)
+  let assert Ok("sent-att") =
+    ledger.record_send_sent(db, pair, send_key, "sent-att")
+  ledger.reserve_send(db, pair, Some("att-key"), attachment)
+  |> should.equal(Ok(ledger.SendAlreadySent("sent-att")))
+  ledger.offline_send_receipt(db, pair, "att-key", attachment, "offline")
+  |> should.equal(Ok("sent-att"))
+  let assert Error(_) =
+    ledger.reserve_send(
+      db,
+      pair,
+      Some("att-key"),
+      ledger.TextContent(forged_json),
+    )
+  let assert Error(_) =
+    ledger.reserve_send(
+      db,
+      pair,
+      Some("att-key"),
+      ledger.AttachmentContent(..attachment, audio: True),
+    )
+
+  // Reply slot shared between text and attachments.
+  let assert Ok(True) =
+    ledger.receive_event(
+      db,
+      inbox.extension_inbox(),
+      pair,
+      paired(db, pair),
+      1,
+      Some(ledger.Received(ledger.Text("incoming-att", "send file", []))),
+    )
+  let assert Ok(ledger.Send) =
+    ledger.reserve_reply(db, pair, "incoming-att", attachment)
+  let assert Ok("reply-att-guid") =
+    ledger.record_sent(db, pair, "incoming-att", "reply-att-guid")
+  ledger.reserve_reply(db, pair, "incoming-att", attachment)
+  |> should.equal(Ok(ledger.AlreadySent("reply-att-guid")))
+  ledger.offline_receipt(db, pair, "incoming-att", attachment, "offline")
+  |> should.equal(Ok("reply-att-guid"))
+  let assert Error(reason) =
+    ledger.reserve_reply(
+      db,
+      pair,
+      "incoming-att",
+      ledger.TextContent(forged_json),
+    )
+  assert string.contains(reason, "photon.send_file")
   assert store.close(ledger_store) == Ok(Nil)
 }
 
@@ -469,8 +567,14 @@ pub fn inactive_sessions_cannot_reserve_outbound_sends_test() -> Nil {
     fn(session_id) {
       let pair = Pair(session_id, "spectrum:p1", "+15550101111")
       let assert Error(_) =
-        ledger.reserve_send(db, pair, Some("alert-1"), "hello")
-      let assert Error(_) = ledger.reserve_send(db, pair, None, "hello")
+        ledger.reserve_send(
+          db,
+          pair,
+          Some("alert-1"),
+          ledger.TextContent("hello"),
+        )
+      let assert Error(_) =
+        ledger.reserve_send(db, pair, None, ledger.TextContent("hello"))
     },
   )
   assert store.close(ledger_store) == Ok(Nil)

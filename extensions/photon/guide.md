@@ -68,6 +68,7 @@ daemon catches up from its checkpoint using events retained by Photon.
 
 Only direct texts from the paired number reach the session. Prompts entered in
 the terminal, web client, or schedules stay in the transcript unless the
-assistant explicitly sends a message to Messages with `photon.send`. See the
-[Photon extension reference](README.md) for daemon internals and advanced
+assistant explicitly sends a message to Messages with `photon.send` or an
+attachment (up to 25 MiB) with `photon.send_file` or `photon.reply_file`. See
+the [Photon extension reference](README.md) for daemon internals and advanced
 iMessage server configuration.

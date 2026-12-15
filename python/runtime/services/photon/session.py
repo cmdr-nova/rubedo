@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import os
+import stat
 import sys
 from collections.abc import AsyncIterator, Mapping
 from contextlib import aclosing
@@ -18,6 +19,10 @@ TAPBACKS = frozendict(
     {"❤": 0, "❤️": 0, "👍": 1, "👎": 2, "😂": 3, "‼": 4, "‼️": 4, "❓": 5}
 )
 EMOJI = frozenset(Path(__file__).with_name("rgi-emoji.txt").read_text().splitlines())
+MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+UPLOAD_TIMEOUT_SECONDS = 120.0
+SEND_ATTACHMENT_TIMEOUT_SECONDS = 30.0
+SEND_OPS = frozenset({"send", "reply", "react", "send_attachment", "reply_attachment"})
 
 
 def sequence(value: object) -> bool:
@@ -49,8 +54,112 @@ def _build_text_payload(chat: str, c: Mapping[str, object]) -> bytes:
     return payload
 
 
+def build_upload_attachment_payload(filename: str, data: bytes) -> bytes:
+    """Encode UploadAttachmentRequest (tag 1: file_name, tag 2: data)."""
+    return field(1, filename) + field(2, data)
+
+
+def build_send_attachment_payload(
+    chat: str,
+    attachment_guid: str,
+    filename: str,
+    *,
+    idempotency_key: str,
+    reply_to_guid: str | None = None,
+    is_audio_message: bool = False,
+) -> bytes:
+    """Encode SendAttachmentMessageRequest referencing an uploaded attachment GUID."""
+    attachment = field(2, attachment_guid) + field(3, filename)
+    payload = field(1, chat) + field(2, attachment)
+    if reply_to_guid:
+        payload += field(3, field(1, reply_to_guid))
+    if is_audio_message:
+        payload += field(5, 1)
+    return payload + field(100, idempotency_key)
+
+
+def _read_attachment_file(path: str) -> bytes:
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    with os.fdopen(descriptor, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("not a regular file")
+        if info.st_size <= 0 or info.st_size > MAX_ATTACHMENT_BYTES:
+            raise ValueError("invalid attachment size")
+        data = handle.read(MAX_ATTACHMENT_BYTES + 1)
+    if not data or len(data) > MAX_ATTACHMENT_BYTES:
+        raise ValueError("invalid attachment size")
+    return data
+
+
+async def _upload_attachment(
+    client: Client, filename: str, data: bytes
+) -> tuple[str | None, str | None]:
+    try:
+        uploaded = await client.unary(
+            "AttachmentService/UploadAttachment",
+            build_upload_attachment_payload(filename, data),
+            seconds=UPLOAD_TIMEOUT_SECONDS,
+        )
+        attachment_guid = uploaded.nested(1).text(1)
+        if not attachment_guid:
+            raise ValueError("missing attachment guid")
+    except RpcError as exc:
+        return None, exc.code
+    except TimeoutError:
+        return None, "timeout"
+    except Exception:  # noqa: BLE001 -- upload precedes any message send.
+        return None, "transportError"
+    return attachment_guid, None
+
+
+async def _send_attachment(
+    client: Client, chat: str, c: Mapping[str, object]
+) -> dict[str, object]:
+    filename = str(c["filename"])
+    try:
+        data = await asyncio.to_thread(_read_attachment_file, str(c["path"]))
+    except OSError, ValueError:
+        return {"ok": True, "result": {"upload_failed": "could not read staged file"}}
+    attachment_guid, upload_error = await _upload_attachment(client, filename, data)
+    if upload_error is not None or attachment_guid is None:
+        return {"ok": True, "result": {"upload_failed": upload_error or "uploadFailed"}}
+    reply_to = (
+        str(c["guid"])
+        if c["op"] == "reply_attachment" and c.get("thread") is True
+        else None
+    )
+    payload = build_send_attachment_payload(
+        chat,
+        attachment_guid,
+        filename,
+        idempotency_key=str(c["idempotencyKey"]),
+        reply_to_guid=reply_to,
+        is_audio_message=c.get("isAudioMessage") is True,
+    )
+    try:
+        result = await client.unary(
+            "MessageService/SendAttachmentMessage",
+            payload,
+            seconds=SEND_ATTACHMENT_TIMEOUT_SECONDS,
+        )
+        guid = result.nested(1).text(1)
+        if not guid:
+            raise ValueError("missing receipt")
+    except RpcError as exc:
+        if exc.refused():
+            return {"ok": True, "result": {"refused": exc.code}}
+    except Exception:  # noqa: BLE001, S110 -- transport failures may follow delivery.
+        pass
+    else:
+        return {"ok": True, "result": guid}
+    return {"ok": False, "error": "Photon delivery is uncertain; check Messages"}
+
+
 async def send(client: Client, chat: str, c: Mapping[str, object]) -> dict[str, object]:
     op = c["op"]
+    if op in {"send_attachment", "reply_attachment"}:
+        return await _send_attachment(client, chat, c)
     if op == "react":
         payload = _build_react_payload(chat, c)
         if payload is None:
@@ -112,6 +221,27 @@ class PendingLink:
         )
 
 
+def _validate_send_command(c: Mapping[str, object]) -> None:
+    op = c["op"]
+    if op in {"react", "reply", "reply_attachment"} and not c.get("guid"):
+        raise ValueError("missing message target")
+    if op in {"send", "reply"}:
+        text = c.get("text")
+        if not c.get("idempotencyKey") or not isinstance(text, str) or not text.strip():
+            raise ValueError("invalid send")
+    elif op in {"send_attachment", "reply_attachment"}:
+        path = c.get("path")
+        filename = c.get("filename")
+        if (
+            not c.get("idempotencyKey")
+            or not isinstance(path, str)
+            or not path.strip()
+            or not isinstance(filename, str)
+            or not filename.strip()
+        ):
+            raise ValueError("invalid attachment send")
+
+
 class Session:
     def __init__(self, client: Client, chat: str, limits: dict[str, int]) -> None:
         self.client = client
@@ -121,6 +251,7 @@ class Session:
         self.waiting: int | None = None
         self.ack = asyncio.Event()
         self.actions: asyncio.Queue[dict[str, object] | None] = asyncio.Queue()
+        self.sends: asyncio.Queue[Mapping[str, object] | None] = asyncio.Queue()
 
     async def publish(self, cursor: int, msg: Incoming | None) -> None:
         self.waiting = cursor
@@ -213,17 +344,6 @@ class Session:
                 print("Photon chat action failed:", name, file=sys.stderr)
 
     async def _handle_send(self, c: Mapping[str, object]) -> None:
-        op = c["op"]
-        if op in ("react", "reply") and not c.get("guid"):
-            raise ValueError("missing message target")
-        if op != "react":
-            text = c["text"]
-            if (
-                not c.get("idempotencyKey")
-                or not isinstance(text, str)
-                or not text.strip()
-            ):
-                raise ValueError("invalid send")
         print(
             dump(
                 {
@@ -235,6 +355,10 @@ class Session:
             flush=True,
         )
 
+    async def process_sends(self) -> None:
+        while (command := await self.sends.get()) is not None:
+            await self._handle_send(command)
+
     async def commands(self, reader: asyncio.StreamReader) -> None:
         while line := await reader.readline():
             c = json.loads(line)
@@ -243,8 +367,9 @@ class Session:
                 self.ack.set()
             elif op == "action" and c["action"] in ("read", "typing"):
                 self.actions.put_nowait(c)
-            elif op in ("send", "reply", "react") and sequence(c["id"]):
-                await self._handle_send(c)
+            elif op in SEND_OPS and sequence(c["id"]):
+                _validate_send_command(c)
+                self.sends.put_nowait(c)
             else:
                 raise ValueError("invalid daemon command")
 
@@ -259,6 +384,7 @@ class Session:
         tasks = [
             asyncio.create_task(self.replay(recipient, cursor, assigned)),
             asyncio.create_task(self.commands(reader)),
+            asyncio.create_task(self.process_sends()),
         ]
         try:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)

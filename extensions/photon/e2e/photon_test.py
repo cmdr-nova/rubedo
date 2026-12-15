@@ -46,7 +46,16 @@ def respond(request: dict[str, Any]) -> Reply:
                     "assert receipt == 'sent-guid', receipt\n"
                     f"assert await photon.reply({guid!r}, "
                     f"'answer to {guid}') == receipt\n"
-                    f"Path({guid!r}).write_text(receipt)\nawait end_turn()"
+                    + (
+                        "att = await photon.send_file("
+                        "b'hello file', name='note.txt', key='att-k1')\n"
+                        "assert att == 'sent-attachment-guid', att\n"
+                        "assert await photon.send_file("
+                        "b'hello file', name='note.txt', key='att-k1') == att\n"
+                        if guid == "first-text"
+                        else ""
+                    )
+                    + f"Path({guid!r}).write_text(receipt)\nawait end_turn()"
                 )
     return text("done")
 
@@ -177,6 +186,21 @@ def test_text_and_resume() -> None:
             }
             assert reactions[0]["reaction"] == {"kind": 6, "emoji": "🎉"}
             assert reactions[0]["isSet"]
+            uploads = [c for c in photon.calls() if c["kind"] == "upload"]
+            assert len(uploads) == 1
+            assert uploads[0]["fileName"] == "note.txt"
+            assert uploads[0]["size"] == len(b"hello file")
+            assert uploads[0]["dataBase64"] == "aGVsbG8gZmlsZQ=="
+            att_sends = [c for c in photon.calls() if c["kind"] == "send_attachment"]
+            assert len(att_sends) == 1
+            assert att_sends[0]["chatGuid"] == f"any;-;{RECIPIENT}"
+            assert att_sends[0]["attachment"] == {
+                "attachmentGuid": "spc-att-fixture",
+                "attachmentName": "note.txt",
+            }
+            assert att_sends[0]["clientMessageId"].startswith("albedo-photon-send-")
+            staging_dir = app.root / "photon-staging"
+            assert not staging_dir.exists() or list(staging_dir.iterdir()) == []
             prompts = json.dumps(provider.requests)
             assert "iMessage [old]" not in prompts
             assert "iMessage [echo]" not in prompts

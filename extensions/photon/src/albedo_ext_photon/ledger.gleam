@@ -63,7 +63,11 @@ pub fn initialise(
   inbox: input.Inbox,
 ) -> Result(Nil, String) {
   use _ <- result.try(inbox.initialise(db))
-  storage.query(db, ledger_sql.initialise_schema(db: _))
+  use conn <- storage.writing(db)
+  use <- storage.transaction(conn)
+  use _ <- result.try(ledger_sql.initialise_schema(db: conn))
+  use _ <- result.try(ledger_sql.add_reply_kind(db: conn))
+  ledger_sql.add_send_kind(db: conn) |> result.replace(Nil)
 }
 
 pub fn cursor(db: storage.Storage, pair: Pair) -> Result(Option(Int), String) {
@@ -416,7 +420,7 @@ pub fn claim_queued(
   use queued <- result.try(queued_in(conn, pair))
   case queued {
     [ledger_sql.QueuedInRow(guid:, text:)] -> {
-      use reserved <- result.try(reserve_in(conn, pair, guid, text))
+      use reserved <- result.try(reserve_in(conn, pair, guid, TextContent(text)))
       use _ <- result.try(ledger_sql.delete_queued(
         db: conn,
         session: pair.session,
@@ -444,6 +448,31 @@ pub fn bounded_body(body: String) -> String {
   <> suffix
 }
 
+/// Outbound message payload identity stored in the ledger. Attachments record
+/// only a compact fingerprint (filename, SHA-256, byte size, audio flag),
+/// never file bytes.
+pub type Content {
+  TextContent(text: String)
+  AttachmentContent(filename: String, sha256: String, size: Int, audio: Bool)
+}
+
+fn content_record(content: Content) -> #(String, String) {
+  case content {
+    TextContent(text:) -> #("text", text)
+    AttachmentContent(filename:, sha256:, size:, audio:) -> #(
+      "attachment",
+      json.to_string(
+        json.object([
+          #("filename", json.string(filename)),
+          #("sha256", json.string(sha256)),
+          #("size", json.int(size)),
+          #("audio", json.bool(audio)),
+        ]),
+      ),
+    )
+  }
+}
+
 pub type Reply {
   Send
   AlreadySent(String)
@@ -455,12 +484,12 @@ pub fn reserve_reply(
   db: storage.Storage,
   pair: Pair,
   guid: String,
-  text: String,
+  content: Content,
 ) -> Result(Reply, String) {
   use conn <- storage.writing(db)
   use <- storage.transaction(conn)
   use _ <- result.try(require_active(db, conn, pair))
-  use reserved <- result.try(reserve_in(conn, pair, guid, text))
+  use reserved <- result.try(reserve_in(conn, pair, guid, content))
   case reserved {
     True -> Ok(Send)
     False ->
@@ -468,7 +497,7 @@ pub fn reserve_reply(
         conn,
         pair,
         guid,
-        text,
+        content,
         "unknown message reference for this pairing",
       )
       |> result.map(AlreadySent)
@@ -479,14 +508,16 @@ fn reserve_in(
   conn: sqlight.Connection,
   pair: Pair,
   guid: String,
-  text: String,
+  content: Content,
 ) -> Result(Bool, String) {
+  let #(kind, text) = content_record(content)
   ledger_sql.reserve_reply(
     db: conn,
     session: pair.session,
     server: pair.server,
     recipient: pair.recipient,
     guid: guid,
+    kind: kind,
     text: text,
   )
   |> result.map(fn(rows) { rows != [] })
@@ -496,7 +527,7 @@ fn previous_reply(
   conn: sqlight.Connection,
   pair: Pair,
   guid: String,
-  text: String,
+  content: Content,
   missing: String,
 ) -> Result(String, String) {
   use previous <- result.try(
@@ -509,12 +540,12 @@ fn previous_reply(
     )
     |> albedo_sqlite.first(missing: missing),
   )
-  let prior = previous.text
-  let sent = previous.sent_guid
-  case prior == text, sent {
+  let #(kind, text) = content_record(content)
+  let same = previous.kind == kind && previous.text == text
+  case same, previous.sent_guid {
     False, _ ->
       Error(
-        "another reply was already reserved for this message; use photon.send(text) to send another message to the paired chat",
+        "another reply was already reserved for this message; use photon.send(text) or photon.send_file(file) to send another message to the paired chat",
       )
     True, Some(sent) -> Ok(sent)
     True, None ->
@@ -528,11 +559,11 @@ pub fn offline_receipt(
   db: storage.Storage,
   pair: Pair,
   guid: String,
-  text: String,
+  content: Content,
   offline: String,
 ) -> Result(String, String) {
   use conn <- storage.reading(db)
-  previous_reply(conn, pair, guid, text, offline)
+  previous_reply(conn, pair, guid, content, offline)
 }
 
 pub fn release_refused(
@@ -602,20 +633,21 @@ fn keyed_send(key: String) -> String {
 }
 
 /// Reserve an unsolicited outbound send before calling Photon. When `key` is
-/// `Some`, repeating the same key and text returns its stored receipt, while
-/// a different text or an uncertain prior send is refused. When `key` is
+/// `Some`, repeating the same key and content returns its stored receipt, while
+/// different content or an uncertain prior send is refused. When `key` is
 /// `None`, a fresh reservation is created.
 pub fn reserve_send(
   db: storage.Storage,
   pair: Pair,
   key: Option(String),
-  text: String,
+  content: Content,
 ) -> Result(SendReservation, String) {
   let send_key = case key {
     Some(value) -> keyed_send(value)
     None -> "auto:" <> ids.random_hex(16)
   }
   let client_id = "albedo-photon-send-" <> ids.random_hex(16)
+  let #(kind, text) = content_record(content)
   use conn <- storage.writing(db)
   use <- storage.transaction(conn)
   use _ <- result.try(require_active(db, conn, pair))
@@ -626,6 +658,7 @@ pub fn reserve_send(
     recipient: pair.recipient,
     send_key: send_key,
     client_id: client_id,
+    kind: kind,
     text: text,
   ))
   case rows {
@@ -635,7 +668,7 @@ pub fn reserve_send(
         conn,
         pair,
         send_key,
-        text,
+        content,
         "could not reserve outbound iMessage",
       )
       |> result.map(SendAlreadySent)
@@ -646,7 +679,7 @@ fn previous_send(
   conn: sqlight.Connection,
   pair: Pair,
   send_key: String,
-  text: String,
+  content: Content,
   missing: String,
 ) -> Result(String, String) {
   use previous <- result.try(
@@ -659,7 +692,9 @@ fn previous_send(
     )
     |> albedo_sqlite.first(missing: missing),
   )
-  case previous.text == text, previous.sent_guid {
+  let #(kind, text) = content_record(content)
+  let same = previous.kind == kind && previous.text == text
+  case same, previous.sent_guid {
     False, _ -> Error("another message was already reserved for this key")
     True, Some(sent) -> Ok(sent)
     True, None ->
@@ -673,11 +708,11 @@ pub fn offline_send_receipt(
   db: storage.Storage,
   pair: Pair,
   key: String,
-  text: String,
+  content: Content,
   offline: String,
 ) -> Result(String, String) {
   use conn <- storage.reading(db)
-  previous_send(conn, pair, keyed_send(key), text, offline)
+  previous_send(conn, pair, keyed_send(key), content, offline)
 }
 
 pub fn release_refused_send(

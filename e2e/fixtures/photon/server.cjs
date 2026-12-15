@@ -108,6 +108,36 @@ server.addService(defs.ChatService.service, {
   },
 });
 server.addService(defs.AttachmentService.service, {
+  uploadAttachment(call, done) {
+    if (!authorized(call)) {
+      return done({ code: grpc.status.UNAUTHENTICATED });
+    }
+    const data = Buffer.isBuffer(call.request.data)
+      ? call.request.data
+      : Buffer.from(call.request.data || []);
+    record("upload", {
+      fileName: call.request.fileName,
+      size: data.length,
+      dataBase64: data.toString("base64"),
+    });
+    if (fs.existsSync(path.join(state, "upload-error"))) {
+      const { status, code } = JSON.parse(
+        fs.readFileSync(path.join(state, "upload-error")),
+      );
+      const metadata = new grpc.Metadata();
+      metadata.set("error-code", code);
+      return done({ code: status, metadata });
+    }
+    done(null, {
+      attachment: {
+        guid: "spc-att-fixture",
+        fileName: call.request.fileName || "attachment",
+        mimeType: "application/octet-stream",
+        totalBytes: data.length,
+        transferState: 5,
+      },
+    });
+  },
   getAttachmentInfo(call, done) {
     const guid = call.request.attachmentGuid;
     if (!authorized(call) || guid !== "fixture-photo") {
@@ -193,6 +223,28 @@ server.addService(defs.MessageService.service, {
         dateCreated: { seconds: 2 },
         guid: "sent-guid",
         content: { text: call.request.text },
+        isFromMe: true,
+      },
+    });
+  },
+  sendAttachmentMessage(call, done) {
+    if (!authorized(call)) {
+      return done({ code: grpc.status.UNAUTHENTICATED });
+    }
+    record("send_attachment", call.request);
+    if (fs.existsSync(path.join(state, "send-error"))) {
+      const { status, code } = JSON.parse(
+        fs.readFileSync(path.join(state, "send-error")),
+      );
+      const metadata = new grpc.Metadata();
+      metadata.set("error-code", code);
+      return done({ code: status, metadata });
+    }
+    done(null, {
+      message: {
+        dateCreated: { seconds: 2 },
+        guid: "sent-attachment-guid",
+        content: {},
         isFromMe: true,
       },
     });

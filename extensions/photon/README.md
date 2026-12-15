@@ -177,13 +177,34 @@ Python bindings use the `photon` route in
 [`albedo_ext_photon.gleam`](src/albedo_ext_photon.gleam):
 
 - `await photon.reply(message_ref, text, thread=False)` reserves one reply per
-  incoming message, shared with automatic answers. Identical retries return the
-  stored receipt, different text is refused, definite authentication or input
-  errors release the reservation, and uncertain sends retain it to prevent
-  duplicates.
+  incoming message, shared with automatic answers and `photon.reply_file`.
+  Identical retries return the stored receipt, different content is refused,
+  definite authentication or input errors release the reservation, and uncertain
+  sends retain it to prevent duplicates.
 - `await photon.send(text, key=None)` reserves an outbound send in
   `photon_sends` for unsolicited or scheduled texts. Non-empty `key` values make
   retries idempotent even offline.
+- `await photon.send_file(file, name=None, key=None, audio=False)` and
+  `await photon.reply_file(message_ref, file, name=None, thread=False, audio=False)`
+  send an outbound file attachment up to 25 MiB from a local path or raw bytes.
+  `name=` overrides a path's basename and is required for raw bytes, and
+  `audio=True` marks a voice message. The Python binding streams 2 MiB chunks
+  through `photon.stage_attachment` into a private `0700` staging directory
+  under `$ALBEDO_HOME/photon-staging/`
+  ([`staging.gleam`](src/albedo_ext_photon/staging.gleam)) so large files never
+  exceed the 8 MiB kernel RPC frame cap or the 16 MiB helper stdio line cap. The
+  daemon hashes the staged file and stores only a compact JSON fingerprint
+  (`filename`, `sha256`, `size`, `audio`) with `kind = 'attachment'` in
+  `photon_sends` or `photon_replies` rather than raw blobs in SQLite, then
+  removes the staged file on every exit path and prunes stale files older than
+  15 minutes. The helper uploads bytes with `AttachmentService/UploadAttachment`
+  (120 s timeout) and sends with `MessageService/SendAttachmentMessage` (30 s
+  timeout, referencing the returned `attachment_guid`), inside a 160 s daemon
+  call timeout and a dedicated send worker so slow uploads do not block replay
+  acknowledgements or chat actions. Failures during `UploadAttachment` occur
+  before any message is sent and release the reservation for safe retries.
+  `SendAttachmentMessage` follows the same definite-refusal and
+  uncertain-delivery rules as text sends.
 - `await photon.react(message_ref, emoji)` sends a Tapback (single grapheme, at
   most 64 bytes), rate-limited in `photon_reactions` to one attempt per message
   and one per minute per chat.

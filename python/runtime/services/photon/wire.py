@@ -206,7 +206,9 @@ class Client:
             return self.token
         return await self.token()
 
-    async def stream(self, method: str, request: bytes) -> AsyncGenerator[Message]:
+    async def stream(
+        self, method: str, request: bytes, *, read_timeout: float = 15
+    ) -> AsyncGenerator[Message]:
         token = await self._resolve_token()
         async with asyncio.timeout(10):
             reader, writer = await asyncio.open_connection(
@@ -225,7 +227,7 @@ class Client:
                     conn.ping(b"albedo01")
                     last_ping = now
                 writer.write(conn.data_to_send())
-                async with asyncio.timeout(15):
+                async with asyncio.timeout(read_timeout):
                     await writer.drain()
                     raw = await reader.read(65536)
                 if not raw:
@@ -239,11 +241,14 @@ class Client:
         finally:
             writer.close()
 
-    async def unary(self, method: str, request: bytes) -> Message:
+    async def unary(
+        self, method: str, request: bytes, *, seconds: float = 10
+    ) -> Message:
         response = None
+        read_timeout = max(15.0, min(seconds, 60.0))
         async with (
-            asyncio.timeout(10),
-            aclosing(self.stream(method, request)) as stream,
+            asyncio.timeout(seconds),
+            aclosing(self.stream(method, request, read_timeout=read_timeout)) as stream,
         ):
             async for message in stream:
                 if response is not None:

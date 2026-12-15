@@ -147,6 +147,8 @@ def _framework_and_api_symbols(
         memory.Memory.grep,
         paperclips.Paperclips.vent,
         photon.Photon.react,
+        photon.Photon.send_file,
+        photon.Photon.reply_file,
         questions.Questions.dismiss,
         remote.Remote.configure,
         run.Job.stage_outcomes,
