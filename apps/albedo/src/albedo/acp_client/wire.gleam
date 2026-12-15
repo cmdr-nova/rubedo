@@ -13,6 +13,8 @@ pub const protocol_version = 1
 
 pub const initialize_method = "initialize"
 
+pub const authenticate_method = "authenticate"
+
 pub const new_session_method = "session/new"
 
 pub const resume_method = "session/resume"
@@ -28,6 +30,10 @@ pub const set_option_method = "session/set_config_option"
 pub const update_method = "session/update"
 
 pub const permission_method = "session/request_permission"
+
+/// The error code of a request an agent refuses until someone has signed in
+/// to it (`auth_required`).
+pub const auth_required = -32_000
 
 /// What an agent said about itself answering `initialize`.
 pub type Agent {
@@ -49,6 +55,8 @@ pub type Agent {
     audio: Bool,
     /// Whether a prompt may carry a file's bytes as an embedded resource.
     embedded: Bool,
+    /// The ids of the ways to sign in that `authenticate` takes, in the
+    /// agent's order.
     auth_methods: List(String),
   )
 }
@@ -132,6 +140,12 @@ pub fn agent() -> Decoder(Agent) {
     embedded:,
     auth_methods:,
   ))
+}
+
+/// `authenticate` params: the agent signs the person in by `method`, one of
+/// its `auth_methods`, and answers once they have finished.
+pub fn authenticate(method: String) -> Json {
+  json.object([#("methodId", json.string(method))])
 }
 
 /// An MCP server a new session is given.

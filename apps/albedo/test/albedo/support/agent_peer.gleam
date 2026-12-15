@@ -12,7 +12,12 @@
 //// directory, and refused once for a file `fail-summary-once`, which it
 //// deletes. A prompt `hang` is not answered until its conversation is
 //// cancelled: the peer then waits a moment, reports `LATE-zq` and answers
-//// that it was cancelled.
+//// that it was cancelled. With `PEER_AUTH`, the ids of the ways to sign in
+//// it advertises, it refuses to open or resume a conversation until a file
+//// `signed-in` is in its directory, which `authenticate` writes. A file
+//// `auth-hang` leaves `authenticate` unanswered, `auth-refuse` has it
+//// refused, and `auth-useless` has it answered without signing anyone in.
+//// It writes its process id to `pid`, so a test can see that it ended.
 
 import albedo/acp_client/connection
 import albedo_file
@@ -22,19 +27,26 @@ import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
+import gleam/option.{None, Some}
 import gleam/string
 
 const source =
   "
 import json, os, sys, time, urllib.request
 home = os.environ['PEER_DIR']
+with open(os.path.join(home, 'pid'), 'w') as mine:
+    mine.write(str(os.getpid()))
 def send(message):
     sys.stdout.write(json.dumps(message) + '\\n')
     sys.stdout.flush()
 def result(i, value):
     send({'jsonrpc': '2.0', 'id': i, 'result': value})
-def refuse(i, message):
-    send({'jsonrpc': '2.0', 'id': i, 'error': {'code': -32000, 'message': message}})
+def refuse(i, message, code=-32603):
+    send({'jsonrpc': '2.0', 'id': i, 'error': {'code': code, 'message': message}})
+def there(name):
+    return os.path.exists(os.path.join(home, name))
+def signed_out():
+    return bool(os.environ.get('PEER_AUTH')) and not there('signed-in')
 def note(message):
     with open(os.path.join(home, 'log.ndjson'), 'a') as log:
         log.write(json.dumps(message) + '\\n')
@@ -75,7 +87,19 @@ for line in sys.stdin:
             takes.setdefault('sessionCapabilities', {})['close'] = {}
         if os.environ.get('PEER_APPENDS') == '1':
             takes['_meta'] = {'antigravity': {'systemPrompt': {'append': True}}}
-        result(i, {'protocolVersion': 1, 'agentCapabilities': takes, 'agentInfo': {'name': 'peer', 'version': '0'}})
+        ways = [{'id': way, 'name': way} for way in os.environ.get('PEER_AUTH', '').split(',') if way]
+        result(i, {'protocolVersion': 1, 'agentCapabilities': takes, 'agentInfo': {'name': 'peer', 'version': '0'}, 'authMethods': ways})
+    elif method == 'authenticate':
+        if there('auth-hang'):
+            continue
+        elif there('auth-refuse'):
+            refuse(i, 'Sign-in was cancelled.', -32800)
+        else:
+            if not there('auth-useless'):
+                open(os.path.join(home, 'signed-in'), 'w').close()
+            result(i, {})
+    elif method in ('session/new', 'session/resume') and signed_out():
+        refuse(i, 'Authentication required', -32000)
     elif method == 'session/new':
         conversations = known()
         session = 'conv-%d' % (len(conversations) + 1)
@@ -196,6 +220,18 @@ pub fn heard(directory: String) -> List(#(String, Dynamic)) {
           })
         message
       })
+    }
+  }
+}
+
+/// Whether the program last started in `directory` still runs.
+pub fn running(directory: String) -> Bool {
+  case albedo_file.read(directory <> "/pid") {
+    Error(Nil) -> False
+    Ok(bytes) -> {
+      let assert Ok(pid) = bit_array.to_string(bytes)
+      let probe = "kill -0 " <> pid <> " 2>/dev/null"
+      subprocess.execute("/bin/sh", ["-c", probe], None, Some(5000)).0 == 0
     }
   }
 }

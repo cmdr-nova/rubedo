@@ -9,7 +9,9 @@ import albedo/acp_client/agent_file
 import albedo/acp_client/backoff
 import albedo/acp_client/bridge
 import albedo/acp_client/connection.{type Connection}
+import albedo/acp_client/jsonrpc
 import albedo/acp_client/options
+import albedo/acp_client/sign_in.{type SignIn}
 import albedo/acp_client/wire
 import albedo/session/turn
 import albedo/storage/agent_conversations.{
@@ -23,6 +25,7 @@ import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/int
+import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -39,6 +42,9 @@ const conversation_wait_ms = 120_000
 const option_wait_ms = 30_000
 
 const close_wait_ms = 5000
+
+/// How long an agent that was closed may take to be gone.
+const end_wait_ms = 5000
 
 /// How long an agent that already answered everything may take to say so.
 const quiet_wait_ms = 250
@@ -64,6 +70,9 @@ pub type Spec {
     /// them and before any is set, so a turn whose model the agent refuses
     /// still learns what it offers.
     offered: fn(List(wire.ConfigOption)) -> Nil,
+    /// What to do when the agent refuses a conversation until someone has
+    /// signed in to it.
+    sign_in: SignIn,
   )
 }
 
@@ -100,7 +109,14 @@ pub type Failure {
 }
 
 pub opaque type Keeper {
-  Keeper(subject: Subject(Message), pid: Pid)
+  Keeper(
+    subject: Subject(Message),
+    pid: Pid,
+    /// Told the worker that stopped waiting for what it asked. The keeper
+    /// reads it while that worker's request waits on a sign-in, which can
+    /// take minutes and which nothing else would end.
+    stops: Subject(Pid),
+  )
 }
 
 /// A conversation of its own in the session's agent, for one question
@@ -122,9 +138,13 @@ type Message {
   Doubt(option: String)
   Noticed(List(wire.ConfigOption))
   Close
+  /// `Close`, staying until the agent's process is gone.
+  End
   OwnerDown
   AgentDown
   FromAgent(connection.Event)
+  /// A worker stopped waiting for a request that is already answered.
+  Withdrawn
 }
 
 /// A conversation open in the running agent, and the session it is saved
@@ -164,6 +184,7 @@ type State {
     owner: Pid,
     owner_down: Monitor,
     events: Subject(connection.Event),
+    stops: Subject(Pid),
     running: Option(Running),
     /// Kept with the keeper, so an agent started again does not forget it.
     unfolded: Option(backoff.Failed),
@@ -177,17 +198,20 @@ pub fn start(owner: Pid) -> Keeper {
   let pid =
     process.spawn_unlinked(fn() {
       let subject = process.new_subject()
-      process.send(ready, subject)
+      let stops = process.new_subject()
+      process.send(ready, #(subject, stops))
       loop(State(
         subject:,
         owner:,
         owner_down: process.monitor(owner),
         events: process.new_subject(),
+        stops:,
         running: None,
         unfolded: None,
       ))
     })
-  Keeper(process.receive_forever(ready), pid)
+  let #(subject, stops) = process.receive_forever(ready)
+  Keeper(subject, pid, stops)
 }
 
 /// `held` while its process runs, else a new keeper for `owner`. A keeper
@@ -227,6 +251,10 @@ fn asked(
     |> turn.select_stop(Error(Stopped))
     |> process.selector_receive_forever
   process.demonitor_process(gone)
+  case answer {
+    Error(Stopped) -> process.send(keeper.stops, process.self())
+    _ -> Nil
+  }
   answer
 }
 
@@ -292,12 +320,25 @@ pub fn close(keeper: Keeper) -> Nil {
   process.send(keeper.subject, Close)
 }
 
+/// `close`, answering once the agent's program was killed, or after
+/// `end_wait_ms` when it was not by then.
+pub fn end(keeper: Keeper) -> Nil {
+  let gone = process.monitor(keeper.pid)
+  process.send(keeper.subject, End)
+  let _ended =
+    process.new_selector()
+    |> process.select_specific_monitor(gone, fn(_) { Nil })
+    |> process.selector_receive(end_wait_ms + 1000)
+  process.demonitor_process(gone)
+}
+
 fn loop(state: State) -> Nil {
   let selector =
     process.new_selector()
     |> process.select(state.subject)
     |> process.select_specific_monitor(state.owner_down, fn(_) { OwnerDown })
     |> process.select_map(state.events, FromAgent)
+    |> process.select_map(state.stops, fn(_) { Withdrawn })
   let selector = case state.running {
     Some(running) ->
       process.select_specific_monitor(selector, running.down, fn(_) {
@@ -307,8 +348,22 @@ fn loop(state: State) -> Nil {
   }
   case process.selector_receive_forever(selector) {
     Close | OwnerDown -> stop(state)
-    OpenScratch(spec, reply) -> answered(scratched(state, spec), reply)
-    Open(spec, reply) -> answered(opened(state, spec), reply)
+    End -> {
+      stop(state)
+      case state.running {
+        Some(running) -> {
+          let _down =
+            process.new_selector()
+            |> process.select_specific_monitor(running.down, fn(_) { Nil })
+            |> process.selector_receive(end_wait_ms)
+          Nil
+        }
+        None -> Nil
+      }
+    }
+    OpenScratch(spec, reply) ->
+      answered(scratched(state, spec, asker(reply)), reply)
+    Open(spec, reply) -> answered(opened(state, spec, asker(reply)), reply)
     told -> loop(noted(state, told))
   }
 }
@@ -338,7 +393,7 @@ fn noted(state: State, told: Message) -> State {
     }
     Retire(ledger, session) -> retired(state, ledger, session)
     Dismiss(conversation) -> dismissed(state, conversation)
-    Close | OwnerDown | Open(..) | OpenScratch(..) -> state
+    Close | End | OwnerDown | Open(..) | OpenScratch(..) | Withdrawn -> state
     Told | Reported(_) | Settled(_) | Doubt(_) | Noticed(_) ->
       holding(state, learned(_, told))
   }
@@ -457,7 +512,16 @@ fn heard(state: State, event: connection.Event) -> Nil {
   }
 }
 
-fn opened(state: State, spec: Spec) -> #(State, Result(Opened, String)) {
+/// The process that waits for `reply`, which made it.
+fn asker(reply: Subject(a)) -> Option(Pid) {
+  process.subject_owner(reply) |> option.from_result
+}
+
+fn opened(
+  state: State,
+  spec: Spec,
+  asker: Option(Pid),
+) -> #(State, Result(Opened, String)) {
   let state = case state.running {
     Some(running) if running.launch != spec.launch -> replaced(state, running)
     Some(running) ->
@@ -470,7 +534,7 @@ fn opened(state: State, spec: Spec) -> #(State, Result(Opened, String)) {
   case started(state, spec) {
     Error(why) -> #(State(..state, running: None), Error(why))
     Ok(running) ->
-      case conversed(state, running, spec) {
+      case conversed(state, running, spec, asker) {
         Ok(held) -> {
           let fresh = !held.saved
           let unsaid = case fresh, running.about.appends_system_prompt {
@@ -593,19 +657,27 @@ fn hushed_until(
 
 /// A conversation of its own in the running agent, started when none runs,
 /// with no MCP server and at `spec`'s settings.
-fn scratched(state: State, spec: Spec) -> #(State, Result(Scratch, String)) {
+fn scratched(
+  state: State,
+  spec: Spec,
+  asker: Option(Pid),
+) -> #(State, Result(Scratch, String)) {
   case started(state, spec) {
     Error(why) -> #(State(..state, running: None), Error(why))
     Ok(running) -> {
+      let admitted =
+        admitted(
+          state,
+          running,
+          spec,
+          asker,
+          wire.new_session_method,
+          wire.new_session(spec.launch.cwd, [], append(running, spec)),
+        )
+      use <- abandoned(state, running, admitted)
       let begun = {
         use answer <- result.try(
-          connection.call(
-            running.agent,
-            wire.new_session_method,
-            wire.new_session(spec.launch.cwd, [], append(running, spec)),
-          )
-          |> await(state, running.agent, _, conversation_wait_ms)
-          |> result.map_error(explain(
+          result.map_error(admitted, unadmitted(
             "opening a conversation with the agent",
             _,
           )),
@@ -616,6 +688,7 @@ fn scratched(state: State, spec: Spec) -> #(State, Result(Scratch, String)) {
             "the agent's new conversation could not be read",
           ),
         )
+        spec.offered(options)
         settled(
           state,
           running,
@@ -708,6 +781,7 @@ fn conversed(
   state: State,
   running: Running,
   spec: Spec,
+  asker: Option(Pid),
 ) -> Result(Held, String) {
   use held <- result.try(case running.held {
     Some(held) if held.conversation.profile == spec.profile -> Ok(held)
@@ -719,12 +793,12 @@ fn conversed(
       use resumed <- result.try(case saved {
         Some(conversation)
           if conversation.profile == spec.profile && running.about.resumes
-        -> resumed(state, running, spec, conversation)
+        -> resumed(state, running, spec, asker, conversation)
         _ -> Ok(None)
       })
       case resumed {
         Some(held) -> Ok(held)
-        None -> begun(state, running, spec)
+        None -> begun(state, running, spec, asker)
       }
     }
   })
@@ -753,12 +827,16 @@ fn resumed(
   state: State,
   running: Running,
   spec: Spec,
+  asker: Option(Pid),
   conversation: Conversation,
 ) -> Result(Option(Held), String) {
   use servers <- result.try(servers(conversation.token))
   let answer =
-    connection.call(
-      running.agent,
+    admitted(
+      state,
+      running,
+      spec,
+      asker,
       wire.resume_method,
       wire.resume_session(
         conversation.id,
@@ -767,30 +845,37 @@ fn resumed(
         append(running, spec),
       ),
     )
-    |> await(state, running.agent, _, conversation_wait_ms)
   case answer {
     Ok(result) -> {
       let options = decode.run(result, wire.options()) |> result.unwrap([])
       spec.offered(options)
       Ok(Some(Held(conversation, options, spec.ledger, spec.session, True)))
     }
-    Error(connection.Refused(_)) -> Ok(None)
-    Error(other) -> Error(explain("resuming the agent's conversation", other))
+    Error(Unanswered(connection.Refused(_))) -> Ok(None)
+    Error(other) ->
+      Error(unadmitted("resuming the agent's conversation", other))
   }
 }
 
 /// A new conversation, not yet recorded as the session's (`saved`).
-fn begun(state: State, running: Running, spec: Spec) -> Result(Held, String) {
+fn begun(
+  state: State,
+  running: Running,
+  spec: Spec,
+  asker: Option(Pid),
+) -> Result(Held, String) {
   let token = option.lazy_unwrap(running.token, fn() { ids.random_hex(16) })
   use servers <- result.try(servers(token))
   use answer <- result.try(
-    connection.call(
-      running.agent,
+    admitted(
+      state,
+      running,
+      spec,
+      asker,
       wire.new_session_method,
       wire.new_session(spec.launch.cwd, servers, append(running, spec)),
     )
-    |> await(state, running.agent, _, conversation_wait_ms)
-    |> result.map_error(explain("opening a conversation with the agent", _)),
+    |> result.map_error(unadmitted("opening a conversation with the agent", _)),
   )
   use wire.Opened(id, options) <- result.map(
     decode.run(answer, wire.opened())
@@ -858,10 +943,131 @@ fn settled(
   }
 }
 
+/// Why a request that opens a conversation got no answer to use.
+type Unadmitted {
+  /// What the agent, or its silence, answered.
+  Unanswered(connection.Failure)
+  /// The agent wants a sign-in that did not happen. `why` says what to do.
+  /// A `pending` one left the agent still waiting for the person, so the
+  /// agent has to be ended.
+  SignedOut(why: String, pending: Bool)
+}
+
+fn unadmitted(what: String, failure: Unadmitted) -> String {
+  case failure {
+    Unanswered(failure) -> explain(what, failure)
+    SignedOut(why, _) -> why
+  }
+}
+
+/// Sends a request that opens a conversation and waits for its answer. An
+/// agent that refuses it until someone has signed in is asked to sign the
+/// person in (`spec.sign_in`), and is then sent the request once more.
+fn admitted(
+  state: State,
+  running: Running,
+  spec: Spec,
+  asker: Option(Pid),
+  method: String,
+  params: Json,
+) -> Result(Dynamic, Unadmitted) {
+  let send = fn() {
+    connection.call(running.agent, method, params)
+    |> await(state, running.agent, _, conversation_wait_ms)
+  }
+  case send() {
+    Error(connection.Refused(jsonrpc.Rejection(code:, ..)))
+      if code == wire.auth_required
+    -> {
+      use _ <- result.try(signed_in(state, running, spec.sign_in, asker))
+      case send() {
+        Error(connection.Refused(jsonrpc.Rejection(code:, message:, ..)))
+          if code == wire.auth_required
+        ->
+          Error(SignedOut(
+            "the agent still asks for a sign-in after one finished: "
+              <> message
+              <> ". "
+              <> spec.sign_in.advice,
+            False,
+          ))
+        answer -> result.map_error(answer, Unanswered)
+      }
+    }
+    answer -> result.map_error(answer, Unanswered)
+  }
+}
+
+/// Has the agent sign the person in, by the first way it advertises.
+fn signed_in(
+  state: State,
+  running: Running,
+  how: SignIn,
+  asker: Option(Pid),
+) -> Result(Nil, Unadmitted) {
+  let by_hand = fn(advice) {
+    Error(SignedOut("the agent is not signed in. " <> advice, False))
+  }
+  case how, running.about.auth_methods {
+    sign_in.ByHand(advice), _ | sign_in.ThroughAgent(advice:, ..), [] ->
+      by_hand(advice)
+    sign_in.ThroughAgent(advice:, patience_ms:, waiting:), [method, ..] -> {
+      let reply =
+        connection.call(
+          running.agent,
+          wire.authenticate_method,
+          wire.authenticate(method),
+        )
+      waiting()
+      let answer =
+        await_until(
+          state,
+          running.agent,
+          reply,
+          albedo_clock.monotonic_ms() + patience_ms,
+          asker,
+        )
+      case answer {
+        Ok(_) -> Ok(Nil)
+        Error(connection.Refused(rejection)) ->
+          Error(SignedOut(
+            "the agent's sign-in failed: "
+              <> rejection.message
+              <> ". "
+              <> advice,
+            False,
+          ))
+        Error(connection.TimedOut) ->
+          Error(SignedOut(
+            "nobody finished the agent's sign-in in time. " <> advice,
+            True,
+          ))
+        Error(connection.Gone(why)) -> Error(SignedOut(why, True))
+      }
+    }
+  }
+}
+
+/// `go` unless the request left the agent waiting for a sign-in nobody is
+/// finishing: the agent is ended then, since nothing else ends its wait.
+fn abandoned(
+  state: State,
+  running: Running,
+  admitted: Result(Dynamic, Unadmitted),
+  go: fn() -> #(State, Result(a, String)),
+) -> #(State, Result(a, String)) {
+  case admitted {
+    Error(SignedOut(why, True)) -> #(replaced(state, running), Error(why))
+    _ -> go()
+  }
+}
+
 type Awaited {
   Answered(Result(Dynamic, connection.Failure))
   Heard(connection.Event)
   OwnerGone
+  /// The worker that asked stopped waiting, or is gone.
+  AskerGone(Pid)
 }
 
 /// Waits for `reply`, refusing what the agent asks meanwhile. An owner that
@@ -872,33 +1078,65 @@ fn await(
   reply: connection.Reply,
   timeout_ms: Int,
 ) -> Result(Dynamic, connection.Failure) {
-  await_until(state, agent, reply, albedo_clock.monotonic_ms() + timeout_ms)
+  await_until(
+    state,
+    agent,
+    reply,
+    albedo_clock.monotonic_ms() + timeout_ms,
+    None,
+  )
 }
 
+/// `await`, to a deadline. With a `quitter`, the wait also ends once that
+/// worker stopped waiting for the keeper (`asked`) or exited: a wait for a
+/// person can take minutes, and the worker's turn may be stopped meanwhile.
 fn await_until(
   state: State,
   agent: Connection,
   reply: connection.Reply,
   deadline_ms: Int,
+  quitter: Option(Pid),
 ) -> Result(Dynamic, connection.Failure) {
-  let received =
+  let selector =
     process.new_selector()
     |> process.select_map(reply, Answered)
     |> process.select_map(state.events, Heard)
     |> process.select_specific_monitor(state.owner_down, fn(_) { OwnerGone })
-    |> process.selector_receive(int.max(
-      0,
-      deadline_ms - albedo_clock.monotonic_ms(),
-    ))
+  let #(selector, watched) = case quitter {
+    None -> #(selector, None)
+    Some(worker) -> {
+      let down = process.monitor(worker)
+      #(
+        selector
+          |> process.select_map(state.stops, AskerGone)
+          |> process.select_specific_monitor(down, fn(_) { AskerGone(worker) }),
+        Some(down),
+      )
+    }
+  }
+  let received =
+    process.selector_receive(
+      selector,
+      int.max(0, deadline_ms - albedo_clock.monotonic_ms()),
+    )
+  case watched {
+    Some(down) -> process.demonitor_process(down)
+    None -> Nil
+  }
+  let again = fn() { await_until(state, agent, reply, deadline_ms, quitter) }
   case received {
     Error(Nil) -> Error(connection.TimedOut)
     Ok(Answered(outcome)) -> outcome
     Ok(OwnerGone) -> Error(connection.Gone("the session ended"))
+    Ok(AskerGone(worker)) if Some(worker) == quitter ->
+      Error(connection.Gone("the agent's sign-in was given up"))
+    // Another worker's stop, of a request answered long ago.
+    Ok(AskerGone(_)) -> again()
     Ok(Heard(connection.Requested(id, method, _))) -> {
       connection.refuse(agent, id, -32_601, "albedo does not serve " <> method)
-      await_until(state, agent, reply, deadline_ms)
+      again()
     }
-    Ok(Heard(_)) -> await_until(state, agent, reply, deadline_ms)
+    Ok(Heard(_)) -> again()
   }
 }
 

@@ -13,6 +13,7 @@ import albedo/acp_client/keeper.{type Keeper}
 import albedo/acp_client/offers
 import albedo/acp_client/options
 import albedo/acp_client/prompt
+import albedo/acp_client/sign_in
 import albedo/acp_client/wire
 import albedo/context/provider_request
 import albedo/history/conversation
@@ -355,6 +356,19 @@ fn spec(turn: Turn, arguments: List(String), system: String) -> keeper.Spec {
           )
       }
     },
+    sign_in: sign_in.ThroughAgent(
+      advice: sign_in.advice(choice.flavor),
+      patience_ms: sign_in.patience_ms,
+      waiting: fn() {
+        let _told =
+          turn.tools.publish(view.note(
+            "agent",
+            sign_in.waiting(choice.flavor)
+              <> " Stopping the turn gives the sign-in up.",
+          ))
+        Nil
+      },
+    ),
   )
 }
 

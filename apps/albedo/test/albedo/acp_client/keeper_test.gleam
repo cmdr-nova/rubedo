@@ -13,6 +13,7 @@ import albedo/acp_client/connection
 import albedo/acp_client/keeper
 import albedo/acp_client/offers.{Offers}
 import albedo/acp_client/options
+import albedo/acp_client/sign_in
 import albedo/acp_client/wire.{Choice}
 import albedo/runtime
 import albedo/session/session_fixture
@@ -20,6 +21,7 @@ import albedo/storage/agent_conversations.{Context, Conversation}
 import albedo/support/agent_peer
 import albedo/support/fresh_vm
 import albedo/support/scratch
+import albedo_file
 import albedo_property
 import albedo_protect
 import gleam/dict
@@ -58,6 +60,7 @@ fn spec(
       let assert Ok(Nil) = offers.record(directory, profile, peer, reported)
       Nil
     },
+    sign_in: sign_in.ByHand(""),
   )
 }
 
@@ -433,9 +436,42 @@ pub fn isolated() -> Nil {
   keeper.close(unlucky)
   io.println("offers")
 
+  // An agent that wants a sign-in is asked to sign the person in, and then
+  // opens the turn's conversation. Signed out again, it resumes the saved
+  // conversation once the person signed in again: a new one would have to
+  // be sent the session's history over.
+  let ninth = scratch.directory("albedo-keeper-peer-")
+  let guarded = [#("PEER_AUTH", "browser"), ..resumes]
+  let signing = fn() {
+    keeper.Spec(
+      ..spec(host, ninth, guarded, "p", "large"),
+      sign_in: sign_in.ThroughAgent("", 20_000, fn() { Nil }),
+    )
+  }
+  keeper.retire(kept, ledger, "s")
+  let visitor = keeper.start(process.self())
+  let assert Ok(admitted) = keeper.open(visitor, signing())
+  assert admitted.fresh
+  assert agent_peer.methods(ninth)
+    |> list.filter(fn(method) { method != "session/set_config_option" })
+    == ["initialize", "session/new", "authenticate", "session/new"]
+  keeper.told(visitor)
+  keeper.close(visitor)
+  let assert Ok(Nil) = albedo_file.remove(ninth <> "/signed-in")
+  let returning = keeper.start(process.self())
+  let assert Ok(back) = keeper.open(returning, signing())
+  assert !back.fresh
+  assert back.conversation == admitted.conversation
+  assert agent_peer.methods(ninth)
+    |> list.drop(6)
+    |> list.filter(fn(method) { method != "session/set_config_option" })
+    == ["initialize", "session/resume", "authenticate", "session/resume"]
+  keeper.close(returning)
+  io.println("signed in")
+
   runtime.stop(host)
   list.each(
-    [first, second, third, fourth, fifth, sixth, seventh, eighth],
+    [first, second, third, fourth, fifth, sixth, seventh, eighth, ninth],
     scratch.cleanup,
   )
 }
