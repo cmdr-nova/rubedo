@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { HistoryEntry } from '../api';
-  import { highlightCode } from '../markdown';
+  import { highlightCode, type HighlightedToken } from '../markdown';
   import { jsonField, type Transcript } from '../transcript.svelte';
   import { traceLink } from '../tracelink.svelte';
 
@@ -46,15 +46,15 @@
   const result = $derived(parseResult(jsonField(entry, 'result')));
   const isPython = $derived(entry.tool?.name === 'python');
   const code = $derived(typeof args?.code === 'string' ? args.code : null);
-  let highlighted = $state<string | null>(null);
+  let highlighted = $state<HighlightedToken[][] | null>(null);
 
   $effect(() => {
     const source = code;
     highlighted = null;
     if (!open || !isPython || source === null) return;
     let current = true;
-    void highlightCode(source, 'python').then((html) => {
-      if (current) highlighted = html;
+    void highlightCode(source, 'python').then((tokens) => {
+      if (current) highlighted = tokens;
     });
     return () => {
       current = false;
@@ -150,7 +150,11 @@
         {#if args}
           {#if isPython && code !== null}
             {#if highlighted !== null}
-              <pre class="code"><code>{@html highlighted}</code></pre>
+              <pre class="code"><code
+                  >{#each highlighted as line, index}{#if index > 0}{'\n'}{/if}{#each line as token}{#if token.style}<span
+                          style={token.style}>{token.content}</span
+                        >{:else}{token.content}{/if}{/each}{/each}</code
+                ></pre>
             {:else}
               <pre class="code">{code}</pre>
             {/if}
@@ -256,10 +260,10 @@
   .code code {
     font-family: inherit;
   }
-  .code :global(span[style]) {
+  .code span[style] {
     color: var(--hls-light);
   }
-  :global(:root[data-theme='dark']) .code :global(span[style]) {
+  :global(:root[data-theme='dark']) .code span[style] {
     color: var(--hls-dark);
   }
   .output {

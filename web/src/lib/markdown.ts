@@ -3,7 +3,6 @@ import {
   createDomRenderer,
   createHtmlRenderer,
   type CodeHighlighterPlugin,
-  type CodeOptions,
   type HtmlOptions,
 } from '@pierre/words/html';
 
@@ -538,7 +537,14 @@ let diagrams = createMermaidPlugin(drawer);
 // Code blocks that name their language are highlighted by Pierre's
 // highlighter, loaded with the first of them; until then they show plain.
 // Each token carries both themes' colours, which Markdown.svelte picks from.
+type HighlightsModule = typeof import('@pierre/highlights');
+type HighlightThemes = {
+  light: (typeof import('@pierre/highlights/themes/pierre-light'))['default'];
+  dark: (typeof import('@pierre/highlights/themes/pierre-dark'))['default'];
+};
 let highlightsLoad: Promise<CodeHighlighterPlugin> | undefined;
+let highlightsRuntime:
+  { highlights: HighlightsModule; themes: HighlightThemes } | undefined;
 let highlighting: CodeHighlighterPlugin = {
   highlight() {
     void loadHighlights();
@@ -549,12 +555,18 @@ let highlighting: CodeHighlighterPlugin = {
 function loadHighlights(): Promise<CodeHighlighterPlugin> {
   return (highlightsLoad ??= Promise.all([
     import('@pierre/words/highlights'),
+    import('@pierre/highlights'),
     import('@pierre/highlights/themes/pierre-light'),
     import('@pierre/highlights/themes/pierre-dark'),
   ]).then(
-    ([{ createHighlightsPlugin }, light, dark]) => {
+    ([{ createHighlightsPlugin }, highlights, light, dark]) => {
+      const themes: HighlightThemes = {
+        light: light.default,
+        dark: dark.default,
+      };
+      highlightsRuntime = { highlights, themes };
       highlighting = createHighlightsPlugin({
-        themes: { light: light.default, dark: dark.default },
+        themes,
         defaultColor: false,
       });
       redraw();
@@ -564,19 +576,39 @@ function loadHighlights(): Promise<CodeHighlighterPlugin> {
   ));
 }
 
-/** Highlight a code block with the same lazy Pierre plugin used by replies. */
+export interface HighlightedToken {
+  content: string;
+  style?: string;
+}
+
+/**
+ * Highlight a code block into per-line themed tokens with the same lazy Pierre
+ * highlighter used by replies, so callers render spans without raw HTML.
+ */
 export async function highlightCode(
   code: string,
   language: string,
-): Promise<string | null> {
-  const plugin = await loadHighlights();
-  const options: CodeOptions = {
-    code,
-    language,
-    meta: '',
-    isIncomplete: false,
-  };
-  return plugin.highlight(options);
+): Promise<HighlightedToken[][] | null> {
+  await loadHighlights();
+  if (!highlightsRuntime) return null;
+  const { highlights, themes } = highlightsRuntime;
+  if (!highlights.isSupportedLanguage(language)) return null;
+  const { tokens } = highlights.codeToTokens(code, {
+    lang: language,
+    themes,
+    defaultColor: false,
+  });
+  return tokens.map((line) =>
+    line.map((token) => {
+      const entries = token.htmlStyle ? Object.entries(token.htmlStyle) : [];
+      return entries.length
+        ? {
+            content: token.content,
+            style: entries.map(([name, value]) => `${name}:${value}`).join(';'),
+          }
+        : { content: token.content };
+    }),
+  );
 }
 
 const views = new Set<View>();
