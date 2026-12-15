@@ -269,15 +269,16 @@ runs through an agent.
   agent offers, and resolving a model across every profile starts no program.
 - `asked_agent_offers` asks the agent first when nothing is recorded
   ([asking the agent](#asking-the-agent)), within `ask_wait_ms` (20 s) and
-  without a sign-in, and falls back as `agent_offers` does.
+  without a sign-in, and falls back as `agent_offers` does. A listing,
   `GET /models?provider_profile=<name>`
-  ([`http_resources.catalogue_models`](../apps/albedo/src/albedo/http/http_resources.gleam))
-  uses it, which the terminal `/model` picker and the web picker read. Each
-  model is named as the agent names it and carries no window, default effort or
-  price, because another catalog's facts for the same id belong to another
-  provider. Its efforts are the ones the profile accepts, cut to the levels the
-  agent listed for that model (`offers.efforts`). A model the agent listed no
-  levels for keeps all of them.
+  ([`http_resources.catalogue_models`](../apps/albedo/src/albedo/http/http_resources.gleam)),
+  uses it, which the terminal `/model` picker and the web picker read. The same
+  read about one model (`model=<id>`) is made often and uses `agent_offers`.
+  Each model is named as the agent names it and carries no window, default
+  effort or price, because another catalog's facts for the same id belong to
+  another provider. Its efforts are the ones the profile accepts, cut to the
+  levels the agent listed for that model (`offers.efforts`). A model the agent
+  listed no levels for keeps all of them.
 
 `agent.models` is optional and written by hand. Nothing asks a person for it. It
 is what a picker lists while the agent cannot be asked: its program is missing,

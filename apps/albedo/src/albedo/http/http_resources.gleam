@@ -1097,7 +1097,14 @@ fn catalogue_models(
     option.then(profile, fn(name) {
       configuration.named(config.home, name)
       |> option.from_result
-      |> option.then(session_provider.asked_agent_offers(host, config.home, _))
+      |> option.then(fn(saved) {
+        // Only a listing asks an agent nothing was reported for. A read
+        // about one model is made often, and must not start a program.
+        case asked {
+          None -> session_provider.asked_agent_offers(host, config.home, saved)
+          Some(_) -> session_provider.agent_offers(host, config.home, saved)
+        }
+      })
     })
   let models = case offered, asked {
     Some(offers), _ -> agent_models(provider.0, offers, asked)

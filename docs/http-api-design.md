@@ -657,12 +657,13 @@ code.
 
 For a profile whose turns an external agent runs, the list is what that agent
 last reported: its models under its own names, each with the reasoning levels
-the agent listed for it. When nothing it reported is kept, the read starts the
-agent and asks it, which takes about two seconds for `agy` and at most 20. It
-sends no prompt and never has the agent sign anyone in. An agent that cannot be
-asked leaves the ids the profile's `agent.models` names by hand, which may be
-none. No limit, default effort or price is known for such a model, so those stay
-`null`. See [agent profiles](../robot-docs/models.md#agent-profiles).
+the agent listed for it. When nothing it reported is kept, a listing (a read
+without `model`) starts the agent and asks it, which takes about two seconds for
+`agy` and at most 20. It sends no prompt and never has the agent sign anyone in.
+An agent that cannot be asked leaves the ids the profile's `agent.models` names
+by hand, which may be none. No limit, default effort or price is known for such
+a model, so those stay `null`. See
+[agent profiles](../robot-docs/models.md#agent-profiles).
 
 ### Agent enquiries
 
