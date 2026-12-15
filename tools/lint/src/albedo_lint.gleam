@@ -82,44 +82,7 @@ pub fn main() -> Nil {
       let unused_exports_severity = configured_unused_exports_severity(cfg)
       use index <- scoped_for_run(root, unused_exports_severity)
       check_sql_sources(index)
-      let extra_rules = [
-        text_scalars.rule(index),
-        text_decisions.rule(index),
-        token_estimates.rule(index),
-        actor_call.rule(index),
-        atomics_owner.rule(index),
-        base64_owner.rule(index),
-        clock.rule(index),
-        dynamic_atom.rule(index),
-        env_owner.rule(index),
-        file_owner.rule(index),
-        logging_owner.rule(index),
-        os_owner.rule(index),
-        process_local_owner.rule(index),
-        store_discipline.rule(index),
-        term_codec.rule(index),
-        unchecked_cast.rule(index),
-        unicode_owner.rule(index),
-        unique_integer_owner.rule(index),
-        extension_external.rule(index),
-        extension_isolation.rule(index),
-        extension_spawn.rule(index),
-        core_extension_import.rule(index),
-        core_layers.rule(index),
-        process_registration.rule(index),
-        package_external.rule(index),
-        package_layers.rule(index),
-        banned_stdlib.rule(index),
-        extension_raw_store.rule(index),
-        table_ownership.rule(index),
-        table_ownership.runtime_sql_rule(index),
-        extension_capability.rule(index),
-        nolint_reason.rule(),
-        sqlite_close.rule(index),
-        resolve_within.rule(index),
-        http_options.rule(index),
-        refusal_owner.rule(index),
-      ]
+      let extra_rules = base_rules(index)
       let extra_rules = case unused_exports_severity {
         Some(severity) -> {
           let targets = target_file_set(project_prefix, cli_paths, cfg)
@@ -132,6 +95,57 @@ pub fn main() -> Nil {
       glinter.run(extra_rules: complexity_rules(cfg, extra_rules))
     }
   }
+}
+
+/// Every project rule name `albedo_lint` can register for a run.
+pub fn registered_rule_names(indexed: index.Index) -> List(String) {
+  [
+    complexity.function_rule_name,
+    complexity.module_rule_name,
+    rule.name(unused_exports.rule(indexed)),
+    ..list.map(base_rules(indexed), rule.name)
+  ]
+}
+
+fn base_rules(indexed: index.Index) -> List(rule.Rule) {
+  [
+    text_scalars.rule(indexed),
+    text_decisions.rule(indexed),
+    token_estimates.rule(indexed),
+    actor_call.rule(indexed),
+    atomics_owner.rule(indexed),
+    base64_owner.rule(indexed),
+    clock.rule(indexed),
+    dynamic_atom.rule(indexed),
+    env_owner.rule(indexed),
+    file_owner.rule(indexed),
+    logging_owner.rule(indexed),
+    os_owner.rule(indexed),
+    process_local_owner.rule(indexed),
+    store_discipline.rule(indexed),
+    term_codec.rule(indexed),
+    unchecked_cast.rule(indexed),
+    unicode_owner.rule(indexed),
+    unique_integer_owner.rule(indexed),
+    extension_external.rule(indexed),
+    extension_isolation.rule(indexed),
+    extension_spawn.rule(indexed),
+    core_extension_import.rule(indexed),
+    core_layers.rule(indexed),
+    process_registration.rule(indexed),
+    package_external.rule(indexed),
+    package_layers.rule(indexed),
+    banned_stdlib.rule(indexed),
+    extension_raw_store.rule(indexed),
+    table_ownership.rule(indexed),
+    table_ownership.runtime_sql_rule(indexed),
+    extension_capability.rule(indexed),
+    nolint_reason.rule(),
+    sqlite_close.rule(indexed),
+    resolve_within.rule(indexed),
+    http_options.rule(indexed),
+    refusal_owner.rule(indexed),
+  ]
 }
 
 fn complexity_rules(

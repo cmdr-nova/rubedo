@@ -16,6 +16,7 @@ import albedo_lint/os_base64_owner_test
 import albedo_lint/package_rules_test
 import albedo_lint/process_local_owner_test
 import albedo_lint/process_registration_test
+import albedo_lint/profile_parity_test
 import albedo_lint/refusal_owner_test
 import albedo_lint/runtime_ffi_owners_test
 import albedo_lint/runtime_primitives_owner_test
@@ -62,6 +63,7 @@ pub fn main() -> Nil {
   core_layers_test.run(root <> "/core_layers_test")
   architecture_lockins_test.run(root <> "/architecture_lockins_test")
   unused_exports_test.run(root <> "/unused_exports_test")
+  profile_parity_test.run(root <> "/profile_parity_test")
   let assert Ok(_) = simplifile.delete(root)
   Nil
 }
