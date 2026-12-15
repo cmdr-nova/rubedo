@@ -1,4 +1,4 @@
-"""Tests for Albedo's Python AST convention linter (AL000-AL028)."""
+"""Tests for Albedo's Python AST convention linter (AL000-AL029)."""
 
 import sys
 from pathlib import Path
@@ -8,7 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import lint_types
-from lint_types import check
+from lint_types import check, check_test_policy
 
 
 @pytest.mark.parametrize(
@@ -651,6 +651,86 @@ def test_high_risk_noqa_requires_reason_al028(source: str, codes: list[str]) -> 
     assert [item.code for item in check(source)] == codes
 
 
+@pytest.mark.parametrize(
+    "source,codes",
+    [
+        (
+            "import pytest\n@pytest.fixture\ndef sample() -> int:\n    return 1\n",
+            ["AL029"],
+        ),
+        (
+            (
+                "import pytest as pt\n"
+                "@pt.fixture(scope='module')\n"
+                "def sample() -> int:\n    return 1\n"
+            ),
+            ["AL029"],
+        ),
+        (
+            (
+                "from pytest import fixture\n"
+                "@fixture\n"
+                "def sample() -> int:\n    return 1\n"
+            ),
+            ["AL029", "AL029"],
+        ),
+        (
+            (
+                "from pytest import fixture as fx\n"
+                "@fx(autouse=True)\n"
+                "def sample() -> int:\n    return 1\n"
+            ),
+            ["AL029", "AL029"],
+        ),
+        ("from pytest import fixture\n", ["AL029"]),
+        ("import pytest\nsample = pytest.fixture(lambda: 1)\n", ["AL029"]),
+        (
+            (
+                "import pytest\n"
+                "@pytest.mark.parametrize('x', [1, 2])\n"
+                "def test_ok(x: int, tmp_path: object) -> None:\n"
+                "    assert x > 0 and tmp_path is not None\n"
+            ),
+            [],
+        ),
+        (
+            (
+                "def fixture(fn):\n    return fn\n"
+                "@fixture\n"
+                "def helper() -> int:\n    return 1\n"
+            ),
+            [],
+        ),
+        (
+            ("from typing import Any\nx: Any = 1  # noqa: BLE001\n"),
+            [],
+        ),
+    ],
+)
+def test_rejects_pytest_fixtures_al029(source: str, codes: list[str]) -> None:
+    assert [item.code for item in check_test_policy(source)] == codes
+
+
+def test_rejects_conftest_and_scans_test_roots(tmp_path: Path) -> None:
+    conftest = tmp_path / "test" / "harness" / "conftest.py"
+    conftest.parent.mkdir(parents=True)
+    conftest.write_text("", encoding="utf-8")
+    ext_test = tmp_path / "extensions" / "demo" / "e2e" / "demo_test.py"
+    ext_test.parent.mkdir(parents=True)
+    ext_test.write_text(
+        "import pytest as pt\n@pt.fixture\ndef bad() -> int:\n    return 1\n",
+        encoding="utf-8",
+    )
+    perf_test = tmp_path / "perf" / "bench.py"
+    perf_test.parent.mkdir(parents=True)
+    perf_test.write_text("x = 1\n", encoding="utf-8")
+
+    paths = lint_types.test_policy_paths(tmp_path)
+    assert paths == sorted([conftest, ext_test, perf_test])
+    assert [item.code for item in check_test_policy("", path=conftest)] == ["AL029"]
+    assert lint_types._check_test_policy_files(tmp_path) is True
+
+
 def test_production_sources_pass() -> None:
     scanned = {
         path.relative_to(lint_types.ROOT).as_posix()
@@ -660,4 +740,9 @@ def test_production_sources_pass() -> None:
         "packages/albedo_file/priv/contained_read.py",
         "scripts/api-reference.py",
     }.issubset(scanned)
+    test_scanned = {
+        path.relative_to(lint_types.ROOT).as_posix()
+        for path in lint_types.test_policy_paths()
+    }
+    assert "test/harness/type_lint_test.py" in test_scanned
     assert lint_types.main() == 0

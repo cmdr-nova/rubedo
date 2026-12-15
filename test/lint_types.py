@@ -5,6 +5,7 @@ import io
 import re
 import sys
 import tokenize
+import warnings
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -982,6 +983,89 @@ _STANDALONE_SCRIPTS = (
     Path("packages/albedo_file/priv/contained_read.py"),
     Path("scripts/api-reference.py"),
 )
+_TEST_POLICY_ROOTS = (Path("test"), Path("e2e"), Path("perf"))
+_EXCLUDED_DIRS = frozenset({".venv", "__pycache__", "build", "dist"})
+_PYTEST_FIXTURE_NAMES = frozenset(
+    {
+        "pytest.fixture",
+        "pytest.yield_fixture",
+        "_pytest.fixtures.fixture",
+        "_pytest.fixtures.yield_fixture",
+    }
+)
+_PYTEST_FIXTURE_MODULES = frozenset({"pytest", "_pytest.fixtures"})
+_PYTEST_FIXTURE_ATTRS = frozenset({"fixture", "yield_fixture"})
+
+
+def _check_test_policy_node(
+    node: ast.AST,
+    resolve: _Resolver,
+    report: _Reporter,
+) -> None:
+    if (
+        isinstance(node, ast.ImportFrom)
+        and node.level == 0
+        and node.module in _PYTEST_FIXTURE_MODULES
+        and any(alias.name in _PYTEST_FIXTURE_ATTRS for alias in node.names)
+    ):
+        report(
+            node,
+            "AL029",
+            "Do not import pytest.fixture; keep test setup in explicit "
+            "context managers or *_support.py helpers.",
+        )
+    elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        for decorator in node.decorator_list:
+            if (
+                not isinstance(decorator, ast.Call)
+                and resolve(decorator) in _PYTEST_FIXTURE_NAMES
+            ):
+                report(
+                    decorator,
+                    "AL029",
+                    "Do not define pytest fixtures; keep test setup in explicit "
+                    "context managers or *_support.py helpers.",
+                )
+    elif isinstance(node, ast.Call) and resolve(node.func) in _PYTEST_FIXTURE_NAMES:
+        report(
+            node,
+            "AL029",
+            "Do not define pytest fixtures; keep test setup in explicit "
+            "context managers or *_support.py helpers.",
+        )
+
+
+def check_test_policy(
+    source: str,
+    *,
+    path: Path | None = None,
+    module: str | None = None,
+) -> list[Finding]:
+    """Check repository test-suite conventions without production typing rules."""
+    findings: list[Finding] = []
+    if path is not None and path.name == "conftest.py":
+        findings.append(
+            Finding(
+                1,
+                1,
+                "AL029",
+                "Do not add conftest.py; keep test setup in explicit context "
+                "managers or *_support.py helpers.",
+            )
+        )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        tree = ast.parse(
+            source, filename=str(path) if path is not None else "<unknown>"
+        )
+    scopes = Scopes(tree, module)
+
+    def report(node: ast.stmt | ast.expr, code: str, message: str) -> None:
+        findings.append(Finding(node.lineno, node.col_offset + 1, code, message))
+
+    for node in ast.walk(tree):
+        _check_test_policy_node(node, scopes.resolve, report)
+    return sorted(findings, key=lambda finding: (finding.line, finding.column))
 
 
 def source_paths() -> list[Path]:
@@ -995,17 +1079,55 @@ def source_paths() -> list[Path]:
     return sorted(paths)
 
 
-def _module_name(path: Path) -> str:
-    python_root = ROOT / "python"
+def test_policy_paths(root: Path = ROOT) -> list[Path]:
+    roots = [root / relative for relative in _TEST_POLICY_ROOTS]
+    extensions = root / "extensions"
+    if extensions.is_dir():
+        roots.extend(sorted(extensions.glob("*/e2e")))
+    paths: list[Path] = []
+    for directory in roots:
+        if not directory.is_dir():
+            continue
+        paths.extend(
+            path
+            for path in directory.rglob("*.py")
+            if not (_EXCLUDED_DIRS & set(path.relative_to(root).parts))
+        )
+    return sorted(set(paths))
+
+
+def _module_name(path: Path, *, root: Path = ROOT) -> str:
+    python_root = root / "python"
     relative = (
         path.relative_to(python_root)
         if path.is_relative_to(python_root)
-        else path.relative_to(ROOT)
+        else path.relative_to(root)
     )
     module = ".".join(relative.with_suffix("").parts)
     if module.endswith(".__init__"):
         module = module.removesuffix(".__init__")
     return module
+
+
+def _check_test_policy_files(root: Path = ROOT) -> bool:
+    failed = False
+    for path in test_policy_paths(root):
+        source = path.read_text(encoding="utf-8")
+        try:
+            findings = check_test_policy(
+                source, path=path, module=_module_name(path, root=root)
+            )
+        except SyntaxError as error:
+            print(f"{path.relative_to(root)}:{error.lineno}: {error.msg}")
+            failed = True
+            continue
+        for finding in findings:
+            print(
+                f"{path.relative_to(root)}:{finding.line}:{finding.column}: "
+                f"{finding.code} {finding.message}"
+            )
+            failed = True
+    return failed
 
 
 def main() -> int:
@@ -1031,6 +1153,8 @@ def main() -> int:
                 f"{finding.code} {finding.message}"
             )
             failed = True
+    if _check_test_policy_files():
+        failed = True
     return int(failed)
 
 
