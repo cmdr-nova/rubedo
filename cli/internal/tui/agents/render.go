@@ -49,13 +49,13 @@ func styledHue(hue chrome.RGB, text string) string {
 func (m *Model) nodeMeta(node *agentNode) string {
 	var meta []string
 	if node.model != "" {
-		meta = append(meta, node.model)
+		meta = append(meta, chrome.SingleLine(node.model))
 	}
 	if node.id != agentsYou {
 		meta = append(meta, fmt.Sprintf("depth %d", node.depth))
 	}
 	if parent := m.nodes[node.parent]; parent != nil {
-		meta = append(meta, "parent "+parent.name)
+		meta = append(meta, "parent "+chrome.SingleLine(parent.name))
 	}
 	return strings.Join(meta, " · ")
 }
@@ -65,7 +65,7 @@ func appendWrappedField(rows []string, label, text string, width int) []string {
 		return rows
 	}
 	rows = append(rows, chrome.DefaultStyles.Muted.Render(label))
-	wrapped := strings.Split(ansi.Wrap(text, max(1, width), " "), "\n")
+	wrapped := strings.Split(ansi.Wrap(chrome.PlainText(text), max(1, width), " "), "\n")
 	if len(wrapped) > 3 {
 		wrapped = wrapped[:3]
 		wrapped[2] = ansi.Truncate(wrapped[2], max(1, width-1), "") + "…"
@@ -83,7 +83,7 @@ func appendNodeMail(rows []string, mail []agentMail, width int, mailHue chrome.R
 		if item.incoming {
 			arrow = styledHue(mailHue, "← ")
 		}
-		rows = append(rows, ansi.Truncate(arrow+item.who+" "+chrome.DefaultStyles.Faint.Render(item.kind), width, "…"))
+		rows = append(rows, ansi.Truncate(arrow+chrome.SingleLine(item.who)+" "+chrome.DefaultStyles.Faint.Render(chrome.SingleLine(item.kind)), width, "…"))
 	}
 	return append(rows, "")
 }
@@ -103,7 +103,7 @@ func (m *Model) paneHeader() []string {
 		return rows
 	}
 	colors := chrome.AgentColors()
-	rows = append(rows, styledHue(node.hue, "● ")+chrome.DefaultStyles.Bold.Render(node.name)+"  "+chrome.DefaultStyles.Faint.Render(nodeState(node)))
+	rows = append(rows, styledHue(node.hue, "● ")+chrome.DefaultStyles.Bold.Render(chrome.SingleLine(node.name))+"  "+chrome.DefaultStyles.Faint.Render(nodeState(node)))
 	rows = append(rows, chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.nodeMeta(node), width, "…")))
 	if usage := providerCall(node.usage); usage != "" {
 		rows = append(rows, chrome.DefaultStyles.Faint.Render(ansi.Truncate(usage, width, "…")))
@@ -147,12 +147,12 @@ func (m *Model) foldPane(f *agentFold, width int) []string {
 	}
 	rows := []string{
 		chrome.DefaultStyles.Faint.Render(glyph) + chrome.DefaultStyles.Bold.Render(fmt.Sprintf("%d closed agents", len(f.members))),
-		chrome.DefaultStyles.Faint.Render(ansi.Truncate("under "+m.label(f.parent, "")+" · "+verb, width, "…")),
+		chrome.DefaultStyles.Faint.Render(ansi.Truncate("under "+chrome.SingleLine(m.label(f.parent, ""))+" · "+verb, width, "…")),
 		"",
 	}
 	for _, id := range f.members {
 		n := m.nodes[id]
-		rows = append(rows, ansi.Truncate(chrome.DefaultStyles.Faint.Render("✓ ")+n.name+chrome.DefaultStyles.Faint.Render("  "+n.model), width, "…"))
+		rows = append(rows, ansi.Truncate(chrome.DefaultStyles.Faint.Render("✓ ")+chrome.SingleLine(n.name)+chrome.DefaultStyles.Faint.Render("  "+chrome.SingleLine(n.model)), width, "…"))
 	}
 	return append(rows, "")
 }

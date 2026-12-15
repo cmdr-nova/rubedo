@@ -844,24 +844,24 @@ func (m *LoginModel) signOutFooter(render chrome.FooterRenderer, width int) stri
 	if m.Removing.Kind != "account" {
 		return m.confirm.RenderFooter(render, width, m.Error)
 	}
-	question := " Sign out " + m.Removing.Label + "? "
-	consequence := m.confirm.Prompt
+	question := " Sign out " + sessionText(m.Removing.Label) + "? "
+	consequence := plainText(m.confirm.Prompt)
 	style := chrome.DefaultStyles.Muted
 	if a, ok := m.accountByID(m.Removing.ID); ok && m.lastOfService(a) {
 		style = chrome.DefaultStyles.Warning
 	}
 	var rows []string
-	if ansi.StringWidth(question+consequence) <= width-1 {
+	if !strings.Contains(consequence, "\n") && ansi.StringWidth(question+consequence) < width {
 		rows = append(rows, chrome.DefaultStyles.Bold.Render(question)+style.Render(consequence))
 	} else {
-		rows = append(rows, chrome.DefaultStyles.Bold.Render(ansi.Truncate(question, width-1, "…")))
+		rows = append(rows, chrome.DefaultStyles.Bold.Render(ansi.Truncate(question, max(1, width-1), "…")))
 		for line := range strings.SplitSeq(ansi.Wrap(consequence, max(1, width-2), " "), "\n") {
 			rows = append(rows, " "+style.Render(line))
 		}
 	}
 	verb := "sign out"
 	if m.Error != "" {
-		rows = append(rows, " "+chrome.DefaultStyles.Error.Render(ansi.Truncate(m.Error, max(1, width-1), "…")))
+		rows = append(rows, " "+chrome.DefaultStyles.Error.Render(ansi.Truncate(sessionText(m.Error), max(1, width-1), "…")))
 		verb = "retry"
 	}
 	return strings.Join(append(rows, render(width, []chrome.Hint{{Key: "enter", Does: verb}, {Key: "esc", Does: "cancel"}}, "", false)), "\n")

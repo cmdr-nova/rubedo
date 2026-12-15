@@ -69,12 +69,12 @@ func toneGlyph(tone PageTone) string {
 func pageDetail(row PageRow, width int) []string {
 	var metaParts []string
 	if row.Badge != "" {
-		metaParts = append(metaParts, row.Badge)
+		metaParts = append(metaParts, sessionText(row.Badge))
 	}
 	if id := rowID(row); id != "" {
-		metaParts = append(metaParts, id)
+		metaParts = append(metaParts, sessionText(id))
 	}
-	lines := paneTitle(row.Text, strings.Join(metaParts, " · "), width)
+	lines := paneTitle(sessionText(row.Text), strings.Join(metaParts, " · "), width)
 	return append(lines, pageDetailBody(row.Detail, width)...)
 }
 
@@ -82,8 +82,7 @@ func pageDetailBody(detail string, width int) []string {
 	var lines []string
 	inFence := false
 	needGap := false
-	for raw := range strings.SplitSeq(detail, "\n") {
-		line := strings.ReplaceAll(strings.TrimRight(raw, "\r"), "\t", "    ")
+	for _, line := range plainLines(detail) {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "```") {
 			inFence = !inFence

@@ -52,7 +52,7 @@ func (b *termsBox) view(width, height int) []string {
 	if len(box)+2 > height {
 		box = b.draw(inner, true)
 	}
-	return cdFrame(b.title, box, outer)
+	return cdFrame(sessionText(b.title), box, outer)
 }
 
 func (b *termsBox) draw(inner int, tight bool) []string {
@@ -63,7 +63,7 @@ func (b *termsBox) draw(inner int, tight bool) []string {
 		}
 	}
 	wrap := func(render func(string) string, text string) {
-		for line := range strings.SplitSeq(ansi.Wrap(text, inner, " "), "\n") {
+		for line := range strings.SplitSeq(ansi.Wrap(plainText(text), inner, " "), "\n") {
 			body = append(body, render(line))
 		}
 	}

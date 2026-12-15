@@ -53,11 +53,11 @@ func (q *cdQuestion) checklistView(width, height int) []string {
 		outer = 76 // room for a webhook's address on one line
 	}
 	inner := outer - 6
-	host := q.host()
+	host := sessionText(q.host())
 	face := chrome.DefaultStyles.Agent.Render(connectingFace(host, q.frame))
 	var head, tail []string
 	wrap := func(rows *[]string, style func(...string) string, text string) {
-		for line := range strings.SplitSeq(ansi.Wrap(text, inner, " "), "\n") {
+		for line := range strings.SplitSeq(ansi.Wrap(plainText(text), inner, " "), "\n") {
 			*rows = append(*rows, style(line))
 		}
 	}
@@ -124,7 +124,7 @@ func (q *cdQuestion) noteRows(host string, inner int, afterBindings bool) [][]st
 			}
 			rows = append(rows, chrome.DefaultStyles.Muted.Render("notes from "+host))
 		}
-		for j, line := range strings.Split(ansi.Wrap(note, max(1, inner-2), " "), "\n") {
+		for j, line := range strings.Split(ansi.Wrap(plainText(note), max(1, inner-2), " "), "\n") {
 			lead := "  "
 			if j == 0 {
 				lead = chrome.DefaultStyles.Faint.Render("· ")
@@ -170,7 +170,7 @@ func (q *cdQuestion) checklistChoices(rows []string, face string) ([]string, []c
 	case cdFinishing:
 		return append(rows, chrome.DefaultStyles.Muted.Render("disarming and finishing")+" "+face), []chrome.Hint{{Key: "esc", Does: "hide"}}
 	case cdAttaching:
-		return append(rows, chrome.DefaultStyles.Success.Render("moved")+chrome.DefaultStyles.Muted.Render(" · opening it on "+q.host())+" "+face), []chrome.Hint{{Key: "esc", Does: "hide"}}
+		return append(rows, chrome.DefaultStyles.Success.Render("moved")+chrome.DefaultStyles.Muted.Render(" · opening it on "+sessionText(q.host()))+" "+face), []chrome.Hint{{Key: "esc", Does: "hide"}}
 	case cdAsking, cdMoving, cdChecklist, cdFailed:
 	}
 	finish, verb := "disarm all and finish the move", "finish"
@@ -210,7 +210,7 @@ func (q *cdQuestion) bindingRows(b daemon.MoveBinding, inner int, compact bool) 
 	pad := strings.Repeat(" ", indent)
 	var rows []string
 	hang := func(first string, style func(...string) string, text string) {
-		for i, line := range strings.Split(ansi.Wrap(text, max(1, inner-indent), " "), "\n") {
+		for i, line := range strings.Split(ansi.Wrap(plainText(text), max(1, inner-indent), " "), "\n") {
 			lead := pad
 			if i == 0 {
 				lead = first
@@ -218,7 +218,7 @@ func (q *cdQuestion) bindingRows(b daemon.MoveBinding, inner int, compact bool) 
 			rows = append(rows, lead+style(line))
 		}
 	}
-	hang(mark+chrome.DefaultStyles.Muted.Render(fmt.Sprintf("%-10s", b.Kind)), unstyled, b.Label)
+	hang(mark+chrome.DefaultStyles.Muted.Render(fmt.Sprintf("%-10s", sessionText(b.Kind))), unstyled, b.Label)
 	if compact {
 		return rows
 	}

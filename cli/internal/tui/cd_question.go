@@ -291,13 +291,13 @@ func (q *cdQuestion) draw(width, height, tight int) []string {
 	inner := outer - 6 // a border and two spaces each side
 	var body []string
 	wrap := func(style func(string) string, text string) {
-		for line := range strings.SplitSeq(ansi.Wrap(text, inner, " "), "\n") {
+		for line := range strings.SplitSeq(ansi.Wrap(plainText(text), inner, " "), "\n") {
 			body = append(body, style(line))
 		}
 	}
 	plain := func(s string) string { return s }
 	faint := func(s string) string { return chrome.DefaultStyles.Faint.Render(s) }
-	host := q.host()
+	host := sessionText(q.host())
 	face := connectingFace(host, q.frame)
 
 	if tight < cdTightest {
@@ -356,7 +356,7 @@ func (q *cdQuestion) draw(width, height, tight int) []string {
 // choices are the yes and no lines, the highlighted one marked, each with
 // the facts that decide it under it, as tight as view asks.
 func (q *cdQuestion) choices(inner, tight int) []string {
-	host := q.host()
+	host := sessionText(q.host())
 	var rows []string
 	line := func(selected bool, label, aside string) string {
 		switch {
@@ -368,7 +368,7 @@ func (q *cdQuestion) choices(inner, tight int) []string {
 		return chrome.DefaultStyles.Muted.Render("  " + label)
 	}
 	detail := func(text string) {
-		for l := range strings.SplitSeq(ansi.Wrap(text, inner-4, " "), "\n") {
+		for l := range strings.SplitSeq(ansi.Wrap(plainText(text), inner-4, " "), "\n") {
 			rows = append(rows, "    "+chrome.DefaultStyles.Faint.Render(l))
 		}
 	}
@@ -382,7 +382,7 @@ func (q *cdQuestion) choices(inner, tight int) []string {
 			detail(why)
 			break
 		}
-		for l := range strings.SplitSeq(ansi.Wrap(why, inner-4, " "), "\n") {
+		for l := range strings.SplitSeq(ansi.Wrap(plainText(why), inner-4, " "), "\n") {
 			rows = append(rows, "    "+chrome.DefaultStyles.Muted.Render(l))
 		}
 		detail(words)
@@ -391,7 +391,7 @@ func (q *cdQuestion) choices(inner, tight int) []string {
 		if tight < cdTightest {
 			detail(q.facts())
 		} else {
-			rows = append(rows, "    "+chrome.DefaultStyles.Faint.Render(ansi.Truncate(q.facts(), inner-4, "…")))
+			rows = append(rows, "    "+chrome.DefaultStyles.Faint.Render(ansi.Truncate(sessionText(q.facts()), inner-4, "…")))
 		}
 		rows = append(rows, q.pickRows(inner, tight >= 2)...)
 	}
@@ -409,8 +409,8 @@ func (q *cdQuestion) pickRows(inner int, gapless bool) []string {
 		if !gapless {
 			rows = append(rows, "")
 		}
-		rows = append(rows, "    "+chrome.DefaultStyles.Muted.Render(r.Name+" · "+r.Model))
-		for l := range strings.SplitSeq(ansi.Wrap(r.Reason+"; run it there on", inner-4, " "), "\n") {
+		rows = append(rows, "    "+chrome.DefaultStyles.Muted.Render(sessionText(r.Name)+" · "+sessionText(r.Model)))
+		for l := range strings.SplitSeq(ansi.Wrap(plainText(r.Reason)+"; run it there on", inner-4, " "), "\n") {
 			rows = append(rows, "    "+chrome.DefaultStyles.Faint.Render(l))
 		}
 		for _, profile := range r.Alternatives {
@@ -419,13 +419,14 @@ func (q *cdQuestion) pickRows(inner int, gapless bool) []string {
 			if q.profiles[r.SessionID] == profile {
 				mark = "● "
 			}
+			label := sessionText(profile)
 			switch {
 			case q.option == n:
-				rows = append(rows, "    "+chrome.DefaultStyles.Prompt.Render("› "+mark+profile))
+				rows = append(rows, "    "+chrome.DefaultStyles.Prompt.Render("› "+mark+label))
 			case mark == "● ":
-				rows = append(rows, "    "+chrome.DefaultStyles.Muted.Render("  "+mark+profile))
+				rows = append(rows, "    "+chrome.DefaultStyles.Muted.Render("  "+mark+label))
 			default:
-				rows = append(rows, "    "+chrome.DefaultStyles.Faint.Render("  "+mark+profile))
+				rows = append(rows, "    "+chrome.DefaultStyles.Faint.Render("  "+mark+label))
 			}
 		}
 	}

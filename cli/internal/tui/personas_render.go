@@ -17,20 +17,21 @@ func personaScopeLabel(workspace string) string {
 }
 
 func personaEntry(p daemon.Persona) listEntry {
+	name := sessionText(p.Name)
 	return listEntry{
-		key: personaKey(p), name: p.Name, desc: p.Description,
+		key: personaKey(p), name: name, desc: sessionText(p.Description),
 		section: personaScopeLabel(p.Workspace),
 		tag:     chrome.DefaultStyles.Faint.Render(fmt.Sprintf("r%d", p.Revision)),
 		search:  []string{p.ID, p.Workspace},
 		detail: func(width int) []string {
-			lines := []string{chrome.DefaultStyles.Bold.Render(p.Name), "", "ID: " + p.ID, "Scope: " + personaScopeLabel(p.Workspace), fmt.Sprintf("Revision: %d", p.Revision)}
+			lines := []string{chrome.DefaultStyles.Bold.Render(name), "", "ID: " + sessionText(p.ID), "Scope: " + personaScopeLabel(p.Workspace), fmt.Sprintf("Revision: %d", p.Revision)}
 			if p.Model != nil {
-				lines = append(lines, "Model: "+*p.Model)
+				lines = append(lines, "Model: "+sessionText(*p.Model))
 			}
 			if p.Effort != nil {
-				lines = append(lines, "Reasoning: "+*p.Effort)
+				lines = append(lines, "Reasoning: "+sessionText(*p.Effort))
 			}
-			lines = append(lines, "", p.Description, "", "Enter or Ctrl+E opens Markdown in $EDITOR.", "", "Saves change the catalog only. Source files and pinned sessions stay unchanged.")
+			lines = append(lines, "", plainText(p.Description), "", "Enter or Ctrl+E opens Markdown in $EDITOR.", "", "Saves change the catalog only. Source files and pinned sessions stay unchanged.")
 			return strings.Split(ansi.Wrap(strings.Join(lines, "\n"), max(1, width), " "), "\n")
 		},
 	}
@@ -55,12 +56,12 @@ func (m *PersonasPageModel) PageWithFooter(render chrome.FooterRenderer) termina
 	}
 	if m.Draft != nil {
 		frame.Meta = chrome.DefaultStyles.Faint.Render(personaScopeLabel(m.Draft.Definition.Workspace))
-		frame.Title = chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render("/personas · "+m.Draft.Definition.ID)
+		frame.Title = chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render("/personas · "+sessionText(m.Draft.Definition.ID))
 		frame.Filter, frame.Detail = "", nil
 		frame.List = func(width, height int) []string {
 			lines := []string{chrome.DefaultStyles.Bold.Render("Unsaved catalog draft"), chrome.DefaultStyles.Faint.Render("Source files and pinned sessions stay unchanged."), ""}
 			if m.Draft.Path != "" {
-				lines = append(lines, chrome.DefaultStyles.Faint.Render("Recovery file: "+m.Draft.Path), "")
+				lines = append(lines, chrome.DefaultStyles.Faint.Render("Recovery file: "+sessionText(m.Draft.Path)), "")
 			}
 			preview := m.Draft.Text
 			if len(preview) > 16_384 {

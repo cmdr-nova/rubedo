@@ -45,17 +45,17 @@ func (c *Confirm) Footer(width int, failure string) string {
 
 func (c *Confirm) RenderFooter(render FooterRenderer, width int, failure string) string {
 	var rows []string
-	for line := range strings.SplitSeq(ansi.Wrap(c.Prompt, max(1, width-1), " "), "\n") {
+	for line := range strings.SplitSeq(ansi.Wrap(PlainText(c.Prompt), max(1, width-1), " "), "\n") {
 		rows = append(rows, " "+DefaultStyles.Warning.Render(line))
 	}
 	if failure != "" {
-		rows = append(rows, " "+DefaultStyles.Error.Render(ansi.Truncate(failure, max(1, width-1), "…")))
+		rows = append(rows, " "+DefaultStyles.Error.Render(ansi.Truncate(SingleLine(failure), max(1, width-1), "…")))
 	}
 	return strings.Join(append(rows, render(width, c.Hints(failure), "", false)), "\n")
 }
 
 func (c *Confirm) Hints(failure string) []Hint {
-	verb := c.verb
+	verb := SingleLine(c.verb)
 	if c.Failed || failure != "" {
 		verb = "retry"
 	}

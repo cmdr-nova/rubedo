@@ -6,7 +6,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"unicode"
 
 	"albedo/cli/internal/daemon"
 
@@ -392,15 +391,7 @@ func callGlyph(act daemon.ToolActivity) string {
 
 // plainLines is text as rows of printable cells: tool output may carry
 // colors, tabs, and carriage returns that would wreck the panel around it.
-func plainLines(text string) []string {
-	text = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\t", "    ").Replace(ansi.Strip(text))
-	return strings.Split(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) && r != '\n' {
-			return ' '
-		}
-		return r
-	}, text), "\n")
-}
+func plainLines(text string) []string { return chrome.PlainLines(text) }
 
 // plainText sanitizes multiline text while preserving intentional line breaks.
-func plainText(text string) string { return strings.Join(plainLines(text), "\n") }
+func plainText(text string) string { return chrome.PlainText(text) }

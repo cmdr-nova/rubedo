@@ -8,15 +8,13 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/presentation"
 
 	"albedo/cli/internal/tui/chrome"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 )
 
-func sessionText(s string) string { return presentation.SessionText(ansi.Strip(s)) }
+func sessionText(s string) string { return chrome.SingleLine(s) }
 
 // Sections of the session list, in navigation order. Pinned and most used
 // sessions lead the dated groups.

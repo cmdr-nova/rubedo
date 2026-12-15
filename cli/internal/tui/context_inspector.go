@@ -472,7 +472,7 @@ func wrapContextContent(content string, width int) []string {
 	if width <= 1 {
 		width = 76
 	}
-	return strings.Split(ansi.Wrap(content, width, " "), "\n")
+	return strings.Split(ansi.Wrap(plainText(content), width, " "), "\n")
 }
 
 var englishPrinter = message.NewPrinter(language.English)
@@ -489,7 +489,7 @@ func (m *ContextInspectorModel) reader(render chrome.FooterRenderer) terminalui.
 	title := chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render("/context")
 	return terminalui.Page{
 		Title:  title,
-		Meta:   chrome.DefaultStyles.Faint.Render(m.Detail.Section.Label),
+		Meta:   chrome.DefaultStyles.Faint.Render(sessionText(m.Detail.Section.Label)),
 		List:   m.Detail.list,
 		Footer: readerFooter(render, max(1, m.Width)),
 	}
