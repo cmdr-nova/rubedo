@@ -29,6 +29,7 @@ import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 
 /// The version albedo names itself by to an agent.
 const client_version = "1"
@@ -985,10 +986,11 @@ fn admitted(
           if code == wire.auth_required
         ->
           Error(SignedOut(
-            "the agent still asks for a sign-in after one finished: "
-              <> message
-              <> ". "
-              <> spec.sign_in.advice,
+            advised(
+              "the agent still asks for a sign-in after one finished: "
+                <> message,
+              spec.sign_in.advice,
+            ),
             False,
           ))
         answer -> result.map_error(answer, Unanswered)
@@ -1031,10 +1033,7 @@ fn signed_in(
         Ok(_) -> Ok(Nil)
         Error(connection.Refused(rejection)) ->
           Error(SignedOut(
-            "the agent's sign-in failed: "
-              <> rejection.message
-              <> ". "
-              <> advice,
+            advised("the agent's sign-in failed: " <> rejection.message, advice),
             False,
           ))
         Error(connection.TimedOut) ->
@@ -1046,6 +1045,15 @@ fn signed_in(
       }
     }
   }
+}
+
+/// `why`, which may end as an agent's own words do, and then `advice`.
+fn advised(why: String, advice: String) -> String {
+  let why = case string.ends_with(why, ".") {
+    True -> string.drop_end(why, 1)
+    False -> why
+  }
+  why <> ". " <> advice
 }
 
 /// `go` unless the request left the agent waiting for a sign-in nobody is
