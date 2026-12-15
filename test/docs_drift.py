@@ -4,7 +4,9 @@ fails here.
 
     python3 test/docs_drift.py
 
-Check local Markdown links, wiki heading levels and wiki index coverage.
+Check local Markdown links (including keeping bundled skill links inside
+apps/albedo/priv/skills/), wiki heading levels, wiki index coverage, and CLI
+`--flag` invocations in AGENTS.md, robot-docs/*.md, and SKILL.md files.
 In the user guides (the pages build-docs.mjs lists under
 "guide"), every `/command` must be declared somewhere in the daemon or a client,
 every `--flag` of an `albedo` command must be a flag the CLI defines, an extension
@@ -283,6 +285,31 @@ def _check_guide_repo_paths(
             problems.append(f"{label}: names {path}, which does not exist")
 
 
+def contributor_and_skill_pages() -> list[Path]:
+    pages: list[Path] = []
+    agents = ROOT / "AGENTS.md"
+    if agents.exists():
+        pages.append(agents)
+    wiki = ROOT / "robot-docs"
+    if wiki.exists():
+        pages.extend(wiki.glob("*.md"))
+    for path in markdown_files():
+        if path.name == "SKILL.md":
+            pages.append(path)
+    return sorted(set(pages))
+
+
+def check_contributor_and_skill_flags(
+    problems: list[str], flags: str | None = None
+) -> None:
+    flag_corpus = corpus(FLAG_SOURCES, (".go",)) if flags is None else flags
+    for page in contributor_and_skill_pages():
+        label = str(page.relative_to(ROOT))
+        _check_guide_flags(
+            label, page.read_text(encoding="utf-8"), flag_corpus, problems
+        )
+
+
 def check_guides(problems: list[str]) -> None:
     commands = corpus(COMMAND_SOURCES, (".gleam", ".go", ".ts", ".svelte"))
     flags = corpus(FLAG_SOURCES, (".go",))
@@ -302,6 +329,7 @@ def main() -> int:
     problems: list[str] = []
     check_links(problems)
     check_guides(problems)
+    check_contributor_and_skill_flags(problems)
     for problem in problems:
         print(problem)
     print(f"docs drift: {len(problems)} problem(s)" if problems else "docs drift: none")
