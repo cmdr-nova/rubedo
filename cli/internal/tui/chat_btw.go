@@ -363,7 +363,7 @@ func (m *ChatModel) btwPanelContent(inner int) (question, status string, answer 
 
 func (m *ChatModel) btwPanelHeader(question, status string, inner int) []string {
 	var head []string
-	for line := range strings.SplitSeq(ansi.Wrap(question, inner, " "), "\n") {
+	for line := range strings.SplitSeq(ansi.Wrap(plainText(question), inner, " "), "\n") {
 		head = append(head, line)
 	}
 	if status != "" && (m.btw.exchange == nil || m.btw.exchange.Status != "answered") {
@@ -371,12 +371,12 @@ func (m *ChatModel) btwPanelHeader(question, status string, inner int) []string 
 		if m.btw.exchange != nil && m.btw.exchange.Status == "failed" {
 			style = chrome.DefaultStyles.Error.Render
 		}
-		for line := range strings.SplitSeq(ansi.Wrap(status, inner, " "), "\n") {
+		for line := range strings.SplitSeq(ansi.Wrap(plainText(status), inner, " "), "\n") {
 			head = append(head, style(line))
 		}
 	}
 	if m.btw.continueErr != "" {
-		for line := range strings.SplitSeq(ansi.Wrap(m.btw.continueErr, inner, " "), "\n") {
+		for line := range strings.SplitSeq(ansi.Wrap(plainText(m.btw.continueErr), inner, " "), "\n") {
 			head = append(head, chrome.DefaultStyles.Error.Render(line))
 		}
 	}

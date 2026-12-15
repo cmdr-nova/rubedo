@@ -47,16 +47,16 @@ func (m *ChatModel) movedRows(width int) []string {
 	var where, keys string
 	switch {
 	case m.moved != nil:
-		where = "moved to " + m.moved.Host
+		where = "moved to " + sessionText(m.moved.Host)
 		if m.moved.Workspace != "" {
-			where += " · " + m.moved.Workspace
+			where += " · " + sessionText(m.moved.Workspace)
 		}
 		keys = chrome.KeyHints(chrome.Hint{Key: "enter", Does: "open it there"})
 		if m.movedNote != "" && !m.movedFailed {
-			keys = chrome.DefaultStyles.Faint.Render(m.movedNote)
+			keys = chrome.DefaultStyles.Faint.Render(sessionText(m.movedNote))
 		}
 	case m.movePending != nil:
-		where = "moving to " + m.movePending.Host + " · checklist pending"
+		where = "moving to " + sessionText(m.movePending.Host) + " · checklist pending"
 		keys = chrome.KeyHints(chrome.Hint{Key: "enter", Does: "open the checklist"})
 	default:
 		return nil
@@ -68,7 +68,7 @@ func (m *ChatModel) movedRows(width int) []string {
 		rows = []string{chrome.DefaultStyles.Muted.Render(ansi.Truncate(where, width, "…")), ansi.Truncate(keys, width, "…")}
 	}
 	if m.movedFailed {
-		for line := range strings.SplitSeq(ansi.Wrap(m.movedNote, width, " "), "\n") {
+		for line := range strings.SplitSeq(ansi.Wrap(plainText(m.movedNote), width, " "), "\n") {
 			rows = append(rows, chrome.DefaultStyles.Error.Render(line))
 		}
 	}

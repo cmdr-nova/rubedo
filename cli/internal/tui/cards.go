@@ -401,3 +401,6 @@ func plainLines(text string) []string {
 		return r
 	}, text), "\n")
 }
+
+// plainText sanitizes multiline text while preserving intentional line breaks.
+func plainText(text string) string { return strings.Join(plainLines(text), "\n") }

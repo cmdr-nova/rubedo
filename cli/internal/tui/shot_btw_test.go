@@ -9,6 +9,7 @@ import (
 	"albedo/cli/internal/testutil/tuishots"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func init() {
@@ -166,5 +167,29 @@ func TestBtwResetDiscardsPendingAdmission(t *testing.T) {
 	m, _ = m.Update(ChatSideQuestionAskedMsg{SessionID: m.SessionID, Generation: m.Generation, QuestionID: "q1", Result: daemon.SideQuestion{ID: "q1", Question: "q", Status: "running", AskedAt: 1}})
 	if m.btw.exchange != nil || m.btw.pending != nil {
 		t.Fatal("late admission restored exchange cleared by reset")
+	}
+}
+
+func TestBtwPanelHeaderSanitizesDynamicText(t *testing.T) {
+	m := newTestChatModel(t, &daemon.Session{ID: "session", Workspace: "/work"})
+	m.btw.exchange = &daemon.SideQuestion{ID: "q1", Status: "failed"}
+	m.btw.continueErr = "\x1b[2Jcontinue\x07\nline two"
+
+	head := m.btwPanelHeader(
+		"\x1b]0;spoof\x07what\x08happened?\nnext line",
+		"\x1b[45mboom\x1b[0m\x07\ndetail",
+		60,
+	)
+	raw := strings.Join(head, "\n")
+	for _, bad := range []string{"\x1b]0;", "\x1b[2J", "\x1b[45m", "\x07", "\x08"} {
+		if strings.Contains(raw, bad) {
+			t.Fatalf("btwPanelHeader leaked control sequence %q in %q", bad, raw)
+		}
+	}
+	plain := ansi.Strip(raw)
+	for _, want := range []string{"what happened?", "next line", "boom", "detail", "continue", "line two"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("btwPanelHeader dropped %q:\n%s", want, plain)
+		}
 	}
 }
