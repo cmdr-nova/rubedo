@@ -5,7 +5,7 @@ import type { Component } from 'svelte';
  * the same promise, so an `{#await}` on it never starts again. A failed load
  * (a chunk the server no longer has) is forgotten, so the next ask retries.
  */
-export function lazy<T extends Component<any>>(
+export function lazy<T extends Component<never>>(
   load: () => Promise<{ default: T }>,
 ): () => Promise<T> {
   let loaded: Promise<T> | undefined;

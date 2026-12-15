@@ -1,3 +1,18 @@
+<script module lang="ts">
+  interface AlbedoStaleEntry {
+    at: number;
+    differ: string[];
+    reason: string;
+  }
+
+  declare global {
+    interface Window {
+      __albedoAudit?: boolean;
+      __albedoStale?: AlbedoStaleEntry[];
+    }
+  }
+</script>
+
 <script lang="ts">
   import {
     anchorPoint,
@@ -646,7 +661,7 @@
                     'occlusion',
                   ][at],
           );
-          ((window as any).__albedoStale ??= []).push({
+          (window.__albedoStale ??= []).push({
             at: Math.round(performance.now()),
             differ,
             reason,
@@ -674,7 +689,7 @@
     // At a frame, after its scroll events: a jump set by a script wakes the
     // tethers only when its scroll event fires, and a sample between the two
     // would read the jump as a line gone stale.
-    const audited = (window as any).__albedoAudit
+    const audited = window.__albedoAudit
       ? setInterval(
           () =>
             !frame &&

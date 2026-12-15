@@ -6,10 +6,11 @@
     windowData,
     type Board,
     type Window,
+    type WindowProps,
     type WindowType,
   } from '../board.svelte';
   import ChipNode from '../nodes/ChipNode.svelte';
-  import { loaders, type Eager } from '../nodes/loaders';
+  import { loaders, type Eager, type WindowComponent } from '../nodes/loaders';
   import NoteNode from '../nodes/NoteNode.svelte';
   import SessionNode from '../nodes/SessionNode.svelte';
   import { hosted } from './hosts';
@@ -28,7 +29,7 @@
   }: { board: Board; window: string; tile?: string; over?: boolean } = $props();
 
   // A chat, a note and a chip are there from the start; every other window loads on first use (nodes/loaders.ts).
-  const eager: Record<Eager, Component<any>> = {
+  const eager: { [K in Eager]: WindowComponent<K> } = {
     session: SessionNode,
     note: NoteNode,
     chip: ChipNode,
@@ -69,7 +70,7 @@
         // A closed window stays mounted until its host is swept, a frame later, still showing what it last held.
         let data: Window['data'] = owner.windows[id].data;
         const current = windowData(owner, id);
-        const props = {
+        const props: WindowProps<Window> = {
           id,
           get data() {
             return (data = current() ?? data);
@@ -80,11 +81,18 @@
         };
         const context = new Map<unknown, unknown>([[BOARD_CONTEXT, owner]]);
         const kind = owner.windows[id].type;
-        if (kind in eager)
-          return mount(eager[kind as Eager], { target, props, context });
+        if (kind in eager) {
+          const component = eager[kind as Eager] as Component<
+            WindowProps<Window>
+          >;
+          return mount(component, { target, props, context });
+        }
+        const load = loaders[
+          kind as Exclude<WindowType, Eager>
+        ] as () => Promise<Component<WindowProps<Window>>>;
         return mount(LazyWindow, {
           target,
-          props: { load: loaders[kind as Exclude<WindowType, Eager>], props },
+          props: { load, props },
           context,
         });
       });
