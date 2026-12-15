@@ -1,5 +1,6 @@
 //// Per-profile custom HTTP headers with `{session_id}` and `{session_name}`
-//// substitution.
+//// substitution, shared by the OpenAI-compatible and Anthropic API
+//// extensions.
 
 import albedo_http
 import gleam/bool
@@ -22,17 +23,21 @@ pub type Part {
   SessionName
 }
 
-/// Header names albedo itself sets on every OpenAI request. Allowing a profile
-/// to set them would duplicate or override authentication, framing, or sender
-/// headers and break every request.
-const reserved = [
-  "authorization", "content-type", "accept", "user-agent", "session-id",
-]
+/// Header names albedo itself sets on every provider request: authentication
+/// and HTTP framing. Allowing a profile to set them would duplicate or override
+/// them and break every request.
+const base_reserved = ["authorization", "content-type", "accept"]
 
-/// Validate and parse configured profile headers. Rejects invalid HTTP header
-/// names, reserved names, duplicate names differing only by case, literal CR/LF
-/// characters, and unknown `{placeholder}` references.
-pub fn validate(raw: Dict(String, String)) -> Result(List(Header), String) {
+/// Validate and parse configured profile headers. `reserved` names the
+/// provider's own headers in addition to `base_reserved`. Rejects invalid HTTP
+/// header names, reserved names, duplicate names differing only by case,
+/// literal CR/LF characters, and unknown or unclosed `{placeholder}`
+/// references.
+pub fn validate(
+  raw: Dict(String, String),
+  reserved: List(String),
+) -> Result(List(Header), String) {
+  let reserved = list.map(reserved, string.lowercase)
   let entries =
     raw
     |> dict.to_list
@@ -47,7 +52,7 @@ pub fn validate(raw: Dict(String, String)) -> Result(List(Header), String) {
         Error("invalid header name in config.json: " <> name),
       )
       use <- bool.guard(
-        list.contains(reserved, lower),
+        list.contains(base_reserved, lower) || list.contains(reserved, lower),
         Error("reserved header name in config.json: " <> name),
       )
       use <- bool.guard(

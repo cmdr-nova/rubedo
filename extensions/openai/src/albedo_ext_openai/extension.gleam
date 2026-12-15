@@ -3,7 +3,6 @@
 import albedo_bytes/digest
 import albedo_ext_openai/accounts
 import albedo_ext_openai/fast
-import albedo_ext_openai/headers
 import albedo_file
 import albedo_http/body as request_body
 import albedo_model as types
@@ -13,6 +12,7 @@ import albedo_models_dev as models
 import albedo_openai
 import albedo_openai/catalog as model_catalog
 import albedo_openai/count
+import albedo_openai/headers
 import albedo_openai/request as wire
 import albedo_openai/stream as reducer
 import albedo_sdk/extension
@@ -137,7 +137,9 @@ fn resolve(
       config.image_edge < 1,
       Error("imageEdge in config.json must be a positive number of pixels"),
     )
-    use extra_headers <- result.try(headers.validate(config.headers))
+    use extra_headers <- result.try(
+      headers.validate(config.headers, ["user-agent", "session-id"]),
+    )
     let pool =
       pool_mode(
         context.home,

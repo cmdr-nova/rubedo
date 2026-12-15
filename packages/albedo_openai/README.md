@@ -16,5 +16,8 @@ step:
   input-token-count bodies.
 - [`albedo_openai/catalog`](src/albedo_openai/catalog.gleam) reads compatible
   model lists.
+- [`albedo_openai/headers`](src/albedo_openai/headers.gleam) validates and
+  expands a profile's custom HTTP headers with `{session_id}` and
+  `{session_name}` placeholders, for every extension that sends them.
 
 See [the workspace packages reference](../../robot-docs/workspace-packages.md).

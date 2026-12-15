@@ -419,6 +419,9 @@ to each provider's extension.
     the Responses token-count endpoint, `catalog` reads `/models` lists,
     `attestation` splices a digest part into raw JSON. Its Erlang binding
     `albedo_openai_ffi` coalesces encoded request JSON.
+  - [`headers`](../packages/albedo_openai/src/albedo_openai/headers.gleam)
+    validates and expands a profile's custom HTTP headers with `{session_id}`
+    and `{session_name}` placeholders for the provider extensions.
 - `albedo_anthropic` implements the Anthropic Messages wire.
   [`albedo_anthropic/request`](../packages/albedo_anthropic/src/albedo_anthropic/request.gleam)
   encodes a request and its cache breakpoints, `schema` reshapes tool schemas

@@ -27,7 +27,9 @@ In `config.json`, an `"openai"` profile accepts:
 
 - `imageEdge`: optional positive integer image edge cap (clamped to
   `albedo_model.max_image_edge`).
-- `headers`: optional map of extra HTTP headers sent on each model request.
+- `headers`: optional map of extra HTTP headers sent on each model request,
+  shared with the [Anthropic API extension](../anthropic_api/README.md) through
+  [`albedo_openai/headers`](../../packages/albedo_openai/src/albedo_openai/headers.gleam).
   Header names must be valid RFC 9110 tokens and may not reuse names Albedo sets
   (`authorization`, `content-type`, `accept`, `user-agent`, `session-id`,
   matched case-insensitively). Literal values must not contain CR or LF. Values

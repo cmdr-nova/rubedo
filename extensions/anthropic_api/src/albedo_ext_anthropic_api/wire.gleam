@@ -45,15 +45,22 @@ fn list_controls(value: String) -> Bool {
 /// Sends `request`. With a `store`, its pictures go up through the
 /// gateway's Files API once and by file id after; a refusal that names a
 /// file id purges the cache, so the next request sends them inline.
+/// `profile_headers` is the profile's own headers for this request.
 pub fn stream(
   store: Option(files.Store),
   client: albedo_openai.Client,
   request: types.Request,
+  profile_headers: List(#(String, String)),
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
   let uploaded = case store {
     Some(store) -> {
-      files.ensure(store, files_api(client), owner(client), request)
+      files.ensure(
+        store,
+        files_api(client, profile_headers),
+        owner(client),
+        request,
+      )
       files.source(files.snapshot(store, owner(client)), _)
     }
     None -> messages.inline
@@ -64,6 +71,7 @@ pub fn stream(
     client,
     types.Request(..request, options:),
     uploaded,
+    profile_headers,
   ))
   let exchange = case store {
     Some(store) ->
@@ -91,11 +99,19 @@ pub fn stream(
   |> result.map(fn(turn) { #(encoded_mode, turn) })
 }
 
-/// The gateway's Files API, beside its `/messages`.
-fn files_api(client: albedo_openai.Client) -> files.Api {
-  files.Api(catalog.root(client.base_url) <> "/files", [
-    #("authorization", "Bearer " <> client.api_key),
-  ])
+/// The gateway's Files API, beside its `/messages`, with the profile's own
+/// headers beside the gateway's key.
+fn files_api(
+  client: albedo_openai.Client,
+  profile_headers: List(#(String, String)),
+) -> files.Api {
+  files.Api(
+    catalog.root(client.base_url) <> "/files",
+    list.append(
+      [#("authorization", "Bearer " <> client.api_key)],
+      profile_headers,
+    ),
+  )
 }
 
 /// Who owns a gateway's uploads: its root and the key's label, so two
@@ -108,6 +124,7 @@ fn encode(
   client: albedo_openai.Client,
   request: types.Request,
   uploaded: messages.Uploaded,
+  profile_headers: List(#(String, String)),
 ) -> Result(#(Option(types.Thread), albedo_openai.Exchange), types.Error) {
   use _ <- result.try(albedo_openai.validate_client(client))
   use <- bool.guard(
@@ -127,18 +144,11 @@ fn encode(
     |> list.append(fields)
     |> json.object
     |> json.to_string_tree
-  let headers = [
-    #("anthropic-version", "2023-06-01"),
-    ..case thread.betas(mode) {
-      [] -> []
-      betas -> [#("anthropic-beta", string.join(betas, ","))]
-    }
-  ]
   Ok(#(
     mode,
     albedo_openai.Exchange(
       catalog.root(client.base_url) <> "/messages",
-      albedo_openai.headers(client, headers),
+      albedo_openai.headers(client, request_headers(mode, profile_headers)),
       body,
       client.timeout_ms,
       None,
@@ -149,11 +159,31 @@ fn encode(
   ))
 }
 
-/// Messages counts a request at `/messages/count_tokens`.
-pub fn count_endpoint(client: albedo_openai.Client) -> token_count.Endpoint {
+/// The headers every Messages request carries: the protocol version, a thread
+/// beta when threading, then the profile's own for this request.
+fn request_headers(
+  mode: Option(types.Thread),
+  profile_headers: List(#(String, String)),
+) -> List(#(String, String)) {
+  let headers = [
+    #("anthropic-version", "2023-06-01"),
+    ..case thread.betas(mode) {
+      [] -> []
+      betas -> [#("anthropic-beta", string.join(betas, ","))]
+    }
+  ]
+  list.append(headers, profile_headers)
+}
+
+/// Messages counts a request at `/messages/count_tokens`. `profile_headers`
+/// is the profile's own headers for this request.
+pub fn count_endpoint(
+  client: albedo_openai.Client,
+  profile_headers: List(#(String, String)),
+) -> token_count.Endpoint {
   token_count.Endpoint(
     catalog.root(client.base_url) <> "/messages/count_tokens",
-    albedo_openai.headers(client, [#("anthropic-version", "2023-06-01")]),
+    albedo_openai.headers(client, request_headers(None, profile_headers)),
     ["input_tokens"],
     refusal.http,
     token_count.NotFound,

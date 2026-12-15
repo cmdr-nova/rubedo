@@ -50,6 +50,31 @@ Signed thinking blocks replay natively only when `anthropic-api.blocks` details
 match the model, text, and tool calls. Otherwise, replay falls back to portable
 replay.
 
+`config.json` also accepts `headers`: extra HTTP headers sent on `/messages`,
+`/messages/count_tokens`, and Files API requests. Their validation,
+`{session_id}` and `{session_name}` substitution, and sanitising follow the
+[OpenAI-compatible provider's profile settings](../openai/README.md#profile-settings).
+Header names may not reuse the names Albedo sets for this extension
+(`authorization`, `content-type`, `accept`, `anthropic-version`,
+`anthropic-beta`, matched case-insensitively). Substitution runs per request so
+`{session_name}` follows renames, and on threaded Messages requests the profile
+headers go beside the generated `anthropic-beta`.
+
+For example, to tag a gateway's usage by session:
+
+```json
+{
+  "extension": "anthropic-api",
+  "baseUrl": "https://gateway.example/v1",
+  "apiKey": "...",
+  "model": "claude-opus-5-5",
+  "headers": {
+    "x-edgee-session-id": "{session_id}",
+    "x-edgee-tags": "albedo,{session_name}"
+  }
+}
+```
+
 See [authentication](../../robot-docs/auth.md),
 [model lists](../../robot-docs/models.md#model-lists), and
 [provider requests](../../robot-docs/provider-requests.md).
