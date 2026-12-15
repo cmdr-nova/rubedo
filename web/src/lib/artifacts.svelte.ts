@@ -65,29 +65,40 @@ class Artifacts {
 
 export const artifacts = new Artifacts();
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
 // What a page says of itself is checked before it is drawn or quoted.
-function rect(value: any): PageRect | null {
-  const fields = [value?.x, value?.y, value?.width, value?.height];
+function rect(value: unknown): PageRect | null {
+  if (!isRecord(value)) return null;
+  const { x, y, width, height } = value;
   if (
-    !fields.every(
-      (field) => typeof field === 'number' && Number.isFinite(field),
-    )
+    typeof x !== 'number' ||
+    !Number.isFinite(x) ||
+    typeof y !== 'number' ||
+    !Number.isFinite(y) ||
+    typeof width !== 'number' ||
+    !Number.isFinite(width) ||
+    typeof height !== 'number' ||
+    !Number.isFinite(height)
   )
     return null;
   return {
-    x: value.x,
-    y: value.y,
-    width: Math.max(0, value.width),
-    height: Math.max(0, value.height),
+    x,
+    y,
+    width: Math.max(0, width),
+    height: Math.max(0, height),
   };
 }
 
-function selector(value: any): value is string {
+function selector(value: unknown): value is string {
   return typeof value === 'string' && !!value && value.length <= 1000;
 }
 
-function passage(value: any): PagePassage | undefined {
-  const [quote, prefix, suffix] = [value?.exact, value?.prefix, value?.suffix];
+function passage(value: unknown): PagePassage | undefined {
+  if (!isRecord(value)) return undefined;
+  const { exact: quote, prefix, suffix } = value;
   if (
     typeof quote !== 'string' ||
     !quote.trim() ||
@@ -102,14 +113,19 @@ function passage(value: any): PagePassage | undefined {
   };
 }
 
-function lines(value: any): PageRect[] | null {
+function lines(value: unknown): PageRect[] | null {
   return Array.isArray(value)
     ? value.slice(0, 64).flatMap((line) => rect(line) ?? [])
     : null;
 }
 
-function pointed(value: any): Pointed | null {
-  if (typeof value?.x !== 'number' || typeof value?.y !== 'number') return null;
+function pointed(value: unknown): Pointed | null {
+  if (
+    !isRecord(value) ||
+    typeof value.x !== 'number' ||
+    typeof value.y !== 'number'
+  )
+    return null;
   const part = rect(value.rect);
   if (!selector(value.selector) || typeof value.quote !== 'string' || !part)
     return { x: value.x, y: value.y, selector: null };
@@ -165,7 +181,7 @@ type Request = {
   jsonrpc: '2.0';
   id?: string | number;
   method?: string;
-  params?: any;
+  params?: unknown;
 };
 
 /** A part of a page, in the page's own pixels. */
@@ -334,6 +350,7 @@ export class PageHost {
     )
       return;
     const { id, method, params } = message;
+    const fields = isRecord(params) ? params : undefined;
     switch (method) {
       case 'ui/initialize':
         return this.#answer(id, {
@@ -349,26 +366,26 @@ export class PageHost {
       case 'ui/message':
         return void this.#message(id, params);
       case 'ui/notifications/size-changed':
-        if (typeof params?.height === 'number') this.height = params.height;
+        if (typeof fields?.height === 'number') this.height = fields.height;
         return;
       case 'albedo/error':
         this.failures = [
           ...this.failures.slice(-19),
-          String(params?.message ?? 'something failed'),
+          String(fields?.message ?? 'something failed'),
         ];
         return;
       case 'albedo/wheel':
         return this.#wheel(params);
       case 'albedo/key':
-        if (typeof params?.key === 'string') {
+        if (typeof fields?.key === 'string') {
           window.dispatchEvent(
             new KeyboardEvent('keydown', {
-              key: params.key,
-              code: typeof params.code === 'string' ? params.code : '',
-              ctrlKey: !!params.ctrlKey,
-              metaKey: !!params.metaKey,
-              shiftKey: !!params.shiftKey,
-              altKey: !!params.altKey,
+              key: fields.key,
+              code: typeof fields.code === 'string' ? fields.code : '',
+              ctrlKey: !!fields.ctrlKey,
+              metaKey: !!fields.metaKey,
+              shiftKey: !!fields.shiftKey,
+              altKey: !!fields.altKey,
               bubbles: true,
               cancelable: true,
             }),
@@ -379,13 +396,17 @@ export class PageHost {
         this.pointed = pointed(params);
         return;
       case 'albedo/rects':
-        for (const [selector, part] of Object.entries(params?.rects ?? {})) {
-          if (this.#watched.includes(selector))
-            this.rects.set(selector, rect(part));
+        if (isRecord(fields?.rects)) {
+          for (const [selector, part] of Object.entries(fields.rects)) {
+            if (this.#watched.includes(selector))
+              this.rects.set(selector, rect(part));
+          }
         }
-        for (const [key, found] of Object.entries(params?.passages ?? {})) {
-          if (this.#passages.some((watched) => watched.key === key))
-            this.passages.set(key, lines(found));
+        if (isRecord(fields?.passages)) {
+          for (const [key, found] of Object.entries(fields.passages)) {
+            if (this.#passages.some((watched) => watched.key === key))
+              this.passages.set(key, lines(found));
+          }
         }
         return;
       case 'albedo/selected':
@@ -399,11 +420,15 @@ export class PageHost {
 
   // The person selected text in the page (or let go of it), which a note can
   // be made for. The page says only what and where; the window is ours.
-  #selected(params: any) {
+  #selected(params: unknown) {
     const window = [...pageHosts].find(([, host]) => host === this)?.[0];
-    const found = passage({ ...params, exact: params?.text });
-    const spans = lines(params?.rects);
-    if (!window || !found || !selector(params?.selector) || !spans?.length) {
+    const fields = isRecord(params) ? params : undefined;
+    const found = fields
+      ? passage({ ...fields, exact: fields.text })
+      : undefined;
+    const spans = lines(fields?.rects);
+    const sel = fields?.selector;
+    if (!window || !found || !selector(sel) || !spans?.length) {
       if (selection.current?.page === this) selection.current = null;
       return;
     }
@@ -411,7 +436,7 @@ export class PageHost {
       target: {
         kind: 'passage',
         window,
-        selector: params.selector,
+        selector: sel,
         version: this.version,
         ...found,
       },
@@ -460,14 +485,17 @@ export class PageHost {
     this.held = [];
   }
 
-  async #message(id: string | number | undefined, params: any) {
-    const text = Array.isArray(params?.content)
-      ? params.content
+  async #message(id: string | number | undefined, params: unknown) {
+    const content = isRecord(params) ? params.content : undefined;
+    const text = Array.isArray(content)
+      ? content
           .filter(
-            (part: any) =>
-              part?.type === 'text' && typeof part.text === 'string',
+            (part): part is { type: 'text'; text: string } =>
+              isRecord(part) &&
+              part.type === 'text' &&
+              typeof part.text === 'string',
           )
-          .map((part: any) => part.text)
+          .map((part) => part.text)
           .join('\n')
       : '';
     if (!text.trim()) return this.#fail(id, -32602, 'a message needs text');
@@ -494,19 +522,25 @@ export class PageHost {
 
   // A pinch over the page zooms the canvas, as it does anywhere else: the
   // page passes it on, and it is replayed on the frame, where the canvas hears it.
-  #wheel(params: any) {
+  #wheel(params: unknown) {
     const frame = this.frame();
-    if (!frame || typeof params?.deltaY !== 'number') return;
+    if (!frame || !isRecord(params) || typeof params.deltaY !== 'number')
+      return;
     const rect = frame.getBoundingClientRect();
     const scale = frame.clientWidth ? rect.width / frame.clientWidth : 1;
+    const deltaX = typeof params.deltaX === 'number' ? params.deltaX : 0;
+    const deltaMode =
+      typeof params.deltaMode === 'number' ? params.deltaMode : 0;
+    const x = typeof params.x === 'number' ? params.x : 0;
+    const y = typeof params.y === 'number' ? params.y : 0;
     frame.dispatchEvent(
       new WheelEvent('wheel', {
-        deltaX: params.deltaX ?? 0,
+        deltaX,
         deltaY: params.deltaY,
-        deltaMode: params.deltaMode ?? 0,
+        deltaMode,
         ctrlKey: true,
-        clientX: rect.left + (params.x ?? 0) * scale,
-        clientY: rect.top + (params.y ?? 0) * scale,
+        clientX: rect.left + x * scale,
+        clientY: rect.top + y * scale,
         bubbles: true,
         cancelable: true,
       }),

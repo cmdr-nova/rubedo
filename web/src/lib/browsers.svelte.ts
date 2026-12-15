@@ -55,6 +55,33 @@ export type Command =
 const PING = 20_000;
 const RETRY = { first: 500, most: 8000, tries: 5 };
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function parseJsonObject(text: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseTargets(value: unknown): Target[] {
+  if (!Array.isArray(value)) return [];
+  const targets: Target[] = [];
+  for (const item of value) {
+    if (!isRecord(item) || typeof item.id !== 'string') continue;
+    targets.push({
+      id: item.id,
+      url: typeof item.url === 'string' ? item.url : '',
+      title: typeof item.title === 'string' ? item.title : '',
+    });
+  }
+  return targets;
+}
+
 export class BrowserClient {
   readonly sessionId: string;
   readonly browserId: string;
@@ -135,18 +162,10 @@ export class BrowserClient {
         return;
       }
       if (typeof event.data !== 'string') return;
-      let message: any;
-      try {
-        message = JSON.parse(event.data);
-      } catch {
-        return;
-      }
+      const message = parseJsonObject(event.data);
+      if (!message) return;
       if (message.type === 'ready' || message.type === 'targets') {
-        this.targets = Array.isArray(message.targets)
-          ? message.targets.filter(
-              (target: any) => target && typeof target.id === 'string',
-            )
-          : [];
+        this.targets = parseTargets(message.targets);
         this.active =
           typeof message.active === 'string' ? message.active : null;
       } else if (message.type === 'error') {
@@ -262,20 +281,12 @@ export function probeTabs(
     signal?.addEventListener('abort', abort);
     ws.onmessage = (event) => {
       if (typeof event.data !== 'string') return;
-      let message: any;
-      try {
-        message = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      if (message?.type === 'closed') return finish(none);
-      if (message?.type !== 'ready') return;
+      const message = parseJsonObject(event.data);
+      if (!message) return;
+      if (message.type === 'closed') return finish(none);
+      if (message.type !== 'ready') return;
       finish({
-        targets: Array.isArray(message.targets)
-          ? message.targets.filter(
-              (target: any) => target && typeof target.id === 'string',
-            )
-          : [],
+        targets: parseTargets(message.targets),
         active: typeof message.active === 'string' ? message.active : null,
       });
     };
