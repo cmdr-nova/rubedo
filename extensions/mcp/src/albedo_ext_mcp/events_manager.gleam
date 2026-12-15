@@ -34,6 +34,7 @@ import albedo_ext_mcp/events_wire
 import albedo_ext_mcp/identity
 import albedo_ext_mcp/leases.{type Leases}
 import albedo_ext_mcp/origin.{type Origin, type Source}
+import albedo_process
 import albedo_protect
 import albedo_sdk/input
 import albedo_sdk/kernel as sdk_kernel
@@ -447,26 +448,16 @@ fn detach(host: Host, pair: Pair) -> Nil {
 
 fn spawn_worker(state: State, pair: Pair) -> Result(Worker, Nil) {
   let State(host:, seams:, self: manager, spawn:, ..) = state
-  let started = process.new_subject()
-  let pid =
-    spawn(fn() {
-      let wake = process.new_subject()
-      process.send(started, wake)
+  use #(pid, wake) <- result.map(
+    albedo_process.start_linked_worker(spawn, startup_timeout_ms, fn(wake) {
       let _completed =
         albedo_protect.attempt(fn() {
           loop(Context(host, seams, manager, pair, wake), None, dict.new())
         })
       Nil
-    })
-  case process.receive(started, startup_timeout_ms) {
-    Ok(wake) -> Ok(Worker(pid, wake))
-    // Without the kill it would poll beside the worker that replaces it.
-    Error(Nil) -> {
-      process.unlink(pid)
-      process.kill(pid)
-      Error(Nil)
-    }
-  }
+    }),
+  )
+  Worker(pid, wake)
 }
 
 /// Poll the pair's due subscriptions and keep its push streams open, then

@@ -8,7 +8,7 @@ Erlang runtime.
 These modules label processes, bound calls, and coordinate concurrent work:
 
 - [`albedo_process`](src/albedo_process.gleam) labels processes, names
-  callbacks, and generates VM-unique integers.
+  callbacks, generates VM-unique integers, and starts or stops linked workers.
 - [`albedo_process/actor_call`](src/albedo_process/actor_call.gleam) makes
   monitored calls.
 - [`albedo_process/within`](src/albedo_process/within.gleam) bounds helper work

@@ -1,6 +1,6 @@
 //// Process helpers: naming a process for observation, naming a callback
-//// without its environment, and collecting a process's garbage once what it
-//// holds grows.
+//// without its environment, collecting a process's garbage once what it
+//// holds grows, and starting or stopping linked workers cleanly.
 
 import albedo_protect
 import gleam/bool
@@ -42,6 +42,38 @@ pub fn collect_over(words: Int) -> Nil {
   use <- bool.guard(when: held_words() <= words, return: Nil)
   garbage_collect()
   Nil
+}
+
+/// Unlinks `pid` from the calling process and terminates it with `kill`, so
+/// killing a linked worker does not bring down the caller too.
+pub fn unlink_and_kill(pid: process.Pid) -> Nil {
+  process.unlink(pid)
+  process.kill(pid)
+}
+
+/// Starts a linked worker with `spawn`, waiting up to `timeout_ms` for it to
+/// create and hand back its typed subject before running `run`. If the worker
+/// does not report its subject in time, unlinks and kills it so a slow worker
+/// cannot run beside a replacement or take the caller down with it.
+pub fn start_linked_worker(
+  spawn: fn(fn() -> Nil) -> process.Pid,
+  timeout_ms: Int,
+  run: fn(process.Subject(message)) -> Nil,
+) -> Result(#(process.Pid, process.Subject(message)), Nil) {
+  let started = process.new_subject()
+  let pid =
+    spawn(fn() {
+      let subject = process.new_subject()
+      process.send(started, subject)
+      run(subject)
+    })
+  case process.receive(started, timeout_ms) {
+    Ok(subject) -> Ok(#(pid, subject))
+    Error(Nil) -> {
+      unlink_and_kill(pid)
+      Error(Nil)
+    }
+  }
 }
 
 /// Decodes an Erlang `pid()` from a dynamic term.

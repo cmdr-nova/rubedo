@@ -93,3 +93,114 @@ pub fn unique_integer_helpers_preserve_uniqueness_sign_and_order_test() -> Nil {
   assert mono_second > mono_first
   assert mono_third > mono_second
 }
+
+pub fn start_linked_worker_completes_handshake_and_links_to_caller_test() -> Nil {
+  let started = process.new_subject()
+  let replied = process.new_subject()
+  let caller =
+    process.spawn_unlinked(fn() {
+      let assert Ok(#(pid, inbox)) =
+        albedo_process.start_linked_worker(process.spawn, 1000, fn(inbox) {
+          let assert Ok(message) = process.receive(inbox, 5000)
+          process.send(replied, message)
+          process.sleep_forever()
+        })
+      process.send(started, #(pid, inbox))
+      process.sleep_forever()
+    })
+  let assert Ok(#(worker_pid, inbox)) = process.receive(started, 2000)
+  let worker_down = process.monitor(worker_pid)
+  process.send(inbox, "hello")
+  assert process.receive(replied, 2000) == Ok("hello")
+  // Linked to caller: killing the caller ends the worker too.
+  process.kill(caller)
+  let assert Ok(process.ProcessDown(_, down_pid, _)) =
+    process.new_selector()
+    |> process.select_specific_monitor(worker_down, fn(down) { down })
+    |> process.selector_receive(2000)
+  assert down_pid == worker_pid
+}
+
+pub fn start_linked_worker_timeout_kills_slow_worker_and_keeps_caller_alive_test() -> Nil {
+  let spawned = process.new_subject()
+  let outcome = process.new_subject()
+  let caller =
+    process.spawn_unlinked(fn() {
+      let release = process.new_subject()
+      let spawn = fn(_run: fn() -> Nil) {
+        process.spawn(fn() {
+          process.send(spawned, process.self())
+          process.sleep_forever()
+        })
+      }
+      let result =
+        albedo_process.start_linked_worker(spawn, 50, fn(_subject) { Nil })
+      process.send(outcome, #(result, release))
+      let _ = process.receive(release, 5000)
+      Nil
+    })
+  let caller_down = process.monitor(caller)
+  let assert Ok(slow_pid) = process.receive(spawned, 2000)
+  let slow_down = process.monitor(slow_pid)
+
+  let assert Ok(#(Error(Nil), release)) = process.receive(outcome, 2000)
+  let assert Ok(process.ProcessDown(_, down_pid, process.Killed)) =
+    process.new_selector()
+    |> process.select_specific_monitor(slow_down, fn(down) { down })
+    |> process.selector_receive(2000)
+  assert down_pid == slow_pid
+
+  assert process.is_alive(caller)
+  assert process.new_selector()
+    |> process.select_specific_monitor(caller_down, fn(_) { True })
+    |> process.selector_receive(100)
+    == Error(Nil)
+
+  process.send(release, Nil)
+  let assert Ok(process.ProcessDown(_, _, process.Normal)) =
+    process.new_selector()
+    |> process.select_specific_monitor(caller_down, fn(down) { down })
+    |> process.selector_receive(2000)
+  Nil
+}
+
+pub fn unlink_and_kill_ends_linked_child_without_killing_caller_test() -> Nil {
+  let ready = process.new_subject()
+  let survived = process.new_subject()
+  let caller =
+    process.spawn_unlinked(fn() {
+      let go = process.new_subject()
+      let release = process.new_subject()
+      let child = process.spawn(fn() { process.sleep_forever() })
+      process.send(ready, #(child, go))
+      let assert Ok(Nil) = process.receive(go, 2000)
+      albedo_process.unlink_and_kill(child)
+      process.send(survived, release)
+      let _ = process.receive(release, 5000)
+      Nil
+    })
+  let caller_down = process.monitor(caller)
+  let assert Ok(#(child, go)) = process.receive(ready, 2000)
+  let child_down = process.monitor(child)
+  process.send(go, Nil)
+
+  let assert Ok(release) = process.receive(survived, 2000)
+  let assert Ok(process.ProcessDown(_, down_pid, process.Killed)) =
+    process.new_selector()
+    |> process.select_specific_monitor(child_down, fn(down) { down })
+    |> process.selector_receive(2000)
+  assert down_pid == child
+
+  assert process.is_alive(caller)
+  assert process.new_selector()
+    |> process.select_specific_monitor(caller_down, fn(_) { True })
+    |> process.selector_receive(100)
+    == Error(Nil)
+
+  process.send(release, Nil)
+  let assert Ok(process.ProcessDown(_, _, process.Normal)) =
+    process.new_selector()
+    |> process.select_specific_monitor(caller_down, fn(down) { down })
+    |> process.selector_receive(2000)
+  Nil
+}

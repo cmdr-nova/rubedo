@@ -45,6 +45,7 @@ import albedo_ext_mcp/leases.{type Leases}
 import albedo_ext_mcp/origin.{type Origin, type Source}
 import albedo_ext_mcp/resources_ledger
 import albedo_ext_mcp/resources_wire
+import albedo_process
 import albedo_protect
 import albedo_sdk/input
 import albedo_sdk/network_context
@@ -494,28 +495,22 @@ fn spawn_worker(
 ) -> Result(Worker, Nil) {
   let #(config, uris) = want
   let State(seams:, self: manager, ..) = state
-  let started = process.new_subject()
   // Linked: a manager that is killed takes its workers with it.
-  let pid =
-    network_context.spawn(fn() {
-      let wake = process.new_subject()
-      process.send(started, wake)
-      let context = Context(seams, manager, server, wake)
-      let _completed =
-        albedo_protect.attempt(fn() {
-          step(context, config, uris, Waiting(0, now()))
-        })
-      Nil
-    })
-  case process.receive(started, startup_timeout_ms) {
-    Ok(wake) -> Ok(Worker(pid, wake, Sent(config.connection, uris)))
-    // Without the kill it would listen beside the worker that replaces it.
-    Error(Nil) -> {
-      process.unlink(pid)
-      process.kill(pid)
-      Error(Nil)
-    }
-  }
+  use #(pid, wake) <- result.map(
+    albedo_process.start_linked_worker(
+      network_context.spawn,
+      startup_timeout_ms,
+      fn(wake) {
+        let context = Context(seams, manager, server, wake)
+        let _completed =
+          albedo_protect.attempt(fn() {
+            step(context, config, uris, Waiting(0, now()))
+          })
+        Nil
+      },
+    ),
+  )
+  Worker(pid, wake, Sent(config.connection, uris))
 }
 
 /// Keep this server's listener until the manager stops it: open the server,
