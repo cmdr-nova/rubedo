@@ -508,7 +508,9 @@ those failures. A passing run prints these lines, each from the named test:
 - `kernel_cleanup_failed` with `plugin cleanup did not finish within 1.5 s`
   comes from `hard_timeout_requires_explicit_reset_test` in
   [runtime_test](../apps/albedo/test/albedo/runtime/runtime_test.gleam). Its
-  cell holds the kernel's event loop, so plugin cleanup cannot start.
+  cell blocks the kernel's event loop on a 30-second wait, so plugin cleanup
+  cannot start. If the test runner exits before forcing a stop, the wait ends on
+  its own and the [detached kernel](../python/albedo_cells.py) can expire.
 - `owner_lost` with `kernel ownership cleanup was not confirmed` comes from
   tests that end a kernel's owner, including `owner_loss_*` in
   [owner_supervision_test](../apps/albedo/test/albedo/kernel/owner_supervision_test.gleam)

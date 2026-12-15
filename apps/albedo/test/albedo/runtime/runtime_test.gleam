@@ -176,8 +176,15 @@ pub fn hard_timeout_requires_explicit_reset_test() -> Nil {
   // cell reports `cells.started` to the daemon and its code takes the loop. A
   // deadline that lands during that round trip finds the loop free and is a
   // graceful interrupt, so the deadline leaves room for it under load.
+  // Block the loop without burning CPU. If the test VM exits before it can
+  // force a stop, the wait ends and the detached kernel can expire.
   let assert Ok(execution) =
-    runtime.execute(host, session, "while True: pass", 2000)
+    runtime.execute(
+      host,
+      session,
+      "import threading\nthreading.Event().wait(30)",
+      2000,
+    )
   execution.result |> should.equal(Error(python.Lost))
   runtime.open_session(host, "a", "/tmp") |> should.equal(Error(python.Lost))
   runtime.reset_session(host, "a")
