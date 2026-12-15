@@ -301,6 +301,10 @@ an agent offers without a turn:
 3. It has the agent close the conversation (`keeper.dismiss`) and ends the agent
    (`keeper.end`), which answers once the program was killed.
 
+An agent that has no `model` option answers with no models. A setup form then
+has the person type the id of a model the agent runs, and a picker lists the
+profile's `agent.models`.
+
 No prompt is sent, so no model request is made and no `provider_requests` row is
 written. `agy` 1.5.30 answers in about two seconds. `agy` keeps the empty
 conversation in its own store, as it keeps every closed one.

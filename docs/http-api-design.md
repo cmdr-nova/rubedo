@@ -685,6 +685,8 @@ The enquiry is named by the profile, so there is at most one per profile:
 - `signing_in` means the agent wants a sign-in and was asked to provide one,
   which opens a browser on the daemon's machine. `message` says where to finish.
   The person has five minutes.
+- `answered` lists the agent's `models`. The list is empty for an agent that has
+  no model setting, whose model a person types.
 - `failed` carries the reason in `message`, with what to run by hand when the
   agent's own sign-in did not work. A program that is not found or an unset
   environment reference fails the enquiry the same way.

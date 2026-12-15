@@ -275,7 +275,7 @@
       <div class="row">
         <label class="grow">
           <span>model new sessions start with</span>
-          {#if flow.agent}
+          {#if flow.agentModels.length}
             <select bind:value={flow.pick.model}>
               {#each flow.agentModels as model (model.id)}<option
                   value={model.id}
@@ -323,9 +323,11 @@
             </select>
           </label>{/if}
       </div>
-      {#if flow.agent}<p class="small muted">
+      {#if flow.agentModels.length}<p class="small muted">
           These are the models the agent says it has. Reasoning effort is chosen
           in a session, from the levels the agent lists for its model.
+        </p>{:else if flow.agent}<p class="small muted">
+          The agent named no models. Type the id of one it runs.
         </p>{/if}
       <label>
         <span>

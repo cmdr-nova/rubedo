@@ -222,6 +222,20 @@ test(
 );
 
 test(
+  'an agent with no model setting leaves its model to be typed',
+  withoutPauses(async () => {
+    const flow = agentWizard([enquiry('answered')]);
+    await flow.toModel();
+    assert.equal(flow.step, 'model');
+    assert.equal(flow.asking, null);
+    assert.deepEqual(flow.agentModels, []);
+    assert.equal(flow.pick.model, '');
+    // The model step shows a text field whenever no list is known.
+    assert.equal(flow.list, null);
+  }),
+);
+
+test(
   'an agent that could not be asked leaves its form open on why',
   withoutPauses(async () => {
     const flow = agentWizard([enquiry('failed', 'RUN-zq')]);

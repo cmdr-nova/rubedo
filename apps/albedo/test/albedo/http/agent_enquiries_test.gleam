@@ -207,4 +207,8 @@ pub fn a_model_picker_asks_an_agent_it_has_not_heard_from_test_() -> albedo_prop
   let #(shut, guarded) = profile("guarded", [#("PEER_AUTH", "browser")])
   assert listed(guarded) == ["by-hand"]
   assert agent_peer.methods(shut) == ["initialize", "session/new"]
+
+  // So is the list of an agent that has no model setting to report.
+  let #(_, plain) = profile("plain", [#("PEER_PLAIN", "1")])
+  assert listed(plain) == ["by-hand"]
 }

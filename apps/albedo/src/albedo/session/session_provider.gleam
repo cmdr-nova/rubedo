@@ -251,6 +251,7 @@ pub fn asked_agent_offers(
       )
     })
   case asked {
+    Ok(Ok(offers.Offers(models: [], ..))) -> written(agent)
     Ok(Ok(told)) -> told
     Ok(Error(why)) -> {
       log.warning(

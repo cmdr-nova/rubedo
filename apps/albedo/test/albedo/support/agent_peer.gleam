@@ -18,6 +18,7 @@
 //// `auth-hang` leaves `authenticate` unanswered, `auth-refuse` has it
 //// refused, and `auth-useless` has it answered without signing anyone in.
 //// It writes its process id to `pid`, so a test can see that it ended.
+//// With `PEER_PLAIN` it reports no settings at all for a conversation.
 
 import albedo/acp_client/connection
 import albedo_file
@@ -64,6 +65,8 @@ used = {}
 hanging = {}
 choices = {'model': ['small', 'large'], 'thought_level': ['low', 'high'], 'mode': ['default', 'plan']}
 def options():
+    if os.environ.get('PEER_PLAIN') == '1':
+        return []
     return [{'id': k, 'name': k, 'currentValue': state[k], 'options': [{'value': v, 'name': v} for v in choices[k]]} for k in state]
 def update(session, body):
     send({'jsonrpc': '2.0', 'method': 'session/update', 'params': {'sessionId': session, 'update': body}})

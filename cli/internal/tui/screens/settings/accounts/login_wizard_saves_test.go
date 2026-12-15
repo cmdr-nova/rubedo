@@ -486,6 +486,7 @@ func TestLoginWizardAgentRowAsksForACommandAndAModel(t *testing.T) {
 	fake.enquiries = [][]map[string]any{
 		{enquiry("failed", "NOT-FOUND-zq")},
 		{enquiry("answered", "", "helper-large", "helper-large")},
+		{enquiry("answered", "")},
 	}
 	run := newWizardRun(t, conn, "")
 	run.pick(StepChoose, rowAgents)
@@ -516,6 +517,18 @@ func TestLoginWizardAgentRowAsksForACommandAndAModel(t *testing.T) {
 	want := &config.Agent{Command: []string{"/opt/helper", "--acp", "a b"}}
 	if got.Extension != "acp" || got.Model != "helper-large" || !reflect.DeepEqual(got.Agent, want) {
 		t.Fatalf("saved %+v with agent %+v", got, got.Agent)
+	}
+
+	// An agent with no model setting answers with no models: its model is typed.
+	run = newWizardRun(t, conn, "")
+	run.pick(StepChoose, rowAgents)
+	run.pick(StepAddKey, "add-acp")
+	run.answer(StepName, "plain")
+	run.m.Agent.Inputs[agentCommand].SetValue("/opt/plain")
+	run.step(saveForm)
+	run.manualModel("plain-model")
+	if got := run.result(); run.saved.Name != "plain" || got.Model != "plain-model" {
+		t.Fatalf("saved %q as %+v", run.saved.Name, got)
 	}
 }
 

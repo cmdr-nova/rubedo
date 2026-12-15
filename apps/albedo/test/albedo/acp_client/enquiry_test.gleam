@@ -116,6 +116,24 @@ pub fn an_agent_is_asked_what_it_offers_without_a_prompt_test_() -> albedo_prope
   assert !agent_peer.running(directory)
 }
 
+/// An agent with no model setting is asked like any other and names no
+/// models: a person then types the id of one it runs.
+pub fn an_agent_with_no_model_setting_names_no_models_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(60)
+  use scene <- scene
+  let #(directory, asked) = agent(scene, "p", [#("PEER_PLAIN", "1")], [])
+  assert enquiry.ask(
+      scene.home,
+      runtime.ledger(scene.host),
+      asked,
+      sign_in.ByHand(advice),
+    )
+    == Ok(Offers(command, [], dict.new()))
+  assert offers.read(scene.home, "p", command) == None
+  assert agent_peer.methods(directory)
+    == ["initialize", "session/new", "session/close"]
+}
+
 /// What each kind of agent is sent when it wants a sign-in, and whether the
 /// enquiry then learns its models.
 pub fn an_agent_that_wants_a_sign_in_is_asked_to_sign_in_once_test_() -> albedo_property.Timed {

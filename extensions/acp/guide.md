@@ -29,7 +29,8 @@ In the terminal, open `/accounts` and choose **Coding agent**, then
 4. If the agent is not signed in, finish the sign-in in the browser it opened.
    The screen says so while it waits, for up to five minutes. Esc, or **back**,
    gives up.
-5. Pick the model new sessions start with.
+5. Pick the model new sessions start with. An agent that has no model setting
+   lists none, and you type the id of a model it runs.
 
 If the agent cannot be asked, the form stays open and says why, with the command
 to run by hand. Both clients list a saved setup under **advanced**, where its

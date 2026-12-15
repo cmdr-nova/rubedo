@@ -210,13 +210,12 @@ export class ConnectFlow {
       }
       if (attempt !== this.#attempt) return;
       this.#enquiry = null;
-      if (enquiry.state !== 'answered' || !enquiry.models.length)
-        return this.#unasked(
-          enquiry.message ?? 'The agent named no models. Try again.',
-        );
+      if (enquiry.state !== 'answered')
+        return this.#unasked(enquiry.message ?? 'The agent was not asked.');
+      // Not every agent has a model setting: with no models its id is typed.
       this.asking = null;
       this.agentModels = enquiry.models;
-      this.pick.model = enquiry.models[0].id;
+      this.pick.model = enquiry.models[0]?.id ?? '';
     } catch (error) {
       if (attempt !== this.#attempt) return;
       this.#enquiry = null;

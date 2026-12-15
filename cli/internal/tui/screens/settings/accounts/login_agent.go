@@ -327,7 +327,12 @@ func (m *Model) handleAgentEnquiry(msg agentEnquiryMsg) (Model, tea.Cmd) {
 		ids[i] = model.ID
 		m.CatalogNames[model.ID] = model.Name
 	}
-	return m.handleModelsLoaded(loginModelsLoadedMsg{Models: ids, Gen: msg.Gen})
+	note := ""
+	if len(ids) == 0 {
+		// Not every agent has a model setting: its model is then typed.
+		note = "The agent named no models. Enter a model ID manually."
+	}
+	return m.handleModelsLoaded(loginModelsLoadedMsg{Models: ids, Note: note, Gen: msg.Gen})
 }
 
 // handleAgentAsked routes what asking a new profile's agent sends back: an

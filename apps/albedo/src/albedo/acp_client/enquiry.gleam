@@ -21,6 +21,7 @@ import albedo_protect
 import albedo_sdk/extension
 import albedo_sdk/store
 import gleam/bool
+import gleam/dict
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Pid}
 import gleam/list
@@ -45,7 +46,7 @@ pub type Agent {
 }
 
 /// What `agent` offers, asked of it now and kept for its profile under
-/// `home`. `how` says whether an agent that wants a sign-in is asked to
+/// `home`: no models for an agent that has no model setting. `how` says whether an agent that wants a sign-in is asked to
 /// sign the person in. The agent runs in `<home>/acp/enquiries`, away from
 /// any project, and is gone when this returns. A caller that is killed
 /// meanwhile takes the agent with it.
@@ -96,11 +97,11 @@ pub fn ask(
   }
   keeper.end(kept)
   case asked {
+    // An agent with no model setting names none, and its model is typed.
     Ok(_) ->
       offers.read(home, agent.profile, agent.command)
-      |> option.to_result(
-        "the agent opened a conversation and named no models for it",
-      )
+      |> option.unwrap(offers.Offers(agent.command, [], dict.new()))
+      |> Ok
     Error(keeper.Failed(why)) -> Error(why)
     Error(keeper.Stopped) -> Error("asking the agent was stopped")
   }
