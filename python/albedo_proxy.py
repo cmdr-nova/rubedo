@@ -118,7 +118,7 @@ async def open_connection(
     route: Route | None,
     *,
     tls: bool = False,
-    timeout: float = 15,  # noqa: ASYNC109
+    timeout: float = 15,
     limit: int = 65536,
 ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     async with asyncio.timeout(timeout):

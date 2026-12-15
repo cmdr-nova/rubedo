@@ -353,7 +353,7 @@ class Browser:
 async def _discover_ws_url(
     parsed: SplitResult,
     *,
-    timeout: float,  # noqa: ASYNC109
+    timeout: float,
     headers: dict[str, str] | None,
 ) -> str:
     path = parsed.path.rstrip("/")
@@ -396,7 +396,7 @@ async def _discover_ws_url(
 async def connect(
     endpoint: str | None = None,
     *,
-    timeout: float = 15,  # noqa: ASYNC109
+    timeout: float = 15,
     headers: dict[str, str] | None = None,
     max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES,
     _view: bool = True,

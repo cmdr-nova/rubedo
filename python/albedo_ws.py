@@ -154,7 +154,7 @@ class SimpleWebSocketClient:
         url: str,
         *,
         headers: dict[str, str] | None = None,
-        timeout: float = 15,  # noqa: ASYNC109
+        timeout: float = 15,
         max_message_bytes: int = 16 * 1024 * 1024,
         proxy: albedo_proxy.Route | None = None,
     ) -> SimpleWebSocketClient:

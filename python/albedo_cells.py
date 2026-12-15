@@ -1122,7 +1122,7 @@ def interrupt(_signal: int, _frame: FrameType | None) -> None:
     raise KeyboardInterrupt
 
 
-async def bounded[T](call: Callable[[], Awaitable[T]], timeout: float) -> T:  # noqa: ASYNC109
+async def bounded[T](call: Callable[[], Awaitable[T]], timeout: float) -> T:
     """`await call()`, ended with TimeoutError after `timeout` seconds even
     while it holds the loop. The deadline fires on the alarm thread that ends
     cells: an awaiting call is cancelled, and synchronous code is interrupted

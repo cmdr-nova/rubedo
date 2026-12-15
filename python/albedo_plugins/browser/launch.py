@@ -543,7 +543,7 @@ async def spawn(
     profile: str | os.PathLike[str] | None = None,
     args: Sequence[str] = (),
     sandbox: bool = True,
-    timeout: float = 20,  # noqa: ASYNC109
+    timeout: float = 20,
     max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES,
 ) -> Browser:
     """Start a dedicated Chrome/Chromium and return a connected, process-owning Browser.

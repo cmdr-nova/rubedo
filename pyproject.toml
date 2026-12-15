@@ -170,6 +170,7 @@ external = ["AL"]
 max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
+"python/**" = ["ASYNC109"]
 "test/**" = [
   "ANN401",
   "ARG001",

@@ -610,7 +610,7 @@ class Job(JobOutput):
         self.claim()
         return process
 
-    async def _finalize_run(self, timeout: float) -> None:  # noqa: ASYNC109
+    async def _finalize_run(self, timeout: float) -> None:
         self.outlet.close()
         if self.feed is not None and self.feed.pipe is None:
             self.feed.lost()  # never started, so never read
@@ -647,7 +647,7 @@ class Job(JobOutput):
         release(self)
         self._owe_unread()
 
-    async def _run(self, timeout: float) -> Job:  # noqa: ASYNC109
+    async def _run(self, timeout: float) -> Job:
         try:
             process = self.process = await self._spawn()
             await asyncio.wait_for(asyncio.shield(process.exited), timeout)
@@ -748,7 +748,7 @@ class Job(JobOutput):
     async def wait_for(
         self,
         pattern: str | re.Pattern[str],
-        timeout: float = 60,  # noqa: ASYNC109
+        timeout: float = 60,
     ) -> Text:
         """Wait until a line of output contains `pattern` (text, or a compiled
         regex) and return that line; output already written counts. Raises

@@ -120,7 +120,7 @@ class Subscription:
         self,
         *,
         where: Callable[[FrozenJSON], bool] | None = None,
-        timeout: float = 10,  # noqa: ASYNC109
+        timeout: float = 10,
     ) -> FrozenJSON:
         """Return one payload. A predicate consumes unmatched events on this stream."""
         positive(timeout, "timeout")
@@ -172,7 +172,7 @@ class Connection:
         cls,
         url: str,
         *,
-        timeout: float = 15,  # noqa: ASYNC109
+        timeout: float = 15,
         headers: dict[str, str] | None = None,
         max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES,
     ) -> Connection:
@@ -255,7 +255,7 @@ class Connection:
         params: Mapping[str, object] | None = None,
         *,
         session_id: str | None = None,
-        timeout: float | None = None,  # noqa: ASYNC109
+        timeout: float | None = None,
     ) -> JSON:
         duration = positive(self.timeout if timeout is None else timeout, "timeout")
         self._validate_send(method, session_id)
@@ -405,7 +405,7 @@ class CDPSession:
         method: str,
         params: Mapping[str, object] | None = None,
         *,
-        timeout: float | None = None,  # noqa: ASYNC109
+        timeout: float | None = None,
     ) -> JSON:
         return await self.connection.send(
             method, params, session_id=self.session_id, timeout=timeout

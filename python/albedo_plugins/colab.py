@@ -412,7 +412,7 @@ async def _request(
     *,
     query: dict[str, str] | None = None,
     headers: dict[str, str] | None = None,
-    timeout: float = API_TIMEOUT,  # noqa: ASYNC109
+    timeout: float = API_TIMEOUT,
 ) -> object:
     url = f"{API_BASE}{path}?{urllib.parse.urlencode(query or {})}"
     status, body = await asyncio.to_thread(
@@ -569,7 +569,7 @@ async def launch(
     variant: str | None = None,
     tpu: str | None = None,
     name: str | None = None,
-    timeout: float = CONNECT_TIMEOUT,  # noqa: ASYNC109
+    timeout: float = CONNECT_TIMEOUT,
 ) -> ColabInstance:
     """Launch a Colab runtime, or return the one already assigned."""
     chosen = shape if shape is not None else mem
@@ -660,7 +660,7 @@ async def connect(
     remote_cwd: str | None = None,
     python: str | None = None,
     modules: list[str] | None = None,
-    timeout: float = CONNECT_TIMEOUT,  # noqa: ASYNC109
+    timeout: float = CONNECT_TIMEOUT,
     ssh_key: str | None = None,
 ) -> RemoteConnection:
     """Connect `remote` to a Colab runtime and return the RemoteConnection.

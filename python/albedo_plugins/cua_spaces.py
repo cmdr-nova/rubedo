@@ -844,7 +844,7 @@ class Endpoint:
         while self._idle:
             await self._idle.pop()[0].close()
 
-    async def _open(self, timeout: float) -> _Channel:  # noqa: ASYNC109
+    async def _open(self, timeout: float) -> _Channel:
         if self.via is None:
             parts = urllib.parse.urlsplit(self.url)
             reader, writer = await asyncio.wait_for(
@@ -883,7 +883,7 @@ class Endpoint:
             raise
         return _TunnelChannel(ws)
 
-    async def _checkout(self, timeout: float) -> _Connection:  # noqa: ASYNC109
+    async def _checkout(self, timeout: float) -> _Connection:
         """An idle connection the peer has not closed, or a new one."""
         while self._idle:
             connection, since = self._idle.pop()
@@ -926,7 +926,7 @@ class Endpoint:
         headers: Mapping[str, str] | None = None,
         *,
         read_only: bool = False,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
     ) -> tuple[int, dict[str, str], bytes]:
         """One HTTP/1.1 exchange with this spacesd, on a kept-alive connection
         when one is idle.
@@ -976,7 +976,7 @@ class Endpoint:
         self,
         path: str,
         payload: bytes,
-        timeout: float,  # noqa: ASYNC109
+        timeout: float,
     ) -> list[bytes]:
         status, headers, body = await self.request(
             "POST",
@@ -1008,7 +1008,7 @@ class Endpoint:
     async def _reflect(
         self,
         request: dict[str, str],
-        timeout: float,  # noqa: ASYNC109
+        timeout: float,
     ) -> None:
         pending: list[dict[str, str]] = [request]
         while pending:
@@ -1039,7 +1039,7 @@ class Endpoint:
         self,
         name: str,
         *,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
     ) -> _Method:
         """The method `Service/Method` (package cua.env.v1 unless given),
         described by reflection."""
@@ -1067,7 +1067,7 @@ class Endpoint:
         name: str,
         request: Mapping[str, object] | None = None,
         *,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
     ) -> list[_Decoded]:
         """Every response message of one call; a unary call answers with one."""
         method = await self.method(name, timeout=timeout)
@@ -1079,7 +1079,7 @@ class Endpoint:
             for raw in await self._grpc(method.path, payload, timeout)
         ]
 
-    async def _check_protocol(self, timeout: float) -> None:  # noqa: ASYNC109
+    async def _check_protocol(self, timeout: float) -> None:
         """Read the server's protocol once; raise on every call while it is
         incompatible."""
         if self.protocol is None:
@@ -1265,7 +1265,7 @@ class Space(Record):
         method: str,
         request: Mapping[str, object] | None = None,
         *,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
         **fields: object,
     ) -> RpcResult:
         """Call any cua.env.v1 RPC (`'ComputerService/Screenshot'`) with proto
@@ -1280,7 +1280,7 @@ class Space(Record):
     async def caps(
         self,
         *,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
     ) -> RpcResult:
         """SystemService.GetCapabilities: version, OS, displays and features."""
         return await self.call("SystemService/GetCapabilities", timeout=timeout)
@@ -1292,7 +1292,7 @@ class Space(Record):
         cwd: str | None = None,
         env: Mapping[str, str] | None = None,
         user: str | None = None,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
     ) -> Record:
         """Run program with args (no shell) and wait; returns exit_code,
         stdout, stderr, timed_out, signal."""
@@ -1336,7 +1336,7 @@ class Space(Record):
         *,
         max_dimension: int | None = None,
         attach: bool = True,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
     ) -> Screenshot:
         """Capture the primary display as PNG and attach it; later input uses
         its pixel coordinates."""
@@ -1375,7 +1375,7 @@ class Space(Record):
         self,
         action: str,
         body: Mapping[str, object],
-        timeout: float,  # noqa: ASYNC109
+        timeout: float,
     ) -> RpcResult:
         return await self.call(
             "ComputerService/Pointer",
@@ -1387,7 +1387,7 @@ class Space(Record):
         self,
         action: str,
         body: Mapping[str, object],
-        timeout: float,  # noqa: ASYNC109
+        timeout: float,
     ) -> RpcResult:
         return await self.call(
             "ComputerService/Keyboard", {"target": {}, action: body}, timeout=timeout
@@ -1400,7 +1400,7 @@ class Space(Record):
         *,
         button: str = "left",
         count: int = 1,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
     ) -> RpcResult:
         """Click at x, y: pixels of this handle's latest screenshot, else
         screen points."""
@@ -1412,7 +1412,7 @@ class Space(Record):
         x: float,
         y: float,
         *,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
     ) -> RpcResult:
         return await self.click(x, y, count=2, timeout=timeout)
 
@@ -1421,7 +1421,7 @@ class Space(Record):
         x: float,
         y: float,
         *,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
     ) -> RpcResult:
         return await self.click(x, y, button="right", timeout=timeout)
 
@@ -1430,7 +1430,7 @@ class Space(Record):
         x: float,
         y: float,
         *,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
     ) -> RpcResult:
         return await self._pointer("move", {"position": _point(x, y)}, timeout)
 
@@ -1441,7 +1441,7 @@ class Space(Record):
         to_x: float,
         to_y: float,
         *,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
     ) -> RpcResult:
         body = {"from": _point(from_x, from_y), "to": _point(to_x, to_y)}
         return await self._pointer("drag", body, timeout)
@@ -1453,7 +1453,7 @@ class Space(Record):
         *,
         direction: str = "down",
         amount: int = 3,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
     ) -> RpcResult:
         """Scroll `amount` lines at x, y; direction is down, up, left or right."""
         if direction not in SCROLL:
@@ -1474,7 +1474,7 @@ class Space(Record):
         self,
         text: str,
         *,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
     ) -> RpcResult:
         """Type text into the focused window; newlines are typed as Enter."""
         return await self._keyboard("type", {"text": text}, timeout)
@@ -1483,7 +1483,7 @@ class Space(Record):
         self,
         key: str,
         *,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
     ) -> RpcResult:
         """Press one key: a name (enter, escape, tab, f5, arrow_up, ...) or a
         single character."""
@@ -1492,7 +1492,7 @@ class Space(Record):
     async def hotkey(
         self,
         *keys: str,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
     ) -> RpcResult:
         """Press a key chord such as `"ctrl"`, `"shift"`, `"t"`."""
         return await self._keyboard(
@@ -1503,7 +1503,7 @@ class Space(Record):
         self,
         path: str,
         method: str,
-        timeout: float,  # noqa: ASYNC109
+        timeout: float,
     ) -> str:
         request = {
             "path": path,
@@ -1523,7 +1523,7 @@ class Space(Record):
         source: str | os.PathLike[str] | bytes,
         path: str,
         *,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
     ) -> Record:
         """Copy a local file (or bytes) to `path` in the Space; returns path,
         size and sha256."""
@@ -1560,7 +1560,7 @@ class Space(Record):
         path: str,
         dest: str | os.PathLike[str] | None = None,
         *,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
     ) -> bytes | Path:
         """The bytes of `path` in the Space, or the local file written when
         `dest` is given."""
@@ -1595,21 +1595,21 @@ class Space(Record):
     async def start(
         self,
         *,
-        timeout: float = CREATE_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CREATE_TIMEOUT,
     ) -> RpcResult:
         return await self._owner().start(self, timeout=timeout)
 
     async def stop(
         self,
         *,
-        timeout: float = CREATE_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CREATE_TIMEOUT,
     ) -> RpcResult:
         return await self._owner().stop(self, timeout=timeout)
 
     async def remove(
         self,
         *,
-        timeout: float = CREATE_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CREATE_TIMEOUT,
     ) -> RpcResult:
         return await self._owner().remove(self, timeout=timeout)
 
@@ -1634,7 +1634,7 @@ class Computer(Record):
         method: str,
         request: Mapping[str, object] | None = None,
         *,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
         **fields: object,
     ) -> RpcResult:
         """Call any cua.env.v1 RPC on the computer itself (its own desktop,
@@ -1649,7 +1649,7 @@ class Computer(Record):
     async def caps(
         self,
         *,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
     ) -> RpcResult:
         return await self.call("SystemService/GetCapabilities", timeout=timeout)
 
@@ -1668,7 +1668,7 @@ class Computer(Record):
     async def spaces(
         self,
         *,
-        timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CALL_TIMEOUT,
     ) -> list[Space]:
         """The Spaces this computer provides (HostSpacesService.GetHostSpaces)."""
         answer = (
@@ -1699,7 +1699,7 @@ class Computer(Record):
         disk_gb: int | None = None,
         headless: bool | None = None,
         env: Mapping[str, str] | None = None,
-        timeout: float = CREATE_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CREATE_TIMEOUT,
     ) -> Space:
         """Create a Space on this computer, reached through its tunnel;
         returns its handle when ready."""
@@ -1735,7 +1735,7 @@ class Computer(Record):
         space: Space | str,
         *,
         on: bool,
-        timeout: float,  # noqa: ASYNC109
+        timeout: float,
     ) -> RpcResult:
         request = {"space": _space_ref(space), "on": on}
         return await self.call(
@@ -1746,7 +1746,7 @@ class Computer(Record):
         self,
         space: Space | str,
         *,
-        timeout: float = CREATE_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CREATE_TIMEOUT,
     ) -> RpcResult:
         """Boot or resume a Space; returns its state, how it powers off, and
         a message."""
@@ -1756,7 +1756,7 @@ class Computer(Record):
         self,
         space: Space | str,
         *,
-        timeout: float = CREATE_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CREATE_TIMEOUT,
     ) -> RpcResult:
         """Turn a Space off, keeping its disk; returns its state, power mode
         and a message."""
@@ -1766,7 +1766,7 @@ class Computer(Record):
         self,
         space: Space | str,
         *,
-        timeout: float = CREATE_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = CREATE_TIMEOUT,
     ) -> RpcResult:
         """Delete a Space and its sandbox (HostSpacesService.DeleteHostSpace)."""
         ref = _space_ref(space)
@@ -1801,7 +1801,7 @@ class Spaces:
     async def computers(
         self,
         *,
-        timeout: float = 10.0,  # noqa: ASYNC109
+        timeout: float = 10.0,
     ) -> list[Computer]:
         """The configured computers, each with online, hostname, os and
         version, or its error."""

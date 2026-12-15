@@ -317,7 +317,7 @@ async def ssh_run(
     target: str,
     script: str,
     *,
-    timeout: float | None = None,  # noqa: ASYNC109
+    timeout: float | None = None,
     stdin: bytes | None = None,
 ) -> tuple[int | None, bytes, str]:
     """One command over the control connection; its exit code is data."""
@@ -865,7 +865,7 @@ class RemoteConnection:
     async def boot(
         self,
         modules: list[str] | None = None,
-        timeout: float = HANDSHAKE_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = HANDSHAKE_TIMEOUT,
     ) -> None:
         """Stage, spawn, and wait for ready; a failure raises RemoteBootError."""
         # A persistent executor thread would keep the kernel from going idle.
@@ -1238,7 +1238,7 @@ class RemoteConnection:
         args: tuple[object, ...] = (),
         kwargs: dict[str, object] | None = None,
         wait: bool = False,
-        timeout: float = INVOKE_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = INVOKE_TIMEOUT,
         call_id: str | None = None,
         placeholder: RemoteRef | None = None,
     ) -> object:
@@ -1322,7 +1322,7 @@ class RemoteConnection:
         *,
         name: str,
         handle: str | None,
-        timeout: float,  # noqa: ASYNC109
+        timeout: float,
         placeholder: RemoteRef | None,
     ) -> object:
         """Write `frame`, unless this call rides in another's, and await the
@@ -1540,7 +1540,7 @@ class RemoteConnection:
         self,
         path: str,
         *,
-        timeout: float = COMMAND_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = COMMAND_TIMEOUT,
     ) -> str | bytes:
         """A remote file over the control connection, not the kernel: its
         text, or its bytes when it is not UTF-8."""
@@ -1556,7 +1556,7 @@ class RemoteConnection:
         source: bytes | str | os.PathLike[str],
         *,
         fps: float | None = None,
-        timeout: float = COMMAND_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = COMMAND_TIMEOUT,
     ) -> str:
         """Return a remote image or audio or video clip to yourself with this
         cell's result, under the same limits as local show_media, a video
@@ -1572,7 +1572,7 @@ class RemoteConnection:
     async def _attachment(
         self,
         source: bytes | str | os.PathLike[str],
-        timeout: float,  # noqa: ASYNC109
+        timeout: float,
     ) -> bytes:
         if isinstance(source, (bytes, bytearray, memoryview)):
             return bytes(source)
@@ -1586,7 +1586,7 @@ class RemoteConnection:
     async def _ssh(
         self,
         script: str,
-        timeout: float,  # noqa: ASYNC109
+        timeout: float,
         stdin: bytes | None = None,
     ) -> bytes:
         self._require_open()
@@ -1607,7 +1607,7 @@ class RemoteConnection:
         path: str,
         content: str | bytes | bytearray | memoryview,
         *,
-        timeout: float | None = None,  # noqa: ASYNC109
+        timeout: float | None = None,
     ) -> None:
         """Replace a remote file, text or binary. The content travels on
         stdin, never in the command line, which a host caps (128 KiB per
@@ -1934,7 +1934,7 @@ class FallbackJob(JobOutput):
         self,
         host: str,
         script: str,
-        timeout: float,  # noqa: ASYNC109
+        timeout: float,
         stdin: bytes | None,
     ) -> FallbackJob:
         transport, process = await loop.subprocess_exec(
@@ -2156,7 +2156,7 @@ class Remote:
         remote_cwd: str | None = None,
         python: str | None = None,
         modules: list[str] | None = None,
-        timeout: float = HANDSHAKE_TIMEOUT,  # noqa: ASYNC109
+        timeout: float = HANDSHAKE_TIMEOUT,
     ) -> RemoteConnection:
         """Boot this session's kernel on a remote host, or degrade to commands.
 
