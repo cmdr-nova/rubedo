@@ -8,8 +8,9 @@ and the Gleam tooling under `tools/lint/src/`, `tools/lint/test/`, and
 `tools/marmot/src/`, excluding each package's `build/` and the modules that
 [cli/tools/apigen](../cli/tools/apigen/README.md) generates under
 `packages/albedo_wire/src/albedo_wire/`, and promotes warnings to errors. The
-manual profiles exclude those generated modules too; fix generated code in the
-generator. [gleam.toml](../apps/albedo/gleam.toml) and the manual profiles
+manual profiles exclude those same workspace `build/` directories and generated
+modules too. Fix generated code in the generator.
+[gleam.toml](../apps/albedo/gleam.toml) and the manual profiles
 ([glinter-review.toml](../test/manual/glinter-review.toml) and
 [glinter-all.toml](../test/manual/glinter-all.toml)) ignore the project's
 `albedo_*` rules, except `albedo_package_external`, `albedo_nolint_reason`,
@@ -27,10 +28,24 @@ source modules in albedo's `src/` and each workspace package's `src/`, as
 
 ## Profiles
 
-Run `nix develop -c test/gleam-lint.sh` for the default profile. `--review` and
-`--all` select the corresponding files in [test/manual](../test/manual), using a
-temporary project linked to the checkout. Those profiles are for inspection, not
-the default gate.
+Run `nix develop -c test/gleam-lint.sh` for the default profile in
+[apps/albedo/gleam.toml](../apps/albedo/gleam.toml). `--review` and `--all`
+select [glinter-review.toml](../test/manual/glinter-review.toml) and
+[glinter-all.toml](../test/manual/glinter-all.toml) in
+[test/manual](../test/manual). [test/gleam-lint.sh](../test/gleam-lint.sh)
+copies the chosen profile into a temporary scratch project as `gleam.toml` and
+symlinks `apps`, `packages`, `extensions`, `tools`, and `vendor` from the
+checkout. Those manual profiles are standalone files for inspection rather than
+the default gate, and they do not inherit settings from
+`apps/albedo/gleam.toml`:
+
+- `glinter-review.toml` focuses on boundary and ownership rules, sets several
+  built-in diagnostic rules and `albedo_unused_exports` to warnings without
+  `warnings_as_errors`, and omits `albedo_function_complexity` and
+  `albedo_module_complexity`.
+- `glinter-all.toml` enables `albedo_function_complexity`,
+  `albedo_module_complexity`, and glinter's broader diagnostic rules as errors
+  with `warnings_as_errors = true`.
 
 ## Project rules
 
@@ -72,6 +87,7 @@ and
 [banned stdlib wrapper bypasses](#banned-stdlib-rule),
 [process-wide registrations and Erlang headers](#process-wide-registration-checks),
 [nolint directive reasons](#nolint-reason-rule),
+[function and module complexity](#complexity-rules),
 [API lock-in rules](#api-lock-in-rules),
 [refusal ownership](#refusal-ownership-rule),
 [package bindings](#package-bindings),
@@ -555,6 +571,45 @@ module doc comments (`//// ...`) as well as ordinary comments that mention
 `nolint` in prose without a `nolint:` prefix. Rule tests live in
 [nolint_reason_test.gleam](../tools/lint/test/albedo_lint/nolint_reason_test.gleam).
 
+## Complexity rules
+
+[`albedo_function_complexity`](../tools/lint/src/albedo_lint/rules/complexity.gleam)
+and
+[`albedo_module_complexity`](../tools/lint/src/albedo_lint/rules/complexity.gleam)
+enforce cyclomatic complexity bounds in place of glinter's built-in
+`function_complexity` and `module_complexity` rules (which stay `"off"` across
+all three profiles). [albedo-lint](../tools/lint/src/albedo_lint.gleam)
+registers each complexity rule only when the active profile sets a severity for
+it. Both are errors in [apps/albedo/gleam.toml](../apps/albedo/gleam.toml) and
+[glinter-all.toml](../test/manual/glinter-all.toml), and neither is ignored in
+top-level test directories.
+[glinter-review.toml](../test/manual/glinter-review.toml) omits both complexity
+rules.
+
+- **`albedo_function_complexity`** computes McCabe cyclomatic complexity
+  (`1 + decision points`) for each function body with a cap of `10`.
+- **`albedo_module_complexity`** sums decision points across all functions in a
+  module with a cap of `100`, so extracting a zero-branch helper does not
+  increase module complexity.
+
+Decision points are counted from the parsed module as follows:
+
+- Short-circuit boolean operators `&&` and `||` add `1` each.
+- `case` expressions add `0` arm cost for `0` or `1` clauses, `1` arm cost for
+  `3` or more clauses when every clause is a flat leaf (no guard and `0`
+  internal decision points in its body, so exhaustive flat sum-type lookups and
+  pure dispatch tables are not penalized for type size), and `clauses - 1` arm
+  cost otherwise.
+- Every clause guard adds `1` plus any decision points inside the guard
+  expression.
+- Nested decision points inside `case` subjects, guards, clause bodies,
+  closures, blocks, `assert` and `let assert` messages, `panic`, `todo`, and
+  `echo` messages, bit-string sizes, and record updates are all included.
+
+See
+[complexity_test.gleam](../tools/lint/test/albedo_lint/complexity_test.gleam)
+for the rule tests.
+
 ## API lock-in rules
 
 Three rules enforce safe wrapper APIs across `apps/albedo` and workspace
@@ -701,15 +756,16 @@ top-level test directory ignores in [gleam.toml](../apps/albedo/gleam.toml),
 [glinter-review.toml](../test/manual/glinter-review.toml), and
 [glinter-all.toml](../test/manual/glinter-all.toml) disable the project's
 `albedo_*` rules on test files directly, except `albedo_package_external` (which
-still checks test bindings) and `albedo_nolint_reason` (which checks every
-linted file). The non-extension rules resolve source modules through
-`layout.module_of` and run whenever any `src/` module with that source text is
-outside its owner or edge list (and `albedo_clock` enables the `process.sleep`
-and `process.send_after` check whenever any such module is outside the
-function's `unscaled_edges`). Identical files in `test/` or an exempt module
-therefore never hide a `src/` finding. A `test/` directory nested under `src/`
-is source and gets every rule. Owners and edges are module paths, and an edge
-ending in `/` covers all modules under it.
+still checks test bindings), `albedo_nolint_reason` (which checks every linted
+file), and `albedo_function_complexity` and `albedo_module_complexity` (which
+check test files whenever enabled by the active profile). The non-extension
+rules resolve source modules through `layout.module_of` and run whenever any
+`src/` module with that source text is outside its owner or edge list (and
+`albedo_clock` enables the `process.sleep` and `process.send_after` check
+whenever any such module is outside the function's `unscaled_edges`). Identical
+files in `test/` or an exempt module therefore never hide a `src/` finding. A
+`test/` directory nested under `src/` is source and gets every rule. Owners and
+edges are module paths, and an edge ending in `/` covers all modules under it.
 
 `albedo_actor_call`, `albedo_clock`, `albedo_extension_raw_store`, and
 `albedo_extension_spawn` flag `qualifier.member` whenever `qualifier` names an
@@ -728,9 +784,14 @@ expression wherever it appears should use that module too.
 ## Extension boundary review
 
 Run `nix develop -c test/gleam-lint.sh --review` to inspect extension boundary
-diagnostics. The review profile is a standalone TOML file copied into a scratch
-project, with `src` and `test` linked to the checkout. It does not inherit root
-profile settings.
+diagnostics. [test/gleam-lint.sh](../test/gleam-lint.sh) copies the standalone
+review TOML file into a scratch project as `gleam.toml` and symlinks `apps`,
+`packages`, `extensions`, `tools`, and `vendor` to the checkout. The manual
+profiles do not inherit settings from `apps/albedo/gleam.toml`.
+`glinter-review.toml` omits `albedo_function_complexity` and
+`albedo_module_complexity` and reports several diagnostic checks as warnings,
+while `glinter-all.toml` enables both complexity rules and glinter's broader
+diagnostic rules as errors.
 
 Two rules enforce boundaries that the compiler cannot check, namely
 `albedo_extension_external` and `albedo_core_extension_import`. Both are errors

@@ -1,5 +1,5 @@
 //// glinter with albedo's own rules. `test/gleam-lint.sh` runs it against the
-//// checkout; the rules are configured in the root gleam.toml next to the
+//// checkout; the rules are configured in `apps/albedo/gleam.toml` next to the
 //// built-in ones. `--erlang-registrations` runs the Erlang source check from
 //// `albedo_lint/erlang_registrations`, and `--check-allowlists` verifies that
 //// the Gleam allow-lists in `tools/lint` have no stale entries or parse errors
