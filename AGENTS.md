@@ -46,7 +46,7 @@ layouts in light and dark themes. Close the resources you started.
 Stage only your paths. Never stash or overwrite another contributor's work. Use
 an imperative Conventional Commit and explain the reason when the subject alone
 is insufficient. Run [the gate](robot-docs/testing.md#the-gate) before
-committing. With `jj`, run `test/quick.sh` explicitly. Before merging with
+committing in either Git or `jj` (`jj` skips Git hooks). Before merging with
 blocked, failing or stale CI, run the gate locally, including applicable
 [Nix checks](robot-docs/testing.md#choose-checks).
 

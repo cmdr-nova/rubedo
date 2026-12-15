@@ -6,18 +6,27 @@ committing. Keep the default selection locally unless you need the full CI run.
 
 ## Choose checks
 
-Run the affected suites and the checks below. Use `nix fmt` to apply the
+Run the affected suites and the checks below. Passing named suites to
+`./test.sh` skips static checks, so run `test/quick.sh` separately when
+selecting suites directly. Use `nix fmt` to apply the
 [formatters](../nix/treefmt.nix) if `format` fails.
 
 - For Gleam, run `(cd apps/albedo && gleam check)` and
-  `test/quick.sh format gleam-lint packages`. Select suites such as
-  `./test.sh gleam packages`.
+  `test/quick.sh format gleam-lint packages marmot`. Select suites such as
+  `./test.sh gleam packages` (and `lint-rules` when changing `tools/lint`).
 - For Python, run
-  `test/quick.sh format python-types python-type-lint python-complexity python-dead-code python-layers`.
-- For Go, keep Go and gopls from the same development shell. Run
-  `test/quick.sh go-lint go-deadcode`, `./test.sh go` and
-  [`python3 test/gopls_all.py`](../test/gopls_all.py).
-- For the renderer, run `./test.sh rust`.
+  `test/quick.sh format python-types python-type-lint python-complexity python-dead-code python-layers`,
+  plus `uv-lock` when changing Python manifests or locks.
+- For Go and OpenAPI codegen, keep Go and gopls from the same development shell.
+  Run `test/quick.sh go-lint go-deadcode`, `./test.sh go` and
+  [`python3 test/gopls_all.py`](../test/gopls_all.py), plus `gomod2nix-lock`
+  when changing Go modules and `api-generated` with `./test.sh apigen` when
+  changing the OpenAPI specification or generator.
+- For the web client, run `test/quick.sh format web-generated` and
+  `./test.sh web web-check`.
+- For the renderer and iroh helper, run `./test.sh rust`.
+- When adding or editing property tests in any language, run
+  `test/quick.sh property-wrappers`.
 - For prose alone, run `test/quick.sh format docs-links` and `git diff --check`.
 
 For changes to Nix files, dependency manifests or locks, shipments or packaged
@@ -47,12 +56,12 @@ can observe its defect, and
 to a short list of integration points. This table maps each tier to where it
 runs:
 
-| Tier                           | What it checks                                   | Where it lives                                                                            | Gate suite                                                                        |
-| ------------------------------ | ------------------------------------------------ | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| 1. Pure logic                  | One function, by example or property             | `apps/albedo/test`, each package's `test/`, Go `_test.go`, `native/render`, `native/iroh` | `gleam test`, `workspace packages`, `go test`, the `cargo test` before the suites |
-| 2. State machines in process   | Operation sequences against a model              | the same places                                                                           | the same suites                                                                   |
-| 3. Contracts across a boundary | One language's encoder against another's decoder | [test/contract](../test/contract)                                                         | `contracts`                                                                       |
-| 4. The real daemon             | Wiring only the assembled system has             | [e2e](../e2e/README.md), `extensions/<name>/e2e`, `cli/test/e2e`                          | `python e2e`, `go e2e`                                                            |
+| Tier                           | What it checks                                   | Where it lives                                                                            | Gate suite                                                                                                           |
+| ------------------------------ | ------------------------------------------------ | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| 1. Pure logic                  | One function, by example or property             | `apps/albedo/test`, each package's `test/`, Go `_test.go`, `native/render`, `native/iroh` | `gleam`, `packages`, `go`, `rust` (runs `native/render` and `native/iroh` Cargo suites concurrently as a unit suite) |
+| 2. State machines in process   | Operation sequences against a model              | the same places                                                                           | the same suites                                                                                                      |
+| 3. Contracts across a boundary | One language's encoder against another's decoder | [test/contract](../test/contract)                                                         | `contracts`                                                                                                          |
+| 4. The real daemon             | Wiring only the assembled system has             | [e2e](../e2e/README.md), `extensions/<name>/e2e`, `cli/test/e2e`                          | `python e2e`, `go e2e`                                                                                               |
 
 ## Fake daemons in Go
 

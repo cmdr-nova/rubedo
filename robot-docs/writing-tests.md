@@ -94,8 +94,9 @@ When a scenario does qualify, follow these rules:
   property for the wiring. Keep the gate budget to a few seconds;
   [discovery runs](testing.md#discovery-runs) supply the long budget.
 - Put a scenario owned by one extension beside it, in
-  `extensions/<name>/e2e/<name>_test.py`. Put core scenarios in `e2e/`, and Go
-  client scenarios that launch, stop, or install real daemon processes in
+  `extensions/<name>/e2e/*_test.py`
+  ([scenario_files.py](../e2e/scenario_files.py)). Put core scenarios in `e2e/`,
+  and Go client scenarios that launch, stop, or install real daemon processes in
   `cli/test/e2e`. Scenario basenames are unique across these places.
 - When a scenario fails for a defect a lower tier could have caught, add that
   lower-tier test as the regression. Do not add another scenario.
