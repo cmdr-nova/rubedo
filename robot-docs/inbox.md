@@ -165,6 +165,45 @@ A producer may choose another delivery. For example, a Discord channel
 configured to wait for the turn posts `event` rows with delivery set to `wait`.
 A resting session starts a turn for `steer`, `wait`, and `alone` rows.
 
+A row in `mail` ([`mail.gleam`](../apps/albedo/src/albedo/storage/mail.gleam))
+starts in `Waiting` and reaches one of two terminal storage states, `Delivered`
+or `Dropped`. `Held` and `Taken` are logical views over waiting rows whose
+`delivered_at` and `dropped_at` columns are still null.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Waiting : post or insert
+    Waiting --> Held : hold_input on typed message
+    Held --> Held : renew hold or failed edit
+    Held --> Waiting : edit_input, release_input, or matching HoldLapsed
+    Held --> Dropped : queue drop or input cancel
+    Waiting --> Taken : opening or steering batch selected
+    Waiting --> Dropped : withdraw, queue drop, cancel, bounce, or Latest replace
+    Taken --> Delivered : commit_operations and mail.receive succeed
+    Taken --> Waiting : commit fails and surviving rows return
+    Taken --> Dropped : producer withdraw before commit
+    Delivered --> [*]
+    Dropped --> [*]
+```
+
+`Held` combines the actor's `state.held` deadline map in
+[`session_queue.gleam`](../apps/albedo/src/albedo/session/session_queue.gleam)
+with `mail.held_until`, stopping `session_shared.queued` at the first held row.
+`Taken` records rows held in memory in `state.active_submissions` during an
+opening commit
+([`session_turn.gleam`](../apps/albedo/src/albedo/session/session_turn.gleam))
+or steering commit
+([`session_worker.gleam`](../apps/albedo/src/albedo/session/session_worker.gleam)),
+keeping them out of `inbox.waiting` and `QueueDrop` while still allowing keyed
+producer withdrawal (`mail.withdraw` on rows with null `payload`) before the
+commit lands.
+
+These inbox row states are separate from durable operation states in
+[`operations.gleam`](../apps/albedo/src/albedo/storage/operations.gleam), which
+tracks admission `Status` (`Accepted`, `Rejected`), receipt `Delivery`
+(`Awaiting`, `Committed`, `Cancelled`), and `TurnState` (`Running`, `Completed`,
+`Interrupted`, `Failed`, `Abandoned`).
+
 A scheduled prompt is a `chat` row from `schedule`, so it steers like a typed
 message and its final text stays in the session transcript instead of delivering
 automatically to external channels. The posted prompt text tells the model to

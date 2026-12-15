@@ -6,6 +6,37 @@ in the store. [`session.gleam`](../apps/albedo/src/albedo/session.gleam) defines
 the actor messages and public calls. [The harness runtime](runtime.md) owns the
 prepared composition and kernel.
 
+## Activity lifecycle
+
+[`turn.Activity`](../apps/albedo/src/albedo/session/turn.gleam) has three
+constructors: `Resting`, `Interrupted`, and `Running(Run)`. When an actor loads
+a session in [`session.gleam`](../apps/albedo/src/albedo/session.gleam), an
+`Idle` durable stage enters `Resting`, while any non-`Idle` stage enters
+`Interrupted`.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Resting : load with Idle stage
+    [*] --> Interrupted : load with non-Idle stage
+    Interrupted --> Resting : resume posts restart notice or fails
+    Interrupted --> Running : start worker
+    Resting --> Running : start worker
+    Running --> Running : open, commit stage, cancel latch, or compaction progress
+    Running --> Resting : opening commit fails, run finishes, or worker exits
+```
+
+`Turn`, `Compaction`, `Background`, and `Summary` are variants of `turn.Work`
+carried inside `Running(Run)` in
+[`turn.gleam`](../apps/albedo/src/albedo/session/turn.gleam), not separate
+`Activity` states. Quietness is an atomic latch on the active run (`turn.quiet`,
+`turn.unquiet`, `turn.quieted`) rather than an `Activity` constructor. Actor
+`turn.Interrupted` marks a loaded session whose prior run did not finish cleanly
+and is distinct from durable
+[`operations.Interrupted`](../apps/albedo/src/albedo/storage/operations.gleam),
+which records a cancelled turn's terminal `TurnState`. See
+[`session_turn.gleam`](../apps/albedo/src/albedo/session/session_turn.gleam) and
+[`session_run.gleam`](../apps/albedo/src/albedo/session/session_run.gleam).
+
 ## Submissions and cancellation
 
 Every submission is stored in the session's [inbox](inbox.md). For non-person
