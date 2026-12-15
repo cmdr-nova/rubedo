@@ -72,7 +72,7 @@ func Model(id string) map[string]any {
 	return map[string]any{"id": id, "label": id, "efforts": []any{"low", "high"}, "default_context_tokens": nil, "effective_context_tokens": nil, "max_context_tokens": nil, "max_output_tokens": nil, "input_modalities": []any{"text", "pdf"}, "raised": false, "cache_policy": map[string]any{"ttl_seconds": nil, "source": nil}, "source": "catalog"}
 }
 
-const Server = `{"instance_id":"instance-a","protocol":5,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1,"context":1,"catalog":1,"workspace_browsing":1,"host_probes":1,"provider_auth":1,"history_rewind":1,"storage_report":1,"side_questions":2},"build":null,"digest":null,"extensions":[],"notices":[]}`
+const Server = `{"instance_id":"instance-a","protocol":5,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1,"context":1,"catalog":1,"workspace_browsing":1,"host_probes":1,"provider_auth":1,"agent_enquiries":1,"history_rewind":1,"storage_report":1,"side_questions":2},"build":null,"digest":null,"extensions":[],"notices":[]}`
 
 // WriteProblem answers a problem the way the daemon does, so a fake's refusal
 // passes the contract check.

@@ -98,8 +98,14 @@ type Model struct {
 	SignInURL                    string
 	Status                       string // daemon progress line while a sign-in runs
 	CatalogNote                  string
-	Error                        string
-	RenameAccountID              string
+	// AgentWaiting is what the daemon says while a new profile's agent
+	// waits for a sign-in, shown while its models are asked for.
+	AgentWaiting string
+	// agentAsking says the daemon is asking a new profile's agent and has
+	// not answered, so leaving has to give that up.
+	agentAsking     bool
+	Error           string
+	RenameAccountID string
 	// reSignIn is the account an inline sign-in signs in again.
 	reSignIn string
 	// focus is the row the next rebuild of the accounts list highlights.
@@ -112,18 +118,20 @@ type Model struct {
 	SignIns                []daemon.SignIn
 	Accounts               []daemon.Account
 	Catalog                []string
-	TextInput              textinput.Model
-	Draft                  config.Settings
-	ChoosePicker           loginPick
-	ProtocolPicker         loginPick
-	ModelPicker            loginPick
-	LoginFieldIndex        int
-	Generation             int
-	Width                  int
-	Height                 int
-	Step                   LoginStep
-	firstCursor            int
-	firstRunTools          bool
+	// CatalogNames are what an agent calls the models of Catalog, by id.
+	CatalogNames    map[string]string
+	TextInput       textinput.Model
+	Draft           config.Settings
+	ChoosePicker    loginPick
+	ProtocolPicker  loginPick
+	ModelPicker     loginPick
+	LoginFieldIndex int
+	Generation      int
+	Width           int
+	Height          int
+	Step            LoginStep
+	firstCursor     int
+	firstRunTools   bool
 	// Editing changes the saved profile Name in place: it saves without
 	// making Name the default and comes back to the list.
 	Editing bool
@@ -193,6 +201,10 @@ func (m *Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m.handleKeyAccountSaved(msg)
 	case loginModelsLoadedMsg:
 		return m.handleModelsLoaded(msg)
+	case agentEnquiryMsg:
+		return m.handleAgentEnquiry(msg)
+	case agentEnquiryPollMsg:
+		return m.pollAgentEnquiry(msg)
 	case providerSavedMsg:
 		return m.handleProviderSaved(msg)
 	case tea.KeyPressMsg:
@@ -794,9 +806,10 @@ func (m *Model) handlePickerCancel() (Model, tea.Cmd, bool) {
 	case StepModels:
 		m.Generation = screenstate.NextGeneration()
 		if m.Draft.Agent != nil {
-			// The form is as it was left, so esc goes back to it.
+			// The form is as it was left, so esc goes back to it, and
+			// gives up asking an agent that has not answered.
 			m.Step = StepAgent
-			return *m, nil, true
+			return *m, m.cancelAgentEnquiryCmd(), true
 		}
 		if p, _ := m.custom(); p.Scoped {
 			return *m, m.askLocation(), true

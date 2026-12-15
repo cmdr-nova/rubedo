@@ -40,14 +40,6 @@ type customProvider struct {
 	Optional bool
 }
 
-// agyModels are the ids agy listed when this was written. They fill a new
-// profile's list so its first model can be picked; the model picker lists
-// what the agent reports once it has run a turn.
-var agyModels = []string{
-	"gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-pro-orchestrator-neon",
-	"gemini-pro-orchestrator", "gemini-pro-orchestrator-argon", "claude-opus-5-5", "claude-sonnet-5-5",
-}
-
 var customProviders = []customProvider{
 	{
 		ID:            "add-anthropic-api",
@@ -193,7 +185,7 @@ var customProviders = []customProvider{
 		Extension:     "acp",
 		DefaultName:   "agy",
 		FixedProtocol: "responses",
-		Agent:         &config.Agent{Command: []string{"agy", "acp"}, Flavor: config.AgentAntigravity, Models: agyModels},
+		Agent:         &config.Agent{Command: []string{"agy", "acp"}, Flavor: config.AgentAntigravity},
 	},
 	{
 		ID:            "add-acp",
@@ -214,7 +206,7 @@ func (p customProvider) facts() []loginFact {
 		if len(p.Agent.Command) > 0 {
 			facts = append(facts, loginFact{"command", strings.Join(p.Agent.Command, " ")})
 		}
-		return append(facts, loginFact{"auth", "the agent signs in by itself"}, loginFact{"asks for", "its command, and a profile for titles"})
+		return append(facts, loginFact{"auth", "the agent's own sign-in"}, loginFact{"asks for", "its command, then a model it lists"})
 	}
 	switch {
 	case p.DefaultURL != "":
@@ -409,7 +401,11 @@ func (m *Model) buildProtocolPicker() {
 func (m *Model) buildModelPicker() {
 	items := make([]loginItem, 0, len(m.Catalog)+1)
 	for _, name := range m.Catalog {
-		items = append(items, loginItem{ID: "model:" + name, Label: name})
+		item := loginItem{ID: "model:" + name, Label: name}
+		if called := m.CatalogNames[name]; called != name {
+			item.Detail = called
+		}
+		items = append(items, item)
 	}
 	items = append(items, loginItem{ID: "manual", Label: "enter a model ID manually", note: "type a model ID yourself"})
 	m.ModelPicker = newLoginPick("model", items, "model:"+m.Draft.Model, m.Width, m.Height)

@@ -23,6 +23,7 @@ import (
 	"albedo/cli/internal/testutil/testwire"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // wizardDaemon records the key accounts the wizard saves and answers the
@@ -32,6 +33,59 @@ type wizardDaemon struct {
 	keys    []map[string]any
 	patches []map[string]any
 	models  []string
+	// enquiries are the answers each agent enquiry gives, first to its PUT
+	// and then to each read, the last one from then on. asked are the PUT
+	// bodies, and cancelled the profiles whose enquiry was given up.
+	enquiries [][]map[string]any
+	asked     []map[string]any
+	cancelled []string
+	read      int
+}
+
+// enquiry is an agent enquiry's answer in state, saying message when it has
+// one and naming models as id and the agent's name for it.
+func enquiry(state, message string, models ...string) map[string]any {
+	answer := map[string]any{"state": state, "message": nil, "models": []any{}}
+	if message != "" {
+		answer["message"] = message
+	}
+	listed := []any{}
+	for i := 0; i+1 < len(models); i += 2 {
+		listed = append(listed, map[string]any{"id": models[i], "name": models[i+1]})
+	}
+	answer["models"] = listed
+	return answer
+}
+
+// enquire answers one request for the enquiry of the profile named name.
+func (d *wizardDaemon) enquire(t *testing.T, w http.ResponseWriter, r *http.Request, name string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	switch r.Method {
+	case http.MethodDelete:
+		d.cancelled = append(d.cancelled, name)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case http.MethodPut:
+		data, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		if err := json.Unmarshal(data, &body); err != nil {
+			t.Errorf("enquiry body is not JSON: %s", data)
+		}
+		d.asked = append(d.asked, body)
+		d.read = 0
+	case http.MethodGet:
+		d.read++
+	}
+	if len(d.asked) == 0 || len(d.asked) > len(d.enquiries) {
+		t.Errorf("unexpected enquiry request %s %s", r.Method, r.URL)
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	script := d.enquiries[len(d.asked)-1]
+	answer := maps.Clone(script[min(d.read, len(script)-1)])
+	answer["profile"] = name
+	_ = json.NewEncoder(w).Encode(answer)
 }
 
 func (d *wizardDaemon) savedKeys() []map[string]any {
@@ -76,6 +130,8 @@ func newWizardDaemon(t *testing.T, models ...string) (*wizardDaemon, *daemon.Con
 			fake.patches = append(fake.patches, body)
 			fake.mu.Unlock()
 			_ = json.NewEncoder(w).Encode(testwire.SettingsChange("providers", map[string]any{"default_profile": nil, "profiles": map[string]any{}}))
+		case strings.HasPrefix(r.URL.Path, "/agent-enquiries/"):
+			fake.enquire(t, w, r, strings.TrimPrefix(r.URL.Path, "/agent-enquiries/"))
 		case r.Method == http.MethodGet && r.URL.Path == "/auth":
 			_ = json.NewEncoder(w).Encode(map[string]any{"providers": []any{}, "accounts": []any{}})
 		case r.URL.Path == "/settings":
@@ -362,10 +418,15 @@ func (d *wizardDaemon) agentPatch(t *testing.T, name string) map[string]any {
 
 var saveForm = tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}
 
-// The agy row asks for no key or endpoint: its form starts from agy's
-// command, and the model is picked from the ids the form lists.
+// The agy row asks for no key, endpoint or model list: its form starts from
+// agy's command, saving it has the daemon ask agy, and the model is picked
+// from what agy answered once the person signed in.
 func TestLoginWizardAgyRowSavesAnAgentProfile(t *testing.T) {
 	fake, conn := newWizardDaemon(t)
+	fake.enquiries = [][]map[string]any{{
+		enquiry("asking", ""), enquiry("signing_in", "FINISH-zq"),
+		enquiry("answered", "", "gemini-4-neon", "Gemini 4 Neon", "gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+	}}
 	run := newWizardRun(t, conn, "")
 	run.pick(StepChoose, rowAgents)
 	run.pick(StepAddKey, "add-agy")
@@ -379,22 +440,31 @@ func TestLoginWizardAgyRowSavesAnAgentProfile(t *testing.T) {
 		t.Fatalf("the form offers fallbacks %v", form.Fallbacks)
 	}
 	form.Inputs[agentEnv].SetValue("GEMINI_API_KEY=$GEMINI_KEY 'NOTE=two words'")
-	form.Inputs[agentMode].SetValue("plan")
 	form.Focus = slices.Index(agentFields, agentFallback)
 	run.step(tea.KeyPressMsg{Code: tea.KeyRight})
 	run.step(saveForm)
+	if run.saved != nil {
+		t.Fatalf("the profile was saved before its model was picked: %+v", run.saved)
+	}
+	if !slices.Equal(run.m.Catalog, []string{"gemini-4-neon", "gemini-4-hydrogen"}) || !strings.Contains(ansi.Strip(run.m.View()), "Gemini 4 Hydrogen") {
+		t.Fatalf("the picker lists %v, not what the agent answered:\n%s", run.m.Catalog, ansi.Strip(run.m.View()))
+	}
+	asked := fake.asked[0]
+	if asked["extension"] != "acp" || !reflect.DeepEqual(asked["agent"].(map[string]any)["command"], []any{"agy", "acp"}) {
+		t.Fatalf("the daemon was asked about %+v", asked)
+	}
 	run.pick(StepModels, "model:gemini-4-hydrogen")
 
 	got := run.result()
 	want := &config.Agent{
-		Command: []string{"agy", "acp"}, Mode: "plan", Flavor: config.AgentAntigravity, Models: agyModels, Fallback: "work",
+		Command: []string{"agy", "acp"}, Flavor: config.AgentAntigravity, Fallback: "work",
 		Env: map[string]*config.AgentValue{"GEMINI_API_KEY": {Value: "GEMINI_KEY", FromEnv: true}, "NOTE": {Value: "two words"}},
 	}
 	if run.saved.Name != "agy" || got.Extension != "acp" || got.Model != "gemini-4-hydrogen" || got.Protocol != "responses" || hasKey(got) || !reflect.DeepEqual(got.Agent, want) {
 		t.Fatalf("saved %q as %+v with agent %+v", run.saved.Name, got, got.Agent)
 	}
 	sent := fake.agentPatch(t, "agy")
-	if !reflect.DeepEqual(sent["command"], []any{"agy", "acp"}) || sent["flavor"] != "antigravity" || sent["fallback"] != "work" || sent["mode"] != "plan" {
+	if !reflect.DeepEqual(sent["command"], []any{"agy", "acp"}) || sent["flavor"] != "antigravity" || sent["fallback"] != "work" {
 		t.Fatalf("the daemon was sent agent %+v", sent)
 	}
 	if env := sent["environment"].(map[string]any); !reflect.DeepEqual(env["GEMINI_API_KEY"], map[string]any{"source": "env", "value": "GEMINI_KEY"}) ||
@@ -403,10 +473,15 @@ func TestLoginWizardAgyRowSavesAnAgentProfile(t *testing.T) {
 	}
 }
 
-// Any other agent lists no models, so its first model is typed. A form
-// without a command stays open and says why.
+// Any other agent is asked the same way once its command is given. A form
+// without a command stays open and says why, and so does one whose agent
+// could not be asked, with the daemon's reason.
 func TestLoginWizardAgentRowAsksForACommandAndAModel(t *testing.T) {
-	_, conn := newWizardDaemon(t)
+	fake, conn := newWizardDaemon(t)
+	fake.enquiries = [][]map[string]any{
+		{enquiry("failed", "NOT-FOUND-zq")},
+		{enquiry("answered", "", "helper-large", "helper-large")},
+	}
 	run := newWizardRun(t, conn, "")
 	run.pick(StepChoose, rowAgents)
 	run.pick(StepAddKey, "add-acp")
@@ -420,16 +495,51 @@ func TestLoginWizardAgentRowAsksForACommandAndAModel(t *testing.T) {
 	run.expect(StepAgent)
 	run.step(saveForm)
 	run.expect(StepAgent)
-	if run.m.Error == "" || run.saved != nil {
-		t.Fatalf("a form without a command saved or said nothing: %q", run.m.Error)
+	if run.m.Error == "" || run.saved != nil || len(fake.asked) != 0 {
+		t.Fatalf("a form without a command saved, asked or said nothing: %q", run.m.Error)
+	}
+	run.m.Agent.Inputs[agentCommand].SetValue("/opt/missing --acp")
+	run.step(saveForm)
+	run.expect(StepAgent)
+	if run.saved != nil || !strings.Contains(ansi.Strip(run.m.View()), "NOT-FOUND-zq") {
+		t.Fatalf("an agent that could not be asked saved or did not say why:\n%s", ansi.Strip(run.m.View()))
 	}
 	run.m.Agent.Inputs[agentCommand].SetValue(`/opt/helper --acp "a b"`)
 	run.step(saveForm)
-	run.answer(StepModel, "helper-large")
+	run.pick(StepModels, "model:helper-large")
 	got := run.result()
 	want := &config.Agent{Command: []string{"/opt/helper", "--acp", "a b"}}
 	if got.Extension != "acp" || got.Model != "helper-large" || !reflect.DeepEqual(got.Agent, want) {
 		t.Fatalf("saved %+v with agent %+v", got, got.Agent)
+	}
+}
+
+// While the agent waits for a sign-in the screen says what the daemon says,
+// and esc goes back to the form and gives the enquiry up. An answer that
+// arrives afterwards changes nothing.
+func TestLoginWizardLeavingGivesAnAgentEnquiryUp(t *testing.T) {
+	fake, conn := newWizardDaemon(t)
+	fake.enquiries = [][]map[string]any{{enquiry("signing_in", "FINISH-zq")}}
+	run := newWizardRun(t, conn, "")
+	run.pick(StepChoose, rowAgents)
+	run.pick(StepAddKey, "add-agy")
+	run.answer(StepName, "agy")
+	var begin tea.Cmd
+	run.m, begin = run.m.Update(saveForm)
+	answer := begin()
+	run.m, _ = run.m.Update(answer)
+	if run.m.Step != StepModels || !strings.Contains(ansi.Strip(run.m.View()), "FINISH-zq") {
+		t.Fatalf("a waiting sign-in is not shown:\n%s", ansi.Strip(run.m.View()))
+	}
+	run.step(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if run.m.Step != StepAgent || !slices.Equal(fake.cancelled, []string{"agy"}) {
+		t.Fatalf("esc left step %v and cancelled %v", run.m.Step, fake.cancelled)
+	}
+	late := answer.(agentEnquiryMsg)
+	late.Enquiry = daemon.AgentEnquiry{State: "answered", Models: []daemon.AgentModel{{ID: "m", Name: "m"}}}
+	run.m, _ = run.m.Update(late)
+	if run.m.Step != StepAgent {
+		t.Fatalf("a late answer moved the form to step %v", run.m.Step)
 	}
 }
 
@@ -439,7 +549,7 @@ func TestLoginWizardAgentRowAsksForACommandAndAModel(t *testing.T) {
 func TestLoginWizardEditingAnAgentSetupSavesItsForm(t *testing.T) {
 	fake, conn := newWizardDaemon(t)
 	saved := config.Settings{Extension: "acp", Model: "gemini-4-neon", Protocol: "responses", Agent: &config.Agent{
-		Command: []string{"agy", "acp"}, Flavor: config.AgentAntigravity, Fallback: "work", Models: []string{"gemini-4-neon"},
+		Command: []string{"agy", "acp"}, Flavor: config.AgentAntigravity, Fallback: "work", Mode: "plan", Models: []string{"gemini-4-neon"},
 		Env: map[string]*config.AgentValue{"KEY": {Value: "AGY_KEY", FromEnv: true}, "OLD": {Value: "1"}},
 	}}
 	run := newWizardRun(t, conn, "", map[string]config.Settings{"agy": saved})
@@ -459,6 +569,10 @@ func TestLoginWizardEditingAnAgentSetupSavesItsForm(t *testing.T) {
 	env := sent["environment"].(map[string]any)
 	if old, present := env["OLD"]; !present || old != nil || env["KEY"] == nil {
 		t.Fatalf("the dropped variable was not removed: %+v", env)
+	}
+	// No field edits what was written by hand, and saving keeps it.
+	if sent["mode"] != "plan" || !reflect.DeepEqual(sent["models"], []any{"gemini-4-neon"}) {
+		t.Fatalf("saving the form changed the hand-written mode or models: %+v", sent)
 	}
 	if sent["flavor"] != nil || sent["fallback"] != "work" || !reflect.DeepEqual(sent["models"], []any{"gemini-4-neon"}) {
 		t.Fatalf("the edit was saved as %+v", sent)

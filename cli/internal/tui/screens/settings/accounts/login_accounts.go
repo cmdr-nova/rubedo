@@ -666,7 +666,8 @@ func (m *Model) endSignIn() tea.Cmd {
 	return m.cancelSignInCmd(id)
 }
 
-// Close cancels a sign-in still in flight when the login screen goes away.
+// Close cancels a sign-in still in flight when the login screen goes away,
+// and gives up asking an agent that has not answered.
 func (m *Model) Close() tea.Cmd {
 	if m.cancelReads != nil {
 		m.cancelReads()
@@ -677,7 +678,7 @@ func (m *Model) Close() tea.Cmd {
 	m.LoginFields = nil
 	m.TextInput.SetValue("")
 	m.Draft.APIKey = ""
-	return m.endSignIn()
+	return tea.Batch(m.endSignIn(), m.cancelAgentEnquiryCmd())
 }
 
 // listSignIns reads what the daemon can sign in with, the accounts it holds,

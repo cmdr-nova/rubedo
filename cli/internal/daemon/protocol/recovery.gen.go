@@ -16,9 +16,9 @@ func OperationRecovery(operation string) RecoveryPolicy {
 	case "getAgentEnquiry":
 		return RecoveryPolicy("safe-read")
 	case "beginAgentEnquiry":
-		return RecoveryPolicy("repeat-identical-intent")
+		return RecoveryPolicy("no-automatic-replay")
 	case "cancelAgentEnquiry":
-		return RecoveryPolicy("repeat-identical-intent")
+		return RecoveryPolicy("no-automatic-replay")
 	case "getAuth":
 		return RecoveryPolicy("safe-read")
 	case "patchAccount":

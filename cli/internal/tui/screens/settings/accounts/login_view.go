@@ -253,6 +253,9 @@ func (m *Model) body(width int) []string {
 		lines = append(lines, "")
 		return append(lines, widgets.PaneNote(m.signInHint(), width)...)
 	case StepModels, StepOAuthModels:
+		if m.Step == StepModels && m.Draft.Agent != nil {
+			return m.agentAskingRows(width)
+		}
 		return []string{chrome.DefaultStyles.Faint.Render("loading models…")}
 	case StepChoose, StepName, StepBaseURL, StepAPIKey, StepProject, StepLocation,
 		StepProtocol, StepModel, StepRemove, StepAccountProfile, StepOAuthFlow,

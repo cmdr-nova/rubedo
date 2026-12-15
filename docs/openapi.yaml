@@ -5530,7 +5530,7 @@ paths:
               $ref: '#/components/schemas/AgentEnquiryRequest'
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: client
-      x-albedo-recovery: repeat-identical-intent
+      x-albedo-recovery: no-automatic-replay
       x-albedo-problem-codes:
         - profile_not_found
         - not_an_agent_profile
@@ -5606,7 +5606,7 @@ paths:
           schema:
             $ref: '#/components/schemas/ID'
       x-albedo-audience: client
-      x-albedo-recovery: repeat-identical-intent
+      x-albedo-recovery: no-automatic-replay
   /auth:
     get:
       operationId: getAuth

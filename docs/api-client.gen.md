@@ -20,7 +20,7 @@ Documented HTTP problem codes:
 
 `PUT /agent-enquiries/{profile}`
 
-Recovery: `repeat-identical-intent`.
+Recovery: `no-automatic-replay`.
 
 Documented HTTP problem codes:
 
@@ -32,7 +32,7 @@ Documented HTTP problem codes:
 
 `DELETE /agent-enquiries/{profile}`
 
-Recovery: `repeat-identical-intent`.
+Recovery: `no-automatic-replay`.
 
 ## getAuth
 

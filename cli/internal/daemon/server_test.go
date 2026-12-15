@@ -159,6 +159,10 @@ func TestOptionalCapabilitiesPreventRequestsWithoutRepeatedServerReads(t *testin
 		}},
 		{"host_probes", func(ctx context.Context, conn *Connection) error { _, err := WarmHost(ctx, conn, "target"); return err }},
 		{"provider_auth", func(ctx context.Context, conn *Connection) error { _, err := SignInList(ctx, conn); return err }},
+		{"agent_enquiries", func(ctx context.Context, conn *Connection) error {
+			_, err := ReadAgentEnquiry(ctx, conn, "agy")
+			return err
+		}},
 		{"storage_report", func(ctx context.Context, conn *Connection) error { _, err := GetStorageReport(ctx, conn); return err }},
 		{"history_rewind", func(ctx context.Context, conn *Connection) error {
 			_, err := RewindSession(ctx, conn, "s", "1", false)

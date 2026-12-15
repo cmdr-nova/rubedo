@@ -93,10 +93,13 @@ func init() {
 			m.Agent.FocusField(m.Agent.current())
 		}), tea.KeyPressMsg{Code: tea.KeyRight})},
 		tuishots.State{Name: "agent-form-error", View: loginShot(agentShot("add-acp", nil), tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})},
-		tuishots.State{Name: "agent-model", View: loginShot(agentShot("add-agy", nil), tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})},
-		tuishots.State{Name: "agent-model-typed", View: loginShot(agentShot("add-acp", func(m *Model) {
-			m.Agent.Inputs[agentCommand].SetValue("opencode acp")
-		}), tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})},
+		tuishots.State{Name: "agent-asking", View: agentEnquiryShot(daemon.AgentEnquiry{State: "asking"})},
+		tuishots.State{Name: "agent-signing-in", View: agentEnquiryShot(daemon.AgentEnquiry{State: "signing_in", Message: "the agent is not signed in and has opened its sign-in in a browser on the daemon's machine. Finish there. If no browser opened: Run `agy login` in a terminal on the daemon's machine, or `agy login --no-browser` when that machine has no browser."})},
+		tuishots.State{Name: "agent-model", View: agentEnquiryShot(daemon.AgentEnquiry{State: "answered", Models: []daemon.AgentModel{
+			{ID: "gemini-4-neon", Name: "Gemini 4 Neon"}, {ID: "gemini-4-carbon", Name: "Gemini 4 Carbon"}, {ID: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen"},
+			{ID: "gemini-pro-orchestrator", Name: "Gemini Pro Orchestrator"}, {ID: "claude-opus-5-5", Name: "Claude Opus 5.5"}, {ID: "claude-sonnet-5-5", Name: "Claude Sonnet 5.5"},
+		}})},
+		tuishots.State{Name: "agent-unasked", View: agentEnquiryShot(daemon.AgentEnquiry{State: "failed", Message: "the agent's sign-in failed: Sign-in was cancelled.. Run `agy login` in a terminal on the daemon's machine, or `agy login --no-browser` when that machine has no browser."})},
 		tuishots.State{Name: "agent-profile-pane", View: loginShot(func(m *Model) {
 			agentProfile(m)
 			m.buildChoosePicker()
@@ -319,10 +322,24 @@ func agentShot(row string, then func(*Model)) func(*Model) {
 	}
 }
 
+// agentEnquiryShot saves the agy form and shows what the daemon answered
+// about asking its agent.
+func agentEnquiryShot(enquiry daemon.AgentEnquiry) func(width, height int) string {
+	return func(width, height int) string {
+		m := loginModel(width, height)
+		m.advanced = true
+		m.backToChoose()
+		agentShot("add-agy", nil)(&m)
+		m, _ = m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+		m, _ = m.Update(agentEnquiryMsg{Gen: m.Generation, Enquiry: enquiry})
+		return m.View()
+	}
+}
+
 // agentProfile saves a setup whose turns agy runs.
 func agentProfile(m *Model) {
 	m.Profiles.Providers["agy"] = config.Settings{Extension: "acp", Model: "gemini-4-hydrogen", Protocol: "responses", Agent: &config.Agent{
-		Command: []string{"agy", "acp"}, Flavor: config.AgentAntigravity, Mode: "plan", Fallback: "claude", Models: agyModels,
+		Command: []string{"agy", "acp"}, Flavor: config.AgentAntigravity, Mode: "plan", Fallback: "claude",
 		Env: map[string]*config.AgentValue{"GEMINI_API_KEY": {Value: "GEMINI_API_KEY", FromEnv: true}},
 	}}
 }

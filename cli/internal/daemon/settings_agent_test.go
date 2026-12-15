@@ -9,8 +9,8 @@ import (
 	"reflect"
 	"testing"
 
-	"albedo/cli/internal/config"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/platform/config"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 func TestAgentProfileSettingsRoundTrip(t *testing.T) {

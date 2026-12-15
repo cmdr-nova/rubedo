@@ -2,15 +2,18 @@ package accounts
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
+	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/platform/config"
 	"albedo/cli/internal/terminalclient/chrome"
-	"albedo/cli/internal/tui/screens/screenstate"
 	"albedo/cli/internal/terminalclient/widgets"
+	"albedo/cli/internal/tui/screens/screenstate"
 	"albedo/cli/internal/terminalui"
 	"albedo/cli/internal/tui/screens/settings/forms"
 
@@ -18,14 +21,18 @@ import (
 )
 
 // agentForm sets up how a profile starts the external agent that runs its
-// turns, on one screen. Nothing is saved until the form is: a new profile is
-// asked for its model next, and an edited one is saved as it stands.
+// turns, on one screen. Nothing is saved until the form is: a new profile's
+// agent is asked for its models next, and an edited one is saved as it stands.
 type agentForm struct {
 	forms.Form
 
 	// saved are the variables the profile holds, so one the form no longer
 	// names is removed when the profile is saved.
 	saved map[string]*config.AgentValue
+	// Mode and Models are what the profile holds written by hand in
+	// config.json. No field edits them, and saving keeps them.
+	Mode   string
+	Models []string
 	// Name is the profile; Editing says it is saved already.
 	Name string
 	// Flavor is config.AgentAntigravity, or empty for any other agent.
@@ -33,30 +40,32 @@ type agentForm struct {
 	// Fallback is the profile chosen from Fallbacks, or empty for none.
 	Fallback  string
 	Fallbacks []string
-	Editing   bool
+	// Problem is why the agent could not be asked for its models, shown
+	// under the fields until the form is submitted again.
+	Problem string
+	Editing bool
 }
 
 const (
 	agentCommand  = "command"
 	agentKind     = "agent"
 	agentEnv      = "environment"
-	agentMode     = "mode"
-	agentModels   = "models"
 	agentFallback = "fallback"
 )
 
-var agentFields = []string{agentCommand, agentKind, agentEnv, agentMode, agentModels, agentFallback}
+var agentFields = []string{agentCommand, agentKind, agentEnv, agentFallback}
 
 // agentSignIn says where an agent's credentials come from, since no step
 // of the form asks for any.
-const agentSignIn = "The agent signs in by itself: for agy, run `agy login` in a terminal once. Albedo keeps no key or account for it. Write a secret the agent needs as KEY=$VAR, which the daemon reads from its own environment."
+const agentSignIn = "The agent keeps its own sign-in, and albedo keeps no key or account for it. Saving asks the agent which models it has. One that is not signed in opens its sign-in in a browser on the daemon's machine. Write a secret the agent needs as KEY=$VAR, which the daemon reads from its own environment."
 
 // newAgentForm starts from agent, offering fallbacks as the profiles that
 // can send the session's own requests.
 func newAgentForm(name string, editing bool, agent config.Agent, fallbacks []string) *agentForm {
 	f := &agentForm{
 		Name: name, Editing: editing, Flavor: agent.Flavor, Fallback: agent.Fallback, Fallbacks: fallbacks, saved: agent.Env,
-		Form: forms.New([]string{agentCommand, agentEnv, agentMode, agentModels}),
+		Mode: agent.Mode, Models: agent.Models,
+		Form: forms.New([]string{agentCommand, agentEnv}),
 	}
 	if agent.Fallback != "" && !slices.Contains(fallbacks, agent.Fallback) {
 		f.Fallbacks = append(slices.Clone(fallbacks), agent.Fallback)
@@ -67,10 +76,6 @@ func newAgentForm(name string, editing bool, agent config.Agent, fallbacks []str
 	f.Inputs[agentCommand].Placeholder = "agy acp"
 	f.Inputs[agentEnv].SetValue(agentEnvText(agent.Env))
 	f.Inputs[agentEnv].Placeholder = "KEY=value KEY=$VAR (optional)"
-	f.Inputs[agentMode].SetValue(agent.Mode)
-	f.Inputs[agentMode].Placeholder = "the agent's own (optional)"
-	f.Inputs[agentModels].SetValue(strings.Join(agent.Models, " "))
-	f.Inputs[agentModels].Placeholder = "model ids, spaces between (optional)"
 	f.FocusField(f.current())
 	return f
 }
@@ -156,11 +161,7 @@ func (f *agentForm) agent() (config.Agent, error) {
 			env[name] = &config.AgentValue{Value: value}
 		}
 	}
-	var models []string
-	if listed := strings.Fields(strings.ReplaceAll(f.Inputs[agentModels].Value(), ",", " ")); len(listed) > 0 {
-		models = listed
-	}
-	return config.Agent{Command: command, Env: env, Mode: f.Value(agentMode), Flavor: f.Flavor, Models: models, Fallback: f.Fallback}, nil
+	return config.Agent{Command: command, Env: env, Mode: f.Mode, Flavor: f.Flavor, Models: f.Models, Fallback: f.Fallback}, nil
 }
 
 // view is the form's rows and, beneath them, where the agent signs in.
@@ -192,6 +193,12 @@ func (f *agentForm) view(width int, pick *terminalui.RowPick) []string {
 		rows = append(rows, forms.Row(i == f.Focus, key, pad, value, width))
 	}
 	rows = append(rows, "")
+	if f.Problem != "" {
+		for _, line := range widgets.WrapText(f.Problem, max(1, width-2), 8) {
+			rows = append(rows, chrome.DefaultStyles.Error.Render(line))
+		}
+		return rows
+	}
 	return append(rows, widgets.PaneNote(agentSignIn, max(1, width-2))...)
 }
 
@@ -207,10 +214,6 @@ func (f *agentForm) footer(render chrome.FooterRenderer, width int) string {
 		note = "agy takes albedo's prompt for its own"
 	case agentEnv:
 		note = "optional · KEY=$VAR reads the daemon's VAR"
-	case agentMode:
-		note = "optional · such as plan"
-	case agentModels:
-		note = "optional · listed until the agent lists its own"
 	case agentFallback:
 		own = []chrome.Hint{{Key: chrome.HorizontalKeys, Does: "choose"}}
 		note = "writes titles, which the agent cannot"
@@ -255,7 +258,7 @@ func (m *Model) agentKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.Error = err.Error()
 		return nil
 	}
-	m.Error = ""
+	m.Error, m.Agent.Problem = "", ""
 	m.Draft.Agent = &agent
 	if m.Editing {
 		m.Step = StepSaving
@@ -264,20 +267,105 @@ func (m *Model) agentKey(msg tea.KeyPressMsg) tea.Cmd {
 	return m.askAgentModel()
 }
 
-// askAgentModel asks which model a new agent profile starts on: one of the
-// ids the form listed, or one typed by hand. The agent's own list is not
-// known until it has opened a conversation.
+// askAgentModel asks which model a new agent profile starts on. The daemon
+// asks the agent for its models, signing the person in through the agent
+// when it wants that, and the list is shown once the agent answered.
 func (m *Model) askAgentModel() tea.Cmd {
 	m.Generation = screenstate.NextGeneration()
-	if len(m.Draft.Agent.Models) == 0 {
-		m.Step = StepModel
-		m.TextInput.Placeholder = "a model id the agent knows"
-		return m.promptInput(m.Draft.Model, false)
-	}
-	m.Catalog, m.CatalogNote = slices.Clone(m.Draft.Agent.Models), ""
+	m.Catalog, m.CatalogNote, m.CatalogNames, m.AgentWaiting = nil, "", nil, ""
+	m.agentAsking = true
 	m.Step = StepModels
-	m.buildModelPicker()
-	return m.ModelPicker.Init()
+	conn, ctx, name, extension, agent, gen := m.Conn, m.readCtx, m.Name, m.Draft.Extension, *m.Draft.Agent, m.Generation
+	return func() tea.Msg {
+		enquiry, err := daemon.BeginAgentEnquiry(ctx, conn, name, extension, agent)
+		return agentEnquiryMsg{Gen: gen, Enquiry: enquiry, Err: err}
+	}
+}
+
+// agentEnquiryMsg is how far the daemon got asking a new profile's agent.
+type agentEnquiryMsg struct {
+	Err     error
+	Enquiry daemon.AgentEnquiry
+	Gen     int
+}
+
+// agentEnquiryPollMsg says it is time to read the enquiry again.
+type agentEnquiryPollMsg struct{ Gen int }
+
+// handleAgentEnquiry follows the enquiry askAgentModel began: it waits while
+// the agent is asked or signed in to, lists the models it answered, and goes
+// back to the form with the reason when it could not be asked.
+func (m *Model) handleAgentEnquiry(msg agentEnquiryMsg) (Model, tea.Cmd) {
+	if msg.Gen != m.Generation || m.Step != StepModels || m.Draft.Agent == nil {
+		return *m, nil
+	}
+	enquiry := msg.Enquiry
+	m.agentAsking = msg.Err == nil && enquiry.Running()
+	switch {
+	case msg.Err != nil:
+		return m.agentUnasked(msg.Err.Error())
+	case enquiry.Running():
+		m.AgentWaiting = enquiry.Message
+		gen := msg.Gen
+		return *m, tea.Tick(signInPollInterval, func(time.Time) tea.Msg { return agentEnquiryPollMsg{Gen: gen} })
+	case enquiry.State != "answered":
+		return m.agentUnasked(cmp.Or(enquiry.Message, "the agent was not asked"))
+	}
+	ids := make([]string, len(enquiry.Models))
+	m.CatalogNames = make(map[string]string, len(enquiry.Models))
+	for i, model := range enquiry.Models {
+		ids[i] = model.ID
+		m.CatalogNames[model.ID] = model.Name
+	}
+	return m.handleModelsLoaded(loginModelsLoadedMsg{Models: ids, Gen: msg.Gen})
+}
+
+// pollAgentEnquiry reads the enquiry again when its tick is still wanted.
+func (m *Model) pollAgentEnquiry(msg agentEnquiryPollMsg) (Model, tea.Cmd) {
+	if msg.Gen != m.Generation || m.Step != StepModels {
+		return *m, nil
+	}
+	conn, ctx, name, gen := m.Conn, m.readCtx, m.Name, msg.Gen
+	return *m, func() tea.Msg {
+		enquiry, err := daemon.ReadAgentEnquiry(ctx, conn, name)
+		return agentEnquiryMsg{Gen: gen, Enquiry: enquiry, Err: err}
+	}
+}
+
+// agentUnasked goes back to the form, which says why the agent could not
+// be asked and what to do about it.
+func (m *Model) agentUnasked(why string) (Model, tea.Cmd) {
+	m.Step = StepAgent
+	m.Agent.Problem = why
+	return *m, nil
+}
+
+// cancelAgentEnquiryCmd gives up the enquiry of the profile being set up
+// when its agent has not answered, which ends a sign-in the agent waits for.
+func (m *Model) cancelAgentEnquiryCmd() tea.Cmd {
+	if !m.agentAsking {
+		return nil
+	}
+	m.agentAsking = false
+	conn, name := m.Conn, m.Name
+	return func() tea.Msg {
+		// Nothing waits for the answer: the daemon ends the enquiry by itself
+		// when this did not reach it.
+		_ = daemon.CancelAgentEnquiry(context.Background(), conn, name)
+		return nil
+	}
+}
+
+// agentAskingRows is what the list's place says while the agent is asked: that
+// it is, and where to finish a sign-in the agent waits for.
+func (m *Model) agentAskingRows(width int) []string {
+	command := m.Draft.Agent.Command
+	rows := []string{chrome.DefaultStyles.Faint.Render("asking " + forms.JoinCommand(command[0], command[1:]) + " which models it has…")}
+	if m.AgentWaiting == "" {
+		return rows
+	}
+	rows = append(rows, "")
+	return append(rows, widgets.WrapText(m.AgentWaiting, max(1, width-2), 8)...)
 }
 
 // agentList is the open form in the list's place, clipped to its rows.
