@@ -97,5 +97,5 @@ class Quiescence:
     def ready(self) -> bool:
         try:
             return self._is_quiescent()
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 -- treat any probe error as not quiescent
             return False

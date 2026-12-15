@@ -287,7 +287,7 @@ class OwnedChrome:
         # Intentionally no await between process creation and taking ownership. A
         # cancelled create_subprocess_exec() can otherwise lose its returned handle.
         # Output goes to a temporary file: no pipe backpressure or kernel-stdout noise.
-        self.process = subprocess.Popen(  # noqa: S603  # vetted browser argv list
+        self.process = subprocess.Popen(  # noqa: S603 -- vetted browser argv list
             command,
             stdin=subprocess.DEVNULL,
             stdout=self.log,
@@ -304,7 +304,7 @@ class OwnedChrome:
         assert self.process is not None
         reading, writing = os.pipe()
         try:
-            self._watchdog = subprocess.Popen(  # noqa: S603  # vetted watchdog argv list
+            self._watchdog = subprocess.Popen(  # noqa: S603 -- vetted watchdog argv list
                 [
                     albedo_proc.named_python("watchdog"),
                     str(Path(__file__).with_name("watchdog.py")),
@@ -464,7 +464,7 @@ class OwnedChrome:
             self._signal(kill=False)
             self._wait_sync()
             self._release()
-        except Exception:  # noqa: BLE001, S110
+        except Exception:  # noqa: BLE001, S110 -- atexit fallback must not fail interpreter shutdown
             pass
 
 
@@ -532,7 +532,7 @@ async def _cleanup_failed_spawn(
         await _finish_cleanup(cleanup())
     except asyncio.CancelledError:
         raise
-    except Exception as cleanup_error:  # noqa: BLE001
+    except Exception as cleanup_error:  # noqa: BLE001 -- attach cleanup failure as note without masking launch error
         exc.add_note(f"Cleanup also failed: {cleanup_error}; profile={owner.profile}")
 
 

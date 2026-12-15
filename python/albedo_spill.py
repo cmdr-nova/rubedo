@@ -36,7 +36,7 @@ def size_of(value: object) -> int:
     (an `nbytes` or `__sizeof__` of its own) counts as 0 and stays in memory."""
     try:
         return _measure(value)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 -- user __sizeof__/nbytes probe failure counts as 0
         return 0
 
 
@@ -253,7 +253,7 @@ def move(name: str, value: object) -> Paged | None:
     try:
         _write_paged(file, value, lines)
         return Paged(path, kind, Path(path).stat().st_size, length, container)
-    except BaseException:  # noqa: BLE001
+    except BaseException:  # noqa: BLE001 -- unlink partial spill file and keep value in memory
         with contextlib.suppress(OSError):
             Path(path).unlink()
         return None

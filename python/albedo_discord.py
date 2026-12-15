@@ -661,7 +661,7 @@ class Bot:
             return False, str(error)
         except GatewayStalled as stalled:
             return False, f"gateway stalled: {stalled}"
-        except Exception as error:  # noqa: BLE001  # one bad attempt must not end the reconnect loop
+        except Exception as error:  # noqa: BLE001 -- one bad attempt must not end the reconnect loop
             return False, f"{type(error).__name__}: {error}"
 
     async def _watched_attempt(self) -> tuple[bool, str | None]:
@@ -1440,7 +1440,7 @@ class Bot:
                 raise ValueError(f"unknown op: {req.get('op')}")
             result = await handler(req)
             emit({"type": "reply", "id": request_id, "ok": True, "result": result})
-        except Exception as error:  # noqa: BLE001  # every failure becomes an error reply
+        except Exception as error:  # noqa: BLE001 -- every command failure becomes an error reply
             emit({"type": "reply", "id": request_id, "ok": False, "error": str(error)})
 
 

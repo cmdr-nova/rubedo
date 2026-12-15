@@ -95,7 +95,7 @@ def main(path: str, modules: list[str]) -> None:
                     listener.close()
                     try:
                         child(connection, bundle)
-                    except BaseException:  # noqa: BLE001
+                    except BaseException:  # noqa: BLE001 -- forked child must exit via os._exit instead of unwinding into parent
                         traceback.print_exc()
                         os._exit(1)
                     os._exit(0)

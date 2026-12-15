@@ -150,7 +150,7 @@ def _local(event: str, subject: str, given: dict[str, object]) -> dict[str, obje
     if _STATE.saved is None:
         try:
             listed = _STATE.host_now("hooks.list", {})
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:  # noqa: BLE001 -- session hook listing fails open with a note
             return {"notes": [f"session hooks failed open: {error}"]}
         listed = listed if isinstance(listed, builtins.list) else []
         _STATE.saved = [Hook(hook) for hook in listed if isinstance(hook, dict)]

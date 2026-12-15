@@ -372,7 +372,7 @@ class Connection:
                 self._dispatch_raw(raw)
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 -- fail pending CDP requests on any reader error
             self._fail(self._read_connection_lost(exc))
         finally:
             self._fail(ConnectionLost("CDP disconnected; event history has a gap."))

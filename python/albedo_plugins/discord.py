@@ -172,7 +172,7 @@ class Discord:
         if _STATE.active_media_cell is None or _STATE.attach_host_media is None:
             raise RuntimeError("this kernel does not support discord media previews")
         cell_id = _STATE.active_media_cell()
-        media = cast(  # noqa: AL027  # host RPC returns HostMedia
+        media = cast(  # noqa: AL027 -- host RPC returns HostMedia
             "HostMedia",
             await _host()("discord.show_media", {"cell_id": cell_id, "ref": ref}),
         )

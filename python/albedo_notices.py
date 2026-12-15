@@ -77,7 +77,7 @@ class Notices:
                 return
             for notice in satisfied:
                 self.waiting.pop(notice, None)
-            with contextlib.suppress(Exception):  # noqa: AL010  # host may be gone
+            with contextlib.suppress(Exception):  # noqa: AL010 -- best-effort notice withdrawal; host may be gone
                 await call(f"{self.route}.withdraw", {"keys": satisfied})
 
     async def _watch(self) -> None:

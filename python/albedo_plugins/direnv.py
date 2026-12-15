@@ -55,7 +55,7 @@ def _unload_blocked_env(direnv: str) -> dict[str, object]:
     # .envrc before applying that stale export.
     try:
         with tempfile.TemporaryDirectory() as empty:
-            unload = subprocess.run(  # noqa: S603  # vetted direnv export command
+            unload = subprocess.run(  # noqa: S603 -- vetted direnv export command
                 [direnv, "export", "json"],
                 cwd=empty,
                 env=dict(os.environ),
@@ -105,7 +105,7 @@ def refresh() -> None:
         return
     try:
         with albedo_trace.unobserved():
-            done = subprocess.run(  # noqa: S603  # vetted direnv export command
+            done = subprocess.run(  # noqa: S603 -- vetted direnv export command
                 [_STATE.direnv, "export", "json"],
                 cwd=here,
                 env=dict(os.environ),

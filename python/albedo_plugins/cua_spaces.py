@@ -1362,7 +1362,7 @@ class Space(Record):
         if attach and shot and attach_media is not None:
             try:
                 attach_media(bytes(shot))
-            except Exception as error:  # noqa: BLE001
+            except Exception as error:  # noqa: BLE001 -- media attachment failure warns without losing screenshot
                 warnings.warn(f"screenshot not attached: {error}", stacklevel=2)
         return shot
 
@@ -1810,7 +1810,7 @@ class Spaces:
             computer = self.computer(name)
             try:
                 caps = await computer.caps(timeout=timeout)
-            except Exception as error:  # noqa: BLE001
+            except Exception as error:  # noqa: BLE001 -- record any probe failure as offline computer status
                 computer.update(online=False, error=str(error))
             else:
                 caps = _expect(caps, Record)

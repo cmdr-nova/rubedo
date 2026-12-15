@@ -34,20 +34,20 @@ class Checklist:
 
     async def add(self, text: str) -> ChecklistItem:
         """Add an open item; returns it with its id."""
-        return cast(  # noqa: AL027  # host RPC returns ChecklistItem
+        return cast(  # noqa: AL027 -- host RPC returns ChecklistItem
             "ChecklistItem", await _host()("checklist.add", {"text": text})
         )
 
     async def items(self) -> list[ChecklistItem]:
         """Session checklist items, open ones first."""
-        return cast(  # noqa: AL027  # host RPC returns list[ChecklistItem]
+        return cast(  # noqa: AL027 -- host RPC returns list[ChecklistItem]
             "list[ChecklistItem]", await _host()("checklist.items", {})
         )
 
     async def check(self, id: int) -> ChecklistItem:
         """Check off one of this session's items once it is done. Only the
         50 most recently checked items are kept."""
-        return cast(  # noqa: AL027  # host RPC returns ChecklistItem
+        return cast(  # noqa: AL027 -- host RPC returns ChecklistItem
             "ChecklistItem", await _host()("checklist.check", {"id": id})
         )
 

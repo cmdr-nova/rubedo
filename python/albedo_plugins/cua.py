@@ -839,7 +839,7 @@ def _attach_from_result(
     if raw and _STATE.attach_media is not None:
         try:
             _STATE.attach_media(raw)
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:  # noqa: BLE001 -- media attachment failure warns without losing screenshot bytes
             warnings.warn(f"screenshot not attached: {error}", stacklevel=2)
     return raw
 
@@ -1130,7 +1130,7 @@ class _DriverClient:
     async def close(self) -> None:
         async with self._lock:
             if self.is_running():
-                with contextlib.suppress(Exception):  # noqa: AL010  # best-effort RPC
+                with contextlib.suppress(Exception):  # noqa: AL010 -- best-effort end_session RPC during close
                     await self._rpc(
                         "tools/call",
                         {

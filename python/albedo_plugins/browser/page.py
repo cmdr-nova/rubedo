@@ -1374,7 +1374,7 @@ class Page:
             if pressed and not self.browser.connection.closed:
                 # Release normally too; cleanup must not replace a move's error.
                 with (
-                    contextlib.suppress(Exception)  # noqa: AL010  # keep move error
+                    contextlib.suppress(Exception)  # noqa: AL010 -- mouse release cleanup must not mask move error
                     if failed
                     else contextlib.nullcontext()
                 ):
@@ -1717,7 +1717,7 @@ class Page:
         if hooks.attach_media is not None:
             try:
                 hooks.attach_media(raw)
-            except Exception as error:  # noqa: BLE001
+            except Exception as error:  # noqa: BLE001 -- media attachment failure warns without aborting screenshot save
                 warnings.warn(f"screenshot not attached: {error}", stacklevel=2)
 
         def write() -> None:

@@ -152,7 +152,7 @@ def _report_live() -> None:
                     "items": live[:MAX_LISTED_JOBS],
                 }
             )
-    except Exception:  # noqa: BLE001, S110
+    except Exception:  # noqa: BLE001, S110 -- best-effort job count update during shutdown or missing channel
         pass  # no channel or shutdown; the supervisor keeps the last count
 
 
@@ -945,7 +945,7 @@ class RemoteConnection:
             await self._read_frame_loop()
         except asyncio.CancelledError:
             raise
-        except Exception:  # noqa: BLE001, S110
+        except Exception:  # noqa: BLE001, S110 -- reader failure invalidates outstanding work in finally
             pass  # Every reader failure invalidates its outstanding work below.
         finally:
             self._lost()
@@ -1045,7 +1045,7 @@ class RemoteConnection:
                 "code": getattr(error, "code", "host"),
                 "message": str(getattr(error, "message", error)),
             }
-        except Exception as error:  # noqa: BLE001  # the daemon's answer must always be a reply
+        except Exception as error:  # noqa: BLE001 -- daemon answer must always be returned as a reply
             reply = {
                 "ok": False,
                 "code": "host",
@@ -1142,7 +1142,7 @@ class RemoteConnection:
         while True:
             try:
                 await self._wake({"key": posted, "jobs": facts})
-            except Exception as error:  # noqa: BLE001  # notice delivery boundary
+            except Exception as error:  # noqa: BLE001 -- notice delivery retries transient host errors and stops otherwise
                 # The host route may not be up yet; anything else means the
                 # daemon is gone, or the session is shutting down.
                 if getattr(error, "code", "") not in ("not_found", "unknown"):
@@ -1177,7 +1177,7 @@ class RemoteConnection:
         reference = RemoteRef(self, call_id=call_id, label=label or name)
         try:
             frame = self._frame(name, handle, pending, args, kwargs)
-        except Exception as error:  # noqa: BLE001  # defer sync encode error to await
+        except Exception as error:  # noqa: BLE001 -- defer sync frame encode error to awaited RemoteRef
             failed: asyncio.Future[object] = loop.create_future()
             failed.set_exception(error)
             reference.attach_task(failed)
@@ -1393,7 +1393,7 @@ class RemoteConnection:
         """Best-effort: tell the remote kernel this wait is over."""
         try:  # noqa: SIM105
             await self._send({"type": "interrupt", "id": call_id})
-        except Exception:  # noqa: BLE001, S110
+        except Exception:  # noqa: BLE001, S110 -- best-effort interrupt; caller already handles channel failure
             pass  # the channel is already gone; the caller has that error
 
     async def invoke_release(self, handle: str) -> None:
@@ -1410,7 +1410,7 @@ class RemoteConnection:
         """
         try:  # noqa: SIM105
             await self.invoke(handle=handle, name="poll", timeout=30)
-        except Exception:  # noqa: BLE001, S110
+        except Exception:  # noqa: BLE001, S110 -- best-effort remote read poll; channel may already be gone
             pass  # the channel is already gone; the notice fails its own way
 
     async def tools(self) -> dict[str, object]:
@@ -1454,7 +1454,7 @@ class RemoteConnection:
                     "starting the work again."
                 ),
             }
-        except Exception as error:  # noqa: BLE001  # RPC error response boundary
+        except Exception as error:  # noqa: BLE001 -- RPC error response boundary for remote job stop
             return {
                 "ok": False,
                 "error": str(error).lower() or "could not stop remote job",
@@ -1497,7 +1497,7 @@ class RemoteConnection:
         cells = self._job_cells()
         try:
             reply = await self._ask_book({"type": "job_list"})
-        except Exception:  # noqa: BLE001  # fall back to locally tracked live jobs
+        except Exception:  # noqa: BLE001 -- fall back to locally tracked live jobs
             reply = {}
         listed = reply.get("jobs")
         if reply.get("ok") is not True or not isinstance(listed, list):
@@ -1734,7 +1734,7 @@ class RemoteConnection:
             return
         try:  # noqa: SIM105
             await self._send({"type": "shutdown"})
-        except Exception:  # noqa: BLE001, S110
+        except Exception:  # noqa: BLE001, S110 -- best-effort shutdown frame before process teardown
             pass
         try:
             await asyncio.wait_for(self._process.wait(), 1.0)
@@ -2019,7 +2019,7 @@ class FallbackJob(JobOutput):
                     continue
                 self.capture.write(f"\n[completion notice not delivered: {error}]\n")
                 return
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 -- stop retrying when kernel is shutting down; result stays on handle
                 return  # the kernel is going away; the result stays on the handle
             notices.watch(call, posted, lambda: not self._unreported)
             return
@@ -2119,7 +2119,7 @@ class FallbackJob(JobOutput):
                 "\n[stopped locally; the remote command may still be running]"
             )
         if hasattr(self, "_task"):
-            with contextlib.suppress(Exception):  # noqa: AL010  # draining stopped job
+            with contextlib.suppress(Exception):  # noqa: AL010 -- drain stopped fallback job task
                 await self._task
 
     @override

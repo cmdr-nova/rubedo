@@ -374,7 +374,7 @@ class _Progress:
         )
         try:
             target(record)
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:  # noqa: BLE001 -- user progress callback failure disables future updates
             with self.ready:
                 self.target = False
             print(

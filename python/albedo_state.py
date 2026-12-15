@@ -526,7 +526,7 @@ def _codec_fallback(
                 f"{type(error).__name__}: {error}"
             )
             log(message[:400])
-        except Exception:  # noqa: BLE001, S110
+        except Exception:  # noqa: BLE001, S110 -- fallback log failure must not abort snapshot codec
             pass
 
 
@@ -595,7 +595,7 @@ def _serialise_namespace_entry(
         return total
     try:
         blob = _dump_namespace_value(namespace, serialiser, value, shared)
-    except BaseException as error:  # noqa: BLE001
+    except BaseException as error:  # noqa: BLE001 -- skip unserializable user value and record reason
         reason = (
             f"over the {STATE_MAX_VALUE}-byte per-variable cap"
             if isinstance(error, TooLarge)
@@ -693,7 +693,7 @@ def _dump_snapshot_file(
 ) -> None:
     try:
         _StreamingPickler(file).dump(snapshot)
-    except BaseException as error:  # noqa: BLE001
+    except BaseException as error:  # noqa: BLE001 -- fall back to standard pickle when streaming save fails
         _codec_fallback(log, "streamed save", error)
         snapshot["names"] = {
             name: value.read() if isinstance(value, _Slice) else value
@@ -885,7 +885,7 @@ def _read_snapshot(
             if isinstance(namespace, LazyNamespace):
                 try:
                     raw: object = _IndexedUnpickler(file).load()
-                except BaseException as error:  # noqa: BLE001
+                except BaseException as error:  # noqa: BLE001 -- fall back to standard pickle when indexed restore fails
                     _codec_fallback(log, "indexed restore", error)
                     file.seek(0)
                     raw = pickle.load(file)  # noqa: S301  # deserializes trusted local kernel snapshot
@@ -918,7 +918,7 @@ def _restore_modules(
             continue
         try:
             namespace[name] = importlib.import_module(module)
-        except BaseException as error:  # noqa: BLE001
+        except BaseException as error:  # noqa: BLE001 -- record failed module import and continue restoring
             failed.append(
                 {"name": name, "reason": f"{type(error).__name__}: {error}"[:200]}
             )
@@ -978,7 +978,7 @@ def _load_eager_entry(
             deferred.append((name, blob))
         else:
             failed.append({"name": name, "reason": str(error)[:200]})
-    except BaseException as error:  # noqa: BLE001
+    except BaseException as error:  # noqa: BLE001 -- record failed value unpickle and continue restoring
         failed.append(
             {"name": name, "reason": f"{type(error).__name__}: {error}"[:200]}
         )
@@ -1066,7 +1066,7 @@ def _replay_definitions(
             exec(  # noqa: S102  # replays trusted kernel definition source
                 compile(source, "<albedo:state>", "exec"), namespace
             )
-        except BaseException as error:  # noqa: BLE001
+        except BaseException as error:  # noqa: BLE001 -- record failed definition replay and continue restoring
             failed.append(
                 {"name": name, "reason": f"{type(error).__name__}: {error}"[:200]}
             )
@@ -1091,7 +1091,7 @@ def _finalize_eager_restore(
     for name, blob in deferred:
         try:
             namespace[name] = loads_shared(serialiser, blob, namespace)
-        except BaseException as error:  # noqa: BLE001
+        except BaseException as error:  # noqa: BLE001 -- record failed deferred unpickle and continue restoring
             failed.append(
                 {"name": name, "reason": f"{type(error).__name__}: {error}"[:200]}
             )
@@ -1137,7 +1137,7 @@ def load_state(
         )
     except FileNotFoundError:
         return {"restored": [], "defs": [], "failed": [], "error": "no saved state"}
-    except BaseException as error:  # noqa: BLE001
+    except BaseException as error:  # noqa: BLE001 -- report unreadable saved state without crashing kernel startup
         return {
             "restored": [],
             "defs": [],
@@ -1155,7 +1155,7 @@ def load_state(
     if restore_kernel is not None and saved.get("kernel") is not None:
         try:
             output_lost = restore_kernel(saved["kernel"])
-        except BaseException as error:  # noqa: BLE001
+        except BaseException as error:  # noqa: BLE001 -- record kernel state restore failure without aborting namespace restore
             output_lost = [f"<kernel> {type(error).__name__}: {error}"[:200]]
     if isinstance(namespace, LazyNamespace) and compatible:
         return _restore_lazy(
@@ -1285,7 +1285,7 @@ def _replay_lazy_definition(
             else None
         )
         _run_lazy_statement(namespace, tree, pending_class, loaded_classes)
-    except BaseException as error:  # noqa: BLE001
+    except BaseException as error:  # noqa: BLE001 -- restore pending entry and return error on lazy replay failure
         if pending_class is not None:
             namespace.pending[name] = pending_class
         return f"{type(error).__name__}: {error}"[:200]

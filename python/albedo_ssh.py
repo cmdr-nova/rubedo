@@ -72,7 +72,7 @@ def multiplexing(target: str) -> tuple[str, str]:
     opened carries albedo too and albedo's carries theirs; else albedo's.
     `ssh -G` only reads the config."""
     try:
-        done = subprocess.run(  # noqa: S603  # vetted ssh -G config query
+        done = subprocess.run(  # noqa: S603 -- vetted ssh -G config query
             ["ssh", "-G", target],  # noqa: S607  # ssh is resolved via PATH
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -372,7 +372,7 @@ def stage_script(remote: str) -> str:
 def run(
     target: str, script: str, timeout: float, data: bytes | None = None
 ) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(  # noqa: S603  # vetted ssh argv list
+    return subprocess.run(  # noqa: S603 -- vetted ssh argv list
         [*base(target), target, script],
         input=data,
         stdin=None if data is not None else subprocess.DEVNULL,
@@ -903,7 +903,7 @@ def fetch_snapshot(target: str, source: str, archive: str, digest: str) -> None:
     fd, temporary = tempfile.mkstemp(dir=archive, prefix=".copy-")
     try:
         with os.fdopen(fd, "w+b") as out:
-            subprocess.run(  # noqa: S603  # vetted ssh argv list
+            subprocess.run(  # noqa: S603 -- vetted ssh argv list
                 [*base(target), target, sh(t"cat < {original}")],
                 stdin=subprocess.DEVNULL,
                 stdout=out,

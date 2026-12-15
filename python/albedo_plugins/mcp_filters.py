@@ -114,7 +114,7 @@ async def decide(host: Host, message: dict[str, object]) -> None:
         if fn is None:
             try:
                 fn = await _within(lambda: _reinstall(host, route, id))
-            except Exception as error:  # noqa: BLE001  # user filter rebuild boundary
+            except Exception as error:  # noqa: BLE001 -- user filter rebuild boundary reports lost filter
                 detail = str(error) or type(error).__name__
                 reason = f"reinstalling the saved filter failed: {detail}"
                 await _lost(host, route, id, reason)
@@ -124,7 +124,7 @@ async def decide(host: Host, message: dict[str, object]) -> None:
             return
         try:
             keep = await _within(lambda: _kept(fn, events))
-        except Exception as error:  # noqa: BLE001  # user filter execution boundary
+        except Exception as error:  # noqa: BLE001 -- user filter execution boundary reports lost filter
             reason = f"filter failed: {str(error) or type(error).__name__}"
             await _lost(host, route, id, reason)
             return

@@ -431,7 +431,7 @@ def install(get_capture: Callable[[], TracedCapture | None]) -> None:
         token = GUARD.set(True)
         try:
             _audit_event(capture, event, args)
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 -- audit hook must never disrupt traced code; mark trace truncated
             if not capture.trace.sealed:
                 capture.trace.truncated = True
         finally:

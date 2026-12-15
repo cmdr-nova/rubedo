@@ -193,7 +193,7 @@ class Browser:
                     {"sessionId": tab or sid},
                     timeout=2,
                 )
-            except Exception:  # noqa: BLE001, S110
+            except Exception:  # noqa: BLE001, S110 -- best-effort detach cleanup before re-raising init error
                 pass
             raise
         return page

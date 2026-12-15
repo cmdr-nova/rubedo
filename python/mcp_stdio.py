@@ -31,7 +31,7 @@ def main(argv: list[str]) -> None:
     _, cwd, command, *arguments = argv
     if cwd:
         os.environ["PWD"] = cwd
-    server = subprocess.Popen(  # noqa: S603  # launches configured MCP server binary
+    server = subprocess.Popen(  # noqa: S603 -- launches configured MCP server binary
         [command, *arguments],
         executable=command,
         stdin=subprocess.PIPE,

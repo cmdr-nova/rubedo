@@ -304,7 +304,7 @@ def held_sockets(frame: FrameType | None) -> Iterator[socket.socket]:
             if not isinstance(candidate, socket.socket):
                 try:
                     candidate = vars(candidate).get("_sock")
-                except Exception:  # noqa: BLE001, S112
+                except Exception:  # noqa: BLE001, S112 -- user frame locals may lack __dict__ or fail vars()
                     continue
             if isinstance(candidate, socket.socket):
                 yield candidate

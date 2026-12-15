@@ -83,7 +83,7 @@ def start(
             launch.write(f"{sys.executable}\n{Path(KERNEL).parent}\n")
     log_path = run_path / "kernel.log"
     with log_path.open("ab") as log:
-        kernel = subprocess.Popen(  # noqa: S603  # vetted argv list launches kernel interpreter
+        kernel = subprocess.Popen(  # noqa: S603 -- vetted argv list launches kernel interpreter
             [
                 albedo_proc.named_python(
                     "kernel", str(run_path.resolve().parent.parent)

@@ -148,7 +148,7 @@ async def run(
                 if inspect.isawaitable(returned):
                     returned = await returned
                 _merge(result, verdict(event, returned))
-            except Exception as error:  # noqa: BLE001  # user hook boundary
+            except Exception as error:  # noqa: BLE001 -- user hook boundary fails open with a note
                 detail = str(error) or type(error).__name__
                 notes = _texts(result["notes"])
                 notes.append(f"{event} hook {hook.get('name')!r} failed open: {detail}")

@@ -308,7 +308,7 @@ async def cleanup() -> None:
             result = close()
             if inspect.isawaitable(result):
                 await result
-        except BaseException as error:  # noqa: BLE001
+        except BaseException as error:  # noqa: BLE001 -- one cleanup callback failure must not skip remaining callbacks
             # a disconnected owner must not prevent other cleanup callbacks
             with contextlib.suppress(OSError, ValueError):
                 send(
@@ -359,7 +359,7 @@ def die() -> None:
         # cleanup() catches each callback's own errors, so this is the
         # deadline: a callback ran long, or a cell held the loop throughout.
         failure = f"plugin cleanup did not finish within {CLEANUP_DEADLINE} s"
-    except BaseException as error:  # noqa: BLE001
+    except BaseException as error:  # noqa: BLE001 -- report any cleanup failure to owner before shutdown
         failure = f"{type(error).__name__}: {error}"
     if failure is not None:
         # the owner disconnected; it independently tracks our groups
@@ -438,7 +438,7 @@ def claim_reply(message: albedo_api.CellClaim) -> dict[str, object]:
 def reader() -> None:
     try:  # noqa: SIM105
         _link().serve(receive)
-    except Exception:  # noqa: BLE001, S110
+    except Exception:  # noqa: BLE001, S110 -- any link serve failure exits through die()
         pass
     die()
 
@@ -523,7 +523,7 @@ def guard_memory() -> None:
             continue
         try:
             sample = _check_memory_sample(unblocked, stopping=stopping, told=told)
-        except Exception:  # noqa: BLE001, S112
+        except Exception:  # noqa: BLE001, S112 -- retry sampling if memory probe fails under pressure
             continue  # an allocation failed at the limit: sample again
         if sample is None:
             return
@@ -538,7 +538,7 @@ def attached() -> None:
     """Starts the plugins' attach hooks on the loop; called on the link's thread."""
 
     async def run(hook: Callable[[], Awaitable[None]]) -> None:
-        with contextlib.suppress(Exception):  # noqa: AL010  # isolate shutdown hooks
+        with contextlib.suppress(Exception):  # noqa: AL010 -- isolate failing attach hooks
             await hook()
 
     def start() -> None:
@@ -989,7 +989,7 @@ class Output:
         if notify is not None:
             try:  # noqa: SIM105
                 notify()
-            except Exception:  # noqa: BLE001, S110
+            except Exception:  # noqa: BLE001, S110 -- plugin read-watcher failure must not fail the read
                 pass  # a plugin's bookkeeping must not fail the read
         return result
 
@@ -2097,7 +2097,7 @@ class Cells:
         try:
             value = await evaluate(cell_source, cell_id, durable=True)
             text = "" if value is None else show(value)
-        except BaseException as failure:  # noqa: BLE001
+        except BaseException as failure:  # noqa: BLE001 -- capture any cell evaluation failure as durable cell status
             error = failure
             status = (
                 "interrupted"
@@ -2199,7 +2199,7 @@ def save_kernel(path: str) -> dict[str, object]:
         except albedo_api.PartialSave as partial:
             plugins[name] = partial.state
             lost.extend(f"{name}: {part}" for part in partial.lost)
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:  # noqa: BLE001 -- isolate plugin state save failure and record it as lost
             # Lost like before it could be saved; the reason reaches the daemon.
             lost.append(f"{name}: {type(error).__name__}: {error}"[:200])
     return {
@@ -2238,7 +2238,7 @@ def _restore_plugins(
         if name in plugins:
             try:
                 restore(plugins[name], captures)
-            except Exception as error:  # noqa: BLE001
+            except Exception as error:  # noqa: BLE001 -- isolate plugin state restore failure and record it as lost
                 lost.append(f"{name}: {type(error).__name__}: {error}"[:200])
 
 
@@ -2626,7 +2626,7 @@ def _make_chain(
                 if not callable(call):
                     raise TypeError(f"owner invoke {name!r} is not callable")
                 value = call(*args, **kwargs)
-            except Exception as error:  # noqa: BLE001
+            except Exception as error:  # noqa: BLE001 -- capture chained owner-invoke error for its reply
                 ok, value = False, error
         made[call_id] = (ok, value)
         outcomes.append((call_id, ok, value, base))
@@ -2656,7 +2656,7 @@ async def _finish_chained(
     result: object = None
     try:
         result, reply = await _resolve_chained(call_id, ok=ok, value=value, base=base)
-    except BaseException as error:  # noqa: BLE001
+    except BaseException as error:  # noqa: BLE001 -- settle pending future and return error reply for chained call
         failure = error
         reply = _failed_reply(call_id, error)
     finally:
@@ -2763,7 +2763,7 @@ async def serve_invoke(message: albedo_api.Invoke) -> None:
     failure: BaseException | None = None
     try:
         result, state, chained = await _execute_owner_invoke(call_id, message)
-    except BaseException as error:  # noqa: BLE001
+    except BaseException as error:  # noqa: BLE001 -- translate any owner-invoke failure into an error reply
         failure = error
         reply = _failed_reply(call_id, error)
     else:
@@ -2828,7 +2828,7 @@ async def serve_job_stop(job_id: str) -> None:
             if res is not None:
                 answer = {"type": "job_stop", "id": job_id, **res}
                 break
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:  # noqa: BLE001 -- translate stop handler failure into job_stop error reply
             answer = {
                 "type": "job_stop",
                 "id": job_id,
@@ -3012,7 +3012,7 @@ async def _call_job_view(
         return None, {"ok": False, "code": "invalid", "error": str(error)}
     except LookupError as error:
         return None, {"ok": False, "code": "lost", "error": str(error)}
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:  # noqa: BLE001 -- translate plugin job view failure into failed reply
         return None, {"ok": False, "code": "failed", "error": str(error).lower()}
     return res, None
 
@@ -3071,7 +3071,7 @@ async def serve_event_handler(
     other handlers, which keeps an event frame's mistake from ending a cell."""
     try:
         await handler(message)
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:  # noqa: BLE001 -- isolate event handler failure from loop and other handlers
         name = getattr(handler, "__qualname__", repr(handler))
         print(
             f"[event {message.get('name')!r} handler {name} failed: "
@@ -3171,7 +3171,7 @@ async def _deliver_cell_announcement(
                 "cells.completed",
                 {"key": posted, "display": display, "text": text},
             )
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:  # noqa: BLE001 -- retry unknown daemon errors and preserve batch on failure
             # The daemon may have stored it before the call broke off; the
             # same key stores it once.
             if getattr(error, "code", "") == "unknown":
@@ -3296,7 +3296,7 @@ async def save_for_restart() -> str:
     one holds. Returns what the fresh kernel restores, for RESTARTING."""
     try:
         state = await _snapshot_for_restart()
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:  # noqa: BLE001 -- report snapshot failure in restart notice instead of aborting
         return (
             "the variables last saved to disk (saving them now failed:"
             f" {fault_description(error)})"
@@ -3350,13 +3350,13 @@ def _record_cell_error(
 def _bookkeep_after_cell(capture: Capture, code: str, *, stuck: bool) -> None:
     try:
         moved = albedo_spill.relieve(NAMESPACE, INJECTED)
-    except BaseException as error:  # noqa: BLE001
+    except BaseException as error:  # noqa: BLE001 -- spill relief failure must not lose cell output
         moved = f"[large values were not moved to disk: {fault_description(error)}]\n"
     if moved:
         capture.write("\n" + moved)
     elif capture.interruption != "memory":
         # The cap's own note, or the move's, already says where memory stands.
-        with contextlib.suppress(BaseException):  # noqa: AL010  # best-effort note
+        with contextlib.suppress(BaseException):  # noqa: AL010 -- near-cap memory note is best effort
             began_at = CELL_STARTS.get(capture.id, (0, 0.0))[0]
             near = albedo_spill.near_cap(NAMESPACE, INJECTED, began_at)
             if near:
@@ -3365,7 +3365,7 @@ def _bookkeep_after_cell(capture: Capture, code: str, *, stuck: bool) -> None:
         HELD_PAST_CAP.add(capture.id)
     try:
         deliver_trace(capture, code)
-    except BaseException as error:  # noqa: BLE001
+    except BaseException as error:  # noqa: BLE001 -- trace delivery failure must not abort cell finalization
         capture.write(
             f"\n[file-change trace not delivered: {fault_description(error)}]\n"
         )
@@ -3408,7 +3408,7 @@ async def execute_cell(
                 "del large variables, gc.collect(), or work in smaller pieces.]\n"
             )
             capture.write(unblocked_note())
-    except BaseException as error:  # noqa: BLE001
+    except BaseException as error:  # noqa: BLE001 -- record any user cell failure as cell error outcome
         status = "error"
         failed = _record_cell_error(error, capture, message["code"], tail)
     finally:
@@ -3433,7 +3433,7 @@ async def execute_cell(
             "failed": failed,
         }
         tail.close()
-    except BaseException as error:  # noqa: BLE001
+    except BaseException as error:  # noqa: BLE001 -- fall back to failed_outcome if result assembly fails
         return failed_outcome(capture, error)
     else:
         return result
@@ -3459,7 +3459,7 @@ async def finish_background(
     done = cell_outcome(task, capture)
     try:
         _append_background_notes(message["id"], done, capture)
-    except BaseException as error:  # noqa: BLE001
+    except BaseException as error:  # noqa: BLE001 -- keep background result if note formatting fails
         done["output"] = str(done.get("output", "")) + (
             "\n[background result formatting failed: "
             + fault_description(error)
@@ -3479,7 +3479,7 @@ async def finish_background(
             try:
                 capture.write(warning)
                 reread_output(done, capture)
-            except BaseException as error:  # noqa: BLE001
+            except BaseException as error:  # noqa: BLE001 -- keep background result if warning append fails
                 done["output"] = str(done.get("output", "")) + (
                     "\n[background result formatting failed: "
                     + fault_description(error)
@@ -3518,7 +3518,7 @@ async def journal_result(id: str, done: dict[str, object]) -> str | None:
                 return str(error)
             retried = True
             resend_clips(done)
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:  # noqa: BLE001 -- return host RPC error text when journaling fails
             return str(error)
         else:
             return None
@@ -3583,14 +3583,14 @@ def cell_outcome(
     clears and the kernel goes on serving."""
     try:
         return task.result()
-    except BaseException as error:  # noqa: BLE001
+    except BaseException as error:  # noqa: BLE001 -- convert unexpected cell task exception into failed_outcome
         return failed_outcome(capture, error)
 
 
 def fault_description(error: BaseException) -> str:
     try:
         return repr(error)
-    except BaseException:  # noqa: BLE001
+    except BaseException:  # noqa: BLE001 -- user exception __repr__ may fail during finalization
         return "unprintable finalization error"
 
 
@@ -4117,7 +4117,7 @@ def main() -> None:
     )
     try:
         LOOP.run_until_complete(albedo_api.load_plugins(modules, api, NAMESPACE))
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:  # noqa: BLE001 -- report plugin load failure as startup_error before exiting
         send({"type": "startup_error", "message": str(error)})
         flush(5.0)
         die()

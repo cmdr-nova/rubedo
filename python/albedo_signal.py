@@ -111,7 +111,7 @@ async def serve() -> None:
                 "ok": True,
                 **await supervise_async(message["request"]),
             }
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:  # noqa: BLE001 -- convert request error into JSON reply on stdio protocol
             reply = {"ok": False, "error": f"{type(error).__name__}: {error}"}
         print(json.dumps({"id": identity, "answer": reply}), flush=True)
 
@@ -128,7 +128,7 @@ def main(request: str) -> int:
     try:
         answer: dict[str, object] = {"ok": True, **supervise(json.loads(request))}
         status = 0
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:  # noqa: BLE001 -- convert CLI request error into JSON error output
         answer = {"ok": False, "error": f"{type(error).__name__}: {error}"}
         status = 2
     print(json.dumps(answer))

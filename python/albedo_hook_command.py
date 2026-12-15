@@ -167,7 +167,7 @@ def judge(
     event = str(payload["hook_event_name"])
     try:
         return _evaluate_hook(commands, event, definition, payload)
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:  # noqa: BLE001 -- failed hook command fails open with a note
         return verdict(
             notes=[f"{event} hook {definition.get('command')!r} failed open: {error}"]
         )
@@ -225,7 +225,7 @@ def main() -> None:
             if matches(group.get("matcher", ""), request["subject"])
             for definition in group["hooks"]
         ]
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:  # noqa: BLE001 -- malformed hook config fails open with a note
         result["notes"].append(f"{request['config']} failed open: {error!r}")
         definitions = []
     with ThreadPoolExecutor(max_workers=8) as pool:

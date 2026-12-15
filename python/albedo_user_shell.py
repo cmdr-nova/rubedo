@@ -314,7 +314,7 @@ class _ShellRunner:
 
     def _execute(self) -> None:
         args, executable = shell_args(self.config["command"])
-        self.child = subprocess.Popen(  # noqa: S603  # runs user shell command via explicit argv
+        self.child = subprocess.Popen(  # noqa: S603 -- runs user shell command via explicit argv
             args,
             executable=executable,
             cwd=self.config["cwd"],
@@ -353,7 +353,7 @@ class _ShellRunner:
             self._execute()
         except BrokenPipeError:
             pass
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:  # noqa: BLE001 -- report child execution error as ended protocol frame
             if self.child is None:
                 threading.Thread(target=self.controls, daemon=True).start()
             with contextlib.suppress(BrokenPipeError):

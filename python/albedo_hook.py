@@ -128,7 +128,7 @@ def ask_now(method: str, args: dict[str, object]) -> dict[str, object]:
         return {}
     try:
         answer = host_now(method, args)
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:  # noqa: BLE001 -- sync host hook calls fail open with a note
         return {"notes": [f"hooks failed open: {error}"]}
     return answer if isinstance(answer, dict) else {}
 
@@ -138,7 +138,7 @@ async def ask(method: str, args: dict[str, object]) -> dict[str, object]:
         return {}
     try:
         answer = await host(method, args)
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:  # noqa: BLE001 -- async host hook calls fail open with a note
         return {"notes": [f"hooks failed open: {error}"]}
     return answer if isinstance(answer, dict) else {}
 

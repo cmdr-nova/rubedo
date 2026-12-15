@@ -540,7 +540,7 @@ class SocketLink:
         if self.attached_hook is not None:
             try:  # noqa: SIM105
                 self.attached_hook()
-            except Exception:  # noqa: BLE001, S110
+            except Exception:  # noqa: BLE001, S110 -- attached hook fault must not end the link
                 pass  # a hook's fault never ends the link
 
     def _handle_message(

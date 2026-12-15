@@ -136,7 +136,7 @@ class Commands:
 
     async def catalog(self) -> list[CommandSummary]:
         """Current session command catalog, including reloaded ones."""
-        return cast(  # noqa: AL027  # host RPC returns list[CommandSummary]
+        return cast(  # noqa: AL027 -- host RPC returns list[CommandSummary]
             "list[CommandSummary]", await self._host("commands.list", {})
         )
 

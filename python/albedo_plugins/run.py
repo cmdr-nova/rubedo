@@ -656,7 +656,7 @@ class Job(JobOutput):
             self.timed_out = True
         except asyncio.CancelledError:
             pass
-        except Exception as error:  # noqa: BLE001  # record spawn/runtime failure in capture
+        except Exception as error:  # noqa: BLE001 -- record spawn or runtime failure in job capture
             self.capture.write(f"{type(error).__name__}: {error}\n")
         finally:
             await self._finalize_run(timeout)
@@ -844,7 +844,7 @@ class Job(JobOutput):
         self._read = True  # an explicit stop is its own report; no wake is owed
         ending = await self._stop()
         if ending.gone and not self.task.done():
-            with contextlib.suppress(  # noqa: AL010  # caller gets ending from _stop()
+            with contextlib.suppress(  # noqa: AL010 -- caller receives termination outcome from _stop()
                 Exception, asyncio.CancelledError
             ):
                 await asyncio.shield(self.task)
@@ -866,7 +866,7 @@ class Job(JobOutput):
         try:
             if process is None:
                 process = await self._spawn()
-        except (Exception, asyncio.CancelledError) as error:  # noqa: BLE001
+        except (Exception, asyncio.CancelledError) as error:  # noqa: BLE001 -- report spawn failure in Termination record
             ending = albedo_proc.Termination(
                 None, (), gone=True, failures=(f"spawn failed: {error}",)
             )
@@ -1225,7 +1225,7 @@ async def _deliver_notice_batch(
                     ),
                 },
             )
-        except Exception as error:  # noqa: BLE001  # notice delivery boundary
+        except Exception as error:  # noqa: BLE001 -- notice delivery retries transient host errors and notes others
             # The daemon may have stored it before the call broke off; the
             # same key stores it once.
             if getattr(error, "code", "") in ("not_found", "unknown"):

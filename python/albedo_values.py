@@ -167,14 +167,14 @@ def _decode_dict_pairs(raw: list[object], depth: int) -> dict[object, object]:
 def _build_class(name: str, fields: dict[str, object]) -> object:
     try:
         return _construct(name, **fields)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 -- fall back to raw fields dict when tagged class reconstruction fails
         return fields
 
 
 def _build_collection(name: str, items: dict[str, object] | list[object]) -> object:
     try:
         return _construct(name, items)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 -- fall back to raw collection when tagged reconstruction fails
         return items
 
 
