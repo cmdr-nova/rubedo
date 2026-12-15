@@ -299,10 +299,12 @@ When the conversation is new and the session already has turns,
    a system prompt the new conversation is not opened with: its agent definition
    and context blocks are written from the current ones.
 5. `prompt.history` writes them oldest first inside `<earlier-conversation>`,
-   without thinking. Each attachment the agent takes follows the row it came
-   with, as a block of its own, so the frames a strategy such as `snapcompact`
-   rendered reach the agent's model as pictures. An attachment the agent does
-   not take is counted in the row's text.
+   without a row's own thinking. What a model of another provider showed of its
+   thinking is assistant text by then, as the session's projection carries it to
+   any model of a different provider. Each attachment the agent takes follows
+   the row it came with, as a block of its own, so the frames a strategy such as
+   `snapcompact` rendered reach the agent's model as pictures. An attachment the
+   agent does not take is counted in the row's text.
 
 When the conversation already holds the session's turns, `session_agent` puts
 ahead of the prompt the rows the transcript gained since the conversation last

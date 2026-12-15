@@ -155,7 +155,9 @@ fn spoken(input: types.Input) -> Option(String) {
 /// holds nothing to read. `inputs` is the history a model request would
 /// carry. Each attachment the agent takes follows the row it came with, so
 /// the frames a strategy rendered reach the agent's model as pictures.
-/// Thinking is left out, as it is for another model.
+/// A row's own thinking is left out. What a model of another provider
+/// showed of its thinking is assistant text by then: the session's
+/// projection carries it that way to any model of a different provider.
 pub fn history(inputs: List(types.Input), takes: Takes) -> List(wire.Block) {
   framed(
     inputs,
