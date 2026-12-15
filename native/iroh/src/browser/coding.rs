@@ -116,7 +116,7 @@ impl Body {
     /// The body of a response with `headers`, which [`coded`] adjusts.
     pub fn new(headers: &mut Vec<(String, String)>) -> Self {
         let state = if coded(headers) {
-            State::Zstd(Box::new(Decoder::new()))
+            State::Zstd(Box::default())
         } else {
             State::Identity
         };

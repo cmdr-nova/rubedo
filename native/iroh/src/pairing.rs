@@ -390,9 +390,11 @@ mod tests {
         long_name: Vec<u8>,
     }
 
+    type Violation = (&'static str, Invalid, fn(&mut Fields, &ViolationInputs));
+
     /// One change that breaks exactly one constraint, and the check that must
     /// refuse it.
-    fn violations() -> Vec<(&'static str, Invalid, fn(&mut Fields, &ViolationInputs))> {
+    fn violations() -> Vec<Violation> {
         fn relay(fields: &mut Fields, relay: &str) {
             fields.relay = relay.as_bytes().to_vec();
         }
