@@ -7,7 +7,8 @@
     ...
   }: let
     workspace = import ./workspace.nix {
-      inherit (pkgs) lib stdenv callPackage python3;
+      inherit (pkgs) lib stdenv callPackage;
+      python3 = pkgs.python315;
       inherit gleam beamPackages;
       projects = config.gleamProjects;
     };
