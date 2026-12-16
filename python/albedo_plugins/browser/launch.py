@@ -11,12 +11,13 @@ import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Coroutine, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import BinaryIO
 
 import albedo_proc
 from albedo_plugins.browser import hooks, paths
+from albedo_plugins.browser.cleanup import finish_cleanup
 from albedo_plugins.browser.errors import LaunchError
 from albedo_plugins.browser.transport import DEFAULT_MAX_MESSAGE_BYTES, positive
 lazy from albedo_plugins.browser.session import Browser, connect
@@ -26,33 +27,6 @@ _LOCK = ".albedo-browser-launch.lock"
 # One strong reference per live owned process, including deliberately disconnected ones.
 # A normal interpreter exit gets a best-effort cleanup. SIGKILL cannot run atexit.
 _LIVE: set[OwnedChrome] = set()
-
-
-async def _finish_cleanup[T](
-    operation: asyncio.Task[T] | Coroutine[object, object, T],
-) -> T:
-    """Finish bounded cleanup before propagating a caller's (even repeated) cancel."""
-    task = (
-        operation
-        if isinstance(operation, asyncio.Task)
-        else asyncio.create_task(operation)
-    )
-    interrupted = False
-    while True:
-        try:
-            result = await asyncio.shield(task)
-            break
-        except asyncio.CancelledError:
-            if task.cancelled():
-                raise
-            interrupted = True
-            if task.done():
-                # Retrieve exceptions too, rather than abandoning a finished task.
-                result = task.result()
-                break
-    if interrupted:
-        raise asyncio.CancelledError
-    return result
 
 
 def _platform_chrome_candidates() -> list[Path]:
@@ -536,7 +510,7 @@ async def _cleanup_failed_spawn(
             await owner.stop()
 
     try:
-        await _finish_cleanup(cleanup())
+        await finish_cleanup(cleanup())
     except asyncio.CancelledError:
         raise
     except Exception as cleanup_error:  # noqa: BLE001 -- attach cleanup failure as note without masking launch error

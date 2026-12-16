@@ -1,30 +1,32 @@
 """Running an MCP event subscription's filter: rebuilding it from its saved
 source after a kernel restart, and deciding a batch.
 
-`mcp` loads this with the first `set_filter` or the first batch, so a kernel
-that never filters keeps none of it. The installed filters, the batches being
-decided, and the deadline stay in `mcp`, which every kernel loads.
+`mcp` loads this with the first batch. The binding keeps the installed
+filters and in-flight nonces and supplies the execution deadline.
 """
 
 import asyncio
 import inspect
 from collections.abc import Awaitable, Callable
 
-from albedo_api import Host, Record, rebuilt
-from albedo_plugins import mcp as binding
+from albedo_api import Bounded, Host, Record, rebuilt
 
 NO_FILTER = "no filter installed in this kernel (lost after a kernel restart?)"
 
 
-def _route(payload: dict[str, object]) -> str:
-    """The Events route of the batch's server: an editor's answers on its
-    own."""
-    return "editor_mcp_events" if payload.get("origin") == "editor" else "mcp_events"
-
-
-async def _lost(host: Host, route: str, id: str, reason: str) -> None:
-    await host(f"{route}.filter_lost", {"id": id, "reason": reason[:500]})
-    binding.filter_registry().pop(id, None)
+def _batch(message: dict[str, object]) -> tuple[str, str, str, list[object]]:
+    payload = message["payload"]
+    if not isinstance(payload, dict):
+        raise TypeError(f"expected payload dict, got {type(payload).__name__}")
+    id, nonce, events = payload["id"], payload["nonce"], payload["events"]
+    if (
+        not isinstance(id, str)
+        or not isinstance(nonce, str)
+        or not isinstance(events, list)
+    ):
+        raise TypeError("malformed mcp_event_batch payload")
+    route = "editor_mcp_events" if payload.get("origin") == "editor" else "mcp_events"
+    return route, id, nonce, events
 
 
 async def _kept(fn: Callable[[object], object], events: list[object]) -> list[str]:
@@ -47,13 +49,12 @@ async def _kept(fn: Callable[[object], object], events: list[object]) -> list[st
 
 
 async def _reinstall(
-    host: Host, route: str, id: str
+    host: Host, route: str, id: str, namespace: dict[str, object] | None
 ) -> Callable[[object], object] | None:
     """The subscription's filter rebuilt from the source the daemon saved, as
     after a kernel restart; None when it saved none. The source is what this
     session's own set_filter sent, never occurrence data, so it runs in the
     session's namespace, where the names it uses live."""
-    namespace = binding.filter_namespace()
     if namespace is None:
         return None
     subs = await host(f"{route}.subscriptions", {})
@@ -65,26 +66,19 @@ async def _reinstall(
     )
     if not isinstance(saved, str):
         return None
-    fn = rebuilt(saved, namespace, f"<mcp filter {id}>")
-    if fn is None:
-        return None
-    registry = binding.filter_registry()
-    registry[id] = fn
-    return registry[id]
+    return rebuilt(saved, namespace, f"<mcp filter {id}>")
 
 
-async def _within[K](call: Callable[[], Awaitable[K]]) -> K:
-    """`call()` bounded by the filter deadline. The kernel's own bound also
-    interrupts a synchronous filter that holds the loop; a host without one
-    only cancels at an await."""
-    timeout = binding.FILTER_TIMEOUT_S
-    bounded = binding.filter_bounded()
-    if bounded is not None:
-        return await bounded(call, timeout)
-    return await asyncio.wait_for(call(), timeout)
-
-
-async def decide(host: Host, message: dict[str, object]) -> None:
+async def decide(
+    host: Host,
+    message: dict[str, object],
+    *,
+    registry: dict[str, Callable[[object], object]],
+    inflight: set[str],
+    namespace: dict[str, object] | None,
+    bounded: Bounded | None,
+    timeout: float,
+) -> None:
     """Run one `mcp_event_batch` frame's occurrences through its subscription's
     filter and tell the daemon which ones to notify the agent about.
 
@@ -94,39 +88,41 @@ async def decide(host: Host, message: dict[str, object]) -> None:
     subscription and notifies the agent. A batch is known by its nonce, so a
     resend of one still being decided is dropped instead of run twice.
     """
-    payload = message["payload"]
-    if not isinstance(payload, dict):
-        raise TypeError(f"expected payload dict, got {type(payload).__name__}")
-    id, nonce, events = payload["id"], payload["nonce"], payload["events"]
-    if (
-        not isinstance(id, str)
-        or not isinstance(nonce, str)
-        or not isinstance(events, list)
-    ):
-        raise TypeError("malformed mcp_event_batch payload")
-    route = _route(payload)
-    inflight = binding.inflight_nonces()
+    route, id, nonce, events = _batch(message)
+
+    async def lost(reason: str) -> None:
+        await host(f"{route}.filter_lost", {"id": id, "reason": reason[:500]})
+        registry.pop(id, None)
+
+    async def within[K](call: Callable[[], Awaitable[K]]) -> K:
+        # The kernel can also interrupt synchronous filters that hold the loop.
+        if bounded is not None:
+            return await bounded(call, timeout)
+        return await asyncio.wait_for(call(), timeout)
+
     if nonce in inflight:
         return
     inflight.add(nonce)
     try:
-        fn = binding.filter_registry().get(id)
+        fn = registry.get(id)
         if fn is None:
             try:
-                fn = await _within(lambda: _reinstall(host, route, id))
+                fn = await within(lambda: _reinstall(host, route, id, namespace))
+                if fn is not None:
+                    registry[id] = fn
             except Exception as error:  # noqa: BLE001 -- user filter rebuild boundary reports lost filter
                 detail = str(error) or type(error).__name__
                 reason = f"reinstalling the saved filter failed: {detail}"
-                await _lost(host, route, id, reason)
+                await lost(reason)
                 return
         if fn is None:
-            await _lost(host, route, id, NO_FILTER)
+            await lost(NO_FILTER)
             return
         try:
-            keep = await _within(lambda: _kept(fn, events))
+            keep = await within(lambda: _kept(fn, events))
         except Exception as error:  # noqa: BLE001 -- user filter execution boundary reports lost filter
             reason = f"filter failed: {str(error) or type(error).__name__}"
-            await _lost(host, route, id, reason)
+            await lost(reason)
             return
         await host(f"{route}.decide", {"id": id, "nonce": nonce, "keep": keep})
     finally:

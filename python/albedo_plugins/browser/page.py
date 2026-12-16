@@ -13,7 +13,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Never, SupportsIndex, Unpack, override
+from typing import Any, Never, Protocol, SupportsIndex, Unpack, override
 
 from albedo_hook import reported
 from albedo_plugins.browser import hooks, paths, pixels
@@ -24,6 +24,7 @@ from albedo_plugins.browser.capture import (
     Reference,
     capture_frames,
 )
+from albedo_plugins.browser.cleanup import finish_cleanup
 from albedo_plugins.browser.errors import (
     ActionOutcomeUnknown,
     BrowserError,
@@ -50,12 +51,11 @@ from albedo_plugins.browser.recovery import PageCDPSession, RecoverySetting
 from albedo_plugins.browser.transport import (
     JSON,
     CDPSession,
+    Connection,
     FrozenJSON,
     freeze_json,
     positive,
 )
-lazy from albedo_plugins.browser.launch import _finish_cleanup
-lazy from albedo_plugins.browser.session import Browser
 
 # CALIBRATION frames learn how much each block moves on its own, then FLOOR
 # frames measure the noise floor.
@@ -96,10 +96,39 @@ def now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+class _PageBrowser(Protocol):
+    """The connection and target routing a page needs from its browser."""
+
+    endpoint: str
+    cdp: CDPSession
+
+    @property
+    def connection(self) -> Connection: ...
+    @property
+    def lifecycle_lock(self) -> asyncio.Lock: ...
+    @property
+    def is_closing(self) -> bool: ...
+
+    def register_route(self, session_id: str, page: Page) -> None: ...
+    def unregister_route(self, session_id: str, page: Page | None = None) -> None: ...
+    def page_for_target(self, target_id: str) -> Page | None: ...
+    def register_page(self, target_id: str, page: Page) -> None: ...
+    def unregister_page(self, target_id: str) -> None: ...
+    def replace_page_target(
+        self, old_target_id: str, new_target_id: str, page: Page
+    ) -> None: ...
+    async def pages(self) -> list[JSON]: ...
+    async def attach_target(
+        self, target_id: str, *, prerender: bool
+    ) -> tuple[str, str | None]: ...
+    async def disconnect_locked(self) -> None: ...
+    async def ensure_connection(self, max_message_bytes: int | None = None) -> bool: ...
+
+
 class Page:
     def __init__(
         self,
-        browser: Browser,
+        browser: _PageBrowser,
         target_id: str,
         session_id: str,
         *,
@@ -108,7 +137,7 @@ class Page:
     ) -> None:
         self.browser = browser
         self.target_id = target_id
-        self.cdp = PageCDPSession(self, session_id)
+        self.cdp = PageCDPSession(self, self.browser.connection, session_id)
         self.owned = owned
         self._sessions = {session_id: FrameSession(self.cdp, target_id)}
         self._tasks: set[asyncio.Task[None]] = set()
@@ -259,7 +288,7 @@ class Page:
         old_target_id = self.target_id
         self.target_id = state.target_id
         self.browser.replace_page_target(old_target_id, self.target_id, self)
-        self.cdp = PageCDPSession(self, sid)
+        self.cdp = PageCDPSession(self, self.browser.connection, sid)
         state.cdp = self.cdp
         self._sessions = {sid: state}
         self._snapshots.clear()
@@ -514,7 +543,7 @@ class Page:
         if tab is not None:
             self._tab = tab
             self.browser.register_route(tab, self)
-        self.cdp = PageCDPSession(self, new_sid)
+        self.cdp = PageCDPSession(self, self.browser.connection, new_sid)
         self._sessions = {new_sid: FrameSession(self.cdp, self.target_id)}
         self.browser.register_page(self.target_id, self)
         self.browser.register_route(new_sid, self)
@@ -578,7 +607,7 @@ class Page:
             )
             self.invalidate()
             # Bounded cleanup survives repeated interruption. Never close the tab.
-            await _finish_cleanup(
+            await finish_cleanup(
                 asyncio.create_task(
                     self._cleanup_failed_reattach(
                         new_sid, attach_started=attach_started, receipt=receipt

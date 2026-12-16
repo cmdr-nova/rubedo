@@ -12,7 +12,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 
 from albedo_api import Record, nested_record, rebuilt
-from albedo_plugins import hooks as binding
+from albedo_plugins.hooks_state import HooksError, matches, running, state
 
 # A hook on a call a cell makes runs at most this long; the cell waits on it.
 NOW_TIMEOUT_S = 30.0
@@ -113,11 +113,11 @@ def _function(hook: Mapping[str, object]) -> Callable[[object], object]:
     name, source = str(hook["name"]), hook["source"]
     if not isinstance(source, str):
         raise TypeError("its saved source is not text")
-    live = binding.live()
+    live = state.live
     kept = live.get(name)
     if kept is not None and kept[0] == source:
         return kept[1]
-    namespace = binding.state().namespace
+    namespace = state.namespace
     if namespace is None:
         raise RuntimeError("this kernel has no session namespace to rebuild it in")
     fn = rebuilt(source, namespace, f"<hook {name}>")
@@ -137,7 +137,7 @@ async def run(
     """Every hook in order, each failing open with a note, and `started` told
     each one's name as it begins."""
     result: dict[str, object] = {"context": [], "notes": []}
-    token = binding.RUNNING.set(True)
+    token = running.set(True)
     try:
         for hook in hooks:
             if started is not None:
@@ -154,7 +154,7 @@ async def run(
                 notes.append(f"{event} hook {hook.get('name')!r} failed open: {detail}")
                 result["notes"] = notes
     finally:
-        binding.RUNNING.reset(token)
+        running.reset(token)
     return result
 
 
@@ -182,7 +182,7 @@ def run_now(
 async def _bounded[T](call: Callable[[], Awaitable[T]], seconds: float) -> T:
     """The kernel's bound also interrupts a synchronous hook that holds the
     loop; a host without one only cancels at an await."""
-    bounded = binding.state().bounded
+    bounded = state.bounded
     if bounded is not None:
         return await bounded(call, seconds)
     return await asyncio.wait_for(call(), seconds)
@@ -215,21 +215,21 @@ async def answer(message: dict[str, object]) -> None:
         raise TypeError("malformed session_hook payload")
     if nonce in _INFLIGHT or time.time() * 1000 > deadline:
         return
-    host = binding.state().host
+    host = state.host
     if host is None:
         return
     given = json.loads(str(payload["input"]))
     matched = [
         hook
         for hook in hooks
-        if isinstance(hook, dict) and binding.matches(str(hook.get("matcher")), subject)
+        if isinstance(hook, dict) and matches(str(hook.get("matcher")), subject)
     ]
 
     async def ask(question: str) -> str:
         return str(await host("hooks.ask", {"nonce": nonce, "question": question}))
 
     async def started(name: str) -> None:
-        with contextlib.suppress(binding.HooksError):
+        with contextlib.suppress(HooksError):
             await host("hooks.started", {"nonce": nonce, "name": name})
 
     compacting = event in ("PreCompact", "PostCompact")
@@ -252,7 +252,7 @@ async def answer(message: dict[str, object]) -> None:
                 "notes": [f"{event} hooks failed open: they ran past {bound // 1000} s"]
             }
         # A wait that ended first refuses the answer as stale.
-        with contextlib.suppress(binding.HooksError):
+        with contextlib.suppress(HooksError):
             await host("hooks.answer", {"nonce": nonce, "verdict": result})
     finally:
         _INFLIGHT.discard(nonce)

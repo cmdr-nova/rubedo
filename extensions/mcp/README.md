@@ -1211,11 +1211,11 @@ hook is named `on_progress` so that every ordinary tool argument name,
 [Events subscriptions](#upstream-events) and their filters, `mcp.channels` its
 [channel subscriptions](#channel-notifications), and `mcp.resources` its
 [resource subscriptions](#resource-subscriptions). See
-[`mcp.py`](../../python/albedo_plugins/mcp.py). The code that saves, rebuilds,
-and runs a filter is
-[`mcp_filters.py`](../../python/albedo_plugins/mcp_filters.py), which `mcp.py`
-imports on the first `set_filter` or batch. Every kernel loads `mcp.py`, so keep
-filter-only code out of it.
+[`mcp.py`](../../python/albedo_plugins/mcp.py). The binding saves live filters
+and passes their registry, the in-flight nonces, and the kernel's execution
+context to [`mcp_filters.py`](../../python/albedo_plugins/mcp_filters.py) when a
+batch arrives. Keep rebuilding and running filters in this lazy module so
+subscribing alone does not load the executor.
 
 ### Structured results
 

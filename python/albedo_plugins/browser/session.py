@@ -5,11 +5,13 @@ import contextlib
 import json
 import os
 from pathlib import Path
-from typing import Never, SupportsIndex, Unpack, override
+from typing import Never, Protocol, SupportsIndex, Unpack, override
 from urllib.parse import SplitResult, urlsplit, urlunsplit
+lazy import subprocess
 lazy import urllib.request  # One GET at connect time; not worth every kernel's boot.
 
 from albedo_plugins.browser import hooks
+from albedo_plugins.browser.cleanup import finish_cleanup
 from albedo_plugins.browser.errors import (
     BrowserError,
     ConnectionLost,
@@ -25,7 +27,14 @@ from albedo_plugins.browser.transport import (
     Connection,
     positive,
 )
-lazy from albedo_plugins.browser.launch import OwnedChrome, _finish_cleanup
+
+
+class _ProcessOwner(Protocol):
+    process: subprocess.Popen[bytes] | None
+    profile: Path
+
+    async def wait(self, seconds: float) -> bool: ...
+    async def stop(self) -> None: ...
 
 
 class Browser:
@@ -47,7 +56,7 @@ class Browser:
         self._pages: dict[str, Page] = {}
         self._routes: dict[str, Page] = {}
         self._contexts: set[str] = set()
-        self._owner: OwnedChrome | None = None
+        self._owner: _ProcessOwner | None = None
         self._close_task: asyncio.Task[None] | None = None
         connection.on_event = self._on_event
 
@@ -63,7 +72,7 @@ class Browser:
     def is_closing(self) -> bool:
         return self._close_task is not None
 
-    def set_owner(self, owner: OwnedChrome) -> None:
+    def set_owner(self, owner: _ProcessOwner) -> None:
         self._owner = owner
 
     def register_route(self, session_id: str, page: Page) -> None:
@@ -331,7 +340,7 @@ class Browser:
         ):
             self._close_task = asyncio.create_task(self._close(), name="browser-close")
         try:
-            await _finish_cleanup(self._close_task)
+            await finish_cleanup(self._close_task)
         finally:
             await hooks.unregister(self)
 

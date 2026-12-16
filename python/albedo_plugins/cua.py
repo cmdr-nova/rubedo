@@ -17,8 +17,7 @@ import json
 import os
 import sys
 import warnings
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TypedDict, Unpack, override
 lazy import shutil
@@ -28,8 +27,10 @@ lazy import uuid
 import albedo_helper_lifetime
 import albedo_hook as hook
 import albedo_trace
-from albedo_api import HostError, HostNow, PythonApi, Record, check_timeout
+from albedo_api import PythonApi, Record, check_timeout
 from albedo_api import nested_record as _record
+from albedo_plugins.cua_context import STATE as _STATE
+from albedo_plugins.cua_context import CuaError, settings_section
 lazy from albedo_plugins import cua_spaces
 
 # cua_spaces loads on first use, after the kernel's own directory has left
@@ -42,38 +43,7 @@ STDERR_TAIL = 8192
 STREAM_LIMIT = 16 * 1024 * 1024  # 16 MiB per JSON-RPC line
 
 
-@dataclass
-class _State:
-    attach_media: Callable[[bytes], str] | None = None
-    settings_call: HostNow | None = None
-
-
-_STATE = _State()
 configured: dict[str, str | None] = {}
-
-
-def current_attach_media() -> Callable[[bytes], str] | None:
-    """Active media attachment hook installed by `setup`, if any."""
-    return _STATE.attach_media
-
-
-class CuaError(RuntimeError):
-    """A cua-driver operation failed; `code` and `details` carry structured
-    refusal facts."""
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        code: str = "cua_error",
-        **details: object,
-    ) -> None:
-        super().__init__(message)
-        self.code = code
-        self.details = details
-
-    def to_dict(self) -> dict[str, object]:
-        return {"code": self.code, "message": str(self), **self.details}
 
 
 class _ElementQuery(TypedDict, total=False, extra_items=object):
@@ -454,19 +424,6 @@ def _as_window(raw: Mapping[str, object]) -> Window:
 def _as_observation(raw: Mapping[str, object]) -> Observation:
     rec = _record(raw)
     return Observation(rec if isinstance(rec, dict) else {})
-
-
-def settings_section() -> dict[str, object]:
-    """The `cua` settings the host reads from extensions.json (`cua.settings`)."""
-    if _STATE.settings_call is None:
-        return {}
-    try:
-        raw = _STATE.settings_call("cua.settings", {})
-    except HostError as error:
-        raise CuaError(str(error), code="invalid_settings") from error
-    if not isinstance(raw, dict):
-        raise CuaError("cua settings must be an object", code="invalid_settings")
-    return raw
 
 
 def _settings() -> dict[str, str]:

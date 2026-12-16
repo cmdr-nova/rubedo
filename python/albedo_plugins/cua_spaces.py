@@ -18,7 +18,7 @@ import struct
 import time
 import urllib.parse
 import warnings
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from pathlib import Path
@@ -26,9 +26,8 @@ from typing import Protocol, override
 
 from albedo_api import Record, check_timeout
 from albedo_api import nested_record as _record
+from albedo_plugins.cua_context import STATE, CuaError, settings_section
 from albedo_ws import ConnectionClosed, SimpleWebSocketClient
-lazy from albedo_plugins import cua as _cua_module
-lazy from albedo_plugins.cua import CuaError as _CuaError
 
 type RpcResult = Record | list[Record]
 
@@ -94,21 +93,6 @@ GRPC_CODES = dict(
         ]
     )
 )
-
-
-class _CuaModule(Protocol):
-    def current_attach_media(self) -> Callable[[bytes], str] | None: ...
-
-    def settings_section(self) -> dict[str, object]: ...
-
-
-def _cua() -> _CuaModule:
-    """The cua binding module. It imports this one, so it is looked up at call time."""
-    return _cua_module
-
-
-def _error(message: str, *, code: str, **details: object) -> Exception:
-    return _CuaError(message, code=code, **details)
 
 
 # --- protobuf wire format ---------------------------------------------------
@@ -240,7 +224,7 @@ class _Schema:
     def message(self, name: str) -> _Message:
         found = self.messages.get(name)
         if found is None:
-            raise _error(f"no descriptor for {name.lstrip('.')}", code="unknown_type")
+            raise CuaError(f"no descriptor for {name.lstrip('.')}", code="unknown_type")
         return found
 
     def add_file(self, raw: bytes) -> list[str]:
@@ -390,13 +374,13 @@ class _Schema:
     ) -> list[object]:
         if self._is_map(spec):
             if not isinstance(item, Mapping):
-                raise _error(f"{key} takes a mapping", code="invalid_request")
+                raise CuaError(f"{key} takes a mapping", code="invalid_request")
             return [{"key": k, "value": v} for k, v in item.items()]
         if spec.repeated:
             if isinstance(item, (str, bytes, Mapping)) or not isinstance(
                 item, Iterable
             ):
-                raise _error(f"{key} takes a list", code="invalid_request")
+                raise CuaError(f"{key} takes a list", code="invalid_request")
             return list(item)
         return [item]
 
@@ -408,7 +392,7 @@ class _Schema:
             try:
                 encoded += self._encode_field(spec, one)
             except (TypeError, ValueError, OverflowError, struct.error) as error:
-                raise _error(
+                raise CuaError(
                     f"{type_name.lstrip('.')}.{spec.name}: {error}",
                     code="invalid_request",
                 ) from error
@@ -424,7 +408,7 @@ class _Schema:
                 continue
             spec = message.by_name.get(key)
             if spec is None:
-                raise _error(
+                raise CuaError(
                     f"{type_name.lstrip('.')} has no field {key!r}; its fields are "
                     + ", ".join(f.name for f in message.fields.values()),
                     code="invalid_request",
@@ -796,7 +780,7 @@ def _status_error(
                         schema.decode(type_name, item.field("value", bytes, b""))
                     )
     details.pop("message", None)
-    return _error(
+    return CuaError(
         message,
         code=GRPC_CODES.get(status, "grpc_error"),
         grpc_status=status,
@@ -952,11 +936,11 @@ class Endpoint:
                     message, read_only=read_only, limit=timeout
                 )
         except TimeoutError:
-            raise _error(
+            raise CuaError(
                 f"{path} timed out after {timeout:g}s", code="timeout", url=self.url
             ) from None
         except (OSError, ValueError, ConnectionClosed) as error:
-            raise _error(
+            raise CuaError(
                 f"could not reach spacesd at {self.describe()}: {error}",
                 code="unreachable",
             ) from error
@@ -988,7 +972,7 @@ class Endpoint:
             timeout=timeout,
         )
         if status != 200:
-            raise _error(
+            raise CuaError(
                 f"{path}: spacesd answered HTTP {status}",
                 code="http_error",
                 status=status,
@@ -1018,7 +1002,7 @@ class Endpoint:
                 )
                 if "error_response" in answer:
                     error = answer.message("error_response")
-                    raise _error(
+                    raise CuaError(
                         f"reflection: {error.get('error_message', 'failed')}",
                         code="reflection_failed",
                         grpc_status=error.get("error_code", 0),
@@ -1044,7 +1028,7 @@ class Endpoint:
         if "." not in path.split("/", 1)[0]:
             path = f"{DEFAULT_PACKAGE}.{path}"
         if "/" not in path:
-            raise _error(
+            raise CuaError(
                 f"method names look like 'ComputerService/Screenshot', got {name!r}",
                 code="invalid_request",
             )
@@ -1054,7 +1038,7 @@ class Endpoint:
             )
         found = self.schema.methods.get(path)
         if found is None:
-            raise _error(
+            raise CuaError(
                 f"{path} is not served by {self.describe()}", code="unknown_method"
             )
         return found
@@ -1095,7 +1079,7 @@ class Endpoint:
                     stacklevel=2,
                 )
         if protocol_verdict(self.protocol) == "incompatible":
-            raise _error(
+            raise CuaError(
                 (
                     f"spacesd at {self.describe()} speaks cua.env.v1 "
                     f"{_dotted(self.protocol)}; this binding is built against "
@@ -1164,7 +1148,7 @@ def normalize_url(target: str) -> str:
         or not parts.hostname
         or parts.path.strip("/")
     ):
-        raise _error(f"not a spacesd address: {target!r}", code="invalid_target")
+        raise CuaError(f"not a spacesd address: {target!r}", code="invalid_target")
     host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
     return f"{parts.scheme}://{host}:{parts.port or DEFAULT_PORT}"
 
@@ -1174,7 +1158,7 @@ def parse_computers(table: object) -> dict[str, str]:
     if not isinstance(table, dict) or not all(
         isinstance(k, str) and isinstance(v, str) for k, v in table.items()
     ):
-        raise _error(
+        raise CuaError(
             "extensions.json cua.computers maps names to host:port addresses",
             code="invalid_settings",
         )
@@ -1187,7 +1171,7 @@ def token_variable(name: str) -> str:
 
 
 def _configured() -> dict[str, str]:
-    return parse_computers(_cua().settings_section().get("computers") or {})
+    return parse_computers(settings_section().get("computers") or {})
 
 
 def _space_ref(space: Space | str) -> str:
@@ -1242,7 +1226,7 @@ class Space(Record):
 
     def _reach(self) -> Endpoint:
         if self._endpoint is None:
-            raise _error(
+            raise CuaError(
                 (
                     f"no route to Space {self.get('name')}: "
                     "its spacesd port and token are unknown"
@@ -1315,7 +1299,7 @@ class Space(Record):
             stderr += data.field("stderr", bytes, b"")
             end = event.field("end", _Decoded, end)
         if "exit_code" not in end and end.get("error"):
-            raise _error(
+            raise CuaError(
                 f"{program}: {end['error']}", code="exec_failed", program=program
             )
         return Record(
@@ -1355,7 +1339,7 @@ class Space(Record):
             answer.field("screenshot_id", str, ""),
         )
         self._shot = shot.id or None
-        attach_media = _cua().current_attach_media()
+        attach_media = STATE.attach_media
         if attach and shot and attach_media is not None:
             try:
                 attach_media(bytes(shot))
@@ -1454,7 +1438,7 @@ class Space(Record):
     ) -> RpcResult:
         """Scroll `amount` lines at x, y; direction is down, up, left or right."""
         if direction not in SCROLL:
-            raise _error(
+            raise CuaError(
                 f"direction is one of {', '.join(SCROLL)}, got {direction!r}",
                 code="invalid_request",
             )
@@ -1541,7 +1525,7 @@ class Space(Record):
             timeout=timeout,
         )
         if status not in (200, 201, 204):
-            raise _error(
+            raise CuaError(
                 f"upload to {path} failed: HTTP {status} {body[:200]!r}",
                 code="upload_failed",
                 status=status,
@@ -1566,7 +1550,7 @@ class Space(Record):
             "GET", url, read_only=True, timeout=timeout
         )
         if status != 200:
-            raise _error(
+            raise CuaError(
                 f"download of {path} failed: HTTP {status} {body[:200]!r}",
                 code="download_failed",
                 status=status,
@@ -1583,7 +1567,7 @@ class Space(Record):
 
     def _owner(self) -> Computer:
         if self._computer is None:
-            raise _error(
+            raise CuaError(
                 f"Space {self.get('name')} was not opened from a computer",
                 code="no_computer",
             )

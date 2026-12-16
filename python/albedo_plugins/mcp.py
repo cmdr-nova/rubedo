@@ -61,6 +61,7 @@ from typing import Protocol
 import albedo_hook as hook
 import albedo_trace
 from albedo_api import (
+    Bounded,
     Host,
     HostError,
     PythonApi,
@@ -73,12 +74,6 @@ from albedo_api import nested_record as _record
 lazy from albedo_plugins import mcp_filters, mcp_schema
 
 Operation = dict[str, object]
-
-
-class _Bounded(Protocol):
-    def __call__[T](
-        self, call: Callable[[], Awaitable[T]], seconds: float
-    ) -> Awaitable[T]: ...
 
 
 class _McpMethod(Protocol):
@@ -100,7 +95,7 @@ FILTER_TIMEOUT_S = 300.0
 class _State:
     # The host callable, for the event handler, which is a module function.
     host: Host | None = None
-    bounded: _Bounded | None = None
+    bounded: Bounded | None = None
     namespace: dict[str, object] | None = None  # noqa: AL026 -- live Python REPL namespace.
 
 
@@ -141,26 +136,6 @@ def _as_record_list(value: object, method: str) -> builtins.list[Record]:
             raise TypeError(f"malformed {method} entry")
         records.append(item)
     return records
-
-
-def filter_registry() -> dict[str, Callable[[object], object]]:
-    """Live subscription filters owned by this kernel."""
-    return _FILTERS
-
-
-def inflight_nonces() -> set[str]:
-    """Batch nonces currently being decided by this kernel."""
-    return _INFLIGHT
-
-
-def filter_namespace() -> dict[str, object] | None:
-    """Session namespace used when rebuilding saved filters."""
-    return _STATE.namespace
-
-
-def filter_bounded() -> _Bounded | None:
-    """Kernel-provided execution bound for filter evaluation, if available."""
-    return _STATE.bounded
 
 
 def _decode_operations(method: str, raw: object) -> list[Operation]:
@@ -268,12 +243,19 @@ LISTED = (
 
 async def _handle_batch(message: dict[str, object]) -> None:
     """Decide one `mcp_event_batch` frame with its subscription's filter. The
-    code that does it loads with the first batch or `set_filter`, so a kernel
-    that never filters keeps none of it."""
+    executor loads only when a batch arrives."""
     host = _STATE.host
     if host is None:
         return  # nothing to report to; the subscription's next poll asks again
-    await mcp_filters.decide(host, message)
+    await mcp_filters.decide(
+        host,
+        message,
+        registry=_FILTERS,
+        inflight=_INFLIGHT,
+        namespace=_STATE.namespace,
+        bounded=_STATE.bounded,
+        timeout=FILTER_TIMEOUT_S,
+    )
 
 
 def _handle_progress(message: dict[str, object]) -> Awaitable[None]:

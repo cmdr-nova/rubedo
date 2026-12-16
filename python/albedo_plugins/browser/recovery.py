@@ -4,17 +4,17 @@ This is NOT a command log. Navigation, input, JavaScript, permissions, scripts,
 request interception and event subscriptions must never be replayed here.
 """
 
-from collections.abc import Mapping
-from typing import TypedDict, override
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Protocol, TypedDict, override
 
 from albedo_plugins.browser.errors import ConnectionLost
 from albedo_plugins.browser.transport import (
     JSON,
     CDPSession,
+    Connection,
     FrozenJSON,
     freeze_json,
 )
-lazy from albedo_plugins.browser.page import Page
 
 # A closed list, not "anything beginning with Emulation.set". Each entry has
 # replacement semantics. Clear commands share a key with their matching setter.
@@ -43,6 +43,21 @@ class RecoverySetting(TypedDict):
     params: FrozenJSON
 
 
+class _RecoverablePage(Protocol):
+    cdp: PageCDPSession
+
+    async def apply_recovery_setting(
+        self,
+        session: PageCDPSession,
+        key: str,
+        method: str,
+        payload: FrozenJSON,
+        *,
+        max_bytes: int,
+        send_fn: Callable[[], Awaitable[JSON]],
+    ) -> JSON: ...
+
+
 class PageCDPSession(CDPSession):
     """Raw CDP plus retention of the documented root-page emulation setters.
 
@@ -50,8 +65,10 @@ class PageCDPSession(CDPSession):
     A saved CDPSession is tied to its original attachment, never silently rebound.
     """
 
-    def __init__(self, page: Page, session_id: str) -> None:
-        super().__init__(page.browser.connection, session_id)
+    def __init__(
+        self, page: _RecoverablePage, connection: Connection, session_id: str
+    ) -> None:
+        super().__init__(connection, session_id)
         self.page = page
 
     @override

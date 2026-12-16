@@ -10,6 +10,9 @@ tables.
   Python module and its settings section.
 - [`cua.py`](../../python/albedo_plugins/cua.py) manages the persistent
   `cua-driver` subprocess and JSON-RPC communication.
+- [`cua_context.py`](../../python/albedo_plugins/cua_context.py) shares the
+  active settings reader, media callback and `CuaError` between the driver and
+  Spaces. Both read the current callbacks installed by `setup`.
 - [`cua_spaces.py`](../../python/albedo_plugins/cua_spaces.py) is `cua.spaces`,
   the cua-spacesd client. `cua.py` imports it on the first use of `cua.spaces`,
   not at kernel boot, because importing it costs a kernel about 350 KB of heap.

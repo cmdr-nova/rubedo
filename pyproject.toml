@@ -299,6 +299,11 @@ root_packages = ["albedo_plugins"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
+name = "Plugin modules have no import cycles"
+type = "acyclic_siblings"
+ancestors = ["albedo_plugins"]
+
+[[tool.importlinter.contracts]]
 name = "Plugins do not import kernel runtime, bootstrapping, or standalone daemons"
 type = "forbidden"
 source_modules = ["albedo_plugins"]
@@ -393,6 +398,7 @@ source_modules = [
 forbidden_modules = [
   "albedo_plugins.colab",
   "albedo_plugins.cua",
+  "albedo_plugins.cua_context",
   "albedo_plugins.cua_spaces",
   "albedo_plugins.direnv",
   "albedo_plugins.discord",
@@ -413,7 +419,11 @@ forbidden_modules = [
 [[tool.importlinter.contracts]]
 name = "CUA plugins do not import other plugins"
 type = "forbidden"
-source_modules = ["albedo_plugins.cua", "albedo_plugins.cua_spaces"]
+source_modules = [
+  "albedo_plugins.cua",
+  "albedo_plugins.cua_context",
+  "albedo_plugins.cua_spaces",
+]
 forbidden_modules = [
   "albedo_plugins.agents",
   "albedo_plugins.artifacts",
@@ -469,6 +479,7 @@ forbidden_modules = [
   "albedo_plugins.colab",
   "albedo_plugins.commands",
   "albedo_plugins.cua",
+  "albedo_plugins.cua_context",
   "albedo_plugins.cua_spaces",
   "albedo_plugins.direnv",
   "albedo_plugins.discord",
@@ -523,6 +534,7 @@ forbidden_modules = [
   "albedo_plugins.checklist",
   "albedo_plugins.commands",
   "albedo_plugins.cua",
+  "albedo_plugins.cua_context",
   "albedo_plugins.cua_spaces",
   "albedo_plugins.honcho",
   "albedo_plugins.imagegen",
@@ -549,6 +561,7 @@ forbidden_modules = [
 name = "Browser leaf modules do not import browser runtime layers"
 type = "forbidden"
 source_modules = [
+  "albedo_plugins.browser.cleanup",
   "albedo_plugins.browser.errors",
   "albedo_plugins.browser.javascript",
   "albedo_plugins.browser.paths",

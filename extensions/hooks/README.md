@@ -110,14 +110,17 @@ each hook's name, matcher, and source. The kernel
 ([`hooks_runtime.py`](../../python/albedo_plugins/hooks_runtime.py)) runs the
 hooks whose matcher matches, the function `hooks.set` installed when its source
 is unchanged and otherwise one rebuilt from the source in the session's
-namespace, as after a restart. It answers the merged verdict on `hooks.answer`.
-The daemon waits 30 s for it (12 s on `PostCompact`), and a hook that raises,
-returns something else, or outlasts the wait fails open with a note. The wait is
-keyed by session and nonce, so a kernel answers only its own session's runs and
-an answer after the wait is refused as stale. A resent frame whose run is under
-way or whose deadline passed runs nothing. On `PreCompact` and `PostCompact` the
-kernel names each hook on `hooks.started` as it begins, and compaction progress
-shows that name (the first hook's until the kernel names one).
+namespace, as after a restart. The binding and executor share the
+[live functions and recursion guard](../../python/albedo_plugins/hooks_state.py)
+so registering a hook does not load the executor. The kernel answers the merged
+verdict on `hooks.answer`. The daemon waits 30 s for it (12 s on `PostCompact`),
+and a hook that raises, returns something else, or outlasts the wait fails open
+with a note. The wait is keyed by session and nonce, so a kernel answers only
+its own session's runs and an answer after the wait is refused as stale. A
+resent frame whose run is under way or whose deadline passed runs nothing. On
+`PreCompact` and `PostCompact` the kernel names each hook on `hooks.started` as
+it begins, and compaction progress shows that name (the first hook's until the
+kernel names one).
 
 On `PreCompact`, `await event.ask(question)` puts a question to the session's
 model through `hooks.ask`, which the waiting run answers with the event's `ask`:
