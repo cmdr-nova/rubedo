@@ -562,7 +562,7 @@ class FakeDiscord:
         while not predicate():
             if time.monotonic() > deadline:
                 raise TimeoutError(f"timed out after {timeout}s waiting for {what}")
-            time.sleep(0.02)
+            time.sleep(0.02)  # noqa: AL030 -- wait_for polling interval
 
     def wait_for_sent(self, count: int, timeout: float = 10) -> list[dict[str, Any]]:
         self.wait_for(

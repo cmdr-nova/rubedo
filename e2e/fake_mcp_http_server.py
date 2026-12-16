@@ -546,7 +546,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif token is not None:
                     for update in progress_updates(pattern, token, step):
                         self.event(update)
-                time.sleep(0.2)
+                time.sleep(0.2)  # noqa: AL030 -- fake server paces SSE progress stream
         except OSError:
             pass
         self.mcp_server.seen.append({"verb": "CLOSED", "message": {"id": id}})
@@ -565,7 +565,7 @@ class Handler(BaseHTTPRequestHandler):
             }
             self.event(update)
             self.mcp_server.push(update)
-            time.sleep(0.2)
+            time.sleep(0.2)  # noqa: AL030 -- fake server paces misdirected updates
         self.event(reply(id, echoed(params)))
 
     def cancelled(self, id: Any) -> bool:
@@ -888,7 +888,7 @@ class Handler(BaseHTTPRequestHandler):
         server = self.mcp_server
         name = params.get("name")
         if server.events_poll_delay:
-            time.sleep(server.events_poll_delay)
+            time.sleep(server.events_poll_delay)  # noqa: AL030 -- fake poll delay
         if not self._validate_event_poll(id, name, params):
             return None
         with server.answered:

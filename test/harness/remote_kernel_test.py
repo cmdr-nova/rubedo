@@ -253,7 +253,7 @@ def test_a_deadline_landing_in_a_job_step_leaves_the_job_running() -> None:
         deadline = time.monotonic() + 10
         while not marker.exists():
             assert time.monotonic() < deadline, "job never reached its step"
-            time.sleep(0.01)
+            time.sleep(0.01)  # noqa: AL030 -- poll interval waiting for marker file
         case.channel.send(
             {"type": "interrupt", "id": "slow-step", "reason": "deadline"}
         )

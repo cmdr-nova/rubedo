@@ -35,7 +35,7 @@ class Honcho:
                     with owner._lock:
                         status, answer = owner._route(path, body)
                 if path.endswith("/chat") and owner.chat_delay:
-                    time.sleep(owner.chat_delay)
+                    time.sleep(owner.chat_delay)  # noqa: AL030 -- fake server /chat delay
                 payload = json.dumps(answer).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")

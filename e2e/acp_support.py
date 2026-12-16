@@ -191,7 +191,7 @@ class AcpClient:
                 raise AssertionError(
                     f"timed out after {timeout}s waiting for {message}\n{self.stderr()}"
                 )
-            time.sleep(0.02)
+            time.sleep(0.02)  # noqa: AL030 -- wait_for polling interval
 
     def stderr(self) -> str:
         with self._cond:

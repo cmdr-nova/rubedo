@@ -147,13 +147,14 @@ def pushes(write: Callable[[dict[str, Any]], None]) -> None:
                     "params": {"uri": content},
                 }
             )
-        time.sleep(0.1)
+        time.sleep(0.1)  # noqa: AL030 -- fake server polls control directory
 
 
 def _handle_initialize(message: dict[str, Any]) -> tuple[Any, Any]:
-    time.sleep(float(control("delay") or 0))
+    delay = float(control("delay") or 0)
+    time.sleep(delay)  # noqa: AL030 -- fake server simulates initialize delay
     while control("hold") is not None:
-        time.sleep(0.05)
+        time.sleep(0.05)  # noqa: AL030 -- fake server polls control hold file
     params = message.get("params") or {}
     if RECORD:
         with Path(RECORD).open("a", encoding="utf-8") as record_file:
@@ -348,4 +349,4 @@ serve(sys.stdin, sys.stdout)
 if os.environ.get("FAKE_MCP_CLOSED"):
     Path(os.environ["FAKE_MCP_CLOSED"]).write_text("closed", encoding="utf-8")
 if MODE == "deaf":
-    time.sleep(120)
+    time.sleep(120)  # noqa: AL030 -- deaf mode holds server open until killed

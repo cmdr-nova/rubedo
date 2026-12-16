@@ -169,7 +169,7 @@ class Web:
             if state["state"] not in ("waiting", "exchanging"):
                 break
             assert time.monotonic() < deadline, state
-            time.sleep(0.05)
+            time.sleep(0.05)  # noqa: AL030 -- poll interval waiting for OAuth login
         query = {
             key: values[0] for key, values in parse_qs(urlparse(url).query).items()
         }

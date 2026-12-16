@@ -88,7 +88,7 @@ class Bot:
         deadline = time.monotonic() + 30
         while (bot := self.bot())["state"] != state:
             assert time.monotonic() < deadline, f"never {state}: {bot}"
-            time.sleep(0.1)
+            time.sleep(0.1)  # noqa: AL030 -- poll interval waiting for bot state
 
     def bot(self) -> dict[str, Any]:
         with self.app.api(self.route) as response:
@@ -106,7 +106,7 @@ class Bot:
                     assert marker in last, last
                 if marker in last:
                     return last
-            time.sleep(0.1)
+            time.sleep(0.1)  # noqa: AL030 -- poll interval waiting for provider request
         raise AssertionError(f"missing {marker}: {visible(self.requests())[-1500:]}")
 
     def ping(self, sent_before: int) -> None:

@@ -74,7 +74,7 @@ def run_deaf_server(stack: contextlib.ExitStack) -> list[int] | None:
     while (members := albedo_proc.live_members(server)) and (
         time.monotonic() < deadline
     ):
-        time.sleep(0.05)
+        time.sleep(0.05)  # noqa: AL030 -- poll interval waiting for process group exit
     return members
 
 

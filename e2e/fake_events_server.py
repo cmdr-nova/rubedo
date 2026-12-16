@@ -74,7 +74,7 @@ def deliver() -> None:
             with lock:
                 if stream in streams:
                     streams[stream] = max(streams[stream], len(events))
-        time.sleep(0.1)
+        time.sleep(0.1)  # noqa: AL030 -- fake server polls control directory
 
 
 threading.Thread(target=deliver, daemon=True).start()

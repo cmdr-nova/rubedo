@@ -126,7 +126,7 @@ def _wait_for_child_answers(
             for root, senders in zip(roots, answers, strict=True)
         ):
             break
-        time.sleep(0.5)
+        time.sleep(0.5)  # noqa: AL030 -- poll interval waiting for child mail replies
     return slowest
 
 

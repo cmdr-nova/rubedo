@@ -358,7 +358,7 @@ class Daemon:
                         return
             except OSError, ValueError, http.client.HTTPException:
                 pass
-            time.sleep(0.02)
+            time.sleep(0.02)  # noqa: AL030 -- poll interval waiting for daemon ready
         self._fail("launcher did not publish an authenticated endpoint")
 
     def start_cli(self, *args: str, **streams: Any) -> subprocess.Popen[Any]:
@@ -419,7 +419,7 @@ class Daemon:
         while self._pid is not None and alive(self._pid):
             if time.monotonic() > deadline:
                 return False
-            time.sleep(0.05)
+            time.sleep(0.05)  # noqa: AL030 -- poll interval waiting for daemon exit
         return True
 
     def shutdown(self) -> None:
@@ -759,7 +759,7 @@ def wait_until(condition: Callable[[], Any], seconds: float, message: str) -> An
     while not (value := condition()):
         if time.monotonic() >= deadline:
             raise AssertionError(message)
-        time.sleep(0.1)
+        time.sleep(0.1)  # noqa: AL030 -- wait_until polling interval
     return value
 
 
@@ -1125,7 +1125,7 @@ class Albedo:
         while receipt["state"] == "running":
             if time.monotonic() >= deadline:
                 self._fail(f"compaction did not settle: {receipt}")
-            time.sleep(0.05)
+            time.sleep(0.05)  # noqa: AL030 -- poll interval waiting for compaction
             with self.api(route, headers=headers) as response:
                 receipt = json.load(response)
         assert receipt["state"] == "completed", receipt
@@ -1155,7 +1155,7 @@ class Albedo:
                     and not snapshot["pending_inputs"]
                 ):
                     return snapshot
-            time.sleep(0.05)
+            time.sleep(0.05)  # noqa: AL030 -- poll interval waiting for session idle
         return self._fail(f"session did not settle: {snapshot}")
 
     def stream_page(

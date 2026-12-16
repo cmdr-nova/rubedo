@@ -21,7 +21,6 @@ import base64
 import json
 import os
 import sys
-import time
 import urllib.error
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
@@ -43,6 +42,7 @@ from harness import (
     operation_id,
     python,
     text,
+    wait_until,
 )
 
 GEMINI = "gemini-media-fixture"
@@ -522,17 +522,33 @@ def test_a_clip_a_cell_shows_while_albedo_is_down_survives_its_recovery() -> Non
     # the kernel holds the parts in its outbox while no daemon listens.
     video = long_webm(5 * 1024 * 1024)
     with start(GEMINI, lambda request: text("ok")) as (app, provider):
-        clip, started, release = (
+        clip, started, release, queued = (
             app.root / "down.webm",
             app.root / "down.started",
             app.root / "down.release",
+            app.root / "down.queued",
         )
         clip.write_bytes(video)
         code = (
-            "import asyncio, pathlib\n"
+            "import asyncio, json, pathlib, sys\n"
             f"pathlib.Path({str(started)!r}).touch()\n"
             f"while not pathlib.Path({str(release)!r}).exists():\n"
             "    await asyncio.sleep(0.05)\n"
+            "link = sys.modules['albedo_cells'].STATE.link\n"
+            "async def watch_outbox():\n"
+            "    while True:\n"
+            "        with link.lock:\n"
+            "            pending = link.outbox.pending()\n"
+            "        has_blob = any(payload is not None for _, _, payload in pending)\n"
+            "        has_done = any(\n"
+            "            json.loads(data).get('type') == 'done'\n"
+            "            for _, data, _ in pending\n"
+            "        )\n"
+            "        if has_blob and has_done:\n"
+            f"            pathlib.Path({str(queued)!r}).touch()\n"
+            "            return\n"
+            "        await asyncio.sleep(0.02)\n"
+            "asyncio.create_task(watch_outbox())\n"
             f"show_media({str(clip)!r})\n"
             "print('shown while albedo was down')"
         )
@@ -541,14 +557,15 @@ def test_a_clip_a_cell_shows_while_albedo_is_down_survives_its_recovery() -> Non
         )
         session = app.session()
         app.prompt(session, "show it while down").close()
-        deadline = time.monotonic() + 30
-        while not started.exists():
-            assert time.monotonic() < deadline, "the cell never started"
-            time.sleep(0.05)
+        wait_until(started.exists, 30, "the cell never started")
 
         def finish(_: Albedo) -> None:
             release.touch()
-            time.sleep(2)
+            wait_until(
+                queued.exists,
+                30,
+                "the cell never queued its clip in the kernel outbox",
+            )
 
         app.restart(crash=True, prepare=finish)
         app.idle(session)

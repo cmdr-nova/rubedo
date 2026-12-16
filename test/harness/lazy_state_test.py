@@ -303,7 +303,7 @@ def test_concurrent_first_read_decodes_one_object(tmp_path: Path) -> None:
     original = state.loads_shared
 
     def slow_load(*args: Any) -> Any:
-        time.sleep(0.02)
+        time.sleep(0.02)  # noqa: AL030 -- widen lock contention window during decode
         return original(*args)
 
     def read(_: int) -> Any:

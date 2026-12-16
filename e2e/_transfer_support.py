@@ -152,7 +152,7 @@ def wait_for(
         result = predicate()
         if result:
             return result
-        time.sleep(every)
+        time.sleep(every)  # noqa: AL030 -- wait_for polling interval
     raise AssertionError(message() if callable(message) else message)
 
 

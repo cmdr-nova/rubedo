@@ -49,7 +49,23 @@ def await_gone(pid: int, timeout: float = 5.0) -> None:
     deadline = time.monotonic() + timeout
     while pid_present(pid):
         assert time.monotonic() < deadline, f"pid {pid} stayed alive"
-        time.sleep(0.01)
+        time.sleep(0.01)  # noqa: AL030 -- await_gone polling interval
+
+
+def _await_reparented(pgid: int, proxy: int, orphan: int, mux: int) -> None:
+    deadline = time.monotonic() + 5
+    while True:
+        procs = albedo_proc.table() or []
+        ppids = {p: pp for p, pp, _, _ in procs}
+        pgids = {p: g for p, _, g, _ in procs}
+        if (
+            ppids.get(proxy, pgid) != pgid
+            and ppids.get(orphan, pgid) != pgid
+            and pgids.get(mux, pgid) != pgid
+        ):
+            return
+        assert time.monotonic() < deadline
+        time.sleep(0.01)  # noqa: AL030 -- poll interval waiting for reparenting
 
 
 def pack_kinfo_proc(pid: int, p_stat: int, p_flag: int) -> bytes:
@@ -234,7 +250,7 @@ def test_single_zombie_pid_with_whole_false_is_not_alive() -> None:
             if st_group and any(p == zpid and gone for p, gone in st_group):
                 break
             assert time.monotonic() < deadline
-            time.sleep(0.01)
+            time.sleep(0.01)  # noqa: AL030 -- poll interval waiting for zombie state
         group = albedo_proc.Group(zpid, albedo_proc.leader_token(zpid), whole=False)
         assert not albedo_proc.alive(group)
         ending = run(albedo_proc.terminate([group], term=0.01, kill=0.02))[0]
@@ -307,19 +323,7 @@ def test_adopted_keeps_socketpair_proxy_reparented_to_pid_1_and_kills_orphan() -
     leader = albedo_proc.leader_token(pgid)
     proc.wait()
     with killed_after(orphan, proxy, mux):
-        deadline = time.monotonic() + 5
-        while True:
-            procs = albedo_proc.table() or []
-            ppids = {p: pp for p, pp, _, _ in procs}
-            pgids = {p: g for p, _, g, _ in procs}
-            if (
-                ppids.get(proxy, pgid) != pgid
-                and ppids.get(orphan, pgid) != pgid
-                and pgids.get(mux, pgid) != pgid
-            ):
-                break
-            assert time.monotonic() < deadline
-            time.sleep(0.01)
+        _await_reparented(pgid, proxy, orphan, mux)
 
         group = albedo_proc.Group(pgid, leader, whole=True)
         ending = run(albedo_proc.end(group, leave_adopted=True))
@@ -330,10 +334,7 @@ def test_adopted_keeps_socketpair_proxy_reparented_to_pid_1_and_kills_orphan() -
         assert not pid_present(orphan), "plain orphan survived"
 
         os.kill(mux, signal.SIGKILL)
-        deadline = time.monotonic() + 5
-        while pid_present(mux):
-            assert time.monotonic() < deadline
-            time.sleep(0.01)
+        await_gone(mux)
         ending2 = run(albedo_proc.end(group, leave_adopted=True))
         assert ending2.gone, ending2
         await_gone(proxy)
@@ -385,19 +386,7 @@ def test_adoption_keeps_pid_1_pipe_proxy_and_kills_stdout_orphan() -> None:
     leader = albedo_proc.leader_token(pgid)
     proc.wait()
     with killed_after(orphan, proxy, mux):
-        deadline = time.monotonic() + 5
-        while True:
-            procs = albedo_proc.table() or []
-            ppids = {p: pp for p, pp, _, _ in procs}
-            pgids = {p: g for p, _, g, _ in procs}
-            if (
-                ppids.get(proxy, pgid) != pgid
-                and ppids.get(orphan, pgid) != pgid
-                and pgids.get(mux, pgid) != pgid
-            ):
-                break
-            assert time.monotonic() < deadline
-            time.sleep(0.01)
+        _await_reparented(pgid, proxy, orphan, mux)
 
         group = albedo_proc.Group(pgid, leader, whole=True)
         ending = run(albedo_proc.end(group, leave_adopted=True))

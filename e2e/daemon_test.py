@@ -42,6 +42,7 @@ from harness import (
     operation_id,
     python,
     text,
+    wait_until,
 )
 from inspect_support import Inspection
 
@@ -284,7 +285,7 @@ def _send_exchange_chunks(
         connection.sendall(wire[start:end])
         if end not in waits:
             # Long enough for mist to read most pieces on their own.
-            time.sleep(0.002)
+            time.sleep(0.002)  # noqa: AL030 -- pace TCP chunks so mist reads split frames
             continue
         response = reader.next()
         if response is None:
@@ -915,15 +916,15 @@ def test_boot_code_survives_install_changes() -> None:
     modules = "['albedo@acp@acp_session', 'albedo@http@http_acp']"
     with Albedo(prepare=prepare) as app:
         inspection = Inspection(app)
-        deadline = time.monotonic() + 60
-        while (
-            outcome := inspection.evaluate(
+
+        def preload_outcome() -> str | None:
+            result = inspection.evaluate(
                 'io:format("~p", [Call(persistent_term, get, '
                 "[{albedo_code, preloaded}, pending])])"
             )
-        ) == "pending":
-            assert time.monotonic() < deadline, "preload never finished"
-            time.sleep(0.2)
+            return None if result == "pending" else result
+
+        outcome = wait_until(preload_outcome, 60, "preload never finished")
         assert outcome.startswith("{ok,"), outcome
 
         # A beam rewritten after boot: the first call loads the boot copy.

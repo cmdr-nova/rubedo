@@ -348,7 +348,7 @@ class Provider:
                 events = EVENTS[wire](reply, arguments, call_id, self.chunk_size)
             for event in events:
                 if reply.delay:
-                    time.sleep(reply.delay)
+                    time.sleep(reply.delay)  # noqa: AL030 -- fake provider SSE delay
                 # Anthropic names each event, and repeats the name as its type.
                 named = wire == "messages" and "type" in event
                 name = f"event: {event['type']}\n" if named else ""

@@ -470,7 +470,7 @@ def test_a_process_killed_outright_takes_its_browser_with_it() -> None:
         while time.monotonic() < deadline and (
             albedo_proc.current(chrome) or Path(profile).exists()
         ):
-            time.sleep(0.1)
+            time.sleep(0.1)  # noqa: AL030 -- poll interval waiting for watchdog cleanup
         assert not albedo_proc.current(chrome), "Chrome outlived its owner"
         assert not Path(profile).exists()
 

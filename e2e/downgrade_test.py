@@ -11,13 +11,12 @@ cli/internal/localdaemon/refusal_test.go.
 import json
 import sqlite3
 import tempfile
-import time
 import urllib.error
 from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from harness import Albedo, Daemon, Provider, operation_id, text
+from harness import Albedo, Daemon, Provider, operation_id, text, wait_until
 from reference_support import run_current, run_reference
 
 PROFILE = "downgrade"
@@ -55,11 +54,9 @@ def converse(daemon: Daemon, words: str) -> str:
         {"kind": "message", "text": words},
         method="PUT",
     ).close()
-    deadline = time.monotonic() + 60
-    while not said(daemon, session, "noted"):
-        if time.monotonic() > deadline:
-            raise AssertionError(f"session {session} never answered")
-        time.sleep(0.1)
+    wait_until(
+        lambda: said(daemon, session, "noted"), 60, f"session {session} never answered"
+    )
     return session
 
 

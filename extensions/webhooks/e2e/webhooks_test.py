@@ -17,14 +17,13 @@ import hmac
 import json
 import random
 import socket
-import time
 import urllib.error
 import urllib.request
 from typing import Any
 
 import pytest
 
-from harness import Albedo, Provider, text
+from harness import Albedo, Provider, text, wait_until
 
 
 def test_a_delivery_through_a_walked_up_intake_wakes_its_session_once() -> None:
@@ -95,10 +94,7 @@ def test_a_delivery_through_a_walked_up_intake_wakes_its_session_once() -> None:
             deliver(taken)
         assert isinstance(unbound.value.reason, ConnectionRefusedError)
 
-        deadline = time.monotonic() + 40
-        while not provider.requests:
-            assert time.monotonic() < deadline, "the delivery woke nothing"
-            time.sleep(0.25)
+        wait_until(lambda: provider.requests, 40, "the delivery woke nothing")
         app.idle(session, timeout=40)
         assert len(provider.requests) == 1
         assert name in json.dumps(provider.requests[0])

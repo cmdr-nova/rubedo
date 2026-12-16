@@ -55,6 +55,7 @@ from harness import (
     operation_id,
     python,
     text,
+    wait_until,
 )
 from inspect_support import Inspection
 
@@ -302,8 +303,7 @@ class Crashes:
         tally[0] += fired
         tally[1] += 1
         app.daemon.kill()
-        while alive(pid):
-            time.sleep(0.01)
+        wait_until(lambda: not alive(pid), 15, f"daemon {pid} did not exit")
         model.ended = {
             path.name.removeprefix("ran-")
             for path in app.workspace.glob(f"ran-{name}t*")
@@ -525,10 +525,9 @@ class Crashes:
         app = self.app
         # A cell the crash cut off keeps running in the kernel, which
         # reports its end and wakes the session.
-        deadline = time.monotonic() + 30
-        while running(app.workspace, name):
-            assert time.monotonic() < deadline, "a cut-off cell never ended"
-            time.sleep(0.05)
+        wait_until(
+            lambda: not running(app.workspace, name), 30, "a cut-off cell never ended"
+        )
         app.idle(main, timeout=60)
         app.prompt(main, f"crash verify {name}").close()
         app.idle(main, timeout=60)

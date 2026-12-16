@@ -18,7 +18,6 @@ keeps in test/harness/kernel_snapshot_test.py.
 import json
 import os
 import re
-import time
 from pathlib import Path
 from typing import Any
 
@@ -67,13 +66,16 @@ class SwapWake(ModelCells):
         return gate, code
 
     def wait_for_wake(self) -> str:
-        deadline = time.monotonic() + 40
-        while time.monotonic() < deadline:
+        def wake_message() -> str | None:
             for record in reversed(self.provider.requests):
-                if "background python cells finished" in latest_user(record["request"]):
-                    return latest_user(record["request"])
-            time.sleep(0.1)
-        raise AssertionError("the cell completion wake never reached the model")
+                user = latest_user(record["request"])
+                if "background python cells finished" in user:
+                    return user
+            return None
+
+        return harness.wait_until(
+            wake_message, 40, "the cell completion wake never reached the model"
+        )
 
 
 def test_a_pending_cell_wake_survives_the_idle_kernel_swap() -> None:

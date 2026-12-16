@@ -404,7 +404,7 @@ def test_a_zombie_only_group_ends_without_the_process_table() -> None:
         deadline = time.monotonic() + 10
         while albedo_proc.darwin_group(pgid) != [(pgid, True)]:
             assert time.monotonic() < deadline, "the child never became a zombie"
-            time.sleep(0.01)
+            time.sleep(0.01)  # noqa: AL030 -- poll interval waiting for zombie state
         with mock.patch.object(
             subprocess, "run", side_effect=subprocess.TimeoutExpired("ps", 0.5)
         ):

@@ -11,10 +11,9 @@ the stored memory nodes."""
 
 import json
 import sqlite3
-import time
 from typing import Any
 
-from harness import Albedo, Provider, system_prompt, text
+from harness import Albedo, Provider, system_prompt, text, wait_until
 
 FORM = "It is time to form a new memory"
 LONG = "lorem ipsum dolor sit amet " * 200
@@ -84,22 +83,22 @@ class Agent:
         return [r for r in self.requests() if FORM in last_user(r)]
 
     def await_formations(self, count: int) -> None:
-        deadline = time.monotonic() + 30
-        while (
-            len(self.formations()) < count
-            or self.rows(
-                """
-                SELECT
-                    (SELECT COUNT(*) FROM lcm_pending_memory WHERE session = ?)
-                    + (SELECT COUNT(*) FROM lcm_compaction_node WHERE session = ?)
-                """,
-                self.session,
-                self.session,
-            )[0][0]
-            < count
-        ):
-            assert time.monotonic() < deadline, "no memory formed"
-            time.sleep(0.1)
+        def formed() -> bool:
+            return (
+                len(self.formations()) >= count
+                and self.rows(
+                    """
+                    SELECT
+                        (SELECT COUNT(*) FROM lcm_pending_memory WHERE session = ?)
+                        + (SELECT COUNT(*) FROM lcm_compaction_node WHERE session = ?)
+                    """,
+                    self.session,
+                    self.session,
+                )[0][0]
+                >= count
+            )
+
+        wait_until(formed, 30, "no memory formed")
         self.app.idle(self.session)
 
     def rows(self, sql: str, *args: Any) -> list[tuple[Any, ...]]:

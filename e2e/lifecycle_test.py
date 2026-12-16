@@ -246,7 +246,7 @@ def test_an_upgrade_offered_for_a_package_rebuild_keeps_sessions_and_effects() -
         ):
             if time.monotonic() > deadline:
                 app._fail("tool never published its external effect")
-            time.sleep(0.02)
+            time.sleep(0.02)  # noqa: AL030 -- poll interval waiting for effect file
         assert (
             json.load(app.api(f"/sessions/{working}?tail=0"))["status"]["phase"]
             == "running"

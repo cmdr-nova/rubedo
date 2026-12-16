@@ -17,7 +17,6 @@ import json
 import os
 import sys
 import threading
-import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import TracebackType
@@ -313,14 +312,19 @@ class AcpSessionCase(AcpCase):
     def wait_for_state(
         self, session: str, attachment: str, timeout: float
     ) -> dict[str, Any]:
-        deadline = time.monotonic() + timeout
-        state = None
-        while time.monotonic() < deadline:
+        last: list[dict[str, Any]] = []
+
+        def attached() -> dict[str, Any] | None:
             state = self.acp_state(session)
-            if state["attachment"] == attachment:
-                return state
-            time.sleep(0.1)
-        pytest.fail(f"attachment is {state}, expected {attachment}")
+            last[:] = [state]
+            return state if state["attachment"] == attachment else None
+
+        try:
+            return wait_until(attached, timeout, f"expected {attachment}")
+        except AssertionError:
+            pytest.fail(
+                f"attachment is {last[0] if last else None}, expected {attachment}"
+            )
 
     def release(self, gate: Path) -> None:
         wait_until(lambda: release_fifo(gate), 30, "the gated tool to start")
