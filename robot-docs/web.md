@@ -16,11 +16,12 @@ installation.
 
 The [isolated preload](../desktop/preload.js) marks the main window for the
 [title-bar styles](../desktop/titlebar.css). Reserve the native window controls
-using the overlay geometry and keep buttons and board tabs outside the drag
-region. The main process allows the client's named pane pop-outs at the
-workspace origin, gives them regular framed windows, and hands external HTTP and
-HTTPS links to the system browser. Keep Electron and Node APIs out of the page
-and its artifact frames.
+using the overlay geometry, scope `.start` and `.end` title-bar padding to
+direct children of `.topbar` so global styles do not reach menus or dialogs, and
+keep buttons and board tabs outside the drag region. The main process allows the
+client's named pane pop-outs at the workspace origin, gives them regular framed
+windows, and hands external HTTP and HTTPS links to the system browser. Keep
+Electron and Node APIs out of the page and its artifact frames.
 
 ## Server and authentication
 
@@ -1283,7 +1284,9 @@ Controls inside a composer use text and icons without pill backgrounds,
 including the view openers that compact title bars move there (which sit on
 chips inside a title bar). Every composer keeps controls in the same positions,
 with context, model, and view openers at the start of its row, and attachment,
-pop-out, and Send at the end, whether resting or expanded.
+pop-out, and Send at the end, whether resting or expanded. When slash-command or
+skill completion narrows to a single suggestion, `Composer.svelte` expands its
+description to wrap across lines instead of truncating it to one line.
 
 [`attachments.ts`](../web/src/lib/chat/attachments.ts) reads files and checks
 the browser limits in `attachmentProblem` (ten images, ten other files, and 20
@@ -1345,6 +1348,12 @@ stays mounted while an older page changes the virtual range. When the reader
 scrolls up, the chat uses that row's measured position to hold their place. When
 a chat remounts, it loads pages until it finds the saved row, mounts that row,
 and returns to the saved fraction of its height.
+[`ScrollPin`](../web/src/lib/chat/scroll-pin.ts) tracks bottom-following against
+the last pinned scroll position so small upward steps accumulate and unpin
+immediately instead of snapping back on layout or overscan measurement, while
+composer or queue growth under a pinned thread keeps it at the end.
+[`scroll-pin.test.mjs`](../web/scripts/scroll-pin.test.mjs) tests those
+transitions.
 
 [`VirtualList`](../web/src/lib/chat/virtual.svelte.ts) owns the space taken by
 undrawn rows, including padding above and below drawn rows and a margin above

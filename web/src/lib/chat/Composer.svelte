@@ -860,7 +860,8 @@
 >
   {#if menu.length}
     <ul
-      class="commands"
+      class="commands nowheel holds-wheel"
+      class:single={menu.length === 1}
       role="listbox"
       aria-label="commands"
       {@attach fitted(true)}
@@ -875,7 +876,9 @@
             onpointerenter={() => (highlighted = index)}
           >
             <span class="slash">{commandLabel(command)}</span>
-            <span class="what">{command.description}</span>
+            {#if command.description}
+              <span class="what">{command.description}</span>
+            {/if}
           </button>
         </li>
       {/each}
@@ -1293,6 +1296,18 @@
     font-size: calc(var(--type-sm) * var(--canvas-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .commands.single button {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+  }
+  .commands.single .what {
+    overflow: visible;
+    line-height: 1.4;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
   }
   .composer {
     position: relative;

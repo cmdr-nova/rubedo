@@ -121,6 +121,7 @@
   import { traceLink } from '../tracelink.svelte';
   import { defaultRangeExtractor } from '@tanstack/virtual-core';
   import { VirtualList } from './virtual.svelte';
+  import { ScrollPin, type ScrollSample } from './scroll-pin';
   import Composer from './Composer.svelte';
   import QueuePanel from './QueuePanel.svelte';
   import Clips from './Clips.svelte';
@@ -516,6 +517,8 @@
   let top = $state<HTMLElement>();
   let list = $state<HTMLElement>();
   let pinned = $state(true);
+  let farFromBottom = $state(false);
+  const scrollPin = new ScrollPin();
   let dockHeight = $state(0);
   // The end of the chat as it was when the reader scrolled up from it, so a
   // new message or more of a reply below can be told from older ones loading
@@ -696,6 +699,8 @@
     // The list scrolls through `scrollTo`, which the chat takes for its own
     // scroll. Nothing may hold against it, and the place is read where it lands.
     pinned = false;
+    farFromBottom = false;
+    scrollPin.unpin();
     reading = null;
     readingKey = null;
     rows.virtualizer.scrollToIndex(index, { align: 'center' });
@@ -707,8 +712,9 @@
       last = at ?? NaN;
     }
     if (!scroller) return;
-    pinned =
-      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+    const sample = scrollSample(scroller);
+    pinned = scrollPin.settle(sample);
+    farFromBottom = !pinned && scrollPin.isFar(sample);
     if (!pinned) {
       mark();
       leftAt ??= end;
@@ -803,20 +809,23 @@
     // Off its end while it goes back, or a resize sends it there and the
     // row it went to is no longer drawn.
     pinned = false;
+    farFromBottom = false;
+    scrollPin.unpin();
     readingKey = place.block;
     await tick();
     const block = list?.querySelector(
       `:scope > [data-key="${CSS.escape(place.block)}"]`,
     );
     if (!block) {
-      pinned = true;
+      pinNow();
       readingKey = null;
       return toBottom();
     }
     reading = { block, share: place.share, top: scroller.scrollTop };
     holdAt(block, place.share);
-    pinned =
-      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+    const sample = scrollSample(scroller);
+    pinned = scrollPin.settle(sample);
+    farFromBottom = !pinned && scrollPin.isFar(sample);
     if (!pinned) leftAt = end;
   }
 
@@ -915,6 +924,21 @@
     if (Math.abs(by) >= 0.5) scrollTo(scroller.scrollTop + by);
   }
 
+  function scrollSample(view: HTMLElement): ScrollSample {
+    return {
+      scrollTop: view.scrollTop,
+      scrollHeight: view.scrollHeight,
+      clientHeight: view.clientHeight,
+    };
+  }
+
+  function pinNow() {
+    pinned = true;
+    farFromBottom = false;
+    leftAt = null;
+    scrollPin.pin(scroller?.scrollTop ?? 0);
+  }
+
   // The thread is watched as well as the view: maths, diagrams and images
   // draw after their message is in, and a chat at its end must follow them
   // rather than let scroll anchoring leave it short of the end.
@@ -923,7 +947,13 @@
     const view = scroller;
     const observer = new ResizeObserver(() => {
       placeList();
-      if (pinned) return scrollTo(view.scrollHeight);
+      if (pinned) {
+        if (scrollPin.scrolledUp(scrollSample(view))) {
+          scrolled();
+          return;
+        }
+        return scrollTo(view.scrollHeight);
+      }
       if (!reading?.block.isConnected) return;
       holdAt(reading.block, reading.share);
     });
@@ -945,7 +975,12 @@
 
   async function toBottom() {
     await tick();
-    if (scroller) scrollTo(scroller.scrollHeight);
+    if (!pinned || !scroller) return;
+    if (scrollPin.scrolledUp(scrollSample(scroller))) {
+      scrolled();
+      return;
+    }
+    scrollTo(scroller.scrollHeight);
   }
 
   /**
@@ -957,9 +992,10 @@
     if (!scroller) return;
     const before = scroller.scrollTop;
     scroller.scrollTop = top;
-    autoScrollTop = lastTop = scroller.scrollTop;
-    if (reading?.top === before) reading.top = autoScrollTop;
-    rows.syncScroll(autoScrollTop);
+    const after = scroller.scrollTop;
+    scrollPin.noteWrite(before, after);
+    if (reading?.top === before) reading.top = after;
+    rows.syncScroll(after);
   }
 
   // On a phone the composer floats over the thread, which scrolls on under it;
@@ -970,25 +1006,17 @@
     if (pinned) toBottom();
   });
 
-  let autoScrollTop: number | null = null;
-  let lastTop = 0;
-
   // Only the reader moving up leaves the end. The queue or composer growing
   // under a chat at its end widens the gap without moving the scroll, and a
   // zoomed scroll reads back a fraction off what was written.
   function scrolled() {
     if (!scroller) return;
-    const at = scroller.scrollTop;
-    const automatic =
-      autoScrollTop !== null && Math.abs(at - autoScrollTop) < 1;
-    const rose = at < lastTop - 1;
-    autoScrollTop = null;
-    lastTop = at;
-    if (automatic) return;
     const was = pinned;
-    const gap = scroller.scrollHeight - at - scroller.clientHeight;
-    pinned = gap < 40 || (was && !rose);
-    if (pinned && gap >= 40) return toBottom();
+    const decision = scrollPin.onScroll(scrollSample(scroller));
+    if (decision.automatic) return;
+    pinned = decision.pinned;
+    farFromBottom = decision.farFromBottom;
+    if (decision.snapToBottom) return toBottom();
     if (!pinned) mark();
     if (was && !pinned) leftAt = end;
     else if (pinned) leftAt = null;
@@ -996,8 +1024,7 @@
 
   /** Back to the end at once. */
   function latest() {
-    pinned = true;
-    leftAt = null;
+    pinNow();
     reading = null;
     readingKey = null;
     rows.virtualizer.scrollToEnd();
@@ -1167,7 +1194,7 @@
     files: AttachedFile[],
     observedAnswer?: string,
   ) {
-    pinned = true;
+    pinNow();
     const board = boards.board;
     if (!board || !going.length)
       return transcript.send(text, images, files, observedAnswer);
@@ -1256,7 +1283,7 @@
           attempt.command,
         );
       }
-      pinned = true;
+      pinNow();
       transcript.trackShell(result);
       try {
         resolveShell(attempt);
@@ -1297,7 +1324,7 @@
               : describe(outcome.result),
           failed: false,
         };
-      else pinned = true;
+      else pinNow();
       if (chosen.delivery === 'mutation') sessions.refresh();
     } catch (error) {
       answer = {
@@ -2110,7 +2137,7 @@
   </div>
 
   <div class="dock" bind:offsetHeight={dockHeight}>
-    {#if settled && !pinned}
+    {#if settled && !pinned && (farFromBottom || unseen)}
       <button class="latest" onclick={latest}>
         <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
           <path

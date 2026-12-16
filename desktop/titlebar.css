@@ -15,12 +15,12 @@ html[data-desktop] .topbar {
 html[data-desktop] .topbar :is(button, input, [role='tab']) {
   app-region: no-drag;
 }
-html[data-desktop] .shell:not(.right) .start,
-html[data-desktop] .shell.right .end {
+html[data-desktop] .shell:not(.right) > .topbar > .start,
+html[data-desktop] .shell.right > .topbar > .end {
   padding-left: calc(10px + var(--caption-left));
 }
-html[data-desktop] .shell:not(.right) .end,
-html[data-desktop] .shell.right .start {
+html[data-desktop] .shell:not(.right) > .topbar > .end,
+html[data-desktop] .shell.right > .topbar > .start {
   padding-right: calc(8px + var(--caption-right));
 }
 /* A narrow window can switch to a single chat with no workspace toolbar. */
