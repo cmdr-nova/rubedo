@@ -2,8 +2,23 @@
 """Generate a browsable reference from docs/openapi.yaml using Scalar."""
 
 import argparse
+import html
 import json
 from pathlib import Path
+from string.templatelib import Template
+
+
+def _render_html(template: Template) -> str:
+    parts: list[str] = []
+    for item in template:
+        if isinstance(item, str):
+            parts.append(item)
+        elif item.format_spec == "json":
+            # A schema description can contain HTML, including a closing script tag.
+            parts.append(json.dumps(item.value).replace("<", "\\u003c"))
+        else:
+            parts.append(html.escape(str(item.value), quote=True))
+    return "".join(parts)
 
 
 def main() -> None:
@@ -20,9 +35,8 @@ def main() -> None:
         "hideTestRequestButton": True,
         "defaultHttpClient": {"targetKey": "shell", "clientKey": "curl"},
     }
-    # A schema description can contain HTML, including a closing script tag.
-    encoded_configuration = json.dumps(configuration).replace("<", "\\u003c")
-    document = f"""<!doctype html>
+    document = _render_html(
+        t"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -35,11 +49,12 @@ def main() -> None:
   <script type="module">
     import {{ createApiReference }} from
       'https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.73.1/esm.js';
-    createApiReference('#app', {encoded_configuration});
+    createApiReference('#app', {configuration:json});
   </script>
 </body>
 </html>
 """
+    )
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(document)
     print(output)
