@@ -2035,11 +2035,14 @@ pub fn a_stream_whose_server_changed_closes_and_pauses_test() -> Nil {
     stop(fake)
   })
   assert open_streams(fake, 1)
+  // The fake records the request before the worker saves its reply. Wait for
+  // that write so it cannot overwrite make_due's change to next_at.
   await(
-    fn() { requests(fake, "events/poll") != [] },
-    "the poll subscription was not polled",
+    fn() { held_sub(scope, "owner", polled.id).next_at > 0 },
+    "the worker did not settle the first poll",
     10_000,
   )
+  assert requests(fake, "events/poll") != []
   set_cell(
     config,
     events_config.Config(
