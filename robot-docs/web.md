@@ -1836,6 +1836,14 @@ client's ordering and recovery obligations, while
 
 ## Board parking and catalog cache
 
+[Board titles](../web/src/lib/tiles/title.ts) read the
+[session records](../web/src/lib/session-records.svelte.ts) directly. The
+[session controller](../web/src/lib/sessions.svelte.ts) updates those records
+and observes chats on open boards. Keep the controller out of the title
+formatter's imports so a [pop-out](../web/src/lib/popouts.svelte.ts) can load
+the board class before the [board collection](../web/src/lib/boards.svelte.ts)
+restores saved boards or creates the first one.
+
 [`hosts.ts`](../web/src/lib/tiles/hosts.ts) keeps up to `prefs.keptBoards`
 recently visited open boards (1-6, defaulting to 3 for the active board plus two
 parked boards, configured under **layout** in **settings**) parked in an

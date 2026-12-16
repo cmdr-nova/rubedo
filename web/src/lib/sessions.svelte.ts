@@ -17,6 +17,7 @@ import { notifications } from './notifications.svelte';
 import { chatName } from './settings/chat-name.svelte';
 import { prefs } from './prefs.svelte';
 import { filterKey, parseQuery } from './session-filter';
+import { sessionRecords } from './session-records.svelte';
 import { boards } from './boards.svelte';
 
 export type Link = 'connecting' | 'online' | 'offline' | 'unauthorized';
@@ -29,7 +30,6 @@ const POLL_MS = { streaming: 60_000, polling: 4000 };
 // One shared summary follow stays live for background notifications.
 // Chat streams and regular list polling still pause while hidden.
 class Sessions {
-  list = $state.raw<Session[]>([]);
   link = $state<Link>('connecting');
   loaded = $state(false);
   streaming = $state(false);
@@ -37,9 +37,6 @@ class Sessions {
   revision = $state(0);
   /** Why the last pin or archive was refused, until the next one. */
   problem = $state('');
-  // Agents a window shows: they are not in the list, which holds only the
-  // sessions a person started, so a window of one keeps its record here.
-  agents = $state.raw(new Map<string, Session>());
   /** The newest usage and history entries each open chat has read, shared with undocked context chips. */
   readings = new SvelteMap<
     string,
@@ -47,12 +44,14 @@ class Sessions {
   >();
   /** The filter every list starts from: the tokens of the `sessionFilter` preference. */
   defaults = $derived(parseQuery(prefs.sessionFilter).filter);
-  byId = $derived(
-    new Map([
-      ...this.agents,
-      ...this.list.map((session): [string, Session] => [session.id, session]),
-    ]),
-  );
+
+  get list() {
+    return sessionRecords.list;
+  }
+
+  get byId() {
+    return sessionRecords.byId;
+  }
 
   recordReading(
     sessionId: string,
@@ -120,9 +119,13 @@ class Sessions {
             preferences: { ...session.preferences, ...saved.preferences },
           }
         : session;
-    this.list = this.list.map(apply);
-    const agent = this.agents.get(saved.id);
-    if (agent) this.agents = new Map(this.agents).set(saved.id, apply(agent));
+    sessionRecords.list = this.list.map(apply);
+    const agent = sessionRecords.agents.get(saved.id);
+    if (agent)
+      sessionRecords.agents = new Map(sessionRecords.agents).set(
+        saved.id,
+        apply(agent),
+      );
     this.revision++;
   }
 
@@ -147,13 +150,13 @@ class Sessions {
       const previous = this.byId;
       for (const session of [...next, ...agents])
         notifications.changed(previous.get(session.id), session);
-      this.list = next;
+      sessionRecords.list = next;
       if (agents.length)
-        this.agents = new Map([
-          ...this.agents,
+        sessionRecords.agents = new Map([
+          ...sessionRecords.agents,
           ...agents.map((session): [string, Session] => [session.id, session]),
         ]);
-      notifications.prune([...next, ...this.agents.values()]);
+      notifications.prune([...next, ...sessionRecords.agents.values()]);
       this.link = 'online';
       this.loaded = true;
       this.revision++;
@@ -227,17 +230,22 @@ class Sessions {
   /** Keeps an agent's record for the window about to show it. */
   adopt(session: Session) {
     if (!this.list.some((listed) => listed.id === session.id))
-      this.agents = new Map(this.agents).set(session.id, session);
+      sessionRecords.agents = new Map(sessionRecords.agents).set(
+        session.id,
+        session,
+      );
   }
 
   /** Brings the kept agents up to date from a read of their family. */
   refreshAgents(family: Session[]) {
-    const changed = family.filter((session) => this.agents.has(session.id));
+    const changed = family.filter((session) =>
+      sessionRecords.agents.has(session.id),
+    );
     for (const session of changed)
-      notifications.changed(this.agents.get(session.id), session);
+      notifications.changed(sessionRecords.agents.get(session.id), session);
     if (changed.length)
-      this.agents = new Map([
-        ...this.agents,
+      sessionRecords.agents = new Map([
+        ...sessionRecords.agents,
         ...changed.map((session): [string, Session] => [session.id, session]),
       ]);
   }
@@ -328,7 +336,7 @@ class Sessions {
     for (const sid of touched) this.#savedAt.set(sid, now);
     this.problem = '';
     const etag = this.byId.get(id)?.configuration_etag;
-    this.list = this.list.map(show);
+    sessionRecords.list = this.list.map(show);
     this.revision++;
     try {
       const validator = etag ?? (await getSession(id)).configuration_etag;
@@ -341,7 +349,7 @@ class Sessions {
       for (const sid of touched) this.#savedAt.set(sid, settled);
       this.applyConfiguration(saved);
     } catch (error) {
-      this.list = this.list.map((session) => {
+      sessionRecords.list = this.list.map((session) => {
         const old = previous.get(session.id);
         return old ? { ...session, preferences: old } : session;
       });
@@ -358,7 +366,7 @@ class Sessions {
 
   #apply(events: CollectionEvent[]) {
     let patched = this.list;
-    let agents = this.agents;
+    let agents = sessionRecords.agents;
     for (const event of events) {
       if (event.type === 'activity') {
         const { session_id: id, status, activity } = event.data;
@@ -400,8 +408,8 @@ class Sessions {
         this.#later();
       }
     }
-    if (patched !== this.list) this.list = patched;
-    if (agents !== this.agents) this.agents = agents;
+    if (patched !== this.list) sessionRecords.list = patched;
+    if (agents !== sessionRecords.agents) sessionRecords.agents = agents;
   }
 }
 

@@ -1,7 +1,7 @@
 import { artifacts } from '../artifacts.svelte';
 import { place } from '../format';
 import { SvelteMap } from 'svelte/reactivity';
-import { sessions } from '../sessions.svelte';
+import { sessionRecords } from '../session-records.svelte';
 import { childrenOf, windows, type Tile } from './tree';
 
 type Shown = { type: string; data: Record<string, unknown> };
@@ -14,7 +14,7 @@ export function windowTitle(window: Shown): string {
   const data = window.data;
   const session =
     typeof data.sessionId === 'string'
-      ? sessions.byId.get(data.sessionId)
+      ? sessionRecords.byId.get(data.sessionId)
       : undefined;
   const name = session?.name || 'untitled session';
   switch (window.type) {

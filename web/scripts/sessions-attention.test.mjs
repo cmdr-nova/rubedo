@@ -144,6 +144,7 @@ test('inactive-board children and older roots stay observed without mounted chat
     './prefs.svelte',
     moduleURL("export const prefs = { sessionFilter: '' };"),
   );
+  await load('session-records.svelte.ts');
   await load('session-filter.ts');
   await load('moods.ts');
   await load('live.svelte.ts');
