@@ -4,7 +4,9 @@
 //// cannot run or times out answers 126, and a caller can route around either
 //// the same way.
 
+import albedo_bytes/term as bytes_term
 import albedo_clock
+import albedo_env
 import albedo_ports
 import gleam/bit_array
 import gleam/bool
@@ -52,7 +54,7 @@ pub fn run_with_environment(
 ) -> #(Int, String) {
   let environment =
     list.map(environment, fn(entry) {
-      #(binary_to_list(entry.0), charlist_to_dynamic(binary_to_list(entry.1)))
+      #(binary_to_list(entry.0), bytes_term.to_dynamic(binary_to_list(entry.1)))
     })
   run_bounded(program, args, stdin, timeout_ms, environment)
 }
@@ -99,10 +101,10 @@ pub fn on_path(name: String) -> Result(String, Nil) {
 /// allowlist is removed by name, because a port's environment adds to the
 /// inherited one rather than replacing it.
 pub fn command_environment() -> List(#(Charlist, Dynamic)) {
-  os_env()
+  albedo_env.raw_env()
   |> list.map(fn(entry) {
     case list.contains(allowed_environment, charlist.to_string(entry.0)) {
-      True -> #(entry.0, charlist_to_dynamic(entry.1))
+      True -> #(entry.0, bytes_term.to_dynamic(entry.1))
       False -> #(entry.0, dynamic.bool(False))
     }
   })
@@ -122,7 +124,7 @@ pub fn exact_environment(
 ) -> PortEnvironment {
   let set =
     list.map(given, fn(entry) {
-      #(binary_to_list(entry.0), charlist_to_dynamic(binary_to_list(entry.1)))
+      #(binary_to_list(entry.0), bytes_term.to_dynamic(binary_to_list(entry.1)))
     })
   let names =
     list.append(
@@ -130,7 +132,7 @@ pub fn exact_environment(
       list.map(keep, binary_to_list),
     )
   let removed =
-    os_env()
+    albedo_env.raw_env()
     |> list.filter(fn(entry) { !list.contains(names, entry.0) })
     |> list.map(fn(entry) { #(entry.0, dynamic.bool(False)) })
   list.append(removed, set)
@@ -235,14 +237,8 @@ fn capped(size: Int, cap: Option(Int), data: BitArray) -> #(BitArray, Int) {
 @external(erlang, "gleam_stdlib", "identity")
 fn unchecked_text(bytes: BitArray) -> String
 
-@external(erlang, "os", "env")
-fn os_env() -> List(#(Charlist, Charlist))
-
 @external(erlang, "erlang", "binary_to_list")
 fn binary_to_list(text: String) -> Charlist
 
 @external(erlang, "filelib", "is_file")
 fn is_file(path: String) -> Bool
-
-@external(erlang, "gleam_stdlib", "identity")
-fn charlist_to_dynamic(value: Charlist) -> Dynamic

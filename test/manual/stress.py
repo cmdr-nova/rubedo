@@ -12,10 +12,13 @@ With no command it runs the Python e2e suite. It exits with the command's code.
 import hashlib
 import multiprocessing
 import os
-import subprocess
 import sys
 import tempfile
 from multiprocessing.synchronize import Event
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import subproc
 
 BLOCK = b"x" * 1_048_576
 
@@ -43,7 +46,7 @@ def main(command: list[str]) -> int:
     for process in load:
         process.start()
     try:
-        return subprocess.run(  # noqa: S603
+        return subproc.run(
             command
             or [sys.executable, "-m", "pytest", "-n", "auto", "e2e", "extensions"],
             check=False,

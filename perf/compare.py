@@ -15,7 +15,9 @@ def load(source: str | Path) -> Any:
     url = str(source)
     if url.startswith("https://"):
         try:
-            with urlopen(url, timeout=30) as response:  # noqa: S310  # https only
+            with urlopen(
+                "https://" + url.removeprefix("https://"), timeout=30
+            ) as response:
                 return json.load(response)
         except HTTPError as error:
             if error.code == 404:

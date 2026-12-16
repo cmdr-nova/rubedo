@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import subproc
 from harness import Albedo, Provider, fresh_prompt, python, text
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -126,8 +127,8 @@ def test_a_paired_browser_shows_an_artifact_with_its_files() -> None:
             assert result["status"] == "ok", result
             return json.loads(result["output"])
 
-        browser = subprocess.Popen(  # noqa: S603
-            ["node", str(ROOT / "test/manual/artifact-frame/paired.mjs")],  # noqa: S607
+        browser = subproc.popen(
+            ["node", str(ROOT / "test/manual/artifact-frame/paired.mjs")],
             cwd=ROOT,
             env={
                 **app.env,

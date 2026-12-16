@@ -603,14 +603,18 @@ func removeLaunchdPlist(ctx context.Context, unit loginservice.DaemonUnit, origi
 	if err = os.Remove(unit.Path()); err != nil {
 		return "", err
 	}
-	after, observeErr := unit.Observe(ctx)
-	if observeErr != nil {
-		return "file removed; final registration state unknown", nil //nolint:nilerr // plist is already removed; post-removal observation is advisory
+	return describePostRemoval(ctx, unit), nil
+}
+
+func describePostRemoval(ctx context.Context, unit loginservice.DaemonUnit) string {
+	after, err := unit.Observe(ctx)
+	if err != nil {
+		return "file removed; final registration state unknown"
 	}
 	if after.Launchd != nil && after.Launchd.Loaded {
-		return "file removed; registration has reappeared; no further mutation performed", nil
+		return "file removed; registration has reappeared; no further mutation performed"
 	}
-	return "removed daemon registration and unchanged service file; next albedo starts standalone", nil
+	return "removed daemon registration and unchanged service file; next albedo starts standalone"
 }
 
 // finishLaunchdRemoval boots out this CLI's agent that launchd still holds

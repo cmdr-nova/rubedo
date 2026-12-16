@@ -83,6 +83,27 @@ class _Handler(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
         return self.do_open(partial(HTTPSConnection, route=self.route), req)
 
 
+def http_request(
+    url: str,
+    *,
+    data: bytes | None = None,
+    headers: dict[str, str] | None = None,
+    method: str | None = None,
+) -> urllib.request.Request:
+    """Build an HTTP/HTTPS Request after enforcing an http(s) scheme."""
+    scheme, sep, rest = url.partition("://")
+    lower = scheme.lower()
+    if sep and lower == "https":
+        return urllib.request.Request(
+            "https://" + rest, data=data, headers=headers or {}, method=method
+        )
+    if sep and lower == "http":
+        return urllib.request.Request(
+            "http://" + rest, data=data, headers=headers or {}, method=method
+        )
+    raise ValueError(f"unsupported URL scheme: {url}")
+
+
 def urlopen(
     request: urllib.request.Request, route: Route | None, timeout: float
 ) -> http.client.HTTPResponse:

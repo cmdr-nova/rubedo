@@ -12,6 +12,7 @@
 //// above its numbers.
 
 import albedo/history/conversation
+import albedo/support/poll
 import albedo/support/store_fixture
 import albedo/transfer/transfer_pair.{type Daemon}
 import albedo/transfer/transfers.{type Status, Active, Importing, Ready, Refusal}
@@ -20,7 +21,6 @@ import albedo_property
 import albedo_sdk/store
 import albedo_sqlite
 import gleam/dynamic/decode
-import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
@@ -228,28 +228,28 @@ fn outcome(target: Daemon, id: String, expected: State) -> State {
 }
 
 fn wait(target: Daemon, id: String, expected: State, tries: Int) -> State {
-  let assert Ok(status) = transfers.status(target.ledger, target.home, id)
-  let reached = case status {
-    transfers.Status(state: Active, ..) -> Some(Live)
-    transfers.Status(state: Importing, error: Some(_), ..)
-      if expected == Stopped
-    -> Some(Stopped)
-    _ -> None
-  }
-  case reached, tries {
-    Some(state), _ -> {
+  let found =
+    poll.until(tries * 5, 5, fn() {
+      let assert Ok(status) = transfers.status(target.ledger, target.home, id)
+      case status {
+        transfers.Status(state: Active, ..) -> Ok(Live)
+        transfers.Status(state: Importing, error: Some(_), ..)
+          if expected == Stopped
+        -> Ok(Stopped)
+        _ -> Error(Nil)
+      }
+    })
+  case found {
+    Ok(state) -> {
       assert state == expected
       state
     }
-    None, 0 ->
+    Error(Nil) -> {
+      let assert Ok(status) = transfers.status(target.ledger, target.home, id)
       panic as {
         "the import did not reach the expected state: "
         <> string.inspect(#(expected, status))
       }
-    None, _ -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for transfer activation state.
-      process.sleep(5)
-      wait(target, id, expected, tries - 1)
     }
   }
 }

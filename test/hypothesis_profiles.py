@@ -59,7 +59,7 @@ def _load() -> str:
         profile = "discovery"
         # What `pytest --hypothesis-seed` sets. Hypothesis reads no seed from
         # the environment, and a forced seed skips the example database.
-        setattr(core, "global_force_seed", int(seed))  # noqa: B010
+        core.__dict__["global_force_seed"] = int(seed)
     else:
         raise ValueError(
             "ALBEDO_PROPERTY_SEED must be unset, 'random', or a non-negative integer"

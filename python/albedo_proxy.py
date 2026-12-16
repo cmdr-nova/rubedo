@@ -24,13 +24,17 @@ class Route(NamedTuple):
     @classmethod
     def parse(cls, value: object) -> Route | None:
         """The route the daemon encoded: null for direct, else {"url": ...}."""
-        if value is None:
-            return None
-        if not isinstance(value, Mapping):
-            raise ValueError("invalid outbound proxy route")  # noqa: TRY004 -- callers catch ValueError for invalid route JSON.
-        raw_url = value.get("url")
-        if not isinstance(raw_url, str):
-            raise ValueError("invalid outbound proxy route")  # noqa: TRY004 -- callers catch ValueError for invalid route JSON.
+        match value:
+            case None:
+                return None
+            case Mapping():
+                match value.get("url"):
+                    case str() as raw_url:
+                        pass
+                    case _:
+                        raise ValueError("invalid outbound proxy route")
+            case _:
+                raise ValueError("invalid outbound proxy route")
         try:
             url = urllib.parse.urlsplit(raw_url)
             host, port = url.hostname or "", url.port or 0
@@ -127,7 +131,7 @@ async def open_connection(
                 host, port, ssl=tls or None, limit=limit
             )
         sock = await asyncio.to_thread(open_socket, host, port, route, timeout)
-        sock.setblocking(False)  # noqa: FBT003
+        sock.settimeout(0.0)
         return await asyncio.open_connection(
             sock=sock,
             ssl=tls or None,

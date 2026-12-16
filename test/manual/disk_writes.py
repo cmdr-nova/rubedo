@@ -16,10 +16,12 @@ import ctypes
 import json
 import os
 import struct
-import subprocess
 import sys
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import subproc
 
 RUSAGE_INFO_V2 = 2
 # rusage_info_v2: ri_diskio_byteswritten follows 18 uint64 fields and the uuid.
@@ -38,8 +40,8 @@ def tree(daemon: int) -> dict[int, str]:
     """The daemon and its descendants, as pid to command."""
     rows = [
         line.strip().split(None, 2)
-        for line in subprocess.check_output(
-            ["ps", "-axo", "pid=,ppid=,comm="],  # noqa: S607
+        for line in subproc.check_output(
+            ["ps", "-axo", "pid=,ppid=,comm="],
             text=True,
         ).splitlines()
     ]

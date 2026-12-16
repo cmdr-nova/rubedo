@@ -239,7 +239,7 @@ func runRootCommand(cmd *cobra.Command, deps Dependencies, flags rootPromptFlags
 		Workspace:     deps.Workspace,
 		Model:         flags.model,
 		Persona:       flags.persona,
-		CyberAccess:   access,
+		CyberAccess:   access.value,
 		Timeout:       flags.timeout,
 		ContextWindow: window,
 	})
@@ -347,24 +347,28 @@ func newOpen(deps Dependencies) *cobra.Command {
 		if len(args) > 0 {
 			workspace = args[0]
 		}
-		return open(cmd, deps, app.OpenOptions{Workspace: workspace, Fresh: true, CyberAccess: access})
+		return open(cmd, deps, app.OpenOptions{Workspace: workspace, Fresh: true, CyberAccess: access.value})
 	}}
 	command.Flags().StringVar(&cyberAccess, "cyber-access", "", "standard uses the normal session access mode. daybreak_blue requires an eligible account and model.")
 	return command
 }
 
+type cyberAccessFlag struct {
+	value *string
+}
+
 // parseCyberAccess validates before any connection or session side effect.
-func parseCyberAccess(cmd *cobra.Command, raw string) (*string, error) {
+func parseCyberAccess(cmd *cobra.Command, raw string) (cyberAccessFlag, error) {
 	if !cmd.Flags().Changed("cyber-access") {
-		return nil, nil //nolint:nilnil // nil *string means --cyber-access was not passed (distinct from "" for standard)
+		return cyberAccessFlag{}, nil
 	}
 	switch raw {
 	case "standard":
-		return new(""), nil
+		return cyberAccessFlag{value: new("")}, nil
 	case "daybreak_blue":
-		return new(raw), nil
+		return cyberAccessFlag{value: new(raw)}, nil
 	default:
-		return nil, errors.New("--cyber-access must be daybreak_blue or standard")
+		return cyberAccessFlag{}, errors.New("--cyber-access must be daybreak_blue or standard")
 	}
 }
 

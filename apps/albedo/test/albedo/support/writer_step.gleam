@@ -7,6 +7,7 @@
 //// Each gate is its own coordinator. Test modules run in parallel, so a gate
 //// is never found by a registered name: two held at once would collide.
 
+import albedo/support/poll
 import albedo_clock
 import albedo_process
 import albedo_sdk/store.{type Store}
@@ -88,17 +89,16 @@ pub fn await_message(store: Store, timeout_ms: Int) -> Nil {
 }
 
 fn await_message_loop(owner: Pid, deadline: Int) -> Nil {
-  case messages(owner) {
-    [_, ..] -> Nil
-    [] ->
-      case albedo_clock.monotonic_ms() < deadline {
-        True -> {
-          // nolint: albedo_test_sleep -- Polling interval waiting for writer mailbox message.
-          process.sleep(5)
-          await_message_loop(owner, deadline)
-        }
-        False -> panic as "writer never received a queued message"
+  let arrived =
+    poll.eventually_by(deadline, 5, fn() {
+      case messages(owner) {
+        [_, ..] -> True
+        [] -> False
       }
+    })
+  case arrived {
+    True -> Nil
+    False -> panic as "writer never received a queued message"
   }
 }
 
@@ -153,21 +153,20 @@ fn wait_for(
   wanted: fn(String) -> Bool,
   deadline: Int,
 ) -> List(String) {
-  let queued = list.flat_map(messages(store.owner(store)), run_names)
-  case list.any(queued, wanted) {
-    True -> queued
-    False ->
-      case albedo_clock.monotonic_ms() < deadline {
-        True -> {
-          // nolint: albedo_test_sleep -- Polling interval in writer_step wait_for loop.
-          process.sleep(5)
-          wait_for(store, wanted, deadline)
-        }
-        False ->
-          panic as {
-            "never queued; the writer holds " <> string.inspect(queued)
-          }
+  let found =
+    poll.until_deadline(deadline, 5, fn() {
+      let queued = list.flat_map(messages(store.owner(store)), run_names)
+      case list.any(queued, wanted) {
+        True -> Ok(queued)
+        False -> Error(Nil)
       }
+    })
+  case found {
+    Ok(queued) -> queued
+    Error(Nil) -> {
+      let queued = list.flat_map(messages(store.owner(store)), run_names)
+      panic as { "never queued; the writer holds " <> string.inspect(queued) }
+    }
   }
 }
 

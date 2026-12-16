@@ -7,6 +7,7 @@ interrupted generation automatically. Files are published without replacement.
 import asyncio
 import base64
 import binascii
+import contextlib
 import os
 import re
 import stat
@@ -363,12 +364,12 @@ class Imagegen:
         except asyncio.CancelledError:
             # Host workers outlive a Python cell unless explicitly cancelled.
             # A cancelled accepted request has an unknown outcome; never replay.
-            try:  # noqa: SIM105
+            with contextlib.suppress(
+                HostError, OSError, RuntimeError, TimeoutError, asyncio.CancelledError
+            ):
                 await asyncio.wait_for(
                     self._host("imagegen.cancel", {"call_id": call_id}), timeout=5
                 )
-            except Exception, asyncio.CancelledError:  # noqa: BLE001, S110 -- best-effort cancel preserves original cancellation
-                pass  # Preserve the original cancellation even if the host is gone.
             print(
                 "Image generation cancelled; upstream outcome may be unknown. "
                 "Do not automatically retry."

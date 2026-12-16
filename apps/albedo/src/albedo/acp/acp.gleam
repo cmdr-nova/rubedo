@@ -148,13 +148,9 @@ fn create_key(path: String) -> Result(BitArray, String) {
   let key = crypto.strong_random_bytes(32)
   let temporary =
     path <> ".tmp." <> int.to_string(albedo_process.unique_positive_integer())
-  let written = case open_file(temporary, [Write, Raw, Binary, Exclusive]) {
-    Ok(device) -> write_key_file(temporary, device, key)
-    Error(_) -> False
-  }
-  let outcome = case written {
-    False -> Error("ACP fingerprint key cannot be created")
-    True ->
+  let outcome = case albedo_file.create_private_synced(temporary, key) {
+    Error(_) -> Error("ACP fingerprint key cannot be created")
+    Ok(Nil) ->
       case albedo_file.make_link(temporary, path) {
         Ok(Nil) -> Ok(key)
         Error(albedo_file.WriteError(reason:)) ->
@@ -168,21 +164,6 @@ fn create_key(path: String) -> Result(BitArray, String) {
   outcome
 }
 
-fn write_key_file(temporary: String, device: Device, key: BitArray) -> Bool {
-  case albedo_file.change_mode(temporary, 0o600) {
-    Error(_) -> {
-      let _closed = close_file(device)
-      False
-    }
-    Ok(Nil) -> {
-      let wrote = write_file(device, key) == file_ok()
-      let _synced = sync_file(device)
-      let closed = close_file(device) == file_ok()
-      wrote && closed
-    }
-  }
-}
-
 fn existing_key(path: String) -> Result(BitArray, String) {
   case albedo_file.read(path) {
     Ok(key) ->
@@ -193,32 +174,6 @@ fn existing_key(path: String) -> Result(BitArray, String) {
     Error(Nil) -> Error("ACP fingerprint key is unreadable")
   }
 }
-
-fn file_ok() -> Dynamic {
-  atom.to_dynamic(atom.create("ok"))
-}
-
-type Device
-
-/// `file:open` modes, as Erlang atoms.
-type FileOption {
-  Write
-  Raw
-  Binary
-  Exclusive
-}
-
-@external(erlang, "file", "open")
-fn open_file(path: String, modes: List(FileOption)) -> Result(Device, Dynamic)
-
-@external(erlang, "file", "write")
-fn write_file(device: Device, bytes: BitArray) -> Dynamic
-
-@external(erlang, "file", "sync")
-fn sync_file(device: Device) -> Dynamic
-
-@external(erlang, "file", "close")
-fn close_file(device: Device) -> Dynamic
 
 /// Why a server list cannot be an overlay; `Conflict` is a 409.
 pub type Rejection {

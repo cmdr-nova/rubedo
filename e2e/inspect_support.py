@@ -8,6 +8,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import subproc
+
 
 def inspection_node(home: Path, pid: int) -> str:
     """Find the newest matching announcement, scanning backwards in bounded blocks."""
@@ -36,8 +38,8 @@ class Inspection:
         self.app = app
         self.module = source.stem if source is not None else None
         if source is not None:
-            result = subprocess.run(  # noqa: S603
-                ["erlc", "-Werror", "-o", str(app.root), str(source)],  # noqa: S607
+            result = subproc.run(
+                ["erlc", "-Werror", "-o", str(app.root), str(source)],
                 capture_output=True,
                 text=True,
                 timeout=30,
@@ -71,8 +73,8 @@ class Inspection:
                 f"_ -> ok end, "
             )
         try:
-            result = subprocess.run(  # noqa: S603
-                [  # noqa: S607
+            result = subproc.run(
+                [
                     "erl",
                     "+S",
                     "2:2",

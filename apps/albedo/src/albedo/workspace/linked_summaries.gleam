@@ -21,6 +21,7 @@
 import albedo/runtime
 import albedo_clock
 import albedo_env/log
+import albedo_process
 import albedo_protect
 import albedo_sdk/extension.{type LinkedRecipient}
 import gleam/bool
@@ -100,8 +101,7 @@ fn run_all(
     collect(answers, watched, list.length(tasks), deadline, dict.new())
   // A guardian still running holds a helper past the deadline: killing it
   // kills its linked helpers. One that already finished ignores the kill.
-  // nolint: albedo_process_kill -- Kills unlinked guardian process after deadline.
-  process.kill(guardian)
+  albedo_process.unlink_and_kill(guardian)
   process.demonitor_process(watched)
   list.index_map(tasks, fn(task, index) { #(index, task.0) })
   |> list.filter_map(fn(task) {
@@ -228,8 +228,7 @@ fn watch(
         _, _ -> watch(selector, helpers, answers)
       }
     CallerGone -> {
-      // nolint: albedo_process_kill -- Self-kill propagates exit to linked summary helpers.
-      process.kill(process.self())
+      albedo_process.kill_self()
     }
   }
 }

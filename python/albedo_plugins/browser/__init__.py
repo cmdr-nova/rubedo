@@ -13,8 +13,8 @@ never drives a browser does not hold it.
 
 # Cache top-level modules before the kernel replaces its startup sys.path entry.
 # The browser package keeps its own search path for its lazy submodules.
-import albedo_hook  # noqa: F401
-import albedo_ws  # noqa: F401
+import albedo_hook as albedo_hook
+import albedo_ws as albedo_ws
 from albedo_plugins.browser.api import (
     BrowserApi as BrowserApi,
 )

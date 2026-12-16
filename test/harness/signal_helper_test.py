@@ -15,6 +15,8 @@ import sys
 from pathlib import Path
 from typing import Any, Self
 
+import subproc
+
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = str(ROOT / "python" / "albedo_signal.py")
 SLEEPER = "import time\nwhile True: time.sleep(1)"
@@ -26,7 +28,7 @@ class Helper:
     def __enter__(self) -> Self:
         self.stack = contextlib.ExitStack()
         try:
-            self.helper = subprocess.Popen(  # noqa: S603
+            self.helper = subproc.popen(
                 [sys.executable, "-u", HELPER, "--serve"],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
@@ -67,9 +69,7 @@ class Helper:
 def test_concurrent_stops_are_answered_by_the_same_helper() -> None:
     with Helper() as case:
         children = [
-            subprocess.Popen(  # noqa: S603
-                [sys.executable, "-c", SLEEPER], start_new_session=True
-            )
+            subproc.popen([sys.executable, "-c", SLEEPER], start_new_session=True)
             for _ in range(8)
         ]
         case.stack.callback(lambda: [c.kill() for c in children])

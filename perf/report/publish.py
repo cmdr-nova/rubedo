@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -20,10 +21,13 @@ from typing import Any
 from records import SITE, SITE_URL, Repo, http, run_url
 from render import SCANNER, build_site, read_result, summary
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "test"))
+import subproc
+
 
 def committed_at(commit: str) -> str:
-    return subprocess.check_output(  # noqa: S603  # fixed git metadata query
-        ["git", "show", "-s", "--format=%cI", commit],  # noqa: S607  # git from PATH
+    return subproc.check_output(
+        ["git", "show", "-s", "--format=%cI", commit],
         text=True,
     ).strip()
 
@@ -51,8 +55,8 @@ def should_deploy(event: str, ref: str, served: str | None, built: str) -> bool:
 
 def deploy(directory: str | Path, password: str) -> None:
     try:
-        deployment = subprocess.run(  # noqa: S603  # fixed wispctl deploy
-            [  # noqa: S607  # wispctl from nix shell PATH
+        deployment = subproc.run(
+            [
                 "wispctl",
                 "deploy",
                 "okami.mom",

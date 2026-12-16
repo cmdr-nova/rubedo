@@ -21,7 +21,7 @@ _ASSETS = frozendict(
 
 def latest_release() -> str:
     releases = "https://github.com/astral-sh/uv/releases"
-    request = Request(f"{releases}/latest", method="HEAD")  # noqa: S310  # fixed GitHub HTTPS URL
+    request = Request("https://github.com/astral-sh/uv/releases/latest", method="HEAD")
     with urlopen(request, timeout=15) as response:  # noqa: S310  # fixed GitHub HTTPS URL
         tag = response.geturl().removeprefix(f"{releases}/tag/")
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", tag):

@@ -60,7 +60,7 @@ func (s Service) manager(ctx context.Context, args ...string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, name, args...).CombinedOutput() //nolint:gosec // G204: invokes systemctl/launchctl (or test override)
+	output, err := serviceCommand(ctx, name, args...).CombinedOutput()
 	if err != nil {
 		return string(output), fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(output)))
 	}
@@ -260,9 +260,14 @@ func LingerNote(ctx context.Context) string {
 	if runtime.GOOS != "linux" {
 		return ""
 	}
-	output, err := exec.CommandContext(ctx, "loginctl", "show-user", strconv.Itoa(os.Getuid()), "--property=Linger", "--value").Output() //nolint:gosec // G204: queries systemd linger state for current uid
+	output, err := serviceCommand(ctx, "loginctl", "show-user", strconv.Itoa(os.Getuid()), "--property=Linger", "--value").Output()
 	if err != nil || strings.TrimSpace(string(output)) != "yes" {
 		return "To start the user service at boot and keep it available after you log out, run loginctl enable-linger.\n"
 	}
 	return ""
+}
+
+func serviceCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
+	//nolint:gosec // G204: invokes fixed service-manager CLI (or ALBEDO_* test override)
+	return exec.CommandContext(ctx, name, args...)
 }

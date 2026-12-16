@@ -41,26 +41,40 @@ type graphics struct {
 	hint string
 }
 
+type tmuxProbe struct {
+	clientTerm  func() string
+	passthrough func() string
+}
+
 var terminalGraphics = sync.OnceValue(func() graphics {
-	return detectGraphics(os.Getenv, func(args ...string) string {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		//nolint:gosec // G204: invokes tmux with fixed query flags from detectGraphics.
-		out, _ := exec.CommandContext(ctx, "tmux", args...).Output()
+	run := func(cmd *exec.Cmd) string {
+		out, _ := cmd.Output()
 		return strings.TrimSpace(string(out))
+	}
+	return detectGraphics(os.Getenv, tmuxProbe{
+		clientTerm: func() string {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			return run(exec.CommandContext(ctx, "tmux", "display-message", "-p", "#{client_termname}"))
+		},
+		passthrough: func() string {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			return run(exec.CommandContext(ctx, "tmux", "show-options", "-gv", "allow-passthrough"))
+		},
 	})
 })
 
 // detectGraphics reads the terminal from the environment, and through tmux
 // the terminal of the client attached to it.
-func detectGraphics(getenv func(string) string, tmux func(args ...string) string) graphics {
+func detectGraphics(getenv func(string) string, tmux tmuxProbe) graphics {
 	if getenv("TMUX") == "" {
 		return graphics{supported: placeholderTerminal(getenv("TERM"), getenv("TERM_PROGRAM")) || getenv("KITTY_WINDOW_ID") != ""}
 	}
-	if !placeholderTerminal(tmux("display-message", "-p", "#{client_termname}"), "") {
+	if !placeholderTerminal(tmux.clientTerm(), "") {
 		return graphics{}
 	}
-	switch tmux("show-options", "-gv", "allow-passthrough") {
+	switch tmux.passthrough() {
 	case "on", "all":
 		return graphics{supported: true, wrapped: true}
 	}

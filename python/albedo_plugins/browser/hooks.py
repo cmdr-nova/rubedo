@@ -7,6 +7,7 @@ from contextlib import AbstractContextManager, nullcontext
 lazy import uuid
 lazy from urllib.parse import urlsplit
 
+from albedo_api import HostError
 lazy from albedo_plugins.browser.session import Browser
 
 type Host = Callable[[str, dict[str, object]], Awaitable[object]]
@@ -74,9 +75,7 @@ async def _announce(arguments: dict[str, object]) -> bool:
         return False
     try:
         await asyncio.wait_for(call("browser.register", arguments), CALL_TIMEOUT)
-    except asyncio.CancelledError:
-        raise
-    except BaseException:  # noqa: BLE001 -- best-effort browser registration; cancellation re-raised above
+    except HostError, OSError, RuntimeError, TimeoutError:
         return False
     return True
 
@@ -109,9 +108,7 @@ async def unregister(browser: Browser) -> None:
         await asyncio.wait_for(
             call("browser.unregister", {"id": view_id}), CALL_TIMEOUT
         )
-    except asyncio.CancelledError:
-        raise
-    except BaseException:  # noqa: BLE001 -- best-effort browser unregistration; cancellation re-raised above
+    except HostError, OSError, RuntimeError, TimeoutError:
         return
 
 

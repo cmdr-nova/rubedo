@@ -10,9 +10,9 @@ bot, routes its lines to the session, and brings it back after a restart."""
 
 import json
 import re
-import time
 from typing import Any
 
+import wait
 from discord_fake_support import FakeDiscord
 from harness import Albedo, Provider, Reply, python, text
 
@@ -85,10 +85,14 @@ class Bot:
         return bot
 
     def wait_state(self, state: str) -> None:
-        deadline = time.monotonic() + 30
-        while (bot := self.bot())["state"] != state:
-            assert time.monotonic() < deadline, f"never {state}: {bot}"
-            time.sleep(0.1)  # noqa: AL030 -- poll interval waiting for bot state
+        last: dict[str, Any] = {}
+
+        def ready() -> bool:
+            nonlocal last
+            last = self.bot()
+            return last["state"] == state
+
+        wait.wait_until(ready, 30, lambda: f"never {state}: {last}", interval=0.1)
 
     def bot(self) -> dict[str, Any]:
         with self.app.api(self.route) as response:
@@ -98,16 +102,21 @@ class Bot:
         return [entry["request"] for entry in self.provider.requests]
 
     def wait_for_input(self, marker: str) -> str:
-        deadline = time.monotonic() + 45
-        while time.monotonic() < deadline:
+        def found() -> str | None:
             for request in self.requests():
                 last = visible(request["input"][-1])
                 if marker == "reveal checked" and "function_call_output" in last:
                     assert marker in last, last
                 if marker in last:
                     return last
-            time.sleep(0.1)  # noqa: AL030 -- poll interval waiting for provider request
-        raise AssertionError(f"missing {marker}: {visible(self.requests())[-1500:]}")
+            return None
+
+        return wait.wait_until(
+            found,
+            45,
+            lambda: f"missing {marker}: {visible(self.requests())[-1500:]}",
+            interval=0.1,
+        )
 
     def ping(self, sent_before: int) -> None:
         """The owner's DM wakes the session, and its cell's reply, with a file,

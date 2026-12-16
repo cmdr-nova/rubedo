@@ -11,7 +11,7 @@ import pickle
 import sys
 import tempfile
 from pathlib import Path
-from typing import Self
+from typing import Any, Self
 
 import pytest
 
@@ -58,11 +58,15 @@ class Saved:
         return albedo_state.load_state(self.path, {}, {}, albedo_cells.restore_kernel)
 
 
+def _read_pickle(path: Path) -> Any:
+    return pickle.loads(path.read_bytes())  # noqa: S301
+
+
 def test_snapshot_identifies_the_writer_and_legacy_snapshots_restore() -> None:
     with Saved() as fixture:
         path = Path(fixture.path)
         albedo_state.save_state(fixture.path, {"value": complex(3, 4)}, {}, set())
-        saved = pickle.loads(path.read_bytes())  # noqa: S301
+        saved = _read_pickle(path)
         assert saved.pop("writer_python") == sys.implementation.cache_tag
         path.write_bytes(pickle.dumps(saved))
         namespace = {}
@@ -88,7 +92,7 @@ def test_custom_plugin_value_requires_a_matching_writer() -> None:
             == []
         )
         assert seen == [value]
-        saved = pickle.loads(path.read_bytes())  # noqa: S301
+        saved = _read_pickle(path)
         saved["writer_python"] = "cpython-foreign"
         path.write_bytes(pickle.dumps(saved))
         assert "error" in albedo_state.load_state(fixture.path, {}, {}, restore_kernel)
@@ -98,7 +102,7 @@ def test_custom_plugin_value_requires_a_matching_writer() -> None:
 def test_checkpoint_waits_for_a_failed_original_copy() -> None:
     with Saved() as fixture:
         path = Path(fixture.path)
-        saved = pickle.loads(path.read_bytes())  # noqa: S301
+        saved = _read_pickle(path)
         del saved["writer_python"]
         original = pickle.dumps(saved)
         path.write_bytes(original)
@@ -112,10 +116,7 @@ def test_checkpoint_waits_for_a_failed_original_copy() -> None:
         assert "error" not in albedo_state.save_state(fixture.path, {}, {}, set())
         (copy,) = archive.glob("*.state")
         assert copy.read_bytes() == original
-        assert (
-            pickle.loads(path.read_bytes())["writer_python"]  # noqa: S301
-            == sys.implementation.cache_tag
-        )
+        assert _read_pickle(path)["writer_python"] == sys.implementation.cache_tag
 
 
 def test_a_complete_restore_reports_nothing_lost() -> None:

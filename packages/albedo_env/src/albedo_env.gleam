@@ -50,6 +50,11 @@ pub fn all() -> List(#(String, String)) {
   })
 }
 
+/// Every environment variable currently set in the VM, as raw Erlang charlists.
+pub fn raw_env() -> List(#(Charlist, Charlist)) {
+  os_env()
+}
+
 /// The OS process identifier of the running BEAM VM, as decimal text.
 pub fn os_pid() -> String {
   charlist.to_string(erlang_os_getpid())

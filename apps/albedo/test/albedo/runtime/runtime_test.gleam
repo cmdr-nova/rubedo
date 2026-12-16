@@ -11,6 +11,7 @@ import albedo/runtime/copy_support
 import albedo/runtime/state as runtime_state
 import albedo/session
 import albedo/session/session_fixture
+import albedo/support/poll
 import albedo/support/scratch
 import albedo_clock
 import albedo_property
@@ -50,43 +51,45 @@ fn kernel_memory(session: runtime.Session) -> Int {
 /// a message that wakes the driver cannot land between the check and the
 /// size.
 fn settled_memory(kernel: process.Pid, deadline: Int) -> Int {
-  let sample =
-    process_info(kernel, [
-      atom.create("status"),
-      atom.create("current_function"),
-      atom.create("message_queue_len"),
-      atom.create("memory"),
-    ])
-  let settled = case
-    decode.run(sample, decode.list(decode.at([1], decode.dynamic)))
-  {
-    Ok([status, function, queue, memory]) ->
-      case
-        status == atom.to_dynamic(atom.create("waiting"))
-        && function
-        == as_dynamic(#(
-          atom.create("albedo@kernel@driver"),
-          atom.create("loop"),
-          1,
-        ))
-        && queue == as_dynamic(0)
-      {
-        True -> decode.run(memory, decode.int) |> result.replace_error(Nil)
-        False -> Error(Nil)
-      }
-    _ -> Error(Nil)
+  let probe = fn() {
+    let sample =
+      process_info(kernel, [
+        atom.create("status"),
+        atom.create("current_function"),
+        atom.create("message_queue_len"),
+        atom.create("memory"),
+      ])
+    case decode.run(sample, decode.list(decode.at([1], decode.dynamic))) {
+      Ok([status, function, queue, memory]) ->
+        case
+          status == atom.to_dynamic(atom.create("waiting"))
+          && function
+          == as_dynamic(#(
+            atom.create("albedo@kernel@driver"),
+            atom.create("loop"),
+            1,
+          ))
+          && queue == as_dynamic(0)
+        {
+          True -> decode.run(memory, decode.int) |> result.replace_error(Nil)
+          False -> Error(Nil)
+        }
+      _ -> Error(Nil)
+    }
   }
-  case settled {
+  case poll.until_deadline(deadline, 10, probe) {
     Ok(bytes) -> bytes
     Error(Nil) ->
-      case now_ms() < deadline {
-        True -> {
-          // nolint: albedo_test_sleep -- Polling interval waiting for kernel memory reading to settle.
-          process.sleep(10)
-          settled_memory(kernel, deadline)
-        }
-        False ->
-          panic as { "kernel driver never settled: " <> string.inspect(sample) }
+      panic as {
+        "kernel driver never settled: "
+        <> string.inspect(
+          process_info(kernel, [
+            atom.create("status"),
+            atom.create("current_function"),
+            atom.create("message_queue_len"),
+            atom.create("memory"),
+          ]),
+        )
       }
   }
 }
@@ -264,22 +267,21 @@ fn suspended(owner: process.Pid, body: fn() -> a) -> a {
 
 /// Waits for the suspended store owner to have a query queued.
 fn await_store_query(owner: process.Pid, deadline: Int) -> Nil {
-  let queued =
-    decode.run(
-      process_info(owner, [atom.create("message_queue_len")]),
-      decode.at([0, 1], decode.int),
-    )
-  case queued {
-    Ok(length) if length > 0 -> Nil
-    _ ->
-      case now_ms() < deadline {
-        True -> {
-          // nolint: albedo_test_sleep -- Polling interval waiting for store owner mailbox to receive query.
-          process.sleep(10)
-          await_store_query(owner, deadline)
-        }
-        False -> panic as "the catalog did not query the store"
+  let found =
+    poll.eventually_by(deadline, 10, fn() {
+      case
+        decode.run(
+          process_info(owner, [atom.create("message_queue_len")]),
+          decode.at([0, 1], decode.int),
+        )
+      {
+        Ok(length) if length > 0 -> True
+        _ -> False
       }
+    })
+  case found {
+    True -> Nil
+    False -> panic as "the catalog did not query the store"
   }
 }
 

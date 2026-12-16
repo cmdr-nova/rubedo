@@ -2,7 +2,7 @@
 `checklist.*` host route (extensions/checklist/src/albedo_ext_checklist)."""
 
 from dataclasses import dataclass
-from typing import TypedDict, cast
+from typing import TypedDict
 
 from albedo_api import Host, PythonApi
 
@@ -28,28 +28,45 @@ class ChecklistItem(TypedDict):
     created_at: str
 
 
+def _as_item(raw: object) -> ChecklistItem:
+    match raw:
+        case {
+            "id": int() as item_id,
+            "text": str() as text,
+            "done": bool() as done,
+            "created_at": str() as created_at,
+        } if not isinstance(item_id, bool):
+            return {
+                "id": item_id,
+                "text": text,
+                "done": done,
+                "created_at": created_at,
+            }
+        case _:
+            raise TypeError(f"invalid checklist item from host: {raw!r}")
+
+
 class Checklist:
     """Session checklist. Items are dicts with id, text, done, and
     created_at."""
 
     async def add(self, text: str) -> ChecklistItem:
         """Add an open item; returns it with its id."""
-        return cast(  # noqa: AL027 -- host RPC returns ChecklistItem
-            "ChecklistItem", await _host()("checklist.add", {"text": text})
-        )
+        return _as_item(await _host()("checklist.add", {"text": text}))
 
     async def items(self) -> list[ChecklistItem]:
         """Session checklist items, open ones first."""
-        return cast(  # noqa: AL027 -- host RPC returns list[ChecklistItem]
-            "list[ChecklistItem]", await _host()("checklist.items", {})
-        )
+        raw = await _host()("checklist.items", {})
+        if not isinstance(raw, list):
+            raise TypeError(
+                f"expected list from checklist.items, got {type(raw).__name__}"
+            )
+        return [_as_item(item) for item in raw]
 
     async def check(self, id: int) -> ChecklistItem:
         """Check off one of this session's items once it is done. Only the
         50 most recently checked items are kept."""
-        return cast(  # noqa: AL027 -- host RPC returns ChecklistItem
-            "ChecklistItem", await _host()("checklist.check", {"id": id})
-        )
+        return _as_item(await _host()("checklist.check", {"id": id}))
 
 
 def setup(api: PythonApi) -> dict[str, object]:

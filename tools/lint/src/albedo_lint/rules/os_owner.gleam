@@ -39,11 +39,6 @@ pub const edges = [
     ["find_executable"],
     "albedo_ports owns executable lookup on PATH for port launches",
   ),
-  #(
-    "albedo_http",
-    ["type"],
-    "albedo_http does not depend on albedo_env and reads os:type/0 for platform TCP keepalive socket options",
-  ),
 ]
 
 /// A problem found while verifying `edges` against indexed source modules.

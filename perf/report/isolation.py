@@ -11,10 +11,14 @@ if it observes readable data.
 
 import os
 import subprocess
+import sys
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Self
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "test"))
+import subproc
 
 USER = "perf-agent"
 ENV_ALLOWLIST = ("PATH", "TANGLED_REF", "TANGLED_PIPELINE_KIND")
@@ -27,8 +31,8 @@ class IsolationError(RuntimeError):
 def sudo(
     *argv: str, check: bool = False, **kwargs: Any
 ) -> subprocess.CompletedProcess[Any]:
-    return subprocess.run(  # noqa: S603  # sandboxed perf-agent command
-        ["sudo", "-n", "-u", USER, *argv],  # noqa: S607  # sudo from PATH
+    return subproc.run(
+        ["sudo", "-n", "-u", USER, *argv],
         check=check,
         **kwargs,
     )

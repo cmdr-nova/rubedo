@@ -277,8 +277,7 @@ func (w *serviceWorld) matchesWanted(data []byte) bool {
 }
 
 func readOptional(path string) []byte {
-	//nolint:gosec // G304: reads test service unit files inside t.TempDir()
-	data, err := os.ReadFile(path)
+	data, err := testutil.ReadOptional(path)
 	if err != nil {
 		return nil
 	}

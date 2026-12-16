@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -114,7 +115,7 @@ func boundedCommand(ctx context.Context, name string, args ...string) (string, s
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	var out, diagnostic cappedOutput
-	command := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: invokes launchctl (or ALBEDO_LAUNCHCTL test override)
+	command := serviceCommand(ctx, name, args...)
 	command.Stdout = &out
 	command.Stderr = &diagnostic
 	err := command.Run()
@@ -568,10 +569,10 @@ func parseLaunchdCounters(scalars map[string]string, job *LaunchdObservation) er
 	}
 	if value, exists := scalars["pid"]; exists {
 		pid, e := decimal(value, 31)
-		if e != nil || pid == 0 {
+		if e != nil || pid == 0 || pid > math.MaxInt32 {
 			return invalidLaunchdField("pid")
 		}
-		job.PID = int(pid) //nolint:gosec // G115: decimal(..., 31) bounds pid to [1, 2^31-1]
+		job.PID = int(pid)
 	}
 	return nil
 }
@@ -641,10 +642,10 @@ func parseLaunchdExitCode(value string, job *LaunchdObservation) error {
 	}
 	number, diagnostic, has := strings.Cut(value, ": ")
 	code, e := decimal(number, 8)
-	if e != nil || (has && (diagnostic == "" || ambiguousLaunchd(diagnostic))) {
+	if e != nil || code > math.MaxUint8 || (has && (diagnostic == "" || ambiguousLaunchd(diagnostic))) {
 		return invalidLaunchdField("last exit code")
 	}
-	exit := int(code) //nolint:gosec // G115: decimal(..., 8) bounds exit code to [0, 255]
+	exit := int(code)
 	job.ExitCode = &exit
 	return nil
 }

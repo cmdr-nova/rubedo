@@ -243,26 +243,24 @@ another source module.
 - [`albedo_env_owner`](../tools/lint/src/albedo_lint/rules/env_owner.gleam)
   flags `@external(erlang, "os", ...)` bindings to `getenv`, `putenv`,
   `unsetenv`, and `env` outside
-  [`albedo_env`](../packages/albedo_env/src/albedo_env.gleam).
-  `albedo_ports/subprocess` is an explicit edge for `os:env` only because
-  `albedo_ports` does not depend on `albedo_env`. Use `albedo_env` (`lookup`,
-  `get`, `set`, `unset`, or `all`).
+  [`albedo_env`](../packages/albedo_env/src/albedo_env.gleam), with zero
+  exceptions. Use `albedo_env` (`lookup`, `get`, `set`, `unset`, `all`, or
+  `raw_env`).
 - [`albedo_term_codec`](../tools/lint/src/albedo_lint/rules/term_codec.gleam)
   flags `@external(erlang, "erlang", ...)` bindings to `term_to_binary` and
   `binary_to_term` outside
   [`albedo_bytes/term_codec`](../packages/albedo_bytes/src/albedo_bytes/term_codec.gleam).
-  Explicit edges cover `albedo/composition/extension_cache` for `binary_to_term`
-  only (its sealed-build cache contains closures for unloaded beams, which
-  `binary_to_term([safe])` refuses) and `albedo_file/journal` for both (since
-  `albedo_file` does not depend on `albedo_bytes`).
+  The sole explicit edge covers `albedo/composition/extension_cache` for
+  `binary_to_term` only (its sealed-build cache contains closures for unloaded
+  beams, which `binary_to_term([safe])` refuses).
 - [`albedo_unicode_owner`](../tools/lint/src/albedo_lint/rules/unicode_owner.gleam)
   flags `@external(erlang, "unicode", "characters_to_binary")` outside
   [`albedo_bytes`](../packages/albedo_bytes/src/albedo_bytes.gleam) and
   [`albedo_bytes/text`](../packages/albedo_bytes/src/albedo_bytes/text.gleam).
-  Leaf packages that do not depend on `albedo_bytes` (`albedo_env`,
-  `albedo_file`, `albedo_file/info`, `albedo_protect`, and `aws_event_stream`)
-  are listed in the rule's `edges`. Use `albedo_bytes/text` (`from_characters`
-  or `to_string`), `albedo_bytes.utf8`, or `gleam/erlang/charlist.to_string`.
+  Tier-0 leaf packages below `albedo_bytes` (`albedo_env`, `albedo_protect`, and
+  `aws_event_stream`) are listed in the rule's `edges`. Use `albedo_bytes/text`
+  (`from_characters`, `to_string`, or `to_raw_bytes`), `albedo_bytes.utf8`, or
+  `gleam/erlang/charlist.to_string`.
 
 The rule tests in
 [runtime_ffi_owners_test.gleam](../tools/lint/test/albedo_lint/runtime_ffi_owners_test.gleam)
@@ -349,8 +347,7 @@ checks every first-party Gleam source module (`layout.is_source` over
   [`albedo_env`](../packages/albedo_env/src/albedo_env.gleam) (and its explicit
   edges). Use `albedo_env.os_pid()` and `albedo_env.os_type()` (`OsFamily`).
 - It flags all other non-env `os:*` bindings outside `edges`: `albedo_clock`
-  (`system_time`), `albedo_ports` (`find_executable`), and `albedo_http`
-  (`type`, since `albedo_http` does not depend on `albedo_env`).
+  (`system_time`) and `albedo_ports` (`find_executable`).
 - `albedo-lint --check-allowlists` calls `os_owner.stale_edges` and fails if any
   listed edge module is unreadable, cannot be parsed, is missing, or no longer
   declares that external.

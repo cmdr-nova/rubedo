@@ -227,39 +227,9 @@ class Replay:
                 else:
                     self.attach(None, [], live)
             case Bogus(generation, sequence):
-                if generation is None:
-                    now = self.current()
-                    cursor = Cursor(
-                        now.generation, now.sequence + 1 + sequence, now.epoch
-                    )
-                else:
-                    cursor = Cursor(generation, sequence, self.epoch)
-                # Whatever the client held under that cursor is not this
-                # session's; the reset must replace all of it.
-                garbage = [
-                    {
-                        "id": "bogus",
-                        "kind": "user",
-                        "content": [{"kind": "text", "text": "x"}],
-                    }
-                ]
-                self.attach(cursor, garbage, live=False, unavailable=True)
+                self._step_bogus(generation, sequence)
             case Snapshot():
-                self.disconnect()
-                with self.app.api(f"/sessions/{self.session}?tail=100") as response:
-                    snapshot = json.load(response)
-                history = snapshot["history"]
-                assert history["older"] is None, "history outgrew the tail"
-                client.entries = list(history["items"])
-                cursor = snapshot["cursor"]
-                self.observe(cursor["generation"])
-                client.cursor = Cursor(
-                    cursor["generation"], cursor["sequence"], self.epoch
-                )
-                client.checkpoints.append(
-                    Checkpoint(client.cursor, list(client.entries))
-                )
-                self.check()
+                self._step_snapshot()
             case Restart(crash):
                 self.app.restart(crash=crash)
                 if client.reader is not None:
@@ -269,6 +239,37 @@ class Replay:
                         self.apply(batch)
                     self.disconnect()
                 self.epoch += 1
+
+    def _step_bogus(self, generation: str | None, sequence: int) -> None:
+        if generation is None:
+            now = self.current()
+            cursor = Cursor(now.generation, now.sequence + 1 + sequence, now.epoch)
+        else:
+            cursor = Cursor(generation, sequence, self.epoch)
+        # Whatever the client held under that cursor is not this
+        # session's; the reset must replace all of it.
+        garbage = [
+            {
+                "id": "bogus",
+                "kind": "user",
+                "content": [{"kind": "text", "text": "x"}],
+            }
+        ]
+        self.attach(cursor, garbage, live=False, unavailable=True)
+
+    def _step_snapshot(self) -> None:
+        client = self.client
+        self.disconnect()
+        with self.app.api(f"/sessions/{self.session}?tail=100") as response:
+            snapshot = json.load(response)
+        history = snapshot["history"]
+        assert history["older"] is None, "history outgrew the tail"
+        client.entries = list(history["items"])
+        cursor = snapshot["cursor"]
+        self.observe(cursor["generation"])
+        client.cursor = Cursor(cursor["generation"], cursor["sequence"], self.epoch)
+        client.checkpoints.append(Checkpoint(client.cursor, list(client.entries)))
+        self.check()
 
     def disconnect(self) -> None:
         if self.client.reader is not None:

@@ -31,6 +31,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
+import wait
 from acp_support import AcpClient
 from fake_mcp_http_server import SCHEMA, Server
 from fake_oauth_server import AuthServer
@@ -157,19 +158,25 @@ class Web:
         except urllib.error.HTTPError as redirect:
             assert redirect.code == 302
             callback = redirect.headers["location"]
+        assert callback.startswith("http://"), callback
         try:
-            with urllib.request.urlopen(callback, timeout=10) as response:  # noqa: S310
+            with urllib.request.build_opener().open(
+                "http://" + callback.removeprefix("http://"), timeout=10
+            ) as response:
                 page = response.read()
         except urllib.error.HTTPError as failed:
             page = failed.read()
-        deadline = time.monotonic() + 20
-        while True:
+        last_state: dict[str, Any] = {}
+
+        def settled() -> dict[str, Any] | None:
+            nonlocal last_state
             with self.app.api(f"/auth/logins/{login}") as response:
-                state = json.load(response)
-            if state["state"] not in ("waiting", "exchanging"):
-                break
-            assert time.monotonic() < deadline, state
-            time.sleep(0.05)  # noqa: AL030 -- poll interval waiting for OAuth login
+                last_state = json.load(response)
+            if last_state["state"] in ("waiting", "exchanging"):
+                return None
+            return last_state
+
+        state = wait.wait_until(settled, 20, lambda: str(last_state), interval=0.05)
         query = {
             key: values[0] for key, values in parse_qs(urlparse(url).query).items()
         }

@@ -11,6 +11,7 @@ RSS is sampled every 5 ms; Linux /proc is required for memory measurements.
 """
 
 import argparse
+import contextlib
 import json
 import os
 import platform
@@ -95,6 +96,7 @@ def _parse_args() -> argparse.Namespace:
 
 def _start_builds(
     args: argparse.Namespace,
+    stack: contextlib.ExitStack,
 ) -> tuple[dict[str, harness.Albedo], dict[str, MemorySampler]]:
     apps: dict[str, harness.Albedo] = {}
     samplers: dict[str, MemorySampler] = {}
@@ -102,12 +104,12 @@ def _start_builds(
         os.environ["ALBEDO_TEST_DAEMON"] = str(Path(getattr(args, label)).resolve())
         harness.snapshot_daemon()
         daemon = harness.Daemon("exclusive")
-        apps[label] = harness.Albedo(
+        app = harness.Albedo(
             harness.Provider(lambda _: harness.Reply("text", value="unused")),
-            prepare=lambda app: app.daemon.env.update(ALBEDO_INSPECT="1"),
+            prepare=lambda item: item.daemon.env.update(ALBEDO_INSPECT="1"),
             daemon=daemon,
         )
-        apps[label].__enter__()
+        apps[label] = stack.enter_context(app)
         sampler = MemorySampler(daemon._pid)
         samplers[label] = sampler
         sampler.thread.start()
@@ -292,27 +294,27 @@ def main() -> None:
         ("unicode", ["α🙂" * 64] * 256, "β" * 8192),
         ("one-MiB", ["x" * 256] * 4096, ""),
     ]
-    try:
-        apps, samplers = _start_builds(args)
-        probes = {label: ActiveOutputProbe(app) for label, app in apps.items()}
-        other_sessions = {label: app.session() for label, app in apps.items()}
-        reports = [
-            _run_case(
-                name, chunks, thinking, apps, probes, other_sessions, args, outputs
-            )
-            for name, chunks, thinking in cases
-        ]
-        _write_report(args, apps, samplers, reports)
-    finally:
-        for output in outputs:
-            output.release.set()
-        for sampler in samplers.values():
-            sampler.stop.set()
-            sampler.thread.join()
-        for app in apps.values():
-            app.provider.release()
-            app.__exit__(None, None, None)
-        harness.shutdown()
+    with contextlib.ExitStack() as stack:
+        try:
+            apps, samplers = _start_builds(args, stack)
+            probes = {label: ActiveOutputProbe(app) for label, app in apps.items()}
+            other_sessions = {label: app.session() for label, app in apps.items()}
+            reports = [
+                _run_case(
+                    name, chunks, thinking, apps, probes, other_sessions, args, outputs
+                )
+                for name, chunks, thinking in cases
+            ]
+            _write_report(args, apps, samplers, reports)
+        finally:
+            for output in outputs:
+                output.release.set()
+            for sampler in samplers.values():
+                sampler.stop.set()
+                sampler.thread.join()
+            for app in apps.values():
+                app.provider.release()
+    harness.shutdown()
 
 
 if __name__ == "__main__":

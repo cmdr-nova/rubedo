@@ -16,24 +16,23 @@ from typing import Any, TextIO
 
 from safety import SecretScanner
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
+import subproc
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def checked(*command: str, **kwargs: Any) -> str:
-    return subprocess.check_output(  # noqa: S603  # fixed argv helper
-        command, text=True, **kwargs
-    ).strip()
+    return subproc.check_output(command, text=True, **kwargs).strip()
 
 
 def build(directory: Path) -> None:
     """Build inside nix develop and retain only runtime executables and their
     closures."""
     snapshot = directory / "daemon"
-    subprocess.run(  # noqa: S603  # local daemon snapshot script
-        [str(ROOT / "test/snapshot-daemon.sh"), str(snapshot)], check=True
-    )
-    subprocess.run(  # noqa: S603  # fixed CLI build
-        [  # noqa: S607  # Go toolchain from PATH
+    subproc.run([str(ROOT / "test/snapshot-daemon.sh"), str(snapshot)], check=True)
+    subproc.run(
+        [
             "go",
             "-C",
             str(ROOT / "cli"),
@@ -293,21 +292,17 @@ def _run_recording_containers(
         str(canary),
         gateway,
     ]
-    subprocess.run(  # noqa: S603  # fixed isolation probe container
-        probe, check=True, timeout=180
-    )
+    subproc.run(probe, check=True, timeout=180)
     checked("docker", "rm", name)
     # A queued gpu.sh job stops bonsai, so only the run that talks to it
     # holds the lock; the build and the isolation probe do not.
     fcntl.flock(lock, fcntl.LOCK_EX)
-    subprocess.run(  # noqa: S603  # fixed recording container
-        command, check=True, timeout=args.timeout
-    )
+    subproc.run(command, check=True, timeout=args.timeout)
     fcntl.flock(lock, fcntl.LOCK_UN)
     checked("docker", "rm", name)
     # The harness writes 0600 files as the container user. With no agent
     # left running, one fixed command hands them to this user to scan.
-    subprocess.run(  # noqa: S603  # chmod recordings container
+    subproc.run(
         [
             *prefix,
             "--entrypoint",
@@ -346,8 +341,8 @@ def launch(args: argparse.Namespace) -> None:
         directory.chmod(0o700)
         source = directory / "source"
         source_snapshot(source)
-        subprocess.run(  # noqa: S603  # fixed nix develop build
-            [  # noqa: S607  # nix CLI from PATH
+        subproc.run(
+            [
                 "nix",
                 "develop",
                 "path:" + str(source),
@@ -366,7 +361,7 @@ def launch(args: argparse.Namespace) -> None:
         bridge_directory = directory / "bridge"
         bridge_directory.mkdir(mode=0o755)
         socket_path = bridge_directory / "bonsai.sock"
-        bridge = subprocess.Popen(  # noqa: S603  # local record bridge
+        bridge = subproc.popen(
             [
                 sys.executable,
                 str(source / "perf/record_bridge.py"),
@@ -392,8 +387,8 @@ def launch(args: argparse.Namespace) -> None:
                 canary=canary,
             )
         finally:
-            subprocess.run(  # noqa: S603  # force-remove container on teardown
-                ["docker", "rm", "--force", name],  # noqa: S607  # docker CLI
+            subproc.run(
+                ["docker", "rm", "--force", name],
                 check=False,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

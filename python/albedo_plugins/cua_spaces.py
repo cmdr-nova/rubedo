@@ -97,9 +97,6 @@ GRPC_CODES = dict(
 
 
 class _CuaModule(Protocol):
-    @property
-    def CuaError(self) -> type[_CuaError]: ...  # noqa: N802
-
     def current_attach_media(self) -> Callable[[bytes], str] | None: ...
 
     def settings_section(self) -> dict[str, object]: ...
@@ -111,7 +108,7 @@ def _cua() -> _CuaModule:
 
 
 def _error(message: str, *, code: str, **details: object) -> Exception:
-    return _cua().CuaError(message, code=code, **details)
+    return _CuaError(message, code=code, **details)
 
 
 # --- protobuf wire format ---------------------------------------------------

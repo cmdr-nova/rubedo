@@ -11,7 +11,6 @@ import signal
 import struct
 import subprocess
 import sys
-import time
 from collections.abc import Callable, Generator, Sequence
 from typing import Any
 from unittest import mock
@@ -22,6 +21,8 @@ from hypothesis import strategies as st
 
 import albedo_proc
 import hypothesis_profiles
+import subproc
+import wait
 
 LOOP = asyncio.new_event_loop()
 asyncio.set_event_loop(LOOP)
@@ -46,26 +47,26 @@ def pid_present(pid: int) -> bool:
 
 
 def await_gone(pid: int, timeout: float = 5.0) -> None:
-    deadline = time.monotonic() + timeout
-    while pid_present(pid):
-        assert time.monotonic() < deadline, f"pid {pid} stayed alive"
-        time.sleep(0.01)  # noqa: AL030 -- await_gone polling interval
+    wait.wait_until(
+        lambda: not pid_present(pid),
+        timeout,
+        f"pid {pid} stayed alive",
+        interval=0.01,
+    )
 
 
 def _await_reparented(pgid: int, proxy: int, orphan: int, mux: int) -> None:
-    deadline = time.monotonic() + 5
-    while True:
+    def reparented() -> bool:
         procs = albedo_proc.table() or []
         ppids = {p: pp for p, pp, _, _ in procs}
         pgids = {p: g for p, _, g, _ in procs}
-        if (
+        return (
             ppids.get(proxy, pgid) != pgid
             and ppids.get(orphan, pgid) != pgid
             and pgids.get(mux, pgid) != pgid
-        ):
-            return
-        assert time.monotonic() < deadline
-        time.sleep(0.01)  # noqa: AL030 -- poll interval waiting for reparenting
+        )
+
+    wait.wait_until(reparented, 5, "processes were not reparented", interval=0.01)
 
 
 def pack_kinfo_proc(pid: int, p_stat: int, p_flag: int) -> bytes:
@@ -238,19 +239,21 @@ def test_single_zombie_pid_with_whole_false_is_not_alive() -> None:
         "print(pid, flush=True)\n"
         "time.sleep(60)\n"
     )
-    parent = subprocess.Popen(  # noqa: S603
+    parent = subproc.popen(
         [sys.executable, "-c", script], stdout=subprocess.PIPE, text=True
     )
     assert parent.stdout is not None
     try:
         zpid = int(parent.stdout.readline())
-        deadline = time.monotonic() + 5
-        while True:
-            st_group = albedo_proc.darwin_group(os.getpgid(parent.pid))
-            if st_group and any(p == zpid and gone for p, gone in st_group):
-                break
-            assert time.monotonic() < deadline
-            time.sleep(0.01)  # noqa: AL030 -- poll interval waiting for zombie state
+        wait.wait_until(
+            lambda: any(
+                p == zpid and gone
+                for p, gone in (albedo_proc.darwin_group(os.getpgid(parent.pid)) or ())
+            ),
+            5,
+            "child never became a zombie",
+            interval=0.01,
+        )
         group = albedo_proc.Group(zpid, albedo_proc.leader_token(zpid), whole=False)
         assert not albedo_proc.alive(group)
         ending = run(albedo_proc.terminate([group], term=0.01, kill=0.02))[0]
@@ -311,7 +314,7 @@ def test_adopted_keeps_socketpair_proxy_reparented_to_pid_1_and_kills_orphan() -
         "time.sleep(0.05)\n"
         "os._exit(0)\n"
     )
-    proc = subprocess.Popen(  # noqa: S603
+    proc = subproc.popen(
         [sys.executable, "-c", script],
         stdout=subprocess.PIPE,
         text=True,
@@ -374,7 +377,7 @@ def test_adoption_keeps_pid_1_pipe_proxy_and_kills_stdout_orphan() -> None:
         "time.sleep(0.05)\n"
         "os._exit(0)\n"
     )
-    proc = subprocess.Popen(  # noqa: S603
+    proc = subproc.popen(
         [sys.executable, "-c", script],
         stdout=subprocess.PIPE,
         text=True,

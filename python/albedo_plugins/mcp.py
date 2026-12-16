@@ -60,7 +60,15 @@ from typing import Protocol
 
 import albedo_hook as hook
 import albedo_trace
-from albedo_api import Host, HostError, PythonApi, Record, saved_source, scoped_host
+from albedo_api import (
+    Host,
+    HostError,
+    PythonApi,
+    Record,
+    resolved,
+    saved_source,
+    scoped_host,
+)
 from albedo_api import nested_record as _record
 lazy from albedo_plugins import mcp_filters, mcp_schema
 
@@ -268,16 +276,16 @@ async def _handle_batch(message: dict[str, object]) -> None:
     await mcp_filters.decide(host, message)
 
 
-async def _handle_progress(message: dict[str, object]) -> None:  # noqa: RUF029 — on_event awaits its handlers
+def _handle_progress(message: dict[str, object]) -> Awaitable[None]:
     """Hand one `mcp_progress` frame to the running call it names; the call
     may have finished since the daemon posted it."""
     payload = message.get("payload")
-    if not isinstance(payload, dict):
-        return
-    key = payload.get("key")
-    progress = _PROGRESS.get(key) if isinstance(key, str) else None
-    if progress is not None:
-        progress.report(payload)
+    if isinstance(payload, dict):
+        key = payload.get("key")
+        progress = _PROGRESS.get(key) if isinstance(key, str) else None
+        if progress is not None:
+            progress.report(payload)
+    return resolved(None)
 
 
 def _number(value: object) -> str:

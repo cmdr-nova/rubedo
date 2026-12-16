@@ -29,13 +29,15 @@ import json
 import os
 import re
 import statistics
-import subprocess
 import sys
 import tempfile
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import subproc
 
 PERFORMANCE = (
     "TaskDuration",
@@ -220,8 +222,8 @@ def footprint(pid: int) -> int | None:
     """What the task manager calls a process's memory footprint, in bytes
     (macOS footprint); resident memory where that tool is missing."""
     try:
-        out = subprocess.run(  # noqa: S603
-            ["footprint", "-p", str(pid)],  # noqa: S607
+        out = subproc.run(
+            ["footprint", "-p", str(pid)],
             capture_output=True,
             text=True,
             timeout=30,
@@ -233,8 +235,8 @@ def footprint(pid: int) -> int | None:
     if found:
         scale = {"KB": 1 << 10, "MB": 1 << 20, "GB": 1 << 30}[found.group(2)]
         return int(float(found.group(1)) * scale)
-    rss = subprocess.run(  # noqa: S603
-        ["ps", "-o", "rss=", "-p", str(pid)],  # noqa: S607
+    rss = subproc.run(
+        ["ps", "-o", "rss=", "-p", str(pid)],
         capture_output=True,
         text=True,
         check=False,

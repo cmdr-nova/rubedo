@@ -14,7 +14,6 @@ import functools
 import os
 import shutil
 import signal
-import subprocess
 import sys
 import tempfile
 from collections.abc import Generator
@@ -24,6 +23,7 @@ from unittest import mock
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
+import subproc
 from albedo_plugins.nix import albedo_nix
 from albedo_plugins.nix.plugin import NIX
 
@@ -228,7 +228,7 @@ def test_symlinked_home_and_second_shim_reach_real_nix_once() -> None:
             "ALBEDO_SHIMS_PYTHON": str(launcher),
             "ALBEDO_SHIMS_LIB": str(Path(albedo_nix.__file__).parent),
         }
-        result = subprocess.run(  # noqa: S603
+        result = subproc.run(
             [str(first / "nix"), "--version"],
             env=environment,
             capture_output=True,
@@ -271,8 +271,8 @@ def test_a_timed_out_helper_does_not_leave_its_child_running() -> None:
                     break
             parent, child = pids
             for pid in (parent, child):
-                status = subprocess.run(  # noqa: S603
-                    ["ps", "-o", "stat=", "-p", str(pid)],  # noqa: S607
+                status = subproc.run(
+                    ["ps", "-o", "stat=", "-p", str(pid)],
                     capture_output=True,
                     text=True,
                     timeout=5,

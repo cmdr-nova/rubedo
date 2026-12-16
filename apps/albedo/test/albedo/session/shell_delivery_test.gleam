@@ -18,6 +18,7 @@ import albedo/commands/shell_commands
 import albedo/history/history
 import albedo/runtime
 import albedo/session
+import albedo/support/poll
 import albedo/support/turn_harness as h
 import albedo_file
 import albedo_model as types
@@ -129,14 +130,9 @@ fn gated_cell(dir: String, step: Int) -> String {
 }
 
 fn await_file(path: String, remaining: Int) -> Nil {
-  case is_file(path), remaining > 0 {
-    True, _ -> Nil
-    False, True -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for marker file creation.
-      process.sleep(20)
-      await_file(path, remaining - 20)
-    }
-    False, False -> panic as { "never appeared: " <> path }
+  case poll.eventually(remaining, 20, fn() { is_file(path) }) {
+    True -> Nil
+    False -> panic as { "never appeared: " <> path }
   }
 }
 
@@ -151,19 +147,22 @@ fn shell(harness: h.Harness, index: Int) -> String {
 }
 
 fn await_end(harness: h.Harness, id: String, remaining: Int) -> Nil {
-  let assert Ok(found) =
-    shell_commands.read(runtime.ledger(harness.host), harness.id, id)
-  case found.status, remaining > 0 {
-    shell_commands.Completed, _ -> Nil
-    shell_commands.Running, True -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for shell command completion.
-      process.sleep(20)
-      await_end(harness, id, remaining - 20)
-    }
-    status, _ ->
+  let outcome =
+    poll.until(remaining, 20, fn() {
+      let assert Ok(found) =
+        shell_commands.read(runtime.ledger(harness.host), harness.id, id)
+      case found.status {
+        shell_commands.Running -> Error(Nil)
+        status -> Ok(status)
+      }
+    })
+  case outcome {
+    Ok(shell_commands.Completed) -> Nil
+    Ok(status) ->
       panic as {
         "shell command ended " <> shell_commands.status_name(status) <> " late"
       }
+    Error(Nil) -> panic as "shell command ended running late"
   }
 }
 
@@ -377,14 +376,13 @@ pub fn an_interrupted_turn_keeps_its_receipt_without_waking_the_model_test() -> 
 }
 
 fn await_requests(harness: h.Harness, count: Int, remaining: Int) -> Nil {
-  case list.length(turn_requests(harness)) >= count, remaining > 0 {
-    True, _ -> Nil
-    False, True -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for provider request count.
-      process.sleep(20)
-      await_requests(harness, count, remaining - 20)
-    }
-    False, False -> panic as "the provider was never asked"
+  case
+    poll.eventually(remaining, 20, fn() {
+      list.length(turn_requests(harness)) >= count
+    })
+  {
+    True -> Nil
+    False -> panic as "the provider was never asked"
   }
 }
 
@@ -592,16 +590,18 @@ fn await_status(
   id: String,
   remaining: Int,
 ) -> shell_commands.Command {
-  let assert Ok(found) =
-    shell_commands.read(runtime.ledger(harness.host), harness.id, id)
-  case found.status, remaining > 0 {
-    shell_commands.Running, True -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for shell command status transition.
-      process.sleep(20)
-      await_status(harness, id, remaining - 20)
-    }
-    shell_commands.Running, False -> panic as "the command never ended"
-    _, _ -> found
+  let found =
+    poll.until(remaining, 20, fn() {
+      let assert Ok(found) =
+        shell_commands.read(runtime.ledger(harness.host), harness.id, id)
+      case found.status {
+        shell_commands.Running -> Error(Nil)
+        _ -> Ok(found)
+      }
+    })
+  case found {
+    Ok(command) -> command
+    Error(Nil) -> panic as "the command never ended"
   }
 }
 
@@ -617,18 +617,17 @@ fn to_charlist(text: String) -> Charlist
 fn from_charlist(text: Charlist) -> String
 
 fn await_gone(pid: String, remaining: Int) -> Nil {
-  let alive =
-    from_charlist(
-      os_cmd(to_charlist("kill -0 " <> pid <> " 2>/dev/null && echo alive")),
-    )
-  case string.contains(alive, "alive"), remaining > 0 {
-    False, _ -> Nil
-    True, True -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for shell subprocess OS pid to exit.
-      process.sleep(50)
-      await_gone(pid, remaining - 50)
-    }
-    True, False -> panic as "the command outlived its failed capture"
+  let gone =
+    poll.eventually(remaining, 50, fn() {
+      let alive =
+        from_charlist(
+          os_cmd(to_charlist("kill -0 " <> pid <> " 2>/dev/null && echo alive")),
+        )
+      !string.contains(alive, "alive")
+    })
+  case gone {
+    True -> Nil
+    False -> panic as "the command outlived its failed capture"
   }
 }
 

@@ -4,7 +4,6 @@ package tuishots
 import (
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -52,7 +51,12 @@ func write(t *testing.T, name, view string) {
 	if err := os.MkdirAll(dir, 0o750); err != nil { //nolint:gosec // G703: test helper writes screenshots to ALBEDO_SHOT_DIR
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, name+".ans"), []byte(view), 0o600); err != nil { //nolint:gosec // G703: test helper writes screenshots to ALBEDO_SHOT_DIR
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.WriteFile(name+".ans", []byte(view), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }

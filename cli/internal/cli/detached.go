@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -28,7 +29,13 @@ func startDetached(parent context.Context, args []string, logPath string, ready 
 // startExecutable waits until the child owns its ready manifest, or stops a
 // failed start. env adds to this process's environment.
 func startExecutable(parent context.Context, executable string, args, env []string, logPath string, ready func(int) bool) error {
-	output, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // G304: internal server log path
+	logRoot, err := os.OpenRoot(filepath.Dir(logPath))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = logRoot.Close() }()
+	logBase := filepath.Base(logPath)
+	output, err := logRoot.OpenFile(logBase, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
@@ -54,7 +61,7 @@ func startExecutable(parent context.Context, executable string, args, env []stri
 		}
 		select {
 		case err := <-done:
-			output, _ := os.ReadFile(logPath) //nolint:gosec // G304: internal server log path
+			output, _ := logRoot.ReadFile(logBase)
 			return fmt.Errorf("server did not start: %s (%w)", strings.TrimSpace(string(output)), err)
 		case <-ctx.Done():
 			// The child is this command's own: signal it through its process

@@ -32,6 +32,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import hypothesis_profiles
+import subproc
 from albedo_plugins import cua_spaces as spaces
 from cua_spaces_support import FakeSpacesd
 
@@ -358,7 +359,7 @@ class Oracle:
             "DO_NOT_TRACK": "1",
             "CUA_TELEMETRY": "0",
         }
-        self.worker = subprocess.Popen(  # noqa: S603
+        self.worker = subproc.popen(
             [os.environ["CUA_SDK_PYTHON"], "-c", WORKER],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

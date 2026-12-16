@@ -51,6 +51,12 @@ pub fn unlink_and_kill(pid: process.Pid) -> Nil {
   process.kill(pid)
 }
 
+/// Terminates the calling process with `kill`, propagating exit signals to
+/// any linked helpers.
+pub fn kill_self() -> Nil {
+  process.kill(process.self())
+}
+
 /// Starts a linked worker with `spawn`, waiting up to `timeout_ms` for it to
 /// create and hand back its typed subject before running `run`. If the worker
 /// does not report its subject in time, unlinks and kills it so a slow worker
@@ -75,6 +81,10 @@ pub fn start_linked_worker(
     }
   }
 }
+
+/// Casts a fixed registered service atom to a typed `process.Name`.
+@external(erlang, "gleam_stdlib", "identity")
+pub fn static_name(name: Atom) -> process.Name(message)
 
 /// Decodes an Erlang `pid()` from a dynamic term.
 pub fn decode_pid(value: Dynamic) -> Result(process.Pid, Nil) {

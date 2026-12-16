@@ -34,17 +34,29 @@ func (p *photonProject) valid() bool {
 	return p.ID != "" && p.Secret != "" && p.Session != "" && internationalNumber.MatchString(p.Recipient) && (p.Assigned == nil || internationalNumber.MatchString(*p.Assigned))
 }
 
-func readPhoton(home string) (photonProject, error) {
-	var p photonProject
-	path := filepath.Join(home, "photon.json")
-	st, err := os.Lstat(path)
+func openPhotonFile(home string) (*os.File, os.FileInfo, error) {
+	root, err := os.OpenRoot(home)
 	if err != nil {
-		return p, err
+		return nil, nil, err
+	}
+	defer func() { _ = root.Close() }()
+	st, err := root.Lstat("photon.json")
+	if err != nil {
+		return nil, nil, err
 	}
 	if !st.Mode().IsRegular() || st.Mode().Perm()&0o077 != 0 || st.Size() > 65536 {
-		return p, errors.New("invalid Photon pairing file")
+		return nil, nil, errors.New("invalid Photon pairing file")
 	}
-	f, err := os.Open(path) //nolint:gosec // G304: path is home/photon.json verified via Lstat
+	f, err := root.Open("photon.json")
+	if err != nil {
+		return nil, nil, err
+	}
+	return f, st, nil
+}
+
+func readPhoton(home string) (photonProject, error) {
+	var p photonProject
+	f, st, err := openPhotonFile(home)
 	if err != nil {
 		return p, err
 	}

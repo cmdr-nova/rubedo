@@ -27,6 +27,8 @@ from hypothesis import strategies as st
 
 import albedo_proc
 import hypothesis_profiles
+import subproc
+import wait
 from albedo_plugins.browser import (
     one,
     paths,
@@ -447,7 +449,7 @@ def test_a_process_killed_outright_takes_its_browser_with_it() -> None:
             pytest.skip("No Chrome or Chromium installed on this system")
         home = tempfile.TemporaryDirectory()
         cleanup.callback(home.cleanup)
-        child = subprocess.Popen(  # noqa: S603
+        child = subproc.popen(
             [sys.executable, "-c", WATCHED_CHILD],
             stdout=subprocess.PIPE,
             env={
@@ -466,11 +468,11 @@ def test_a_process_killed_outright_takes_its_browser_with_it() -> None:
         cleanup.callback(stop_group, chrome)
         # SIGKILL skips atexit; only the watchdog is left to end Chrome.
         os.kill(child.pid, signal.SIGKILL)
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline and (
-            albedo_proc.current(chrome) or Path(profile).exists()
-        ):
-            time.sleep(0.1)  # noqa: AL030 -- poll interval waiting for watchdog cleanup
+        wait.poll_until(
+            lambda: not albedo_proc.current(chrome) and not Path(profile).exists(),
+            15,
+            interval=0.1,
+        )
         assert not albedo_proc.current(chrome), "Chrome outlived its owner"
         assert not Path(profile).exists()
 

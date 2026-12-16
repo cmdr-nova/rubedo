@@ -3,7 +3,6 @@ tool left in the tree: a cache directory would travel to every host, and
 shipping it changed what the host runs from."""
 
 import io
-import subprocess
 import sys
 import tarfile
 import tempfile
@@ -16,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 import albedo_bundle
 import albedo_shell
 import albedo_ssh
+import subproc
 
 
 def test_read_only_source_directories_can_be_staged() -> None:
@@ -33,8 +33,8 @@ def test_read_only_source_directories_can_be_staged() -> None:
             for directory in (root, plugins):
                 directory.chmod(0o755)
         destination = Path(scratch) / "remote" / "digest"
-        subprocess.run(  # noqa: S603
-            ["sh", "-c", albedo_ssh.stage_script(str(destination))],  # noqa: S607
+        subproc.run(
+            ["sh", "-c", albedo_ssh.stage_script(str(destination))],
             input=data,
             check=True,
         )

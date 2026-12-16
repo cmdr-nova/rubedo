@@ -12,6 +12,7 @@ import base64
 import binascii
 import contextlib
 import functools
+import importlib
 import json
 import os
 import sys
@@ -27,13 +28,13 @@ lazy import uuid
 import albedo_helper_lifetime
 import albedo_hook as hook
 import albedo_trace
-
-# cua_spaces loads on first use, after the kernel's own directory has left
-# sys.path, so the top-level module it imports is loaded here.
-import albedo_ws  # noqa: F401
 from albedo_api import HostError, HostNow, PythonApi, Record, check_timeout
 from albedo_api import nested_record as _record
 lazy from albedo_plugins import cua_spaces
+
+# cua_spaces loads on first use, after the kernel's own directory has left
+# sys.path, so the top-level module it imports is loaded here.
+_ = importlib.import_module("albedo_ws")
 
 STARTUP_TIMEOUT = 15.0
 CALL_TIMEOUT = 60.0
@@ -1130,7 +1131,9 @@ class _DriverClient:
     async def close(self) -> None:
         async with self._lock:
             if self.is_running():
-                with contextlib.suppress(Exception):  # noqa: AL010 -- best-effort end_session RPC during close
+                with contextlib.suppress(
+                    CuaError, OSError, RuntimeError, TimeoutError, ValueError
+                ):
                     await self._rpc(
                         "tools/call",
                         {

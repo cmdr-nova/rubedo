@@ -18,7 +18,6 @@ import sys
 import time
 import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any, TypedDict
@@ -402,7 +401,7 @@ class Rest:
         else:
             content_type = "application/json"
             data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(  # noqa: S310  # http/https scheme validated in Rest.__init__
+        request = albedo_proxy_http.http_request(
             self.base + path, data=data, method=method
         )
         request.add_unredirected_header("Authorization", f"Bot {self.token}")

@@ -21,6 +21,7 @@ import albedo/generated/sql/composition/selection_sql
 import albedo/history/conversation
 import albedo/session/inbox
 import albedo/storage/core_store
+import albedo/support/poll
 import albedo/support/store_fixture
 import albedo/transfer/moves
 import albedo/transfer/transfers
@@ -254,14 +255,9 @@ fn field(value: Dynamic, key: String, decoder: decode.Decoder(a)) -> a {
 }
 
 fn await(check: fn() -> Bool, what: String, remaining: Int) -> Nil {
-  case check(), remaining > 0 {
-    True, _ -> Nil
-    False, True -> {
-      // nolint: albedo_test_sleep -- Polling interval in await helper loop.
-      process.sleep(20)
-      await(check, what, remaining - 20)
-    }
-    False, False -> panic as what
+  case poll.eventually(remaining, 20, check) {
+    True -> Nil
+    False -> panic as what
   }
 }
 

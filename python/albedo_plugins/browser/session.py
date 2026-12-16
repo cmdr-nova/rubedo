@@ -187,14 +187,12 @@ class Browser:
             self._pages.pop(target_id, None)
             page.invalidate()
             await page.stop_tasks()
-            try:  # noqa: SIM105
+            with contextlib.suppress(BrowserError, OSError, TimeoutError):
                 await self.cdp.send(
                     "Target.detachFromTarget",
                     {"sessionId": tab or sid},
                     timeout=2,
                 )
-            except Exception:  # noqa: BLE001, S110 -- best-effort detach cleanup before re-raising init error
-                pass
             raise
         return page
 
@@ -362,8 +360,11 @@ async def _discover_ws_url(
     discovery = urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, ""))
 
     def _get_discovery() -> str:
-        req = urllib.request.Request(  # noqa: S310  # http(s) CDP discovery URL validated above
-            discovery, headers=headers or {}
+        _, _, rest = discovery.partition("://")
+        req = (
+            urllib.request.Request("https://" + rest, headers=headers or {})
+            if parsed.scheme == "https"
+            else urllib.request.Request("http://" + rest, headers=headers or {})
         )
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(req, timeout=timeout) as resp:

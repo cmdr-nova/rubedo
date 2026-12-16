@@ -15,6 +15,7 @@ import albedo/runtime
 import albedo/runtime/kernels
 import albedo/runtime/state as runtime_state
 import albedo/session/session_fixture
+import albedo/support/poll
 import albedo/support/scratch
 import albedo_clock
 import albedo_property
@@ -90,31 +91,28 @@ fn queued_stop(kernel: Pid) -> Pid {
 fn await_stop(kernel: Pid, deadline: Int) -> Pid {
   let tag = atom.to_dynamic(atom.create("albedo_kernel"))
   let found =
-    process_info(kernel, atom.create("messages")).1
-    |> list.find_map(fn(message) {
-      case
-        decode.run(message, {
-          use sent_to <- decode.field(0, decode.dynamic)
-          use request <- decode.field(1, decode.dynamic)
-          decode.success(#(sent_to, request))
-        })
-      {
-        Ok(#(sent_to, request)) if sent_to == tag ->
-          case coerce(request) {
-            driver.Stop(reply:) -> process.subject_owner(reply)
-            _ -> Error(Nil)
-          }
-        _ -> Error(Nil)
-      }
+    poll.until_deadline(deadline, 5, fn() {
+      process_info(kernel, atom.create("messages")).1
+      |> list.find_map(fn(message) {
+        case
+          decode.run(message, {
+            use sent_to <- decode.field(0, decode.dynamic)
+            use request <- decode.field(1, decode.dynamic)
+            decode.success(#(sent_to, request))
+          })
+        {
+          Ok(#(sent_to, request)) if sent_to == tag ->
+            case coerce(request) {
+              driver.Stop(reply:) -> process.subject_owner(reply)
+              _ -> Error(Nil)
+            }
+          _ -> Error(Nil)
+        }
+      })
     })
-  case found, albedo_clock.monotonic_ms() < deadline {
-    Ok(caller), _ -> caller
-    Error(Nil), True -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for stop request on kernel.
-      process.sleep(5)
-      await_stop(kernel, deadline)
-    }
-    Error(Nil), False ->
+  case found {
+    Ok(caller) -> caller
+    Error(Nil) ->
       panic as {
         "the stop never reached the kernel: "
         <> string.inspect(process_info(kernel, atom.create("messages")).1)

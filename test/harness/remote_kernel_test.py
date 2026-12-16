@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from typing import Self
 
+import wait
 from kernel_owner_support import MAX_FRAME, ROOT, OwnerChannel
 
 sys.path.insert(0, str(ROOT / "python"))
@@ -250,10 +251,7 @@ def test_a_deadline_landing_in_a_job_step_leaves_the_job_running() -> None:
         )
         case.channel.send({"type": "execute", "id": "slow-step", "code": code})
         marker = Path(case.channel.workspace, "job-step-ready")
-        deadline = time.monotonic() + 10
-        while not marker.exists():
-            assert time.monotonic() < deadline, "job never reached its step"
-            time.sleep(0.01)  # noqa: AL030 -- poll interval waiting for marker file
+        wait.wait_until(marker.exists, 10, "job never reached its step", interval=0.01)
         case.channel.send(
             {"type": "interrupt", "id": "slow-step", "reason": "deadline"}
         )

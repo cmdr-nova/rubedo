@@ -6,12 +6,12 @@ Daemon E2E cannot expose that peer directly.
 import asyncio
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import patch
 
 import albedo_ws
+import subproc
 from albedo_ws import SimpleWebSocketClient
 from ws_support import handshake, read_frame, server_frame
 
@@ -20,7 +20,7 @@ PRIV = ROOT / "python"
 
 
 def test_browser_preload_leaves_http_client_unloaded() -> None:
-    subprocess.run(  # noqa: S603
+    subproc.run(
         [
             sys.executable,
             "-I",

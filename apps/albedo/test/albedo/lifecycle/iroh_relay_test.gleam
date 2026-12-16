@@ -5,12 +5,12 @@
 //// their process id, so the test can see that none survives.
 
 import albedo/lifecycle/iroh_relay
+import albedo/support/poll
 import albedo/support/scratch
 import albedo_clock
 import albedo_file
 import albedo_ports/subprocess
 import gleam/bit_array
-import gleam/erlang/process
 import gleam/option.{None}
 import gleam/string
 
@@ -31,20 +31,12 @@ fn pid(path: String) -> String {
 /// Whether process `pid` still runs. The child is reaped as soon as it
 /// exits, so this waits a few seconds for it to go.
 fn alive(ps: String, pid: String, until: Int) -> Bool {
-  let running = case
-    subprocess.run(ps, ["-o", "stat=", "-p", pid], None, [], 5000, None)
-  {
-    subprocess.Exited(0, state) -> !string.starts_with(string.trim(state), "Z")
-    _ -> False
-  }
-  case running && albedo_clock.monotonic_ms() < until {
-    True -> {
-      // nolint: albedo_test_sleep -- Polling interval checking whether relay OS pid exited.
-      process.sleep(50)
-      alive(ps, pid, until)
+  !poll.eventually_by(until, 50, fn() {
+    case subprocess.run(ps, ["-o", "stat=", "-p", pid], None, [], 5000, None) {
+      subprocess.Exited(0, state) -> string.starts_with(string.trim(state), "Z")
+      _ -> True
     }
-    False -> running
-  }
+  })
 }
 
 fn unanswered(root: String, name: String, body: String) -> Nil {

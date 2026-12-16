@@ -22,6 +22,7 @@ import albedo_ext_mcp/catalogue
 import albedo_ext_mcp/client
 import albedo_ext_mcp/connection
 import albedo_ext_mcp/endpoint
+import albedo_ext_mcp/poll
 import albedo_ext_mcp/preparation
 import albedo_ext_mcp/watcher
 import albedo_ports
@@ -461,15 +462,14 @@ fn until_serving(
   expected: List(String),
   left: Int,
 ) -> Nil {
-  let listed = read_all(served, None, [], catalogue.page_bytes)
-  case list.flat_map(listed, fn(page) { page.names }) == expected, left {
-    True, _ -> Nil
-    False, 0 -> panic as "the refreshed catalogue was never served"
-    False, _ -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for refreshed catalogue to be served.
-      process.sleep(20)
-      until_serving(served, expected, left - 1)
-    }
+  case
+    poll.eventually(left * 20, 20, fn() {
+      let listed = read_all(served, None, [], catalogue.page_bytes)
+      list.flat_map(listed, fn(page) { page.names }) == expected
+    })
+  {
+    True -> Nil
+    False -> panic as "the refreshed catalogue was never served"
   }
 }
 
@@ -678,15 +678,17 @@ fn until_current(
   connected: Bool,
   left: Int,
 ) -> Option(endpoint.Endpoint) {
-  let current = connection.current(link)
-  case option.is_some(current) == connected, left {
-    True, _ -> current
-    False, 0 -> panic as "the connector never changed"
-    False, _ -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for connector connection state change.
-      process.sleep(50)
-      until_current(link, connected, left - 1)
-    }
+  case
+    poll.until(left * 50, 50, fn() {
+      let current = connection.current(link)
+      case option.is_some(current) == connected {
+        True -> Ok(current)
+        False -> Error(Nil)
+      }
+    })
+  {
+    Ok(current) -> current
+    Error(Nil) -> panic as "the connector never changed"
   }
 }
 

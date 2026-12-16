@@ -14,6 +14,7 @@ import albedo_file
 import albedo_file/info as file_info
 import albedo_http/buffered
 import albedo_openai/catalog
+import albedo_process
 import albedo_process/once
 import albedo_process/registry.{type Registry}
 import albedo_sdk/http
@@ -382,8 +383,7 @@ fn bounded(fetch: Fetch) -> Result(List(String), String) {
   case answer {
     Ok(answer) -> answer
     Error(Nil) -> {
-      // nolint: albedo_process_kill -- Kills unlinked model list fetch worker after deadline.
-      process.kill(worker)
+      albedo_process.unlink_and_kill(worker)
       Error("the model list fetch timed out")
     }
   }

@@ -192,7 +192,7 @@ pub fn run(root: String) -> Nil {
     root,
     "packages/albedo_sqlite/src/albedo_sqlite/checkpoint.gleam",
     println_err_src,
-    0,
+    1,
   )
   check(
     root,

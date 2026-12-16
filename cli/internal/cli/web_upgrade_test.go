@@ -41,6 +41,7 @@ import (
 	"albedo/cli/internal/testutil"
 	"albedo/cli/internal/webui"
 
+	"github.com/spf13/cobra"
 	"pgregory.net/rapid"
 )
 
@@ -167,7 +168,9 @@ func writeGateway(t *testing.T, path string, manifest webui.Manifest) {
 // does, through the web command's own flags.
 func launchedOptions(t *testing.T, args []string) webui.Options {
 	t.Helper()
-	command := newWeb(Dependencies{})
+	var opts webRunOptions
+	command := &cobra.Command{Use: "web"}
+	registerWebFlags(command, &opts)
 	if err := command.ParseFlags(args); err != nil {
 		t.Fatalf("the gateway would refuse %q: %v", args, err)
 	}
@@ -215,7 +218,7 @@ func fakeStarts(t *testing.T, fail error) *[]gatewayLaunch {
 			return fail
 		}
 		replacement := startFakeGatewayContext(ctx, t)
-		record := replacement.record(launchedOptions(t, launch.Args), thisBuild, "127.0.0.1") //nolint:contextcheck // launchedOptions only parses flags on newWeb and never runs its RunE
+		record := replacement.record(launchedOptions(t, launch.Args), thisBuild, "127.0.0.1")
 		record.WebDist = launch.WebDist
 		writeGateway(t, webui.ManifestPath(), record)
 		return nil
@@ -1104,7 +1107,7 @@ func TestAnotherHomesLoadedUnitIsNotControlled(t *testing.T) {
 
 func serviceCalls(t *testing.T, path string) []string {
 	t.Helper()
-	log, err := os.ReadFile(path) //nolint:gosec // G304: test temp dir path
+	log, err := testutil.ReadOptional(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}

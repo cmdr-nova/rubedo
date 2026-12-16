@@ -5,14 +5,20 @@ package localdaemon
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"syscall"
 )
 
 // PrepareDaemonLog rotates service output before exec, preserving terminal output.
 func PrepareDaemonLog(home string) error {
-	//nolint:gosec // G703: stats daemon.log in configured Albedo home directory
-	info, err := os.Stat(filepath.Join(home, "daemon.log"))
+	root, err := os.OpenRoot(home)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	info, err := root.Stat("daemon.log")
+	_ = root.Close()
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -43,8 +49,12 @@ func PrepareDaemonLog(home string) error {
 }
 
 func lockDaemonLog(home string) (*os.File, error) {
-	//nolint:gosec // G304: opens daemon-log.lock in configured Albedo home directory
-	file, err := os.OpenFile(filepath.Join(home, "daemon-log.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return nil, err
+	}
+	file, err := root.OpenFile("daemon-log.lock", os.O_CREATE|os.O_RDWR, 0o600)
+	_ = root.Close()
 	if err != nil {
 		return nil, err
 	}

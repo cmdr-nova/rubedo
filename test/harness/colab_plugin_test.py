@@ -9,7 +9,6 @@ import contextlib
 import json
 import os
 import socket
-import subprocess
 import sys
 import tempfile
 import threading
@@ -25,6 +24,7 @@ import pytest
 
 import albedo_ssh
 import scratch
+import subproc
 from albedo_api import PythonApi
 from albedo_capture import Capture
 from albedo_plugins import colab
@@ -394,7 +394,7 @@ def test_importing_the_plugin_does_not_import_pydantic() -> None:
             "assert 'pydantic' in sys.modules, "
             "'assignment parse should build its models'\n"
         )
-        result = subprocess.run(  # noqa: S603
+        result = subproc.run(
             [sys.executable, "-c", code],
             capture_output=True,
             text=True,

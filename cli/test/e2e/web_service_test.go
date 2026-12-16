@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -71,7 +70,7 @@ func TestWebLoginServiceStartsStopsAndForgets(t *testing.T) {
 			t.Fatal(err)
 		}
 		binary := filepath.Join(root, "wrapped-albedo")
-		build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, source) //nolint:gosec // G204: compiles local test wrapper binary in TempDir
+		build := testutil.Command(t.Context(), "go", "build", "-o", binary, source)
 		if output, err := build.CombinedOutput(); err != nil {
 			t.Fatalf("build argv-zero wrapper: %v: %s", err, output)
 		}

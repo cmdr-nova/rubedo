@@ -13,6 +13,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import subproc
+
 ROOT = Path(__file__).resolve().parents[2]
 
 # `gleam build` builds albedo's application only when it is missing, as an
@@ -69,7 +71,7 @@ class Checkout:
     def run_launcher(
         self, name: str, **environment: str
     ) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(  # noqa: S603
+        return subproc.run(
             [str(self.checkout / "priv" / "bin" / name)],
             env={**self.environment, **environment},
             capture_output=True,

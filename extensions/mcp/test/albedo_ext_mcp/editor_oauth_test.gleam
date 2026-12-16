@@ -13,6 +13,7 @@ import albedo_ext_mcp/client
 import albedo_ext_mcp/editor_oauth
 import albedo_ext_mcp/endpoint
 import albedo_ext_mcp/oauth_store
+import albedo_ext_mcp/poll
 import albedo_ext_mcp/servers
 import albedo_file
 import albedo_model as types
@@ -1001,15 +1002,7 @@ fn seen(server: Server) -> List(Request) {
 /// Whether the server is sent a request `wanted` holds of within `tries`
 /// asks 50 ms apart.
 fn seen_until(server: Server, tries: Int, wanted: fn(Request) -> Bool) -> Bool {
-  case list.any(seen(server), wanted), tries {
-    True, _ -> True
-    False, 0 -> False
-    False, _ -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for fake OAuth server to record request.
-      process.sleep(50)
-      seen_until(server, tries - 1, wanted)
-    }
-  }
+  poll.eventually(tries * 50, 50, fn() { list.any(seen(server), wanted) })
 }
 
 fn read_line(port: Port) -> String {

@@ -9,8 +9,9 @@ beams older than the source, and a test that loads them checks old code.
 
 import functools
 import os
-import subprocess
 from pathlib import Path
+
+import subproc
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "apps/albedo/build/dev/erlang"
@@ -22,9 +23,7 @@ def applications() -> Path:
     snapshot = os.environ.get("ALBEDO_TEST_DAEMON")
     if snapshot:
         return Path(snapshot).parent
-    subprocess.run(  # noqa: S603
-        [str(ROOT / "apps/albedo/priv/bin/albedo-build")], check=True
-    )
+    subproc.run([str(ROOT / "apps/albedo/priv/bin/albedo-build")], check=True)
     return BUILD
 
 

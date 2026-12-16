@@ -42,7 +42,13 @@ func closeHelperGate(t *testing.T, dir string) {
 		t.Error(err)
 		return
 	}
-	file, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_RDWR, 0) //nolint:gosec // G304: test temp dir gate lock
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	file, err := root.OpenFile("lock", os.O_RDWR, 0)
+	_ = root.Close()
 	if err != nil {
 		t.Error(err)
 		return
@@ -69,7 +75,11 @@ func enterHelperGate() {
 	if dir == "" {
 		return
 	}
-	file, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_RDWR, 0) //nolint:gosec // G304: test helper gate lock from test env
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		os.Exit(0)
+	}
+	file, err := root.OpenFile("lock", os.O_RDWR, 0)
 	if err != nil || syscall.Flock(int(file.Fd()), syscall.LOCK_SH) != nil {
 		os.Exit(0)
 	}
@@ -77,10 +87,9 @@ func enterHelperGate() {
 		os.Exit(0)
 	}
 	helperGate = file
-	stop := filepath.Join(dir, "stop")
 	go func() {
 		for {
-			if info, err := os.Stat(stop); err != nil || info.Size() > 0 { //nolint:gosec // G703: test helper stop file from test env
+			if info, err := root.Stat("stop"); err != nil || info.Size() > 0 {
 				os.Exit(0)
 			}
 			time.Sleep(10 * time.Millisecond)

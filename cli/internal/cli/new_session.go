@@ -39,7 +39,7 @@ func newSessionCommand(deps Dependencies) *cobra.Command {
 		}
 		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		result, err := deps.Application.RunPrompt(ctx, app.PromptOptions{Prompt: prompt, Workspace: workspace, Persona: persona, Model: model, CyberAccess: access})
+		result, err := deps.Application.RunPrompt(ctx, app.PromptOptions{Prompt: prompt, Workspace: workspace, Persona: persona, Model: model, CyberAccess: access.value})
 		if err != nil {
 			return err
 		}

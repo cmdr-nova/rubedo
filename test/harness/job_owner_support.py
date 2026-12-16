@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import scratch
+import subproc
 
 ROOT = Path(__file__).resolve().parents[2]
 KERNEL = ROOT / "python" / "albedo_kernel.py"
@@ -33,7 +34,7 @@ class Owner:
         self.workspace = tempfile.mkdtemp(prefix="albedo-wake-")
         environment = dict(os.environ)
         environment.update(env or {})
-        self.process = subprocess.Popen(  # noqa: S603
+        self.process = subproc.popen(
             [sys.executable, "-u", str(KERNEL), json.dumps(modules)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

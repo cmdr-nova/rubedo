@@ -157,10 +157,10 @@ func hashTreeFiles(output string, paths []string) string {
 	// One buffer for every file: io.Copy from an *os.File allocates its own
 	// for each, and a build tree has hundreds.
 	buf := make([]byte, 32*1024)
+	treeFS := os.DirFS(output)
 	for _, rel := range paths {
 		hasher.Write([]byte(rel))
-		//nolint:gosec // G304: opens discovered build tree files under output directory
-		file, err := os.Open(filepath.Join(output, rel))
+		file, err := treeFS.Open(rel)
 		if err != nil {
 			return ""
 		}
@@ -181,14 +181,14 @@ func appendTreePaths(paths []string, dir, rel string, depth int) ([]string, erro
 	if err != nil {
 		return nil, err
 	}
+	dirFS := os.DirFS(dir)
 	for _, entry := range entries {
 		childRel := rel + "/" + entry.Name()
 		if childRel == "albedo/priv/python/.venv" {
 			continue
 		}
 		child := filepath.Join(dir, entry.Name())
-		//nolint:gosec // G703: stats entries discovered by os.ReadDir while walking build tree
-		info, err := os.Stat(child) // follows symlinks, like the daemon's walker
+		info, err := fs.Stat(dirFS, entry.Name()) // follows symlinks, like the daemon's walker
 		if err != nil {
 			return nil, err
 		}

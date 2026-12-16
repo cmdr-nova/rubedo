@@ -17,15 +17,19 @@ Discord does; a fresh IDENTIFY starts from the current state.
 
 import asyncio
 import base64
+import concurrent.futures
 import hashlib
 import json
 import re
 import struct
+import sys
 import threading
 import time
 import urllib.parse
 from collections.abc import Callable
 from typing import Any
+
+import wait
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 SNOWFLAKE_BASE = 110_000_000_000_000_000
@@ -238,13 +242,13 @@ class FakeDiscord:
         if not self._loop.is_running():
             return
 
-        async def shutdown() -> None:
+        def shutdown() -> None:
             if self._gateway:
                 self._gateway.abort()
             if self._server:
                 self._server.close()
 
-        asyncio.run_coroutine_threadsafe(shutdown(), self._loop).result(10)
+        self._call(shutdown)
         self._loop.call_soon_threadsafe(self._loop.stop)
         self._thread.join(10)
 
@@ -256,11 +260,20 @@ class FakeDiscord:
 
     def _call(self, fn: Callable[[], Any]) -> Any:
         """Run `fn` on the server loop and return its result."""
+        done: concurrent.futures.Future[Any] = concurrent.futures.Future()
 
-        async def run() -> Any:
-            return fn()
+        def run() -> None:
+            completed = False
+            try:
+                done.set_result(fn())
+                completed = True
+            finally:
+                if not completed and not done.done():
+                    error = sys.exc_info()[1]
+                    done.set_exception(error or RuntimeError("loop callback failed"))
 
-        return asyncio.run_coroutine_threadsafe(run(), self._loop).result(10)
+        self._loop.call_soon_threadsafe(run)
+        return done.result(10)
 
     def _next_id(self) -> str:
         self._counter += 1
@@ -558,11 +571,8 @@ class FakeDiscord:
         timeout: float = 10,
         what: str = "condition",
     ) -> None:
-        deadline = time.monotonic() + timeout
-        while not predicate():
-            if time.monotonic() > deadline:
-                raise TimeoutError(f"timed out after {timeout}s waiting for {what}")
-            time.sleep(0.02)  # noqa: AL030 -- wait_for polling interval
+        if not wait.poll_until(predicate, timeout, interval=0.02):
+            raise TimeoutError(f"timed out after {timeout}s waiting for {what}")
 
     def wait_for_sent(self, count: int, timeout: float = 10) -> list[dict[str, Any]]:
         self.wait_for(

@@ -6,21 +6,27 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"math/rand/v2"
 	"strings"
 	"testing"
 
 	"albedo/cli/internal/daemon"
 )
 
+func nextNoiseByte(state *uint64) byte {
+	*state += 0x9e3779b97f4a7c15
+	z := *state
+	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+	return byte((z ^ (z >> 31)) & 0xff)
+}
+
 // noised fills a picture with the least compressible pixels, so a test can
 // make one that is genuinely over a byte budget.
 func noised(width, height int) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, width, height))
-	//nolint:gosec // G404: deterministic non-cryptographic noise for image test fixture.
-	rng := rand.New(rand.NewPCG(7, 11))
+	state := uint64(7)
 	for i := 0; i < len(img.Pix); i += 4 {
-		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = byte(rng.Uint32()&0xff), byte(rng.Uint32()&0xff), byte(rng.Uint32()&0xff), 0xff
+		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = nextNoiseByte(&state), nextNoiseByte(&state), nextNoiseByte(&state), 0xff
 	}
 	return img
 }

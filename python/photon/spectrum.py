@@ -9,7 +9,6 @@ import os
 import re
 import time
 from pathlib import Path
-from typing import Any
 from urllib.parse import quote, urlsplit
 
 from photon.wire import Client
@@ -40,7 +39,7 @@ class Spectrum:
         self.refresh_at = 0.0
         self.lock = asyncio.Lock()
 
-    def request(self, method: str, path: str) -> Any:  # noqa: ANN401 -- Spectrum JSON envelope.
+    def request(self, method: str, path: str) -> object:
         host = self.host.hostname
         if not host or self.host.username is not None:
             raise ValueError("invalid Spectrum host")
@@ -64,35 +63,69 @@ class Spectrum:
         finally:
             conn.close()
 
+    def _select_plan(self, data: dict[str, object]) -> None:
+        match data.get("type"):
+            case str() as plan:
+                self.plan = plan
+            case _:
+                raise ValueError("invalid Spectrum plan")
+        if self.plan != "dedicated":
+            return
+        match data.get("numbers"):
+            case dict() as numbers:
+                self.instance = next(
+                    (
+                        key
+                        for key, n in numbers.items()
+                        if isinstance(key, str)
+                        and self.assigned
+                        and phone(n) == self.assigned
+                    ),
+                    "",
+                )
+            case _:
+                self.instance = ""
+        if not re.fullmatch(r"[a-zA-Z0-9-]+", self.instance):
+            raise ValueError("no assigned dedicated line")
+
+    def _extract_token(self, data: dict[str, object]) -> tuple[str, float]:
+        if self.instance:
+            auth = data.get("auth")
+            token = auth.get(self.instance) if isinstance(auth, dict) else None
+        else:
+            token = data.get("token")
+        match data.get("expiresIn"):
+            case int() | float() as raw_lifetime if not isinstance(raw_lifetime, bool):
+                lifetime = float(raw_lifetime)
+            case _:
+                raise ValueError("invalid Spectrum token")
+        if (
+            not isinstance(token, str)
+            or not token
+            or not math.isfinite(lifetime)
+            or lifetime <= 0
+        ):
+            raise ValueError("invalid Spectrum token")
+        return token, lifetime
+
     async def token(self) -> str:
         async with self.lock:
             if time.monotonic() < self.refresh_at:
                 return self.cached
-            data = await asyncio.to_thread(self.request, "POST", "imessage/tokens")
+            raw = await asyncio.to_thread(self.request, "POST", "imessage/tokens")
+            match raw:
+                case dict() as data:
+                    pass
+                case _:
+                    raise ValueError("invalid Spectrum token response")
             if not self.plan:
-                self.plan = data["type"]
-                if self.plan == "dedicated":
-                    self.instance = next(
-                        (
-                            key
-                            for key, n in data["numbers"].items()
-                            if self.assigned and phone(n) == self.assigned
-                        ),
-                        "",
-                    )
-                    if not re.fullmatch(r"[a-zA-Z0-9-]+", self.instance):
-                        raise ValueError("no assigned dedicated line")
-            if self.plan not in ("shared", "dedicated") or data["type"] != self.plan:
-                raise ValueError("invalid Spectrum plan")
-            token = data["auth"][self.instance] if self.instance else data["token"]
-            lifetime = float(data["expiresIn"])
+                self._select_plan(data)
             if (
-                not isinstance(token, str)
-                or not token
-                or not math.isfinite(lifetime)
-                or lifetime <= 0
+                self.plan not in ("shared", "dedicated")
+                or data.get("type") != self.plan
             ):
-                raise ValueError("invalid Spectrum token")
+                raise ValueError("invalid Spectrum plan")
+            token, lifetime = self._extract_token(data)
             self.cached = token
             self.refresh_at = time.monotonic() + lifetime - min(lifetime / 10, 30)
             return token
@@ -101,11 +134,15 @@ class Spectrum:
         users = await asyncio.to_thread(self.request, "GET", "users/")
         if isinstance(users, dict):
             users = users.get("users", users.get("items"))
-        matches = [
-            u
-            for u in users
-            if isinstance(u, dict) and phone(u.get("phoneNumber")) == self.recipient
-        ]
+        matches = (
+            [
+                u
+                for u in users
+                if isinstance(u, dict) and phone(u.get("phoneNumber")) == self.recipient
+            ]
+            if isinstance(users, list)
+            else []
+        )
         if matches:
             user = next(
                 (u for u in matches if (u.get("meta") or {}).get("opt_in")), matches[0]
@@ -146,7 +183,4 @@ async def connect(recipient: str) -> tuple[Client, str, str | None]:
     if not token.strip():
         raise ValueError("no Photon credentials")
 
-    async def static_token() -> str:  # noqa: RUF029 — satisfies Client's async token callback
-        return token
-
-    return Client(os.environ["PHOTON_ADDRESS"], static_token), "", None
+    return Client(os.environ["PHOTON_ADDRESS"], token), "", None

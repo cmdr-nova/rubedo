@@ -18,7 +18,6 @@ then, with the typed prefix and the mention's span in their own units.
 
 import contextlib
 import os
-import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +27,7 @@ from hypothesis import strategies as st
 from support import GleamPeer, LinePeer, shared
 
 import hypothesis_profiles
+import subproc
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -98,8 +98,8 @@ def start(stack: contextlib.ExitStack) -> Peers:
     gleam = stack.enter_context(GleamPeer())
     build = stack.enter_context(tempfile.TemporaryDirectory(prefix="mentioncheck-"))
     binary = Path(build) / "mentioncheck"
-    subprocess.run(  # noqa: S603
-        ["go", "build", "-o", str(binary), "./internal/tui/mentioncheck"],  # noqa: S607
+    subproc.run(
+        ["go", "build", "-o", str(binary), "./internal/tui/mentioncheck"],
         cwd=ROOT / "cli",
         check=True,
         env=dict(os.environ, CGO_ENABLED="0"),

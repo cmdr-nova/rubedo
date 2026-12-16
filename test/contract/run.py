@@ -14,13 +14,13 @@ See robot-docs/testing.md#cross-language-contracts.
 
 import argparse
 import os
-import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import beams
+import subproc
 
 HERE = Path(__file__).resolve().parent
 
@@ -40,7 +40,7 @@ def main() -> int:
     erl = ["erl"]
     for directory in ebins:
         erl += ["-pa", directory]
-    gleam = subprocess.Popen(  # noqa: S603
+    gleam = subproc.popen(
         [*erl, "-noshell", "-noinput", "-eval", "albedo@contract@runner:main()"],
         env=env,
     )
@@ -53,7 +53,7 @@ def main() -> int:
     if tests:
         # One worker per file, which keeps a file's tests on the worker that
         # started its peers. pytest exits non-zero when it collects nothing.
-        python = subprocess.run(  # noqa: S603
+        python = subproc.run(
             [
                 sys.executable,
                 "-m",

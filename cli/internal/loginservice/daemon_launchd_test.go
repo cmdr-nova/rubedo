@@ -456,12 +456,19 @@ func TestLaunchdHomeManagerDeclarationDoesNotGrantOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	unit := fixtureUnit
-	unit.path = filepath.Join(t.TempDir(), "agent.plist")
+	dir := t.TempDir()
+	unit.path = filepath.Join(dir, "agent.plist")
 	source := strings.NewReplacer("@HOME@", xmlText(unit.home), "@LABEL@", unit.name, "@PATH@", "/usr/bin:/bin", "@EXECUTABLE@", "/opt/albedo/bin/albedo", "@BIN@", "/opt/albedo/bin/albedo").Replace(string(data))
 	if _, parseErr := unit.parseLaunchdDefinition([]byte(source)); parseErr == nil {
 		t.Fatal("HM plist acquired file ownership")
 	}
-	if err = os.WriteFile(unit.path, []byte(source), 0o600); err != nil { //nolint:gosec // G703: writes test fixture plist into t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.WriteFile("agent.plist", []byte(source), 0o600)
+	_ = root.Close()
+	if err != nil {
 		t.Fatal(err)
 	}
 	fakeLaunchctl(t, 113, "", fmt.Sprintf("Could not find service %q in domain for user gui: %d\n", unit.name, os.Getuid()))

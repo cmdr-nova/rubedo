@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -49,7 +48,12 @@ func TestSmallLogsKeepTheirBytesAndInode(t *testing.T) {
 
 func oversizedLog(t *testing.T, path string) *os.File {
 	t.Helper()
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600) //nolint:gosec // G304: test temp dir path
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := root.OpenFile(filepath.Base(path), os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
+	_ = root.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,8 +121,7 @@ func TestServiceLogReopensInheritedAppendDescriptors(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, "daemon.log")
 	old := oversizedLog(t, path)
-	child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestServiceLogReopensInheritedAppendDescriptors$") //nolint:gosec // G204: re-executes current test binary
-	child.Env = append(os.Environ(), "ALBEDO_LOG_TEST_HELPER="+home)
+	child := testutil.ReexecTest(t.Context(), t, "^TestServiceLogReopensInheritedAppendDescriptors$", "ALBEDO_LOG_TEST_HELPER="+home)
 	child.Stdout, child.Stderr = old, old
 	if err := child.Run(); err != nil {
 		t.Fatal(err)

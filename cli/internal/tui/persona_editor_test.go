@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +12,7 @@ import (
 	"pgregory.net/rapid"
 
 	"albedo/cli/internal/property"
+	"albedo/cli/internal/testutil"
 )
 
 // This subprocess is an editor that saves text, and may then fail. Running the
@@ -23,8 +23,13 @@ func TestPersonaEditorHelper(t *testing.T) {
 	}
 	data, err := base64.StdEncoding.DecodeString(os.Getenv("ALBEDO_PERSONA_EDITOR_TEXT"))
 	if err == nil {
-		//nolint:gosec // G703: test helper writes to the temporary path passed by the test harness.
-		err = os.WriteFile(os.Args[len(os.Args)-1], data, 0o600)
+		target := os.Args[len(os.Args)-1]
+		var root *os.Root
+		root, err = os.OpenRoot(filepath.Dir(target))
+		if err == nil {
+			err = root.WriteFile(filepath.Base(target), data, 0o600)
+			_ = root.Close()
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -41,13 +46,11 @@ func TestPersonaEditorRetainsSavedWorkEvenWhenEditorFails(t *testing.T) {
 	property.Check(t, func(t *rapid.T) {
 		text := rapid.StringMatching(`[a-zA-Z0-9 \n]{0,100}`).Draw(t, "saved text")
 		fail := rapid.Bool().Draw(t, "editor exits unsuccessfully")
-		//nolint:gosec // G204: re-execs the current test binary to run TestPersonaEditorHelper.
-		command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPersonaEditorHelper$")
 		failFlag := "0"
 		if fail {
 			failFlag = "1"
 		}
-		command.Env = append(os.Environ(), "ALBEDO_PERSONA_EDITOR_HELPER=1", "ALBEDO_PERSONA_EDITOR_FAIL="+failFlag, "ALBEDO_PERSONA_EDITOR_TEXT="+base64.StdEncoding.EncodeToString([]byte(text)))
+		command := testutil.ReexecTest(ctx, t, "^TestPersonaEditorHelper$", "ALBEDO_PERSONA_EDITOR_HELPER=1", "ALBEDO_PERSONA_EDITOR_FAIL="+failFlag, "ALBEDO_PERSONA_EDITOR_TEXT="+base64.StdEncoding.EncodeToString([]byte(text)))
 		p := &personaEditorProcess{Cmd: command, text: "original"}
 		p.SetStdout(io.Discard)
 		p.SetStderr(io.Discard)

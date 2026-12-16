@@ -436,10 +436,8 @@ def claim_reply(message: albedo_api.CellClaim) -> dict[str, object]:
 
 
 def reader() -> None:
-    try:  # noqa: SIM105
+    with contextlib.suppress(Exception):  # noqa: AL010 -- any link serve failure exits through die()
         _link().serve(receive)
-    except Exception:  # noqa: BLE001, S110 -- any link serve failure exits through die()
-        pass
     die()
 
 
@@ -987,10 +985,8 @@ class Output:
         if isinstance(notify, weakref.WeakMethod):
             notify = notify()
         if notify is not None:
-            try:  # noqa: SIM105
+            with contextlib.suppress(Exception):  # noqa: AL010 -- plugin read-watcher failure must not fail the read
                 notify()
-            except Exception:  # noqa: BLE001, S110 -- plugin read-watcher failure must not fail the read
-                pass  # a plugin's bookkeeping must not fail the read
         return result
 
     def list(self) -> albedo_api.ReadyList[dict[str, object]]:
@@ -1076,7 +1072,7 @@ def _finish_namespace_write(frame: FrameType) -> None:
         and key not in ns.protected
         and "value" in frame.f_locals
     ):
-        dict.__setitem__(ns, key, frame.f_locals["value"])  # noqa: PLC2801  # bypasses Namespace.__setitem__
+        dict.update(ns, {key: frame.f_locals["value"]})
 
 
 def _defer_namespace_interrupt(frame: FrameType | None, capture: Capture) -> bool:
@@ -1909,9 +1905,9 @@ async def evaluate(
         if tree is not None and line is not None:
             capture_definitions(source, tree, line)
         if prefix is None:
-            setattr(error, "_albedo_unstarted", True)  # noqa: B010
-        if not hasattr(error, "_albedo_cell_id"):
-            setattr(error, "_albedo_cell_id", cell_id)  # noqa: B010
+            error.__dict__["_albedo_unstarted"] = True
+        if "_albedo_cell_id" not in error.__dict__:
+            error.__dict__["_albedo_cell_id"] = cell_id
         raise
     else:
         return value
@@ -4007,7 +4003,7 @@ def _configure_runtime() -> None:
     os.set_blocking(read_fd, False)
     STATE.native_fd = read_fd
     remember(STATE.native)
-    sys.stdin = pathlib.Path(os.devnull).open()  # noqa: SIM115
+    sys.stdin = io.TextIOWrapper(io.FileIO(0, closefd=False))
     sys.stdout = sys.stderr = Stream()
     threading.Thread(target=native_output, args=(read_fd,), daemon=True).start()
     threading.Thread(target=reader, daemon=True).start()

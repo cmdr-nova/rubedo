@@ -8,7 +8,6 @@ the literal Erlang module names used by cold and standby boot.
 
 import argparse
 import json
-import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,6 +15,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
 import harness
+import subproc
 from harness import ROOT, Albedo, Daemon, Provider, text
 from inspect_support import Inspection
 
@@ -53,8 +53,8 @@ def record(protocol: str) -> tuple[set[str], set[str]]:
         daemon.shutdown()
         remaining = [
             line
-            for line in subprocess.check_output(
-                ["ps", "-axo", "pid=,command="],  # noqa: S607
+            for line in subproc.check_output(
+                ["ps", "-axo", "pid=,command="],
                 text=True,
             ).splitlines()
             if str(daemon.home) in line

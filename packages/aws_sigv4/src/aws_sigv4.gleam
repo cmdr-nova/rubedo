@@ -209,13 +209,9 @@ fn canonical_path(path: String) -> String {
 
 fn encode_path(bytes: BitArray, encoded: List(String)) -> String {
   case bytes {
-    <<>> -> encoded |> list.reverse |> string.concat
     <<byte, rest:bytes>> ->
       encode_path(rest, [encode_path_byte(byte), ..encoded])
-    _ -> {
-      // nolint: avoid_panic -- bit_array.from_string always produces byte-aligned bytes.
-      panic as "canonical URI input must contain complete bytes"
-    }
+    _ -> encoded |> list.reverse |> string.concat
   }
 }
 

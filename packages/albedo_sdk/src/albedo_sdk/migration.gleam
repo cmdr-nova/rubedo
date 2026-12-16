@@ -10,6 +10,7 @@
 import albedo_clock
 import albedo_file
 import albedo_file/info as file_info
+import albedo_process
 import albedo_sdk/generated/sql/migration_sql
 import albedo_sdk/store
 import albedo_sqlite
@@ -224,8 +225,7 @@ fn alone(
     }
     Ok(None) -> Error("the process using the home's database exited")
     Error(Nil) -> {
-      // nolint: albedo_process_kill -- Kills unlinked migration worker after deadline.
-      process.kill(worker)
+      albedo_process.unlink_and_kill(worker)
       exited()
       Error(
         "the home's database did not answer within "

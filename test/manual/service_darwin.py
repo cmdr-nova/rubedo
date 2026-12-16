@@ -7,6 +7,7 @@ private to the run. Captures and logs stay in the printed evidence directory
 (ALBEDO_LAUNCHD_EVIDENCE, or a new temporary one), which the run never removes.
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -20,6 +21,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
+import subproc
 from harness import ROOT, Albedo, Provider, alive, python, text, wait_until
 
 LAUNCHCTL = "/bin/launchctl"
@@ -28,13 +30,13 @@ RUNNER_ONLY = ("ALBEDO_PRELOAD=", "ALBEDO_IDLE_SECONDS=", "ALBEDO_MCP_SECRET=")
 
 
 def launchctl(*args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603
+    return subproc.run(
         [LAUNCHCTL, *args], capture_output=True, text=True, timeout=55, check=check
     )
 
 
 def process_environment(pid: int) -> str:
-    return subprocess.run(  # noqa: S603
+    return subproc.run(
         ["/bin/ps", "eww", "-o", "command=", "-p", str(pid)],
         capture_output=True,
         text=True,
@@ -57,7 +59,7 @@ def processes_naming(fragment: str) -> list[str]:
 
 
 def _run_cli(app: Albedo, evidence: Path, *args: str) -> str:
-    result = subprocess.run(  # noqa: S603
+    result = subproc.run(
         [str(ROOT / "cli/bin/albedo"), *args],
         env=app.env,
         capture_output=True,
@@ -107,7 +109,7 @@ def _stop_private_artifacts(
     try:
         if kernel_pid is not None and alive(kernel_pid):
             # An idle agent needs a daemon to adopt and end its kernels.
-            result = subprocess.run(  # noqa: S603
+            result = subproc.run(
                 [str(ROOT / "cli/bin/albedo"), "daemon"],
                 env=app.env,
                 capture_output=True,
@@ -119,7 +121,7 @@ def _stop_private_artifacts(
                 f"exit {result.returncode}\n{result.stdout}{result.stderr}"
             )
         if target is not None and launchctl("print", target).returncode != 113:
-            subprocess.run(  # noqa: S603
+            subproc.run(
                 [str(ROOT / "cli/bin/albedo"), "daemon", "--stop", "--kernels"],
                 env=app.env,
                 capture_output=True,
@@ -186,10 +188,7 @@ def _cleanup_production_lifecycle(
             if (app.home / "daemon.log").exists():
                 (app.home / "daemon.log").copy(evidence / "daemon.log")
         finally:
-            try:
-                app.__exit__(None, None, None)
-            finally:
-                provider.release()
+            provider.release()
     assert cleanup_errors == []
 
 
@@ -228,74 +227,77 @@ def test_production_lifecycle() -> None:
     app = Albedo(provider, protocol="responses", prepare=prepare)
     kernel_pid: int | None = None
     kernel_identity: str | None = None
-    try:
-        app.__enter__()
-        assert target is not None
-        path = (
-            Path(app.env["HOME"])
-            / "Library/LaunchAgents"
-            / (target.split("/")[-1] + ".plist")
-        )
-        path.copy(evidence / "generated.plist")
-        (evidence / "identity.json").write_text(
-            json.dumps({"home": str(app.home), "target": target})
-        )
-        session = app.session()
-        original = _check_identity(app, target, evidence, "installed")
-        process = process_environment(original)
-        assert "beam" in process.split()[0].lower()
-        for key in RUNNER_ONLY:
-            assert key not in process
-        assert (
-            json.loads(_run_cli(app, evidence, "daemon", "status", "--json"))["class"]
-            == "managed"
-        )
-        kernel_pid = int(
-            _run_cell(app, session, cells, "import os\nsurvivor = 41\nos.getpid()")
-        )
-        kernel_identity = process_environment(kernel_pid)
-        _run_cli(app, evidence, "daemon", "--stop")
-        assert alive(kernel_pid)
-        # Real OS timer is under test: clean exit stays idle beyond throttle.
-        deadline = time.monotonic() + 11
-        while time.monotonic() < deadline:
-            assert (
-                "\tstate = not running\n"
-                in launchctl("print", target, check=True).stdout
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(app)
+            assert target is not None
+            path = (
+                Path(app.env["HOME"])
+                / "Library/LaunchAgents"
+                / (target.split("/")[-1] + ".plist")
             )
-            time.sleep(0.5)
-        _run_cli(app, evidence, "daemon")
-        _check_identity(app, target, evidence, "restarted")
-        assert (
-            _run_cell(app, session, cells, "(survivor, os.getpid())")
-            == f"(41, {kernel_pid})"
-        )
-        crashed = app.connection["pid"]
-        os.kill(crashed, signal.SIGKILL)
-        wait_until(lambda: not alive(crashed), 20, "crashed daemon survived")
-        assert _check_identity(app, target, evidence, "recovered") != crashed
-        assert (
-            _run_cell(app, session, cells, "(survivor, os.getpid())")
-            == f"(41, {kernel_pid})"
-        )
-        _run_cli(app, evidence, "daemon", "--stop", "--kernels")
-        wait_until(
-            lambda: not alive(kernel_pid), 10, "private kernel survived shutdown"
-        )
-        kernel_pid = None
-        _run_cli(app, evidence, "daemon", "uninstall")
-        assert not path.exists()
-    finally:
-        _cleanup_production_lifecycle(
-            app,
-            provider,
-            target,
-            kernel_pid,
-            kernel_identity,
-            disabled_before,
-            evidence,
-            uid,
-        )
+            path.copy(evidence / "generated.plist")
+            (evidence / "identity.json").write_text(
+                json.dumps({"home": str(app.home), "target": target})
+            )
+            session = app.session()
+            original = _check_identity(app, target, evidence, "installed")
+            process = process_environment(original)
+            assert "beam" in process.split()[0].lower()
+            for key in RUNNER_ONLY:
+                assert key not in process
+            assert (
+                json.loads(_run_cli(app, evidence, "daemon", "status", "--json"))[
+                    "class"
+                ]
+                == "managed"
+            )
+            kernel_pid = int(
+                _run_cell(app, session, cells, "import os\nsurvivor = 41\nos.getpid()")
+            )
+            kernel_identity = process_environment(kernel_pid)
+            _run_cli(app, evidence, "daemon", "--stop")
+            assert alive(kernel_pid)
+            # Real OS timer is under test: clean exit stays idle beyond throttle.
+            deadline = time.monotonic() + 11
+            while time.monotonic() < deadline:
+                assert (
+                    "\tstate = not running\n"
+                    in launchctl("print", target, check=True).stdout
+                )
+                time.sleep(0.5)
+            _run_cli(app, evidence, "daemon")
+            _check_identity(app, target, evidence, "restarted")
+            assert (
+                _run_cell(app, session, cells, "(survivor, os.getpid())")
+                == f"(41, {kernel_pid})"
+            )
+            crashed = app.connection["pid"]
+            os.kill(crashed, signal.SIGKILL)
+            wait_until(lambda: not alive(crashed), 20, "crashed daemon survived")
+            assert _check_identity(app, target, evidence, "recovered") != crashed
+            assert (
+                _run_cell(app, session, cells, "(survivor, os.getpid())")
+                == f"(41, {kernel_pid})"
+            )
+            _run_cli(app, evidence, "daemon", "--stop", "--kernels")
+            wait_until(
+                lambda: not alive(kernel_pid), 10, "private kernel survived shutdown"
+            )
+            kernel_pid = None
+            _run_cli(app, evidence, "daemon", "uninstall")
+            assert not path.exists()
+        finally:
+            _cleanup_production_lifecycle(
+                app,
+                provider,
+                target,
+                kernel_pid,
+                kernel_identity,
+                disabled_before,
+                evidence,
+                uid,
+            )
 
 
 if __name__ == "__main__":

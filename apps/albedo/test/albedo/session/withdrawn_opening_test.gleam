@@ -12,6 +12,7 @@ import albedo/session
 import albedo/session/session_fixture
 import albedo/storage/mail
 import albedo/storage/operations
+import albedo/support/poll
 import albedo/support/store_fixture
 import albedo/support/turn_harness as h
 import albedo/support/writer_step
@@ -217,16 +218,16 @@ pub fn cancelling_input_during_failed_opening_commit_cancels_waiting_row_test() 
 
 /// Idle with nothing unread, or a panic once `remaining` ms have passed.
 fn settle(harness: h.Harness, remaining: Int) -> Nil {
-  h.idle(harness, 20_000)
-  let assert Ok(waiting) = mail.queued(runtime.ledger(harness.host), harness.id)
-  case waiting, remaining > 0 {
-    [], _ -> Nil
-    _, True -> {
-      // A wake already sent may still be on its way to the actor.
-      // nolint: albedo_test_sleep -- Polling interval waiting for mail wake to settle.
-      process.sleep(50)
-      settle(harness, remaining - 50)
-    }
-    _, False -> panic as "the session rests with unread mail"
+  // A wake already sent may still be on its way to the actor.
+  let done =
+    poll.eventually(remaining, 50, fn() {
+      h.idle(harness, 20_000)
+      let assert Ok(waiting) =
+        mail.queued(runtime.ledger(harness.host), harness.id)
+      waiting == []
+    })
+  case done {
+    True -> Nil
+    False -> panic as "the session rests with unread mail"
   }
 }

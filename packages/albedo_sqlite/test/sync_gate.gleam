@@ -66,31 +66,26 @@ pub fn arm(prefix: String, kind: Kind) -> Nil {
 
 /// Waits until a sync of `kind` is held, up to `ms`; whether one was.
 pub fn entered(prefix: String, kind: Kind, ms: Int) -> Bool {
-  case is_file(marker(prefix, kind, "entered")), ms <= 0 {
-    True, _ -> True
-    False, True -> False
-    False, False -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for sync gate marker file to appear.
-      process.sleep(10)
-      entered(prefix, kind, ms - 10)
-    }
-  }
+  wait_marker(marker(prefix, kind, "entered"), True, ms)
 }
 
 /// Lets the held sync go on, and waits until it has.
 pub fn release(prefix: String, kind: Kind) -> Nil {
   let _ = delete(marker(prefix, kind, "block"))
-  wait_left(prefix, kind, 10_000)
+  case wait_marker(marker(prefix, kind, "entered"), False, 10_000) {
+    True -> Nil
+    False -> panic as "a held sync did not leave the gate"
+  }
 }
 
-fn wait_left(prefix: String, kind: Kind, ms: Int) -> Nil {
-  case is_file(marker(prefix, kind, "entered")), ms <= 0 {
-    False, _ -> Nil
-    True, True -> panic as "a held sync did not leave the gate"
-    True, False -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for sync gate marker file to clear.
+fn wait_marker(path: String, want: Bool, ms: Int) -> Bool {
+  case is_file(path) == want, ms <= 0 {
+    True, _ -> True
+    False, True -> False
+    False, False -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for sync gate marker file state.
       process.sleep(10)
-      wait_left(prefix, kind, ms - 10)
+      wait_marker(path, want, ms - 10)
     }
   }
 }

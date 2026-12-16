@@ -17,6 +17,7 @@ import albedo/runtime
 import albedo/session
 import albedo/session/session_configuration as config
 import albedo/session/turn
+import albedo/support/poll
 import albedo/support/store_fixture
 import albedo/support/turn_harness as h
 import albedo_model as types
@@ -421,15 +422,12 @@ fn regenerate_title(
 }
 
 fn await_cursor(harness: h.Harness, mark: Int, left: Int) -> Nil {
-  case h.session_summary(harness).cursor.sequence > mark {
-    True -> Nil
-    False -> {
-      let assert True = left > 0 as "the title worker never finished"
-      // nolint: albedo_test_sleep -- Polling interval waiting for title worker cursor update.
-      process.sleep(20)
-      await_cursor(harness, mark, left - 20)
-    }
-  }
+  let assert True =
+    poll.eventually(left, 20, fn() {
+      h.session_summary(harness).cursor.sequence > mark
+    })
+    as "the title worker never finished"
+  Nil
 }
 
 fn result_refused(result: Result(a, b)) -> Bool {
@@ -486,15 +484,7 @@ fn converge(
   read: fn(h.Harness) -> a,
   left: Int,
 ) -> a {
-  let got = read(harness)
-  case got == want || left <= 0 {
-    True -> got
-    False -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for model state to converge.
-      process.sleep(20)
-      converge(harness, want, read, left - 20)
-    }
-  }
+  poll.settle(left, 20, fn() { read(harness) }, fn(got) { got == want })
 }
 
 fn initial_model() -> Model {

@@ -4,6 +4,7 @@ Run inside nix develop after building cli/bin/albedo. ALBEDO_TEST_DAEMON may
 select an exec-only snapshot instead of a packaged daemon. Requires a user bus.
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -18,6 +19,7 @@ from typing import Any
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
+import subproc
 from harness import ROOT, Albedo, Provider, alive, python, text, wait_until
 
 
@@ -27,8 +29,8 @@ def systemctl(
     stdout: int | None = None,
     capture_output: bool = False,
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603
-        ["systemctl", "--user", *args],  # noqa: S607
+    return subproc.run(
+        ["systemctl", "--user", *args],
         check=check,
         stdout=stdout,
         capture_output=capture_output,
@@ -63,8 +65,32 @@ def run() -> None:
         app = Albedo(provider, protocol="responses", prepare=prepare)
         unit = None
         home = None
-        try:
-            app.__enter__()
+
+        def cleanup_unit() -> None:
+            # Only this fixture's conventional unit and processes are touched.
+            resolved_home = home
+            resolved_unit = unit
+            if resolved_home is None and getattr(app, "home", None) is not None:
+                resolved_home = app.home
+            if resolved_unit is None and resolved_home is not None:
+                resolved_unit = (
+                    "systems.albedo.daemon-"
+                    + hashlib.sha256(str(resolved_home).encode()).hexdigest()[:16]
+                    + ".service"
+                )
+            if resolved_unit is not None:
+                systemctl("stop", resolved_unit, capture_output=True, check=False)
+                systemctl("disable", resolved_unit, capture_output=True, check=False)
+                (actual_config / "systemd/user" / resolved_unit).unlink(missing_ok=True)
+                systemctl("daemon-reload", capture_output=True, check=False)
+                systemctl(
+                    "reset-failed", resolved_unit, capture_output=True, check=False
+                )
+
+        with contextlib.ExitStack() as stack:
+            stack.callback(provider.release)
+            stack.enter_context(app)
+            stack.callback(cleanup_unit)
             home = app.home
             unit = (
                 "systems.albedo.daemon-"
@@ -142,7 +168,7 @@ def run() -> None:
             app.daemon.connection = None
             app.daemon.await_ready()
             app.cli("daemon", "--stop", "--kernels")
-            direct = subprocess.Popen(  # noqa: S603
+            direct = subproc.popen(
                 [app.env["ALBEDO_DAEMON"]],
                 env=app.env,
                 stdout=subprocess.DEVNULL,
@@ -185,24 +211,6 @@ def run() -> None:
                 "real systemd installation, refresh, shutdown, "
                 "kernel adoption/save, crash restart and uninstall passed"
             )
-        finally:
-            # Only this fixture's conventional unit and processes are touched.
-            if home is None and getattr(app, "home", None) is not None:
-                home = app.home
-            if unit is None and home is not None:
-                unit = (
-                    "systems.albedo.daemon-"
-                    + hashlib.sha256(str(home).encode()).hexdigest()[:16]
-                    + ".service"
-                )
-            if unit is not None:
-                systemctl("stop", unit, capture_output=True, check=False)
-                systemctl("disable", unit, capture_output=True, check=False)
-                (actual_config / "systemd/user" / unit).unlink(missing_ok=True)
-                systemctl("daemon-reload", capture_output=True, check=False)
-                systemctl("reset-failed", unit, capture_output=True, check=False)
-            app.__exit__(None, None, None)
-            provider.release()
 
 
 def test_native_service_lifecycle() -> None:

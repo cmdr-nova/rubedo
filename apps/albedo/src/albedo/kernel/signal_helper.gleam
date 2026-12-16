@@ -157,8 +157,7 @@ fn start() -> Result(Pid, Nil) {
     Ok(Ok(Taken)) -> ensure()
     Ok(Ok(NotStarted)) | Ok(Error(Nil)) -> Error(Nil)
     Error(Nil) -> {
-      // nolint: albedo_process_kill -- Kills unlinked signal helper after startup timeout.
-      process.kill(pid)
+      albedo_process.unlink_and_kill(pid)
       Error(Nil)
     }
   }

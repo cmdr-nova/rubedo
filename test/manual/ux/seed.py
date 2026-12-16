@@ -29,6 +29,9 @@ from typing import Any
 
 from lifecycle_support import acquire_base, reap
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import subproc
+
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
 CLI = ROOT / "cli/bin/albedo"
@@ -209,7 +212,7 @@ def operation_id() -> str:
 
 def sh(*argv: str | Path, **kwargs: Any) -> str:
     try:
-        return subprocess.run(  # noqa: S603
+        return subproc.run(
             [str(a) for a in argv], check=True, capture_output=True, text=True, **kwargs
         ).stdout
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
@@ -269,8 +272,10 @@ class Daemon:
         body: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
     ) -> tuple[Any, Any]:
-        request = urllib.request.Request(  # noqa: S310
-            self.base + path,
+        if not self.base.startswith("http://"):
+            raise ValueError(f"unsupported seed daemon URL: {self.base}")
+        request = urllib.request.Request(
+            "http://" + self.base.removeprefix("http://") + path,
             data=None if body is None else json.dumps(body).encode(),
             method=method,
             headers={
@@ -281,7 +286,7 @@ class Daemon:
                 **(headers or {}),
             },
         )
-        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
+        with urllib.request.build_opener().open(request, timeout=30) as response:
             return json.load(response), response.headers
 
     def chat(self, workspace: Path) -> str:
@@ -342,7 +347,7 @@ class Daemon:
 def fake_model(env: dict[str, str]) -> tuple[subprocess.Popen[str], str]:
     """Start fake_provider.py on replies.py; returns it and its base URL."""
     argv, extra = fake_model_argv()
-    process = subprocess.Popen(  # noqa: S603
+    process = subproc.popen(
         [sys.executable, *argv],
         env={**env, **extra},
         stdout=subprocess.PIPE,

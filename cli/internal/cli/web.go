@@ -79,6 +79,12 @@ handler when the server stops.
 The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST.`, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		return runWeb(cmd, deps, opts)
 	}}
+	registerWebFlags(command, &opts)
+	command.AddCommand(webInstall(deps), webUninstall(), webStatus())
+	return command
+}
+
+func registerWebFlags(command *cobra.Command, opts *webRunOptions) {
 	addWebGatewayFlags(command.Flags())
 	command.Flags().IntVar(&opts.port, "port", 4317, "port to serve on; 0 picks a free one")
 	command.Flags().BoolVar(&opts.noOpen, "no-open", false, "print the link without opening a browser")
@@ -107,8 +113,6 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 	for _, name := range []string{"stop", "save", "foreground", "serve"} {
 		command.MarkFlagsMutuallyExclusive("print-url", name)
 	}
-	command.AddCommand(webInstall(deps), webUninstall(), webStatus())
-	return command
 }
 
 func runWeb(cmd *cobra.Command, deps Dependencies, opts webRunOptions) error {

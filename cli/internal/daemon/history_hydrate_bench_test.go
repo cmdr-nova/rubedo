@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -28,27 +29,51 @@ func referenceHistory(entries, oversized int) (http.HandlerFunc, *atomic.Int64) 
 			index, _ = strconv.Atoi(strings.Split(cursor, ":")[0])
 			offset, _ = strconv.Atoi(strings.Split(cursor, ":")[1])
 		}
-		parts, used := []string{}, 0
+		type benchPart struct {
+			EntryID     string `json:"entry_id"`
+			Field       string `json:"field"`
+			Encoding    string `json:"encoding"`
+			Text        string `json:"text"`
+			OffsetBytes int    `json:"offset_bytes"`
+			Complete    bool   `json:"complete"`
+		}
+		parts, used := []benchPart{}, 0
 		for index < len(names) {
 			end := min(len(body), offset+pieceBytes)
-			part := fmt.Sprintf(`{"entry_id":%q,"field":"text","offset_bytes":%d,"encoding":"utf8","text":%q,"complete":%t}`,
-				names[index], offset, body[offset:end], end == len(body))
-			if used > 0 && used+len(part) > pageBytes {
+			piece := benchPart{
+				EntryID:     names[index],
+				Field:       "text",
+				OffsetBytes: offset,
+				Encoding:    "utf8",
+				Text:        body[offset:end],
+				Complete:    end == len(body),
+			}
+			encoded, err := json.Marshal(piece)
+			if err != nil {
+				panic(err)
+			}
+			if used > 0 && used+len(encoded) > pageBytes {
 				break
 			}
-			parts = append(parts, part)
-			used += len(part)
+			parts = append(parts, piece)
+			used += len(encoded)
 			if end == len(body) {
 				index, offset = index+1, 0
 			} else {
 				offset = end
 			}
 		}
-		next := "null"
+		var next *string
 		if index < len(names) {
-			next = strconv.Quote(strconv.Itoa(index) + ":" + strconv.Itoa(offset))
+			value := strconv.Itoa(index) + ":" + strconv.Itoa(offset)
+			next = &value
 		}
-		_, _ = fmt.Fprintf(w, `{"parts":[%s],"next":%s}`, strings.Join(parts, ","), next) //nolint:gosec // G705: benchmark handler serves synthetic JSON fixtures, not HTML
+		if err := json.NewEncoder(w).Encode(struct {
+			Next  *string     `json:"next"`
+			Parts []benchPart `json:"parts"`
+		}{Next: next, Parts: parts}); err != nil {
+			panic(err)
+		}
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)

@@ -538,10 +538,8 @@ class SocketLink:
 
     def _run_attached_hook(self) -> None:
         if self.attached_hook is not None:
-            try:  # noqa: SIM105
+            with contextlib.suppress(Exception):  # noqa: AL010 -- attached hook fault must not end the link
                 self.attached_hook()
-            except Exception:  # noqa: BLE001, S110 -- attached hook fault must not end the link
-                pass  # a hook's fault never ends the link
 
     def _handle_message(
         self,

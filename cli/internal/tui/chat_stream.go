@@ -2,8 +2,9 @@ package tui
 
 import (
 	"cmp"
+	"crypto/rand"
+	"encoding/binary"
 	"fmt"
-	"math/rand/v2"
 	"slices"
 	"strings"
 
@@ -432,7 +433,8 @@ func (m *ChatModel) reseedMood() {
 		now.call = progress.CallID
 	}
 	if now != m.stretch {
-		//nolint:gosec // G404: non-cryptographic seed for picking status animation frame
-		m.stretch, m.moodSeed = now, rand.Int64()
+		var raw [8]byte
+		_, _ = rand.Read(raw[:])
+		m.stretch, m.moodSeed = now, int64(binary.LittleEndian.Uint64(raw[:])&0x7fffffffffffffff)
 	}
 }

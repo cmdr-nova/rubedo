@@ -157,8 +157,8 @@ func encodeOperation(operation operation) ([]byte, error) {
 }
 
 func recoverOperation(ctx context.Context, conn *Connection, operation operation, snapshot ConnectionSnapshot, failure error, attempt int) (bool, error) {
-	if attempt != 0 || operation.Policy == noRecovery || ctx.Err() != nil {
-		return false, nil //nolint:nilerr // caller joins ctx.Err() with the original failure when recovery is declined
+	if attempt != 0 || operation.Policy == noRecovery {
+		return false, nil
 	}
 	apiError, rejected := errors.AsType[*APIError](failure)
 	authRefusal := rejected && apiError.StatusCode == http.StatusUnauthorized && apiError.Code == "authentication_required"
@@ -242,6 +242,9 @@ func prepareOperationRequest(ctx context.Context, conn *Connection, operation op
 }
 
 func retryOrJoinCanceled(ctx context.Context, conn *Connection, operation operation, snapshot ConnectionSnapshot, failure error, attempt int) (bool, error) {
+	if canceled := ctx.Err(); canceled != nil {
+		return false, errors.Join(failure, canceled)
+	}
 	recovered, recoveryErr := recoverOperation(ctx, conn, operation, snapshot, failure, attempt)
 	if recoveryErr != nil {
 		return false, recoveryErr

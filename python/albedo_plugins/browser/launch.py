@@ -3,6 +3,7 @@
 import asyncio
 import atexit
 import contextlib
+import io
 import os
 import re
 import shutil
@@ -10,7 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Awaitable, Sequence
+from collections.abc import Coroutine, Sequence
 from pathlib import Path
 from typing import BinaryIO
 
@@ -27,9 +28,15 @@ _LOCK = ".albedo-browser-launch.lock"
 _LIVE: set[OwnedChrome] = set()
 
 
-async def _finish_cleanup[T](operation: Awaitable[T]) -> T:
+async def _finish_cleanup[T](
+    operation: asyncio.Task[T] | Coroutine[object, object, T],
+) -> T:
     """Finish bounded cleanup before propagating a caller's (even repeated) cancel."""
-    task = asyncio.ensure_future(operation)  # noqa: TID251
+    task = (
+        operation
+        if isinstance(operation, asyncio.Task)
+        else asyncio.create_task(operation)
+    )
     interrupted = False
     while True:
         try:
@@ -212,6 +219,7 @@ class OwnedChrome:
         )
         self.process: subprocess.Popen[bytes] | None = None
         self.log: BinaryIO | None = None
+        self._resources = contextlib.ExitStack()
         self._lock_fd: int | None = None
         # The watchdog, and the write end of its pipe (watchdog.py).
         self._watchdog: subprocess.Popen[bytes] | None = None
@@ -274,9 +282,10 @@ class OwnedChrome:
             # After acquiring our exclusive lock, remove only stale
             # discovery metadata.
             (self.profile / "DevToolsActivePort").unlink(missing_ok=True)
-            self.log = tempfile.TemporaryFile(  # noqa: SIM115
-                mode="w+b", prefix="prime-browser-log-"
-            )
+            fd, log_path = tempfile.mkstemp(prefix="prime-browser-log-")
+            with contextlib.suppress(OSError):
+                Path(log_path).unlink()
+            self.log = self._resources.enter_context(io.FileIO(fd, "w+b"))
 
     def start(
         self, executable: str, *, headless: bool, sandbox: bool, args: list[str]
@@ -408,8 +417,8 @@ class OwnedChrome:
                 profile=str(self.profile),
             )
         self._unwatch()
-        if self.log is not None:
-            self.log.close()
+        self._resources.close()
+        self.log = None
         if self._lock_fd is not None:
             os.close(self._lock_fd)
             self._lock_fd = None
@@ -460,12 +469,10 @@ class OwnedChrome:
 
     def exit_cleanup(self) -> None:
         """Synchronous fallback for normal Python exit, not a hard-kill guarantee."""
-        try:
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
             self._signal(kill=False)
             self._wait_sync()
             self._release()
-        except Exception:  # noqa: BLE001, S110 -- atexit fallback must not fail interpreter shutdown
-            pass
 
 
 def _cleanup_at_exit() -> None:

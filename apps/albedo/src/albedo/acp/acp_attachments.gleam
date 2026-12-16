@@ -16,7 +16,7 @@ import albedo_sdk/editor_mcp
 import albedo_sdk/store
 import gleam/bool
 import gleam/dict.{type Dict}
-import gleam/erlang/atom.{type Atom}
+import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -147,11 +147,8 @@ pub opaque type Message {
 /// The attachment actor's registered name. A fixed atom, not a fresh name,
 /// so a restarted actor keeps the address its callers use.
 fn name() -> process.Name(Message) {
-  atom_name(atom.create("albedo_acp_attachments"))
+  albedo_process.static_name(atom.create("albedo_acp_attachments"))
 }
-
-@external(erlang, "gleam_stdlib", "identity")
-fn atom_name(name: Atom) -> process.Name(Message)
 
 fn subject() -> Subject(Message) {
   process.named_subject(name())

@@ -7,6 +7,7 @@
 
 import albedo/observation/bus
 import albedo/session
+import albedo/support/poll
 import albedo/support/turn_harness as h
 import gleam/erlang/process
 import gleam/list
@@ -18,14 +19,9 @@ type Ending {
 }
 
 fn await_released(id: String, remaining: Int) -> Nil {
-  case bus.is_running(id), remaining > 0 {
-    False, _ -> Nil
-    True, False -> panic as "the stopped session kept its running mark"
-    True, True -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for stopped session running mark to clear.
-      process.sleep(10)
-      await_released(id, remaining - 10)
-    }
+  case poll.eventually(remaining, 10, fn() { !bus.is_running(id) }) {
+    True -> Nil
+    False -> panic as "the stopped session kept its running mark"
   }
 }
 

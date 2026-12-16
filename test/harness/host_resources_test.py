@@ -11,11 +11,12 @@ installs before it does anything else.
 import subprocess
 
 import beams
+import subproc
 
 
 def fresh_vm(expression: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603
-        [  # noqa: S607
+    return subproc.run(
+        [
             "erl",
             "+S",
             "2:2",

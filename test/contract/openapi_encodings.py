@@ -16,6 +16,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+import subproc
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -31,8 +33,8 @@ def _start() -> subprocess.Popen[str]:
     checker = _STATE.checker
     if checker is None:
         binary = Path(tempfile.mkdtemp(prefix="wirecheck-")) / "wirecheck"
-        subprocess.run(  # noqa: S603
-            [  # noqa: S607
+        subproc.run(
+            [
                 "go",
                 "build",
                 "-o",
@@ -43,7 +45,7 @@ def _start() -> subprocess.Popen[str]:
             check=True,
             env=dict(os.environ, CGO_ENABLED="0"),
         )
-        checker = subprocess.Popen(  # noqa: S603
+        checker = subproc.popen(
             [str(binary), str(ROOT)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

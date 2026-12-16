@@ -10,7 +10,7 @@ after boot stays callable through commands.invoke().
 
 import inspect
 import keyword
-from typing import Protocol, TypedDict, cast
+from typing import Protocol, TypedDict
 
 import albedo_trace
 from albedo_api import Host, HostError, PythonApi, scoped_host
@@ -122,8 +122,50 @@ def _method(host: Host, summary: CommandSummary) -> _CommandMethod:
     run.__doc__ = _docstring(summary)
     signature = _signature(spec)
     if signature is not None:
-        setattr(run, "__signature__", signature)  # noqa: B010
+        run.__dict__["__signature__"] = signature
     return run
+
+
+def _as_argument(raw: object) -> CommandArgument:
+    match raw:
+        case {
+            "name": str() as name,
+            "description": str() as description,
+            "required": bool() as required,
+        }:
+            return {
+                "name": name,
+                "description": description,
+                "required": required,
+            }
+        case _:
+            raise TypeError(f"invalid command argument from host: {raw!r}")
+
+
+def _as_summary(raw: object) -> CommandSummary:
+    match raw:
+        case {
+            "name": str() as name,
+            "description": str() as description,
+            "method": str() as method,
+            "usage": str() as usage,
+            "arguments": list() as arguments,
+            "modelCallable": bool() as model_callable,
+            "userTurn": bool() as user_turn,
+            "skill": bool() as skill,
+        }:
+            return {
+                "name": name,
+                "description": description,
+                "method": method,
+                "usage": usage,
+                "arguments": [_as_argument(item) for item in arguments],
+                "modelCallable": model_callable,
+                "userTurn": user_turn,
+                "skill": skill,
+            }
+        case _:
+            raise TypeError(f"invalid command summary from host: {raw!r}")
 
 
 class Commands:
@@ -136,9 +178,12 @@ class Commands:
 
     async def catalog(self) -> list[CommandSummary]:
         """Current session command catalog, including reloaded ones."""
-        return cast(  # noqa: AL027 -- host RPC returns list[CommandSummary]
-            "list[CommandSummary]", await self._host("commands.list", {})
-        )
+        raw = await self._host("commands.list", {})
+        if not isinstance(raw, list):
+            raise TypeError(
+                f"expected list from commands.list, got {type(raw).__name__}"
+            )
+        return [_as_summary(item) for item in raw]
 
     async def invoke(
         self, name: str, arguments: str | dict[str, object] = ""

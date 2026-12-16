@@ -35,6 +35,7 @@ import albedo_ssh
 import albedo_uv
 import hypothesis_profiles
 import scratch
+import subproc
 from albedo_api import PythonApi
 from albedo_capture import Capture
 from albedo_plugins import remote
@@ -319,7 +320,7 @@ def test_uv_staging_when_ssh_loses_remote_exit_status() -> None:
             for release in ("1.2.3", "1.2.3", "1.2.4"):
                 path = albedo_uv.ensure_uv("loopback", "Linux", "x86_64", fx.home)
                 assert release in Path(path).parts
-                assert subprocess.check_output([path]) == b"staged-uv\n"  # noqa: S603
+                assert subproc.check_output([path]) == b"staged-uv\n"
             assert fetch.call_count == 2
 
 
@@ -402,14 +403,14 @@ async def _workspace_python_sees_host_packages_after_locked_packages(
         workspace = Path(fx.workspace, "working directory")
         workspace.mkdir()
         host_env = workspace / "host venv"
-        subprocess.run(  # noqa: S603
-            ["uv", "venv", "--python", sys.executable, str(host_env)],  # noqa: S607
+        subproc.run(
+            ["uv", "venv", "--python", sys.executable, str(host_env)],
             check=True,
             capture_output=True,
         )
         host_python = host_env / "bin/python"
         site = Path(
-            subprocess.check_output(  # noqa: S603
+            subproc.check_output(
                 [
                     host_python,
                     "-c",
@@ -1229,8 +1230,8 @@ def end_processes(argv: list[bytes]) -> None:
         return
     # Darwin has no /proc; ps prints the command line space-joined.
     want = b" ".join(argv)
-    listing = subprocess.run(
-        ["ps", "-axww", "-o", "pid=", "-o", "command="],  # noqa: S607
+    listing = subproc.run(
+        ["ps", "-axww", "-o", "pid=", "-o", "command="],
         capture_output=True,
         check=False,
     )

@@ -14,6 +14,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import subproc
+
 ROOT = Path(__file__).resolve().parents[2]
 STUB = ROOT / "cli/test/e2e/login_service_stub.py"
 
@@ -28,7 +30,7 @@ def test_a_stop_leaves_a_process_that_reused_the_services_pid() -> None:
         stack.callback(other.kill)
         state = Path(home) / "proxy-service-stub.json"
         state.write_text(json.dumps({"pid": other.pid, "started": "1", "path": ""}))
-        subprocess.run(  # noqa: S603
+        subproc.run(
             [sys.executable, str(STUB), "--user", "stop", "albedo-proxy.service"],
             env=os.environ | {"ALBEDO_HOME": home},
             check=True,

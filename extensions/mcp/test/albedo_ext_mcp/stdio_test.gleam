@@ -12,6 +12,7 @@
 import albedo_clock
 import albedo_ext_mcp/client
 import albedo_ext_mcp/client_progress
+import albedo_ext_mcp/poll
 import albedo_ext_mcp/progress
 import albedo_file
 import albedo_ports
@@ -23,6 +24,7 @@ import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/int
 import gleam/list
+import gleam/result
 import gleam/string
 import gleeunit/should
 
@@ -214,15 +216,7 @@ fn start(
 }
 
 fn wait_file(path: String, left: Int) -> Bool {
-  case albedo_file.read(path), left > 0 {
-    Ok(_), _ -> True
-    Error(Nil), False -> False
-    Error(Nil), True -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for stdio test marker file.
-      process.sleep(50)
-      wait_file(path, left - 50)
-    }
-  }
+  poll.eventually(left, 50, fn() { result.is_ok(albedo_file.read(path)) })
 }
 
 @external(erlang, "erlang", "unique_integer")

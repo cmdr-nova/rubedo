@@ -1,5 +1,6 @@
 /// Concurrent ownership of one home conflicts with the one-daemon E2E harness.
 import albedo/lifecycle/server
+import albedo/support/poll
 import albedo/support/scratch
 import albedo_clock
 import gleam/erlang/process
@@ -35,20 +36,14 @@ pub fn second_daemon_cannot_claim_a_held_home_test() -> Nil {
 }
 
 fn claim_eventually(home: String, deadline: Int) -> Result(Nil, Nil) {
-  let reply = process.new_subject()
-  process.spawn(fn() { process.send(reply, server.claim_home(home)) })
-  case
-    process.receive(reply, int.max(deadline - albedo_clock.monotonic_ms(), 0))
-  {
-    Ok(Ok(Nil)) -> Ok(Nil)
-    _ ->
-      case albedo_clock.monotonic_ms() < deadline {
-        True -> {
-          // nolint: albedo_test_sleep -- Polling interval waiting to claim home lock after release.
-          process.sleep(20)
-          claim_eventually(home, deadline)
-        }
-        False -> Error(Nil)
-      }
-  }
+  poll.until_deadline(deadline, 20, fn() {
+    let reply = process.new_subject()
+    process.spawn(fn() { process.send(reply, server.claim_home(home)) })
+    case
+      process.receive(reply, int.max(deadline - albedo_clock.monotonic_ms(), 0))
+    {
+      Ok(Ok(Nil)) -> Ok(Nil)
+      _ -> Error(Nil)
+    }
+  })
 }

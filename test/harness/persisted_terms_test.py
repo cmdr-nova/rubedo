@@ -17,7 +17,6 @@ constructor name, field order, or arity must fail here.
 
 import base64
 import concurrent.futures
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -26,6 +25,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "test"))
 import beams
+import subproc
 from beams import ROOT
 
 FIXTURES = ROOT / "apps/albedo/test/fixtures/persisted-terms"
@@ -102,8 +102,8 @@ def decode(family: str, fixture: Path, *, load_all: bool) -> str:
             + " io:put_chars(base64:encode(term_to_binary(Norm(Decoded),"
             " [deterministic]))), halt()."
         )
-        result = subprocess.run(  # noqa: S603
-            [  # noqa: S607
+        result = subproc.run(
+            [
                 "erl",
                 "+S",
                 "2:2",
@@ -127,8 +127,8 @@ def decode(family: str, fixture: Path, *, load_all: bool) -> str:
 
 def show(encoded: str) -> str:
     """The term as Erlang prints it, for a failure message."""
-    result = subprocess.run(  # noqa: S603
-        [  # noqa: S607
+    result = subproc.run(
+        [
             "erl",
             "-noshell",
             "-eval",

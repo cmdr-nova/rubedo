@@ -14,11 +14,13 @@ import os
 import shutil
 import signal
 import statistics
-import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import subproc
 
 
 def _boot_daemon(
@@ -37,16 +39,14 @@ def _boot_daemon(
     )
     env = dict(base, ALBEDO_HOME=str(home), **extra)
     started = time.monotonic()
-    subprocess.run(  # noqa: S603
-        [cli, "daemon"], env=env, check=True, capture_output=True, timeout=60
-    )
+    subproc.run([cli, "daemon"], env=env, check=True, capture_output=True, timeout=60)
     elapsed = time.monotonic() - started
     pid = json.loads((home / "daemon.json").read_text(encoding="utf-8"))["pid"]
     return elapsed * 1000, pid, env
 
 
 def _stop_daemon(cli: str, env: dict[str, str]) -> None:
-    subprocess.run(  # noqa: S603
+    subproc.run(
         [cli, "daemon", "--stop"],
         env=dict(env, ALBEDO_STANDBY="0"),
         capture_output=True,

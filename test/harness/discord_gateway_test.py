@@ -28,6 +28,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import albedo_discord
+import subproc
 from discord_fake_support import FakeDiscord
 from network_support import TunnelProxy
 
@@ -44,7 +45,7 @@ class BotProcess:
         env["ALBEDO_DISCORD_TOKEN"] = fake.token
         env["ALBEDO_DISCORD_API"] = fake.api_url
         env["ALBEDO_OUTBOUND_PROXY"] = json.dumps({"url": proxy.url} if proxy else None)
-        self.proc = subprocess.Popen(  # noqa: S603
+        self.proc = subproc.popen(
             [sys.executable, str(BOT)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

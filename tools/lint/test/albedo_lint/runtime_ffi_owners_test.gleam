@@ -83,9 +83,9 @@ fn env_owner_checks(root: String) -> Nil {
     0,
   )
 
-  // Edge `albedo_ports/subprocess` is exempt for `os:env` only, not `os:getenv`.
+  // `albedo_ports/subprocess` routes through `albedo_env`, so all four are flagged.
   let subprocess = "packages/albedo_ports/src/albedo_ports/subprocess.gleam"
-  check(root, env_owner.rule, subprocess, env, 0)
+  check(root, env_owner.rule, subprocess, env, 1)
   check(root, env_owner.rule, subprocess, getenv, 1)
   check(root, env_owner.rule, subprocess, putenv, 1)
   check(root, env_owner.rule, subprocess, unsetenv, 1)
@@ -148,9 +148,9 @@ fn term_codec_checks(root: String) -> Nil {
   check(root, term_codec.rule, cache, decode, 0)
   check(root, term_codec.rule, cache, encode, 1)
 
-  // Edge `albedo_file/journal` is exempt for both.
+  // `albedo_file/journal` routes through `albedo_bytes/term_codec`, so both are flagged.
   let journal = "packages/albedo_file/src/albedo_file/journal.gleam"
-  check(root, term_codec.rule, journal, both, 0)
+  check(root, term_codec.rule, journal, both, 2)
 
   // Test files are exempt, and a twin in an edge never hides a src/ finding.
   check(
@@ -203,12 +203,24 @@ fn unicode_owner_checks(root: String) -> Nil {
   list.each(
     [
       "packages/albedo_env/src/albedo_env.gleam",
-      "packages/albedo_file/src/albedo_file.gleam",
-      "packages/albedo_file/src/albedo_file/info.gleam",
       "packages/albedo_protect/src/albedo_protect.gleam",
       "packages/aws_event_stream/src/aws_event_stream.gleam",
     ],
     fn(edge) { check(root, unicode_owner.rule, edge, to_bin, 0) },
+  )
+  check(
+    root,
+    unicode_owner.rule,
+    "packages/albedo_file/src/albedo_file.gleam",
+    to_bin,
+    1,
+  )
+  check(
+    root,
+    unicode_owner.rule,
+    "packages/albedo_file/src/albedo_file/info.gleam",
+    to_bin,
+    1,
   )
   check(
     root,

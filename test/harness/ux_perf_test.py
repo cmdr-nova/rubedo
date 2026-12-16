@@ -17,12 +17,13 @@ from unittest import mock
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-for extra in (ROOT / "test", ROOT / "test/manual/ux"):
-    if str(extra) not in sys.path:
-        sys.path.insert(0, str(extra))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "test"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "test/manual/ux"))
 
-from manual.ux import perf, seed  # noqa: E402
+import subproc
+from manual.ux import perf, seed
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_origin_root_follows_jj_and_git_worktree_pointers() -> None:
@@ -83,7 +84,7 @@ def test_fixture_ignores_an_unavailable_inherited_user_manager() -> None:
         cli = os.environ.get("ALBEDO_TEST_CLI", str(ROOT / "cli/bin/albedo"))
 
         def status() -> dict[str, object]:
-            output = subprocess.check_output(  # noqa: S603
+            output = subproc.check_output(
                 [cli, "daemon", "status", "--json"],
                 env=environment,
                 text=True,

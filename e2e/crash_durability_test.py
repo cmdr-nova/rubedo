@@ -33,7 +33,6 @@ with a stand-in, so a discovery run's log shows what it reached.
 import http.client
 import json
 import re
-import subprocess
 import sys
 import time
 import urllib.error
@@ -47,6 +46,7 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 import hypothesis_profiles
+import subproc
 from harness import (
     Albedo,
     Provider,
@@ -573,8 +573,8 @@ def results(entries: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
 def kernels(home: Path) -> set[int]:
     """The kernel processes the daemon on `home` started: each runs from a
     directory under the home's `run`."""
-    listing = subprocess.run(
-        ["ps", "-axww", "-o", "pid=,args="],  # noqa: S607
+    listing = subproc.run(
+        ["ps", "-axww", "-o", "pid=,args="],
         capture_output=True,
         text=True,
         check=True,

@@ -5,10 +5,13 @@ Usage: python3 test/manual/nix_package_smoke.py /absolute/path/to/bin/albedo
 
 import json
 import pathlib
-import subprocess
 import sys
 import tempfile
 import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import subproc
 
 binary = sys.argv[1]
 with tempfile.TemporaryDirectory(prefix="albedo-nix-smoke-") as directory:
@@ -24,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix="albedo-nix-smoke-") as directory:
         "TERM": "dumb",
     }
     try:
-        result = subprocess.run(  # noqa: S603
+        result = subproc.run(
             [binary, "sessions", "--json"],
             cwd=base,
             env=env,
@@ -45,7 +48,7 @@ with tempfile.TemporaryDirectory(prefix="albedo-nix-smoke-") as directory:
             f"http://127.0.0.1:{record['port']}/server",
             headers={"Authorization": "Bearer " + record["token"]},
         )
-        with urllib.request.urlopen(req, timeout=5) as response:  # noqa: S310
+        with urllib.request.build_opener().open(req, timeout=5) as response:
             identity = json.load(response)
         assert identity["protocol"] == record["version"], identity
         assert identity["instance_id"], identity
@@ -55,7 +58,7 @@ with tempfile.TemporaryDirectory(prefix="albedo-nix-smoke-") as directory:
         assert identity["state"] == "ready", identity
         print(json.dumps({"binary": binary, "sessions": [], "server": identity}))
     finally:
-        stop = subprocess.run(  # noqa: S603
+        stop = subproc.run(
             [binary, "daemon", "--stop"],
             cwd=base,
             env=env,

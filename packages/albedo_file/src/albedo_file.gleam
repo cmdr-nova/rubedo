@@ -6,6 +6,7 @@
 //// a path and lists a directory, and `albedo_file/revision` reads and sets a
 //// file's size and modification time.
 
+import albedo_bytes/text
 import albedo_file/info
 import albedo_process
 import albedo_process/lock
@@ -62,14 +63,7 @@ fn decode_link_charlist(target: Dynamic) -> Result(BitArray, info.Error) {
   use <- bool.lazy_guard(when: !is_list(target), return: fn() {
     Error(info.Unreadable(atom.create("eilseq")))
   })
-  let converted = case native_name_encoding() == atom.create("latin1") {
-    True -> {
-      let latin1 = atom.create("latin1")
-      characters_to_binary_encoding(target, latin1, latin1)
-    }
-    False -> characters_to_binary_dynamic(target)
-  }
-  decode.run(converted, decode.bit_array)
+  text.to_raw_bytes(target, native_name_encoding() == atom.create("latin1"))
   |> result.replace_error(info.Unreadable(atom.create("eilseq")))
 }
 
@@ -258,7 +252,7 @@ pub fn replace(
 /// for `eacces`, for messages that quote a `WriteError` or an
 /// `albedo_file/info` error.
 pub fn describe(reason: Atom) -> String {
-  characters_to_binary(format_error(reason))
+  charlist.to_string(format_error(reason))
 }
 
 /// Removes the file at `path`. A file that is already gone, or cannot be
@@ -293,6 +287,30 @@ pub fn write(path: String, bytes: BitArray) -> Result(Nil, WriteError) {
 /// Write `bytes` directly to `path` and sync it to storage before closing.
 pub fn write_synced(path: String, bytes: BitArray) -> Result(Nil, WriteError) {
   posix(write_file_modes(path, bytes, [Write, Sync]))
+}
+
+/// Create `path` exclusively with mode 0600, write `bytes`, and sync it.
+/// Fails with `eexist` if `path` already exists.
+pub fn create_private_synced(
+  path: String,
+  bytes: BitArray,
+) -> Result(Nil, WriteError) {
+  case open_file(path, [Write, Raw, Binary, Exclusive]) {
+    Error(reason) -> Error(write_error(reason))
+    Ok(device) -> {
+      let written = {
+        use _ <- result.try(posix(change_file_mode(path, 0o600)))
+        use _ <- result.try(posix(write_file(device, bytes)))
+        let _synced = sync_file(device)
+        Ok(Nil)
+      }
+      let closed = posix(close_file(device))
+      case written {
+        Error(error) -> Error(error)
+        Ok(Nil) -> closed
+      }
+    }
+  }
 }
 
 /// Create `path` exclusively with `bytes`, failing with `eexist` if it already
@@ -590,8 +608,7 @@ fn within(
   case answer {
     Ok(answer) -> answer
     Error(Nil) -> {
-      // nolint: albedo_process_kill -- Kills unlinked file operation worker after deadline.
-      process.kill(worker)
+      albedo_process.unlink_and_kill(worker)
       // An answer sent just before the kill.
       let _drained = process.receive(reply, 0)
       Error(Unreadable(atom.create("etimedout")))
@@ -1036,21 +1053,8 @@ fn read_link_raw(path: String) -> Result(Dynamic, Dynamic)
 @external(erlang, "file", "format_error")
 fn format_error(reason: Atom) -> Charlist
 
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(characters: Charlist) -> String
-
 @external(erlang, "file", "native_name_encoding")
 fn native_name_encoding() -> Atom
-
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary_dynamic(data: Dynamic) -> Dynamic
-
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary_encoding(
-  data: Dynamic,
-  in_encoding: Atom,
-  out_encoding: Atom,
-) -> Dynamic
 
 @external(erlang, "erlang", "is_list")
 fn is_list(value: Dynamic) -> Bool

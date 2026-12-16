@@ -6,11 +6,12 @@ checkout "clean" while the invariant breaks, and no e2e run can see that.
 
 import json
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 
 import pytest
+
+import subproc
 
 CONFIG = """
 [tools.glinter]
@@ -37,7 +38,7 @@ def lint(files: dict[str, str]) -> list[tuple[str, str, int]]:
             target = root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(source)
-        done = subprocess.run(  # noqa: S603
+        done = subproc.run(
             [binary, "--project", directory, "--format", "json"],
             capture_output=True,
             text=True,

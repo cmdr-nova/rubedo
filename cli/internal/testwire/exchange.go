@@ -507,8 +507,8 @@ func (transport checkedTransport) RoundTrip(request *http.Request) (*http.Respon
 	}
 	schema, stream, err := transport.checker.ResponseSchema(operation, response.StatusCode, response.Header.Get("Content-Type"))
 	transport.checker.record(request.Method, request.URL.Path, err)
-	if schema == nil || err != nil || !identity(response.Header) {
-		return response, nil //nolint:nilerr // schema error is recorded on checker; return the HTTP response unchanged
+	if schema == nil || !identity(response.Header) {
+		return response, nil
 	}
 	response.Body = &checkedBody{ReadCloser: response.Body, check: &bodyCheck{checker: transport.checker, method: request.Method, path: request.URL.Path, schema: schema, stream: stream}}
 	return response, nil

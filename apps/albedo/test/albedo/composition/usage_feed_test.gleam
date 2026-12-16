@@ -5,6 +5,7 @@
 //// the credential landing in argv instead of stdin, responses not replayed,
 //// or the command environment growing beyond the allowlist.
 
+import albedo/support/poll
 import albedo/support/scratch
 import albedo/support/tcp
 import albedo_clock
@@ -172,15 +173,7 @@ fn trickle_pid_gone(fake: Fake) -> Bool {
 }
 
 fn gone(pid: String, probes: Int) -> Bool {
-  case signal(pid), probes {
-    0, 0 -> False
-    0, _ -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for subprocess OS pid to exit.
-      process.sleep(50)
-      gone(pid, probes - 1)
-    }
-    _, _ -> True
-  }
+  poll.eventually(probes * 50, 50, fn() { signal(pid) != 0 })
 }
 
 /// The exit status of `kill -0 pid`: 0 while the process exists.

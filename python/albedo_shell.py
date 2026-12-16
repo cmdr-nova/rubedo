@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from string.templatelib import Template
 from types import FrameType
+from typing import SupportsFloat, SupportsIndex
 lazy import time
 
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "nu"}
@@ -166,7 +167,7 @@ def install() -> None:
         _STATE.installed = True
         real_sleep = time.sleep
 
-        def _guarded_sleep(seconds: float) -> None:
+        def _guarded_sleep(seconds: SupportsFloat | SupportsIndex, /) -> None:
             if (
                 isinstance(seconds, (int, float))
                 and seconds >= BLOCKING_SLEEP
@@ -176,5 +177,5 @@ def install() -> None:
                 raise sleep_refusal(seconds)
             real_sleep(seconds)
 
-        setattr(time, "sleep", _guarded_sleep)  # noqa: B010
+        time.__dict__["sleep"] = _guarded_sleep
         sys.addaudithook(guard)

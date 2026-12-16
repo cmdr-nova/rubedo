@@ -39,6 +39,9 @@ import textwrap
 from dataclasses import dataclass
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import subproc
+
 SUITE = "@modelcontextprotocol/conformance@0.2.0-alpha.12"
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = ROOT / "extensions" / "mcp"
@@ -86,8 +89,8 @@ def client(url: str) -> None:
 
 
 def suite(*arguments: str, timeout: float) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603
-        ["npx", "--yes", SUITE, *arguments],  # noqa: S607
+    return subproc.run(
+        ["npx", "--yes", SUITE, *arguments],
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -200,8 +203,8 @@ def why(outcome: Outcome) -> str:
 
 
 def leftovers(homes: Path) -> list[str]:
-    found = subprocess.run(  # noqa: S603
-        ["pgrep", "-f", str(homes)],  # noqa: S607
+    found = subproc.run(
+        ["pgrep", "-f", str(homes)],
         capture_output=True,
         text=True,
         check=False,
@@ -228,8 +231,8 @@ def main() -> int:
         runs += [(name, revision, True) for name in required(revision)]
     if not runs:
         parser.error("name a --scenario or a --requirements revision")
-    built = subprocess.run(
-        ["gleam", "build"],  # noqa: S607
+    built = subproc.run(
+        ["gleam", "build"],
         cwd=PACKAGE,
         capture_output=True,
         text=True,

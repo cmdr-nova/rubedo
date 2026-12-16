@@ -19,6 +19,7 @@ import albedo/kernel/process_probe
 import albedo/kernel/supervision
 import albedo/kernel/wedge
 import albedo/kernel/wire
+import albedo/support/poll
 import albedo_property
 import gleam/bit_array
 import gleam/bytes_tree
@@ -492,14 +493,7 @@ fn alive(pid: Int) -> Bool {
 /// the OS delivers it when the process next runs, so this waits for
 /// that; eunit's limit bounds a stand-in that never ends.
 fn stops(pid: Int) -> Bool {
-  case alive(pid) {
-    False -> True
-    True -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for stub driver OS pid to stop.
-      process.sleep(10)
-      stops(pid)
-    }
-  }
+  poll.eventually(30_000, 10, fn() { !alive(pid) })
 }
 
 /// Whether the driver, ending its kernel, closed its relay: the last thing

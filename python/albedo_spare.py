@@ -73,23 +73,16 @@ def main(bundle: str | None = None) -> None:
     spec = json.loads(line)
     if bundle != albedo_bundle.digest():
         raise ValueError("spare bundle changed before adoption")
-    if not isinstance(spec, dict):
-        raise ValueError(  # noqa: TRY004 -- adoption frame validation raises ValueError
-            "invalid spare adoption identity"
-        )
-    cwd = spec.get("cwd")
-    run_dir = spec.get("run_dir")
-    modules = spec.get("modules")
-    token = spec.get("token")
-    if not (
-        isinstance(cwd, str)
-        and isinstance(run_dir, str)
-        and isinstance(modules, str)
-        and isinstance(token, str)
-    ):
-        raise ValueError(  # noqa: TRY004 -- adoption frame validation raises ValueError
-            "invalid spare adoption identity"
-        )
+    match spec:
+        case {
+            "cwd": str() as cwd,
+            "run_dir": str() as run_dir,
+            "modules": str() as modules,
+            "token": str() as token,
+        }:
+            pass
+        case _:
+            raise ValueError("invalid spare adoption identity")
     identity: _AdoptionIdentity = {
         "cwd": cwd,
         "run_dir": run_dir,

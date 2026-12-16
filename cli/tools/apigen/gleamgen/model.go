@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -967,7 +968,9 @@ func intValue(value any) (int64, bool) {
 	case int64:
 		return number, true
 	case uint64:
-		return int64(number), true //nolint:gosec // G115: schema bounds fit in int64
+		if number <= math.MaxInt64 {
+			return int64(number), true
+		}
 	case float64:
 		if number == float64(int64(number)) {
 			return int64(number), true

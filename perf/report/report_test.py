@@ -29,6 +29,9 @@ from render import build_site, page, write_file
 
 from compare import compare  # render put perf on the path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "test"))
+import subproc
+
 ROUTES = Path(__file__).with_name("routes.js")
 A, B = "a" * 40, "ab" + "c" * 38
 
@@ -56,9 +59,7 @@ def routes(script: str) -> Any:
     if node is None:
         pytest.skip("node is not on PATH (nix develop provides it)")
     program = f"const PerfRoutes = require({json.dumps(str(ROUTES))}).PerfRoutes;\n"
-    output = subprocess.check_output(  # noqa: S603  # fixed node route test
-        [node, "-e", program + script], text=True
-    )
+    output = subproc.check_output([node, "-e", program + script], text=True)
     return json.loads(output)
 
 
@@ -155,7 +156,7 @@ def test_publication_follows_verified_cleanup_and_preserves_failures(
             },
         ),
         mock.patch.object(ci, "build_site"),
-        mock.patch.object(ci.subprocess, "run", side_effect=run),
+        mock.patch.object(ci.subproc, "run", side_effect=run),
         mock.patch.dict(ci.os.environ, {"WISP_APP_PASSWORD": "fixture"}),
         contextlib.redirect_stdout(io.StringIO()) as output,
     ):

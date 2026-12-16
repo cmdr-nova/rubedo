@@ -110,8 +110,7 @@ func readDiscoverySnapshot(homeDir string) (daemon.ConnectionSnapshot, bool, err
 	fail := func(kind LocalErrorKind, cause error) (daemon.ConnectionSnapshot, bool, error) {
 		return daemon.ConnectionSnapshot{}, false, &LocalError{Kind: kind, HomeDir: homeDir, Cause: cause}
 	}
-	//nolint:gosec // G304: reads daemon.json in configured Albedo home directory
-	file, err := os.Open(filepath.Join(homeDir, "daemon.json"))
+	file, err := os.OpenInRoot(homeDir, "daemon.json")
 	if errors.Is(err, os.ErrNotExist) {
 		return daemon.ConnectionSnapshot{}, false, nil
 	}
@@ -389,8 +388,7 @@ func watchStartupFrom(home string, mark LogStart) startupProgress {
 
 // logSince is up to 4 KiB of the log written from offset on, trimmed.
 func logSince(logPath string, offset int64) string {
-	//nolint:gosec // G304: reads daemon.log in configured Albedo home directory
-	file, err := os.Open(logPath)
+	file, err := os.OpenInRoot(filepath.Dir(logPath), filepath.Base(logPath))
 	if err != nil {
 		return ""
 	}
@@ -442,8 +440,12 @@ func acquireLauncher(ctx context.Context, homeDir string) (*os.File, error) {
 	if err := os.MkdirAll(homeDir, 0o700); err != nil {
 		return nil, err
 	}
-	//nolint:gosec // G304: opens launcher.lock in configured Albedo home directory
-	file, err := os.OpenFile(filepath.Join(homeDir, "launcher.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	root, err := os.OpenRoot(homeDir)
+	if err != nil {
+		return nil, err
+	}
+	file, err := root.OpenFile("launcher.lock", os.O_CREATE|os.O_RDWR, 0o600)
+	_ = root.Close()
 	if err != nil {
 		return nil, err
 	}

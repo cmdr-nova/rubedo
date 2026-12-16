@@ -20,14 +20,18 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+func editorCommand(bin string, args ...string) *exec.Cmd {
+	//nolint:gosec // G204: spawns user-configured $EDITOR/$VISUAL or detected editor command.
+	return exec.CommandContext(context.Background(), bin, args...)
+}
+
 func (m *ChatModel) openEditorCmd() tea.Cmd {
 	args := strings.Fields(cmp.Or(os.Getenv("EDITOR"), os.Getenv("VISUAL"), "nano"))
 	if len(args) == 0 {
 		args = []string{"nano"}
 	}
 	process := &promptEditorProcess{
-		//nolint:gosec // G204: spawns user-configured $EDITOR/$VISUAL command.
-		editorProcess: editorProcess{exec.CommandContext(context.Background(), args[0], args[1:]...), m.graphemes},
+		editorProcess: editorProcess{editorCommand(args[0], args[1:]...), m.graphemes},
 		prompt:        m.TextArea.Value(),
 	}
 	sessionID, generation := m.SessionID, m.Generation
@@ -66,8 +70,12 @@ func (p *promptEditorProcess) Run() error {
 	if commandErr != nil {
 		return errors.Join(commandErr, restoreErr)
 	}
-	//nolint:gosec // G304: path is the temporary file created above by os.CreateTemp.
-	data, err := os.ReadFile(path)
+	edited, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
+	if err != nil {
+		return errors.Join(fmt.Errorf("could not read the edited prompt: %w", err), restoreErr)
+	}
+	data, err := io.ReadAll(edited)
+	_ = edited.Close()
 	if err != nil {
 		return errors.Join(fmt.Errorf("could not read the edited prompt: %w", err), restoreErr)
 	}
@@ -237,15 +245,13 @@ func (m *ChatModel) openFileCmd(target FileTarget) tea.Cmd {
 	bin, args, terminal := detectEditor(target)
 	sessionID := m.SessionID
 	if terminal {
-		//nolint:gosec // G204: spawns user-configured terminal editor detected by detectEditor.
-		process := editorProcess{exec.CommandContext(context.Background(), bin, args...), m.graphemes}
+		process := editorProcess{editorCommand(bin, args...), m.graphemes}
 		return tea.Exec(process, func(err error) tea.Msg {
 			return FileOpenResultMsg{SessionID: sessionID, Target: target, Err: err}
 		})
 	}
 	return func() tea.Msg {
-		//nolint:gosec // G204: spawns user-configured GUI editor detected by detectEditor.
-		cmd := exec.CommandContext(context.Background(), bin, args...)
+		cmd := editorCommand(bin, args...)
 		err := cmd.Start()
 		if err == nil {
 			go func() { _ = cmd.Wait() }()

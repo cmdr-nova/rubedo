@@ -14,7 +14,6 @@ import ast
 import json
 import os
 import signal
-import subprocess
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -22,13 +21,14 @@ from typing import Any
 import pytest
 
 import harness
+import subproc
 from harness import Albedo, Provider, Reply, alive, python, text
 
 
 def bridges(home: Path) -> list[int]:
     """Pids of the bridges whose kernel lives under this daemon's home."""
-    listing = subprocess.run(
-        ["ps", "-axo", "pid=,command="],  # noqa: S607
+    listing = subproc.run(
+        ["ps", "-axo", "pid=,command="],
         capture_output=True,
         text=True,
         check=True,

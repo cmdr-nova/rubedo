@@ -172,7 +172,7 @@ class _StreamState:
 
 
 class Client:
-    def __init__(self, address: str, token: Callable[[], Awaitable[str]]) -> None:
+    def __init__(self, address: str, token: str | Callable[[], Awaitable[str]]) -> None:
         self.endpoint = urlsplit("//" + address)
         self.token = token
         self.tls = ssl.create_default_context()
@@ -201,8 +201,13 @@ class Client:
         )
         return conn, memoryview(b"\0" + len(request).to_bytes(4) + request)
 
+    async def _resolve_token(self) -> str:
+        if isinstance(self.token, str):
+            return self.token
+        return await self.token()
+
     async def stream(self, method: str, request: bytes) -> AsyncGenerator[Message]:
-        token = await self.token()
+        token = await self._resolve_token()
         async with asyncio.timeout(10):
             reader, writer = await asyncio.open_connection(
                 self.endpoint.hostname, self.endpoint.port or 443, ssl=self.tls

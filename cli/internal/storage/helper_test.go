@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"albedo/cli/internal/testutil"
 )
 
 var testDaemon string
@@ -23,7 +25,7 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		command := exec.CommandContext(context.Background(), "../../../test/snapshot-daemon.sh", filepath.Join(snapshot, "daemon")) //nolint:gosec // G204: test helper builds snapshot daemon from repo script
+		command := testutil.Command(context.Background(), "../../../test/snapshot-daemon.sh", filepath.Join(snapshot, "daemon"))
 		command.Stderr = os.Stderr
 		output, err := command.Output()
 		if err != nil {
@@ -41,5 +43,5 @@ func TestMain(m *testing.M) {
 }
 
 func testCommand(ctx context.Context, args ...string) (*exec.Cmd, error) {
-	return exec.CommandContext(ctx, testDaemon, args...), nil //nolint:gosec // G204: invokes test daemon binary built by TestMain
+	return testutil.Command(ctx, testDaemon, args...), nil
 }

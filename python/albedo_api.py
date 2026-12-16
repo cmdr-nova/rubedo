@@ -97,19 +97,14 @@ type Cleanup = Callable[[], object]
 _T = TypeVar("_T")
 
 
-def _ready[T](value: T) -> Generator[None, None, T]:
-    """`await` on a value that is already here: returns it without suspending."""
-    yield from ()
-    return value  # noqa: B901  # __await__ protocol requires StopIteration(value)
-
-
 class Text(str):
     """A result that is ready now. Awaiting it is harmless, so a synchronous
     call reads the same with or without `await`. `.content` and `.text` are the
     text itself, for code written against a response object."""
 
     def __await__(self) -> Generator[None, None, Self]:
-        return _ready(self)
+        yield from ()
+        return self
 
     @property
     def content(self) -> str:
@@ -139,7 +134,8 @@ class ReadyList(list[_T]):
     """A list result that is ready now; like Text, it may be awaited."""
 
     def __await__(self) -> Generator[None, None, Self]:
-        return _ready(self)
+        yield from ()
+        return self
 
 
 class Record(dict[str, Any]):
@@ -158,7 +154,8 @@ class Record(dict[str, Any]):
             ) from None
 
     def __await__(self) -> Generator[None, None, Self]:
-        return _ready(self)
+        yield from ()
+        return self
 
 
 @overload

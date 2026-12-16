@@ -16,6 +16,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import subproc
+
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / "cli"
 
@@ -42,9 +44,7 @@ def changed_files() -> list[str]:
             ["git", "-C", str(ROOT), "ls-files", "--others", "--exclude-standard"],
         ]
     for command in commands:
-        listed = subprocess.run(  # noqa: S603
-            command, capture_output=True, text=True, check=True
-        ).stdout
+        listed = subproc.run(command, capture_output=True, text=True, check=True).stdout
         names.update(listed.split())
     return sorted(
         name.removeprefix("cli/")
@@ -57,8 +57,8 @@ class Server:
     def __init__(self, settings: dict[str, Any]) -> None:
         self.settings = settings
         self.diagnostics: dict[str, list[dict[str, Any]]] = {}
-        self.process = subprocess.Popen(
-            ["gopls", "serve"],  # noqa: S607
+        self.process = subproc.popen(
+            ["gopls", "serve"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -105,7 +105,7 @@ def main(argv: list[str]) -> int:
     if not paths:
         print("no changed Go files")
         return 0
-    raw = subprocess.check_output(["gopls", "api-json"])  # noqa: S607
+    raw = subproc.check_output(["gopls", "api-json"])
     analyzers = json.loads(raw)["Analyzers"]
     settings = {
         "staticcheck": True,

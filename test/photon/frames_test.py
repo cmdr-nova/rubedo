@@ -5,9 +5,11 @@ import json
 from hypothesis import given
 from hypothesis import strategies as st
 
-import hypothesis_profiles  # noqa: F401 -- load the repository profile.
+import hypothesis_profiles
 from photon.content import Incoming, event_frame, format_message, is_heif
 from photon.wire import Message
+
+_ = hypothesis_profiles.PROFILE  # load the repository profile.
 
 
 @given(st.text(alphabet="aΩ🐈", min_size=1, max_size=30))

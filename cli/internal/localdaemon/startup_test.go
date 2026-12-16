@@ -34,7 +34,13 @@ func TestStartupHelperProcess(t *testing.T) {
 		startupScale = time.Duration(scale)
 	}
 	home := os.Getenv("ALBEDO_HOME")
-	if err := os.WriteFile(filepath.Join(home, "helper.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil { //nolint:gosec // G703: test helper home from test env
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		panic(err)
+	}
+	err = root.WriteFile("helper.pid", []byte(strconv.Itoa(os.Getpid())), 0o600)
+	_ = root.Close()
+	if err != nil {
 		panic(err)
 	}
 	if mode == "exit" {

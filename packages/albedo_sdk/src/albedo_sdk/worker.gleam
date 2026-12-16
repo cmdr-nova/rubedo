@@ -222,8 +222,7 @@ pub fn spawn_owned(
       Error(Nil)
     }
     Error(Nil) -> {
-      // nolint: albedo_process_kill -- Kills unlinked owned worker after startup timeout.
-      process.kill(pid)
+      albedo_process.unlink_and_kill(pid)
       await_down(
         pid,
         monitor,
@@ -324,8 +323,7 @@ pub fn await_down(
   {
     Ok(Nil) -> Nil
     Error(Nil) -> {
-      // nolint: albedo_process_kill -- Kills unlinked owned worker after drain deadline.
-      process.kill(pid)
+      albedo_process.unlink_and_kill(pid)
       case process.selector_receive(down, albedo_clock.delay_ms(grace_ms)) {
         Ok(Nil) -> Nil
         Error(Nil) -> {
@@ -500,8 +498,7 @@ const idle_words = 131_072
 
 fn close(pid: Pid) -> Nil {
   let monitor = process.monitor(pid)
-  // nolint: albedo_process_kill -- Kills unlinked owned worker on close.
-  process.kill(pid)
+  albedo_process.unlink_and_kill(pid)
   process.new_selector()
   |> process.select_specific_monitor(monitor, fn(_) { Nil })
   |> process.selector_receive_forever

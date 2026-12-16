@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import wait
 from build_identity_support import PackageBuild
 from harness import (
     Albedo,
@@ -239,14 +240,15 @@ def test_an_upgrade_offered_for_a_package_rebuild_keeps_sessions_and_effects() -
             {"kind": "message", "text": "apply an effect then wait"},
             method="PUT",
         ).close()
-        deadline = time.monotonic() + 20
-        while (
-            not fixture["effect"].exists()
-            or fixture["effect"].read_text() != "effect applied\n"
+        if not wait.poll_until(
+            lambda: (
+                fixture["effect"].exists()
+                and fixture["effect"].read_text() == "effect applied\n"
+            ),
+            20,
+            interval=0.02,
         ):
-            if time.monotonic() > deadline:
-                app._fail("tool never published its external effect")
-            time.sleep(0.02)  # noqa: AL030 -- poll interval waiting for effect file
+            app._fail("tool never published its external effect")
         assert (
             json.load(app.api(f"/sessions/{working}?tail=0"))["status"]["phase"]
             == "running"

@@ -23,6 +23,7 @@ import albedo/observation/bus_queues.{type Bus, type Subscription}
 import albedo/session/registry
 import albedo/session/session_collection
 import albedo/storage/core_store
+import albedo/support/poll
 import albedo/support/store_fixture
 import albedo_property
 import albedo_sdk/store
@@ -229,15 +230,7 @@ pub fn an_exited_owner_leaves_no_subscription_test() -> Nil {
 }
 
 fn gone(bus: Bus, tries: Int) -> Bool {
-  case bus_queues.has_subscribers(bus), tries {
-    False, _ -> True
-    True, 0 -> False
-    True, _ -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for bus subscribers to drain.
-      process.sleep(10)
-      gone(bus, tries - 1)
-    }
-  }
+  poll.eventually(tries * 10, 10, fn() { !bus_queues.has_subscribers(bus) })
 }
 
 // ---- operation-sequence model -------------------------------------------------

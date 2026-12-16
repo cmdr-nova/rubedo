@@ -23,13 +23,15 @@ $ALBEDO_HOME (default ~/.albedo) says which daemon.
 
 import json
 import os
-import subprocess
 import sys
 import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
 from inspect_support import inspection_node
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import subproc
 
 HOME = Path(os.environ.get("ALBEDO_HOME", Path.home() / ".albedo"))
 
@@ -79,11 +81,11 @@ def _run_kernel_command(argv: list[str]) -> int | None:
                 *extra,
                 pid,
             ]
-            return subprocess.run(cmd, check=False).returncode  # noqa: S603
+            return subproc.run(cmd, check=False).returncode
         case ["kernel-tasks", pid, *rest]:
             mode = "ps" if "--ps" in rest else "pstree"
             cmd = [sys.executable, "-m", "asyncio", mode, pid]
-            return subprocess.run(cmd, check=False).returncode  # noqa: S603
+            return subproc.run(cmd, check=False).returncode
     return None
 
 
@@ -129,8 +131,8 @@ def main() -> None:
         'catch _:_ -> io_lib:format("~p~n", [Value]) end), '
         "halt()."
     )
-    result = subprocess.run(  # noqa: S603
-        [  # noqa: S607
+    result = subproc.run(
+        [
             "erl",
             "+S",
             "1:1",

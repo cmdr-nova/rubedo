@@ -630,16 +630,16 @@ albedo_protect      (none)
 albedo_env          (none)
 albedo_clock     -> albedo_protect
 albedo_bytes     -> albedo_protect
-albedo_process   -> albedo_protect, albedo_clock
-albedo_ports     -> albedo_protect, albedo_clock
-albedo_file      -> albedo_protect, albedo_process
+albedo_process   -> albedo_protect, albedo_clock, albedo_bytes
+albedo_ports     -> albedo_protect, albedo_clock, albedo_env, albedo_bytes
+albedo_file      -> albedo_protect, albedo_process, albedo_bytes
 albedo_json      -> albedo_protect, albedo_bytes
-albedo_sqlite    -> albedo_clock, albedo_process
+albedo_sqlite    -> albedo_clock, albedo_env, albedo_process
 albedo_image        (none)
 albedo_web       -> albedo_bytes
-albedo_http      -> albedo_protect, albedo_clock, albedo_bytes
+albedo_http      -> albedo_protect, albedo_clock, albedo_bytes, albedo_env
 albedo_sse       -> albedo_bytes
-albedo_oauth     -> albedo_clock
+albedo_oauth     -> albedo_clock, albedo_bytes
 albedo_jwt       -> albedo_protect
 albedo_property  -> albedo_clock, albedo_env, albedo_protect
 albedo_wire      -> albedo_bytes, albedo_json

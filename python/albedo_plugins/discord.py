@@ -4,7 +4,6 @@ import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
 
 from albedo_api import Host, HostError, HostMedia, PythonApi, Record, Text, scoped_host
 from albedo_plugins.questions import QuestionSet, wrap_set
@@ -172,10 +171,28 @@ class Discord:
         if _STATE.active_media_cell is None or _STATE.attach_host_media is None:
             raise RuntimeError("this kernel does not support discord media previews")
         cell_id = _STATE.active_media_cell()
-        media = cast(  # noqa: AL027 -- host RPC returns HostMedia
-            "HostMedia",
-            await _host()("discord.show_media", {"cell_id": cell_id, "ref": ref}),
-        )
+        raw = await _host()("discord.show_media", {"cell_id": cell_id, "ref": ref})
+        match raw:
+            case {
+                "receipt": str() as receipt,
+                "mime_type": str() as mime_type,
+                "width": int() as width,
+                "height": int() as height,
+                "bytes": int() as size,
+            } if not (
+                isinstance(width, bool)
+                or isinstance(height, bool)
+                or isinstance(size, bool)
+            ):
+                media: HostMedia = {
+                    "receipt": receipt,
+                    "mime_type": mime_type,
+                    "width": width,
+                    "height": height,
+                    "bytes": size,
+                }
+            case _:
+                raise TypeError(f"invalid host media from discord.show_media: {raw!r}")
         return Text(_STATE.attach_host_media(cell_id, media, fps))
 
     async def fetch_media(self, ref: str) -> bytes:

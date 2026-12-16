@@ -26,6 +26,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "test"))
 import scratch
+import subproc
 
 ROOT = Path(__file__).resolve().parents[2]
 KERNEL = ROOT / "python" / "albedo_kernel.py"  # --kernel-dir points elsewhere
@@ -86,8 +87,8 @@ print(_json.dumps(_result))
 
 
 def rss_kib(pid: int) -> int:
-    out = subprocess.run(  # noqa: S603
-        ["ps", "-o", "rss=", "-p", str(pid)],  # noqa: S607
+    out = subproc.run(
+        ["ps", "-o", "rss=", "-p", str(pid)],
         capture_output=True,
         text=True,
         check=False,
@@ -97,7 +98,7 @@ def rss_kib(pid: int) -> int:
 
 class Kernel:
     def __init__(self, modules: list[str], cwd: str, kernel: Path = KERNEL) -> None:
-        self.process = subprocess.Popen(  # noqa: S603
+        self.process = subproc.popen(
             [sys.executable, "-u", str(kernel), json.dumps(modules)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

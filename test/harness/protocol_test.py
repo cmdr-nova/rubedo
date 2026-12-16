@@ -8,12 +8,12 @@ in `albedo_protocol` directly, with valid wire frames and with the coercions
 strict validation exists to refuse.
 """
 
-import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+import subproc
 from albedo_protocol import parse_incoming, parse_remote
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -284,7 +284,7 @@ def test_validation_does_not_import_pydantic() -> None:
         "'protocol validation imported pydantic'\n"
         "assert 'pydantic_core' not in sys.modules\n"
     )
-    result = subprocess.run(  # noqa: S603
+    result = subproc.run(
         [sys.executable, "-c", code],
         capture_output=True,
         text=True,

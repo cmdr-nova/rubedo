@@ -21,6 +21,8 @@ lazy import tempfile
 lazy import threading
 lazy import weakref
 
+lazy import dill
+
 # Saved state is the session's own namespace, written by this kernel into the
 # daemon's home. Loading pickle and replaying definitions share the
 # transcript's trust domain.
@@ -46,8 +48,6 @@ class _Serialiser(Protocol):
 def engine() -> tuple[_Serialiser, Literal["dill", "pickle"]]:
     """Use optional dill for legacy snapshots and richer values when installed."""
     try:
-        import dill  # noqa: PLC0415  # optional dependency
-
         dill.settings["recurse"] = True
     except ImportError:
         return pickle, "pickle"
@@ -79,6 +79,42 @@ class _Bounded:
         return b"".join(self.chunks)
 
 
+def _persistent_id(
+    obj: object, root: int, shared: dict[int, str] | None
+) -> tuple[str, str] | None:
+    if isinstance(obj, _SavingName):
+        return ("albedo-name", obj.name)
+    name = (shared or {}).get(id(obj)) if id(obj) != root else None
+    return None if name is None else ("albedo-name", name)
+
+
+class _ReferringPickle(pickle.Pickler):
+    def __init__(
+        self, file: _WriteSink, root: int, shared: dict[int, str] | None
+    ) -> None:
+        super().__init__(file)
+        self._root = root
+        self._shared = shared
+
+    @override
+    def persistent_id(self, obj: object) -> object:
+        return _persistent_id(obj, self._root, self._shared)
+
+
+def _dump_dill_referring(
+    sink: _WriteSink,
+    value: object,
+    root: int,
+    shared: dict[int, str] | None,
+) -> None:
+    class Referring(dill.Pickler):
+        @override
+        def persistent_id(self, obj: object) -> object:
+            return _persistent_id(obj, root, shared)
+
+    Referring(sink).dump(value)
+
+
 def dumps_within(
     serialiser: _Serialiser,
     value: object,
@@ -94,23 +130,25 @@ def dumps_within(
     copy, and an instance would no longer be an instance of its class's name.
     """
     sink = _Bounded(limit)
-    # dill's Pickler, or pickle's: a subclass hooks persistent_id either way.
-    base = getattr(serialiser, "Pickler")  # noqa: B009
     root = id(value)
-
-    class Referring(base):
-        def persistent_id(self, obj: object) -> object:
-            if isinstance(obj, _SavingName):
-                return ("albedo-name", obj.name)
-            name = (shared or {}).get(id(obj)) if id(obj) != root else None
-            return None if name is None else ("albedo-name", name)
-
-    Referring(sink).dump(value)
+    if serialiser is pickle:
+        _ReferringPickle(sink, root, shared).dump(value)
+    else:
+        _dump_dill_referring(sink, value, root, shared)
     return sink.getvalue()
 
 
 class MissingName(Exception):
     """A saved value refers to a namespace name not restored yet."""
+
+
+def _persistent_load(pid: object, namespace: dict[str, object]) -> object:
+    if isinstance(pid, tuple) and len(pid) == 2 and pid[0] == "albedo-name":
+        try:
+            return namespace[pid[1]]
+        except KeyError:
+            raise MissingName(pid[1]) from None
+    raise pickle.UnpicklingError(f"unknown persistent id {pid!r}")
 
 
 def loads_shared(
@@ -122,12 +160,7 @@ def loads_shared(
 
     class Resolving(base):
         def persistent_load(self, pid: object) -> object:
-            if isinstance(pid, tuple) and len(pid) == 2 and pid[0] == "albedo-name":
-                try:
-                    return namespace[pid[1]]
-                except KeyError:
-                    raise MissingName(pid[1]) from None
-            raise pickle.UnpicklingError(f"unknown persistent id {pid!r}")
+            return _persistent_load(pid, namespace)
 
     return Resolving(io.BytesIO(data)).load()
 
@@ -882,14 +915,16 @@ def _read_snapshot(
         writer = snapshot_writer(file)
         compatible = writer is not None and writer == sys.implementation.cache_tag
         if compatible:
+            loaded = False
+            raw: object = None
             if isinstance(namespace, LazyNamespace):
                 try:
-                    raw: object = _IndexedUnpickler(file).load()
+                    raw = _IndexedUnpickler(file).load()
+                    loaded = True
                 except BaseException as error:  # noqa: BLE001 -- fall back to standard pickle when indexed restore fails
                     _codec_fallback(log, "indexed restore", error)
                     file.seek(0)
-                    raw = pickle.load(file)  # noqa: S301  # deserializes trusted local kernel snapshot
-            else:
+            if not loaded:
                 raw = pickle.load(file)  # noqa: S301  # deserializes trusted local kernel snapshot
         else:
             original = preserve_original(path, file, archive or path + ".originals")
@@ -1262,7 +1297,7 @@ def _run_lazy_statement(
         exec(code, namespace)  # noqa: S102  # replays trusted kernel definition source
     if pending_class is not None and isinstance(statement, ast.ClassDef):
         namespace.replayed[statement.name] = namespace[statement.name]
-        dict.__delitem__(namespace, statement.name)  # noqa: PLC2801  # bypasses Namespace.__delitem__
+        dict.pop(namespace, statement.name)
         namespace.pending[statement.name] = pending_class
     dict.update(namespace, loaded_classes)
 

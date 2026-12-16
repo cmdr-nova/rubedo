@@ -25,6 +25,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import hypothesis_profiles
+import subproc
 from albedo_hook_command import VERDICT_LIMIT, bounded, verdict
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -148,7 +149,7 @@ def run_line(config: bytes, event: str, subject: str, cwd: str) -> bytes:
         "input": {"hook_event_name": event, "cwd": cwd, "session_id": "s"},
     }
     try:
-        process = subprocess.Popen(  # noqa: S603
+        process = subproc.popen(
             [sys.executable, str(RUNNER)],
             cwd=ROOT / "python",
             stdin=subprocess.PIPE,

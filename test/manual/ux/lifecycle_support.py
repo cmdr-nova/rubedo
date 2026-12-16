@@ -4,11 +4,13 @@ import contextlib
 import fcntl
 import os
 import signal
-import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import BinaryIO
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import subproc
 
 
 def acquire_base(base: Path, *, exclusive: bool) -> BinaryIO:
@@ -39,9 +41,7 @@ def processes(home: Path) -> list[str]:
     args = ["ps", "-axeww", "-o", "pid=,command="]
     if sys.platform == "darwin":
         args.insert(2, "-E")
-    listing = subprocess.run(  # noqa: S603
-        args, capture_output=True, text=True, check=True, timeout=30
-    )
+    listing = subproc.run(args, capture_output=True, text=True, check=True, timeout=30)
     return [
         line[:200]
         for line in listing.stdout.splitlines()

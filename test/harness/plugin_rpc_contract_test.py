@@ -21,6 +21,7 @@ from hypothesis import strategies as st
 import albedo_helper_lifetime
 import albedo_spare
 import hypothesis_profiles
+import subproc
 from albedo_api import HostError, PythonApi, Record
 from albedo_plugins import artifacts, cua, files, mail, paperclips, remote, webhooks
 
@@ -147,7 +148,7 @@ def test_spare_imports_the_relocated_hook_module() -> None:
 
 def test_driver_control_eof_reaps_the_process_group() -> None:
     reading, writing = os.pipe()
-    with subprocess.Popen(  # noqa: S603
+    with subproc.popen(
         [
             sys.executable,
             albedo_helper_lifetime.__file__,

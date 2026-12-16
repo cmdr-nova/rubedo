@@ -24,7 +24,6 @@ occurrences a filter rejected.
 
 import asyncio
 import contextlib
-import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass, field
@@ -36,6 +35,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import hypothesis_profiles
+import subproc
 from albedo_api import HostError, PythonApi, saved_source, scoped_host
 from albedo_plugins import mcp as binding
 from albedo_plugins import mcp_schema
@@ -428,7 +428,7 @@ def test_the_plugin_loads_no_filter_code_until_a_filter_is_used() -> None:
             "import sys; sys.path.insert(0, sys.argv[1]); import albedo_plugins.mcp; "
             "print('albedo_plugins.mcp_filters' in sys.modules)"
         )
-        result = subprocess.run(  # noqa: S603
+        result = subproc.run(
             [sys.executable, "-c", probe, str(PYTHON)],
             capture_output=True,
             text=True,

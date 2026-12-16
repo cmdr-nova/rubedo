@@ -13,6 +13,8 @@ import time
 from collections.abc import Callable
 from typing import Any, NamedTuple
 
+import subproc
+import wait
 from harness import ROOT
 
 CLI = ROOT / "cli/bin/albedo"
@@ -59,7 +61,7 @@ class AcpClient:
         self._ids = itertools.count(1)
         self._reading = threading.Event()
         self._reading.set()
-        self.process = subprocess.Popen(  # noqa: S603
+        self.process = subproc.popen(
             [env.get("ALBEDO_TEST_CLI", str(CLI)), "acp"],
             cwd=ROOT,
             env=env,
@@ -180,18 +182,21 @@ class AcpClient:
         message: str = "condition",
     ) -> Any:
         """Poll ``predicate`` until it returns a truthy value, and return that."""
-        deadline = time.monotonic() + timeout
-        while True:
+
+        def check() -> Any:
             value = predicate()
             with self._cond:
                 self._raise_violations()
-            if value:
-                return value
-            if time.monotonic() >= deadline:
-                raise AssertionError(
-                    f"timed out after {timeout}s waiting for {message}\n{self.stderr()}"
-                )
-            time.sleep(0.02)  # noqa: AL030 -- wait_for polling interval
+            return value
+
+        return wait.wait_until(
+            check,
+            timeout,
+            lambda: (
+                f"timed out after {timeout}s waiting for {message}\n{self.stderr()}"
+            ),
+            interval=0.02,
+        )
 
     def stderr(self) -> str:
         with self._cond:

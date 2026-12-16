@@ -2,6 +2,7 @@
 //// started. The hooks and verifier waits (660 s and 305 s) are too long for
 //// an E2E scenario, so this runs the real verifier helper with a short wait.
 
+import albedo/support/poll
 import albedo/support/scratch
 import albedo_clock
 import albedo_protect
@@ -53,20 +54,14 @@ fn with_directory(body: fn(String) -> Nil) -> Nil {
 /// True once the process has exited (a zombie counts), polling for up to
 /// `wait` milliseconds: a killed process is reaped asynchronously.
 fn gone(os_pid: Int, wait: Int) -> Bool {
-  let stat =
-    charlist.from_string("ps -o stat= -p " <> int.to_string(os_pid))
-    |> os_cmd
-    |> charlist.to_string
-    |> string.trim
-  case stat == "" || string.starts_with(stat, "Z"), wait <= 0 {
-    True, _ -> True
-    False, True -> False
-    False, False -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for OS helper process to exit.
-      process.sleep(50)
-      gone(os_pid, wait - 50)
-    }
-  }
+  poll.eventually(wait, 50, fn() {
+    let stat =
+      charlist.from_string("ps -o stat= -p " <> int.to_string(os_pid))
+      |> os_cmd
+      |> charlist.to_string
+      |> string.trim
+    stat == "" || string.starts_with(stat, "Z")
+  })
 }
 
 @external(erlang, "os", "cmd")
@@ -103,17 +98,11 @@ fn cancel_when_ready(request: String, ready: String) -> Nil {
 }
 
 fn await_ready(path: String, deadline: Int) -> Nil {
-  case read_file(path) {
-    Ok(_) -> Nil
-    Error(_) ->
-      case albedo_clock.monotonic_ms() < deadline {
-        True -> {
-          // nolint: albedo_test_sleep -- Polling interval waiting for helper readiness marker file.
-          process.sleep(10)
-          await_ready(path, deadline)
-        }
-        False -> panic as "helper did not start the command"
-      }
+  case
+    poll.eventually_by(deadline, 10, fn() { result.is_ok(read_file(path)) })
+  {
+    True -> Nil
+    False -> panic as "helper did not start the command"
   }
 }
 

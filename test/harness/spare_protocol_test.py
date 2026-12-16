@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+import subproc
+
 PYTHON = Path(__file__).resolve().parents[2] / "python"
 
 # Preload one bare and one qualified plugin name and report which of their
@@ -38,7 +40,7 @@ print(json.dumps({"before": before, "after": after, "loaded": loaded}))
 
 
 def test_unused_spare_exits_cleanly_on_eof() -> None:
-    result = subprocess.run(  # noqa: S603
+    result = subproc.run(
         [sys.executable, str(PYTHON / "albedo_spare.py")],
         input=b"",
         capture_output=True,
@@ -58,7 +60,7 @@ def test_unused_spare_exits_cleanly_on_eof() -> None:
     ],
 )
 def test_spare_preloads_bare_and_qualified_module_names(modules: list[str]) -> None:
-    result = subprocess.run(  # noqa: S603
+    result = subproc.run(
         [
             sys.executable,
             str(PYTHON / "albedo_spare.py"),
@@ -76,7 +78,7 @@ def test_spare_preloads_bare_and_qualified_module_names(modules: list[str]) -> N
 
 def test_preimport_loads_bare_and_qualified_module_names() -> None:
     with tempfile.TemporaryDirectory() as workspace:
-        result = subprocess.run(  # noqa: S603
+        result = subproc.run(
             [sys.executable, "-I", "-c", PRELOAD_PROBE, str(PYTHON)],
             cwd=workspace,
             capture_output=True,
@@ -91,7 +93,7 @@ def test_preimport_loads_bare_and_qualified_module_names() -> None:
 
 
 def test_partial_adoption_is_still_an_error() -> None:
-    result = subprocess.run(  # noqa: S603
+    result = subproc.run(
         [sys.executable, str(PYTHON / "albedo_spare.py")],
         input=b"{",
         capture_output=True,
@@ -106,7 +108,7 @@ def test_partial_adoption_is_still_an_error() -> None:
 def test_unused_forked_spare_exits_cleanly_on_eof() -> None:
     with tempfile.TemporaryDirectory(prefix="spare-") as directory:
         path = str(Path(directory) / "zygote.sock")
-        with subprocess.Popen(  # noqa: S603
+        with subproc.popen(
             [sys.executable, str(PYTHON / "albedo_zygote.py"), path],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

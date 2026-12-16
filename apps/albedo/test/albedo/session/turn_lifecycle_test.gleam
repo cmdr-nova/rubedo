@@ -11,6 +11,7 @@
 import albedo/runtime
 import albedo/runtime/ownership_support
 import albedo/session
+import albedo/support/poll
 import albedo/support/turn_harness as h
 import albedo_model as types
 import albedo_property
@@ -42,14 +43,9 @@ fn runtime_pid(host: runtime.Runtime) -> Pid {
 }
 
 fn await_queue(pid: Pid, length: Int, remaining: Int) -> Nil {
-  case queue_length(pid) >= length, remaining > 0 {
-    True, _ -> Nil
-    False, False -> panic as "the runtime never received the request"
-    False, True -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for runtime mailbox queue length.
-      process.sleep(5)
-      await_queue(pid, length, remaining - 5)
-    }
+  case poll.eventually(remaining, 5, fn() { queue_length(pid) >= length }) {
+    True -> Nil
+    False -> panic as "the runtime never received the request"
   }
 }
 

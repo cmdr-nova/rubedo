@@ -35,6 +35,7 @@ from hypothesis import strategies as st
 from support import GleamPeer, LinePeer, shared
 
 import hypothesis_profiles
+import subproc
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -144,7 +145,7 @@ def pairing_helper() -> str:
     test/iroh-helper.sh makes and locates."""
     if path := os.environ.get("ALBEDO_IROH_BIN"):
         return path
-    built = subprocess.run(  # noqa: S603
+    built = subproc.run(
         [str(ROOT / "test" / "iroh-helper.sh")],
         check=True,
         stdout=subprocess.PIPE,
@@ -168,8 +169,8 @@ def start(stack: contextlib.ExitStack) -> Peers:
     gleam = stack.enter_context(GleamPeer())
     build = stack.enter_context(tempfile.TemporaryDirectory(prefix="pairlinkcheck-"))
     binary = Path(build) / "pairlinkcheck"
-    subprocess.run(  # noqa: S603
-        [  # noqa: S607
+    subproc.run(
+        [
             "go",
             "build",
             "-o",
@@ -253,7 +254,7 @@ def test_the_helper_reads_an_accepted_relay_in_the_daemon_spelling(
             continue
         assert isinstance(origin, str)
         for given_ in (value, origin):
-            run = subprocess.run(  # noqa: S603
+            run = subproc.run(
                 [peers().helper, "relay", given_],
                 capture_output=True,
                 text=True,
@@ -278,7 +279,7 @@ def test_the_helper_accepts_the_default_addresses() -> None:
     for op, value in [("web_address_checked", web_url), ("relay_origin", relay)]:
         [accepted] = gleam.call("pairing_addresses", op, [{"value": value}])
         assert accepted == value
-    run = subprocess.run(  # noqa: S603
+    run = subproc.run(
         [peers().helper, "relay", str(relay)],
         capture_output=True,
         text=True,
@@ -304,7 +305,7 @@ def test_the_helper_accepts_every_candidate_relay() -> None:
         [accepted] = gleam.call(
             "pairing_addresses", "relay_origin", [{"value": candidate}]
         )
-        run = subprocess.run(  # noqa: S603
+        run = subproc.run(
             [peers().helper, "relay", candidate],
             capture_output=True,
             text=True,

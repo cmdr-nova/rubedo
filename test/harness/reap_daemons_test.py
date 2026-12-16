@@ -5,12 +5,12 @@ exercise a reaper that runs after those suites exit.
 """
 
 import struct
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import subproc
 from snapshot_processes import unpack_darwin_argv, uses_snapshot
 
 
@@ -25,11 +25,9 @@ def test_snapshot_path_is_literal() -> None:
             path.mkdir()
             worker = path / "worker.py"
             worker.write_text("import time; time.sleep(60)\n")
-            processes.append(
-                subprocess.Popen([sys.executable, "-u", str(worker)])  # noqa: S603
-            )
+            processes.append(subproc.popen([sys.executable, "-u", str(worker)]))
         try:
-            result = subprocess.run(  # noqa: S603
+            result = subproc.run(
                 [str(script), str(target)],
                 capture_output=True,
                 text=True,
@@ -50,7 +48,7 @@ def test_calling_process_may_name_a_path_under_the_snapshot() -> None:
     script = Path(__file__).resolve().parents[1] / "reap-daemons.sh"
     with tempfile.TemporaryDirectory(prefix="reaper-caller-") as directory:
         root = Path(directory)
-        result = subprocess.run(  # noqa: S603
+        result = subproc.run(
             [
                 sys.executable,
                 "-c",
@@ -74,12 +72,12 @@ def test_observer_naming_snapshot_script_survives_reaping() -> None:
         target = root / "albedo" / "priv" / "python" / "albedo_kernel.py"
         target.parent.mkdir(parents=True)
         target.write_text("import time; time.sleep(60)\n")
-        workload = subprocess.Popen([sys.executable, "-u", str(target)])  # noqa: S603
-        observer = subprocess.Popen(  # noqa: S603
+        workload = subproc.popen([sys.executable, "-u", str(target)])
+        observer = subproc.popen(
             [sys.executable, "-c", "import time; time.sleep(60)", str(target)]
         )
         try:
-            result = subprocess.run(  # noqa: S603
+            result = subproc.run(
                 [str(script), str(root)],
                 capture_output=True,
                 text=True,

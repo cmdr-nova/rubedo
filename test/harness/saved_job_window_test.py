@@ -9,7 +9,6 @@ repeat a byte. E2E reads one job; this pages every boundary through both.
 import contextlib
 import json
 import shutil
-import subprocess
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -19,6 +18,7 @@ import pytest
 
 import albedo_capture
 import beams
+import subproc
 from albedo_capture import PREVIEW, RETAIN, Capture
 from albedo_output import JobOutput, read_window
 
@@ -45,8 +45,8 @@ def erlang_windows(cases: list[dict[str, Any]]) -> list[object]:
         "|| C <- json:decode(B)], "
         "io:put_chars(json:encode(Out)), halt()."
     )
-    result = subprocess.run(  # noqa: S603
-        ["erl", "-noshell", "-pa", *beams.ebins(), "-eval", script],  # noqa: S607
+    result = subproc.run(
+        ["erl", "-noshell", "-pa", *beams.ebins(), "-eval", script],
         capture_output=True,
         text=True,
         check=True,

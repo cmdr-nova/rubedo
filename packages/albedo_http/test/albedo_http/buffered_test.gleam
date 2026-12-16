@@ -177,12 +177,19 @@ fn write(socket: loopback.Socket, left: Int, written: Int) -> Int {
 /// reach the next request.
 pub fn fresh_requests_never_share_a_connection_test() -> Nil {
   let kept =
-    scripted.start(fn(_, socket) {
+    scripted.start(fn(index, socket) {
       scripted.reply(socket, <<
         "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
       >>)
-      // nolint: albedo_test_sleep -- Keep scripted HTTP connection open to verify fresh requests do not reuse it.
-      process.sleep(500)
+      // Wait for each fresh client to close its own socket; the third
+      // request is pooled and keeps its connection open.
+      case index < 3 {
+        True -> {
+          let _ = loopback.recv(socket, 0, 5000)
+          Nil
+        }
+        False -> Nil
+      }
     })
   let url = scripted.url(kept, "/")
   let assert Ok(buffered.Response(200, _, <<"ok">>)) = fresh(url, 1024)
@@ -201,25 +208,34 @@ pub fn fresh_requests_never_share_a_connection_test() -> Nil {
   assert scripted.accepted(kept) == 3
   scripted.stop(kept)
   let heads = process.new_subject()
+  let forged_gate = process.new_subject()
+  let forged_sent = process.new_subject()
   let server =
-    scripted.start(fn(_, socket) {
+    scripted.start(fn(index, socket) {
       process.send(heads, scripted.request(socket))
       let _ =
         loopback.send(socket, <<
           "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
         >>)
-      // nolint: albedo_test_sleep -- Delay forged follow-up response on lingering socket after first reply.
-      process.sleep(30)
-      let _ =
-        loopback.send(socket, <<
-          "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nforged",
-        >>)
-      Nil
+      case index {
+        1 -> {
+          let go = process.new_subject()
+          process.send(forged_gate, go)
+          let _ = process.receive(go, 1000)
+          let _ =
+            loopback.send(socket, <<
+              "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nforged",
+            >>)
+          process.send(forged_sent, Nil)
+        }
+        _ -> Nil
+      }
     })
   let url = scripted.url(server, "/")
   let assert Ok(buffered.Response(200, _, <<"ok">>)) = fresh(url, 1024)
-  // nolint: albedo_test_sleep -- Settle window allowing lingering socket to receive forged bytes before next request.
-  process.sleep(100)
+  let assert Ok(go) = process.receive(forged_gate, 1000)
+  process.send(go, Nil)
+  let assert Ok(Nil) = process.receive(forged_sent, 1000)
   let assert Ok(buffered.Response(200, _, <<"ok">>)) = fresh(url, 1024)
   let assert Ok(first) = process.receive(heads, 1000)
   let assert Ok(second) = process.receive(heads, 1000)

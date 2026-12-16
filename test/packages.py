@@ -60,6 +60,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import subproc
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACES = (ROOT / "packages", ROOT / "extensions")
 APP = ROOT / "apps" / "albedo"
@@ -625,8 +627,8 @@ def toolchain_key() -> str:
         found = shutil.which(name)
         return os.path.realpath(found) if found else "none"
 
-    otp = subprocess.run(
-        [  # noqa: S607
+    otp = subproc.run(
+        [
             "erl",
             "-noshell",
             "-eval",
@@ -639,8 +641,8 @@ def toolchain_key() -> str:
         text=True,
         check=True,
     ).stdout
-    gleam = subprocess.run(
-        ["gleam", "--version"],  # noqa: S607
+    gleam = subproc.run(
+        ["gleam", "--version"],
         capture_output=True,
         text=True,
         check=True,
@@ -823,8 +825,8 @@ class Builder:
         self.stage(plan, wanted)
 
         def gleam(*args: str) -> bool:
-            result = subprocess.run(  # noqa: S603
-                ["gleam", *args],  # noqa: S607
+            result = subproc.run(
+                ["gleam", *args],
                 cwd=plan.project.dir,
                 env=env,
                 stdout=subprocess.PIPE,
@@ -1002,8 +1004,8 @@ class Builder:
 def copy_tree(source: Path, destination: Path) -> None:
     """A copy that shares extents where the filesystem can; never a hard link,
     since gleam rewrites the files it compiles in place."""
-    subprocess.run(  # noqa: S603
-        [  # noqa: S607
+    subproc.run(
+        [
             "cp",
             "-R",
             "--preserve=mode,timestamps",
@@ -1175,8 +1177,8 @@ def sync(workspace: Workspace, names: list[str]) -> None:
             "*.config_fingerprint"
         ):
             fingerprint.unlink()
-        subprocess.run(
-            ["gleam", "deps", "download"],  # noqa: S607
+        subproc.run(
+            ["gleam", "deps", "download"],
             cwd=package.dir,
             check=True,
         )
@@ -1224,8 +1226,8 @@ def main() -> int:
             if (p.dir / sub).is_dir()
         ]
         if (
-            subprocess.run(  # noqa: S603
-                ["gleam", "format", "--check", *dirs],  # noqa: S607
+            subproc.run(
+                ["gleam", "format", "--check", *dirs],
                 check=False,
             ).returncode
             != 0

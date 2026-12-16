@@ -1,9 +1,9 @@
 """Rebuild one library in a private runtime output owned by the lifecycle harness."""
 
 import shlex
-import subprocess
 from pathlib import Path
 
+import subproc
 from harness import ROOT, Albedo
 
 
@@ -51,8 +51,8 @@ class PackageBuild:
         (self.package / "src/albedo_bytes/build_probe.gleam").write_text(
             f'pub fn value() -> String {{ "{value}" }}\n'
         )
-        subprocess.run(  # noqa: S603
-            [  # noqa: S607
+        subproc.run(
+            [
                 "gleam",
                 "compile-package",
                 "--target",

@@ -19,6 +19,9 @@ from render import SCANNER, build_site, read_result
 
 from compare import load_budgets, print_summary, required_metrics
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "test"))
+import subproc
+
 SHARED_ROOT = "/dev/shm" if Path("/dev/shm").is_dir() else "/tmp"
 WISP = (
     "github:WaveringAna/wisp.place-monorepo/"
@@ -27,8 +30,8 @@ WISP = (
 
 
 def git(*argv: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603  # fixed git helper
-        ["git", *argv],  # noqa: S607  # git from PATH
+    return subproc.run(
+        ["git", *argv],
         capture_output=True,
         text=True,
         check=False,
@@ -47,8 +50,8 @@ def measuring() -> Generator[tuple[Path, Path, Sandbox, dict[str, str]]]:
     perf-agent process before returning, so no secret reaches an argv beside it.
     """
     os.environ["ALBEDO_NO_BROWSER"] = "1"
-    subprocess.run(
-        [  # noqa: S607  # Go toolchain from PATH
+    subproc.run(
+        [
             "go",
             "-C",
             "cli",
@@ -75,8 +78,8 @@ def measuring() -> Generator[tuple[Path, Path, Sandbox, dict[str, str]]]:
         # perf-agent reads the snapshot; it holds compiled code only.
         shared.chmod(0o755)
         try:
-            daemon = subprocess.check_output(  # noqa: S603  # local snapshot script
-                [  # noqa: S607  # repo-relative script
+            daemon = subproc.check_output(
+                [
                     "test/snapshot-daemon.sh",
                     str(shared / "daemon"),
                 ],
@@ -181,8 +184,8 @@ def _publish_report(sandbox: Sandbox, root: Path, result_path: Path) -> None:
     build_site(root / "site")
     print("report build: complete", flush=True)
     if os.environ.get("WISP_APP_PASSWORD"):
-        publication = subprocess.run(  # noqa: S603  # fixed publish command
-            [  # noqa: S607  # nix CLI from PATH
+        publication = subproc.run(
+            [
                 "nix",
                 "shell",
                 WISP,

@@ -246,7 +246,7 @@ def messages_events(
 
 
 def gemini_events(
-    reply: Reply, arguments: str, call_id: str, chunk_size: int
+    reply: Reply, arguments: str, _call_id: str, chunk_size: int
 ) -> Iterator[dict[str, Any]]:
     """Emit one Gemini reply with whole tool arguments and final usage.
 

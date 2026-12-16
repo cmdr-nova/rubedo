@@ -170,13 +170,9 @@ fn operation_path(model: String, streaming: Bool) -> String {
 
 fn encode_segment(bytes: BitArray, parts: List(String)) -> String {
   case bytes {
-    <<>> -> parts |> list.reverse |> string.concat
     <<byte:8, rest:bytes>> ->
       encode_segment(rest, [encode_segment_byte(byte), ..parts])
-    _ -> {
-      // nolint: avoid_panic -- bit_array.from_string always produces byte-aligned bytes.
-      panic as "model ids are byte-aligned UTF-8 strings"
-    }
+    _ -> parts |> list.reverse |> string.concat
   }
 }
 

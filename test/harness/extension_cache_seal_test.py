@@ -10,10 +10,10 @@ build that was sealed once.
 """
 
 import json
-import subprocess
 from pathlib import Path
 
 import beams
+import subproc
 
 # Every function in a term, through tuples, lists and maps.
 FUNCTIONS = (
@@ -48,8 +48,8 @@ def tree(out: Path) -> Path:
 
 def vm(out: Path, expression: str) -> None:
     ebins = sorted(str(path) for path in out.glob("*/ebin"))
-    result = subprocess.run(  # noqa: S603
-        [  # noqa: S607
+    result = subproc.run(
+        [
             "erl",
             "+S",
             "2:2",

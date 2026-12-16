@@ -29,6 +29,7 @@ import (
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/localdaemon"
+	"albedo/cli/internal/testutil"
 	"albedo/cli/internal/testwire"
 )
 
@@ -102,7 +103,7 @@ func bootSuite() (func() (string, bool), error) {
 	// Build the exact CLI the scenarios drive, so the suite never depends on
 	// (or races with) a stale cli/bin/albedo.
 	suite.cli = filepath.Join(temp, "bin", "albedo")
-	build := exec.CommandContext(context.Background(), "go", "build", "-o", filepath.Dir(suite.cli)+"/", "./cmd/albedo...") //nolint:gosec // G204: builds e2e CLI binary into temp dir
+	build := testutil.Command(context.Background(), "go", "build", "-o", filepath.Dir(suite.cli)+"/", "./cmd/albedo...")
 	build.Dir = filepath.Join(root, "cli")
 	if out, buildErr := build.CombinedOutput(); buildErr != nil {
 		return teardown, fmt.Errorf("building ./cmd/albedo: %w\n%s", buildErr, out)
@@ -220,7 +221,12 @@ func awaitDaemon(home string) (daemon.ConnectionSnapshot, error) {
 }
 
 func readDaemonSnapshot(home string) (daemon.ConnectionSnapshot, error) {
-	data, err := os.ReadFile(filepath.Join(home, "daemon.json")) //nolint:gosec // G304: reads daemon.json from hermetic e2e home
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return daemon.ConnectionSnapshot{}, err
+	}
+	data, err := root.ReadFile("daemon.json")
+	_ = root.Close()
 	if err != nil {
 		return daemon.ConnectionSnapshot{}, err
 	}
@@ -256,7 +262,7 @@ func snapshotDaemon(root, out string) (string, error) {
 	if launcher := os.Getenv("ALBEDO_TEST_DAEMON"); launcher != "" {
 		return launcher, nil
 	}
-	launcher, err := exec.CommandContext(context.Background(), filepath.Join(root, "test", "snapshot-daemon.sh"), out).Output() //nolint:gosec // G204: runs repo test/snapshot-daemon.sh into temp dir
+	launcher, err := testutil.Command(context.Background(), filepath.Join(root, "test", "snapshot-daemon.sh"), out).Output()
 	if err != nil {
 		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 			return "", fmt.Errorf("snapshotting the daemon: %w\n%s", err, exit.Stderr)
@@ -322,7 +328,7 @@ func hermeticEnv(root, home, userHome, scratch, daemonExe string) []string {
 func runCLI(args ...string) (string, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, suite.cli, args...) //nolint:gosec // G204: invokes compiled e2e CLI binary
+	cmd := testutil.Command(ctx, suite.cli, args...)
 	cmd.Dir = suite.root
 	cmd.Env = suite.env
 	var stdout, stderr bytes.Buffer

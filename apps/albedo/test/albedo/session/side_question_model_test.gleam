@@ -17,6 +17,7 @@ import albedo/runtime
 import albedo/session
 import albedo/session/session_activity
 import albedo/session/side_question as side
+import albedo/support/poll
 import albedo/support/turn_harness as h
 import albedo_model as types
 import albedo_property
@@ -311,16 +312,16 @@ fn live(harness: h.Harness) -> Option(side.Exchange) {
 
 /// Wait until a started exchange is no longer running.
 fn settled(harness: h.Harness, id: String, remaining: Int) -> Nil {
-  case live(harness) {
-    Some(side.Exchange(id: current, progress: side.Running(..), ..))
-      if current == id && remaining > 0
-    -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for side question exchange to finish.
-      process.sleep(20)
-      settled(harness, id, remaining - 20)
-    }
-    _ -> Nil
-  }
+  let _ =
+    poll.eventually(remaining, 20, fn() {
+      case live(harness) {
+        Some(side.Exchange(id: current, progress: side.Running(..), ..))
+          if current == id
+        -> False
+        _ -> True
+      }
+    })
+  Nil
 }
 
 fn outcome_of(result: Result(a, side.Refusal)) -> Outcome {

@@ -27,6 +27,7 @@ import (
 	"syscall"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/testutil"
 	"albedo/cli/internal/testwire"
 )
 
@@ -163,8 +164,7 @@ func (m *fakeManager) apply(args []string) (string, error) {
 		return m.show(name), nil
 	case "daemon-reload":
 		for unitName, path := range m.names {
-			//nolint:gosec // G304: reads fake service unit file inside t.TempDir()
-			data, err := os.ReadFile(path)
+			data, err := testutil.ReadOptional(path)
 			if err != nil {
 				m.unit(unitName).loaded = nil
 				continue
@@ -263,8 +263,7 @@ func (m *fakeManager) show(name string) string {
 	if unit.enabled {
 		values["UnitFileState"] = "enabled"
 	}
-	//nolint:gosec // G304: reads fake service unit file inside t.TempDir()
-	if current, err := os.ReadFile(path); err == nil && string(current) != string(unit.loaded) && !unit.hideReload {
+	if current, err := testutil.ReadOptional(path); err == nil && string(current) != string(unit.loaded) && !unit.hideReload {
 		values["NeedDaemonReload"] = "yes"
 	}
 	switch {
@@ -564,8 +563,7 @@ func (d *fakeDaemon) exit(crash bool) {
 	if !crash {
 		path := filepath.Join(d.home, "daemon.json")
 		var record daemon.ConnectionSnapshot
-		//nolint:gosec // G304: reads fake daemon.json inside t.TempDir()
-		if data, err := os.ReadFile(path); err == nil && json.Unmarshal(data, &record) == nil && record.InstanceID == d.instance {
+		if data, err := testutil.ReadOptional(path); err == nil && json.Unmarshal(data, &record) == nil && record.InstanceID == d.instance {
 			_ = os.Remove(path)
 		}
 	}

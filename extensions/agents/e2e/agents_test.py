@@ -15,6 +15,7 @@ import re
 import time
 from typing import Any
 
+import wait
 from harness import (
     Albedo,
     Provider,
@@ -110,8 +111,9 @@ def _wait_for_child_answers(
     children_by_root: dict[str, list[str]],
 ) -> float:
     slowest = 0.0
-    deadline = time.monotonic() + 300
-    while time.monotonic() < deadline:
+
+    def ready() -> bool:
+        nonlocal slowest
         answers = mail_senders(app, roots)
         tick = time.monotonic()
         for root in roots:
@@ -121,12 +123,12 @@ def _wait_for_child_answers(
             with app.api(f"/sessions/{child}?tail=0") as response:
                 json.load(response)
         slowest = max(slowest, time.monotonic() - tick)
-        if all(
+        return all(
             set(senders) == set(children_by_root[root])
             for root, senders in zip(roots, answers, strict=True)
-        ):
-            break
-        time.sleep(0.5)  # noqa: AL030 -- poll interval waiting for child mail replies
+        )
+
+    wait.poll_until(ready, 300, interval=0.5)
     return slowest
 
 

@@ -3,6 +3,7 @@
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom.{type Atom}
 import gleam/option.{type Option, None, Some}
 
 /// Convert Unicode character data from a native caller. Incomplete or invalid
@@ -31,8 +32,37 @@ pub fn to_string(value: Dynamic) -> Result(String, Nil) {
   }
 }
 
+/// Convert native character data to raw bytes, keeping Latin-1 code points as
+/// single bytes when `latin1` is True and UTF-8 bytes otherwise.
+pub fn to_raw_bytes(value: Dynamic, latin1: Bool) -> Result(BitArray, Nil) {
+  let converted = case latin1 {
+    True -> {
+      let encoding = atom.create("latin1")
+      albedo_protect.attempt(fn() {
+        characters_to_binary_encoding(value, encoding, encoding)
+      })
+    }
+    False -> albedo_protect.attempt(fn() { characters_to_binary(value) })
+  }
+  case converted {
+    Ok(result) ->
+      case decode.run(result, decode.bit_array) {
+        Ok(bytes) -> Ok(bytes)
+        Error(_) -> Error(Nil)
+      }
+    Error(_) -> Error(Nil)
+  }
+}
+
 @external(erlang, "unicode", "characters_to_binary")
 fn characters_to_binary(value: Dynamic) -> Dynamic
+
+@external(erlang, "unicode", "characters_to_binary")
+fn characters_to_binary_encoding(
+  value: Dynamic,
+  in_encoding: Atom,
+  out_encoding: Atom,
+) -> Dynamic
 
 @external(erlang, "gleam_stdlib", "identity")
 fn as_text(bytes: BitArray) -> String

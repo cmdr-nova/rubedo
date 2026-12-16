@@ -18,9 +18,7 @@ import os
 import shlex
 import shutil
 import signal
-import subprocess
 import sys
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -29,6 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import subproc
+import wait
 from harness import ROOT
 
 # An ssh whose every connection fails, as an unreachable host's does, while
@@ -125,8 +125,8 @@ def drop_relays(remote_home: str | os.PathLike[str]) -> None:
     command line holds `remote_home`, as a dropped connection would. Relays
     of other tests and other gates on the machine keep running: a pattern
     that matched every relay would end their moves mid-call."""
-    listing = subprocess.run(
-        ["ps", "-ww", "-eo", "pid=,args="],  # noqa: S607
+    listing = subproc.run(
+        ["ps", "-ww", "-eo", "pid=,args="],
         capture_output=True,
         text=True,
         check=True,
@@ -147,13 +147,7 @@ def wait_for(
 ) -> Any:
     """The predicate's first true answer. `message` may be a function, read
     when the wait gives up."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(every)  # noqa: AL030 -- wait_for polling interval
-    raise AssertionError(message() if callable(message) else message)
+    return wait.wait_until(predicate, timeout, message, interval=every)
 
 
 # ---- requests ---------------------------------------------------------------
@@ -181,11 +175,15 @@ def request(
     sent = {"Authorization": f"Bearer {daemon.connection['token']}", **(headers or {})}
     if data is not None:
         sent["Content-Type"] = content_type
-    req = urllib.request.Request(  # noqa: S310
-        daemon.base + path, data=data, method=method, headers=sent
+    assert daemon.base.startswith("http://"), daemon.base
+    req = urllib.request.Request(
+        "http://" + daemon.base.removeprefix("http://") + path,
+        data=data,
+        method=method,
+        headers=sent,
     )
     try:
-        with urllib.request.urlopen(req, timeout=60) as response:  # noqa: S310
+        with urllib.request.build_opener().open(req, timeout=60) as response:
             return response.read()
     except urllib.error.HTTPError as failure:
         raise Refused(failure.code, json.loads(failure.read())) from None

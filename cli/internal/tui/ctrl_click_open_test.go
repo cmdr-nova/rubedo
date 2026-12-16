@@ -70,7 +70,7 @@ func TestCtrlClickOpensTheNamedFileInTheEditor(t *testing.T) {
 			t.Fatalf("ctrl-click on %q did not open a file: %#v", text, done)
 		}
 		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-			if got, err := os.ReadFile(opened); err == nil { //nolint:gosec // G304: reads output file written by test stub in TempDir
+			if got, err := testutil.ReadOptional(opened); err == nil {
 				return strings.TrimSpace(string(got))
 			}
 		}

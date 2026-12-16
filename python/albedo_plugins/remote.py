@@ -141,7 +141,7 @@ def _report_live() -> None:
     kernels, so the idle sweep keeps a kernel alive while remote work runs,
     and the cache warmer keeps an idle session warm while one it awaits does.
     """
-    try:
+    with contextlib.suppress(OSError, RuntimeError, ValueError):
         live = _collect_live_jobs()
         if _STATE.send_frame is not None:
             _STATE.send_frame(
@@ -152,8 +152,6 @@ def _report_live() -> None:
                     "items": live[:MAX_LISTED_JOBS],
                 }
             )
-    except Exception:  # noqa: BLE001, S110 -- best-effort job count update during shutdown or missing channel
-        pass  # no channel or shutdown; the supervisor keeps the last count
 
 
 def idle_seconds() -> int:
@@ -1391,10 +1389,8 @@ class RemoteConnection:
 
     async def _interrupt(self, call_id: str) -> None:
         """Best-effort: tell the remote kernel this wait is over."""
-        try:  # noqa: SIM105
+        with contextlib.suppress(OSError, RuntimeError, ValueError):
             await self._send({"type": "interrupt", "id": call_id})
-        except Exception:  # noqa: BLE001, S110 -- best-effort interrupt; caller already handles channel failure
-            pass  # the channel is already gone; the caller has that error
 
     async def invoke_release(self, handle: str) -> None:
         """Drop a live reference; no reply waits for it."""
@@ -1408,10 +1404,8 @@ class RemoteConnection:
         round trip (a poll, which the job counts as a read) is the only way a
         finished remote job learns the model already has its output.
         """
-        try:  # noqa: SIM105
+        with contextlib.suppress(OSError, RuntimeError, TimeoutError, ValueError):
             await self.invoke(handle=handle, name="poll", timeout=30)
-        except Exception:  # noqa: BLE001, S110 -- best-effort remote read poll; channel may already be gone
-            pass  # the channel is already gone; the notice fails its own way
 
     async def tools(self) -> dict[str, object]:
         """What the remote namespace holds, and the live references it kept."""
@@ -1732,10 +1726,8 @@ class RemoteConnection:
     async def _stop_process(self) -> None:
         if self._process is None or self._process.returncode is not None:
             return
-        try:  # noqa: SIM105
+        with contextlib.suppress(OSError, RuntimeError, ValueError):
             await self._send({"type": "shutdown"})
-        except Exception:  # noqa: BLE001, S110 -- best-effort shutdown frame before process teardown
-            pass
         try:
             await asyncio.wait_for(self._process.wait(), 1.0)
         except TimeoutError:

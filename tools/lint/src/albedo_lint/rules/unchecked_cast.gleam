@@ -46,18 +46,6 @@ pub type AllowListProblem {
 /// `apps/*/src`, `packages/*/src`, and `extensions/*/src`.
 pub const reviewed: List(Allowed) = [
   Allowed(
-    "albedo/acp/acp_attachments",
-    "atom_name",
-    "Atom -> Name(Message)",
-    "casts the fixed daemon-service atom albedo_acp_attachments to process.Name",
-  ),
-  Allowed(
-    "albedo/commands/terminals",
-    "atom_name",
-    "Atom -> Name(ManagerMessage)",
-    "casts the fixed daemon-service atom albedo_terminals_manager to process.Name",
-  ),
-  Allowed(
     "albedo/composition/extension_cache",
     "coerce",
     "Dynamic -> a",
@@ -68,12 +56,6 @@ pub const reviewed: List(Allowed) = [
     "unsafe_charlist",
     "Dynamic -> Charlist",
     "reads Charlist paths from code:where_is_file/1 and the {albedo_code, cache} persistent term",
-  ),
-  Allowed(
-    "albedo/lifecycle/standby_handover",
-    "unsafe_name",
-    "Atom -> Name(a)",
-    "casts the fixed daemon-service atom albedo_standby_relay to process.Name",
   ),
   Allowed(
     "albedo/runtime/admission",
@@ -92,12 +74,6 @@ pub const reviewed: List(Allowed) = [
     "unsafe_text",
     "BitArray -> String",
     "passes raw pread slices that may start on a UTF-8 continuation byte to http_api.content_slice",
-  ),
-  Allowed(
-    "albedo/workspace/ssh",
-    "server_name",
-    "Atom -> Name(Message)",
-    "casts the fixed cache-actor atom albedo_ssh to process.Name",
   ),
   Allowed(
     "albedo_bytes",
@@ -166,12 +142,6 @@ pub const reviewed: List(Allowed) = [
     "embeds deferred request body parts and raw iodata pieces inside gleam/json.Json",
   ),
   Allowed(
-    "albedo_oauth/listener",
-    "to_dynamic",
-    "a -> Dynamic",
-    "boxes IPv4 4-tuple and IPv6 8-tuple addresses for gen_tcp:listen without albedo_bytes",
-  ),
-  Allowed(
     "albedo_openai/attestation",
     "coerce",
     "a -> b",
@@ -179,21 +149,15 @@ pub const reviewed: List(Allowed) = [
   ),
   Allowed(
     "albedo_ports/subprocess",
-    "charlist_to_dynamic",
-    "Charlist -> Dynamic",
-    "boxes Charlist values for Erlang port env options without albedo_bytes",
-  ),
-  Allowed(
-    "albedo_ports/subprocess",
     "unchecked_text",
     "BitArray -> String",
-    "returns raw child stdout bytes as text in leaf package without albedo_bytes",
+    "returns raw child stdout bytes as text without UTF-8 validation",
   ),
   Allowed(
-    "albedo_ports/unix_socket",
-    "term",
-    "a -> Dynamic",
-    "boxes Socket and option tuples as Dynamic for gen_tcp and inet without albedo_bytes",
+    "albedo_process",
+    "static_name",
+    "Atom -> Name(a)",
+    "casts a fixed registered service atom to process.Name",
   ),
   Allowed(
     "albedo_process",
@@ -212,12 +176,6 @@ pub const reviewed: List(Allowed) = [
     "alias_monitor",
     "Dynamic -> Monitor",
     "treats an OTP monitor([alias]) reference as a process.Monitor for select_specific_monitor",
-  ),
-  Allowed(
-    "albedo_process/internal/term",
-    "to_dynamic",
-    "a -> Dynamic",
-    "package-internal upcast boxing terms as Dynamic without albedo_bytes",
   ),
   Allowed(
     "albedo_process/pinned",

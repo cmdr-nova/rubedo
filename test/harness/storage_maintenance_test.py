@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import subproc
 from storage_helper_support import maintenance_command
 
 OWNER = """
@@ -59,7 +60,7 @@ def close_process(process: subprocess.Popen[Any]) -> None:
 @contextmanager
 def started(command: list[str], **options: Any) -> Generator[subprocess.Popen[str]]:
     """A process that is killed and reaped when the block ends."""
-    process = subprocess.Popen(command, text=True, **options)  # noqa: S603
+    process = subproc.popen(command, text=True, **options)
     try:
         yield process
     finally:

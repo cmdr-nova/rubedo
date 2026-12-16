@@ -6,6 +6,7 @@
 import albedo/history/conversation
 import albedo/runtime
 import albedo/session/registry
+import albedo/support/poll
 import albedo/support/store_fixture
 import albedo/transfer/transfer as core_transfer
 import albedo/transfer/transfers
@@ -19,7 +20,6 @@ import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/charlist
-import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{None}
@@ -208,14 +208,16 @@ pub fn staged(
 }
 
 fn wait_active(target: Daemon, id: String, tries: Int) -> Nil {
-  let assert Ok(status) = transfers.status(target.ledger, target.home, id)
-  case status.state, tries {
-    transfers.Active, _ -> Nil
-    _, 0 -> panic as { "the import never went live: " <> string.inspect(status) }
-    _, _ -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for transfer import to become active.
-      process.sleep(5)
-      wait_active(target, id, tries - 1)
+  let active =
+    poll.eventually(tries * 5, 5, fn() {
+      let assert Ok(status) = transfers.status(target.ledger, target.home, id)
+      status.state == transfers.Active
+    })
+  case active {
+    True -> Nil
+    False -> {
+      let assert Ok(status) = transfers.status(target.ledger, target.home, id)
+      panic as { "the import never went live: " <> string.inspect(status) }
     }
   }
 }

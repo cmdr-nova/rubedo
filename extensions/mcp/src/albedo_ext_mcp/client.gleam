@@ -480,8 +480,7 @@ fn stop(
   monitor: process.Monitor,
   started: Subject(Result(#(Subject(Message), Dynamic, Bool), StartError)),
 ) -> Nil {
-  // nolint: albedo_process_kill -- Kills unlinked MCP client process on start failure.
-  process.kill(pid)
+  albedo_process.unlink_and_kill(pid)
   let _down =
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(_) { Nil })

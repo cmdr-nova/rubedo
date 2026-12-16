@@ -19,6 +19,7 @@ import albedo_ext_mcp/client
 import albedo_ext_mcp/events_config
 import albedo_ext_mcp/events_wire
 import albedo_ext_mcp/origin
+import albedo_ext_mcp/poll
 import albedo_ext_mcp/resources_ledger.{type Watch, Watch}
 import albedo_ext_mcp/resources_manager.{Opened}
 import albedo_ext_mcp/subscription_support as fake
@@ -216,15 +217,7 @@ fn watching(heard: Subject(Heard), uris: List(String)) -> client.Client {
 
 /// Whether `check` holds within `tries` looks a tenth of a second apart.
 fn eventually(check: fn() -> Bool, tries: Int) -> Bool {
-  case check(), tries {
-    True, _ -> True
-    False, 0 -> False
-    False, _ -> {
-      // nolint: albedo_test_sleep -- Polling interval in eventually helper loop.
-      process.sleep(100)
-      eventually(check, tries - 1)
-    }
-  }
+  poll.eventually(tries * 100, 100, check)
 }
 
 /// The next connection a worker opens, skipping what is heard before it.

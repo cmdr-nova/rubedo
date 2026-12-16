@@ -86,12 +86,8 @@ pub fn a_drain_halts_once_by_its_deadline_and_says_why_test_() -> albedo_propert
         step(name(index), fn() {
           case kind {
             Finish -> Nil
-            // Held past the deadline, then done, so no process outlives
-            // the case for long.
-            Hang -> {
-              // nolint: albedo_test_sleep -- Simulated hung drain step held past the shutdown deadline.
-              process.sleep(deadline_ms * 4)
-            }
+            // Held past the deadline until the drain abandons it.
+            Hang -> process.sleep_forever()
             Crash -> panic as "the step failed"
           }
         })

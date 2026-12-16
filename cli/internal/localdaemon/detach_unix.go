@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"syscall"
 )
@@ -57,8 +56,7 @@ func HomeHeld(home string) bool {
 // An unknown owner (0) counts as held when the lock cannot be inspected or
 // its holder lives in another PID namespace.
 func homeLockOwner(home string) (int, bool) {
-	//nolint:gosec // G304: opens daemon.lock in configured Albedo home directory
-	file, err := os.Open(filepath.Join(home, "daemon.lock"))
+	file, err := os.OpenInRoot(home, "daemon.lock")
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, false
 	}

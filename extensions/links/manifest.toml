@@ -46,6 +46,7 @@ packages = [
 
 [requirements]
 albedo_clock = { path = "../../packages/albedo_clock" }
+albedo_process = { path = "../../packages/albedo_process" }
 albedo_sdk = { path = "../../packages/albedo_sdk" }
 albedo_sqlite = { path = "../../packages/albedo_sqlite" }
 albedo_web = { path = "../../packages/albedo_web" }

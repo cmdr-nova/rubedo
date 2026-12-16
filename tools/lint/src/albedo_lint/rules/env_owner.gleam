@@ -13,12 +13,7 @@ const owner = "albedo_env"
 
 const env_functions = ["getenv", "putenv", "unsetenv", "env"]
 
-/// Edge modules outside `albedo_env` allowed a specific `os` environment
-/// binding:
-/// - `albedo_ports/subprocess` (`env`): `albedo_ports` is a lower-level
-///   package that does not depend on `albedo_env` and reads `os:env/0` to
-///   scrub child port environments.
-const edges = [#("albedo_ports/subprocess", "env")]
+const edges: List(#(String, String)) = []
 
 pub fn rule(index: Index) -> rule.Rule {
   rule.module_rule_from_fn(

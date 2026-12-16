@@ -866,8 +866,7 @@ fn run_supervised(
       case process.receive(answer, 2000) {
         Ok(Done(_)) -> Nil
         _ -> {
-          // nolint: albedo_process_kill -- Kills unlinked turn helper after cancel grace timeout.
-          process.kill(helper)
+          albedo_process.unlink_and_kill(helper)
         }
       }
       Stopped

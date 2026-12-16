@@ -14,6 +14,7 @@ from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
+import subproc
 from harness import Albedo, Provider, Reply, python, text, wait_until
 
 FIXTURE = Path(__file__).resolve().parents[3] / "e2e" / "fixtures" / "photon"
@@ -53,8 +54,8 @@ def respond(request: dict[str, Any]) -> Reply:
 @contextlib.contextmanager
 def provider_fixture(app: Albedo) -> Generator[tuple[str, str]]:
     """The fixture's address and cloud endpoints while it runs."""
-    server = subprocess.Popen(  # noqa: S603
-        ["node", FIXTURE / "server.cjs", app.root],  # noqa: S607
+    server = subproc.popen(
+        ["node", FIXTURE / "server.cjs", app.root],
         env={
             **os.environ,
             "NODE_PATH": os.environ.get("ALBEDO_PHOTON_FIXTURE_MODULES", ""),

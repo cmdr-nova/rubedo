@@ -2,9 +2,9 @@
 
 import albedo/runtime/admission
 import albedo/runtime/state as runtime_state
+import albedo_process
 import gleam/bool
 import gleam/dict
-import gleam/erlang/process
 import gleam/erlang/reference.{type Reference}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -122,8 +122,7 @@ fn withdraw_observation(
     )
   case active {
     Ok(#(worker_ticket, work)) -> {
-      // nolint: albedo_process_kill -- Kills unlinked request worker on cancellation.
-      process.kill(work.pid)
+      albedo_process.unlink_and_kill(work.pid)
       runtime_state.State(..state, cancelled: [
         #(ticket, worker_ticket),
         ..state.cancelled
@@ -276,8 +275,7 @@ fn cancel_active_generation(
     // Settlement discards the generation and retires that handle.
     True, Some(runtime_state.BootKernel(..)) -> Nil
     True, _ -> {
-      // nolint: albedo_process_kill -- Kills unlinked request worker when generation is discarded.
-      process.kill(work.pid)
+      albedo_process.unlink_and_kill(work.pid)
     }
     False, _ -> Nil
   }

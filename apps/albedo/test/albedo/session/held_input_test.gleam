@@ -11,6 +11,7 @@
 
 import albedo/runtime
 import albedo/session
+import albedo/support/poll
 import albedo/support/store_fixture
 import albedo/support/turn_harness as h
 import albedo_clock
@@ -80,13 +81,8 @@ fn sent(harness: h.Harness) -> Bool {
 /// Waits up to `tries` tenths of a second for the held message to reach the
 /// provider.
 fn wait_until_sent(harness: h.Harness, tries: Int) -> Nil {
-  case sent(harness), tries {
-    True, _ -> Nil
-    False, 0 -> panic as "the held message never reached the provider"
-    False, _ -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for released message to reach provider.
-      process.sleep(100)
-      wait_until_sent(harness, tries - 1)
-    }
+  case poll.eventually(tries * 100, 100, fn() { sent(harness) }) {
+    True -> Nil
+    False -> panic as "the held message never reached the provider"
   }
 }

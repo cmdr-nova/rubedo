@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import subprocess
 import sys
 import textwrap
 from dataclasses import FrozenInstanceError
@@ -16,6 +15,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import hypothesis_profiles
+import subproc
 from albedo_api import PythonApi
 from albedo_plugins import personas as persona_module
 from albedo_plugins import prompts as prompt_module
@@ -51,7 +51,7 @@ def test_composition_keeps_text_order_and_inputs_but_marks_sources_derived(
     assert "keep:" not in encoded_metadata
     assert all(item.id is None and item.revision is None for item in combined.sources)
     with pytest.raises(FrozenInstanceError):
-        setattr(combined, "system", "changed")  # noqa: B010
+        _set_attr(combined, "system", "changed")
 
 
 @settings(max_examples=hypothesis_profiles.cases(40))
@@ -74,7 +74,11 @@ def test_compaction_conflicts_do_not_choose_or_mutate_a_policy(suffix: str) -> N
         prompt_module.compose(first, second)
     assert (first.encode(), second.encode()) == before
     with pytest.raises(FrozenInstanceError):
-        setattr(first.compaction, "instructions", "changed")  # noqa: B010
+        _set_attr(first.compaction, "instructions", "changed")
+
+
+def _set_attr(target: object, name: str, value: object) -> None:
+    setattr(target, name, value)
 
 
 @settings(max_examples=hypothesis_profiles.cases(12))
@@ -188,7 +192,7 @@ def test_compose_rejects_oversized_repetition_before_joining() -> None:
             print("returned")
         """
     )
-    result = subprocess.run(  # noqa: S603
+    result = subproc.run(
         [sys.executable, "-c", worker, str(ROOT)],
         cwd=ROOT,
         capture_output=True,

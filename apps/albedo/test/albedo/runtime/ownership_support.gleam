@@ -13,6 +13,7 @@ import albedo/kernel/spare
 import albedo/runtime
 import albedo/runtime/admission
 import albedo/runtime/state as runtime_state
+import albedo/support/poll as test_poll
 import albedo/support/scratch
 import albedo_clock
 import albedo_protect
@@ -97,17 +98,9 @@ fn eventually(
 }
 
 fn poll(check: fn() -> Result(a, Nil), deadline: Int, what: String) -> a {
-  case check() {
+  case test_poll.until_deadline(deadline, 2, check) {
     Ok(value) -> value
-    Error(Nil) ->
-      case albedo_clock.monotonic_ms() < deadline {
-        True -> {
-          // nolint: albedo_test_sleep -- Polling interval in poll helper loop.
-          process.sleep(2)
-          poll(check, deadline, what)
-        }
-        False -> panic as what
-      }
+    Error(Nil) -> panic as what
   }
 }
 

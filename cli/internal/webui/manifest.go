@@ -166,7 +166,12 @@ func ManifestPath() string { return filepath.Join(config.HomeDir(), "web.json") 
 
 // ReadManifest reads and decodes a web listener manifest.
 func ReadManifest(path string) (Manifest, error) {
-	data, err := os.ReadFile(path) //nolint:gosec // G304: reads caller-selected web.json manifest path
+	file, err := os.DirFS(filepath.Dir(path)).Open(filepath.Base(path))
+	if err != nil {
+		return Manifest{}, err
+	}
+	data, err := io.ReadAll(file)
+	_ = file.Close()
 	if err != nil {
 		return Manifest{}, err
 	}

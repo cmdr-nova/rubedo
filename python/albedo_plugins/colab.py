@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Protocol, TypedDict, Unpack, override
 lazy import http.client
 lazy import urllib.error
-lazy import urllib.request
 lazy import uuid
 
 lazy from pydantic import (
@@ -383,7 +382,7 @@ def _send(
 ) -> tuple[int, bytes]:
     if urllib.parse.urlsplit(url).scheme not in {"http", "https"}:
         raise ColabError(f"unsupported Colab URL scheme: {url}")
-    request = urllib.request.Request(  # noqa: S310  # http(s) scheme checked above
+    request = albedo_proxy_http.http_request(
         url, data=body, headers=headers, method=method
     )
     try:
@@ -783,7 +782,7 @@ def _runtime_open(
 ) -> http.client.HTTPResponse:
     if urllib.parse.urlsplit(url).scheme not in {"http", "https"}:
         raise ColabError(f"unsupported Colab runtime URL scheme: {url}")
-    request = urllib.request.Request(  # noqa: S310  # http(s) scheme checked above
+    request = albedo_proxy_http.http_request(
         url, headers={"X-Colab-Client-Agent": "colab-cli", **(headers or {})}
     )
     try:

@@ -95,28 +95,28 @@ func isLaunchdTransitioning(job *loginservice.LaunchdObservation, found Discover
 	return false
 }
 
-func observeLaunchdIdentity(ctx context.Context, home string, view ServiceView) (ServiceView, error) {
+func observeLaunchdIdentity(ctx context.Context, home string, view ServiceView) ServiceView {
 	view.Class = ClassifyService(view.Observation, view.Discovery)
 	view.Problem = view.Observation.Problem
 	if view.Class != ManagedService {
-		return view, nil
+		return view
 	}
 	if !daemonRecordMatches(home, view.Discovery.Snapshot) {
 		view.Class = ServiceTransition
 		view.Problem = "daemon record changed while checking daemon identity"
-		return view, nil
+		return view
 	}
 	after, err := view.Unit.Observe(ctx)
 	if err != nil {
 		view.Class = UnknownService
 		view.Problem = err.Error()
-		return view, nil //nolint:nilerr // observation error is reported as UnknownService in ServiceView
+		return view
 	}
 	if !launchdIdentityUnchanged(view.Observation, after, view.Discovery) {
 		view.Class = ServiceTransition
 		view.Problem = "service changed while checking daemon identity"
 	}
-	return view, nil
+	return view
 }
 
 func daemonRecordMatches(home string, found daemon.ConnectionSnapshot) bool {

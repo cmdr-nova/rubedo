@@ -1,4 +1,5 @@
 // OAuth callback races, state validation, and fixed-port contention are timing-sensitive and cannot be scripted as an E2E model turn.
+import albedo/support/poll
 import albedo/support/scratch
 import albedo/support/uuid
 import albedo_bytes/ids
@@ -337,16 +338,20 @@ fn settle(
   login: oauth.Login,
   deadline: Int,
 ) -> String {
-  let assert Ok(flow) = oauth_flows.get_identified(flows, home, id, [login])
-  let pending = albedo_clock.monotonic_ms() < deadline
-  case field(flow, "state") {
-    "waiting" | "exchanging" if pending -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for OAuth flow to settle.
-      process.sleep(20)
-      settle(flows, home, id, login, deadline)
-    }
-    _ -> flow
-  }
+  poll.settle_by(
+    deadline,
+    20,
+    fn() {
+      let assert Ok(flow) = oauth_flows.get_identified(flows, home, id, [login])
+      flow
+    },
+    fn(flow) {
+      case field(flow, "state") {
+        "waiting" | "exchanging" -> False
+        _ -> True
+      }
+    },
+  )
 }
 
 /// A deadline for `settle`: a loaded host can stretch the exchange well past
@@ -446,17 +451,15 @@ fn reported(
   before: String,
   deadline: Int,
 ) -> String {
-  let assert Ok(flow) = oauth_flows.get_identified(flows, home, id, [login])
-  case
-    field(flow, "progress") == before && albedo_clock.monotonic_ms() < deadline
-  {
-    True -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for OAuth progress update.
-      process.sleep(20)
-      reported(flows, home, id, login, before, deadline)
-    }
-    False -> flow
-  }
+  poll.settle_by(
+    deadline,
+    20,
+    fn() {
+      let assert Ok(flow) = oauth_flows.get_identified(flows, home, id, [login])
+      flow
+    },
+    fn(flow) { field(flow, "progress") != before },
+  )
 }
 
 /// Only a sign-in started as manual takes a pasted code alone; a browser

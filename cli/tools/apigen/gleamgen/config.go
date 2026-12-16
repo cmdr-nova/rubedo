@@ -196,7 +196,7 @@ func Prune(dirs []string, outputs []Output, check bool) error {
 		wanted[filepath.Clean(output.Path)] = true
 	}
 	for _, dir := range dirs {
-		if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301: generated source directories are checked into git
+		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return err
 		}
 		matches, err := filepath.Glob(filepath.Join(dir, "*.gleam"))

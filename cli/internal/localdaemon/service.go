@@ -125,19 +125,23 @@ func ObserveService(ctx context.Context, home string) (ServiceView, error) {
 		return ServiceView{Unit: unit, Observation: before, Discovery: found}, err
 	}
 	view := ServiceView{Unit: unit, Observation: before, Discovery: found}
+	return classifyServiceView(ctx, home, view, managerErr), nil
+}
+
+func classifyServiceView(ctx context.Context, home string, view ServiceView, managerErr error) ServiceView {
 	if !isManagedServicePlatform() {
 		view.Class = NoService
-		return view, nil
+		return view
 	}
 	if managerErr != nil {
 		view.Class = UnknownService
 		view.Problem = managerErr.Error()
-		return view, nil //nolint:nilerr // manager unavailability is reported via ServiceView.Class and Problem
+		return view
 	}
 	if loginservice.UsesLaunchd() {
 		return observeLaunchdIdentity(ctx, home, view)
 	}
-	return observeSystemdIdentity(ctx, view), nil
+	return observeSystemdIdentity(ctx, view)
 }
 
 func observeSystemdIdentity(ctx context.Context, view ServiceView) ServiceView {

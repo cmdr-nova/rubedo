@@ -94,7 +94,7 @@ fn test_os_owner(root: String) -> Nil {
   check(root, os_owner.rule, ports_edge, cmd_src, 1)
   check(root, os_owner.rule, ports_edge, type_src, 1)
 
-  check(root, os_owner.rule, http_edge, type_src, 0)
+  check(root, os_owner.rule, http_edge, type_src, 1)
   check(root, os_owner.rule, http_edge, cmd_src, 1)
   check(root, os_owner.rule, http_edge, getpid_src, 1)
 
@@ -117,7 +117,7 @@ fn test_os_owner(root: String) -> Nil {
   // Twin-file safety: an identical source in the owner, an edge, or a test
   // file must never hide a finding in a non-exempt source module.
   check_pair(root, os_owner.rule, env_owner, daemon, getpid_src, 1)
-  check_pair(root, os_owner.rule, http_edge, daemon, type_src, 1)
+  check_pair(root, os_owner.rule, ports_edge, daemon, find_src, 1)
   check_pair(
     root,
     os_owner.rule,

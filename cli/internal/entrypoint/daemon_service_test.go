@@ -40,8 +40,7 @@ func scriptedManager(t *testing.T, script string) (home, log string) {
 
 func mutations(t *testing.T, log string) []string {
 	t.Helper()
-	//nolint:gosec // G304: reads test script call log inside t.TempDir()
-	data, _ := os.ReadFile(log)
+	data, _ := testutil.ReadOptional(log)
 	var verbs []string
 	for verb := range strings.FieldsSeq(string(data)) {
 		if verb != "show" {

@@ -19,6 +19,7 @@ import albedo_ext_proxy/transfer
 import albedo_ext_proxy/turns
 import albedo_model as types
 import albedo_model/refusal
+import albedo_process
 import albedo_sdk/capability
 import albedo_sdk/extension
 import albedo_sdk/http_api
@@ -906,8 +907,7 @@ fn start_stream(
       })
     case process.selector_receive_forever(selector) {
       True -> {
-        // nolint: albedo_process_kill -- Unlinked monitor kills proxy stream worker after sink exits.
-        process.kill(worker)
+        albedo_process.unlink_and_kill(worker)
       }
       False -> Nil
     }

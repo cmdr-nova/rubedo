@@ -34,6 +34,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+lazy import shutil
 lazy import tarfile  # staging a host is rare; not worth every kernel's boot
 lazy import tempfile
 lazy import tomllib
@@ -71,9 +72,12 @@ def multiplexing(target: str) -> tuple[str, str]:
     their ssh config names a ControlPath, so a master they or their tools
     opened carries albedo too and albedo's carries theirs; else albedo's.
     `ssh -G` only reads the config."""
+    ssh = shutil.which("ssh")
+    if ssh is None:
+        return f"{control_dir()}/%C", "600"
     try:
         done = subprocess.run(  # noqa: S603 -- vetted ssh -G config query
-            ["ssh", "-G", target],  # noqa: S607  # ssh is resolved via PATH
+            [ssh, "-G", target],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,

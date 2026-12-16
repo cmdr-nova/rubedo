@@ -17,12 +17,11 @@ pub fn title(vent: paperclips.Vent) -> String {
 
 fn short_title(message: String) -> String {
   let flat = string.replace(message, "\n", " ")
-  // nolint: albedo_text_scalars -- Titles keep whole graphemes.
-  case string.length(flat) <= title_columns {
+  let graphemes = string.to_graphemes(flat)
+  case list.length(graphemes) <= title_columns {
     True -> flat
     False ->
-      flat
-      |> string.to_graphemes
+      graphemes
       |> list.take(title_columns)
       |> string.concat
       <> "…"

@@ -10,10 +10,11 @@ otherwise.
 """
 
 import json
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+import subproc
 
 ROOT = Path(__file__).resolve().parents[2]
 PYTHON = ROOT / "python"
@@ -55,7 +56,7 @@ print("\\n".join(failures))
 
 def test_lazy_plugin_modules_import_after_the_workspace_enters_sys_path() -> None:
     with tempfile.TemporaryDirectory() as workspace:
-        result = subprocess.run(  # noqa: S603
+        result = subproc.run(
             [sys.executable, "-c", PROBE, str(PYTHON)],
             cwd=workspace,
             capture_output=True,
@@ -120,7 +121,7 @@ print(json.dumps([name for name in forbidden if name in sys.modules]))
 def test_spare_preload_keeps_lazy_and_http_modules_unloaded() -> None:
     """Catch an eager import in any preloaded plugin or kernel module that
     would inflate every forked kernel's zygote."""
-    result = subprocess.run(  # noqa: S603
+    result = subproc.run(
         [
             sys.executable,
             "-I",

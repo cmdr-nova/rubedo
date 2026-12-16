@@ -100,16 +100,6 @@ pub const edges = [
     ],
     "offset-addressed shell capture descriptor I/O and truncation",
   ),
-  #(
-    "albedo/acp/acp",
-    [
-      #("file", "open"),
-      #("file", "write"),
-      #("file", "sync"),
-      #("file", "close"),
-    ],
-    "writes exclusive 0600 temporary fingerprint key before hard-linking into place",
-  ),
 ]
 
 /// A problem found while verifying `edges` against indexed source modules.

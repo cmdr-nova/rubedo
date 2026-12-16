@@ -25,6 +25,7 @@ import albedo_ext_mcp/client
 import albedo_ext_mcp/client_subscriptions.{
   type ResourceNotice, Unwatched, Updated, Watching,
 }
+import albedo_ext_mcp/poll
 import albedo_ext_mcp/subscription_support as fake
 import albedo_protect
 import gleam/dict
@@ -220,15 +221,7 @@ pub fn a_listen_never_acknowledged_is_cancelled_and_asked_again_test() -> Nil {
 
 /// Whether `check` holds within `tries` looks a tenth of a second apart.
 fn eventually(check: fn() -> Bool, tries: Int) -> Bool {
-  case check(), tries {
-    True, _ -> True
-    False, 0 -> False
-    False, _ -> {
-      // nolint: albedo_test_sleep -- Polling interval in eventually helper loop.
-      process.sleep(100)
-      eventually(check, tries - 1)
-    }
-  }
+  poll.eventually(tries * 100, 100, check)
 }
 
 fn watching_resources() -> json.Json {

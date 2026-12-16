@@ -13,6 +13,7 @@
 import albedo/runtime
 import albedo/session/session_fixture
 import albedo/storage/mail
+import albedo/support/poll
 import albedo/support/turn_harness as h
 import albedo/support/writer_step
 import albedo_property
@@ -144,21 +145,24 @@ fn behind_gate(
 
 /// Idle with nothing unread, or a panic naming what still waits.
 fn settle(harness: h.Harness, remaining: Int) -> Nil {
-  h.idle(harness, 20_000)
-  let assert Ok(waiting) = mail.queued(runtime.ledger(harness.host), harness.id)
-  case waiting, remaining > 0 {
-    [], _ -> Nil
-    _, True -> {
-      // A wake already sent may still be on its way to the actor.
-      // nolint: albedo_test_sleep -- Polling interval waiting for queued mail wake to settle.
-      process.sleep(50)
-      settle(harness, remaining - 50)
-    }
-    _, False ->
+  // A wake already sent may still be on its way to the actor.
+  let done =
+    poll.eventually(remaining, 50, fn() {
+      h.idle(harness, 20_000)
+      let assert Ok(waiting) =
+        mail.queued(runtime.ledger(harness.host), harness.id)
+      waiting == []
+    })
+  case done {
+    True -> Nil
+    False -> {
+      let assert Ok(waiting) =
+        mail.queued(runtime.ledger(harness.host), harness.id)
       panic as {
         "the session rests with unread mail: "
         <> string.inspect(list.map(waiting, fn(row) { row.letter.body }))
       }
+    }
   }
 }
 

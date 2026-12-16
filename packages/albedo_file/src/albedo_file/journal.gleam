@@ -13,9 +13,9 @@
 //// a directory, for example with `albedo_file.with_lock`; this module takes
 //// no lock.
 
+import albedo_bytes/term_codec
 import albedo_file
 import albedo_file/info
-import albedo_protect
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -133,7 +133,7 @@ fn decode_record(
   // decoding accepts records written by an earlier VM while still rejecting
   // any unknown atom.
   use term <- result.try(
-    albedo_protect.attempt(fn() { binary_to_term(bytes, [Safe]) })
+    term_codec.decode_safe(bytes)
     |> result.replace_error(InvalidRecord),
   )
   let decoder = {
@@ -183,7 +183,7 @@ pub fn commit(
   use _ <- result.try(
     albedo_file.write_private(
       albedo_file.join(journal.directory, journal.record),
-      term_to_binary(#(journal.tag, 1, files)),
+      term_codec.encode(#(journal.tag, 1, files)),
     )
     |> result.map_error(fn(error) { Failed(WriteRecord, error.reason) }),
   )
@@ -223,16 +223,6 @@ fn atom_reason(reason: Dynamic) -> Atom {
   decode.run(reason, atom.decoder())
   |> result.unwrap(atom.create("unknown"))
 }
-
-type TermOption {
-  Safe
-}
-
-@external(erlang, "erlang", "term_to_binary")
-fn term_to_binary(term: #(Atom, Int, Dict(String, BitArray))) -> BitArray
-
-@external(erlang, "erlang", "binary_to_term")
-fn binary_to_term(bytes: BitArray, options: List(TermOption)) -> Dynamic
 
 @external(erlang, "file", "read_file")
 fn read_file(path: String) -> Result(BitArray, Dynamic)

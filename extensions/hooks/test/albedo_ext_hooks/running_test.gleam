@@ -205,15 +205,11 @@ pub fn an_unreachable_kernel_fails_open_test() -> Nil {
 
 pub fn an_answer_after_the_wait_is_stale_test() -> Nil {
   let assert Ok(waits) = running.start()
-  let late = process.new_subject()
-  let events =
-    kernel(fn(nonce) {
-      // nolint: albedo_test_sleep -- Simulated delayed hook event to verify late-question handling.
-      process.sleep(700)
-      process.send(late, question(waits, "session", nonce))
-    })
+  let captured = process.new_subject()
+  let events = kernel(fn(nonce) { process.send(captured, nonce) })
   let verdict = run(waits, events, Some(fn(_) { Ok("unused") }))
   assert option.is_none(verdict.block)
-  assert process.receive(late, 2000)
-    == Ok("stale: no hook run is waiting on this nonce")
+  let assert Ok(nonce) = process.receive(captured, 2000)
+  assert question(waits, "session", nonce)
+    == "stale: no hook run is waiting on this nonce"
 }

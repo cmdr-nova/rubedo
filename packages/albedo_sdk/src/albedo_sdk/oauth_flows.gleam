@@ -1313,8 +1313,7 @@ fn watch_owner(owner: Pid) -> Nil {
 }
 
 fn kill_flow(pid: Pid) -> Nil {
-  // nolint: albedo_process_kill -- Kills unlinked OAuth flow process.
-  process.kill(pid)
+  albedo_process.unlink_and_kill(pid)
 }
 
 fn report(

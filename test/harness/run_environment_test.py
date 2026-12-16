@@ -9,7 +9,6 @@ import ast
 import contextlib
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -18,6 +17,7 @@ from typing import Any, Self
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import subproc
 from job_owner_support import Owner
 
 ENVRC = "export ALBEDO_DIRENV_PROBE=from-envrc\nPATH_add bin\n"
@@ -80,8 +80,8 @@ class Direnv:
         self.stack.close()
 
     def direnv(self, *args: str) -> None:
-        subprocess.run(  # noqa: S603
-            ["direnv", *args],  # noqa: S607
+        subproc.run(
+            ["direnv", *args],
             env={**os.environ, **self.env},
             check=True,
             capture_output=True,

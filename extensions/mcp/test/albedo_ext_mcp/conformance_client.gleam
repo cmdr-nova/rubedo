@@ -18,6 +18,7 @@ import albedo_ext_mcp/client
 import albedo_ext_mcp/client_progress
 import albedo_ext_mcp/dispatch
 import albedo_ext_mcp/endpoint
+import albedo_ext_mcp/poll
 import albedo_ext_mcp/secrets
 import albedo_ext_mcp/servers
 import albedo_ext_mcp/sign_in
@@ -488,26 +489,36 @@ fn settled(
   id: String,
   left: Int,
 ) -> Result(Nil, String) {
-  use flow <- result.try(
-    oauth_flows.get_identified(service, home, id, [])
-    |> result.map_error(fn(failure) { failure.2 }),
-  )
-  let state =
-    json.parse(flow, decode.at(["state"], decode.string))
-    |> result.unwrap("")
-  case state {
-    "complete" -> Ok(Nil)
-    "waiting" | "exchanging" if left > 0 -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for OAuth login flow to settle.
-      process.sleep(50)
-      settled(service, home, id, left - 50)
-    }
-    _ -> {
-      let detail =
-        json.parse(flow, decode.at(["failure", "detail"], decode.string))
-        |> result.unwrap("")
-      Error("the sign-in ended " <> state <> ": " <> detail)
-    }
+  let outcome =
+    poll.until(left, 50, fn() {
+      case
+        oauth_flows.get_identified(service, home, id, [])
+        |> result.map_error(fn(failure) { failure.2 })
+      {
+        Error(reason) -> Ok(Error(reason))
+        Ok(flow) -> {
+          let state =
+            json.parse(flow, decode.at(["state"], decode.string))
+            |> result.unwrap("")
+          case state {
+            "complete" -> Ok(Ok(Nil))
+            "waiting" | "exchanging" -> Error(Nil)
+            _ -> {
+              let detail =
+                json.parse(
+                  flow,
+                  decode.at(["failure", "detail"], decode.string),
+                )
+                |> result.unwrap("")
+              Ok(Error("the sign-in ended " <> state <> ": " <> detail))
+            }
+          }
+        }
+      }
+    })
+  case outcome {
+    Ok(result) -> result
+    Error(Nil) -> Error("the sign-in ended waiting: ")
   }
 }
 

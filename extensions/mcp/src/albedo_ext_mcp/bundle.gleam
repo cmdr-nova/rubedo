@@ -16,6 +16,7 @@ import albedo_ext_mcp/progress
 import albedo_ext_mcp/secrets
 import albedo_ext_mcp/servers
 import albedo_ext_mcp/watcher.{type Watcher}
+import albedo_process
 import albedo_protect
 import albedo_sdk/capabilities
 import albedo_sdk/editor_mcp
@@ -888,8 +889,7 @@ fn timed_dispatch(
       result
     }
     Error(Nil) -> {
-      // nolint: albedo_process_kill -- Kills unlinked bundle call worker after deadline.
-      process.kill(worker)
+      albedo_process.unlink_and_kill(worker)
       let _down =
         process.new_selector()
         |> process.select_specific_monitor(monitor, fn(_) { Nil })

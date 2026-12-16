@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"syscall"
 
 	"albedo/cli/internal/config"
@@ -18,10 +17,16 @@ func userLoginService(role string) (loginService, error) {
 
 // serverLock holds a per-home listener lock until the foreground server exits.
 func serverLock(role string) (*os.File, error) {
-	if err := os.MkdirAll(config.HomeDir(), 0o700); err != nil {
+	home := config.HomeDir()
+	if err := os.MkdirAll(home, 0o700); err != nil {
 		return nil, err
 	}
-	lock, err := os.OpenFile(filepath.Join(config.HomeDir(), role+".lock"), os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // G304: lock path inside config.HomeDir()
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return nil, err
+	}
+	lock, err := root.OpenFile(role+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	_ = root.Close()
 	if err != nil {
 		return nil, err
 	}

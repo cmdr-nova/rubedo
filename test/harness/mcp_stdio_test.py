@@ -15,12 +15,13 @@ import os
 import signal
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
 
 import albedo_proc
+import subproc
+import wait
 
 ROOT = Path(__file__).resolve().parents[2]
 PYTHON = ROOT / "python"
@@ -54,7 +55,7 @@ def test_a_deaf_server_and_its_children_end_after_eof() -> None:
 
 def run_deaf_server(stack: contextlib.ExitStack) -> list[int] | None:
     """The server's process group members left once the launcher exits."""
-    launcher = subprocess.Popen(  # noqa: S603
+    launcher = subproc.popen(
         [sys.executable, "-c", LAUNCH, "", sys.executable, "-c", DEAF_SERVER],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -70,12 +71,8 @@ def run_deaf_server(stack: contextlib.ExitStack) -> list[int] | None:
     launcher.stdin.close()
     launcher.wait(timeout=20)
 
-    deadline = time.monotonic() + 10
-    while (members := albedo_proc.live_members(server)) and (
-        time.monotonic() < deadline
-    ):
-        time.sleep(0.05)  # noqa: AL030 -- poll interval waiting for process group exit
-    return members
+    wait.poll_until(lambda: not albedo_proc.live_members(server), 10, interval=0.05)
+    return albedo_proc.live_members(server)
 
 
 def kill_group(pgid: int) -> None:

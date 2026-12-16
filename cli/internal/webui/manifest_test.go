@@ -3,6 +3,8 @@ package webui
 import (
 	"encoding/json"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -33,7 +35,16 @@ func TestManifestKeepsTheFlatWebJSONShape(t *testing.T) {
 		t.Fatalf("public origin %v", origin)
 	}
 
-	encoded, err := json.Marshal(Manifest{Port: 4317, Public: "https://albedo.example.ts.net", PID: 42, URL: "http://127.0.0.1:4317"}) //nolint:gosec // G117: test verifies flat JSON key shape of Manifest without populating Secret
+	dir := t.TempDir()
+	if err := WriteManifest(filepath.Join(dir, "web.json"), Manifest{Port: 4317, Public: "https://albedo.example.ts.net", PID: 42, URL: "http://127.0.0.1:4317"}); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	encoded, err := root.ReadFile("web.json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,8 @@ import contextlib
 from collections.abc import Awaitable, Callable
 lazy import uuid
 
+from albedo_api import HostError
+
 type Call = Callable[[str, dict[str, object]], Awaitable[object]]
 type ReadCheck = Callable[[], bool]
 
@@ -77,7 +79,7 @@ class Notices:
                 return
             for notice in satisfied:
                 self.waiting.pop(notice, None)
-            with contextlib.suppress(Exception):  # noqa: AL010 -- best-effort notice withdrawal; host may be gone
+            with contextlib.suppress(HostError, OSError, RuntimeError, TimeoutError):
                 await call(f"{self.route}.withdraw", {"keys": satisfied})
 
     async def _watch(self) -> None:

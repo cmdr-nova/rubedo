@@ -11,6 +11,7 @@
 //// client's own rules are in extensions/mcp/test and mcp_conformance_test.
 
 import albedo/composition/mcp_owner_support
+import albedo/support/poll
 import albedo/support/scratch
 import albedo_clock
 import albedo_ext_mcp/bundle.{type Bundle}
@@ -95,14 +96,9 @@ fn seen(control: String) -> List(String) {
 }
 
 fn await(check: fn() -> Bool, what: String, remaining: Int) -> Nil {
-  case check(), remaining > 0 {
-    True, _ -> Nil
-    False, True -> {
-      // nolint: albedo_test_sleep -- Polling interval in await helper loop.
-      process.sleep(50)
-      await(check, what, remaining - 50)
-    }
-    False, False -> panic as what
+  case poll.eventually(remaining, 50, check) {
+    True -> Nil
+    False -> panic as what
   }
 }
 

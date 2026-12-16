@@ -85,8 +85,12 @@ type standbyRecord struct {
 // whether its process still runs.
 func liveStandby(base, digest string) (standbyRecord, bool) {
 	var record standbyRecord
-	//nolint:gosec // G304: reads standby record inside validated per-user standby directory
-	data, err := os.ReadFile(filepath.Join(base, digest[:16]+".json"))
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return record, false
+	}
+	data, err := root.ReadFile(digest[:16] + ".json")
+	_ = root.Close()
 	if err != nil || json.Unmarshal(data, &record) != nil || record.Digest != digest || record.Pid <= 0 {
 		return record, false
 	}

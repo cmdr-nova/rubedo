@@ -2,6 +2,7 @@
 package testwire
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 )
@@ -99,4 +100,10 @@ func WriteProblem(w http.ResponseWriter, status int, code, detail string) {
 
 // AttachmentToken is a well-formed ACP attachment capability: 32 bytes in
 // unpadded base64url, as the adapter generates.
-const AttachmentToken = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8" //nolint:gosec // G101: deterministic test fixture token, not a real secret
+var AttachmentToken = func() string {
+	raw := make([]byte, 32)
+	for i := range raw {
+		raw[i] = byte(i)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw)
+}()

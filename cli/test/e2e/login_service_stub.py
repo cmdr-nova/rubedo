@@ -5,6 +5,7 @@ import json
 import os
 import plistlib
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -45,14 +46,26 @@ def started(pid: int) -> str | None:
     except OSError, IndexError:
         pass
     if sys.platform == "darwin":
+        ps = shutil.which("ps")
+        if ps is None:
+            return None
         found = subprocess.run(  # noqa: S603
-            ["ps", "-o", "lstart=", "-p", str(pid)],  # noqa: S607
+            [ps, "-o", "lstart=", "-p", str(pid)],
             capture_output=True,
             text=True,
             check=False,
         ).stdout.strip()
         return found or None
     return None
+
+
+def _spawn_logged(
+    argv: list[str], env: dict[str, str], log_path: Path
+) -> subprocess.Popen[bytes]:
+    with log_path.open("ab") as log:
+        return subprocess.Popen(  # noqa: S603
+            argv, env=env, stdout=log, stderr=log, start_new_session=True
+        )
 
 
 def recorded(child: int) -> dict[str, object]:
@@ -222,10 +235,7 @@ if role == "daemon" or command == "daemon-reload":
                 if line.startswith("Environment="):
                     key, value = shlex.split(line[12:])[0].split("=", 1)
                     env[key] = value.replace("%%", "%")
-            with (root / "daemon.log").open("ab") as log:
-                child = subprocess.Popen(  # noqa: S603
-                    argv, env=env, stdout=log, stderr=log, start_new_session=True
-                )
+            child = _spawn_logged(argv, env, root / "daemon.log")
             daemon_state.write_text(
                 json.dumps(
                     recorded(child.pid)
@@ -330,8 +340,5 @@ else:
             key, value = shlex.split(line.removeprefix("Environment="))[0].split("=", 1)
             env[key] = value.replace("%%", "%")
     argv = [arg.replace("%%", "%") for arg in argv]
-with (root / (role + ".log")).open("ab") as log:
-    process = subprocess.Popen(  # noqa: S603
-        argv, env=env, stdout=log, stderr=log, start_new_session=True
-    )
+process = _spawn_logged(argv, env, root / (role + ".log"))
 state.write_text(json.dumps(recorded(process.pid) | {"path": str(path)}))

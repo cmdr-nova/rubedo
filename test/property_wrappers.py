@@ -14,10 +14,11 @@ tracked file. It prints each violation and exits 1 when there is one.
 
 import fnmatch
 import re
-import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+
+import subproc
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -140,8 +141,8 @@ def tracked() -> list[str]:
         "web/*.js",
         "web/*.ts",
     ]
-    git = subprocess.run(  # noqa: S603
-        ["git", "ls-files", *patterns],  # noqa: S607
+    git = subproc.run(
+        ["git", "ls-files", *patterns],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -151,8 +152,8 @@ def tracked() -> list[str]:
         return git.stdout.splitlines()
     # A jj workspace without .git: the working copy's tracked files, filtered
     # by the same pathspecs.
-    out = subprocess.run(
-        ["jj", "file", "list"],  # noqa: S607
+    out = subproc.run(
+        ["jj", "file", "list"],
         cwd=ROOT,
         check=True,
         capture_output=True,

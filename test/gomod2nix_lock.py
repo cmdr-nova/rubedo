@@ -11,11 +11,12 @@ Usage: test/gomod2nix_lock.py [module_dir]
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+
+import subproc
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -54,7 +55,7 @@ def _load_expected(go_mod: Path) -> dict[str, LockedModule]:
     if go_bin is None:
         raise FileNotFoundError("go executable not found on PATH")
     env = {**os.environ, "GOTOOLCHAIN": "local"}
-    raw = subprocess.check_output(  # noqa: S603
+    raw = subproc.check_output(
         [go_bin, "mod", "edit", "-json", str(go_mod)],
         env=env,
         text=True,

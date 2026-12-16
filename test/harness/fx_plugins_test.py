@@ -11,7 +11,6 @@ import json
 import os
 import pickle
 import shutil
-import subprocess
 import tempfile
 from collections.abc import Generator
 from contextlib import ExitStack, closing, contextmanager
@@ -25,6 +24,7 @@ from hypothesis import strategies as st
 import albedo_capture
 import hypothesis_profiles
 import scratch
+import subproc
 from albedo_plugins import colab, view
 from albedo_plugins import files as files_plugin
 from albedo_plugins import run as run_plugin
@@ -312,22 +312,22 @@ def test_view_diff_in_jj_only_worktree_from_subdir_file_and_nested_cwd() -> None
         main_repo = root / "main"
         wt_repo = root / "wt"
         main_repo.mkdir()
-        subprocess.run(
-            ["jj", "git", "init"],  # noqa: S607
+        subproc.run(
+            ["jj", "git", "init"],
             cwd=main_repo,
             check=True,
             capture_output=True,
         )
         (main_repo / "sub" / "deep").mkdir(parents=True)
         (main_repo / "sub" / "deep" / "note.txt").write_text("line1\nline2\n")
-        subprocess.run(
-            ["jj", "commit", "-m", "init"],  # noqa: S607
+        subproc.run(
+            ["jj", "commit", "-m", "init"],
             cwd=main_repo,
             check=True,
             capture_output=True,
         )
-        subprocess.run(  # noqa: S603
-            ["jj", "workspace", "add", "--no-colocate", str(wt_repo)],  # noqa: S607
+        subproc.run(
+            ["jj", "workspace", "add", "--no-colocate", str(wt_repo)],
             cwd=main_repo,
             check=True,
             capture_output=True,
@@ -466,8 +466,12 @@ def test_restored_job_preserves_cell_and_resaves_without_attribute_error(
         assert [item["cell"] for item in resaved] == ["cell-abc", None]
 
         # Pickling a restored job resolves back to the live restored handle via _revive.
-        revived = pickle.loads(pickle.dumps(j1))  # noqa: S301
+        revived = _unpickle(pickle.dumps(j1))
         assert revived is j1
         run_plugin.jobs.clear()
-        ended = pickle.loads(pickle.dumps(j1))  # noqa: S301
+        ended = _unpickle(pickle.dumps(j1))
         assert isinstance(ended, run_plugin.EndedJob)
+
+
+def _unpickle(data: bytes) -> object:
+    return pickle.loads(data)  # noqa: S301

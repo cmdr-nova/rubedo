@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import subproc
+
 ROOT = Path(__file__).resolve().parents[2]
 
 EXHAUST = """
@@ -36,8 +38,8 @@ def compiled() -> str:
         "-module(albedo_code).\n-export([cleanup/0]).\n"
         "cleanup() -> receive stop -> ok end.\n"
     )
-    subprocess.run(  # noqa: S603
-        [  # noqa: S607
+    subproc.run(
+        [
             "erlc",
             "-Wall",
             "-o",
@@ -53,8 +55,8 @@ def compiled() -> str:
 
 
 def run_vm(expression: str) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(  # noqa: S603
-        [  # noqa: S607
+    result = subproc.run(
+        [
             "erl",
             "+S",
             "2:2",

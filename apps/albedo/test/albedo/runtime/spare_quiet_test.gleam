@@ -11,6 +11,7 @@
 import albedo/composition/extensions
 import albedo/runtime
 import albedo/runtime/state as runtime_state
+import albedo/support/poll
 import albedo_property
 import gleam/erlang/process.{type Subject}
 
@@ -41,15 +42,7 @@ fn tick(subject: Subject(Clock), now: Int) -> Nil {
 }
 
 fn spare_ready(host: runtime.Runtime, tries: Int) -> Bool {
-  case runtime.spare_available(host), tries {
-    True, _ -> True
-    False, 0 -> False
-    False, _ -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for spare kernel readiness.
-      process.sleep(100)
-      spare_ready(host, tries - 1)
-    }
-  }
+  poll.eventually(tries * 100, 100, fn() { runtime.spare_available(host) })
 }
 
 /// A real spare boots here, which can outlast eunit's default limit.

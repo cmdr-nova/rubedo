@@ -71,7 +71,7 @@ def test_a_delivery_through_a_walked_up_intake_wakes_its_session_once() -> None:
                     "X-Albedo-Event-Id": "alert-1",
                 },
             )
-            return urllib.request.urlopen(request, timeout=25)  # noqa: S310
+            return urllib.request.build_opener().open(request, timeout=25)
 
         with app.api(f"/extensions/webhooks/hooks?session_id={session}") as response:
             listed = json.load(response)["items"]
@@ -100,27 +100,26 @@ def test_a_delivery_through_a_walked_up_intake_wakes_its_session_once() -> None:
         assert name in json.dumps(provider.requests[0])
 
 
+def _reserve_run(first: int, length: int) -> list[socket.socket]:
+    with contextlib.ExitStack() as stack:
+        held = [stack.enter_context(socket.socket()) for _ in range(length)]
+        for sock, port in zip(held, range(first, first + length), strict=True):
+            sock.bind(("127.0.0.1", port))
+            sock.listen()
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", first + length))
+        stack.pop_all()
+        return held
+
+
 def held_run_below_a_free_port(length: int = 3) -> list[socket.socket]:
     """Listening sockets on `length` consecutive ports below the OS's
     ephemeral range, where daemons on port 0 never land, with the next port
     up free: a daemon told to start at the first must walk up past them all."""
     for _ in range(50):
         first = random.randrange(20_000, 30_000)
-        held = []
         try:
-            for port in range(first, first + length):
-                sock = socket.socket()
-                held.append(sock)
-                sock.bind(("127.0.0.1", port))
-                sock.listen()
-            probe = socket.socket()
-            try:
-                probe.bind(("127.0.0.1", first + length))
-            finally:
-                probe.close()
+            return _reserve_run(first, length)
         except OSError:
-            for sock in held:
-                sock.close()
-        else:
-            return held
+            continue
     raise AssertionError("no free run of ports")

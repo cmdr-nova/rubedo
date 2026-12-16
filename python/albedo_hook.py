@@ -8,7 +8,7 @@ import inspect
 import json
 import secrets
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -196,7 +196,7 @@ def _bind_hook_args(
     signature: inspect.Signature,
     fields: dict[str, str],
     args: tuple[object, ...],
-    kwargs: dict[str, object],
+    kwargs: Mapping[str, object],
 ) -> tuple[inspect.BoundArguments, dict[str, object]]:
     bound = signature.bind(*args, **kwargs)
     bound.apply_defaults()
@@ -220,7 +220,7 @@ def _wrap_reported_async[**P](
     method: Callable[P, Awaitable[object]],
 ) -> Callable[P, Awaitable[object]]:
     @functools.wraps(method)
-    async def call_async(*args: object, **kwargs: object) -> object:
+    async def call_async(*args: P.args, **kwargs: P.kwargs) -> object:
         arguments, given = _bind_hook_args(signature, fields, args, kwargs)
 
         async def run(kept: dict[str, object]) -> object:
@@ -229,7 +229,7 @@ def _wrap_reported_async[**P](
 
         return await around(name, given, run)
 
-    return cast("Callable[P, Awaitable[object]]", call_async)  # noqa: AL027 -- decorator wrapper preserves signature.
+    return call_async
 
 
 def _wrap_reported_sync[**P, R](
@@ -239,7 +239,7 @@ def _wrap_reported_sync[**P, R](
     method: Callable[P, R],
 ) -> Callable[P, R]:
     @functools.wraps(method)
-    def call(*args: object, **kwargs: object) -> object:
+    def call(*args: P.args, **kwargs: P.kwargs) -> R:
         arguments, given = _bind_hook_args(signature, fields, args, kwargs)
         hooked = before(name, given)
         _rebind_hook_args(arguments, fields, hooked.changed(given))
@@ -252,7 +252,7 @@ def _wrap_reported_sync[**P, R](
             print(line)
         return result
 
-    return cast("Callable[P, R]", call)  # noqa: AL027 -- decorator wrapper preserves signature.
+    return call
 
 
 def reported(name: str, fields: dict[str, str]) -> _ReportedWrapper:

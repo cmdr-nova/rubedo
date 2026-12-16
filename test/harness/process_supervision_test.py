@@ -18,7 +18,9 @@ import pytest
 import albedo_api
 import albedo_cells
 import albedo_proc
+import subproc
 from albedo_plugins import run as plugin
+from wait import wait_until
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -345,7 +347,7 @@ def test_helper_watchdog_terminates_native_code_even_if_alarm_was_ignored() -> N
         "sys.argv = ['helper', '{\"targets\": []}']\n"
         f"runpy.run_path({str(helper)!r}, run_name='__main__')\n"
     )
-    with subprocess.Popen(  # noqa: S603
+    with subproc.popen(
         [sys.executable, "-c", code],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -394,17 +396,19 @@ def test_a_zombie_only_group_ends_without_the_process_table() -> None:
         "print(pid, flush=True)\n"
         "time.sleep(60)\n"
     )
-    parent = subprocess.Popen(  # noqa: S603
+    parent = subproc.popen(
         [sys.executable, "-c", script], stdout=subprocess.PIPE, text=True
     )
     assert parent.stdout is not None
     try:
         pgid = int(parent.stdout.readline())
         group = albedo_proc.Group(pgid)
-        deadline = time.monotonic() + 10
-        while albedo_proc.darwin_group(pgid) != [(pgid, True)]:
-            assert time.monotonic() < deadline, "the child never became a zombie"
-            time.sleep(0.01)  # noqa: AL030 -- poll interval waiting for zombie state
+        wait_until(
+            lambda: albedo_proc.darwin_group(pgid) == [(pgid, True)],
+            10,
+            "the child never became a zombie",
+            interval=0.01,
+        )
         with mock.patch.object(
             subprocess, "run", side_effect=subprocess.TimeoutExpired("ps", 0.5)
         ):

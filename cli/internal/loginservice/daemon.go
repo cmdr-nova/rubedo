@@ -144,7 +144,7 @@ func (s DaemonUnit) command(ctx context.Context, budget time.Duration, args ...s
 		text, err = run(ctx, args...)
 		output = []byte(text)
 	} else {
-		output, err = exec.CommandContext(ctx, name, append([]string{"--user"}, args...)...).CombinedOutput() //nolint:gosec // G204: invokes systemctl (or ALBEDO_SYSTEMCTL test override)
+		output, err = serviceCommand(ctx, name, append([]string{"--user"}, args...)...).CombinedOutput()
 	}
 	if err != nil {
 		return "", fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(output)))
@@ -244,7 +244,7 @@ func systemdUnavailable(observation Observation) bool {
 const serviceFileLimit = 64 * 1024
 
 func readServiceFile(path string) ([]byte, error) {
-	file, err := os.Open(path) //nolint:gosec // G304: reads service unit file at configured unit path
+	file, err := os.DirFS(filepath.Dir(path)).Open(filepath.Base(path))
 	if err != nil {
 		return nil, err
 	}

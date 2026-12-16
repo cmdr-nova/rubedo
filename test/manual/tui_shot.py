@@ -20,10 +20,12 @@ sheet-<screen>-blockout-<page>.png beside the plain ones.
 
 import html
 import re
-import subprocess
 import sys
 import unicodedata
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import subproc
 
 BG, FG = "#1e1e2e", "#cdd6f4"
 SHEET_TILES = 6  # two columns of three: a sheet stays under a model's 2000px edge limit
@@ -231,8 +233,8 @@ def main(args: list[str]) -> int:
         if not png.exists() or png.stat().st_mtime < source.stat().st_mtime:
             drawn = to_svg(source.read_text(encoding="utf-8"), blockout=blockout)
             svg.write_text(drawn, encoding="utf-8")
-            subprocess.run(  # noqa: S603
-                ["rsvg-convert", str(svg), "-o", str(png)],  # noqa: S607
+            subproc.run(
+                ["rsvg-convert", str(svg), "-o", str(png)],
                 check=True,
             )
         screen = re.split(r"-", source.stem, maxsplit=1)[0] + suffix.replace(".", "-")
@@ -253,7 +255,7 @@ def main(args: list[str]) -> int:
         ]
         for page, start in enumerate(range(0, len(pngs), SHEET_TILES), 1):
             sheet = folder / f"sheet-{screen}-{page}.png"
-            subprocess.run(  # noqa: S603
+            subproc.run(
                 [*montage, *map(str, pngs[start : start + SHEET_TILES]), str(sheet)],
                 check=True,
             )

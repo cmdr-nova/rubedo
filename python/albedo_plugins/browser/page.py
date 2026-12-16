@@ -1374,7 +1374,7 @@ class Page:
             if pressed and not self.browser.connection.closed:
                 # Release normally too; cleanup must not replace a move's error.
                 with (
-                    contextlib.suppress(Exception)  # noqa: AL010 -- mouse release cleanup must not mask move error
+                    contextlib.suppress(BrowserError, OSError, TimeoutError)
                     if failed
                     else contextlib.nullcontext()
                 ):

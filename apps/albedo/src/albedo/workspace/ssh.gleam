@@ -16,6 +16,7 @@ import albedo_bytes/term
 import albedo_clock
 import albedo_file
 import albedo_ports
+import albedo_process
 import albedo_process/actor_call
 import albedo_sdk/hosts.{
   type Failure, type Observation, NeedsAuth, Observation, Unreachable,
@@ -477,7 +478,7 @@ fn config_hosts_json() -> Result(String, Nil) {
 /// The cache, started by whichever caller needs it first. It is unlinked,
 /// so it outlives that caller.
 fn server() -> Subject(Message) {
-  let name = server_name(atom.create("albedo_ssh"))
+  let name = albedo_process.static_name(atom.create("albedo_ssh"))
   case process.named(name) {
     Ok(_) -> Nil
     Error(Nil) -> {
@@ -762,7 +763,3 @@ fn binary_split(
   pattern: BitArray,
   options: List(SplitOption),
 ) -> List(BitArray)
-
-/// The cache's registered name, `albedo_ssh`, which every caller shares.
-@external(erlang, "gleam_stdlib", "identity")
-fn server_name(name: atom.Atom) -> process.Name(Message)

@@ -2,6 +2,7 @@
 //// while it is still on its last step cannot be seen by E2E without
 //// holding that step.
 
+import albedo/support/poll
 import albedo/transfer/transfer_files
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
@@ -17,15 +18,7 @@ fn registered(key: String) -> Bool {
 }
 
 fn wait_unregistered(key: String, tries: Int) -> Bool {
-  case registered(key), tries {
-    False, _ -> True
-    True, 0 -> False
-    True, _ -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for transfer registration to clear.
-      process.sleep(20)
-      wait_unregistered(key, tries - 1)
-    }
-  }
+  poll.eventually(tries * 20, 20, fn() { !registered(key) })
 }
 
 pub fn a_wake_during_the_last_step_runs_the_work_again_test() -> Nil {

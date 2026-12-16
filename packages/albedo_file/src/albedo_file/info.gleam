@@ -1,6 +1,7 @@
 //// What the file system says about a path, typed from OTP's `#file_info{}`
 //// record, and directory listings. Times are POSIX seconds.
 
+import albedo_bytes/text
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
@@ -87,16 +88,10 @@ fn decode_entry(entry: Dynamic) -> Result(String, Nil) {
 
 fn decode_entry_charlist(entry: Dynamic) -> Result(String, Nil) {
   use <- bool.guard(when: !is_list(entry), return: Error(Nil))
-  let converted = case native_name_encoding() == atom.create("latin1") {
-    True -> {
-      let latin1 = atom.create("latin1")
-      characters_to_binary_encoding(entry, latin1, latin1)
-    }
-    False -> characters_to_binary(entry)
-  }
-  use bytes <- result.try(
-    decode.run(converted, decode.bit_array) |> result.replace_error(Nil),
-  )
+  use bytes <- result.try(text.to_raw_bytes(
+    entry,
+    native_name_encoding() == atom.create("latin1"),
+  ))
   bit_array.to_string(bytes)
 }
 
@@ -179,16 +174,6 @@ fn list_dir_all(directory: String) -> Result(List(Dynamic), Dynamic)
 
 @external(erlang, "file", "native_name_encoding")
 fn native_name_encoding() -> Atom
-
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(data: Dynamic) -> Dynamic
-
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary_encoding(
-  data: Dynamic,
-  in_encoding: Atom,
-  out_encoding: Atom,
-) -> Dynamic
 
 @external(erlang, "erlang", "is_list")
 fn is_list(value: Dynamic) -> Bool

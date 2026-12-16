@@ -18,13 +18,7 @@ const term_functions = ["term_to_binary", "binary_to_term"]
 /// - `albedo/composition/extension_cache` (`binary_to_term`): decodes the
 ///   sealed-build extension cache containing closures of beam modules not yet
 ///   loaded, which `binary_to_term([safe])` refuses.
-/// - `albedo_file/journal` (`term_to_binary`, `binary_to_term`): `albedo_file`
-///   is a leaf package that does not depend on `albedo_bytes`.
-const edges = [
-  #("albedo/composition/extension_cache", "binary_to_term"),
-  #("albedo_file/journal", "term_to_binary"),
-  #("albedo_file/journal", "binary_to_term"),
-]
+const edges = [#("albedo/composition/extension_cache", "binary_to_term")]
 
 pub fn rule(index: Index) -> rule.Rule {
   rule.module_rule_from_fn(

@@ -36,6 +36,7 @@ import albedo/lifecycle/iroh.{type Caller, type Message, Local, Paired}
 import albedo/lifecycle/pairing
 import albedo/refusal.{type Refusal}
 import albedo/storage/iroh_grants.{type Grants, Grants}
+import albedo/support/poll
 import albedo_bytes/ids
 import albedo_clock
 import albedo_ports
@@ -542,7 +543,7 @@ pub fn a_retiring_helper_that_never_confirms_closes_at_the_deadline_test() -> Ni
     _,
   )
   assert iroh.call(harness.owner, paired_disable) == Ok(Nil)
-  settle_loop(fn() { !running(helper.port) }, 1000)
+  settle_until(fn() { !running(helper.port) })
 }
 
 pub fn a_local_caller_closes_the_helper_at_once_test() -> Nil {
@@ -648,18 +649,9 @@ pub fn a_wrong_credential_is_refused_without_waiting_for_a_busy_actor_test() -> 
 
 /// Waits up to a second for `ready`.
 fn settle_until(ready: fn() -> Bool) -> Nil {
-  settle_loop(ready, 100)
-}
-
-fn settle_loop(ready: fn() -> Bool, tries: Int) -> Nil {
-  case ready(), tries {
-    True, _ -> Nil
-    False, 0 -> panic as "the condition did not hold in time"
-    False, _ -> {
-      // nolint: albedo_test_sleep -- Polling interval in settle_loop helper.
-      process.sleep(10)
-      settle_loop(ready, tries - 1)
-    }
+  case poll.eventually(1000, 10, ready) {
+    True -> Nil
+    False -> panic as "the condition did not hold in time"
   }
 }
 

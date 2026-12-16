@@ -4,7 +4,6 @@ import argparse
 import os
 import platform
 import statistics
-import subprocess
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -15,6 +14,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
 
 import resources
+import subproc
 from compare import compare, load, print_summary
 from safety import SecretScanner
 from scenarios import (
@@ -432,8 +432,8 @@ def _initial_result(mode: str, names: list[str], *, record: bool) -> dict[str, A
     return {
         "schema": 1,
         "commit": os.environ.get("PERF_COMMIT")
-        or subprocess.check_output(
-            ["git", "rev-parse", "HEAD"],  # noqa: S607  # git from PATH
+        or subproc.check_output(
+            ["git", "rev-parse", "HEAD"],
             text=True,
         ).strip(),
         "base_commit": None,

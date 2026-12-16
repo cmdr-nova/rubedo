@@ -349,4 +349,4 @@ serve(sys.stdin, sys.stdout)
 if os.environ.get("FAKE_MCP_CLOSED"):
     Path(os.environ["FAKE_MCP_CLOSED"]).write_text("closed", encoding="utf-8")
 if MODE == "deaf":
-    time.sleep(120)  # noqa: AL030 -- deaf mode holds server open until killed
+    threading.Event().wait()

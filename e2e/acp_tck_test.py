@@ -1,10 +1,10 @@
 """Run the upstream ACP compatibility kit against the checkout's stdio adapter."""
 
 import json
-import subprocess
 import tempfile
 from typing import Any
 
+import subproc
 from acp_support import answered
 from harness import ROOT, Albedo, Provider, Reply, latest_user, python, text
 from scratch import ROOT as REPORT_DIR
@@ -90,7 +90,7 @@ def run_kit(version: int, *, expression: str | None = None) -> None:
             app.env.get("ALBEDO_TEST_CLI", str(ROOT / "cli/bin/albedo")),
             "acp",
         ]
-        result = subprocess.run(command, env=app.env, check=False)  # noqa: S603
+        result = subproc.run(command, env=app.env, check=False)
         # With -k, acp-tck sets exit code 1 whenever deselected mandatory
         # requirements are marked NOT_TESTED, while pytest errors (usage,
         # collection, internal, or empty selection) keep exit code >= 2.

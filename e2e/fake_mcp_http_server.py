@@ -41,8 +41,10 @@ the response. A server without ``events=True`` answers ``events/*`` with
 -32601, as one that never advertised the extension must.
 """
 
+import argparse
 import datetime
 import json
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
@@ -1277,9 +1279,6 @@ def serve(arguments: Sequence[str] | None) -> None:
     {"closed_streams": null} counts the streams the client closed, and
     {"closed_streams": n} waits until it has closed n. EOF stops
     it."""
-    import argparse
-    import sys
-
     parser = argparse.ArgumentParser()
     parser.add_argument("--modern", action="store_true")
     parser.add_argument("--no-get", action="store_true")

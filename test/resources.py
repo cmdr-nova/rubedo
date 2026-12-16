@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import subproc
+
 MIB = 1024 * 1024
 # What each E2E lane (two Python scenarios, each with its own daemon, and one Go
 # scenario) adds to the gate's peak memory. Measured at 31aed0fa with
@@ -74,7 +76,7 @@ def available_memory() -> int:
         pass
     if available is None and sys.platform == "darwin":
         try:
-            stats = subprocess.check_output(["vm_stat"], text=True)  # noqa: S607
+            stats = subproc.check_output(["vm_stat"], text=True)
             page_size = int(re.search(r"page size of (\d+) bytes", stats)[1])
             pages = sum(
                 int(match[1])

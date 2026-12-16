@@ -23,7 +23,12 @@ func TestServiceRefusalCarriesThisStartsLog(t *testing.T) {
 	mark := MarkLogStart(home)
 	// The daemon refuses and exits while the start command is still running.
 	refusal := "This home was upgraded by a newer albedo (future); update albedo or restore a backup."
-	file, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: test temp dir path
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := root.OpenFile("daemon.log", os.O_APPEND|os.O_WRONLY, 0o600)
+	_ = root.Close()
 	if err != nil {
 		t.Fatal(err)
 	}

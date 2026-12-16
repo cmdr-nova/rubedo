@@ -116,12 +116,16 @@ func (s Service) systemdLoadsThis(props map[string]string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	loaded, err := os.Stat(props["FragmentPath"])
-	if err != nil || !os.SameFile(expected, loaded) {
-		return false, nil //nolint:nilerr // missing FragmentPath means another unit is loaded, not an error reading our unit
+	if !sameFilePath(expected, props["FragmentPath"]) {
+		return false, nil
 	}
 	env, err := splitWords(props["Environment"])
 	return err == nil && slices.Contains(env, "ALBEDO_HOME="+s.home), nil
+}
+
+func sameFilePath(expected os.FileInfo, path string) bool {
+	loaded, err := os.Stat(path)
+	return err == nil && os.SameFile(expected, loaded)
 }
 
 // showProperties reads `systemctl show` output into its properties.
@@ -407,7 +411,7 @@ func busctl(ctx context.Context, args ...string) (string, error) {
 	args = append([]string{"--user", "--json=short"}, args...)
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: invokes busctl (or ALBEDO_BUSCTL test override)
+	command := serviceCommand(ctx, name, args...)
 	var stderr strings.Builder
 	command.Stderr = &stderr
 	output, err := command.Output()

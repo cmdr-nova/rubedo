@@ -12,6 +12,7 @@
 //// table predates inbox positions.
 
 import albedo/storage/migrations/usage_hours
+import albedo/support/poll
 import albedo/support/store_fixture
 import albedo/transfer/transfer_pair.{type Daemon}
 import albedo/transfer/transfers.{Ready, Refusal}
@@ -21,7 +22,6 @@ import albedo_sdk/store
 import albedo_sdk/transcript_codec
 import albedo_sqlite
 import gleam/dynamic/decode
-import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -388,27 +388,34 @@ fn activate(
 
 /// The import's status once the activation stopped on an error.
 fn refused(target: Daemon, id: String, tries: Int) -> transfers.Status {
-  let assert Ok(status) = transfers.status(target.ledger, target.home, id)
-  case status.error, tries {
-    Some(_), _ -> status
-    None, 0 -> panic as "the activation never stopped"
-    None, _ -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for transfer activation refusal.
-      process.sleep(5)
-      refused(target, id, tries - 1)
-    }
+  let found =
+    poll.until(tries * 5, 5, fn() {
+      let assert Ok(status) = transfers.status(target.ledger, target.home, id)
+      case status.error {
+        Some(_) -> Ok(status)
+        None -> Error(Nil)
+      }
+    })
+  case found {
+    Ok(status) -> status
+    Error(Nil) -> panic as "the activation never stopped"
   }
 }
 
 fn live(target: Daemon, id: String, tries: Int) -> transfers.Status {
-  let assert Ok(status) = transfers.status(target.ledger, target.home, id)
-  case status.state, tries {
-    transfers.Active, _ -> status
-    _, 0 -> panic as { "the import never went live: " <> string.inspect(status) }
-    _, _ -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for transfer import to become active.
-      process.sleep(5)
-      live(target, id, tries - 1)
+  let found =
+    poll.until(tries * 5, 5, fn() {
+      let assert Ok(status) = transfers.status(target.ledger, target.home, id)
+      case status.state {
+        transfers.Active -> Ok(status)
+        _ -> Error(Nil)
+      }
+    })
+  case found {
+    Ok(status) -> status
+    Error(Nil) -> {
+      let assert Ok(status) = transfers.status(target.ledger, target.home, id)
+      panic as { "the import never went live: " <> string.inspect(status) }
     }
   }
 }

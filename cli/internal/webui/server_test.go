@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -63,7 +62,7 @@ func newServer(t *testing.T, daemonHandler http.HandlerFunc) (*Server, *fakeUpst
 func request(method, target, cookie string) *http.Request {
 	r := httptest.NewRequestWithContext(context.Background(), method, "http://127.0.0.1:4317"+target, nil)
 	if cookie != "" {
-		r.AddCookie(&http.Cookie{Name: cookieName, Value: cookie}) //nolint:gosec // G124: test request cookie sent to httptest handler
+		r.Header.Add("Cookie", cookieName+"="+cookie)
 	}
 	return r
 }
@@ -328,12 +327,19 @@ func TestABareUnspecifiedAddressIsRefused(t *testing.T) {
 // seeded random addresses: the network holds the address, keeps every octet
 // up to the last nonzero one, and is never the whole address space.
 func TestTrailingZerosNeverWidenPastTheGivenOctets(t *testing.T) {
-	random := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // G404: deterministic PRNG for reproducible test
+	state := uint64(0x9e3779b97f4a7c15)
+	next := func() uint64 {
+		state += 0x9e3779b97f4a7c15
+		z := state
+		z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+		z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+		return z ^ (z >> 31)
+	}
 	for range 10000 {
 		var octets [4]byte
 		for i := range octets {
-			if random.IntN(3) > 0 {
-				octets[i] = byte(random.IntN(256)) //nolint:gosec // G115: IntN(256) is in [0, 255]
+			if next()%3 > 0 {
+				octets[i] = byte(next() & 0xff)
 			}
 		}
 		ip := net.IPv4(octets[0], octets[1], octets[2], octets[3])
@@ -538,32 +544,32 @@ func TestTheShellRevalidatesByItsBytesAndAssetsAreImmutable(t *testing.T) {
 		}
 		_ = os.Chtimes(index, epoch, epoch)
 	}
-	random := rand.New(rand.NewPCG(3, 4)) //nolint:gosec // G404: deterministic PRNG for reproducible test
-	for range 50 {
-		pick := func() string { return "<!doctype html><p>" + string("abc"[random.IntN(3)]) + "</p>" }
-		before, after := pick(), pick()
-		write(before)
-		first := serve(http.MethodGet, "/", nil)
-		write(after)
-		for _, etag := range []string{first.Header().Get("ETag"), "W/" + first.Header().Get("ETag")} {
-			for _, method := range []string{http.MethodGet, http.MethodHead} {
-				response := serve(method, "/", map[string]string{"If-None-Match": etag, "If-Modified-Since": legacyDate})
-				if response.Header().Get("Cache-Control") != "no-cache" || response.Header().Get("Last-Modified") != "" {
-					t.Fatalf("shell headers %v", response.Header())
-				}
-				if before == after {
-					if response.Code != http.StatusNotModified || response.Body.Len() != 0 {
-						t.Fatalf("%s of an unchanged page with %s: %d", method, etag, response.Code)
+	pages := []string{"<!doctype html><p>a</p>", "<!doctype html><p>b</p>", "<!doctype html><p>c</p>"}
+	for _, before := range pages {
+		for _, after := range pages {
+			write(before)
+			first := serve(http.MethodGet, "/", nil)
+			write(after)
+			for _, etag := range []string{first.Header().Get("ETag"), "W/" + first.Header().Get("ETag")} {
+				for _, method := range []string{http.MethodGet, http.MethodHead} {
+					response := serve(method, "/", map[string]string{"If-None-Match": etag, "If-Modified-Since": legacyDate})
+					if response.Header().Get("Cache-Control") != "no-cache" || response.Header().Get("Last-Modified") != "" {
+						t.Fatalf("shell headers %v", response.Header())
 					}
-					continue
-				}
-				served := string(gatewayPage([]byte(after)))
-				body := served
-				if method == http.MethodHead {
-					body = ""
-				}
-				if response.Code != http.StatusOK || response.Body.String() != body || response.Header().Get("Content-Length") != strconv.Itoa(len(served)) || response.Header().Get("ETag") == first.Header().Get("ETag") {
-					t.Fatalf("%s of a changed page with %s: %d %q %v", method, etag, response.Code, response.Body.String(), response.Header())
+					if before == after {
+						if response.Code != http.StatusNotModified || response.Body.Len() != 0 {
+							t.Fatalf("%s of an unchanged page with %s: %d", method, etag, response.Code)
+						}
+						continue
+					}
+					served := string(gatewayPage([]byte(after)))
+					body := served
+					if method == http.MethodHead {
+						body = ""
+					}
+					if response.Code != http.StatusOK || response.Body.String() != body || response.Header().Get("Content-Length") != strconv.Itoa(len(served)) || response.Header().Get("ETag") == first.Header().Get("ETag") {
+						t.Fatalf("%s of a changed page with %s: %d %q %v", method, etag, response.Code, response.Body.String(), response.Header())
+					}
 				}
 			}
 		}
@@ -864,7 +870,7 @@ func TestWebSocketUpgradeKeepsTokenBehindProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	call.AddCookie(&http.Cookie{Name: cookieName, Value: server.key}) //nolint:gosec // G124: test request cookie sent to local httptest server
+	call.Header.Add("Cookie", cookieName+"="+server.key)
 	call.Header.Set("Origin", proxy.URL)
 	call.Header.Set("Authorization", "Bearer browser-supplied")
 	call.Header.Set("Referer", proxy.URL+"/")

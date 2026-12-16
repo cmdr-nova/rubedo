@@ -7,10 +7,12 @@ from typing import cast, override
 from hypothesis import given
 from hypothesis import strategies as st
 
-import hypothesis_profiles  # noqa: F401 -- load the repository profile.
+import hypothesis_profiles
 from photon.content import Incoming
 from photon.session import Session
 from photon.wire import Client, Message, field
+
+_ = hypothesis_profiles.PROFILE  # load the repository profile.
 
 
 def received(seq: int, guid: str, text: str, content: bytes, metadata: bytes) -> bytes:

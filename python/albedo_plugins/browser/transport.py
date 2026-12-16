@@ -6,7 +6,7 @@ import math
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Never, SupportsIndex, override
+from typing import Any, Never, SupportsIndex, overload, override
 
 from albedo_plugins.browser.errors import (
     BrowserError,
@@ -25,7 +25,19 @@ DEFAULT_EVENT_CAPACITY = 256
 DEFAULT_EVENT_MAX_BYTES = 2 * 1024 * 1024
 
 
-def freeze_json(value: Any) -> Any:  # noqa: ANN401
+@overload
+def freeze_json(value: Mapping[str, object]) -> FrozenJSON: ...
+
+
+@overload
+def freeze_json(value: list[object]) -> tuple[object, ...]: ...
+
+
+@overload
+def freeze_json(value: object) -> object: ...
+
+
+def freeze_json(value: object) -> object:
     """Freeze nested JSON mappings and arrays into immutable frozendict/tuple."""
     if isinstance(value, Mapping):
         return frozendict((k, freeze_json(v)) for k, v in value.items())

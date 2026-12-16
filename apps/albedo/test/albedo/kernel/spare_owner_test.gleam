@@ -6,6 +6,7 @@
 
 import albedo/kernel/driver
 import albedo/kernel/spare.{type Spare}
+import albedo/support/poll
 import gleam/dynamic/decode
 import gleam/erlang/charlist
 import gleam/erlang/process
@@ -33,15 +34,7 @@ pub fn a_spare_ends_when_stopped_and_when_its_owner_dies_test() -> Nil {
 /// Whether the spare's handle stops offering it within `tries` polls: its
 /// custodian may still be finishing the cleanup after the interpreter ended.
 fn settles(spare: Spare, tries: Int) -> Bool {
-  case driver.spare_current(spare), tries {
-    False, _ -> True
-    True, 0 -> False
-    True, _ -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for spare kernel to settle.
-      process.sleep(10)
-      settles(spare, tries - 1)
-    }
-  }
+  poll.eventually(tries * 10, 10, fn() { !driver.spare_current(spare) })
 }
 
 /// The OS pid of the spare's interpreter, from its readiness line.
@@ -68,15 +61,7 @@ fn alive(pid: Int) -> Bool {
 
 /// Whether `pid` ends within `tries` ten-millisecond polls.
 fn ends(pid: Int, tries: Int) -> Bool {
-  case alive(pid), tries {
-    False, _ -> True
-    True, 0 -> False
-    True, _ -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for spare OS pid to exit.
-      process.sleep(10)
-      ends(pid, tries - 1)
-    }
-  }
+  poll.eventually(tries * 10, 10, fn() { !alive(pid) })
 }
 
 @external(erlang, "os", "cmd")

@@ -1,4 +1,5 @@
 import albedo_clock
+import albedo_process
 import albedo_sdk/hosts.{type Hosts}
 import albedo_sdk/location
 import albedo_sdk/network_context
@@ -53,8 +54,7 @@ pub fn presences(
     let #(member, answer, check) = started
     process.receive(answer, int.max(0, deadline - albedo_clock.monotonic_ms()))
     |> result.lazy_unwrap(fn() {
-      // nolint: albedo_process_kill -- Kills unlinked presence check worker after deadline.
-      process.kill(check)
+      albedo_process.unlink_and_kill(check)
       Unknown(member, hosts.Unreachable("the check did not answer in time"))
     })
   })

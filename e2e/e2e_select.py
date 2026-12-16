@@ -9,7 +9,6 @@ import argparse
 import fnmatch
 import os
 import re
-import subprocess
 import sys
 import tomllib
 import xml.etree.ElementTree as ElementTree
@@ -17,6 +16,7 @@ from collections.abc import Collection
 from pathlib import Path
 
 import scenario_files
+import subproc
 
 ROOT = Path(__file__).resolve().parents[1]
 E2E = ROOT / "e2e"
@@ -67,7 +67,7 @@ def changed() -> list[str]:
         ]
     paths = set()
     for command in commands:
-        result = subprocess.run(  # noqa: S603
+        result = subproc.run(
             command, cwd=ROOT, text=True, capture_output=True, check=False
         )
         paths.update(line for line in result.stdout.splitlines() if line)

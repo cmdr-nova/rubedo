@@ -84,11 +84,6 @@ pub const edges = [
     ["println"],
     "prints opt-in startup timing lines to stdout",
   ),
-  #(
-    "albedo_sqlite/checkpoint",
-    ["println_error"],
-    "albedo_sqlite does not depend on albedo_env",
-  ),
 ]
 
 /// A problem found while verifying `edges` against indexed source modules.

@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -37,7 +36,7 @@ c.execute('INSERT INTO reclaim VALUES(zeroblob(262144))')
 c.execute('DELETE FROM reclaim')
 c.commit()
 c.close()`
-	if out, err := exec.CommandContext(t.Context(), "python3", "-c", setup, filepath.Join(home, "albedo.sqlite")).CombinedOutput(); err != nil { //nolint:gosec // G204: test creates fixture SQLite database via python3
+	if out, err := testutil.Command(t.Context(), "python3", "-c", setup, filepath.Join(home, "albedo.sqlite")).CombinedOutput(); err != nil {
 		t.Fatalf("setup SQLite: %v %s", err, out)
 	}
 	if err := os.Mkdir(filepath.Join(home, "kernels"), 0o700); err != nil {
@@ -266,7 +265,7 @@ func TestKernelCleanupRefusesDatabaseLostAfterPreview(t *testing.T) {
 with sqlite3.connect(sys.argv[1]) as db:
     db.executescript("CREATE TABLE sessions(id TEXT, pinned_context TEXT); CREATE TABLE transcript(session TEXT,payload BLOB);")
 `
-	if out, err := exec.CommandContext(t.Context(), "python3", "-c", setup, database).CombinedOutput(); err != nil { //nolint:gosec // G204: test creates fixture SQLite database via python3
+	if out, err := testutil.Command(t.Context(), "python3", "-c", setup, database).CombinedOutput(); err != nil {
 		t.Fatalf("setup database: %v %s", err, out)
 	}
 	kernels := filepath.Join(home, "kernels")

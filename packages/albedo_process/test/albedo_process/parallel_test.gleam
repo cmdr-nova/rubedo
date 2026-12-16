@@ -15,7 +15,9 @@ import gleeunit/should
 type Count {
   Enter
   Leave
-  Inside(Subject(Int))
+  WaitFor(Int, Subject(Nil))
+  Hold(Subject(Nil))
+  ReleaseAll
   Peak(Subject(Int))
 }
 
@@ -25,19 +27,53 @@ fn counter() -> Subject(Count) {
   process.spawn_unlinked(fn() {
     let inbox = process.new_subject()
     process.send(ready, inbox)
-    count(inbox, 0, 0)
+    count(inbox, 0, 0, [], [])
   })
   let assert Ok(inbox) = process.receive(ready, 10_000)
   inbox
 }
 
-fn count(inbox: Subject(Count), inside: Int, peak: Int) -> Nil {
+fn wake_waiters(
+  inside: Int,
+  waiters: List(#(Int, Subject(Nil))),
+) -> List(#(Int, Subject(Nil))) {
+  list.filter(waiters, fn(waiter) {
+    case inside >= waiter.0 {
+      True -> {
+        process.send(waiter.1, Nil)
+        False
+      }
+      False -> True
+    }
+  })
+}
+
+fn count(
+  inbox: Subject(Count),
+  inside: Int,
+  peak: Int,
+  waiters: List(#(Int, Subject(Nil))),
+  held: List(Subject(Nil)),
+) -> Nil {
   case process.receive_forever(inbox) {
-    Enter -> count(inbox, inside + 1, int.max(peak, inside + 1))
-    Leave -> count(inbox, inside - 1, peak)
-    Inside(reply) -> {
-      process.send(reply, inside)
-      count(inbox, inside, peak)
+    Enter -> {
+      let next = inside + 1
+      let remaining = wake_waiters(next, waiters)
+      count(inbox, next, int.max(peak, next), remaining, held)
+    }
+    Leave -> count(inbox, inside - 1, peak, waiters, held)
+    WaitFor(target, reply) ->
+      case inside >= target {
+        True -> {
+          process.send(reply, Nil)
+          count(inbox, inside, peak, waiters, held)
+        }
+        False -> count(inbox, inside, peak, [#(target, reply), ..waiters], held)
+      }
+    Hold(reply) -> count(inbox, inside, peak, waiters, [reply, ..held])
+    ReleaseAll -> {
+      list.each(held, process.send(_, Nil))
+      count(inbox, inside, peak, waiters, [])
     }
     // The last question a test asks; the counter ends with it.
     Peak(reply) -> process.send(reply, peak)
@@ -51,29 +87,14 @@ fn ask(counter: Subject(Count), question: fn(Subject(Int)) -> Count) -> Int {
   answer
 }
 
-fn timed(counter: Subject(Count), value: a, ms: Int) -> Result(a, String) {
-  process.send(counter, Enter)
-  // nolint: albedo_test_sleep -- Simulated work duration in concurrency overlap test fixture.
-  process.sleep(ms)
-  process.send(counter, Leave)
-  Ok(value)
-}
-
 /// Waits until `others` workers are inside with this one, which only
 /// happens if they run side by side.
-fn together(
-  counter: Subject(Count),
-  others: Int,
-  tries: Int,
-) -> Result(Nil, String) {
-  case ask(counter, Inside), tries {
-    inside, _ if inside >= others -> Ok(Nil)
-    _, 0 -> Error("the items never ran at once")
-    _, _ -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for parallel workers to overlap.
-      process.sleep(10)
-      together(counter, others, tries - 1)
-    }
+fn together(counter: Subject(Count), others: Int) -> Result(Nil, String) {
+  let reply = process.new_subject()
+  process.send(counter, WaitFor(others, reply))
+  case process.receive(reply, 2000) {
+    Ok(Nil) -> Ok(Nil)
+    Error(Nil) -> Error("the items never ran at once")
   }
 }
 
@@ -81,7 +102,7 @@ pub fn items_up_to_the_limit_run_at_once_test() -> Nil {
   let counter = counter()
   parallel.map([1, 2, 3], 3, fn(item) {
     process.send(counter, Enter)
-    use _ <- result.try(together(counter, 3, 200))
+    use _ <- result.try(together(counter, 3))
     Ok(item)
   })
   |> should.equal([Ok(1), Ok(2), Ok(3)])
@@ -91,10 +112,28 @@ pub fn items_up_to_the_limit_run_at_once_test() -> Nil {
 
 pub fn no_more_than_the_limit_run_and_answers_keep_their_order_test() -> Nil {
   let counter = counter()
-  // Later items finish first.
+  // Items 1 and 2 hold until item 3 enters and releases them, so item 3
+  // finishes before 1 and 2 while concurrency stays bounded at 3.
   let items = [1, 2, 3, 4, 5, 6, 7, 8]
   items
-  |> parallel.map(3, fn(item) { timed(counter, item, 5 * { 9 - item }) })
+  |> parallel.map(3, fn(item) {
+    process.send(counter, Enter)
+    let _ = case item {
+      1 | 2 -> {
+        let release = process.new_subject()
+        process.send(counter, Hold(release))
+        process.receive(release, 2000)
+      }
+      3 -> {
+        let _ = together(counter, 3)
+        process.send(counter, ReleaseAll)
+        Ok(Nil)
+      }
+      _ -> Ok(Nil)
+    }
+    process.send(counter, Leave)
+    Ok(item)
+  })
   |> should.equal(list.map(items, Ok))
   should.be_true(ask(counter, Peak) <= 3)
 }
@@ -113,7 +152,17 @@ pub fn a_crash_is_its_own_items_error_test() -> Nil {
 pub fn a_map_inside_a_worker_runs_one_item_at_a_time_test() -> Nil {
   let counter = counter()
   parallel.map([1, 2], 2, fn(outer) {
-    parallel.map([1, 2, 3], 3, fn(inner) { timed(counter, inner, 20) })
+    let worker = process.self()
+    parallel.map([1, 2, 3], 3, fn(inner) {
+      should.equal(process.self(), worker)
+      process.send(counter, Enter)
+      let _ = case inner {
+        1 -> together(counter, 2)
+        _ -> Ok(Nil)
+      }
+      process.send(counter, Leave)
+      Ok(inner)
+    })
     |> list.length
     |> fn(length) { Ok(outer * length) }
   })

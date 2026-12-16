@@ -9,10 +9,11 @@ package e2e
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"albedo/cli/internal/testutil"
 )
 
 // A prompt sent with `albedo send` must come back as assistant text: the
@@ -35,7 +36,7 @@ func TestSendTurnReachesProviderAndTranscript(t *testing.T) {
 	if err := os.Link(suite.cli, client); err != nil {
 		t.Fatal(err)
 	}
-	send := exec.CommandContext(t.Context(), client, "send", id, prompt) //nolint:gosec // G204: runs the linked e2e CLI binary
+	send := testutil.Command(t.Context(), client, "send", id, prompt)
 	send.Env = suite.env
 	out, err := send.Output()
 	if err != nil {

@@ -18,6 +18,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
+import subproc
 from inspect_support import Inspection, inspection_node
 from manual.agent_density import linux_home, processes
 
@@ -134,8 +135,8 @@ def write_shim() -> Path:
     """writes_shim.c built once per run, for LD_PRELOAD."""
     directory = Path(tempfile.mkdtemp(prefix="albedo-perf-shim-"))
     library = directory / "writes_shim.so"
-    subprocess.run(  # noqa: S603  # fixed local shim compile
-        [  # noqa: S607  # C compiler from PATH
+    subproc.run(
+        [
             "cc",
             "-shared",
             "-fPIC",
@@ -330,8 +331,8 @@ class Probe:
             "R -> io:put_chars(R), io:nl() end, "
             f'io:put_chars("{self.MARK}\\n"), L() end end, Loop().'
         )
-        self.process = subprocess.Popen(  # noqa: S603  # fixed Erlang probe node
-            [  # noqa: S607  # BEAM runtime from PATH
+        self.process = subproc.popen(
+            [
                 "erl",
                 "+S",
                 "1:1",

@@ -17,7 +17,6 @@ import os
 import resource
 import shutil
 import socket
-import subprocess
 import sys
 import threading
 import time
@@ -35,6 +34,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 import hypothesis_profiles
+import subproc
 from harness import (
     Albedo,
     Provider,
@@ -861,8 +861,8 @@ def test_boot_code_survives_install_changes() -> None:
     # - an ordinary text turn must not load the ACP stack, which only an
     #   editor connection needs.
     root = Path(
-        subprocess.run(
-            [  # noqa: S607
+        subproc.run(
+            [
                 "erl",
                 "-noshell",
                 "-eval",
@@ -881,8 +881,8 @@ def test_boot_code_survives_install_changes() -> None:
         )
         compiled = app.root / "compiled"
         compiled.mkdir(exist_ok=True)
-        subprocess.run(  # noqa: S603
-            ["erlc", "-o", str(compiled), str(source)],  # noqa: S607
+        subproc.run(
+            ["erlc", "-o", str(compiled), str(source)],
             check=True,
         )
         (app.root / "probe/ebin/albedo_lazy_probe.beam").write_bytes(

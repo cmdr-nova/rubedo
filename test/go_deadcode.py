@@ -11,9 +11,10 @@ Usage: test/go_deadcode.py [module_dir]
 
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
+
+import subproc
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORMS = ("linux", "darwin")
@@ -26,7 +27,7 @@ FILE_LISTS = "{{.Dir}}\t" + "".join(
 
 def _run(module: Path, goos: str, *args: str) -> str:
     env = {**os.environ, "GOOS": goos, "CGO_ENABLED": "0"}
-    return subprocess.run(  # noqa: S603
+    return subproc.run(
         args, cwd=module, env=env, check=True, capture_output=True, text=True
     ).stdout
 

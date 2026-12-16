@@ -13,8 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hypothesis import given
 from hypothesis import strategies as st
 
-import hypothesis_profiles  # noqa: F401  (loads the gate profile)
+import hypothesis_profiles
 import resources
+
+_ = hypothesis_profiles.PROFILE  # loads the gate profile
 
 MIB = resources.MIB
 # Below this much available memory one E2E lane does not fit its budget.

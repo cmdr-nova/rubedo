@@ -173,7 +173,6 @@ max-complexity = 10
   "PLC0415",
   "PLC2701",
   "PLR0911",
-  "PLR0912",
   "PLR0914",
   "PLR0915",
   "PLR0917",
@@ -183,24 +182,18 @@ max-complexity = 10
 ]
 "e2e/**" = [
   "ANN401",
-  "ARG001",
   "FBT",
-  "PLC0415",
   "PLC2701",
   "PLR0911",
-  "PLR0912",
   "PLR0914",
   "PLR0915",
   "PLR0917",
-  "PLR1702",
   "PLW0717",
-  "RUF029",
   "SLF001",
 ]
-"extensions/*/e2e/**" = ["ANN401", "PLC2701", "PLR0914", "PLR0915", "PLW0717"]
+"extensions/*/e2e/**" = ["ANN401", "PLC2701", "PLR0914", "PLR0915"]
 "perf/**" = ["ANN401"]
-"test/manual/**" = ["PLC2801"]
-"test/type_lint_scopes.py" = ["N802", "N815"]
+"test/type_lint_scopes.py" = ["N815"]
 
 [tool.ruff.lint.flake8-builtins]
 builtins-ignorelist = ["id"]

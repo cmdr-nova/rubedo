@@ -15,6 +15,7 @@ import albedo_bytes/term
 import albedo_env
 import albedo_file
 import albedo_ports
+import albedo_process
 import albedo_process/pinned
 import gleam/bit_array
 import gleam/dict
@@ -427,7 +428,7 @@ type RelayEvent {
 
 /// The relay's registered name, `albedo_standby_relay`.
 fn relay_name() -> process.Name(RelayMessage) {
-  unsafe_name(atom.create("albedo_standby_relay"))
+  albedo_process.static_name(atom.create("albedo_standby_relay"))
 }
 
 /// The VM's stdout and stderr, and every port program's, are one pipe whose
@@ -725,6 +726,3 @@ fn strong_rand_bytes(count: Int) -> BitArray
 
 @external(erlang, "io", "put_chars")
 fn put_chars(device: Device, data: BitArray) -> Atom
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_name(name: Atom) -> process.Name(message)

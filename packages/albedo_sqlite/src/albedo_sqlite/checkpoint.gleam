@@ -7,6 +7,7 @@
 //// process that started it exits.
 
 import albedo_clock
+import albedo_env/log
 import albedo_sqlite
 import albedo_sqlite/generated/sql/checkpoint_sql
 import gleam/bool
@@ -15,7 +16,6 @@ import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
 import gleam/int
-import gleam/io
 import gleam/otp/actor
 import gleam/result
 import gleam/string
@@ -276,7 +276,7 @@ fn backfill(db: sqlight.Connection) -> Bool {
     Ok([row]) -> row.log == row.checkpointed
     Ok(_) -> False
     Error(error) -> {
-      io.println_error("albedo_sqlite checkpoint: " <> error)
+      log.warning("albedo_sqlite checkpoint: " <> error)
       False
     }
   }

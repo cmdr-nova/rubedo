@@ -16,6 +16,8 @@ import time
 from pathlib import Path
 from typing import Any, Self
 
+import subproc
+
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / "python/albedo_pty.py"
 FLOOD = b"yes PTY_PROTOCOL | head -n 50000; echo DONE_$((1+1))\r"
@@ -26,7 +28,7 @@ class Helper:
 
     def __init__(self, **spec: Any) -> None:
         self.spec = spec
-        self.process = subprocess.Popen(  # noqa: S603
+        self.process = subproc.popen(
             [sys.executable, "-u", str(HELPER)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

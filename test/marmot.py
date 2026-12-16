@@ -16,6 +16,8 @@ from contextlib import ExitStack, closing, contextmanager
 from functools import cache, partial
 from pathlib import Path
 
+import subproc
+
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "apps/albedo"
 TOOL = ROOT / "tools/marmot"
@@ -38,7 +40,7 @@ def bootstrap(
                 target.write_text(content)
                 paths.append(relative)
         with (home / "marmot-bootstrap.json").open("wb") as manifest:
-            subprocess.run(  # noqa: S603
+            subproc.run(
                 [generator(), "bootstrap-manifest", *paths],
                 cwd=work,
                 stdin=subprocess.DEVNULL,
@@ -67,15 +69,15 @@ def bootstrap(
     (ROOT / "build").mkdir(exist_ok=True)
     with (ROOT / "build" / ".hex-download.lock").open("w") as downloads:
         fcntl.flock(downloads, fcntl.LOCK_EX)
-        subprocess.run(
-            ["gleam", "deps", "download"],  # noqa: S607
+        subproc.run(
+            ["gleam", "deps", "download"],
             cwd=APP,
             env=env,
             stdin=subprocess.DEVNULL,
             check=True,
         )
     command = ["gleam", "run", "-m", "albedo/manual/marmot_schema"]
-    with subprocess.Popen(  # noqa: S603
+    with subproc.popen(
         command,
         cwd=APP,
         env=env,
@@ -126,8 +128,8 @@ def schema_sql(database: Path) -> str:
 def generator() -> Path:
     if prebuilt := os.environ.get("ALBEDO_MARMOT_BIN"):
         return Path(prebuilt)
-    built = subprocess.run(
-        [  # noqa: S607
+    built = subproc.run(
+        [
             "nix",
             "build",
             "--no-link",
@@ -348,7 +350,7 @@ def generate(
         target = work / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content)
-    completed = subprocess.run(  # noqa: S603
+    completed = subproc.run(
         [command, "--database", database.as_uri() + "?mode=ro"],
         cwd=work,
         stdin=subprocess.DEVNULL,

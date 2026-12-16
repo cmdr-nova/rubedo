@@ -53,8 +53,12 @@ func TestHomeLockHelperProcess(t *testing.T) {
 	if home == "" {
 		return
 	}
-	//nolint:gosec // G304: opens daemon.lock in test temp directory passed via env
-	file, err := os.OpenFile(filepath.Join(home, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		panic(err)
+	}
+	file, err := root.OpenFile("daemon.lock", os.O_CREATE|os.O_RDWR, 0o600)
+	_ = root.Close()
 	if err != nil {
 		panic(err)
 	}
@@ -72,13 +76,7 @@ func TestHomeLockHelperProcess(t *testing.T) {
 // the test ends.
 func holdHomeLock(t *testing.T, home string) int {
 	t.Helper()
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	//nolint:gosec // G204: re-execs current test binary for home-lock helper process
-	cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestHomeLockHelperProcess$")
-	cmd.Env = append(os.Environ(), "ALBEDO_HOME_LOCK_HELPER="+home)
+	cmd := testutil.ReexecTest(t.Context(), t, "^TestHomeLockHelperProcess$", "ALBEDO_HOME_LOCK_HELPER="+home)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -144,12 +142,7 @@ func TestDiscoveryTellsStaleRecordFromLiveOwner(t *testing.T) {
 // answer says nothing about the home once the recorded daemon has exited and
 // released the home lock; while something holds the lock it stays a failure.
 func TestDiscoveryTreatsAnotherAnswerAtADeadDaemonsPortAsStale(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	//nolint:gosec // G204: re-execs current test binary to obtain a guaranteed-dead PID
-	exited := exec.CommandContext(t.Context(), executable, "-test.run=^$")
+	exited := exec.CommandContext(t.Context(), "true")
 	if err := exited.Run(); err != nil {
 		t.Fatal(err)
 	}

@@ -3,9 +3,9 @@
 //// client's stdio port, so these drive the real client against the fake
 //// stdio server and a minimal local HTTP fake.
 
+import albedo/support/poll
 import albedo/support/scratch
 import albedo/support/tcp
-import albedo_clock
 import albedo_ext_mcp/client
 import albedo_file
 import albedo_ports/subprocess
@@ -80,19 +80,7 @@ fn file_exists(path: String) -> Bool {
 
 /// Whether `path` exists within `timeout_ms`.
 fn wait_file(path: String, timeout_ms: Int) -> Bool {
-  wait_file_until(path, albedo_clock.monotonic_ms() + timeout_ms)
-}
-
-fn wait_file_until(path: String, deadline: Int) -> Bool {
-  case is_file(path), albedo_clock.monotonic_ms() < deadline {
-    True, _ -> True
-    False, True -> {
-      // nolint: albedo_test_sleep -- Polling interval waiting for marker file creation.
-      process.sleep(5)
-      wait_file_until(path, deadline)
-    }
-    False, False -> False
-  }
+  poll.eventually(timeout_ms, 5, fn() { is_file(path) })
 }
 
 /// The ports `pid` owns.

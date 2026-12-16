@@ -25,6 +25,7 @@ import albedo/usage/usage
 import albedo_env/log
 import albedo_file
 import albedo_model as types
+import albedo_process
 import albedo_process/actor_call
 import albedo_sdk/command
 import albedo_sdk/compaction
@@ -117,8 +118,7 @@ fn discard(path: String) -> Nil {
 
 @internal
 pub fn kill(pid: process.Pid) -> Nil {
-  // nolint: albedo_process_kill -- Kills unlinked session run worker.
-  process.kill(pid)
+  albedo_process.unlink_and_kill(pid)
 }
 
 /// Whether a release or workspace reset is replacing the kernel. Each ends by

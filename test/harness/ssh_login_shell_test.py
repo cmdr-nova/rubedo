@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 import albedo_ssh
+import subproc
 
 SCRIPT = "cat; echo to-stdout; echo to-stderr >&2; exit 3"
 
@@ -33,7 +34,7 @@ def stand_in_shell(directory: Path, *, motd: str = "") -> str:
 def run_command(
     shell: str, command: str, **env: str
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603
+    return subproc.run(
         ["/bin/sh", "-c", command],
         input="from-stdin\n",
         text=True,

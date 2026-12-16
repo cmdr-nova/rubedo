@@ -16,6 +16,7 @@ sqlight = ">= 1.2.0 and < 2.0.0"
 # meets a held lock raises case_clause instead of returning a busy error.
 esqlite = ">= 0.9.0 and < 0.10.0"
 albedo_clock = { path = "../albedo_clock" }
+albedo_env = { path = "../albedo_env" }
 albedo_process = { path = "../albedo_process" }
 
 [dev_dependencies]

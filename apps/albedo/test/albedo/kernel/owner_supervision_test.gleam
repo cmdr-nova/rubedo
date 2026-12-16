@@ -5,9 +5,9 @@
 import albedo/kernel as python
 import albedo/kernel/kernel_fixture
 import albedo/storage/core_store
+import albedo/support/poll
 import albedo/support/store_fixture
 import albedo_bytes/ids
-import albedo_clock
 import albedo_file
 import albedo_protect
 import albedo_sdk/store
@@ -212,24 +212,9 @@ fn with_marker(body: fn(String) -> a) -> a {
 /// Whether the marker reads `entered` within `timeout_ms`, checked every
 /// 10 ms.
 fn await_marker(path: String, timeout_ms: Int) -> Bool {
-  wait_marker(path, albedo_clock.monotonic_ms() + timeout_ms)
-}
-
-fn wait_marker(path: String, deadline: Int) -> Bool {
-  case albedo_file.read(path) {
-    Ok(<<"entered">>) -> True
-    _ -> {
-      let remaining = deadline - albedo_clock.monotonic_ms()
-      case remaining > 0 {
-        True -> {
-          // nolint: albedo_test_sleep -- Polling interval waiting for supervision marker file.
-          process.sleep(int.min(10, remaining))
-          wait_marker(path, deadline)
-        }
-        False -> False
-      }
-    }
-  }
+  poll.eventually(timeout_ms, 10, fn() {
+    albedo_file.read(path) == Ok(<<"entered">>)
+  })
 }
 
 @external(erlang, "file", "make_dir")

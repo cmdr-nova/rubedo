@@ -17,6 +17,7 @@
 
 import albedo_bytes/text
 import albedo_clock
+import albedo_env
 import albedo_http/address.{type Address}
 import albedo_http/body as request_body
 import albedo_http/connect.{type Transport, Tcp, Tls}
@@ -32,7 +33,7 @@ import gleam/bit_array
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom.{type Atom}
+import gleam/erlang/atom
 import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process.{type Pid}
 import gleam/erlang/reference.{type Reference}
@@ -547,15 +548,18 @@ fn keepalive(timeout_ms: Int) -> List(SocketOption) {
   let idle = int.max(1, timeout_ms / 1000)
   let interval = int.max(1, idle / 4)
   let probes = 4
-  let #(family, name) = os_type()
-  let raw = case atom.to_string(family), atom.to_string(name) {
-    "unix", "darwin" -> [
+  let raw = case albedo_env.os_type() {
+    albedo_env.Unix("darwin") -> [
       #(6, 0x10, idle),
       #(6, 0x101, interval),
       #(6, 0x102, probes),
     ]
-    "unix", "linux" -> [#(6, 4, idle), #(6, 5, interval), #(6, 6, probes)]
-    _, _ -> []
+    albedo_env.Unix("linux") -> [
+      #(6, 4, idle),
+      #(6, 5, interval),
+      #(6, 6, probes),
+    ]
+    _ -> []
   }
   [
     Keepalive(True),
@@ -1356,9 +1360,6 @@ fn io_lib_format(format: String, arguments: List(Dynamic)) -> Dynamic
 
 @external(erlang, "string", "lowercase")
 fn lowercase(text: String) -> String
-
-@external(erlang, "os", "type")
-fn os_type() -> #(Atom, Atom)
 
 @external(erlang, "inet", "parse_address")
 fn parse_address(host: Charlist) -> Result(Dynamic, Dynamic)

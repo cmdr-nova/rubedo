@@ -14,7 +14,6 @@ import os
 import platform
 import sqlite3
 import struct
-import subprocess
 import sys
 import threading
 import time
@@ -25,6 +24,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
 import harness
+import subproc
 from harness import ROOT, Albedo, Daemon, Provider, python, text
 from inspect_support import Inspection
 
@@ -55,8 +55,8 @@ def process_bytes(pid: int) -> int:
 
 
 def _ps_rows() -> list[tuple[int, int, str]]:
-    lines = subprocess.check_output(
-        ["ps", "-axo", "pid=,ppid=,command="],  # noqa: S607
+    lines = subproc.check_output(
+        ["ps", "-axo", "pid=,ppid=,command="],
         text=True,
     ).splitlines()
     return [
@@ -456,8 +456,8 @@ def _measure_burst(
 def _wait_for_cleanup(daemon: Daemon) -> list[str]:
     deadline = time.monotonic() + 10
     while True:
-        leftovers = subprocess.check_output(
-            ["ps", "-axo", "pid=,command="],  # noqa: S607
+        leftovers = subproc.check_output(
+            ["ps", "-axo", "pid=,command="],
             text=True,
         )
         remaining = [
@@ -488,8 +488,8 @@ def main() -> None:
         "python": sys.version,
         # A synced copy without .git (a remote run) names its commit itself.
         "commit": os.environ.get("ALBEDO_DENSITY_COMMIT")
-        or subprocess.check_output(
-            ["git", "rev-parse", "HEAD"],  # noqa: S607
+        or subproc.check_output(
+            ["git", "rev-parse", "HEAD"],
             cwd=ROOT,
             text=True,
         ).strip(),

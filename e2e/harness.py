@@ -71,6 +71,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
 
 import fake_provider
 import scratch
+import subproc
+import wait
 from _ws_support import session_batch
 from fake_provider import Reply as Reply
 from fake_provider import error as error
@@ -334,7 +336,7 @@ class Daemon:
     def start_launcher(self) -> subprocess.Popen[bytes]:
         """Run the real launcher directly, retaining its log and process owner."""
         with (self.home / "daemon.log").open("ab") as log:
-            process = subprocess.Popen(  # noqa: S603
+            process = subproc.popen(
                 [self.env["ALBEDO_DAEMON"]],
                 cwd=ROOT,
                 env=self.env,
@@ -349,21 +351,21 @@ class Daemon:
 
     def await_ready(self, timeout: float = 20) -> None:
         """Adopt the published endpoint once its authenticated API answers."""
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+
+        def ready() -> bool:
             try:
                 self._refresh()
                 with self.api("/server") as response:
-                    if json.load(response)["state"] == "ready":
-                        return
+                    return json.load(response)["state"] == "ready"
             except OSError, ValueError, http.client.HTTPException:
-                pass
-            time.sleep(0.02)  # noqa: AL030 -- poll interval waiting for daemon ready
-        self._fail("launcher did not publish an authenticated endpoint")
+                return False
+
+        if not wait.poll_until(ready, timeout, interval=0.02):
+            self._fail("launcher did not publish an authenticated endpoint")
 
     def start_cli(self, *args: str, **streams: Any) -> subprocess.Popen[Any]:
         """Start a CLI command whose input or cancellation the fixture controls."""
-        process = subprocess.Popen(  # noqa: S603
+        process = subproc.popen(
             [self.env.get("ALBEDO_TEST_CLI", str(ROOT / "cli/bin/albedo")), *args],
             cwd=ROOT,
             env=self.env,
@@ -415,12 +417,13 @@ class Daemon:
         return self._gone(timeout)
 
     def _gone(self, timeout: float) -> bool:
-        deadline = time.monotonic() + timeout
-        while self._pid is not None and alive(self._pid):
-            if time.monotonic() > deadline:
-                return False
-            time.sleep(0.05)  # noqa: AL030 -- poll interval waiting for daemon exit
-        return True
+        return bool(
+            wait.poll_until(
+                lambda: self._pid is None or not alive(self._pid),
+                timeout,
+                interval=0.05,
+            )
+        )
 
     def shutdown(self) -> None:
         """Stop the daemon, killing it if it will not stop, and drop the home."""
@@ -545,7 +548,7 @@ class Daemon:
                 *map(str, self.open_files),
                 *command,
             ]
-        result = subprocess.run(  # noqa: S603
+        result = subproc.run(
             command,
             cwd=ROOT,
             env=self.env,
@@ -753,14 +756,7 @@ def turn_notes(request: dict[str, Any]) -> list[str]:
 
 def wait_until(condition: Callable[[], Any], seconds: float, message: str) -> Any:
     """Return the condition's first truthy value, polled until `seconds` pass."""
-    # Checked after every sleep: a waiter that runs again only past its
-    # deadline still sees a condition met while it waited.
-    deadline = time.monotonic() + seconds
-    while not (value := condition()):
-        if time.monotonic() >= deadline:
-            raise AssertionError(message)
-        time.sleep(0.1)  # noqa: AL030 -- wait_until polling interval
-    return value
+    return wait.wait_until(condition, seconds, message, interval=0.1, clock=time)
 
 
 def stored_with(home: str | os.PathLike[str], value: str) -> list[str]:
@@ -883,7 +879,7 @@ def _build(directory: Path) -> str:
     # The daemon checks a relay with the pairing helper. test.sh exports the
     # one it built; a direct run builds it the same way.
     if not os.environ.get("ALBEDO_IROH_BIN"):
-        helper = subprocess.run(  # noqa: S603
+        helper = subproc.run(
             [str(ROOT / "test/iroh-helper.sh")],
             text=True,
             capture_output=True,
@@ -893,7 +889,7 @@ def _build(directory: Path) -> str:
             raise RuntimeError("building the pairing helper failed:\n" + helper.stderr)
         os.environ["ALBEDO_IROH_BIN"] = helper.stdout.strip()
     directory.mkdir(parents=True, exist_ok=True)
-    result = subprocess.run(  # noqa: S603
+    result = subproc.run(
         [str(ROOT / "test/snapshot-daemon.sh"), str(directory)],
         text=True,
         capture_output=True,
@@ -923,8 +919,8 @@ def stop_standbys() -> None:
     for record in STANDBY_DIR.glob("*.json"):
         try:
             pid = json.loads(record.read_text())["pid"]
-            command = subprocess.run(  # noqa: S603
-                ["ps", "-o", "command=", "-p", str(pid)],  # noqa: S607
+            command = subproc.run(
+                ["ps", "-o", "command=", "-p", str(pid)],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -1121,13 +1117,17 @@ class Albedo:
         route = f"/sessions/{session_id}/compactions/{action_id or operation_id()}"
         with self.api(route, intent or {}, method="PUT", headers=headers) as response:
             receipt = json.load(response)
-        deadline = time.monotonic() + 200
-        while receipt["state"] == "running":
-            if time.monotonic() >= deadline:
-                self._fail(f"compaction did not settle: {receipt}")
-            time.sleep(0.05)  # noqa: AL030 -- poll interval waiting for compaction
+
+        def settled() -> dict[str, Any] | None:
+            nonlocal receipt
+            if receipt["state"] != "running":
+                return receipt
             with self.api(route, headers=headers) as response:
                 receipt = json.load(response)
+            return receipt if receipt["state"] != "running" else None
+
+        if wait.poll_until(settled, 200, interval=0.05) is None:
+            self._fail(f"compaction did not settle: {receipt}")
         assert receipt["state"] == "completed", receipt
         return receipt["result"]
 
@@ -1139,9 +1139,10 @@ class Albedo:
         )
 
     def idle(self, session_id: str, timeout: float = 30) -> dict[str, Any]:
-        deadline = time.monotonic() + timeout
-        snapshot = None
-        while time.monotonic() < deadline:
+        snapshot: dict[str, Any] | None = None
+
+        def settled() -> dict[str, Any] | None:
+            nonlocal snapshot
             try:
                 with self.api(f"/sessions/{session_id}?tail=0") as response:
                     snapshot = json.load(response)
@@ -1149,14 +1150,19 @@ class Albedo:
                 if failure.code != 503:
                     raise
                 snapshot = json.load(failure)
-            else:
-                if (
-                    snapshot["status"]["phase"] == "idle"
-                    and not snapshot["pending_inputs"]
-                ):
-                    return snapshot
-            time.sleep(0.05)  # noqa: AL030 -- poll interval waiting for session idle
-        return self._fail(f"session did not settle: {snapshot}")
+                return None
+            if (
+                snapshot is not None
+                and snapshot["status"]["phase"] == "idle"
+                and not snapshot["pending_inputs"]
+            ):
+                return snapshot
+            return None
+
+        found = wait.poll_until(settled, timeout, interval=0.05)
+        if found is None:
+            return self._fail(f"session did not settle: {snapshot}")
+        return found
 
     def stream_page(
         self,

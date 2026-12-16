@@ -2,6 +2,7 @@ package localdaemon
 
 import (
 	"bytes"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -23,17 +24,19 @@ func openDaemonLog(home string) (*os.File, error) {
 		return nil, err
 	}
 	defer func() { _ = lock.Close() }()
-	path := filepath.Join(home, "daemon.log")
-	if err := rotateDaemonLogIfNeeded(path); err != nil {
+	root, err := os.OpenRoot(home)
+	if err != nil {
 		return nil, err
 	}
-	//nolint:gosec // G304: opens daemon.log in configured Albedo home directory
-	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	defer func() { _ = root.Close() }()
+	if err := rotateDaemonLogIfNeeded(root, home); err != nil {
+		return nil, err
+	}
+	return root.OpenFile("daemon.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 }
 
-func rotateDaemonLogIfNeeded(path string) error {
-	//nolint:gosec // G304: opens daemon.log in configured Albedo home directory
-	existing, err := os.Open(path)
+func rotateDaemonLogIfNeeded(root *os.Root, home string) error {
+	existing, err := root.Open("daemon.log")
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -46,15 +49,15 @@ func rotateDaemonLogIfNeeded(path string) error {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("daemon log is not a regular file: %s", path)
+		return fmt.Errorf("daemon log is not a regular file: %s", filepath.Join(home, "daemon.log"))
 	}
 	if info.Size() <= daemonLogLimit {
 		return nil
 	}
-	return rotateDaemonLog(existing, path, info.Size())
+	return rotateDaemonLog(root, existing, info.Size())
 }
 
-func rotateDaemonLog(existing *os.File, path string, size int64) error {
+func rotateDaemonLog(root *os.Root, existing *os.File, size int64) error {
 	// Replacing, not truncating, leaves older append descriptors usable.
 	tail := make([]byte, daemonLogArchive)
 	readCount, err := existing.ReadAt(tail, size-daemonLogArchive)
@@ -62,7 +65,7 @@ func rotateDaemonLog(existing *os.File, path string, size int64) error {
 		return err
 	}
 	tail = completeLogTail(tail[:readCount])
-	if err := replaceLog(path+".1", tail); err != nil {
+	if err := replaceLog(root, "daemon.log.1", tail); err != nil {
 		return err
 	}
 	seed := tail
@@ -70,7 +73,7 @@ func rotateDaemonLog(existing *os.File, path string, size int64) error {
 		seed = completeLogTail(seed[len(seed)-daemonLogSeed:])
 	}
 	seed = append(seed, logBoundary...)
-	return replaceLog(path, seed)
+	return replaceLog(root, "daemon.log", seed)
 }
 
 func completeLogTail(tail []byte) []byte {
@@ -80,14 +83,14 @@ func completeLogTail(tail []byte) []byte {
 	return nil
 }
 
-func replaceLog(path string, data []byte) error {
-	file, err := os.CreateTemp(filepath.Dir(path), ".daemon-log-*")
+func replaceLog(root *os.Root, name string, data []byte) error {
+	tempName := ".daemon-log-" + rand.Text()
+	file, err := root.OpenFile(tempName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		//nolint:gosec // G703: removes temp file created by os.CreateTemp in daemon log directory
-		_ = os.Remove(file.Name())
+		_ = root.Remove(tempName)
 	}()
 	_, written := file.Write(data)
 	closed := file.Close()
@@ -97,14 +100,12 @@ func replaceLog(path string, data []byte) error {
 	if closed != nil {
 		return closed
 	}
-	//nolint:gosec // G703: atomically rotates daemon.log in configured Albedo home directory
-	return os.Rename(file.Name(), path)
+	return root.Rename(tempName, name)
 }
 
 // rotatedLogStart skips the copied tail after a startup rotated the log.
 func rotatedLogStart(path string) int64 {
-	//nolint:gosec // G304: reads daemon.log in configured Albedo home directory
-	file, err := os.Open(path)
+	file, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
 	if err != nil {
 		return 0
 	}

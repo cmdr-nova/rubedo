@@ -15,6 +15,9 @@ import threading
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import subproc
+
 STAT_KEYS = (
     "anon",
     "file",
@@ -203,7 +206,7 @@ def main() -> int:
         (out / "output.log").open("w") as log,
         (out / "samples.jsonl").open("w") as samples,
     ):
-        child = subprocess.Popen(  # noqa: S603
+        child = subproc.popen(
             command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
         )
 

@@ -8,6 +8,7 @@
 //// socket; connections already accepted finish. A killed or crashed flow
 //// takes the loop and its connections with it.
 
+import albedo_bytes/term as bytes_term
 import albedo_clock
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -92,7 +93,7 @@ pub fn listen(
       SendTimeout(request_ms),
     ]
   }
-  let options = on(to_dynamic(#(127, 0, 0, 1)))
+  let options = on(bytes_term.to_dynamic(#(127, 0, 0, 1)))
   let bound = case tcp_listen(port, options) {
     Error(reason) ->
       case !fixed && reason == atom.to_dynamic(atom.create("eaddrinuse")) {
@@ -113,7 +114,7 @@ pub fn listen(
           case
             tcp_listen(bound, [
               Inet6,
-              ..on(to_dynamic(#(0, 0, 0, 0, 0, 0, 0, 1)))
+              ..on(bytes_term.to_dynamic(#(0, 0, 0, 0, 0, 0, 0, 1)))
             ])
           {
             Ok(loopback6) -> [socket, loopback6]
@@ -364,9 +365,6 @@ type PacketType {
 }
 
 type Socket
-
-@external(erlang, "gleam_stdlib", "identity")
-fn to_dynamic(value: a) -> Dynamic
 
 @external(erlang, "gen_tcp", "listen")
 fn tcp_listen(port: Int, options: List(SocketOption)) -> Result(Socket, Dynamic)

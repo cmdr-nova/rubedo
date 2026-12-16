@@ -9,6 +9,9 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import subproc
+
 launcher, destination = sys.argv[1:3]
 records = []
 with tempfile.TemporaryDirectory(prefix="albedo-boot-probe-") as parent:
@@ -30,7 +33,7 @@ with tempfile.TemporaryDirectory(prefix="albedo-boot-probe-") as parent:
             )
             with (home / "probe.log").open("w") as log:
                 began = time.monotonic()
-                process = subprocess.Popen(  # noqa: S603
+                process = subproc.popen(
                     [launcher],
                     env=env,
                     stdout=log,

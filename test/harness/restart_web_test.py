@@ -12,10 +12,11 @@ real one does, unquoted, so a hook that read it would misread a quoted path.
 import json
 import os
 import socket
-import subprocess
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
+
+import subproc
 
 HOOK = Path(__file__).resolve().parents[2] / "release" / "packages" / "restart-web.sh"
 
@@ -228,8 +229,8 @@ def test_only_active_units_of_this_package_restart() -> None:
         (runtimes / "1003").mkdir()
         restarts = root / "restarts"
         try:
-            result = subprocess.run(  # noqa: S603
-                ["sh", str(HOOK)],  # noqa: S607
+            result = subproc.run(
+                ["sh", str(HOOK)],
                 env={
                     "PATH": f"{tools}:{os.environ['PATH']}",
                     "ALBEDO_USER_RUNTIME_ROOT": str(runtimes),

@@ -4,6 +4,7 @@
 //// in-process test can send, and read the held actors' mailboxes.
 
 import albedo/session
+import albedo/support/poll as test_poll
 import albedo_clock
 import albedo_process/actor_call
 import albedo_protect
@@ -253,17 +254,9 @@ fn wait(what: String, ready: fn() -> Bool) -> Nil {
 }
 
 fn poll(ready: fn() -> Bool, deadline: Int, what: String) -> Nil {
-  case ready() {
+  case test_poll.eventually_by(deadline, 10, ready) {
     True -> Nil
-    False ->
-      case albedo_clock.monotonic_ms() < deadline {
-        True -> {
-          // nolint: albedo_test_sleep -- Polling interval in stall poll helper loop.
-          process.sleep(10)
-          poll(ready, deadline, what)
-        }
-        False -> panic as what
-      }
+    False -> panic as what
   }
 }
 

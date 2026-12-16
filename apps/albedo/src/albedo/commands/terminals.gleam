@@ -16,6 +16,7 @@ import albedo_clock
 import albedo_env/log
 import albedo_file
 import albedo_ports
+import albedo_process
 import albedo_process/actor_call
 import albedo_protect
 import gleam/bit_array
@@ -23,7 +24,7 @@ import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom.{type Atom}
+import gleam/erlang/atom
 import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/port.{type Port}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
@@ -288,7 +289,7 @@ fn lookup_worker(id: String) -> Result(Subject(Control), Nil) {
 /// The manager's registered name. A fixed atom, so every caller and the
 /// pressure test's inspection find the same process.
 fn name() -> process.Name(ManagerMessage) {
-  atom_name(atom.create("albedo_terminals_manager"))
+  albedo_process.static_name(atom.create("albedo_terminals_manager"))
 }
 
 fn manager() -> Subject(ManagerMessage) {
@@ -477,8 +478,7 @@ fn stop_worker_sync(entry: Entry, message: Control) -> Nil {
   case stopped {
     Ok(Nil) -> Nil
     Error(Nil) -> {
-      // nolint: albedo_process_kill -- Kills unlinked terminal process after stop timeout.
-      process.kill(entry.pid)
+      albedo_process.unlink_and_kill(entry.pid)
       process.demonitor_process(monitor)
     }
   }
@@ -539,8 +539,7 @@ fn start_worker(
     Ok(Ok(control)) -> Ok(#(pid, control))
     Ok(Error(reason)) -> Error(reason)
     Error(Nil) -> {
-      // nolint: albedo_process_kill -- Kills unlinked terminal process after startup timeout.
-      process.kill(pid)
+      albedo_process.unlink_and_kill(pid)
       Error("terminal startup timed out")
     }
   }
@@ -1024,9 +1023,6 @@ fn clamp_rows(rows: Int) -> Int {
 type ProcessInfoItem {
   MessageQueueLen
 }
-
-@external(erlang, "gleam_stdlib", "identity")
-fn atom_name(name: Atom) -> process.Name(ManagerMessage)
 
 @external(erlang, "erlang", "process_info")
 fn process_info(pid: Pid, item: ProcessInfoItem) -> Dynamic

@@ -8,10 +8,10 @@ goes. Only a real repository, a real daemon and the kernel's `worktrees` and
 
 import json
 import os
-import subprocess
 from pathlib import Path
 from typing import Any
 
+import subproc
 from harness import (
     Albedo,
     Provider,
@@ -25,8 +25,8 @@ from harness import (
 
 
 def run_git(cwd: Path | str, *args: str) -> None:
-    subprocess.run(  # noqa: S603
-        ["git", *args],  # noqa: S607
+    subproc.run(
+        ["git", *args],
         cwd=cwd,
         check=True,
         capture_output=True,

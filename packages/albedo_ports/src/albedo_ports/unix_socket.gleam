@@ -7,6 +7,7 @@
 ////
 //// Callers own the socket, its path, and what each line means.
 
+import albedo_bytes/term as bytes_term
 import albedo_protect
 import gleam/bit_array
 import gleam/bytes_tree.{type BytesTree}
@@ -89,7 +90,8 @@ pub fn select(
 ) -> Selector(a) {
   let from = fn(message: Dynamic, event: fn() -> Event) {
     case
-      decode.run(message, decode.at([1], decode.dynamic)) == Ok(term(socket))
+      decode.run(message, decode.at([1], decode.dynamic))
+      == Ok(bytes_term.to_dynamic(socket))
     {
       True -> mapping(event())
       False -> mapping(Other)
@@ -149,7 +151,7 @@ pub fn close(socket: Socket) -> Nil {
 }
 
 fn setting(name: Atom, value: Dynamic) -> Dynamic {
-  term(#(name, value))
+  bytes_term.to_dynamic(#(name, value))
 }
 
 @external(erlang, "gen_tcp", "connect")
@@ -168,6 +170,3 @@ fn gen_tcp_send(socket: Socket, data: BytesTree) -> Dynamic
 
 @external(erlang, "gen_tcp", "close")
 fn gen_tcp_close(socket: Socket) -> Dynamic
-
-@external(erlang, "gleam_stdlib", "identity")
-fn term(value: a) -> Dynamic

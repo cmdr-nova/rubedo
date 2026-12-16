@@ -2,12 +2,10 @@ package tui
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 
 	tea "charm.land/bubbletea/v2"
@@ -31,8 +29,7 @@ func (m *PersonasPageModel) editorCmd() tea.Cmd {
 		}
 	}
 	process := &personaEditorProcess{
-		//nolint:gosec // G204: spawns user-configured $EDITOR/$VISUAL command.
-		editorProcess: editorProcess{exec.CommandContext(context.Background(), args[0], args[1:]...), m.Graphemes},
+		editorProcess: editorProcess{editorCommand(args[0], args[1:]...), m.Graphemes},
 		text:          m.Draft.Text, path: m.Draft.Path,
 	}
 	gen := m.Generation
