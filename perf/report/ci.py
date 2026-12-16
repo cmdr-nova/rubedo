@@ -209,7 +209,7 @@ def _publish_report(sandbox: Sandbox, root: Path, result_path: Path) -> None:
 
 def main() -> Never:
     # The measurement contract and report tests, every perf/**/*_test.py.
-    subprocess.run([sys.executable, "-m", "pytest", "-q", "perf"], check=True)
+    subproc.run([sys.executable, "-m", "pytest", "-q", "perf"], check=True)
     with measuring() as (root, shared, sandbox, runner_env):
         measurement = replay(root, shared, sandbox, runner_env)
         result_path = root / "results.json"
