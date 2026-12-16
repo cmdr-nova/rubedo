@@ -2,7 +2,7 @@
   lib,
   stdenv,
   electron,
-  albedo,
+  web,
   makeWrapper,
   makeDesktopItem,
   copyDesktopItems,
@@ -14,7 +14,7 @@
 in
   stdenv.mkDerivation {
     pname = "albedo-desktop";
-    inherit (albedo.tui) version;
+    inherit (web) version;
     src = ../../desktop;
     dontBuild = true;
     nativeBuildInputs =
@@ -67,7 +67,7 @@ in
         mkdir -p "$app"
         cp main.js preload.js titlebar.css package.json "$app/"
         cp ${icon} "$app/icon.png"
-        substituteInPlace "$app/package.json" --replace-fail '"albedo-web"' '"${albedo}/bin/albedo-web"'
+        cp -R ${web} "$app/web"
       ''
       + lib.optionalString stdenv.hostPlatform.isDarwin ''
         codesign --force --sign - --preserve-metadata=entitlements "$bundle"
@@ -78,7 +78,7 @@ in
     dontFixup = stdenv.hostPlatform.isDarwin;
     meta = {
       description = "Desktop workspace for the Albedo coding agent";
-      inherit (albedo.meta) license platforms;
+      inherit (web.meta) license platforms;
       mainProgram = "albedo-desktop";
     };
   }

@@ -50,12 +50,24 @@ Desktop.app** from the profile’s `Applications` directory or run
 `albedo-desktop`. You can also build it with `nix build .#albedo-desktop` and
 open `result/Applications/Albedo Desktop.app`.
 
-The app starts or attaches to your local gateway and opens the same sessions as
-`albedo web`. Boards, theme and notification preferences live in the app’s own
-browser profile. Drag empty space in the tab row to move the window. Popping a
-pane out opens a separate window. Use **Settings…** in the application menu on
-macOS or the File menu on Linux. Quitting leaves your gateway and daemon running
-for other clients.
+The desktop app opens without starting a daemon or gateway. Choose how to
+connect.
+
+- **Remote**. Run `albedo pair` on the computer running Albedo. Paste the
+  invitation link into the desktop app, check the computer ID and choose **pair
+  this app**. The app saves the pairing in its own profile and reconnects over
+  iroh when you open it again.
+- **Local**. Open the address of a running `albedo web` gateway. A loopback-only
+  gateway normally needs just `http://127.0.0.1:4317/`. If sign-in is on, paste
+  the full local link including its key. Run `albedo web --print-url` on that
+  computer to get the direct link. Keep it private.
+
+Use **File → Connect…** (Ctrl+L on Linux or Command+L on macOS) to switch
+connections. Opening a local gateway leaves your saved pairing intact. Boards,
+theme and notification preferences live in the app’s own profile. Drag empty
+space in the tab row to move the window. Pane pop-outs are available through a
+local gateway. Use **Settings…** in the application menu on macOS or the File
+menu on Linux. Quitting leaves the gateway and daemon running.
 
 ## Updating
 

@@ -42,6 +42,11 @@
   } from './versions';
 
   let { client }: { client: Snippet } = $props();
+  const desktop = location.protocol === 'albedo:';
+  const clientName = desktop ? 'this app' : 'this browser';
+  let choosing = $state(
+    desktop && new URLSearchParams(location.search).has('connect'),
+  );
 
   // What this screen shows. The invitation a reload carries lives in
   // invitation.ts and changes with it, except that a refused invitation stays
@@ -92,14 +97,17 @@
     if (hasConnected && !completion) return 'workspace';
     if (waiting) return 'waiting';
     if (linkState === 'connected' && completion) return 'success';
-    if (saved && !problem) return 'connecting';
+    if (saved && !problem && !choosing) return 'connecting';
     return 'setup';
   });
   // Each screen is a face, a short lead, and what to do next, as on an empty
   // board. Faces come from the pools in moods.ts; a waiting screen animates.
   const waving = ['(・ω・)ﾉ', '(・ω・)ﾉ ･', '(・ω・)ﾉ ･･', '(・ω・)ﾉ ･･･'];
   const screens = {
-    setup: { lead: 'pair this browser', face: ['(・ω・)ﾉ'] },
+    setup: {
+      lead: desktop ? 'connect to albedo' : 'pair this browser',
+      face: ['(・ω・)ﾉ'],
+    },
     storage: { lead: 'site storage blocked', face: ['(・_・;)'] },
     inspecting: {
       lead: 'opening invitation',
@@ -236,6 +244,7 @@
   }
 
   function connect(signer: string) {
+    choosing = false;
     disconnect();
     linkState = 'connecting';
     if (!navigator.locks) {
@@ -345,7 +354,7 @@
       if (invitation !== null) void inspect(invitation);
       else {
         if (prepared) void recover(prepared);
-        else if (saved) connect(saved);
+        else if (saved && !choosing) connect(saved);
       }
       storageBlocked = false;
     } catch {
@@ -354,6 +363,7 @@
   }
 
   onMount(() => {
+    if (choosing) history.replaceState(history.state, '', '/');
     start();
 
     function changed(event: StorageEvent) {
@@ -534,7 +544,7 @@
         key.host,
         signer,
         key.sign,
-        browserGrantName(navigator.userAgent),
+        desktop ? 'Albedo Desktop' : browserGrantName(navigator.userAgent),
       );
       return signer;
     } catch (error) {
@@ -667,8 +677,8 @@
   <details class="forget">
     <summary>forget this pairing</summary>
     <p>
-      this browser forgets its pairing and stops connecting. it stays on your
-      computer’s list until you remove it there.
+      {clientName} forgets its pairing and stops connecting. it stays on your computer’s
+      list until you remove it there.
     </p>
     <button
       class="quiet"
@@ -712,7 +722,11 @@
     <li>
       <span class="count" aria-hidden="true">1</span>
       <div>
-        <p class="what">create an invitation on your computer</p>
+        <p class="what">
+          {desktop
+            ? 'run this on the other computer'
+            : 'create an invitation on your computer'}
+        </p>
         <div class="command">
           <code>albedo pair</code>
           <button
@@ -735,11 +749,15 @@
     <li>
       <span class="count" aria-hidden="true">2</span>
       <div>
-        <p class="what">open it in this browser</p>
-        {@render pasteLink()}
-        <p class="hint">
-          on a phone, scan the QR code <code>albedo pair</code> prints
+        <p class="what">
+          {desktop ? 'paste the link here' : 'open it in this browser'}
         </p>
+        {@render pasteLink()}
+        {#if !desktop}
+          <p class="hint">
+            on a phone, scan the QR code <code>albedo pair</code> prints
+          </p>
+        {/if}
       </div>
     </li>
   </ol>
@@ -798,7 +816,7 @@
 
       {#if step === 'review' && target}
         <p class="line">
-          this invitation lets this browser use albedo on {computer(target)}.
+          this invitation lets {clientName} use albedo on {computer(target)}.
         </p>
         <section class="sheet">
           {@render identity(target, false)}
@@ -806,7 +824,7 @@
             check it matches the ID shown where you made the invitation. if you
             didn’t just make one, cancel.
           </p>
-          <h2>this browser will be able to</h2>
+          <h2>{clientName} will be able to</h2>
           <ul class="allows">
             <li>read your sessions and files on {computer(target)}</li>
             <li>start work that runs commands there as you</li>
@@ -821,15 +839,15 @@
           {#if saved}
             <p class="note">
               {#if replaces === 'same'}
-                this browser is already paired with this computer. pairing again
-                replaces that pairing.
+                {clientName} is already paired with this computer. pairing again replaces
+                that pairing.
               {:else if replaces}
-                this browser is paired with a different computer,
+                {clientName} is paired with a different computer,
                 <code>{computerID(replaces)}</code>. pairing here replaces it,
-                and this browser stops using that computer.
+                and {clientName} stops using that computer.
               {:else}
-                this browser is already paired. pairing again replaces that
-                pairing here.
+                {clientName} is already paired. pairing again replaces that pairing
+                here.
               {/if}
             </p>
           {/if}
@@ -838,7 +856,7 @@
         <div class="actions">
           <button class="quiet" onclick={resume}>cancel</button>
           <button onclick={pair}>
-            {problem ? 'try again' : 'pair this browser'}
+            {problem ? 'try again' : `pair ${clientName}`}
           </button>
         </div>
         {#if target.expiresAt}
@@ -852,7 +870,7 @@
         {/if}
       {:else if step === 'storage'}
         <p class="line" role="alert">
-          albedo keeps this browser’s pairing in site storage. allow site
+          albedo keeps {clientName}’s pairing in site storage. allow site
           storage for this site in your browser settings, then try again.
         </p>
         <div class="actions">
@@ -862,8 +880,7 @@
         <p class="line" role="status">reading the invitation…</p>
       {:else if step === 'inspection-failed'}
         <p class="line" role="alert">
-          this browser couldn’t read the invitation. try again, or reload the
-          page.
+          {clientName} couldn’t read the invitation. try again, or reload the page.
         </p>
         <div class="actions">
           <button class="quiet" onclick={resume}>cancel</button>
@@ -873,11 +890,11 @@
         </div>
       {:else if step === 'pairing'}
         <p class="line" role="status">
-          asking {computer(target)} to add this browser…
+          asking {computer(target)} to add {clientName}…
         </p>
       {:else if step === 'success' && completion}
         <p class="line">
-          this browser can use albedo on {computer(completion)} and reconnects on
+          {clientName} can use albedo on {computer(completion)} and reconnects on
           its own next time.
         </p>
         <section class="sheet slim">
@@ -910,14 +927,14 @@
         </div>
       {:else if step === 'revoked'}
         <p class="line">
-          this browser was removed from your computer’s paired apps. pair again
-          to keep using albedo here.
+          {clientName} was removed from your computer’s paired apps. pair again to
+          keep using albedo here.
         </p>
         <section class="sheet">{@render steps()}</section>
       {:else if step === 'invalid-pairing'}
         <p class="line">
-          the pairing saved in this browser is missing or damaged. pair again to
-          keep using albedo here.
+          the pairing saved in {clientName} is missing or damaged. pair again to keep
+          using albedo here.
         </p>
         <section class="sheet">{@render steps()}</section>
       {:else if step === 'waiting'}
@@ -929,11 +946,11 @@
         <p class="line" role="status">
           {#if offline}
             check that albedo is running there and that this device is online.
-            this browser keeps trying.
+            {clientName} keeps trying.
           {:else if otherVersion}
             this page and albedo on {computer(completion)} are different versions,
             so they can’t connect. reload this page. if this stays, update albedo
-            on that computer. this browser keeps trying.
+            on that computer. {clientName} keeps trying.
           {:else if completion}
             opening albedo on {computer(completion)}…
           {:else}
@@ -956,8 +973,12 @@
         {/if}
       {:else}
         <p class="line">
-          albedo runs on your own computer. pair this browser to use it from
-          here.
+          {#if desktop}
+            pair with another computer over iroh.
+          {:else}
+            albedo runs on your own computer. pair this browser to use it from
+            here.
+          {/if}
         </p>
         {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
         <section class="sheet">{@render steps()}</section>
@@ -966,10 +987,34 @@
             <button onclick={resume}>reconnect</button>
           </div>
         {/if}
-        <p class="fine">
-          anyone using a paired browser can run commands on your computer. pair
-          only browsers you trust.
-        </p>
+        {#if desktop}
+          <section class="sheet">
+            <label class="what" for="gateway-url">
+              or open a running local gateway
+            </label>
+            <form
+              class="paste"
+              data-local-gateway
+              onsubmit={(event) => event.preventDefault()}
+            >
+              <input
+                id="gateway-url"
+                name="address"
+                type="url"
+                value="http://127.0.0.1:4317/"
+                required
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button>open</button>
+            </form>
+          </section>
+        {:else}
+          <p class="fine">
+            anyone using a paired browser can run commands on your computer.
+            pair only browsers you trust.
+          </p>
+        {/if}
       {/if}
       {#if saved && !accepting && invitation === null}
         {@render disconnectControl()}

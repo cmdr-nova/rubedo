@@ -43,3 +43,12 @@ window.addEventListener('DOMContentLoaded', () => {
     document.querySelector('[data-settings-toggle]')?.click(),
   );
 });
+
+if (location.protocol === 'albedo:') {
+  document.addEventListener('submit', (event) => {
+    if (event.isTrusted && event.target.matches('form[data-local-gateway]')) {
+      event.preventDefault();
+      ipcRenderer.send('open-local', new FormData(event.target).get('address'));
+    }
+  });
+}

@@ -47,11 +47,11 @@ On Linux or Apple Silicon macOS, enable the app in your home configuration.
 programs.albedo.desktop.enable = true;
 ```
 
-After activation, open **Albedo Desktop** or run `albedo-desktop`. The app
-[starts or reuses the local gateway](web.md#open-the-desktop-app). You can
-enable the desktop app independently of the terminal client and login services.
-It defaults to off. Set `programs.albedo.desktop.package` to override this
-flake's `albedo-desktop` package.
+After activation, open **Albedo Desktop** or run `albedo-desktop`.
+[Pair with another computer or open a running local gateway](web.md#open-the-desktop-app).
+The desktop app runs independently of the terminal client and login services. It
+defaults to off. Set `programs.albedo.desktop.package` to override this flake's
+`albedo-desktop` package.
 
 ## Build with extra extensions
 

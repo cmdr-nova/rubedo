@@ -47,3 +47,17 @@ html[data-desktop] .phone > header {
 html[data-desktop] .phone > header button {
   app-region: no-drag;
 }
+
+/* Pairing has no workspace toolbar. Keep its controls below the drag strip. */
+html[data-desktop] .gate {
+  margin-top: env(titlebar-area-height, 44px);
+  height: calc(100dvh - env(titlebar-area-height, 44px));
+}
+html[data-desktop] .gate::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 auto;
+  height: env(titlebar-area-height, 44px);
+  background: var(--rail);
+  app-region: drag;
+}

@@ -6,13 +6,21 @@ with the [terminal client](tui.md).
 
 ## Desktop app
 
-The optional [desktop package](../nix/packages/desktop.nix) launches the
-[Electron main process](../desktop/main.js) with its matching gateway CLI.
-`albedo web --print-url` prints one direct listener URL after the listener
-proves it owns the manifest, including for a keyless gateway. The desktop
-process uses it to load the workspace and leaves gateway lifecycle with the CLI.
-See [open the desktop app](../docs/web.md#open-the-desktop-app) for
-installation.
+The [desktop package](../nix/packages/desktop.nix) bundles the
+[static web build](../nix/packages/web.nix). The
+[Electron main process](../desktop/main.js) serves it at `albedo://desktop/`
+without a listener, CLI or daemon. Keep that secure origin stable across
+upgrades so the [pairing key](../web/src/lib/pairing-key.ts) stays available.
+Apply the [generated headers](../web/scripts/site-policy.mjs) to the bundled
+pages, including the separate sandbox for `/artifact-frame/`.
+
+[Pairing.svelte](../web/src/lib/Pairing.svelte) reconnects over iroh unless
+**File → Connect…** asks it to show the connection choices. Only the bundled
+main page can submit a loopback HTTP gateway URL through the
+[preload](../desktop/preload.js). The app never starts a gateway or reads its
+key from disk. The [gateway](../cli/internal/webui/server.go) decides whether to
+require sign-in. Opening a gateway keeps the saved pairing. See
+[open the desktop app](../docs/web.md#open-the-desktop-app).
 
 The [isolated preload](../desktop/preload.js) marks the main window for the
 [title-bar styles](../desktop/titlebar.css). Reserve the native window controls
@@ -23,10 +31,10 @@ to the [full-screen chat](../web/src/lib/FocusChat.svelte) with
 `.focus[role='dialog']`. The docked chat is a region, and xterm adds `.focus` to
 the terminal when it receives keyboard focus.
 
-The main process allows the client's named pane pop-outs at the workspace
-origin, gives them regular framed windows, and hands external HTTP and HTTPS
-links to the system browser. Keep Electron and Node APIs out of the page and its
-artifact frames.
+The main process allows named pane pop-outs only at the selected gateway origin.
+[Paired workspaces](../web/src/lib/popouts.svelte.ts) use one window. Hand
+external HTTP and HTTPS links to the system browser. Keep Electron and Node APIs
+out of the page and its artifact frames.
 
 ## Server and authentication
 
@@ -118,7 +126,8 @@ A sign-in link goes only to a listener that proves it is the recorded gateway.
 [`printRunningWebLinks`](../cli/internal/cli/web_background.go) verifies that
 proof before reading `web-key` or opening a browser during attach, new start,
 and service paths. A foreground gateway passes that check even though the CLI
-does not replace it.
+does not replace it. With `albedo web --print-url`, the CLI checks the proof
+even for a keyless gateway and prints only the direct listener URL.
 
 `printWebLinks` sends the challenge through the public origin, the tailnet name,
 and each network address concurrently within the identity client's two-second

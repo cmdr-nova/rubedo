@@ -5,22 +5,91 @@ const {
   ipcMain,
   Menu,
   nativeTheme,
+  net,
+  protocol,
   session,
   shell,
 } = require('electron');
-const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const { promisify } = require('node:util');
+const { pathToFileURL } = require('node:url');
 
 const mac = process.platform === 'darwin';
 const icon = path.join(__dirname, 'icon.png');
-const run = promisify(execFile);
 const titlebar = fs.readFileSync(path.join(__dirname, 'titlebar.css'), 'utf8');
 app.setName('Albedo Desktop');
 app.enableSandbox();
 if (process.env.ALBEDO_HOME) {
   app.setPath('userData', path.resolve(process.env.ALBEDO_HOME, 'desktop'));
+}
+
+// A stable, secure origin keeps the pairing key across app upgrades without
+// opening a listening socket. Node reports "null" for custom URL origins.
+const site = 'albedo://desktop/';
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'albedo',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+    },
+  },
+]);
+
+function bundled(url) {
+  return (
+    url.protocol === 'albedo:' &&
+    url.host === 'desktop' &&
+    !url.username &&
+    !url.password
+  );
+}
+
+function serveClient() {
+  const root = path.join(__dirname, 'web');
+  // Apply the web build's static host policy, including the separate sandbox
+  // for the artifact document. A more specific rule can remove a header.
+  const rules = new Map();
+  let rule;
+  for (const line of fs
+    .readFileSync(path.join(root, '_headers'), 'utf8')
+    .split('\n')) {
+    if (!line) continue;
+    if (!line.startsWith(' ')) {
+      rule = [];
+      rules.set(line, rule);
+    } else {
+      rule.push(line.trim());
+    }
+  }
+  protocol.handle('albedo', async (request) => {
+    const url = new URL(request.url);
+    const route = url.pathname;
+    if (
+      !bundled(url) ||
+      request.method !== 'GET' ||
+      !/^\/(?:artifact-frame\/|assets\/[\w.-]+|[\w-]+\.(?:png|json))?$/.test(
+        route,
+      )
+    )
+      return new Response(null, { status: 404 });
+    const file = route.endsWith('/') ? route + 'index.html' : route;
+    const response = await net.fetch(pathToFileURL(path.join(root, file)).href);
+    const headers = new Headers(response.headers);
+    for (const line of [
+      ...rules.get('/*'),
+      ...(rules.get(route.startsWith('/assets/') ? '/assets/*' : route) ?? []),
+    ]) {
+      if (line.startsWith('! ')) headers.delete(line.slice(2));
+      else {
+        const colon = line.indexOf(':');
+        headers.set(line.slice(0, colon), line.slice(colon + 1));
+      }
+    }
+    return new Response(response.body, { headers, status: response.status });
+  });
 }
 
 let workspace;
@@ -32,7 +101,7 @@ function workspacePage(address) {
   const url = URL.parse(address);
   return (
     url &&
-    url.origin === origin &&
+    (origin ? url.origin === origin : bundled(url)) &&
     url.pathname === '/' &&
     !url.username &&
     !url.password
@@ -48,6 +117,7 @@ function protect(contents) {
   contents.setWindowOpenHandler(({ url, frameName }) => {
     const target = URL.parse(url);
     if (
+      origin &&
       workspacePage(url) &&
       target.searchParams.has('pop') &&
       frameName.startsWith('albedo:')
@@ -102,21 +172,7 @@ function windowSize() {
 }
 
 async function launch() {
-  const { gateway } = require('./package.json');
-  const { stdout } = await run(gateway, ['--print-url'], {
-    timeout: 90000,
-    env: { ...process.env, ALBEDO_NO_BROWSER: '1' },
-  });
-  if (quitting) return;
-  const url = new URL(stdout.trim());
-  if (
-    url.protocol !== 'http:' ||
-    url.username ||
-    url.password ||
-    url.pathname !== '/'
-  )
-    throw new Error('Unexpected gateway address');
-  origin = url.origin;
+  origin = undefined;
   const size = windowSize();
   const win = new BrowserWindow({
     width: size.width,
@@ -172,7 +228,7 @@ async function launch() {
     win.show();
   });
   try {
-    await win.loadURL(url.href);
+    await win.loadURL(site);
   } catch (error) {
     if (win.isDestroyed()) return;
     win.destroy();
@@ -191,12 +247,10 @@ function showWorkspace() {
     opening = launch()
       .catch(async () => {
         if (quitting) return;
-        // A launch error can contain the sign-in URL. Keep it out of dialogs and logs.
         const { response } = await dialog.showMessageBox({
           type: 'error',
           message: 'Albedo could not open the workspace',
-          detail:
-            'Run albedo web --no-open in a terminal to check the gateway, then try again.',
+          detail: 'Check the Albedo Desktop installation and try again.',
           buttons: ['Try Again', 'Quit'],
           cancelId: 1,
         });
@@ -225,6 +279,7 @@ else {
     if (!mac && !opening) app.quit();
   });
   app.whenReady().then(() => {
+    serveClient();
     const permissions = new Set([
       'notifications',
       'clipboard-sanitized-write',
@@ -232,7 +287,7 @@ else {
     ]);
     session.defaultSession.setPermissionCheckHandler(
       (contents, permission, requester, details) => {
-        if (!origin || URL.parse(requester)?.origin !== origin) return false;
+        if (!workspacePage(requester)) return false;
         // Chromium also checks notifications without a document, by origin.
         if (!contents) return permission === 'notifications';
         return Boolean(
@@ -278,6 +333,51 @@ else {
         workspacePage(event.senderFrame.url)
       );
     }
+    ipcMain.on('open-local', async (event, address) => {
+      if (origin || !fromWorkspace(event) || typeof address !== 'string')
+        return;
+      const url = URL.parse(address);
+      const win = workspace;
+      if (
+        !url ||
+        url.protocol !== 'http:' ||
+        !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ||
+        url.username ||
+        url.password ||
+        url.pathname !== '/' ||
+        url.hash ||
+        (url.search && !/^\?key=[0-9a-f]{48}$/.test(url.search))
+      ) {
+        return dialog.showMessageBox(win, {
+          message: 'Enter a local Albedo web address',
+          detail:
+            'Use the loopback URL from albedo web. For a remote computer, paste its invitation link instead.',
+        });
+      }
+      origin = url.origin;
+      try {
+        // Exchange a pasted sign-in link for the gateway cookie without
+        // putting the key in navigation history or failed-load diagnostics.
+        if (url.search) {
+          const response = await net.fetch(url.href, {
+            signal: AbortSignal.timeout(5000),
+          });
+          await response.body?.cancel();
+          if (!response.ok) throw new Error('Sign-in failed');
+          if (win.isDestroyed() || origin !== url.origin) return;
+        }
+        await win.loadURL(url.origin);
+      } catch {
+        if (win.isDestroyed() || origin !== url.origin) return;
+        origin = undefined;
+        await win.loadURL(site + '?connect');
+        await dialog.showMessageBox(win, {
+          message: 'Could not open the local gateway',
+          detail:
+            'Check that albedo web is running. If it requires sign-in, paste its full local sign-in link.',
+        });
+      }
+    });
     ipcMain.on('appearance', (event, color, symbolColor) => {
       if (
         mac ||
@@ -322,6 +422,19 @@ else {
         {
           label: 'File',
           submenu: [
+            {
+              label: 'Connect…',
+              accelerator: 'CmdOrCtrl+L',
+              async click() {
+                await showWorkspace();
+                if (!workspace) return;
+                for (const win of BrowserWindow.getAllWindows()) {
+                  if (win !== workspace) win.close();
+                }
+                origin = undefined;
+                await workspace.loadURL(site + '?connect');
+              },
+            },
             ...(mac ? [] : [settings]),
             { role: 'close' },
             ...(mac ? [] : [{ role: 'quit' }]),
