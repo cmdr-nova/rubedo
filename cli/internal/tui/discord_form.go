@@ -4,7 +4,6 @@ import (
 	"errors"
 	"regexp"
 	"strings"
-	"unicode/utf8"
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
@@ -295,7 +294,7 @@ func (f *discordPersonForm) person() (id, name string, err error) {
 	switch {
 	case !discordUserID.MatchString(id):
 		return "", "", errors.New("user ID: 17–20 digits (Developer Mode → right-click them → Copy User ID)")
-	case utf8.RuneCountInString(name) > 64:
+	case len([]rune(name)) > 64:
 		return "", "", errors.New("name: at most 64 characters")
 	}
 	return id, name, nil
@@ -321,7 +320,7 @@ func (f *discordPersonForm) footer(render chrome.FooterRenderer, width int) stri
 }
 
 func validDiscordName(name string) bool {
-	n := utf8.RuneCountInString(name)
+	n := len([]rune(name))
 	return n >= 1 && n <= 64
 }
 

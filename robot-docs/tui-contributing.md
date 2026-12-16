@@ -130,8 +130,10 @@ closes.
 
 Measure text in terminal cells with `ansi.StringWidth` or `lipgloss.Width`,
 never `len` or a rune count, because styled text, wide characters, and emoji
-differ. In Lip Gloss v2, `Style.Width(n)` sets the whole block, padding and
-border included. Do not subtract the frame again. Handle a zero-size first
+differ. The `forbidigo` rule in [`cli/.golangci.yml`](../cli/.golangci.yml)
+forbids `utf8.RuneCountInString` in `internal/tui`, `internal/terminalui`, and
+`internal/cli`. In Lip Gloss v2, `Style.Width(n)` sets the whole block, padding
+and border included. Do not subtract the frame again. Handle a zero-size first
 resize and very small terminals without panicking.
 
 Split panes with Bloom's `flex.Split`, as the

@@ -190,6 +190,11 @@ linters:
       forbid:
         - pattern: '^any$'
           msg: 'avoid untyped any outside documented JSON payload boundaries'
+        - pattern: '^utf8\.RuneCountInString$'
+          msg:
+            'measure terminal cell width with ansi.StringWidth or
+            lipgloss.Width; if counting runes for cursor/validation, use
+            len([]rune(...)) or document with nolint'
     gocognit:
       min-complexity: 20
     gocritic:
@@ -263,7 +268,7 @@ linters:
           - forcetypeassert
           - gocognit
           - gocyclo
-      - path-except: '(^|/)internal/(tui|cli)/'
+      - path-except: '(^|/)internal/(tui|terminalui|cli)/'
         linters:
           - forbidigo
 

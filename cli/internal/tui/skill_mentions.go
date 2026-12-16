@@ -1,9 +1,6 @@
 package tui
 
-import (
-	"strings"
-	"unicode/utf8"
-)
+import "strings"
 
 type skillMention struct {
 	prefix     string
@@ -128,19 +125,27 @@ func (m *ChatModel) composerCursor() int {
 	lines := strings.Split(m.TextArea.Value(), "\n")
 	cursor := m.TextArea.Column()
 	for _, line := range lines[:min(m.TextArea.Line(), len(lines))] {
-		cursor += utf8.RuneCountInString(line) + 1
+		cursor += len([]rune(line)) + 1
 	}
 	return cursor
 }
 
 func (m *ChatModel) replaceComposer(text string, cursor int) {
 	m.TextArea.SetValue(text)
-	prefix := string([]rune(text)[:max(0, min(cursor, utf8.RuneCountInString(text)))])
-	row := strings.Count(prefix, "\n")
+	runes := []rune(text)
+	prefix := runes[:max(0, min(cursor, len(runes)))]
+	row, column := 0, 0
+	for _, r := range prefix {
+		if r == '\n' {
+			row++
+			column = 0
+		} else {
+			column++
+		}
+	}
 	m.TextArea.MoveToBegin()
 	for m.TextArea.Line() < row {
 		m.TextArea.CursorDown()
 	}
-	column := prefix[strings.LastIndex(prefix, "\n")+1:]
-	m.TextArea.SetCursorColumn(utf8.RuneCountInString(column))
+	m.TextArea.SetCursorColumn(column)
 }

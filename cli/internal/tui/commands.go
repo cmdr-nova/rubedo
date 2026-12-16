@@ -3,7 +3,6 @@ package tui
 import (
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"albedo/cli/internal/daemon"
 
@@ -205,7 +204,7 @@ func (m *CommandMenuModel) OnKey(msg tea.KeyPressMsg, input string, cursor int, 
 		if mention.end == len(runes) {
 			name += " "
 		}
-		replace(string(runes[:mention.start])+name+string(runes[mention.end:]), mention.start+utf8.RuneCountInString(name))
+		replace(string(runes[:mention.start])+name+string(runes[mention.end:]), mention.start+len([]rune(name)))
 		return true
 	}
 
@@ -221,7 +220,7 @@ func (m *CommandMenuModel) OnKey(msg tea.KeyPressMsg, input string, cursor int, 
 			m.Selected = idx + 1
 		}
 	case "tab":
-		replace(matches[idx].Name, utf8.RuneCountInString(matches[idx].Name))
+		replace(matches[idx].Name, len([]rune(matches[idx].Name)))
 	case "enter":
 		submit(matches[idx].Name)
 	default:
