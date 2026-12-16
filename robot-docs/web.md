@@ -18,10 +18,15 @@ The [isolated preload](../desktop/preload.js) marks the main window for the
 [title-bar styles](../desktop/titlebar.css). Reserve the native window controls
 using the overlay geometry, scope `.start` and `.end` title-bar padding to
 direct children of `.topbar` so global styles do not reach menus or dialogs, and
-keep buttons and board tabs outside the drag region. The main process allows the
-client's named pane pop-outs at the workspace origin, gives them regular framed
-windows, and hands external HTTP and HTTPS links to the system browser. Keep
-Electron and Node APIs out of the page and its artifact frames.
+keep buttons and board tabs outside the drag region. Apply the top offset only
+to the [full-screen chat](../web/src/lib/FocusChat.svelte) with
+`.focus[role='dialog']`. The docked chat is a region, and xterm adds `.focus` to
+the terminal when it receives keyboard focus.
+
+The main process allows the client's named pane pop-outs at the workspace
+origin, gives them regular framed windows, and hands external HTTP and HTTPS
+links to the system browser. Keep Electron and Node APIs out of the page and its
+artifact frames.
 
 ## Server and authentication
 

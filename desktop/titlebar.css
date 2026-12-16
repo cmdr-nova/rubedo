@@ -35,7 +35,7 @@ html[data-desktop] .phone:not(:has(> header))::before {
   background: var(--surface);
   app-region: drag;
 }
-html[data-desktop] .focus:not(.docked) {
+html[data-desktop] .focus[role='dialog'] {
   top: env(titlebar-area-height, 0px);
 }
 
