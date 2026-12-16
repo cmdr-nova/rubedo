@@ -20,7 +20,15 @@ _NOQA_RE = re.compile(
 )
 _AL_CODE_RE = re.compile(r"^AL\d{3}$")
 _REASON_REQUIRED_CODES = frozenset({"BLE001", "S110", "S112", "S603", "AL010", "AL027"})
+_TEST_SLEEP_REASON_CODES = frozenset({"AL030"})
+_TEST_SLEEP_TRACKED_CODES = frozenset({"AL028", "AL030"})
 _NOQA_REASON_RE = re.compile(r"^\s+--\s+\S")
+
+
+def _is_tracked_al_code(code: str, tracked_codes: frozenset[str] | None) -> bool:
+    if tracked_codes is not None:
+        return code in tracked_codes
+    return _AL_CODE_RE.match(code) is not None
 
 
 @dataclass(frozen=True)
@@ -33,6 +41,9 @@ class Finding:
 
 def _parse_suppressions(
     source: str,
+    *,
+    reason_required: frozenset[str] = _REASON_REQUIRED_CODES,
+    tracked_codes: frozenset[str] | None = None,
 ) -> tuple[dict[int, list[tuple[str, int]]], list[Finding]]:
     """Return ALxxx noqa directives by line and AL028 findings for missing reasons."""
     suppressions: dict[int, list[tuple[str, int]]] = defaultdict(list)
@@ -48,7 +59,7 @@ def _parse_suppressions(
         line = token.start[0]
         column = token.start[1] + match.start() + 1
         required = list(
-            dict.fromkeys(code for code in codes if code in _REASON_REQUIRED_CODES)
+            dict.fromkeys(code for code in codes if code in reason_required)
         )
         if required and _NOQA_REASON_RE.match(token.string[match.end() :]) is None:
             missing_reasons.append(
@@ -61,13 +72,23 @@ def _parse_suppressions(
                 )
             )
         for code in codes:
-            if _AL_CODE_RE.match(code):
+            if _is_tracked_al_code(code, tracked_codes):
                 suppressions[line].append((code, column))
     return suppressions, missing_reasons
 
 
-def _apply_suppressions(source: str, findings: list[Finding]) -> list[Finding]:
-    suppressions, missing_reasons = _parse_suppressions(source)
+def _apply_suppressions(
+    source: str,
+    findings: list[Finding],
+    *,
+    reason_required: frozenset[str] = _REASON_REQUIRED_CODES,
+    tracked_codes: frozenset[str] | None = None,
+) -> list[Finding]:
+    suppressions, missing_reasons = _parse_suppressions(
+        source,
+        reason_required=reason_required,
+        tracked_codes=tracked_codes,
+    )
     if not suppressions:
         return [*findings, *missing_reasons]
     used: set[tuple[int, str]] = set()
@@ -997,10 +1018,46 @@ _PYTEST_FIXTURE_MODULES = frozenset({"pytest", "_pytest.fixtures"})
 _PYTEST_FIXTURE_ATTRS = frozenset({"fixture", "yield_fixture"})
 
 
+def _is_sleep_policy_path(path: Path, *, root: Path = ROOT) -> bool:
+    parts = path.relative_to(root).parts
+    return (
+        parts[:1] == ("e2e",)
+        or parts[:2] == ("test", "harness")
+        or (len(parts) >= 3 and parts[0] == "extensions" and parts[2] == "e2e")
+    )
+
+
+def _check_test_policy_call(
+    node: ast.Call,
+    resolve: _Resolver,
+    report: _Reporter,
+    *,
+    check_sleep: bool,
+) -> None:
+    target = resolve(node.func)
+    if target in _PYTEST_FIXTURE_NAMES:
+        report(
+            node,
+            "AL029",
+            "Do not define pytest fixtures; keep test setup in explicit "
+            "context managers or *_support.py helpers.",
+        )
+    elif check_sleep and target == "time.sleep":
+        report(
+            node,
+            "AL030",
+            "Wait on events or conditions instead of time.sleep() in tests, "
+            "or explain an intentional polling/pacing sleep with "
+            "# noqa: AL030 -- <reason>.",
+        )
+
+
 def _check_test_policy_node(
     node: ast.AST,
     resolve: _Resolver,
     report: _Reporter,
+    *,
+    check_sleep: bool,
 ) -> None:
     if (
         isinstance(node, ast.ImportFrom)
@@ -1026,13 +1083,8 @@ def _check_test_policy_node(
                     "Do not define pytest fixtures; keep test setup in explicit "
                     "context managers or *_support.py helpers.",
                 )
-    elif isinstance(node, ast.Call) and resolve(node.func) in _PYTEST_FIXTURE_NAMES:
-        report(
-            node,
-            "AL029",
-            "Do not define pytest fixtures; keep test setup in explicit "
-            "context managers or *_support.py helpers.",
-        )
+    elif isinstance(node, ast.Call):
+        _check_test_policy_call(node, resolve, report, check_sleep=check_sleep)
 
 
 def check_test_policy(
@@ -1040,6 +1092,7 @@ def check_test_policy(
     *,
     path: Path | None = None,
     module: str | None = None,
+    check_sleep: bool = True,
 ) -> list[Finding]:
     """Check repository test-suite conventions without production typing rules."""
     findings: list[Finding] = []
@@ -1064,7 +1117,14 @@ def check_test_policy(
         findings.append(Finding(node.lineno, node.col_offset + 1, code, message))
 
     for node in ast.walk(tree):
-        _check_test_policy_node(node, scopes.resolve, report)
+        _check_test_policy_node(node, scopes.resolve, report, check_sleep=check_sleep)
+    if check_sleep:
+        findings = _apply_suppressions(
+            source,
+            findings,
+            reason_required=_TEST_SLEEP_REASON_CODES,
+            tracked_codes=_TEST_SLEEP_TRACKED_CODES,
+        )
     return sorted(findings, key=lambda finding: (finding.line, finding.column))
 
 
@@ -1115,7 +1175,10 @@ def _check_test_policy_files(root: Path = ROOT) -> bool:
         source = path.read_text(encoding="utf-8")
         try:
             findings = check_test_policy(
-                source, path=path, module=_module_name(path, root=root)
+                source,
+                path=path,
+                module=_module_name(path, root=root),
+                check_sleep=_is_sleep_policy_path(path, root=root),
             )
         except SyntaxError as error:
             print(f"{path.relative_to(root)}:{error.lineno}: {error.msg}")

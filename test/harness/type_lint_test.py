@@ -1,4 +1,4 @@
-"""Tests for Albedo's Python AST convention linter (AL000-AL029)."""
+"""Tests for Albedo's Python AST convention linter (AL000-AL030)."""
 
 import sys
 from pathlib import Path
@@ -709,6 +709,62 @@ def test_high_risk_noqa_requires_reason_al028(source: str, codes: list[str]) -> 
 )
 def test_rejects_pytest_fixtures_al029(source: str, codes: list[str]) -> None:
     assert [item.code for item in check_test_policy(source)] == codes
+
+
+@pytest.mark.parametrize(
+    "source,codes",
+    [
+        ("import time\ntime.sleep(0.1)\n", ["AL030"]),
+        ("import time as t\nt.sleep(0.1)\n", ["AL030"]),
+        ("from time import sleep\nsleep(0.1)\n", ["AL030"]),
+        ("from time import sleep as s\ns(0.1)\n", ["AL030"]),
+        ("import time\ntime.sleep(0.1)  # noqa: AL030\n", ["AL028"]),
+        ("import time\ntime.sleep(0.1)  # noqa: AL030 --   \n", ["AL028"]),
+        ("import time\ntime.sleep(0.1)  # noqa: AL030, AL028\n", ["AL000", "AL028"]),
+        ("x = 1  # noqa: AL030 -- unused\n", ["AL000"]),
+        ("import time\ntime.sleep(0.1)  # noqa: AL030 -- poll interval\n", []),
+        ("from time import sleep as s\ns(0.1)  # noqa: AL030 -- poll interval\n", []),
+        ("def sleep(seconds: float) -> None:\n    pass\nsleep(0.1)\n", []),
+        ("import asyncio\nasync def f() -> None:\n    await asyncio.sleep(0.1)\n", []),
+    ],
+)
+def test_rejects_unreasoned_time_sleep_al030(source: str, codes: list[str]) -> None:
+    assert [item.code for item in check_test_policy(source)] == codes
+
+
+def test_sleep_policy_scopes_to_test_suites(tmp_path: Path) -> None:
+    e2e_test = tmp_path / "e2e" / "sample_test.py"
+    e2e_test.parent.mkdir(parents=True)
+    e2e_test.write_text("import time\ntime.sleep(0.1)\n", encoding="utf-8")
+
+    harness_test = tmp_path / "test" / "harness" / "sample_test.py"
+    harness_test.parent.mkdir(parents=True)
+    harness_test.write_text(
+        "import time\ntime.sleep(0.1)  # noqa: AL030 -- poll interval\n",
+        encoding="utf-8",
+    )
+
+    ext_test = tmp_path / "extensions" / "demo" / "e2e" / "demo_test.py"
+    ext_test.parent.mkdir(parents=True)
+    ext_test.write_text(
+        "from time import sleep as s\ns(0.1)  # noqa: AL030 -- poll interval\n",
+        encoding="utf-8",
+    )
+
+    manual_probe = tmp_path / "test" / "manual" / "probe.py"
+    manual_probe.parent.mkdir(parents=True)
+    manual_probe.write_text("import time\ntime.sleep(1)\n", encoding="utf-8")
+
+    perf_bench = tmp_path / "perf" / "bench.py"
+    perf_bench.parent.mkdir(parents=True)
+    perf_bench.write_text("import time\ntime.sleep(1)\n", encoding="utf-8")
+
+    assert lint_types._check_test_policy_files(tmp_path) is True
+    e2e_test.write_text(
+        "import time\ntime.sleep(0.1)  # noqa: AL030 -- poll interval\n",
+        encoding="utf-8",
+    )
+    assert lint_types._check_test_policy_files(tmp_path) is False
 
 
 def test_rejects_conftest_and_scans_test_roots(tmp_path: Path) -> None:
