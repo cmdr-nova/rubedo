@@ -78,9 +78,8 @@ pub fn keep(
     Error(Nil) -> {
       // Killed, the keeper takes a half-started tree down with its link
       // instead of bringing the port up after the caller moved on.
-      process.unlink(keeper)
       let monitor = process.monitor(keeper)
-      process.kill(keeper)
+      albedo_process.unlink_and_kill(keeper)
       process.new_selector()
       |> process.select_specific_monitor(monitor, fn(_) { Nil })
       |> process.selector_receive_forever

@@ -224,6 +224,7 @@ fn alone(
     }
     Ok(None) -> Error("the process using the home's database exited")
     Error(Nil) -> {
+      // nolint: albedo_process_kill -- Kills unlinked migration worker after deadline.
       process.kill(worker)
       exited()
       Error(

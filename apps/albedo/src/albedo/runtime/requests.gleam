@@ -122,6 +122,7 @@ fn withdraw_observation(
     )
   case active {
     Ok(#(worker_ticket, work)) -> {
+      // nolint: albedo_process_kill -- Kills unlinked request worker on cancellation.
       process.kill(work.pid)
       runtime_state.State(..state, cancelled: [
         #(ticket, worker_ticket),
@@ -274,7 +275,10 @@ fn cancel_active_generation(
     // Once a launch is running, let it report a verified handle.
     // Settlement discards the generation and retires that handle.
     True, Some(runtime_state.BootKernel(..)) -> Nil
-    True, _ -> process.kill(work.pid)
+    True, _ -> {
+      // nolint: albedo_process_kill -- Kills unlinked request worker when generation is discarded.
+      process.kill(work.pid)
+    }
     False, _ -> Nil
   }
   runtime_state.State(

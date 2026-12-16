@@ -1219,7 +1219,10 @@ fn start_background(ticket: Ticket, row: SlotRow, run: fn() -> Nil) -> Nil {
   }
   case replace(ticket, row, running) {
     True -> process.send(process.unsafely_create_subject(worker, tag), Nil)
-    False -> process.kill(worker)
+    False -> {
+      // nolint: albedo_process_kill -- Kills unlinked recovery worker that lost slot claim.
+      process.kill(worker)
+    }
   }
 }
 

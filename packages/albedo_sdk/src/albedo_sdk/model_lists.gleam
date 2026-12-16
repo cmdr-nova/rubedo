@@ -382,6 +382,7 @@ fn bounded(fetch: Fetch) -> Result(List(String), String) {
   case answer {
     Ok(answer) -> answer
     Error(Nil) -> {
+      // nolint: albedo_process_kill -- Kills unlinked model list fetch worker after deadline.
       process.kill(worker)
       Error("the model list fetch timed out")
     }

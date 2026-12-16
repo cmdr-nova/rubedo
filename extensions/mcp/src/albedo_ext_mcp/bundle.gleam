@@ -888,6 +888,7 @@ fn timed_dispatch(
       result
     }
     Error(Nil) -> {
+      // nolint: albedo_process_kill -- Kills unlinked bundle call worker after deadline.
       process.kill(worker)
       let _down =
         process.new_selector()

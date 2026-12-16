@@ -277,6 +277,7 @@ pub fn close(endpoint: Endpoint) -> Nil {
   case process.selector_receive(down, albedo_clock.delay_ms(close_ms)) {
     Ok(Nil) -> Nil
     Error(Nil) -> {
+      // nolint: albedo_process_kill -- Kills unlinked MCP client process after close timeout.
       process.kill(pid)
       case process.selector_receive(down, albedo_clock.delay_ms(close_ms)) {
         Ok(Nil) -> Nil

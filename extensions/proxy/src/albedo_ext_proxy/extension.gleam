@@ -905,7 +905,10 @@ fn start_stream(
         False
       })
     case process.selector_receive_forever(selector) {
-      True -> process.kill(worker)
+      True -> {
+        // nolint: albedo_process_kill -- Unlinked monitor kills proxy stream worker after sink exits.
+        process.kill(worker)
+      }
       False -> Nil
     }
   })

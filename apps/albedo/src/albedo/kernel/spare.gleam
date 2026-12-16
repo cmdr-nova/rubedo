@@ -725,6 +725,7 @@ fn zygote_holder(owner: Pid, modules: List(String)) -> Pid {
       pid
     }
     Error(Nil) -> {
+      // nolint: albedo_process_kill -- Kills unlinked zygote holder that lost registration race.
       process.kill(pid)
       case native.whereis_pid(zygote_name()) {
         None -> zygote_holder(owner, modules)

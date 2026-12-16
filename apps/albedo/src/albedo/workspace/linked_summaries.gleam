@@ -100,6 +100,7 @@ fn run_all(
     collect(answers, watched, list.length(tasks), deadline, dict.new())
   // A guardian still running holds a helper past the deadline: killing it
   // kills its linked helpers. One that already finished ignores the kill.
+  // nolint: albedo_process_kill -- Kills unlinked guardian process after deadline.
   process.kill(guardian)
   process.demonitor_process(watched)
   list.index_map(tasks, fn(task, index) { #(index, task.0) })
@@ -226,6 +227,9 @@ fn watch(
         }
         _, _ -> watch(selector, helpers, answers)
       }
-    CallerGone -> process.kill(process.self())
+    CallerGone -> {
+      // nolint: albedo_process_kill -- Self-kill propagates exit to linked summary helpers.
+      process.kill(process.self())
+    }
   }
 }

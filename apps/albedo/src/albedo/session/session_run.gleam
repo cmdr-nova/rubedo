@@ -464,8 +464,7 @@ fn await_stream(
 
 fn abandon(helper: process.Pid) -> StreamReply {
   // Unlink before killing so the helper's forced exit cannot kill its worker.
-  process.unlink(helper)
-  process.kill(helper)
+  albedo_process.unlink_and_kill(helper)
   #(Error(types.Cancelled), ServedCall(None, None))
 }
 
@@ -866,7 +865,10 @@ fn run_supervised(
       turn.cancel_call(helper, stop)
       case process.receive(answer, 2000) {
         Ok(Done(_)) -> Nil
-        _ -> process.kill(helper)
+        _ -> {
+          // nolint: albedo_process_kill -- Kills unlinked turn helper after cancel grace timeout.
+          process.kill(helper)
+        }
       }
       Stopped
     }

@@ -10,6 +10,7 @@ import albedo_ext_honcho/forks
 import albedo_ext_honcho/generated/sql/discord_sql
 import albedo_ext_honcho/generated/sql/ledger_sql as sql
 import albedo_ext_honcho/ledger
+import albedo_process
 import albedo_process/actor_call
 import albedo_sdk/log
 import albedo_sdk/network_context
@@ -246,7 +247,8 @@ fn worker_exited(
       case exit.reason {
         process.Normal -> actor.continue(state)
         process.Killed | process.Abnormal(_) -> {
-          dict.values(state.running) |> list.each(process.kill)
+          dict.values(state.running)
+          |> list.each(albedo_process.unlink_and_kill)
           actor.stop()
         }
       }

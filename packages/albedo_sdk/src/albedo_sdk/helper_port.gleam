@@ -128,6 +128,7 @@ pub fn open_with(
     }
     Ok(Error(Nil)) -> Error("the helper process exited before opening")
     Error(Nil) -> {
+      // nolint: albedo_process_kill -- Kills unlinked helper port process after startup timeout.
       process.kill(pid)
       await_monitor(monitor)
       let _drained = process.receive(opened, 0)
@@ -436,6 +437,7 @@ fn stop(helper: Helper, command: Command) -> Nil {
   {
     Ok(Nil) -> Nil
     Error(Nil) -> {
+      // nolint: albedo_process_kill -- Kills unlinked helper port process after close timeout.
       process.kill(helper.pid)
       process.selector_receive_forever(selector)
     }

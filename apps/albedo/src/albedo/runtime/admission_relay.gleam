@@ -221,7 +221,10 @@ fn collect_owner_relay(
   on_fail: fn(ticket, String, Bool) -> Bool,
 ) -> Dict(Monitor, ticket) {
   case slot.worker {
-    Some(worker) -> process.kill(worker)
+    Some(worker) -> {
+      // nolint: albedo_process_kill -- Kills unlinked admission slot worker on failure.
+      process.kill(worker)
+    }
     None -> Nil
   }
   case

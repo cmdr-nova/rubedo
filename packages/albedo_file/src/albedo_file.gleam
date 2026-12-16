@@ -590,6 +590,7 @@ fn within(
   case answer {
     Ok(answer) -> answer
     Error(Nil) -> {
+      // nolint: albedo_process_kill -- Kills unlinked file operation worker after deadline.
       process.kill(worker)
       // An answer sent just before the kill.
       let _drained = process.receive(reply, 0)

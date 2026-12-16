@@ -32,6 +32,7 @@ import albedo_http/route
 import albedo_ports
 import albedo_ports/subprocess
 import albedo_ports/unix_socket
+import albedo_process
 import albedo_process/actor_call
 import albedo_sdk/mcp_check.{type Kind}
 import albedo_sdk/network
@@ -479,6 +480,7 @@ fn stop(
   monitor: process.Monitor,
   started: Subject(Result(#(Subject(Message), Dynamic, Bool), StartError)),
 ) -> Nil {
+  // nolint: albedo_process_kill -- Kills unlinked MCP client process on start failure.
   process.kill(pid)
   let _down =
     process.new_selector()
@@ -1996,8 +1998,7 @@ fn relist(state: State, failures: Int) -> Result(State, StartError) {
 
 /// Stops a linked worker without ending this client with it.
 fn stop_worker(worker: Pid) -> Nil {
-  process.unlink(worker)
-  process.kill(worker)
+  albedo_process.unlink_and_kill(worker)
 }
 
 fn reconnect(
@@ -2091,10 +2092,7 @@ fn shut(state: State, failure: StartError) -> Nil {
   let lost = told(state, Lost(failure.reason))
   held_requests.shut(state.held, Error(lost))
   case state.listener {
-    Listening(worker, _) -> {
-      process.unlink(worker)
-      process.kill(worker)
-    }
+    Listening(worker, _) -> albedo_process.unlink_and_kill(worker)
     _ -> Nil
   }
   client_subscriptions.streams(state.subscriptions)

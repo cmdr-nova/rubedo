@@ -26,6 +26,7 @@ import albedo_ext_mcp/open_failure
 import albedo_ext_mcp/preparation
 import albedo_ext_mcp/servers
 import albedo_ext_mcp/watcher.{type Watcher}
+import albedo_process
 import albedo_process/actor_call
 import albedo_protect
 import albedo_sdk/extension
@@ -638,7 +639,7 @@ fn stop_refresh(refresh: connector.Refresh(Reference, #(Pid, Monitor))) -> Nil {
 
 fn stop_attempt(attempt: #(Pid, Monitor)) -> Nil {
   let #(pid, monitor) = attempt
-  process.kill(pid)
+  albedo_process.unlink_and_kill(pid)
   worker.await_down(
     pid,
     monitor,

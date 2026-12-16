@@ -16,6 +16,7 @@ import albedo_file
 import albedo_file/info as file_info
 import albedo_json
 import albedo_oauth/listener
+import albedo_process
 import albedo_protect
 import albedo_sdk/auth_accounts
 import albedo_sdk/credential_store
@@ -490,7 +491,7 @@ fn update_active(
   case persisted(home, id, next) {
     Ok(stored) -> dict.insert(owner.flows, id, Active(..active, record: stored))
     Error(Nil) -> {
-      process.kill(pid)
+      kill_flow(pid)
       owner.flows
     }
   }
@@ -766,7 +767,7 @@ fn await_started(
       finish(owner, Record(..record, state: "failed", failure: Some(failure)))
     }
     Error(Nil) -> {
-      process.kill(pid)
+      kill_flow(pid)
       finish(
         owner,
         Record(
@@ -787,7 +788,7 @@ fn ready_record(
   instructions: Option(String),
 ) -> Record {
   use <- bool.lazy_guard(when: string.code_unit_size(url) > 4096, return: fn() {
-    process.kill(pid)
+    kill_flow(pid)
     failed_record(owner, record, "Provider authorization URL is invalid.")
   })
   Record(..record, url: Some(url), instructions: case instructions {
@@ -806,7 +807,7 @@ fn publish_started(
 ) -> Result(#(#(Bool, String), Dict(String, Active)), Failure) {
   case persisted(home, id, started) {
     Error(Nil) -> {
-      process.kill(pid)
+      kill_flow(pid)
       Error(storage_unavailable)
     }
     Ok(published) ->
@@ -820,7 +821,7 @@ fn publish_started(
         // hear of it: stop the flow and settle the record, so it is
         // neither untracked nor left waiting on a flow nobody owns.
         Error(failure) -> {
-          process.kill(pid)
+          kill_flow(pid)
           let _settled =
             persisted(
               home,
@@ -923,7 +924,7 @@ fn settle_live_flow(owner: Owner, pid: Pid, stored: Record) -> Record {
   use <- bool.lazy_guard(
     when: stored.expires <= albedo_clock.system_ms(),
     return: fn() {
-      process.kill(pid)
+      kill_flow(pid)
       finish(
         owner,
         Record(
@@ -995,7 +996,7 @@ fn cancel(
         )
       use _ <- result.try(persist(home, id, cancelled))
       case dict.get(current, id) {
-        Ok(active) -> process.kill(active.pid)
+        Ok(active) -> kill_flow(active.pid)
         Error(Nil) -> Nil
       }
       use encoded <- result.map(encode_login(home, cancelled, logins))
@@ -1304,11 +1305,16 @@ fn watch_owner(owner: Pid) -> Nil {
       |> process.select_specific_monitor(flow_monitor, fn(_) { False })
       |> process.selector_receive_forever
     case ended {
-      True -> process.kill(flow)
+      True -> albedo_process.unlink_and_kill(flow)
       False -> Nil
     }
   })
   Nil
+}
+
+fn kill_flow(pid: Pid) -> Nil {
+  // nolint: albedo_process_kill -- Kills unlinked OAuth flow process.
+  process.kill(pid)
 }
 
 fn report(

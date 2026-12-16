@@ -477,6 +477,7 @@ fn stop_worker_sync(entry: Entry, message: Control) -> Nil {
   case stopped {
     Ok(Nil) -> Nil
     Error(Nil) -> {
+      // nolint: albedo_process_kill -- Kills unlinked terminal process after stop timeout.
       process.kill(entry.pid)
       process.demonitor_process(monitor)
     }
@@ -538,6 +539,7 @@ fn start_worker(
     Ok(Ok(control)) -> Ok(#(pid, control))
     Ok(Error(reason)) -> Error(reason)
     Error(Nil) -> {
+      // nolint: albedo_process_kill -- Kills unlinked terminal process after startup timeout.
       process.kill(pid)
       Error("terminal startup timed out")
     }

@@ -6,6 +6,7 @@
 
 import albedo_ext_mcp/http
 import albedo_ext_mcp/jsonrpc.{type Incoming}
+import albedo_process
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -222,6 +223,5 @@ pub fn shut(holds: Holds(failure), outcome: Result(Dynamic, failure)) -> Nil {
 
 /// Ends a worker reading a held request's stream.
 pub fn end_worker(worker: Pid) -> Nil {
-  process.unlink(worker)
-  process.kill(worker)
+  albedo_process.unlink_and_kill(worker)
 }

@@ -2,6 +2,7 @@
 //// its id, and those that carry no request. `albedo_ext_mcp/client` starts
 //// them and hears how each one ends.
 
+import albedo_process
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Pid}
 import gleam/list
@@ -58,6 +59,5 @@ pub fn stop_all(posts: Posts) -> Nil {
 
 /// Stops a linked worker without ending the client with it.
 fn stop(worker: Pid) -> Nil {
-  process.unlink(worker)
-  process.kill(worker)
+  albedo_process.unlink_and_kill(worker)
 }

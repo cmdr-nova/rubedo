@@ -117,6 +117,7 @@ fn discard(path: String) -> Nil {
 
 @internal
 pub fn kill(pid: process.Pid) -> Nil {
+  // nolint: albedo_process_kill -- Kills unlinked session run worker.
   process.kill(pid)
 }
 

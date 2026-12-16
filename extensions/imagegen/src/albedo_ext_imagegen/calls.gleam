@@ -9,6 +9,7 @@
 //// begun call parks a coordinator; execution claims that coordinator once, and
 //// it runs the work in a linked worker that it kills before replying.
 
+import albedo_process
 import albedo_process/actor_call
 import albedo_protect
 import albedo_sdk/extension
@@ -896,7 +897,7 @@ fn execute(
   let reply = case outcome {
     Ok(Replied(reply)) -> reply
     Ok(Stopped(why)) -> {
-      process.kill(worker)
+      albedo_process.unlink_and_kill(worker)
       await_down(worker_monitor)
       uncertain(why)
     }
@@ -906,8 +907,7 @@ fn execute(
   // Even a result can precede worker termination. Keep the slot until its
   // socket owner is gone.
   let stop_monitor = process.monitor(worker)
-  process.unlink(worker)
-  process.kill(worker)
+  albedo_process.unlink_and_kill(worker)
   await_down(stop_monitor)
   process.demonitor_process(worker_monitor)
   process.demonitor_process(caller_monitor)

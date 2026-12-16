@@ -70,6 +70,8 @@ external terms, and native UTF-8 conversion,
 [`albedo_sdk/log`](../packages/albedo_sdk/src/albedo_sdk/log.gleam),
 [OS bindings](#os-ownership-rule) outside
 [`albedo_env`](../packages/albedo_env/src/albedo_env.gleam),
+[raw process kills](#process-kill-rule) outside
+[`albedo_process`](../packages/albedo_process/src/albedo_process.gleam),
 [process-dictionary bindings](#process-local-ownership-rule) outside
 [`albedo_process/local`](../packages/albedo_process/src/albedo_process/local.gleam)
 and
@@ -351,6 +353,33 @@ checks every first-party Gleam source module (`layout.is_source` over
   declares that external.
 - See
   [os_base64_owner_test.gleam](../tools/lint/test/albedo_lint/os_base64_owner_test.gleam)
+  for the rule tests.
+
+## Process kill rule
+
+[`albedo_process_kill`](../tools/lint/src/albedo_lint/rules/process_kill.gleam)
+enforces [`albedo_process`](../packages/albedo_process/src/albedo_process.gleam)
+as the owner of `gleam/erlang/process.kill` across first-party source modules
+(`layout.is_source` over `index.paths_of`, covering `apps/*/src/`,
+`packages/*/src/`, and `extensions/*/src/`). It is an error in the default and
+review profiles.
+
+- It flags qualified calls, value references, and unqualified imports of
+  `gleam/erlang/process.kill` under any import alias outside `albedo_process`,
+  `albedo_process/*`, and its explicit `edges` list, reading expressions through
+  [`expressions.gleam`](../tools/lint/src/albedo_lint/expressions.gleam).
+- Use `albedo_process.unlink_and_kill(pid)` when stopping linked workers so an
+  exit signal does not terminate the caller. For legitimate unlinked or
+  self-kill call sites, add a reasoned
+  `// nolint: albedo_process_kill -- <reason>` directive.
+- Same-tier workspace modules in `albedo_http` (tier 2, equal to
+  `albedo_process`) cannot depend on `albedo_process` without violating
+  `albedo_package_layers` and are listed in `edges` with a one-line reason.
+  `albedo-lint --check-allowlists` calls `process_kill.stale_edges` and fails if
+  any listed edge module is unreadable, cannot be parsed, is missing, or no
+  longer references `process.kill`.
+- See
+  [process_kill_test.gleam](../tools/lint/test/albedo_lint/process_kill_test.gleam)
   for the rule tests.
 
 ## Process-local ownership rule
@@ -746,13 +775,14 @@ which owns the bytes-per-token figure.
 
 `albedo_actor_call`, `albedo_atomics_owner`, `albedo_base64_owner`,
 `albedo_clock`, `albedo_dynamic_atom`, `albedo_file_owner`,
-`albedo_logging_owner`, `albedo_os_owner`, `albedo_process_local_owner`,
-`albedo_refusal_owner`, `albedo_store_discipline`, `albedo_unchecked_cast`,
-`albedo_unique_integer_owner`, `albedo_extension_raw_store`,
-`albedo_extension_spawn`, `albedo_text_decisions`, `albedo_text_scalars`, and
-`albedo_token_estimates` all filter `index.paths_of(index, source)` with
-`layout.is_source` so test files never mask a `src/` finding. Meanwhile, the
-top-level test directory ignores in [gleam.toml](../apps/albedo/gleam.toml),
+`albedo_logging_owner`, `albedo_os_owner`, `albedo_process_kill`,
+`albedo_process_local_owner`, `albedo_refusal_owner`, `albedo_store_discipline`,
+`albedo_unchecked_cast`, `albedo_unique_integer_owner`,
+`albedo_extension_raw_store`, `albedo_extension_spawn`, `albedo_text_decisions`,
+`albedo_text_scalars`, and `albedo_token_estimates` all filter
+`index.paths_of(index, source)` with `layout.is_source` so test files never mask
+a `src/` finding. Meanwhile, the top-level test directory ignores in
+[gleam.toml](../apps/albedo/gleam.toml),
 [glinter-review.toml](../test/manual/glinter-review.toml), and
 [glinter-all.toml](../test/manual/glinter-all.toml) disable the project's
 `albedo_*` rules on test files directly, except `albedo_package_external` (which
