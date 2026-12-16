@@ -93,6 +93,7 @@ and
 [test sleeps](#test-sleep-rule),
 [function and module complexity](#complexity-rules),
 [API lock-in rules](#api-lock-in-rules),
+[daemon HTTP wire encoding](#http-json-object-rule),
 [refusal ownership](#refusal-ownership-rule),
 [package bindings](#package-bindings),
 [extension spawns](#extension-spawn-rule),
@@ -744,6 +745,29 @@ naming an exported opaque or return type in syntax.
   [unused_exports_test.gleam](../tools/lint/test/albedo_lint/unused_exports_test.gleam)
   for the rule tests.
 
+## HTTP JSON object rule
+
+[`albedo_http_json_object`](../tools/lint/src/albedo_lint/rules/http_json_object.gleam)
+forbids new hand-rolled `gleam/json.object` calls in daemon HTTP handlers under
+`apps/albedo/src/albedo/http/` (`albedo/http/*`). It is an error in the default
+and review profiles and checks first-party source modules (`layout.is_source`
+over `index.paths_of`).
+
+- It flags qualified calls, value references, and unqualified imports of
+  `gleam/json.object` under any import alias outside its explicit `edges` list,
+  reading expressions through
+  [`expressions.gleam`](../tools/lint/src/albedo_lint/expressions.gleam).
+- Encode daemon HTTP responses using generated
+  [`albedo_wire`](../packages/albedo_wire/README.md) records and encoders as
+  documented in [Change the HTTP API](../docs/contributing-api.md).
+- Audited legacy modules under `albedo/http/` are listed in `edges` while
+  migrating onto `albedo_wire`. `albedo-lint --check-allowlists` calls
+  `http_json_object.stale_edges` and fails if any listed module is unreadable,
+  cannot be parsed, is missing, or no longer references `json.object`.
+- See
+  [http_json_object_test.gleam](../tools/lint/test/albedo_lint/http_json_object_test.gleam)
+  for the rule tests.
+
 ## Refusal ownership rule
 
 [`albedo_refusal_owner`](../tools/lint/src/albedo_lint/rules/refusal_owner.gleam)
@@ -799,14 +823,14 @@ which owns the bytes-per-token figure.
 
 `albedo_actor_call`, `albedo_atomics_owner`, `albedo_base64_owner`,
 `albedo_clock`, `albedo_dynamic_atom`, `albedo_file_owner`,
-`albedo_logging_owner`, `albedo_os_owner`, `albedo_process_kill`,
-`albedo_process_local_owner`, `albedo_refusal_owner`, `albedo_store_discipline`,
-`albedo_unchecked_cast`, `albedo_unique_integer_owner`,
-`albedo_extension_raw_store`, `albedo_extension_spawn`, `albedo_text_decisions`,
-`albedo_text_scalars`, and `albedo_token_estimates` all filter
-`index.paths_of(index, source)` with `layout.is_source` so test files never mask
-a `src/` finding. Meanwhile, the top-level test directory ignores in
-[gleam.toml](../apps/albedo/gleam.toml),
+`albedo_http_json_object`, `albedo_logging_owner`, `albedo_os_owner`,
+`albedo_process_kill`, `albedo_process_local_owner`, `albedo_refusal_owner`,
+`albedo_store_discipline`, `albedo_unchecked_cast`,
+`albedo_unique_integer_owner`, `albedo_extension_raw_store`,
+`albedo_extension_spawn`, `albedo_text_decisions`, `albedo_text_scalars`, and
+`albedo_token_estimates` all filter `index.paths_of(index, source)` with
+`layout.is_source` so test files never mask a `src/` finding. Meanwhile, the
+top-level test directory ignores in [gleam.toml](../apps/albedo/gleam.toml),
 [glinter-review.toml](../test/manual/glinter-review.toml), and
 [glinter-all.toml](../test/manual/glinter-all.toml) disable the project's
 `albedo_*` rules on test files directly, except `albedo_package_external` (which

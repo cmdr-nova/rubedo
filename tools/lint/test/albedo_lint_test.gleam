@@ -10,6 +10,7 @@ import albedo_lint/dynamic_atom_test
 import albedo_lint/extension_boundary_test
 import albedo_lint/extension_spawn_test
 import albedo_lint/file_owner_test
+import albedo_lint/http_json_object_test
 import albedo_lint/logging_owner_test
 import albedo_lint/nolint_reason_test
 import albedo_lint/os_base64_owner_test
@@ -50,6 +51,7 @@ pub fn main() -> Nil {
   text_decisions_test.run(root <> "/text_decisions_test")
   token_estimates_test.run(root <> "/token_estimates_test")
   file_owner_test.run(root <> "/file_owner_test")
+  http_json_object_test.run(root <> "/http_json_object_test")
   logging_owner_test.run(root <> "/logging_owner_test")
   os_base64_owner_test.run(root <> "/os_base64_owner_test")
   process_kill_test.run(root <> "/process_kill_test")

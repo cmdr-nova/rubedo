@@ -24,6 +24,7 @@ import albedo_lint/rules/extension_isolation
 import albedo_lint/rules/extension_raw_store
 import albedo_lint/rules/extension_spawn
 import albedo_lint/rules/file_owner
+import albedo_lint/rules/http_json_object
 import albedo_lint/rules/http_options
 import albedo_lint/rules/logging_owner
 import albedo_lint/rules/nolint_reason
@@ -147,6 +148,7 @@ fn base_rules(indexed: index.Index) -> List(rule.Rule) {
     nolint_reason.rule(),
     sqlite_close.rule(indexed),
     resolve_within.rule(indexed),
+    http_json_object.rule(indexed),
     http_options.rule(indexed),
     refusal_owner.rule(indexed),
   ]
@@ -288,6 +290,8 @@ fn check_allowlists_main(root: String) -> Nil {
         |> list.map(dynamic_atom.describe_stale),
       file_owner.stale_edges(index, file_owner.edges)
         |> list.map(file_owner.describe_stale),
+      http_json_object.stale_edges(index, http_json_object.edges)
+        |> list.map(http_json_object.describe_stale),
       logging_owner.stale_edges(index, logging_owner.edges)
         |> list.map(logging_owner.describe_stale),
       os_owner.stale_edges(index, os_owner.edges)

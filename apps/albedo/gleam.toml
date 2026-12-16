@@ -211,6 +211,7 @@ albedo_extension_capability = "error"
 albedo_nolint_reason = "error"
 albedo_sqlite_close = "error"
 albedo_resolve_within = "error"
+albedo_http_json_object = "error"
 albedo_http_options = "error"
 albedo_refusal_owner = "error"
 albedo_unused_exports = "error"
@@ -261,6 +262,7 @@ albedo_unused_exports = "error"
   "albedo_extension_capability",
   "albedo_sqlite_close",
   "albedo_resolve_within",
+  "albedo_http_json_object",
   "albedo_http_options",
   "albedo_refusal_owner",
   "albedo_unused_exports",
@@ -307,6 +309,7 @@ albedo_unused_exports = "error"
   "albedo_extension_capability",
   "albedo_sqlite_close",
   "albedo_resolve_within",
+  "albedo_http_json_object",
   "albedo_http_options",
   "albedo_refusal_owner",
   "albedo_unused_exports",
@@ -353,6 +356,7 @@ albedo_unused_exports = "error"
   "albedo_extension_capability",
   "albedo_sqlite_close",
   "albedo_resolve_within",
+  "albedo_http_json_object",
   "albedo_http_options",
   "albedo_refusal_owner",
   "albedo_unused_exports",
@@ -399,6 +403,7 @@ albedo_unused_exports = "error"
   "albedo_extension_capability",
   "albedo_sqlite_close",
   "albedo_resolve_within",
+  "albedo_http_json_object",
   "albedo_http_options",
   "albedo_refusal_owner",
   "albedo_unused_exports",
