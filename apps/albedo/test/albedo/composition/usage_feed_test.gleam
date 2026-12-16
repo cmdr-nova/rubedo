@@ -175,6 +175,7 @@ fn gone(pid: String, probes: Int) -> Bool {
   case signal(pid), probes {
     0, 0 -> False
     0, _ -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for subprocess OS pid to exit.
       process.sleep(50)
       gone(pid, probes - 1)
     }

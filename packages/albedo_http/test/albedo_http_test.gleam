@@ -468,6 +468,7 @@ fn opened(
     Error(albedo_http.TransportError(reason)) ->
       case attempts > 1 && string.contains(reason, "econnrefused") {
         True -> {
+          // nolint: albedo_test_sleep -- Retry backoff waiting for test HTTP listener socket to accept connections.
           process.sleep(100)
           opened(options, url, attempts - 1)
         }

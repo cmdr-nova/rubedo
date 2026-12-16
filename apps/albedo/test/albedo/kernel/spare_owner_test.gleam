@@ -37,6 +37,7 @@ fn settles(spare: Spare, tries: Int) -> Bool {
     False, _ -> True
     True, 0 -> False
     True, _ -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for spare kernel to settle.
       process.sleep(10)
       settles(spare, tries - 1)
     }
@@ -71,6 +72,7 @@ fn ends(pid: Int, tries: Int) -> Bool {
     False, _ -> True
     True, 0 -> False
     True, _ -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for spare OS pid to exit.
       process.sleep(10)
       ends(pid, tries - 1)
     }

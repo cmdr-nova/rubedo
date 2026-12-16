@@ -98,6 +98,7 @@ fn await(check: fn() -> Bool, what: String, remaining: Int) -> Nil {
   case check(), remaining > 0 {
     True, _ -> Nil
     False, True -> {
+      // nolint: albedo_test_sleep -- Polling interval in await helper loop.
       process.sleep(50)
       await(check, what, remaining - 50)
     }

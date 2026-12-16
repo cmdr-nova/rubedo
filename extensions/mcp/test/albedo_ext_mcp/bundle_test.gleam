@@ -466,6 +466,7 @@ fn until_serving(
     True, _ -> Nil
     False, 0 -> panic as "the refreshed catalogue was never served"
     False, _ -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for refreshed catalogue to be served.
       process.sleep(20)
       until_serving(served, expected, left - 1)
     }
@@ -682,6 +683,7 @@ fn until_current(
     True, _ -> current
     False, 0 -> panic as "the connector never changed"
     False, _ -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for connector connection state change.
       process.sleep(50)
       until_current(link, connected, left - 1)
     }

@@ -6,6 +6,7 @@ import albedo/session/inbox
 import albedo/storage/core_store
 import albedo/support/store_fixture
 import albedo/support/trace_lock
+import albedo/support/writer_step
 import albedo/workspace/locations
 import albedo/workspace/worktree
 import albedo_ext_webhooks/extension as webhooks_ext
@@ -616,8 +617,9 @@ pub fn a_delivery_during_a_rotation_verifies_with_the_new_key_test() -> Nil {
       ),
     )
   })
-  // Let the delivery read creds.json before the new key is staged.
-  process.sleep(200)
+  // Let the delivery read creds.json and queue behind the held writer before
+  // the new key is staged.
+  writer_step.await_message(storage.ledger(db), 5000)
   let assert Ok(reference) =
     credentials.stage(home, "webhooks", hook.id, new_secret)
   process.send(release, reference)

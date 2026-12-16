@@ -48,6 +48,7 @@ pub fn forks_keep_the_zygote_and_an_idle_period_without_one_ends_it_test() -> Ni
   // periods. Each wait leaves nine tenths of the period for a loaded
   // scheduler to overrun before the holder may rightly end the zygote.
   let asking = fn(_ask) {
+    // nolint: albedo_test_sleep -- Intentional pacing to keep zygote active across idle period.
     process.sleep(idle_ms / 10)
     spare.zygote_path_of(zygote) == Some("/zygote/s")
   }
@@ -63,7 +64,7 @@ pub fn forks_keep_the_zygote_and_an_idle_period_without_one_ends_it_test() -> Ni
 }
 
 pub fn the_zygote_ends_with_the_runtime_that_started_it_test() -> Nil {
-  let owner = process.spawn_unlinked(fn() { process.sleep(60_000) })
+  let owner = process.spawn_unlinked(fn() { process.sleep_forever() })
   // Idle for a minute: only its owner's end can end it now.
   let zygote = holder(owner, 60_000)
   let killed = albedo_clock.monotonic_ms()

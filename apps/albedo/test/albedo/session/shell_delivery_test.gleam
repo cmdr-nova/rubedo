@@ -132,6 +132,7 @@ fn await_file(path: String, remaining: Int) -> Nil {
   case is_file(path), remaining > 0 {
     True, _ -> Nil
     False, True -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for marker file creation.
       process.sleep(20)
       await_file(path, remaining - 20)
     }
@@ -155,6 +156,7 @@ fn await_end(harness: h.Harness, id: String, remaining: Int) -> Nil {
   case found.status, remaining > 0 {
     shell_commands.Completed, _ -> Nil
     shell_commands.Running, True -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for shell command completion.
       process.sleep(20)
       await_end(harness, id, remaining - 20)
     }
@@ -363,6 +365,7 @@ pub fn an_interrupted_turn_keeps_its_receipt_without_waking_the_model_test() -> 
   assert session.interrupt(harness.session)
   h.idle(harness, 20_000)
   // Settle any wake the receipt might have caused.
+  // nolint: albedo_test_sleep -- Settle window verifying interrupted shell receipt triggers no wake.
   process.sleep(200)
   h.idle(harness, 20_000)
   assert list.length(turn_requests(harness)) == 1
@@ -377,6 +380,7 @@ fn await_requests(harness: h.Harness, count: Int, remaining: Int) -> Nil {
   case list.length(turn_requests(harness)) >= count, remaining > 0 {
     True, _ -> Nil
     False, True -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for provider request count.
       process.sleep(20)
       await_requests(harness, count, remaining - 20)
     }
@@ -417,6 +421,7 @@ pub fn a_bang_in_a_message_or_an_answer_runs_nothing_test() -> Nil {
   h.push(harness, [h.text("!touch " <> made)])
   let _ = h.say(harness, "!touch " <> said)
   h.idle(harness, 20_000)
+  // nolint: albedo_test_sleep -- Settle window verifying bang-prefixed prompt executes no shell command.
   process.sleep(200)
   assert !is_file(made)
   assert !is_file(said)
@@ -591,6 +596,7 @@ fn await_status(
     shell_commands.read(runtime.ledger(harness.host), harness.id, id)
   case found.status, remaining > 0 {
     shell_commands.Running, True -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for shell command status transition.
       process.sleep(20)
       await_status(harness, id, remaining - 20)
     }
@@ -618,6 +624,7 @@ fn await_gone(pid: String, remaining: Int) -> Nil {
   case string.contains(alive, "alive"), remaining > 0 {
     False, _ -> Nil
     True, True -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for shell subprocess OS pid to exit.
       process.sleep(50)
       await_gone(pid, remaining - 50)
     }

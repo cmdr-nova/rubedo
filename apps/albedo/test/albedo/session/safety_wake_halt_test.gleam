@@ -34,6 +34,7 @@ fn await_requests_loop(harness: h.Harness, count: Int, deadline: Int) -> Nil {
   {
     True -> h.idle(harness, 20_000)
     False -> {
+      // nolint: albedo_test_sleep -- Polling interval in await_requests_loop helper.
       process.sleep(20)
       await_requests_loop(harness, count, deadline)
     }
@@ -82,6 +83,7 @@ pub fn safety_refusal_halts_mail_wake_until_model_switch_test_() -> albedo_prope
       mail_value.Message,
       "follow-up mail while halted",
     )
+  // nolint: albedo_test_sleep -- Settle window verifying follow-up mail does not wake a safety-halted session.
   process.sleep(300)
   h.idle(harness, 5000)
   assert list.length(non_title_requests(harness)) == 1
@@ -125,6 +127,7 @@ pub fn human_input_clears_safety_halt_and_drains_queued_mail_test_() -> albedo_p
       mail_value.Message,
       "queued mail",
     )
+  // nolint: albedo_test_sleep -- Settle window verifying queued mail does not wake a safety-halted session.
   process.sleep(300)
   h.idle(harness, 5000)
   assert list.length(non_title_requests(harness)) == 1
@@ -177,6 +180,7 @@ pub fn compaction_clears_safety_halt_and_drains_queued_mail_test_() -> albedo_pr
       mail_value.Message,
       "waiting after safety refusal",
     )
+  // nolint: albedo_test_sleep -- Settle window verifying mail after safety refusal does not start a turn.
   process.sleep(300)
   h.idle(harness, 5000)
   assert list.length(non_title_requests(harness)) == 4

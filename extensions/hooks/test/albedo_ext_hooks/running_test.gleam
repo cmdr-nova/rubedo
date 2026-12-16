@@ -208,6 +208,7 @@ pub fn an_answer_after_the_wait_is_stale_test() -> Nil {
   let late = process.new_subject()
   let events =
     kernel(fn(nonce) {
+      // nolint: albedo_test_sleep -- Simulated delayed hook event to verify late-question handling.
       process.sleep(700)
       process.send(late, question(waits, "session", nonce))
     })

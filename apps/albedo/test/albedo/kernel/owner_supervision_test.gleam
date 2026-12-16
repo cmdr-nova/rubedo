@@ -222,6 +222,7 @@ fn wait_marker(path: String, deadline: Int) -> Bool {
       let remaining = deadline - albedo_clock.monotonic_ms()
       case remaining > 0 {
         True -> {
+          // nolint: albedo_test_sleep -- Polling interval waiting for supervision marker file.
           process.sleep(int.min(10, remaining))
           wait_marker(path, deadline)
         }

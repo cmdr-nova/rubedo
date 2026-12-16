@@ -100,6 +100,7 @@ fn reclaimed_by(namespace: String, polls: Int) -> Bool {
     False, _ -> True
     True, 0 -> False
     True, _ -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for memo namespace reclamation.
       process.sleep(10)
       reclaimed_by(namespace, polls - 1)
     }

@@ -1374,6 +1374,7 @@ pub fn a_filter_lost_again_after_resume_posts_a_new_notice_test() -> Nil {
     )
   let assert Ok(_) = ledger.resume(scope, session, sub.id, "fingerprint")
   // The clock decides the notice's key; make sure the second pause is later.
+  // nolint: albedo_test_sleep -- Advance clock so second pause gets a distinct timestamp key.
   process.sleep(2)
   let assert Ok(paused) =
     ledger.filter_lost(

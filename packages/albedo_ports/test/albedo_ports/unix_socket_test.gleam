@@ -43,9 +43,13 @@ pub fn a_socket_hands_over_one_event_per_ready_test() -> Nil {
 
 /// What the peer wrote before it closed is still read, and then the close.
 pub fn a_peer_that_closes_is_reported_after_what_it_wrote_test() -> Nil {
-  use socket <- connected(fn(peer) { peer_send(peer, <<"last\n":utf8>>) })
-  // Let the peer close before the first read asks for anything.
-  process.sleep(50)
+  let closed = process.new_subject()
+  use socket <- connected_reporting_close(
+    fn(peer) { peer_send(peer, <<"last\n":utf8>>) },
+    closed,
+  )
+  // Wait until the peer has closed its end before the first read asks.
+  let assert Ok(Nil) = process.receive(closed, wait_ms)
   unix_socket.ready(socket)
   assert next(socket, wait_ms) == Ok(unix_socket.Line(<<"last":utf8>>, True))
   unix_socket.ready(socket)
@@ -94,6 +98,14 @@ fn next(socket: Socket, timeout_ms: Int) -> Result(unix_socket.Event, Nil) {
 /// Runs `body` with a socket connected to a peer that runs `script` and then
 /// closes its end.
 fn connected(script: fn(Peer) -> Nil, body: fn(Socket) -> Nil) -> Nil {
+  connected_reporting_close(script, process.new_subject(), body)
+}
+
+fn connected_reporting_close(
+  script: fn(Peer) -> Nil,
+  closed: process.Subject(Nil),
+  body: fn(Socket) -> Nil,
+) -> Nil {
   let path = socket_path()
   // A run that failed left its file, and unique integers repeat across runs.
   let _ = delete_file(path)
@@ -108,6 +120,7 @@ fn connected(script: fn(Peer) -> Nil, body: fn(Socket) -> Nil) -> Nil {
       let assert Ok(peer) = accept(listener)
       script(peer)
       peer_close(peer)
+      process.send(closed, Nil)
     })
   let assert Ok(socket) = unix_socket.connect(path, line_bytes, wait_ms)
   body(socket)

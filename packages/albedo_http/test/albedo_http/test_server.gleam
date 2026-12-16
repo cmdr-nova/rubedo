@@ -462,6 +462,7 @@ fn respond(socket: Connection, mode: Mode, reports: Reports) -> Nil {
       >>
       list.each(bytes(response), fn(byte) {
         let assert Ok(Nil) = send(socket, <<byte>>)
+        // nolint: albedo_test_sleep -- Simulated slow byte-by-byte trickle response in test HTTP server.
         process.sleep(1)
       })
       wait_for_close(socket, reports)
@@ -476,6 +477,7 @@ fn respond(socket: Connection, mode: Mode, reports: Reports) -> Nil {
     SilentBody, _ -> {
       let assert Ok(Nil) =
         send(socket, <<"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n">>)
+      // nolint: albedo_test_sleep -- Simulated stalled body response for read-timeout testing.
       process.sleep(800)
       let assert Ok(Nil) =
         send(socket, <<"10\r\nhello world, all\r\n0\r\n\r\n">>)
@@ -513,6 +515,7 @@ fn respond_slow(
     send(socket, <<
       "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n10\r\nhello world, all\r\n",
     >>)
+  // nolint: albedo_test_sleep -- Scripted delay before final chunk in test HTTP server.
   process.sleep(delay)
   case send(socket, <<"0\r\n\r\n">>) {
     Ok(Nil) -> next_request(socket, mode, reports)

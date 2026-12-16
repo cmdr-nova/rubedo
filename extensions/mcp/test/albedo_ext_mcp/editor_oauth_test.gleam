@@ -1005,6 +1005,7 @@ fn seen_until(server: Server, tries: Int, wanted: fn(Request) -> Bool) -> Bool {
     True, _ -> True
     False, 0 -> False
     False, _ -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for fake OAuth server to record request.
       process.sleep(50)
       seen_until(server, tries - 1, wanted)
     }

@@ -90,6 +90,7 @@ fn bit_array_text(bytes: BitArray) -> String {
 fn ping(socket: tcp.Socket) -> Nil {
   case tcp.send(socket, <<"8\r\n: ping\n\n\r\n">>) {
     Ok(Nil) -> {
+      // nolint: albedo_test_sleep -- Pacing interval between SSE ping keepalive frames in stub server.
       process.sleep(50)
       ping(socket)
     }

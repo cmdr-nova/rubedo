@@ -295,6 +295,7 @@ fn answer_request(
     Commit(answer, ack), AckLate -> {
       process.send(ack, Nil)
       process.spawn(fn() {
+        // nolint: albedo_test_sleep -- Simulated delayed Commit reply in AckLate stub actor.
         process.sleep(20)
         process.send(answer, Ok(#(7, None)))
       })
@@ -303,6 +304,7 @@ fn answer_request(
     Drain(answer, ack), AckLate -> {
       process.send(ack, Nil)
       process.spawn(fn() {
+        // nolint: albedo_test_sleep -- Simulated delayed Drain reply in AckLate stub actor.
         process.sleep(20)
         process.send(answer, Ok(#(7, [])))
       })

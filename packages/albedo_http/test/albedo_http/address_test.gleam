@@ -95,6 +95,7 @@ pub fn a_name_keeps_the_addresses_of_the_family_that_answered_test() -> Nil {
   let asked = process.new_subject()
   let slow = fn(family, left) {
     process.send(asked, #(family, left))
+    // nolint: albedo_test_sleep -- Simulated slow DNS family lookup to test remaining deadline budget.
     process.sleep(60)
     Ok([v4])
   }

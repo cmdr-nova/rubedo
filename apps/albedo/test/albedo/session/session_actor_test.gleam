@@ -159,6 +159,7 @@ pub fn status_reads_wait_out_a_busy_runtime_test_() -> albedo_property.Timed {
       result_ok(session.status_read(harness.session)),
     ))
   })
+  // nolint: albedo_test_sleep -- Hold stalled actor past session.read_timeout_ms to verify read timeout.
   process.sleep(session.read_timeout_ms + 1000)
   stall.resume(pid)
   let assert Ok(first) = process.receive(reads, 30_000)

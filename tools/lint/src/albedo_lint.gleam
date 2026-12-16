@@ -39,6 +39,7 @@ import albedo_lint/rules/sqlite_close
 import albedo_lint/rules/store_discipline
 import albedo_lint/rules/table_ownership
 import albedo_lint/rules/term_codec
+import albedo_lint/rules/test_sleep
 import albedo_lint/rules/text_decisions
 import albedo_lint/rules/text_scalars
 import albedo_lint/rules/token_estimates
@@ -126,6 +127,7 @@ fn base_rules(indexed: index.Index) -> List(rule.Rule) {
     process_local_owner.rule(indexed),
     store_discipline.rule(indexed),
     term_codec.rule(indexed),
+    test_sleep.rule(indexed),
     unchecked_cast.rule(indexed),
     unicode_owner.rule(indexed),
     unique_integer_owner.rule(indexed),

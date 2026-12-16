@@ -28,7 +28,8 @@ import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sqlite
 import gleam/bit_array
-import gleam/erlang/process.{type Subject}
+import gleam/erlang/atom.{type Atom}
+import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
 import gleam/json
 import gleam/list
@@ -263,7 +264,7 @@ pub fn a_pairing_published_while_an_event_waits_refuses_it_test() -> Nil {
   })
   let release = await_subject(held)
   helper_port.notify(helper, [#("op", json.string("emit_event"))])
-  process.sleep(200)
+  await_condition(fn() { queue_length(store.owner(ledger_store)) > 0 })
   process.send(release, Nil)
   // The refused event stops its helper.
   assert process.new_selector()
@@ -988,6 +989,7 @@ fn await_condition_loop(check: fn() -> Bool, deadline: Int) -> Nil {
     True -> Nil
     False -> {
       assert albedo_clock.monotonic_ms() < deadline
+      // nolint: albedo_test_sleep -- Polling interval in await_condition_loop.
       process.sleep(5)
       await_condition_loop(check, deadline)
     }
@@ -1046,3 +1048,10 @@ fn paired(db: storage.Storage, pair: Pair) -> Int {
   let assert Ok(generation) = ledger.publish_pairing(db, Some(pair))
   generation
 }
+
+fn queue_length(pid: Pid) -> Int {
+  process_info(pid, atom.create("message_queue_len")).1
+}
+
+@external(erlang, "erlang", "process_info")
+fn process_info(pid: Pid, item: Atom) -> #(Atom, Int)

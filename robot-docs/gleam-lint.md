@@ -14,15 +14,16 @@ modules too. Fix generated code in the generator.
 ([glinter-review.toml](../test/manual/glinter-review.toml) and
 [glinter-all.toml](../test/manual/glinter-all.toml)) ignore the project's
 `albedo_*` rules, except `albedo_package_external`, `albedo_nolint_reason`,
-`albedo_function_complexity`, and `albedo_module_complexity`, in each package's
-top-level test directory (`apps/albedo/test/`, `packages/*/test/`,
-`extensions/*/test/`, and `tools/*/test/`). The default profile also ignores
-`assert_ok_pattern`, `avoid_panic`, `deep_nesting`, `discarded_result`,
-`prefer_guard_clause`, `short_variable_name`, `string_inspect`, and
-`trailing_underscore` (EUnit discovers generators by their `_test_` suffix) in
-those test directories; glinter's other enabled rules and `albedo_nolint_reason`
-still check tests and tooling, and the workspace project rules below target
-source modules in albedo's `src/` and each workspace package's `src/`, as
+`albedo_test_sleep`, `albedo_function_complexity`, and
+`albedo_module_complexity`, in each package's top-level test directory
+(`apps/albedo/test/`, `packages/*/test/`, `extensions/*/test/`, and
+`tools/*/test/`). The default profile also ignores `assert_ok_pattern`,
+`avoid_panic`, `deep_nesting`, `discarded_result`, `prefer_guard_clause`,
+`short_variable_name`, `string_inspect`, and `trailing_underscore` (EUnit
+discovers generators by their `_test_` suffix) in those test directories;
+glinter's other enabled rules and `albedo_nolint_reason` still check tests and
+tooling, and the workspace project rules below target source modules in albedo's
+`src/` and each workspace package's `src/`, as
 [code in workspace packages](#code-in-workspace-packages) describes.
 [test/quick.sh](../test/quick.sh) runs it as part of the commit gate.
 
@@ -89,6 +90,7 @@ and
 [banned stdlib wrapper bypasses](#banned-stdlib-rule),
 [process-wide registrations and Erlang headers](#process-wide-registration-checks),
 [nolint directive reasons](#nolint-reason-rule),
+[test sleeps](#test-sleep-rule),
 [function and module complexity](#complexity-rules),
 [API lock-in rules](#api-lock-in-rules),
 [refusal ownership](#refusal-ownership-rule),
@@ -600,6 +602,28 @@ module doc comments (`//// ...`) as well as ordinary comments that mention
 `nolint` in prose without a `nolint:` prefix. Rule tests live in
 [nolint_reason_test.gleam](../tools/lint/test/albedo_lint/nolint_reason_test.gleam).
 
+## Test sleep rule
+
+[`albedo_test_sleep`](../tools/lint/src/albedo_lint/rules/test_sleep.gleam)
+flags `gleam/erlang/process.sleep` across Gleam test directories
+(`apps/*/test/`, `packages/*/test/`, `extensions/*/test/`, and top-level
+`test/`). It is an error in the default profile and is not ignored in test
+directories. Production source modules remain checked by `albedo_clock`.
+
+- It flags qualified calls, value references, and unqualified imports of
+  `gleam/erlang/process.sleep` under any import alias, reading expressions
+  through
+  [`expressions.gleam`](../tools/lint/src/albedo_lint/expressions.gleam).
+  `process.sleep_forever` is allowed.
+- Prefer subject receives, process monitors, or explicit writer/mailbox gates
+  over fixed wall-clock delays. For genuine polling helpers, timer/deadline
+  fixtures, or negative-assertion settle windows, add a reasoned
+  `// nolint: albedo_test_sleep -- <reason>` directive (verified by
+  `albedo_nolint_reason`).
+- See
+  [test_sleep_test.gleam](../tools/lint/test/albedo_lint/test_sleep_test.gleam)
+  for the rule tests.
+
 ## Complexity rules
 
 [`albedo_function_complexity`](../tools/lint/src/albedo_lint/rules/complexity.gleam)
@@ -787,15 +811,16 @@ a `src/` finding. Meanwhile, the top-level test directory ignores in
 [glinter-all.toml](../test/manual/glinter-all.toml) disable the project's
 `albedo_*` rules on test files directly, except `albedo_package_external` (which
 still checks test bindings), `albedo_nolint_reason` (which checks every linted
-file), and `albedo_function_complexity` and `albedo_module_complexity` (which
-check test files whenever enabled by the active profile). The non-extension
-rules resolve source modules through `layout.module_of` and run whenever any
-`src/` module with that source text is outside its owner or edge list (and
-`albedo_clock` enables the `process.sleep` and `process.send_after` check
-whenever any such module is outside the function's `unscaled_edges`). Identical
-files in `test/` or an exempt module therefore never hide a `src/` finding. A
-`test/` directory nested under `src/` is source and gets every rule. Owners and
-edges are module paths, and an edge ending in `/` covers all modules under it.
+file), `albedo_test_sleep` (which checks Gleam test directories), and
+`albedo_function_complexity` and `albedo_module_complexity` (which check test
+files whenever enabled by the active profile). The non-extension rules resolve
+source modules through `layout.module_of` and run whenever any `src/` module
+with that source text is outside its owner or edge list (and `albedo_clock`
+enables the `process.sleep` and `process.send_after` check whenever any such
+module is outside the function's `unscaled_edges`). Identical files in `test/`
+or an exempt module therefore never hide a `src/` finding. A `test/` directory
+nested under `src/` is source and gets every rule. Owners and edges are module
+paths, and an edge ending in `/` covers all modules under it.
 
 `albedo_actor_call`, `albedo_clock`, `albedo_extension_raw_store`, and
 `albedo_extension_spawn` flag `qualifier.member` whenever `qualifier` names an

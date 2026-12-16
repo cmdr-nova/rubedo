@@ -257,6 +257,7 @@ fn await(check: fn() -> Bool, what: String, remaining: Int) -> Nil {
   case check(), remaining > 0 {
     True, _ -> Nil
     False, True -> {
+      // nolint: albedo_test_sleep -- Polling interval in await helper loop.
       process.sleep(20)
       await(check, what, remaining - 20)
     }
@@ -435,6 +436,7 @@ pub fn a_server_that_refuses_get_is_not_asked_again_test() -> Nil {
     10_000,
   )
   // A refused stream is given up for good, not retried on a timer.
+  // nolint: albedo_test_sleep -- Settle window verifying refused GET stream is not retried on a timer.
   process.sleep(1500)
   let assert Ok(_) = call_echo(opened, "again", [], 5000)
   assert list.count(seen(fake), fn(entry) { entry.verb == "GET" }) == 1
@@ -688,6 +690,7 @@ pub fn a_listen_the_server_closed_is_not_opened_again_test() -> Nil {
   let _ = ask(fake, json.object([#("push", closing)]))
   // A stream that dropped is opened again after a second; a closed one is
   // not.
+  // nolint: albedo_test_sleep -- Settle window verifying closed subscription stream is not reopened.
   process.sleep(1500)
   assert list.length(requests(fake, "subscriptions/listen")) == 1
   client.close(opened)
@@ -2959,6 +2962,7 @@ pub fn events_manager_ends_a_closed_session_and_leaves_idle_ones_alone_test() ->
     "a closed session kept its subscriptions",
     5000,
   )
+  // nolint: albedo_test_sleep -- Timer window exercising periodic subscription sweep cadence.
   process.sleep(3000)
   let asked = received(asked, [])
   let times = fn(owner) { list.count(asked, fn(name) { name == owner }) }
@@ -3722,6 +3726,7 @@ pub fn a_push_stream_is_confirmed_then_delivers_occurrences_with_their_cursor_te
   // A quiet stream sends heartbeats at the watermark, then each occurrence
   // with the position after it.
   let assert events_wire.Heartbeat(Some("cursor-0")) = next_notice(stream)
+  // nolint: albedo_test_sleep -- Timer window exercising quiet-stream heartbeat cadence before event emission.
   process.sleep(1500)
   emit_email(fake, "evt_1")
   let assert events_wire.Occurred(event, Some("cursor-1")) =

@@ -81,6 +81,7 @@ fn settled_memory(kernel: process.Pid, deadline: Int) -> Int {
     Error(Nil) ->
       case now_ms() < deadline {
         True -> {
+          // nolint: albedo_test_sleep -- Polling interval waiting for kernel memory reading to settle.
           process.sleep(10)
           settled_memory(kernel, deadline)
         }
@@ -273,6 +274,7 @@ fn await_store_query(owner: process.Pid, deadline: Int) -> Nil {
     _ ->
       case now_ms() < deadline {
         True -> {
+          // nolint: albedo_test_sleep -- Polling interval waiting for store owner mailbox to receive query.
           process.sleep(10)
           await_store_query(owner, deadline)
         }

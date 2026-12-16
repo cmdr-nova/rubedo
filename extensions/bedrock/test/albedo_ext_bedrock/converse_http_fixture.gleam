@@ -190,6 +190,7 @@ fn play(
       )
     [Raw(bytes), ..rest] -> next(send(socket, bytes), rest)
     [Delay(ms), ..rest] -> {
+      // nolint: albedo_test_sleep -- Scripted HTTP fixture delay step for timeout and streaming tests.
       process.sleep(ms)
       play(socket, status, content_type, rest, closed)
     }

@@ -126,6 +126,7 @@ fn repeat(line: fn(String) -> Nil, text: String, count: Int) -> Nil {
     0 -> Nil
     _ -> {
       line(text)
+      // nolint: albedo_test_sleep -- Pacing interval between stub helper stdout lines.
       process.sleep(20)
       repeat(line, text, count - 1)
     }

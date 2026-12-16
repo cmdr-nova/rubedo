@@ -142,7 +142,7 @@ pub fn reconcile_generation_with_dead_driver_does_not_wedge_failed_stops_test() 
 pub fn retired_dead_driver_does_not_wedge_restart_retry_test() -> Nil {
   let host = memory_host()
   let initial = get_runtime_state(let_owner(host))
-  let driver = process.spawn_unlinked(fn() { process.sleep(60_000) })
+  let driver = process.spawn_unlinked(fn() { process.sleep_forever() })
   let state =
     kernels.retire(initial, "dead-retire", fn() { python.stop(driver) })
   let assert [runtime_state.StopKernel(_, first_gen, _)] = state.waiting
@@ -326,6 +326,7 @@ fn queued_stop_worker(kernel: Pid, deadline: Int) -> Pid {
   case found, albedo_clock.monotonic_ms() < deadline {
     Ok(caller), _ -> caller
     Error(Nil), True -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for stop worker to queue on kernel.
       process.sleep(5)
       queued_stop_worker(kernel, deadline)
     }

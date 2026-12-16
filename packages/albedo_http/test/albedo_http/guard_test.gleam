@@ -274,6 +274,7 @@ pub fn a_refused_request_makes_no_connection_test() -> Nil {
   let direct = albedo_http.Options(..albedo_http.options(), admit: refuse)
   assert open_with(direct, guard_fixture.url(fixture)) == Error(refused)
   assert open_with(direct, "http://localhost:9/x") == Error(refused)
+  // nolint: albedo_test_sleep -- Settle window verifying refused connections never dial the fixture server.
   process.sleep(100)
   assert guard_fixture.stats(fixture) == #(0, 0, 0)
   guard_fixture.stop(fixture)
@@ -341,6 +342,7 @@ pub fn a_direct_request_dials_only_what_its_check_admits_test() -> Nil {
       }),
     )
   let assert Error(_) = open_with(v6_only, url)
+  // nolint: albedo_test_sleep -- Settle window allowing accepted connection counter to register before stop.
   process.sleep(100)
   let #(connections, _, _) = guard_fixture.stats(fixture)
   guard_fixture.stop(fixture)

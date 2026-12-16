@@ -44,6 +44,7 @@ fn claim_eventually(home: String, deadline: Int) -> Result(Nil, Nil) {
     _ ->
       case albedo_clock.monotonic_ms() < deadline {
         True -> {
+          // nolint: albedo_test_sleep -- Polling interval waiting to claim home lock after release.
           process.sleep(20)
           claim_eventually(home, deadline)
         }

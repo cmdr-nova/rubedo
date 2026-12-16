@@ -39,6 +39,7 @@ fn alive(ps: String, pid: String, until: Int) -> Bool {
   }
   case running && albedo_clock.monotonic_ms() < until {
     True -> {
+      // nolint: albedo_test_sleep -- Polling interval checking whether relay OS pid exited.
       process.sleep(50)
       alive(ps, pid, until)
     }

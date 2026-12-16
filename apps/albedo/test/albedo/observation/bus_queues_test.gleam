@@ -233,6 +233,7 @@ fn gone(bus: Bus, tries: Int) -> Bool {
     False, _ -> True
     True, 0 -> False
     True, _ -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for bus subscribers to drain.
       process.sleep(10)
       gone(bus, tries - 1)
     }

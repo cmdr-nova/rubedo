@@ -126,6 +126,7 @@ pub fn a_slow_failure_stops_shrinking_at_its_budget_test() -> Nil {
         200,
         qcheck.bounded_int(0, 1_000_000),
         fn(n) {
+          // nolint: albedo_test_sleep -- Simulated slow property case to trigger shrink time budget limit.
           process.sleep(50)
           assert n < 10
         },

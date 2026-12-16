@@ -87,6 +87,7 @@ fn wait_file_until(path: String, deadline: Int) -> Bool {
   case is_file(path), albedo_clock.monotonic_ms() < deadline {
     True, _ -> True
     False, True -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for marker file creation.
       process.sleep(5)
       wait_file_until(path, deadline)
     }

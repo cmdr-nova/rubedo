@@ -218,6 +218,7 @@ fn wait_file(path: String, left: Int) -> Bool {
     Ok(_), _ -> True
     Error(Nil), False -> False
     Error(Nil), True -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for stdio test marker file.
       process.sleep(50)
       wait_file(path, left - 50)
     }

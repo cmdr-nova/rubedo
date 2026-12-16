@@ -393,6 +393,7 @@ fn refused(target: Daemon, id: String, tries: Int) -> transfers.Status {
     Some(_), _ -> status
     None, 0 -> panic as "the activation never stopped"
     None, _ -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for transfer activation refusal.
       process.sleep(5)
       refused(target, id, tries - 1)
     }
@@ -405,6 +406,7 @@ fn live(target: Daemon, id: String, tries: Int) -> transfers.Status {
     transfers.Active, _ -> status
     _, 0 -> panic as { "the import never went live: " <> string.inspect(status) }
     _, _ -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for transfer import to become active.
       process.sleep(5)
       live(target, id, tries - 1)
     }

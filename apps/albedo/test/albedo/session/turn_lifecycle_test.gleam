@@ -46,6 +46,7 @@ fn await_queue(pid: Pid, length: Int, remaining: Int) -> Nil {
     True, _ -> Nil
     False, False -> panic as "the runtime never received the request"
     False, True -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for runtime mailbox queue length.
       process.sleep(5)
       await_queue(pid, length, remaining - 5)
     }

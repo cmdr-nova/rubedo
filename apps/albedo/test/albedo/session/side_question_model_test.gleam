@@ -315,6 +315,7 @@ fn settled(harness: h.Harness, id: String, remaining: Int) -> Nil {
     Some(side.Exchange(id: current, progress: side.Running(..), ..))
       if current == id && remaining > 0
     -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for side question exchange to finish.
       process.sleep(20)
       settled(harness, id, remaining - 20)
     }

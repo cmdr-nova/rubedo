@@ -110,6 +110,7 @@ fn await_stop(kernel: Pid, deadline: Int) -> Pid {
   case found, albedo_clock.monotonic_ms() < deadline {
     Ok(caller), _ -> caller
     Error(Nil), True -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for stop request on kernel.
       process.sleep(5)
       await_stop(kernel, deadline)
     }
@@ -240,19 +241,22 @@ pub fn an_expired_reset_still_runs_before_the_next_open_test_() -> albedo_proper
   let expired = process.new_subject()
   let after = process.new_subject()
   process.spawn_unlinked(fn() {
+    let done = process.new_subject()
     let gave_up =
       albedo_protect.rescue(fn() { runtime.reset_session(host, "fifo") })
       |> result.is_error
     runtime.open_session_async(host, "fifo", workspace, process.send(after, _))
-    process.send(expired, gave_up)
-    process.sleep(30_000)
+    process.send(expired, #(gave_up, done))
+    let _ = process.receive(done, 30_000)
+    Nil
   })
-  let assert Ok(True) = process.receive(expired, 15_000)
+  let assert Ok(#(True, done)) = process.receive(expired, 15_000)
     as "the reset's caller did not give up while the store was held"
   let _ = runtime.loaded_sessions(host)
   resume(writer)
   let assert Ok(Ok(old)) = process.receive(first, 15_000)
   let assert Ok(Ok(new)) = process.receive(after, 15_000)
+  process.send(done, Nil)
   assert !runtime.alive(old)
   assert runtime.alive(new)
   runtime.stop(host)

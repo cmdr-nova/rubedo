@@ -128,6 +128,7 @@ fn await_pid_gone(pid: Int, deadline: Int) -> Bool {
     subprocess.Exited(0, _) ->
       case albedo_clock.monotonic_ms() < deadline {
         True -> {
+          // nolint: albedo_test_sleep -- Polling interval waiting for subprocess OS pid to exit.
           process.sleep(10)
           await_pid_gone(pid, deadline)
         }

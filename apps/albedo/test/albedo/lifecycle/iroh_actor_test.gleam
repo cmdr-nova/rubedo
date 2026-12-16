@@ -656,6 +656,7 @@ fn settle_loop(ready: fn() -> Bool, tries: Int) -> Nil {
     True, _ -> Nil
     False, 0 -> panic as "the condition did not hold in time"
     False, _ -> {
+      // nolint: albedo_test_sleep -- Polling interval in settle_loop helper.
       process.sleep(10)
       settle_loop(ready, tries - 1)
     }
@@ -1210,9 +1211,11 @@ pub fn an_invitation_whose_stages_each_finish_in_time_is_issued_test() -> Nil {
     iroh.Invite(Local, albedo_clock.monotonic_ms() - 200, None, reply),
   )
   let probe = held(harness)
+  // nolint: albedo_test_sleep -- Delay past probe timeout to test expired invite deadline handling.
   process.sleep(1200)
   process.send(probe, Some(euc1))
   let helper = started(harness)
+  // nolint: albedo_test_sleep -- Delay before helper readiness to test post-probe startup timing.
   process.sleep(400)
   ready(harness, helper.credential)
   let assert Ok(_) = answer(reply)
@@ -1233,6 +1236,7 @@ pub fn a_measurement_too_late_for_the_helper_saves_nothing_test() -> Nil {
   ))
   let reply = send_invite(harness, Local)
   let probe = held(harness)
+  // nolint: albedo_test_sleep -- Delay past invite deadline to verify request_unavailable refusal.
   process.sleep(1200)
   process.send(probe, Some(euc1))
   assert code(answer(reply)) == Some("request_unavailable")

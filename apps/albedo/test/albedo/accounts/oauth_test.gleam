@@ -341,6 +341,7 @@ fn settle(
   let pending = albedo_clock.monotonic_ms() < deadline
   case field(flow, "state") {
     "waiting" | "exchanging" if pending -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for OAuth flow to settle.
       process.sleep(20)
       settle(flows, home, id, login, deadline)
     }
@@ -450,6 +451,7 @@ fn reported(
     field(flow, "progress") == before && albedo_clock.monotonic_ms() < deadline
   {
     True -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for OAuth progress update.
       process.sleep(20)
       reported(flows, home, id, login, before, deadline)
     }
@@ -490,6 +492,7 @@ fn device_login() -> oauth.Login {
           "Confirm code ABCD-1234 in your browser and select Authorize.",
           fn(progress) {
             progress("Waiting for authorization…")
+            // nolint: albedo_test_sleep -- Simulated device-code authorization delay in stub login flow.
             process.sleep(30)
             Ok(
               dict.from_list([

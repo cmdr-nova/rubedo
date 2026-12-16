@@ -181,6 +181,7 @@ pub fn fresh_requests_never_share_a_connection_test() -> Nil {
       scripted.reply(socket, <<
         "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
       >>)
+      // nolint: albedo_test_sleep -- Keep scripted HTTP connection open to verify fresh requests do not reuse it.
       process.sleep(500)
     })
   let url = scripted.url(kept, "/")
@@ -207,6 +208,7 @@ pub fn fresh_requests_never_share_a_connection_test() -> Nil {
         loopback.send(socket, <<
           "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
         >>)
+      // nolint: albedo_test_sleep -- Delay forged follow-up response on lingering socket after first reply.
       process.sleep(30)
       let _ =
         loopback.send(socket, <<
@@ -216,6 +218,7 @@ pub fn fresh_requests_never_share_a_connection_test() -> Nil {
     })
   let url = scripted.url(server, "/")
   let assert Ok(buffered.Response(200, _, <<"ok">>)) = fresh(url, 1024)
+  // nolint: albedo_test_sleep -- Settle window allowing lingering socket to receive forged bytes before next request.
   process.sleep(100)
   let assert Ok(buffered.Response(200, _, <<"ok">>)) = fresh(url, 1024)
   let assert Ok(first) = process.receive(heads, 1000)

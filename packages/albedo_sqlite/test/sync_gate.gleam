@@ -70,6 +70,7 @@ pub fn entered(prefix: String, kind: Kind, ms: Int) -> Bool {
     True, _ -> True
     False, True -> False
     False, False -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for sync gate marker file to appear.
       process.sleep(10)
       entered(prefix, kind, ms - 10)
     }
@@ -87,6 +88,7 @@ fn wait_left(prefix: String, kind: Kind, ms: Int) -> Nil {
     False, _ -> Nil
     True, True -> panic as "a held sync did not leave the gate"
     True, False -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for sync gate marker file to clear.
       process.sleep(10)
       wait_left(prefix, kind, ms - 10)
     }

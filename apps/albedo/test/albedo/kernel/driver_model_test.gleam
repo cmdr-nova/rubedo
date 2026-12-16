@@ -495,6 +495,7 @@ fn stops(pid: Int) -> Bool {
   case alive(pid) {
     False -> True
     True -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for stub driver OS pid to stop.
       process.sleep(10)
       stops(pid)
     }

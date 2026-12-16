@@ -53,6 +53,7 @@ fn ask(counter: Subject(Count), question: fn(Subject(Int)) -> Count) -> Int {
 
 fn timed(counter: Subject(Count), value: a, ms: Int) -> Result(a, String) {
   process.send(counter, Enter)
+  // nolint: albedo_test_sleep -- Simulated work duration in concurrency overlap test fixture.
   process.sleep(ms)
   process.send(counter, Leave)
   Ok(value)
@@ -69,6 +70,7 @@ fn together(
     inside, _ if inside >= others -> Ok(Nil)
     _, 0 -> Error("the items never ran at once")
     _, _ -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for parallel workers to overlap.
       process.sleep(10)
       together(counter, others, tries - 1)
     }

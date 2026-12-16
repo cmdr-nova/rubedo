@@ -498,6 +498,7 @@ fn settled(
   case state {
     "complete" -> Ok(Nil)
     "waiting" | "exchanging" if left > 0 -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for OAuth login flow to settle.
       process.sleep(50)
       settled(service, home, id, left - 50)
     }

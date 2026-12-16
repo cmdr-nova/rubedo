@@ -247,6 +247,7 @@ fn wait(target: Daemon, id: String, expected: State, tries: Int) -> State {
         <> string.inspect(#(expected, status))
       }
     None, _ -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for transfer activation state.
       process.sleep(5)
       wait(target, id, expected, tries - 1)
     }

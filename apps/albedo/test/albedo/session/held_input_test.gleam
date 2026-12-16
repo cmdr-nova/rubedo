@@ -26,6 +26,7 @@ pub fn a_hold_outlives_the_actor_until_it_is_released_test() -> Nil {
   let harness = h.restart(harness)
   h.idle(harness, 30_000)
   // A turn the restarted actor started would be under way by now.
+  // nolint: albedo_test_sleep -- Settle window verifying restarted actor does not start a held turn.
   process.sleep(500)
   h.idle(harness, 30_000)
   assert !sent(harness)
@@ -83,6 +84,7 @@ fn wait_until_sent(harness: h.Harness, tries: Int) -> Nil {
     True, _ -> Nil
     False, 0 -> panic as "the held message never reached the provider"
     False, _ -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for released message to reach provider.
       process.sleep(100)
       wait_until_sent(harness, tries - 1)
     }

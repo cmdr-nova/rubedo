@@ -78,6 +78,30 @@ pub fn release(gate: Gate) -> String {
   ask(gate, Release)
 }
 
+/// Waits until `store`'s writer has at least one queued message behind the
+/// currently running callback.
+pub fn await_message(store: Store, timeout_ms: Int) -> Nil {
+  await_message_loop(
+    store.owner(store),
+    albedo_clock.monotonic_ms() + timeout_ms,
+  )
+}
+
+fn await_message_loop(owner: Pid, deadline: Int) -> Nil {
+  case messages(owner) {
+    [_, ..] -> Nil
+    [] ->
+      case albedo_clock.monotonic_ms() < deadline {
+        True -> {
+          // nolint: albedo_test_sleep -- Polling interval waiting for writer mailbox message.
+          process.sleep(5)
+          await_message_loop(owner, deadline)
+        }
+        False -> panic as "writer never received a queued message"
+      }
+  }
+}
+
 /// The coordinator's answer. A call fails at once when the coordinator
 /// stops, and after 30 s when it never answers.
 fn ask(gate: Gate, request: fn(Subject(String)) -> Request) -> String {
@@ -135,6 +159,7 @@ fn wait_for(
     False ->
       case albedo_clock.monotonic_ms() < deadline {
         True -> {
+          // nolint: albedo_test_sleep -- Polling interval in writer_step wait_for loop.
           process.sleep(5)
           wait_for(store, wanted, deadline)
         }

@@ -21,6 +21,7 @@ fn wait_unregistered(key: String, tries: Int) -> Bool {
     False, _ -> True
     True, 0 -> False
     True, _ -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for transfer registration to clear.
       process.sleep(20)
       wait_unregistered(key, tries - 1)
     }

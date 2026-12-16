@@ -45,6 +45,7 @@ fn spare_ready(host: runtime.Runtime, tries: Int) -> Bool {
     True, _ -> True
     False, 0 -> False
     False, _ -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for spare kernel readiness.
       process.sleep(100)
       spare_ready(host, tries - 1)
     }

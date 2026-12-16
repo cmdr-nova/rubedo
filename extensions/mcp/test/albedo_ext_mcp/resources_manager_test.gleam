@@ -220,6 +220,7 @@ fn eventually(check: fn() -> Bool, tries: Int) -> Bool {
     True, _ -> True
     False, 0 -> False
     False, _ -> {
+      // nolint: albedo_test_sleep -- Polling interval in eventually helper loop.
       process.sleep(100)
       eventually(check, tries - 1)
     }

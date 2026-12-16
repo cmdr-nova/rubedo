@@ -223,6 +223,7 @@ fn settle(harness: h.Harness, remaining: Int) -> Nil {
     [], _ -> Nil
     _, True -> {
       // A wake already sent may still be on its way to the actor.
+      // nolint: albedo_test_sleep -- Polling interval waiting for mail wake to settle.
       process.sleep(50)
       settle(harness, remaining - 50)
     }

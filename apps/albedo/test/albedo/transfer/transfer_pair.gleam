@@ -213,6 +213,7 @@ fn wait_active(target: Daemon, id: String, tries: Int) -> Nil {
     transfers.Active, _ -> Nil
     _, 0 -> panic as { "the import never went live: " <> string.inspect(status) }
     _, _ -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for transfer import to become active.
       process.sleep(5)
       wait_active(target, id, tries - 1)
     }

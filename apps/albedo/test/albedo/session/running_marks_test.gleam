@@ -22,6 +22,7 @@ fn await_released(id: String, remaining: Int) -> Nil {
     False, _ -> Nil
     True, False -> panic as "the stopped session kept its running mark"
     True, True -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for stopped session running mark to clear.
       process.sleep(10)
       await_released(id, remaining - 10)
     }

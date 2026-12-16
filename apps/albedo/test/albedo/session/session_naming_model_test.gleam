@@ -425,6 +425,7 @@ fn await_cursor(harness: h.Harness, mark: Int, left: Int) -> Nil {
     True -> Nil
     False -> {
       let assert True = left > 0 as "the title worker never finished"
+      // nolint: albedo_test_sleep -- Polling interval waiting for title worker cursor update.
       process.sleep(20)
       await_cursor(harness, mark, left - 20)
     }
@@ -489,6 +490,7 @@ fn converge(
   case got == want || left <= 0 {
     True -> got
     False -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for model state to converge.
       process.sleep(20)
       converge(harness, want, read, left - 20)
     }

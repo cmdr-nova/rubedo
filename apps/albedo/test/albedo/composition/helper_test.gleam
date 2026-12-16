@@ -62,6 +62,7 @@ fn gone(os_pid: Int, wait: Int) -> Bool {
     True, _ -> True
     False, True -> False
     False, False -> {
+      // nolint: albedo_test_sleep -- Polling interval waiting for OS helper process to exit.
       process.sleep(50)
       gone(os_pid, wait - 50)
     }
@@ -107,6 +108,7 @@ fn await_ready(path: String, deadline: Int) -> Nil {
     Error(_) ->
       case albedo_clock.monotonic_ms() < deadline {
         True -> {
+          // nolint: albedo_test_sleep -- Polling interval waiting for helper readiness marker file.
           process.sleep(10)
           await_ready(path, deadline)
         }

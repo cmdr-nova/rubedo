@@ -23,6 +23,7 @@ import albedo_lint/runtime_ffi_owners_test
 import albedo_lint/runtime_primitives_owner_test
 import albedo_lint/storage_rules_test
 import albedo_lint/store_discipline_test
+import albedo_lint/test_sleep_test
 import albedo_lint/text_decisions_test
 import albedo_lint/token_estimates_test
 import albedo_lint/unchecked_cast_test
@@ -54,6 +55,7 @@ pub fn main() -> Nil {
   process_kill_test.run(root <> "/process_kill_test")
   process_local_owner_test.run(root <> "/process_local_owner_test")
   store_discipline_test.run(root <> "/store_discipline_test")
+  test_sleep_test.run(root <> "/test_sleep_test")
   unchecked_cast_test.run(root <> "/unchecked_cast_test")
   dynamic_atom_test.run(root <> "/dynamic_atom_test")
   nolint_reason_test.run()

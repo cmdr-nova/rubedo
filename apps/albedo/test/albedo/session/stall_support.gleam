@@ -258,6 +258,7 @@ fn poll(ready: fn() -> Bool, deadline: Int, what: String) -> Nil {
     False ->
       case albedo_clock.monotonic_ms() < deadline {
         True -> {
+          // nolint: albedo_test_sleep -- Polling interval in stall poll helper loop.
           process.sleep(10)
           poll(ready, deadline, what)
         }

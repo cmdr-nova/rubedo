@@ -14,6 +14,7 @@ import albedo/runtime/state as runtime_state
 import albedo/session/registry
 import albedo/storage/core_store
 import albedo/support/store_fixture
+import albedo/support/writer_step
 import albedo_clock
 import albedo_property
 import albedo_protect
@@ -65,7 +66,7 @@ pub fn an_abandoned_stop_releases_the_extensions_when_the_runtime_ends_test_() -
     )
   })
   // The runtime accepts the stop and its shutdown waits on storage.
-  process.sleep(300)
+  writer_step.await_message(runtime.ledger(host), 10_000)
   let _ = suspend(actor)
   let assert Ok(Error(_)) = process.receive(caller, 10_000)
   assert albedo_protect.rescue(fn() { runtime.installed(host) }) |> is_ok
@@ -95,7 +96,7 @@ pub fn a_later_stop_tightens_the_shutdown_deadline_test_() -> albedo_property.Ti
       }),
     )
   })
-  process.sleep(300)
+  writer_step.await_message(runtime.ledger(host), 10_000)
   let stopped =
     albedo_protect.rescue(fn() {
       runtime.stop_by(host, albedo_clock.monotonic_ms() + 1000)
