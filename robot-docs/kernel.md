@@ -48,7 +48,10 @@ checks `python3` on `PATH`, `/run/current-system/sw/bin/python3`,
 `python3` on `PATH` any matching `/nix/store/*-python3-3.*/bin/python3`. To
 prepare a new environment, Albedo
 [fetches the latest stable `uv` release](../python/albedo_uv.py) for the target
-platform and copies it over SSH. If no usable host interpreter is found, NixOS
+platform. The [SSH helper](../python/albedo_ssh.py) probes and installs the
+remote executable with the same host aliases and connection options as the
+environment probe. The release downloader never imports the SSH script, which
+the daemon runs as `__main__`. If no usable host interpreter is found, NixOS
 hosts try realizing `nixpkgs#python3` with `nix` or `nix-build` first (avoiding
 `stub-ld` failures on generic Linux builds), and otherwise the remote `uv`
 installs Python at the project's minimum major and minor version.

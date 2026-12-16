@@ -1,13 +1,10 @@
-"""Fetch the latest uv release on the daemon host and stage uv over SSH."""
+"""Select and cache uv release archives on the daemon host."""
 
 import os
 import re
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 lazy import tempfile
 lazy from urllib.request import Request, urlopen
-
-from albedo_shell import sh
-lazy import albedo_ssh
 
 _ASSETS = frozendict(
     {
@@ -29,7 +26,14 @@ def latest_release() -> str:
     return tag
 
 
-def _archive(version: str, platform: str) -> bytes:
+def release(system: str, arch: str) -> tuple[str, str]:
+    platform = _ASSETS.get((system, arch))
+    if platform is None:
+        raise ValueError(f"no Albedo uv bootstrap for {system} {arch}")
+    return latest_release(), platform
+
+
+def archive(version: str, platform: str) -> bytes:
     name = f"uv-{platform}.tar.gz"
     home = Path(os.environ.get("ALBEDO_HOME") or "~/.albedo").expanduser()
     path = home / "cache" / "uv" / version / name
@@ -51,44 +55,3 @@ def _archive(version: str, platform: str) -> bytes:
         finally:
             partial.unlink(missing_ok=True)
     return data
-
-
-def ensure_uv(target: str, system: str, arch: str, home: str) -> str:
-    """Return the absolute path of the atomically staged remote uv."""
-    platform = _ASSETS.get((system, arch))
-    if platform is None:
-        raise ValueError(f"no Albedo uv bootstrap for {system} {arch}")
-    version = latest_release()
-    directory = PurePosixPath(home, albedo_ssh.STAGED_DIR, "uv", version, platform)
-    binary = str(directory / "uv")
-    # Some SSH wrappers lose a command's exit status. Require the remote shell
-    # to confirm that it actually found or installed an executable.
-    confirm = sh(t"test -x {binary} && echo ready")
-    probe = albedo_ssh.run(
-        target, albedo_ssh.in_login_shell(confirm), albedo_ssh.PROBE_TIMEOUT
-    )
-    if probe.returncode == 0 and probe.stdout.strip() == b"ready":
-        return binary
-    if probe.returncode not in (0, 1):
-        raise OSError(
-            probe.stderr.decode(errors="replace").strip() or "uv probe failed"
-        )
-
-    template = f"{binary}.XXXXXX"
-    script = sh(
-        t"set -eu; umask 077; mkdir -p {directory}; "
-        t"p=$(mktemp {template}); trap 'rm -f \"$p\"' EXIT; "
-        t'tar -xzOf - uv-{platform:raw}/uv > "$p"; '
-        t'chmod 700 "$p"; mv -f "$p" {binary}; {confirm:raw}'
-    )
-    install = albedo_ssh.run(
-        target,
-        albedo_ssh.in_login_shell(script),
-        albedo_ssh.STAGE_TIMEOUT,
-        _archive(version, platform),
-    )
-    if install.returncode or install.stdout.strip() != b"ready":
-        raise OSError(
-            install.stderr.decode(errors="replace").strip() or "uv staging failed"
-        )
-    return binary

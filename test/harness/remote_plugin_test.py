@@ -315,10 +315,10 @@ def test_uv_staging_when_ssh_loses_remote_exit_status() -> None:
             patch.object(
                 albedo_uv, "latest_release", side_effect=["1.2.3", "1.2.3", "1.2.4"]
             ),
-            patch.object(albedo_uv, "_archive", return_value=data.getvalue()) as fetch,
+            patch.object(albedo_uv, "archive", return_value=data.getvalue()) as fetch,
         ):
             for release in ("1.2.3", "1.2.3", "1.2.4"):
-                path = albedo_uv.ensure_uv("loopback", "Linux", "x86_64", fx.home)
+                path = albedo_ssh.ensure_uv("loopback", "Linux", "x86_64", fx.home)
                 assert release in Path(path).parts
                 assert subproc.check_output([path]) == b"staged-uv\n"
             assert fetch.call_count == 2
@@ -517,7 +517,7 @@ async def _previous_healthy_interpreter_is_reused_without_uv_lookup(fx: Kernel) 
     assert first["executable"] != second["executable"]
     select(venvs[0])
     with patch.object(
-        albedo_uv, "ensure_uv", side_effect=OSError("uv unavailable")
+        albedo_ssh, "ensure_uv", side_effect=OSError("uv unavailable")
     ) as ensure:
         warm = await asyncio.gather(*(asyncio.to_thread(probe) for _ in range(3)))
     ensure.assert_not_called()
@@ -582,7 +582,7 @@ def test_failed_repair_reports_uv_error_and_preserves_previous_environment() -> 
             encoding="utf-8",
         )
         uv.chmod(0o755)
-        with patch.object(albedo_uv, "ensure_uv", return_value=str(uv)):
+        with patch.object(albedo_ssh, "ensure_uv", return_value=str(uv)):
             failed = probe()
         assert failed["state"] == "unsupported", failed
         assert "uv sync exited with status 42" in str(failed["detail"])

@@ -32,7 +32,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Literal
 lazy import shutil
 lazy import tarfile  # staging a host is rare; not worth every kernel's boot
@@ -728,6 +728,42 @@ def _probe_env_check(
     return setup, check
 
 
+def ensure_uv(target: str, system: str, arch: str, home: str) -> str:
+    """Return the absolute path of the atomically staged remote uv."""
+    version, platform = albedo_uv.release(system, arch)
+    directory = PurePosixPath(home, STAGED_DIR, "uv", version, platform)
+    binary = str(directory / "uv")
+    # Some SSH wrappers lose a command's exit status. Require the remote shell
+    # to confirm that it actually found or installed an executable.
+    confirm = sh(t"test -x {binary} && echo ready")
+    probe = run(target, in_login_shell(confirm), PROBE_TIMEOUT)
+    if probe.returncode == 0 and probe.stdout.strip() == b"ready":
+        return binary
+    if probe.returncode not in (0, 1):
+        raise OSError(
+            probe.stderr.decode(errors="replace").strip() or "uv probe failed"
+        )
+
+    template = f"{binary}.XXXXXX"
+    script = sh(
+        t"set -eu; umask 077; mkdir -p {directory}; "
+        t"p=$(mktemp {template}); trap 'rm -f \"$p\"' EXIT; "
+        t'tar -xzOf - uv-{platform:raw}/uv > "$p"; '
+        t'chmod 700 "$p"; mv -f "$p" {binary}; {confirm:raw}'
+    )
+    install = run(
+        target,
+        in_login_shell(script),
+        STAGE_TIMEOUT,
+        albedo_uv.archive(version, platform),
+    )
+    if install.returncode or install.stdout.strip() != b"ready":
+        raise OSError(
+            install.stderr.decode(errors="replace").strip() or "uv staging failed"
+        )
+    return binary
+
+
 def _prepare_remote_env(
     target: str,
     info: _ProbeInfo,
@@ -743,9 +779,7 @@ def _prepare_remote_env(
     prepared = run(target, in_login_shell(check), PROBE_TIMEOUT)
     if prepared.stdout.strip() == b"cold" and prepared.returncode == 0:
         step("staging")
-        tool = shlex.quote(
-            albedo_uv.ensure_uv(target, info.system, info.arch, info.home)
-        )
+        tool = shlex.quote(ensure_uv(target, info.system, info.arch, info.home))
         interpreter = (
             shlex.quote(info.command)
             if info.supported
