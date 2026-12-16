@@ -36,6 +36,7 @@
         ../../cli/go.mod
         ../../cli/gomod2nix.toml
         ../../test/gomod2nix_lock.py
+        ../../test/subproc.py
       ];
     };
     goModLockCheck =
