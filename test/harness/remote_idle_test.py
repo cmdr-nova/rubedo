@@ -3,7 +3,6 @@
 import asyncio
 import pickle
 from types import SimpleNamespace
-from typing import cast
 from unittest.mock import patch
 
 import pytest
@@ -38,26 +37,21 @@ def test_every_live_resource_restarts_the_idle_interval(
                 connection._refs["handle"] = remote.RemoteRef(
                     connection, handle="handle"
                 )
-            jobs = (
-                {
-                    "job": cast(
-                        "remote.FallbackJob",
-                        SimpleNamespace(_connection=connection),
-                    )
-                }
-                if held[5]
-                else {}
+            holding_command = held[5]
+            command_jobs = SimpleNamespace(
+                holds=lambda owner: holding_command and owner is connection
             )
-            with patch.object(remote, "_fallback_jobs", jobs):
+            with patch.object(remote._STATE, "command_jobs", command_jobs, create=True):
                 assert connection._idle_delay(limit + 10) == (limit if any(held) else 0)
-            if any(held):
-                connection._calls = 0
-                connection._pending.clear()
-                connection._unsent.clear()
-                connection._live.clear()
-                connection._refs.clear()
-                assert connection._idle_delay(limit + 10) == limit
-                assert connection._idle_delay(limit * 2 + 10) == 0
+                if any(held):
+                    connection._calls = 0
+                    connection._pending.clear()
+                    connection._unsent.clear()
+                    connection._live.clear()
+                    connection._refs.clear()
+                    holding_command = False
+                    assert connection._idle_delay(limit + 10) == limit
+                    assert connection._idle_delay(limit * 2 + 10) == 0
     finally:
         loop.close()
 

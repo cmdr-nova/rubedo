@@ -18,9 +18,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import time
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncGenerator, Callable, Coroutine
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Self, cast, override
 from unittest.mock import patch
 from urllib.request import build_opener
@@ -36,10 +36,11 @@ import albedo_uv
 import hypothesis_profiles
 import scratch
 import subproc
-from albedo_api import PythonApi
+from albedo_api import Host, PythonApi
 from albedo_capture import Capture
-from albedo_plugins import remote
+from albedo_plugins import remote, remote_commands
 from albedo_plugins import run as local_run
+from albedo_protocol import RemoteMessage
 from fixtures.uv_release.uv_release_support import UvRelease
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -76,12 +77,8 @@ def fake_ssh_path() -> str:
 FAKE_SSH = fake_ssh_path()
 
 
-notices = []  # every jobs.completed notice that reached the daemon
-
-
 async def daemon_host(method: str, args: dict[str, Any]) -> Any:
     if method == "jobs.completed":
-        notices.append(args)
         return None
     if method == "work.list":
         return [
@@ -110,8 +107,6 @@ class Kernel:
         try:
             remote.configured.clear()
             remote.connections.clear()
-            remote._fallback_done.clear()
-            notices.clear()
             self.home = tempfile.mkdtemp(prefix="albedo-remote-home-")
             self.workspace = tempfile.mkdtemp(prefix="albedo-remote-ws-")
             os.chdir(self.workspace)
@@ -166,13 +161,17 @@ class Kernel:
     async def start(self) -> None:
         self.loop = asyncio.get_running_loop()
         self.events = []
+        self.notices: list[dict[str, Any]] = []
+        self.job_event = asyncio.Event()
+        self.notice_event = asyncio.Event()
+        self.host_override: Host | None = None
         self.api = PythonApi(
             self.loop,
-            daemon_host,
+            self.host,
             FakeHostError,
             Capture,
             64 * 1024,
-            self.events.append,
+            self.emit,
             lambda close: None,
             lambda cls: None,
             2,
@@ -181,6 +180,26 @@ class Kernel:
         self.namespace = {}
         remote.setup(self.api)
         self.remote = remote.Remote()
+
+    async def host(self, method: str, args: dict[str, object]) -> object:
+        if self.host_override is not None:
+            return await self.host_override(method, args)
+        if method == "jobs.completed":
+            self.notices.append(args)
+            self.notice_event.set()
+        return await daemon_host(method, args)
+
+    def emit(self, message: dict[str, object]) -> None:
+        self.events.append(message)
+        if message.get("type") == "jobs":
+            self.job_event.set()
+
+    async def wait_for_jobs(self, ready: Callable[[], bool]) -> None:
+        """Wait until a job notification satisfies the test's condition."""
+        async with asyncio.timeout(5):
+            while not ready():
+                await self.job_event.wait()
+                self.job_event.clear()
 
     async def connect(self, **kwargs: Any) -> remote.RemoteConnection:
         return await self.remote.connect(python=sys.executable, **kwargs)
@@ -234,6 +253,36 @@ class Kernel:
             assert set(record) - {"source"} == BOOK_FIELDS, record
             assert record["state"] in ("running", "exited")
         return answer
+
+
+type GateConnection = asyncio.Future[asyncio.StreamWriter]
+
+
+@contextlib.asynccontextmanager
+async def command_gate() -> AsyncGenerator[tuple[str, GateConnection]]:
+    """Python code that blocks the child until the test closes its socket."""
+    loop = asyncio.get_running_loop()
+    connected: asyncio.Future[asyncio.StreamWriter] = loop.create_future()
+
+    def accept(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if connected.done():
+            writer.close()
+        else:
+            connected.set_result(writer)
+
+    server = await asyncio.start_server(accept, "127.0.0.1", 0)
+    async with server:
+        port = server.sockets[0].getsockname()[1]
+        program = (
+            f"import socket; socket.create_connection(('127.0.0.1', {port})).recv(1); "
+        )
+        try:
+            yield program, connected
+        finally:
+            if connected.done() and not connected.cancelled():
+                writer = connected.result()
+                writer.close()
+                await writer.wait_closed()
 
 
 async def _an_idle_connection_closes_its_channel_and_reader(fx: Kernel) -> None:
@@ -662,7 +711,7 @@ def test_connect_boots_the_kernel_and_answers_every_tool() -> None:
 
 @pytest.mark.parametrize("read_during_retry", [True, False])
 def test_fallback_retries_leave_no_notice_after_read(read_during_retry: bool) -> None:
-    async def exercise() -> None:
+    async def exercise(fx: Kernel) -> None:
         stored: set[str] = set()
         attempts: list[str] = []
         posted = asyncio.Event()
@@ -680,10 +729,8 @@ def test_fallback_retries_leave_no_notice_after_read(read_during_retry: bool) ->
 
         rem = remote.RemoteConnection({"host": "loopback"})
         rem.degraded = remote.RemoteBootError("command mode")
-        with (
-            patch.object(remote, "host_call", host),
-            patch.object(remote, "NOTICE_RETRY", 0),
-        ):
+        fx.host_override = host
+        with patch.object(remote_commands, "NOTICE_RETRY", 0):
             job = rem.run("true")
             async with asyncio.timeout(10):
                 await posted.wait()
@@ -692,12 +739,12 @@ def test_fallback_retries_leave_no_notice_after_read(read_during_retry: bool) ->
                 assert job._announcer is not None
                 await job._announcer
                 await job
-                await remote.notices.withdraw()
+                await local_run.notices.withdraw()
         assert len(attempts) == (1 if read_during_retry else 2)
         assert not stored
 
     with Kernel() as fx:
-        fx.run(exercise())
+        fx.run(exercise(fx))
 
 
 async def _a_job_awaited_here_does_not_wake_the_session(fx: Kernel) -> None:
@@ -707,22 +754,29 @@ async def _a_job_awaited_here_does_not_wake_the_session(fx: Kernel) -> None:
     # link a quick job is done by then, and its wake must not reach the
     # idle session a backgrounded cell's waiting loop leaves behind.
     send = rem._send
+    wake = rem._wake
+    tried_to_wake = asyncio.Event()
 
-    async def slow_link(frame: dict[str, Any]) -> None:
+    async def delayed_await(frame: dict[str, Any]) -> None:
         if frame.get("await"):
-            await asyncio.sleep(0.5)
+            await asyncio.wait_for(tried_to_wake.wait(), 5)
         await send(frame)
 
-    with patch.object(rem, "_send", slow_link):
+    async def record_wake(args: dict[str, Any]) -> object:
+        result = await wake(args)
+        tried_to_wake.set()
+        return result
+
+    with (
+        patch.object(rem, "_send", delayed_await),
+        patch.object(rem, "_wake", record_wake),
+    ):
         job = rem.run("true")
         await job
     assert job.exit_code == 0
     rem.run("echo", "left-unread")
-    for _ in range(100):
-        if notices:
-            break
-        await asyncio.sleep(0.05)
-    [notice] = notices
+    await asyncio.wait_for(fx.notice_event.wait(), 5)
+    [notice] = fx.notices
     assert [fact["command"] for fact in notice["jobs"]] == ["echo left-unread"]
     # That job lives in the remote kernel's jobs, not the model's.
     assert "rem.output.read(" in notice["text"]
@@ -739,18 +793,51 @@ async def _an_await_cut_short_leaves_the_job_waking_the_session(fx: Kernel) -> N
     fx.add_cleanup(rem.close)
     # A cell deadline cancels the await here; the interrupt must reach the
     # remote kernel's await too, or neither side ever sends the wake.
-    job = rem.run(sys.executable, "-c", "import time; time.sleep(1)")
-    for _ in range(100):
-        if job.id is not None:
-            break
-        await asyncio.sleep(0.05)
-    with pytest.raises(asyncio.TimeoutError):
-        await asyncio.wait_for(job, 0.2)
-    for _ in range(100):
-        if notices:
-            break
-        await asyncio.sleep(0.05)
-    [notice] = notices
+    send = rem._send
+    dispatch = rem._dispatch
+    sent_await: asyncio.Future[str] = fx.loop.create_future()
+    cancelled = asyncio.Event()
+
+    async def record_await(frame: dict[str, Any]) -> None:
+        await send(frame)
+        if frame.get("await"):
+            sent_await.set_result(frame["id"])
+
+    def record_cancel(frame: RemoteMessage) -> None:
+        dispatch(frame)
+        if (
+            frame["type"] == "invoked"
+            and frame.get("cancelled")
+            and sent_await.done()
+            and frame["id"] == sent_await.result()
+        ):
+            cancelled.set()
+
+    async def wait_for_job(job: remote.RemoteRef) -> None:
+        await job
+
+    async with command_gate() as (program, connected), asyncio.timeout(5):
+        job = rem.run(sys.executable, "-c", program)
+        assert isinstance(job, remote.RemoteRef)
+        child = await asyncio.shield(connected)
+        with (
+            patch.object(rem, "_send", record_await),
+            patch.object(rem, "_dispatch", record_cancel),
+        ):
+            waiter = asyncio.create_task(wait_for_job(job))
+            try:
+                await asyncio.shield(sent_await)
+                # This round trip lets the remote owner enter the await before
+                # the interrupt races it.
+                await rem.tools()
+            finally:
+                waiter.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiter
+            await cancelled.wait()
+        child.close()
+        await fx.notice_event.wait()
+    [notice] = fx.notices
     assert [fact["id"] for fact in notice["jobs"]] == [job.id]
 
 
@@ -765,10 +852,10 @@ async def _a_call_that_fails_unawaited_says_so_on_its_reference(fx: Kernel) -> N
     # Left to wake the session, a job that never started must not look
     # pending forever.
     job = rem.run("true", timeout=0)
-    for _ in range(100):
-        if "failed" in repr(job):
-            break
-        await asyncio.sleep(0.05)
+    assert isinstance(job, remote.RemoteRef)
+    assert job._task is not None
+    async with asyncio.timeout(5):
+        await asyncio.wait({job._task})
     assert "timeout is in seconds" in repr(job)
     with pytest.raises(remote.RemoteExecutionError, match="timeout is in seconds"):
         _ = job.id
@@ -956,10 +1043,7 @@ async def _a_cells_running_remote_jobs_are_named_for_its_cancel(fx: Kernel) -> N
     remote._STATE.current_cell = lambda: "cell-1"
     fx.add_cleanup(setattr, remote._STATE, "current_cell", None)
     job = rem.run("sleep", "30")
-    for _ in range(100):
-        if remote.cell_jobs("cell-1"):
-            break
-        await asyncio.sleep(0.05)
+    await fx.wait_for_jobs(lambda: bool(remote.cell_jobs("cell-1")))
     [(_, command)] = remote.cell_jobs("cell-1")
     assert command.startswith("sleep 30 on "), command
     assert remote.cell_jobs("cell-2") == []
@@ -1023,17 +1107,11 @@ async def _stop_remote_job_routes_to_connection_and_resolves(fx: Kernel) -> None
     rem = await fx.connect()
     fx.add_cleanup(rem.close)
     job = rem.run(sys.executable, "-c", "import time; time.sleep(60)")
-    for _ in range(100):
-        if job.id in rem._live:
-            break
-        await asyncio.sleep(0.05)
+    await fx.wait_for_jobs(lambda: job.id in rem._live)
     assert job.id in rem._live
     result = await remote.stop_remote_job(job.id)
     assert result == {"ok": True}
-    for _ in range(100):
-        if job.id not in rem._live:
-            break
-        await asyncio.sleep(0.05)
+    await fx.wait_for_jobs(lambda: job.id not in rem._live)
     assert job.id not in rem._live
 
 
@@ -1050,10 +1128,7 @@ async def _remote_kernel_jobs_are_in_the_job_book(fx: Kernel) -> None:
     done = rem.run("echo", "remote-book")
     await done
     running = rem.run("sleep", "30")
-    for _ in range(100):
-        if running.id in rem._live:
-            break
-        await asyncio.sleep(0.05)
+    await fx.wait_for_jobs(lambda: running.id in rem._live)
     listing = await fx.job_book(type="job_list")
     assert listing["ok"]
     jobs = {job["id"]: job for job in listing["jobs"]}
@@ -1156,16 +1231,13 @@ async def _lost_connection_clears_live_jobs_and_connections(fx: Kernel) -> None:
     assert [e["live"] for e in job_events] == [1, 0]
     assert job_events[-1]["items"] == []
     assert (await remote.stop_remote_job("ghost-job")) is None
-    for _ in range(100):
-        if notices:
-            break
-        await asyncio.sleep(0.01)
-    assert len(notices) == 1, "a job lost with its connection must wake the session"
-    [fact] = notices[0]["jobs"]
+    await asyncio.wait_for(fx.notice_event.wait(), 5)
+    assert len(fx.notices) == 1, "a job lost with its connection must wake the session"
+    [fact] = fx.notices[0]["jobs"]
     assert fact["id"] == "ghost-job"
     assert fact["summary"] == "connection lost, exit status unknown"
     assert fact["host"] == "loopback"
-    assert "ghost-job" in notices[0]["text"]
+    assert "ghost-job" in fx.notices[0]["text"]
 
 
 def test_lost_connection_clears_live_jobs_and_connections() -> None:
@@ -1198,13 +1270,13 @@ async def _stop_remote_job_fallback_job_stops_locally(fx: Kernel) -> None:
     rem = await fx.connect(modules=["definitely-not-a-module"])
     fx.add_cleanup(rem.close)
     job = rem.run(sys.executable, "-c", "import time; time.sleep(60)")
-    assert job.id in remote._fallback_jobs
-    assert job.id in remote._fallback_live
+    assert job.id in remote._STATE.command_jobs.active
+    assert job.id in remote._STATE.command_jobs.live
     result = await remote.stop_remote_job(job.id)
     assert result == {"ok": True}
     assert "the remote command may still be running" in job.tail()
-    assert job.id not in remote._fallback_jobs
-    assert job.id not in remote._fallback_live
+    assert job.id not in remote._STATE.command_jobs.active
+    assert job.id not in remote._STATE.command_jobs.live
 
 
 def test_stop_remote_job_fallback_job_stops_locally() -> None:
@@ -1215,8 +1287,8 @@ def test_stop_remote_job_fallback_job_stops_locally() -> None:
 async def _assert_fallback_retired(
     fx: Kernel, rem: remote.RemoteConnection, job: remote.FallbackJob
 ) -> dict[str, Any]:
-    assert job.id not in remote._fallback_jobs
-    assert job.id not in remote._fallback_live
+    assert job.id not in remote._STATE.command_jobs.active
+    assert job.id not in remote._STATE.command_jobs.live
     assert job.capture.finished
     assert job.duration is not None
     assert remote._collect_live_jobs() == []
@@ -1239,7 +1311,7 @@ async def _fallback_failed_spawn_retires_job_and_reports_launch_failure(
     remote._STATE.current_cell = lambda: "cell-failed"
     fx.add_cleanup(setattr, remote._STATE, "current_cell", None)
 
-    with patch.object(remote, "ssh_base", lambda _target: ["/nonexistent/albedo-ssh"]):
+    with patch.object(albedo_ssh, "base", lambda _target: ["/nonexistent/albedo-ssh"]):
         awaited = rem.run("true")
         assert isinstance(awaited, remote.FallbackJob)
         with pytest.raises(FileNotFoundError):
@@ -1249,7 +1321,7 @@ async def _fallback_failed_spawn_retires_job_and_reports_launch_failure(
         assert "FileNotFoundError" in page["text"]
         assert "may still be running" not in page["text"]
         assert remote.cell_jobs("cell-failed") == []
-        assert notices == []
+        assert fx.notices == []
 
         unawaited = rem.run("true")
         assert isinstance(unawaited, remote.FallbackJob)
@@ -1257,11 +1329,11 @@ async def _fallback_failed_spawn_retires_job_and_reports_launch_failure(
         assert unawaited._announcer is not None
         await unawaited._announcer
         await _assert_fallback_retired(fx, rem, unawaited)
-    assert len(notices) == 1
-    assert "failed to launch" in notices[0]["display"]
-    assert "exit status unknown" not in notices[0]["display"]
-    assert "failed to launch" in notices[0]["text"]
-    assert "exit status unknown" not in notices[0]["text"]
+    assert len(fx.notices) == 1
+    assert "failed to launch" in fx.notices[0]["display"]
+    assert "exit status unknown" not in fx.notices[0]["display"]
+    assert "failed to launch" in fx.notices[0]["text"]
+    assert "exit status unknown" not in fx.notices[0]["text"]
     with pytest.raises(FileNotFoundError):
         await unawaited
 
@@ -1776,31 +1848,41 @@ def test_a_spill_reads_live_and_a_damaged_one_refuses() -> None:
 
         protected = hosts.workspace / "protected-spill.bin"
         protected.write_bytes(b"keep me")
-        release = hosts.workspace / "release-writer"
-        program = (
-            "import sys, time; from pathlib import Path;"
-            " sys.stdout.buffer.write(b'x' * 2097152); sys.stdout.flush();"
-            " [time.sleep(0.01) for _ in iter("
-            f"lambda: Path({str(release)!r}).exists(), True)];"
-            " sys.stdout.buffer.write(b'end'); sys.stdout.flush()"
-        )
 
         async def live_spill() -> None:
-            live = local_run.run(sys.executable, "-c", program)
-            while live.capture.seen < 2097152:  # noqa: ASYNC110  # polling subprocess output bytes
-                await asyncio.sleep(0.01)
-            assert live.duration is None
-            assert live.read(offset=1048576 - 2, limit=10) == "x" * 10
-            await refuses(live.save, protected, message="await job")
-            spill = captured(live).spill
-            assert spill is not None
-            assert (await asyncio.to_thread(Path(spill).stat)).st_mode & 0o077 == 0
-            # The disk fails after a whole prefix reached the spill.
-            with patch.object(
-                captured(live)._spill_file, "write", side_effect=OSError("disk full")
-            ):
-                release.touch()
-                await live
+            written = asyncio.Event()
+            original_write = Capture.write_bytes
+
+            def write(capture: Capture, data: bytes | bytearray | memoryview) -> None:
+                original_write(capture, data)
+                if capture is live.capture and capture.seen >= 2097152:
+                    written.set()
+
+            async with command_gate() as (gate, connected), asyncio.timeout(5):
+                program = (
+                    "import sys;"
+                    " sys.stdout.buffer.write(b'x' * 2097152); sys.stdout.flush();"
+                    + gate
+                    + "sys.stdout.buffer.write(b'end'); sys.stdout.flush()"
+                )
+                with patch.object(Capture, "write_bytes", write):
+                    live = local_run.run(sys.executable, "-c", program)
+                    await written.wait()
+                child = await asyncio.shield(connected)
+                assert live.duration is None
+                assert live.read(offset=1048576 - 2, limit=10) == "x" * 10
+                await refuses(live.save, protected, message="await job")
+                spill = captured(live).spill
+                assert spill is not None
+                assert (await asyncio.to_thread(Path(spill).stat)).st_mode & 0o077 == 0
+                # The disk fails after a whole prefix reached the spill.
+                with patch.object(
+                    captured(live)._spill_file,
+                    "write",
+                    side_effect=OSError("disk full"),
+                ):
+                    child.close()
+                    await live
             assert captured(live)._spill_file is None
             assert live.tail(3) == "end"
             await refuses(
@@ -1863,7 +1945,10 @@ def test_pruning_removes_only_expired_spill_files(
     nested = directory / "nested"
     nested.mkdir()
     (nested / "keep.txt").write_text("keep")
-    stale = time.time() - albedo_capture.SPILL_KEEP - 1
+    now = 1_700_000_000
+    monkeypatch.setattr(albedo_capture, "time", SimpleNamespace(time=lambda: now))
+    stale = now - albedo_capture.SPILL_KEEP - 1
+    os.utime(fresh, (now, now))
     os.utime(old, (stale, stale))
     os.utime(nested, (stale, stale))
     albedo_capture.prune_spills(str(directory))

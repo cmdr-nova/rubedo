@@ -326,10 +326,11 @@ before it reports its result. A [remote job](../python/albedo_plugins/remote.py)
 can acknowledge a read asynchronously, so the withdrawal can still race the next
 steering commit. The kernel never learns row IDs and never polls.
 
-In SSH command mode, [the fallback job](../python/albedo_plugins/remote.py)
-retries a completion post with the same key. If the reply was lost, the job
-watches that key immediately so reading the result during the retry delay
-withdraws a notice the daemon may already have stored.
+In SSH command mode,
+[the fallback job](../python/albedo_plugins/remote_commands.py) retries a
+completion post with the same key. If the reply was lost, the job watches that
+key immediately so reading the result during the retry delay withdraws a notice
+the daemon may already have stored.
 
 A kernel started before notice keys outlives a daemon upgrade and keeps the
 older protocol until it is replaced. Such a kernel sends no key, keeps the key

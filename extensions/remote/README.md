@@ -16,6 +16,11 @@ resolve in order from `remote.configure()`, `$ALBEDO_SSH`, and `"remote"` in
 `extensions.json`. The daemon supplies the configured defaults through
 `remote.settings`, including fallback values from the legacy `ssh` section.
 
+[`remote_ref.py`](../../python/albedo_plugins/remote_ref.py) owns call
+references and their mirrored results.
+[`remote_commands.py`](../../python/albedo_plugins/remote_commands.py) tracks
+SSH command-mode jobs through launch, completion, and retention.
+
 - Every remote call crosses the network and must be awaited (even calls that are
   synchronous locally).
 - Remote hosts need Python 3.15+ (or degrade to SSH command mode with `rem.run`
