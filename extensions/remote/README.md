@@ -20,7 +20,10 @@ resolve in order from `remote.configure()`, `$ALBEDO_SSH`, and `"remote"` in
   synchronous locally).
 - Remote hosts need Python 3.15+ (or degrade to SSH command mode with `rem.run`
   and `rem.shell`), and jobs spill output on the remote host except in degraded
-  command mode.
+  command mode. If the local SSH client fails to launch, awaiting the job raises
+  the launch error. The job leaves the live list and its captured output records
+  the failure. After launch, losing the client can leave the remote command
+  running.
 - Dropped connections require a fresh `remote.connect`. Failures raise
   `RemoteError`.
 

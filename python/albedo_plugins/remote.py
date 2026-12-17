@@ -1893,18 +1893,13 @@ class FallbackJob(JobOutput):
         self.exit_code: int | None = None
         self.started: float = loop.time()
         self.duration: float | None = None
-        self.capture = capture_factory(self.id)
         self.cell = _STATE.current_cell() if _STATE.current_cell else None
         self._awaited = False  # an await returned this job; its result reached them
         self._waiters = 0  # awaits still waiting; one cut short leaves the wake owed
         self._read = False
         self._announcer: asyncio.Task[None] | None = None
         self._connection = connection
-        _fallback_live[self.id] = _live_job(
-            self.id, self.command, service=False, cell=self.cell
-        )
-        _fallback_jobs[self.id] = self
-        _report_live()
+        self._process: FallbackProcess | None = None
         # the remote login shell reads this line; everything in it is quoted
         steps = [
             albedo_shell.sh(t"cd {where}")
@@ -1916,11 +1911,71 @@ class FallbackJob(JobOutput):
             shlex.join(["exec", *(["env", *assignments] if assignments else []), *argv])
         )
         data = stdin.encode() if isinstance(stdin, str) else stdin
-        self._task = loop.create_task(
-            self._run(
-                connection.host, in_login_shell(" && ".join(steps)), timeout, data
-            )
+        script = in_login_shell(" && ".join(steps))
+        self.capture = capture_factory(self.id)
+        coro = self._run(connection.host, script, timeout, data)
+        try:
+            self._task = loop.create_task(coro)
+        except BaseException:
+            coro.close()
+            self.capture.finish()
+            raise
+        _fallback_live[self.id] = _live_job(
+            self.id, self.command, service=False, cell=self.cell
         )
+        _fallback_jobs[self.id] = self
+        self._task.add_done_callback(self._task_done)
+        _report_live()
+
+    def _task_done(self, task: asyncio.Task[FallbackJob]) -> None:
+        if task.cancelled():
+            # Cancellation before the first instruction skips _run's finally.
+            if self.duration is None:
+                self.capture.write("[failed to launch ssh command: cancelled]\n")
+                self._retire()
+        else:
+            # Observe failures even if nobody awaited this job.
+            _ = task.exception()
+
+    def _retire(self) -> None:
+        self.capture.finish()
+        self.duration = loop.time() - self.started
+        _fallback_live.pop(self.id, None)
+        _fallback_jobs.pop(self.id, None)
+        _fallback_done[self.id] = self
+        for id in list(_fallback_done)[:-RETAINED_LIMIT]:
+            del _fallback_done[id]
+        self._connection.touch()
+        _report_live()
+        self._owe_unread()
+
+    def _write_stdin(
+        self, transport: asyncio.SubprocessTransport, stdin: bytes | None
+    ) -> None:
+        pipe = transport.get_pipe_transport(0)
+        if stdin is None or not isinstance(pipe, asyncio.WriteTransport):
+            return
+        try:
+            pipe.write(stdin)
+            pipe.close()
+        except Exception as error:
+            self.capture.write(
+                f"\n[stdin setup failed after launch: {type(error).__name__}: {error}; "
+                "the remote command may still be running]\n"
+            )
+            raise
+
+    async def _finish_hook(self) -> None:
+        if self._hooked is None:
+            return
+        try:
+            self.capture.write(
+                await hook.job_ended(
+                    self._hooked, self.exit_code, timed_out=self.timed_out
+                )
+            )
+        except Exception as error:  # noqa: BLE001 -- hook failure must not mask job failure or skip finalization
+            self.capture.write(f"\n[hooks failed open: {error}]\n")
 
     async def _run(
         self,
@@ -1929,6 +1984,21 @@ class FallbackJob(JobOutput):
         timeout: float,
         stdin: bytes | None,
     ) -> FallbackJob:
+        try:
+            await self._execute(host, script, timeout, stdin)
+        except (Exception, asyncio.CancelledError) as error:
+            if self._process is None:
+                self.capture.write(
+                    f"[failed to launch ssh command: {type(error).__name__}: {error}]\n"
+                )
+            raise
+        finally:
+            self._retire()
+        return self
+
+    async def _execute(
+        self, host: str, script: str, timeout: float, stdin: bytes | None
+    ) -> None:
         transport, process = await loop.subprocess_exec(
             lambda: FallbackProcess(self.capture),
             *ssh_base(host),
@@ -1942,43 +2012,27 @@ class FallbackJob(JobOutput):
             env=ssh_env(host),
         )
         self._process = process
-        pipe = transport.get_pipe_transport(0)
-        if stdin is not None and isinstance(pipe, asyncio.WriteTransport):
-            pipe.write(stdin)
-            pipe.close()
         try:
-            self.exit_code = await asyncio.wait_for(
-                asyncio.shield(process.exited), timeout
-            )
-            with contextlib.suppress(asyncio.TimeoutError):
-                await asyncio.wait_for(asyncio.shield(process.drained), timeout=1.0)
-        except TimeoutError:
-            self.timed_out = True
-            transport.kill()
-            self.exit_code = await asyncio.shield(process.exited)
-            self.capture.write(
-                f"\n[deadline exceeded after {timeout:g}s; the ssh client was killed; "
-                f"the remote command may still be running]"
-            )
+            self._write_stdin(transport, stdin)
+            try:
+                self.exit_code = await asyncio.wait_for(
+                    asyncio.shield(process.exited), timeout
+                )
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(asyncio.shield(process.drained), timeout=1.0)
+            except TimeoutError:
+                self.timed_out = True
+                with contextlib.suppress(ProcessLookupError):
+                    transport.kill()
+                self.exit_code = await asyncio.shield(process.exited)
+                self.capture.write(
+                    f"\n[deadline exceeded after {timeout:g}s; "
+                    "the ssh client was killed; "
+                    "the remote command may still be running]"
+                )
         finally:
             transport.close()
-            if self._hooked is not None:
-                self.capture.write(
-                    await hook.job_ended(
-                        self._hooked, self.exit_code, timed_out=self.timed_out
-                    )
-                )
-            self.capture.finish()
-            self.duration = loop.time() - self.started
-            _fallback_live.pop(self.id, None)
-            _fallback_jobs.pop(self.id, None)
-            _fallback_done[self.id] = self
-            for id in list(_fallback_done)[:-RETAINED_LIMIT]:
-                del _fallback_done[id]
-            self._connection.touch()
-            _report_live()
-            self._owe_unread()
-        return self
+            await self._finish_hook()
 
     @property
     def host(self) -> str:
@@ -2033,6 +2087,8 @@ class FallbackJob(JobOutput):
             if self.timed_out
             else f"exit_code={self.exit_code}"
             if self.exit_code is not None
+            else "failed to launch"
+            if self._process is None
             else "exit status unknown"
         )
         seconds = (
@@ -2065,6 +2121,11 @@ class FallbackJob(JobOutput):
         self._waiters += 1
         try:
             await asyncio.shield(self._task)
+        except Exception:
+            self._awaited = True
+            notices.poke()
+            raise
+        else:
             self._awaited = True
             notices.poke()
         finally:
@@ -2102,10 +2163,10 @@ class FallbackJob(JobOutput):
         # A stop can arrive before the spawn produced a process, but a spawn
         # that never does must not spin here forever.
         for _ in range(500):
-            if getattr(self, "_process", None) is not None or self._task.done():
+            if self._process is not None or self._task.done():
                 break
             await asyncio.sleep(0.01)
-        process = getattr(self, "_process", None)
+        process = self._process
         if process is not None and process.transport.get_returncode() is None:
             process.transport.terminate()
             try:

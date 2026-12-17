@@ -21,7 +21,7 @@ import tempfile
 import time
 from collections.abc import Callable, Coroutine
 from pathlib import Path
-from typing import Any, Self, cast
+from typing import Any, Self, cast, override
 from unittest.mock import patch
 from urllib.request import build_opener
 
@@ -1210,6 +1210,129 @@ async def _stop_remote_job_fallback_job_stops_locally(fx: Kernel) -> None:
 def test_stop_remote_job_fallback_job_stops_locally() -> None:
     with Kernel() as fx:
         fx.run(_stop_remote_job_fallback_job_stops_locally(fx))
+
+
+async def _assert_fallback_retired(
+    fx: Kernel, rem: remote.RemoteConnection, job: remote.FallbackJob
+) -> dict[str, Any]:
+    assert job.id not in remote._fallback_jobs
+    assert job.id not in remote._fallback_live
+    assert job.capture.finished
+    assert job.duration is not None
+    assert remote._collect_live_jobs() == []
+    job_events = [e for e in fx.events if e.get("type") == "jobs"]
+    assert job_events and job_events[-1]["live"] == 0
+    assert (await remote.stop_remote_job(job.id)) is None
+    assert rem._idle_delay(fx.loop.time() + 2 * rem._idle_seconds) == 0
+    book = await fx.job_book(type="job_list")
+    [entry] = [item for item in book["jobs"] if item["id"] == job.id]
+    assert entry["state"] == "exited"
+    assert entry["ended_at"] is not None
+    return await fx.job_book(type="job_read", job=job.id, limit=4000)
+
+
+async def _fallback_failed_spawn_retires_job_and_reports_launch_failure(
+    fx: Kernel,
+) -> None:
+    rem = remote.RemoteConnection({"host": "loopback", "remote_cwd": None})
+    rem.degraded = remote.RemoteBootError("command mode")
+    remote._STATE.current_cell = lambda: "cell-failed"
+    fx.add_cleanup(setattr, remote._STATE, "current_cell", None)
+
+    with patch.object(remote, "ssh_base", lambda _target: ["/nonexistent/albedo-ssh"]):
+        awaited = rem.run("true")
+        assert isinstance(awaited, remote.FallbackJob)
+        with pytest.raises(FileNotFoundError):
+            await awaited
+        page = await _assert_fallback_retired(fx, rem, awaited)
+        assert "failed to launch" in page["text"]
+        assert "FileNotFoundError" in page["text"]
+        assert "may still be running" not in page["text"]
+        assert remote.cell_jobs("cell-failed") == []
+        assert notices == []
+
+        unawaited = rem.run("true")
+        assert isinstance(unawaited, remote.FallbackJob)
+        await asyncio.gather(unawaited._task, return_exceptions=True)
+        assert unawaited._announcer is not None
+        await unawaited._announcer
+        await _assert_fallback_retired(fx, rem, unawaited)
+    assert len(notices) == 1
+    assert "failed to launch" in notices[0]["display"]
+    assert "exit status unknown" not in notices[0]["display"]
+    assert "failed to launch" in notices[0]["text"]
+    assert "exit status unknown" not in notices[0]["text"]
+    with pytest.raises(FileNotFoundError):
+        await unawaited
+
+
+def test_fallback_failed_spawn_retires_job_and_reports_launch_failure() -> None:
+    with Kernel() as fx:
+        fx.run(_fallback_failed_spawn_retires_job_and_reports_launch_failure(fx))
+
+
+async def _fallback_stdin_failure_closes_transport_and_keeps_unknown_outcome(
+    fx: Kernel,
+) -> None:
+    rem = remote.RemoteConnection({"host": "loopback", "remote_cwd": None})
+    rem.degraded = remote.RemoteBootError("command mode")
+    real_exec = fx.loop.subprocess_exec
+    acquired: list[asyncio.SubprocessTransport] = []
+
+    class BrokenStdin(asyncio.WriteTransport):
+        @override
+        def write(self, data: bytes | bytearray | memoryview) -> None:
+            raise BrokenPipeError("stdin pipe broke")
+
+    async def exec_with_broken_stdin(*args: Any, **kwargs: Any) -> Any:
+        transport, protocol = await real_exec(*args, **kwargs)
+        acquired.append(transport)
+        original_pipe = transport.get_pipe_transport
+
+        def get_pipe(fd: int) -> Any:
+            return BrokenStdin() if fd == 0 else original_pipe(fd)
+
+        fx.stack.enter_context(patch.object(transport, "get_pipe_transport", get_pipe))
+        return transport, protocol
+
+    with patch.object(fx.loop, "subprocess_exec", exec_with_broken_stdin):
+        job = rem.run("cat", stdin="hello")
+        assert isinstance(job, remote.FallbackJob)
+        with pytest.raises(BrokenPipeError, match="stdin pipe broke"):
+            await job
+
+    assert len(acquired) == 1
+    assert acquired[0].is_closing()
+    page = await _assert_fallback_retired(fx, rem, job)
+    assert "the remote command may still be running" in page["text"]
+    notice = job._notice()
+    assert "exit status unknown" in str(notice["display"])
+    assert "failed to launch" not in str(notice["display"])
+
+
+def test_fallback_stdin_failure_closes_transport_and_keeps_unknown_outcome() -> None:
+    with Kernel() as fx:
+        fx.run(_fallback_stdin_failure_closes_transport_and_keeps_unknown_outcome(fx))
+
+
+async def _fallback_cancellation_before_launch_retires_job(fx: Kernel) -> None:
+    rem = remote.RemoteConnection({"host": "loopback", "remote_cwd": None})
+    rem.degraded = remote.RemoteBootError("command mode")
+
+    # Cancelled synchronously before _run ever starts executing.
+    before_start = rem.run("true")
+    assert isinstance(before_start, remote.FallbackJob)
+    before_start._task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await before_start
+    page = await _assert_fallback_retired(fx, rem, before_start)
+    assert "failed to launch" in page["text"]
+    assert "failed to launch" in str(before_start._notice()["display"])
+
+
+def test_fallback_cancellation_before_launch_retires_job() -> None:
+    with Kernel() as fx:
+        fx.run(_fallback_cancellation_before_launch_retires_job(fx))
 
 
 async def outcome(
