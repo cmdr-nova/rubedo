@@ -24,6 +24,12 @@ Recovery: `refresh-before-edit`.
 
 Recovery: `no-automatic-replay`.
 
+## clearAccountLimit
+
+`DELETE /auth/accounts/{account_id}/limit`
+
+Recovery: `repeat-identical-intent`.
+
 ## putKeyAccount
 
 `PUT /auth/keys/{account_id}`

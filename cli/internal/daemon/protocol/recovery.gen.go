@@ -19,6 +19,8 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("refresh-before-edit")
 	case "deleteAccount":
 		return RecoveryPolicy("no-automatic-replay")
+	case "clearAccountLimit":
+		return RecoveryPolicy("repeat-identical-intent")
 	case "putKeyAccount":
 		return RecoveryPolicy("no-automatic-replay")
 	case "getLogin":

@@ -784,6 +784,19 @@ func NewPatchAccountRequestWithBody(server string, accountID ID, contentType str
 	return req, nil
 }
 
+// NewClearAccountLimitRequest constructs an http.Request for the ClearAccountLimit method
+func NewClearAccountLimitRequest(server string, accountID ID) (*http.Request, error) {
+	pathParam0, err := stylePathParam("simple", false, "account_id", accountID, "string", "")
+	if err != nil {
+		return nil, err
+	}
+	queryURL, err := parseOperationURL(server, "/auth/accounts/"+pathParam0+"/limit")
+	if err != nil {
+		return nil, err
+	}
+	return http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+}
+
 // NewPutKeyAccountRequest calls the generic PutKeyAccount builder with application/json body
 func NewPutKeyAccountRequest(server string, accountID UUIDv7, body PutKeyAccountJSONRequestBody) (*http.Request, error) {
 	bodyReader, err := marshalJSONBody(body)

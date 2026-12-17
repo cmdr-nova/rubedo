@@ -1159,6 +1159,8 @@ fn daemon_route(
       http_auth.account(config, registry, id, req)
     Patch, ["auth", "accounts", id] ->
       http_auth.account(config, registry, id, req)
+    Delete, ["auth", "accounts", id, "limit"] ->
+      http_auth.account_limit(config, registry, id, req)
     _, _ -> protocol_method(path)
   }
 }
@@ -1362,6 +1364,7 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
     ["transfers", _, "import", "segments", _] -> Some("PUT")
     ["auth", "logins", _] -> Some("GET, PUT, PATCH, DELETE")
     ["auth", "accounts", _] | ["auth", "keys", _] -> Some("DELETE")
+    ["auth", "accounts", _, "limit"] -> Some("DELETE")
     _ -> None
   }
   case methods {

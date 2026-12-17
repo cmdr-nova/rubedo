@@ -1664,6 +1664,26 @@ export interface paths {
         patch: operations["patchAccount"];
         trace?: never;
     };
+    "/auth/accounts/{account_id}/limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Clear a provider account's recorded rate or usage limit
+         * @description Forgets every limit recorded against the account, for when the provider lifted it before the reset it named; the next request may use the account at once. A limit the provider still enforces is recorded again by that request. Environment accounts are cleared too. Does not interrupt an active request. Requires capability `provider_auth: 1`.
+         */
+        delete: operations["clearAccountLimit"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/keys/{account_id}": {
         parameters: {
             query?: never;
@@ -11507,6 +11527,38 @@ export interface operations {
         };
         responses: {
             /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Account"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    clearAccountLimit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account without its limit. */
             200: {
                 headers: {
                     [name: string]: unknown;

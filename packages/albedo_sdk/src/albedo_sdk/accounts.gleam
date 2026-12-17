@@ -649,6 +649,14 @@ pub fn lift_note(scope: String, id: String, mark: Mark) -> Nil {
   Nil
 }
 
+/// Drop the limit `note` recorded for this account, whatever it is.
+pub fn forget_note(scope: String, id: String) -> Nil {
+  use <- bool.guard(when: !table_exists(limits_table()), return: Nil)
+  let noted = #(#(#(scope, id), atom.create("_")), [], [True])
+  let _deleted = select_delete(limits_table(), [noted])
+  Nil
+}
+
 /// The table `albedo_account_limits`, from scope and account id to when the
 /// limit ends and when it was recorded.
 fn limits() -> Registry(#(String, String), #(Int, Int)) {

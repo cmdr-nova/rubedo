@@ -419,7 +419,9 @@ calls `credentials.lift` or `key_accounts.lift`. These drop the limit the
 snapshot was selected under for its meter, and the account-wide `limitedUntil`
 with it, unless the account's mark has changed since: another end, or the same
 end recorded again with a newer `limitedAt`. A snapshot that was not limited
-reads and writes nothing.
+reads and writes nothing. `DELETE /auth/accounts/{account_id}/limit`
+(`auth_accounts.clear_limit`) drops every mark of a saved account and the
+registry limit of an environment account by hand.
 
 Every mode, `Automatic` included, leaves out an account that needs sign-in.
 `credentials.refuse` sets `needsSignIn` on the captured saved credential under

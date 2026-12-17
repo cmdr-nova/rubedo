@@ -790,14 +790,7 @@ func PutKeyAccount(ctx context.Context, conn *Connection, provider, endpoint, ke
 	var result Account
 	err = executeMutation(ctx, conn, operation{Capability: "provider_auth", Name: "save API key", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewPutKeyAccountRequestWithBody(base, id, "application/json", body)
-	}, Body: body, Policy: noRecovery}, []int{200, 201}, func(data []byte, _ int) error {
-		var wire protocol.Account
-		if decodeErr := decodeRequired(data, &wire); decodeErr != nil {
-			return decodeErr
-		}
-		result = accountValue(wire)
-		return nil
-	})
+	}, Body: body, Policy: noRecovery}, []int{200, 201}, decodeAccount(&result))
 	return result, err
 }
 
@@ -806,15 +799,30 @@ func RenameAccount(ctx context.Context, conn *Connection, id, label string) (Acc
 	var result Account
 	err := executeMutation(ctx, conn, operation{Capability: "provider_auth", Name: "rename provider account", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewPatchAccountRequestWithBody(base, id, "application/json", body)
-	}, Body: protocol.AccountPatch{Label: label}, Policy: noRecovery}, []int{200}, func(data []byte, _ int) error {
+	}, Body: protocol.AccountPatch{Label: label}, Policy: noRecovery}, []int{200}, decodeAccount(&result))
+	return result, err
+}
+
+// ClearAccountLimit forgets the rate or usage limit recorded against an
+// account and returns the account without it.
+func ClearAccountLimit(ctx context.Context, conn *Connection, id string) (Account, error) {
+	var result Account
+	err := executeMutation(ctx, conn, operation{Capability: "provider_auth", Name: "clear provider account limit", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+		return protocol.NewClearAccountLimitRequest(base, id)
+	}, Policy: noRecovery}, []int{200}, decodeAccount(&result))
+	return result, err
+}
+
+// decodeAccount reads an account response into result.
+func decodeAccount(result *Account) func([]byte, int) error {
+	return func(data []byte, _ int) error {
 		var wire protocol.Account
 		if err := decodeRequired(data, &wire); err != nil {
 			return err
 		}
-		result = accountValue(wire)
+		*result = accountValue(wire)
 		return nil
-	})
-	return result, err
+	}
 }
 
 func SignInList(ctx context.Context, conn *Connection) (SignIns, error) {

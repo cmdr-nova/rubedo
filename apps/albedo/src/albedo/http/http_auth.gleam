@@ -751,6 +751,33 @@ pub fn account(
   http_api.answer(outcome)
 }
 
+/// `DELETE /auth/accounts/{account_id}/limit`: drops the account's recorded
+/// limits and answers the account as it now is.
+pub fn account_limit(
+  config: Config,
+  registry: Subject(Message),
+  id: String,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  http_api.answer({
+    use _ <- result.try(http_api.json_parameters(req, []))
+    use _ <- result.try(sdk_http_api.empty_body(req))
+    use host <- result.try(
+      registry.host(registry) |> result.map_error(refusal.failure),
+    )
+    use value <- result.try(
+      auth_accounts.clear_limit(
+        config.home,
+        runtime.logins(host),
+        id,
+        runtime.key_environment(host),
+      )
+      |> result.map_error(http_api.native_failure),
+    )
+    Ok(sdk_http_api.raw(200, value))
+  })
+}
+
 fn resolve_global_capabilities(
   home: String,
   host: runtime.Runtime,

@@ -8,13 +8,16 @@ import albedo_clock
 import albedo_file
 import albedo_protect
 import albedo_sdk/accounts
+import albedo_sdk/auth_accounts
 import albedo_sdk/credentials
+import albedo_sdk/key_environment
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
 import gleam/option.{None, Some}
+import gleam/result
 
 const now = 10_000_000
 
@@ -157,6 +160,48 @@ pub fn a_success_keeps_a_newer_note_for_the_same_reset_test() -> Nil {
   assert accounts.noted_at(scope, "env:KEY") == remarked
   accounts.lift_note(scope, "env:KEY", accounts.Mark(until, remarked))
   assert accounts.noted(scope, "env:KEY") == 0
+}
+
+/// The manual clear drops every mark of the named account, and only its.
+pub fn clearing_an_account_limit_leaves_its_siblings_test() -> Nil {
+  use dir <- with_temp_dir("clear")
+  let path = albedo_file.join(dir, "creds.json")
+  let marks =
+    "\"limitedUntil\":99999999999999,\"limitedAt\":1,\"limitedMeters\":{\"m\":99999999999999}"
+  let assert Ok(Nil) =
+    albedo_file.write(path, <<
+      "{\"accounts\":{\"openai\":[{\"type\":\"key\",\"_albedo_account_id\":\"0190a000-0000-7000-8000-000000000001\",\"apiKey\":\"k1\",\"label\":\"one\",":utf8,
+      marks:utf8,
+      "},{\"type\":\"key\",\"_albedo_account_id\":\"0190a000-0000-7000-8000-000000000002\",\"apiKey\":\"k2\",\"label\":\"two\",":utf8,
+      marks:utf8,
+      "}]}}":utf8,
+    >>)
+  let keys = key_environment.empty()
+  let assert Ok(public) =
+    auth_accounts.clear_limit(
+      dir,
+      [],
+      "0190a000-0000-7000-8000-000000000001",
+      keys,
+    )
+  assert json.parse(
+      public,
+      decode.at(["limited_until"], decode.optional(decode.string)),
+    )
+    == Ok(None)
+  let assert Ok(bytes) = albedo_file.read(path)
+  let assert Ok([one, two]) =
+    json.parse_bits(
+      bytes,
+      decode.at(["accounts", "openai"], decode.list(decode.dynamic)),
+    )
+  assert accounts.until_of(one, None) == 0
+  assert decode.run(one, decode.at(["limitedAt"], decode.int))
+    |> result.is_error
+  assert accounts.until_of(two, None) == 99_999_999_999_999
+  let assert Error(#(404, "account_unknown", _)) =
+    auth_accounts.clear_limit(dir, [], "missing", keys)
+  Nil
 }
 
 fn access() -> decode.Decoder(String) {

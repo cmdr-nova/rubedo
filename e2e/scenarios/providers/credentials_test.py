@@ -9,7 +9,9 @@ moved key proving itself in the request the provider receives.
 
 import json
 import stat
+import time
 from pathlib import Path
+from typing import Any
 
 from harness import Albedo, Provider, text
 
@@ -72,3 +74,44 @@ def test_a_boot_moves_every_secret_into_creds_json() -> None:
         assert {stat.S_IMODE(path.stat().st_mode) for path in backups(app)} == {0}
         # The moved key still reaches the provider.
         assert authorization(app, provider) == "Bearer fixture-key"
+
+
+def saved_key(app: Albedo) -> dict[str, Any]:
+    accounts = json.loads((app.home / "creds.json").read_text())["accounts"]["openai"]
+    accounts = accounts if isinstance(accounts, list) else [accounts]
+    return next(value for value in accounts if value["apiKey"] == "fixture-key")
+
+
+def mark_limited(app: Albedo) -> None:
+    """Record a limit on the fixture key as a 429 a moment ago would."""
+    creds = json.loads((app.home / "creds.json").read_text())
+    accounts = creds["accounts"]["openai"]
+    accounts = accounts if isinstance(accounts, list) else [accounts]
+    now = int(time.time() * 1000)
+    for value in accounts:
+        if value["apiKey"] == "fixture-key":
+            value.update(limitedUntil=now + 86_400_000, limitedAt=now)
+    (app.home / "creds.json").write_text(json.dumps(creds))
+
+
+def test_a_lifted_limit_is_dropped_by_a_success_or_by_hand() -> None:
+    """A provider can lift a limit before the reset it named. The account the
+    request still reaches answers, and that success drops the mark; the
+    accounts API drops one by hand."""
+    with Provider(lambda _request: text("ok")) as provider, Albedo(provider) as app:
+        config = json.loads((app.home / "config.json").read_text())
+        config["providers"][app.profile]["apiKey"] = "fixture-key"
+        (app.home / "config.json").write_text(json.dumps(config))
+        app.restart()
+        mark_limited(app)
+        assert authorization(app, provider) == "Bearer fixture-key"
+        assert "limitedUntil" not in saved_key(app)
+
+        mark_limited(app)
+        account = saved_key(app)["_albedo_account_id"]
+        with app.api("/auth") as response:
+            listed = json.load(response)["accounts"]
+        assert next(a for a in listed if a["id"] == account)["limited_until"]
+        with app.api(f"/auth/accounts/{account}/limit", method="DELETE") as response:
+            assert json.load(response)["limited_until"] is None
+        assert not {"limitedUntil", "limitedAt"} & saved_key(app).keys()

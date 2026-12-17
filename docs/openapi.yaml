@@ -5817,6 +5817,53 @@ paths:
             $ref: '#/components/schemas/ID'
       x-albedo-audience: client
       x-albedo-recovery: refresh-before-edit
+  /auth/accounts/{account_id}/limit:
+    delete:
+      operationId: clearAccountLimit
+      summary: Clear a provider account's recorded rate or usage limit
+      tags:
+        - auth
+      responses:
+        '200':
+          description: The account without its limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+      description:
+        'Forgets every limit recorded against the account, for when the provider
+        lifted it before the reset it named; the next request may use the
+        account at once. A limit the provider still enforces is recorded again
+        by that request. Environment accounts are cleared too. Does not
+        interrupt an active request. Requires capability `provider_auth: 1`.'
+      parameters:
+        - name: account_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      x-albedo-audience: client
+      x-albedo-recovery: repeat-identical-intent
   /auth/keys/{account_id}:
     put:
       operationId: putKeyAccount
