@@ -40,18 +40,15 @@ func restartDaemon(t *testing.T) daemon.ConnectionSnapshot {
 	if _, stderr, err := runCLI("sessions"); err != nil {
 		t.Fatalf("rebooting the daemon: %v\n%s", err, stderr)
 	}
-	deadline := time.Now().Add(2 * time.Minute)
-	for {
-		snap, err := readDaemonSnapshot(suite.home)
-		if err == nil && snap.Pid != old {
-			suite.daemonPID = snap.Pid
-			return snap
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no daemon other than %d published daemon.json after the restart", old)
-		}
-		time.Sleep(100 * time.Millisecond)
+	snap, err := readDaemonSnapshot(suite.home)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if snap.Pid == old {
+		t.Fatalf("restart reused daemon %d", old)
+	}
+	suite.daemonPID = snap.Pid
+	return snap
 }
 
 // openWorkspace boots a TUI workspace on session against the suite daemon.
@@ -68,7 +65,7 @@ func openWorkspace(t *testing.T, session *daemon.Session) *tui.Workspace {
 	}
 	app := tui.NewWorkspace(conn(t), tui.Bootstrap{Sessions: sessions, Settings: settings}, session, session.Workspace, false, nil)
 	immediate := func(_ time.Duration, fn func(time.Time) tea.Msg) tea.Cmd {
-		return func() tea.Msg { return fn(time.Now()) }
+		return func() tea.Msg { return fn(time.Unix(1_750_000_000, 0)) }
 	}
 	app.Tick = immediate
 	app.FolderPicker.Tick = immediate

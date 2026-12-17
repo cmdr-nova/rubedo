@@ -164,7 +164,7 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 		t.Fatalf("daemon down: %d %s", code, reply)
 	}
 	cli(t, "sessions")
-	snapshot, err := awaitDaemon(suite.home)
+	snapshot, err := readDaemonSnapshot(suite.home)
 	if err != nil {
 		t.Fatal(err)
 	}

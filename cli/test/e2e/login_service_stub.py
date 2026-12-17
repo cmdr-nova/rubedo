@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Stand in for the login manager while running its real service command."""
 
+import contextlib
 import json
 import os
 import plistlib
+import select
 import shlex
 import shutil
 import signal
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 root = Path(os.environ["ALBEDO_HOME"])
@@ -77,6 +78,52 @@ def same(record: dict[str, object]) -> bool:
     """Whether the record's process is still the one the stub started."""
     pid = record.get("pid")
     return isinstance(pid, int) and bool(pid) and started(pid) == record.get("started")
+
+
+if sys.platform == "linux":
+
+    def stop_linux_service(pid: int, record: dict[str, object]) -> None:
+        fd = os.pidfd_open(pid)
+        try:
+            if not same(record):
+                return
+            poller = select.poll()
+            poller.register(fd, select.POLLIN)
+            signal.pidfd_send_signal(fd, signal.SIGTERM)
+            if not poller.poll(6000):
+                sys.exit("service did not exit")
+        finally:
+            os.close(fd)
+
+
+elif sys.platform == "darwin":
+
+    def stop_darwin_service(pid: int, record: dict[str, object]) -> None:
+        with contextlib.closing(select.kqueue()) as queue:
+            watch = select.kevent(
+                pid,
+                filter=select.KQ_FILTER_PROC,
+                flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                fflags=select.KQ_NOTE_EXIT,
+            )
+            queue.control([watch], 0)
+            if same(record):
+                os.kill(pid, signal.SIGTERM)
+                if not queue.control(None, 1, 6):
+                    sys.exit("service did not exit")
+
+
+def stop_service(record: dict[str, object]) -> None:
+    pid = record.get("pid")
+    if not isinstance(pid, int) or not same(record):
+        return
+    try:
+        if sys.platform == "linux":
+            stop_linux_service(pid, record)
+        elif sys.platform == "darwin":
+            stop_darwin_service(pid, record)
+    except ProcessLookupError:
+        pass
 
 
 with (root / "service-stub.log").open("a") as log:
@@ -289,12 +336,7 @@ if command == "print":
         print("\n".join([*lines, "}"]))
     sys.exit(0 if record else 113)
 if command in {"stop", "bootout"}:
-    if same(record):
-        os.kill(record["pid"], signal.SIGTERM)
-        for _ in range(300):
-            if not (root / (role + ".json")).exists():
-                break
-            time.sleep(0.02)
+    stop_service(record)
     state.unlink(missing_ok=True)
     sys.exit(0)
 if command == "disable":

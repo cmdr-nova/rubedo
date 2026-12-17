@@ -47,7 +47,6 @@ var suite struct {
 }
 
 func TestMain(m *testing.M) {
-	started := time.Now()
 	shutdown, err := bootSuite()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "go e2e setup failed:", err)
@@ -69,7 +68,7 @@ func TestMain(m *testing.M) {
 		}
 		code = 1
 	}
-	fmt.Printf("go e2e suite: %s, %s\n", time.Since(started).Round(time.Millisecond), report)
+	fmt.Printf("go e2e suite: %s\n", report)
 	if !ok {
 		code = 1
 	}
@@ -133,9 +132,9 @@ func bootSuite() (func() (string, bool), error) {
 	if _, stderr, startupErr := runCLI("sessions"); startupErr != nil {
 		return teardown, bootFailure(startupErr, stderr)
 	}
-	snap, err := awaitDaemon(home)
+	snap, err := readDaemonSnapshot(home)
 	if err != nil {
-		return teardown, err
+		return teardown, bootFailure(err, "")
 	}
 	suite.conn, err = daemon.Attach(context.Background(), snap, func(ctx context.Context) (daemon.ConnectionSnapshot, error) {
 		return localdaemon.Rediscover(ctx, home)
@@ -189,16 +188,10 @@ func teardownSuite(temp string) (string, bool) {
 	return strings.Join(report, "; "), ok
 }
 
-// awaitExit polls until the process is gone.
 func awaitExit(pid int, within time.Duration) bool {
-	deadline := time.Now().Add(within)
-	for time.Now().Before(deadline) {
-		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
-			return true
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	return false
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	return daemon.WaitForExit(ctx, pid) == nil
 }
 
 // bootFailure wraps a setup error with the daemon log, the only record of a
@@ -206,18 +199,6 @@ func awaitExit(pid int, within time.Duration) bool {
 func bootFailure(err error, cliStderr string) error {
 	log, _ := os.ReadFile(filepath.Join(suite.home, "daemon.log"))
 	return fmt.Errorf("%w\ncli: %s\ndaemon.log: %s", err, cliStderr, log)
-}
-
-// awaitDaemon waits for the booting daemon to publish daemon.json.
-func awaitDaemon(home string) (daemon.ConnectionSnapshot, error) {
-	deadline := time.Now().Add(2 * time.Minute)
-	for time.Now().Before(deadline) {
-		if snap, err := readDaemonSnapshot(home); err == nil {
-			return snap, nil
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	return daemon.ConnectionSnapshot{}, bootFailure(errors.New("daemon did not publish daemon.json"), "")
 }
 
 func readDaemonSnapshot(home string) (daemon.ConnectionSnapshot, error) {
@@ -594,26 +575,29 @@ func providerRoute(t *testing.T, reply func(map[string]any) string) string {
 // a newly submitted turn can be queued while its kernel boots.
 func waitIdle(t *testing.T, session, profile string, wantRequests int) {
 	t.Helper()
-	connection := conn(t)
-	deadline := time.Now().Add(60 * time.Second)
-	// A turn against the fake provider settles in milliseconds, so the poll
-	// starts short and backs off to 100 ms for a slow one.
-	pause := 5 * time.Millisecond
-	for {
-		status, _, err := daemon.NewChatClient(connection, session).GetSessionStatus(context.Background())
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	client := daemon.NewChatClient(conn(t), session)
+	settled := errors.New("session settled")
+	err := client.Stream(ctx, 0, func(event daemon.StreamEvent) error {
+		if event.Type != daemon.EventReset && event.Type != daemon.EventTurnCompleted {
+			return nil
+		}
+		if len(suite.provider.requests(profile)) < wantRequests {
+			return nil
+		}
+		status, _, err := client.GetSessionStatus(ctx)
 		if err != nil {
-			t.Fatalf("status of %s: %v", session, err)
+			return err
 		}
-		seen := len(suite.provider.requests(profile))
-		if !status.Running && seen >= wantRequests {
-			return
+		if !status.Running {
+			return settled
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("session %s never settled after %d provider requests (got %d)",
-				session, wantRequests, seen)
-		}
-		time.Sleep(pause)
-		pause = min(2*pause, 100*time.Millisecond)
+		return nil
+	})
+	if !errors.Is(err, settled) {
+		t.Fatalf("session %s never settled after %d provider requests (got %d): %v",
+			session, wantRequests, len(suite.provider.requests(profile)), err)
 	}
 }
 

@@ -53,19 +53,8 @@ func TestDaemonLaunchReplacesAnEndingDaemon(t *testing.T) {
 		if err = daemon.StopDaemon(t.Context(), current, false); err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-		for {
-			server, probeErr := daemon.ProbeServer(ctx, current)
-			if ctx.Err() != nil {
-				cancel()
-				t.Fatal("daemon never started shutting down")
-			}
-			if probeErr != nil || server.State == "draining" {
-				break
-			}
-			time.Sleep(time.Millisecond)
-		}
-		cancel()
+		// Shutdown admission can answer before public discovery sees draining.
+		waitForDraining(t, current)
 		current.HTTPClient().CloseIdleConnections()
 		relaunch(old, "draining")
 	}
@@ -78,6 +67,25 @@ func TestDaemonLaunchReplacesAnEndingDaemon(t *testing.T) {
 		relaunch(old, "stopped")
 		if !exited {
 			t.Fatalf("daemon --stop returned while daemon %d was still running", old)
+		}
+	}
+}
+
+func waitForDraining(t *testing.T, conn *daemon.Connection) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	// The follow API watches sessions, not the server's readiness. Probe
+	// immediately and back off while the public readiness view catches up.
+	for delay := time.Millisecond; ; delay = min(20*time.Millisecond, 2*delay) {
+		server, err := daemon.ProbeServer(ctx, conn)
+		if ctx.Err() == nil && (err != nil || server.State == "draining") {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("daemon never started shutting down")
+		case <-time.After(delay):
 		}
 	}
 }
