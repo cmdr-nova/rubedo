@@ -22,10 +22,11 @@ client reads the new summary before requesting its pages.
 
 ## Code organization
 
-Each domain keeps its operations and application-facing types together.
-[`protocol/api.gen.go`](../cli/internal/daemon/protocol/api.gen.go) contains
-wire types and HTTP request builders generated from OpenAPI with pinned
-`oapi-codegen`. Conversion stays inside the adapter. The
+Each domain keeps its operations and application-facing types together. The
+[protocol package](../cli/internal/daemon/protocol/) holds wire types and HTTP
+request builders generated from OpenAPI with pinned `oapi-codegen`. Shared
+declarations live in `api.gen.go` and each domain has its own file. Conversion
+stays inside the adapter. The
 [API contribution guide](contributing-api.md#implement-the-client-boundary)
 gives the generation command and required checks.
 

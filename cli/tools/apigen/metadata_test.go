@@ -21,7 +21,7 @@ func TestHeadOperationMetadata(t *testing.T) {
 
 // Every change under one session declares whether clients other than an ACP
 // session's editor may make it, so a new route cannot skip the question the
-// ACP ownership sweep (e2e/acp_daemon_test.py) checks.
+// ACP ownership sweep (e2e/scenarios/clients/acp_daemon_test.py) checks.
 func TestSessionChangesDeclareACPOwnership(t *testing.T) {
 	declare := func(path, method string, extra map[string]any) error {
 		operation := map[string]any{"operationId": "probe", "x-albedo-audience": "client", "x-albedo-recovery": "safe-read"}

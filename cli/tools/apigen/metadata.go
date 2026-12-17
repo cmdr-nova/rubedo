@@ -131,7 +131,7 @@ func sortedMapKeys(entries map[string]any) []string {
 // cannot leave the question unanswered: `refused` routes answer a client
 // that does not hold the attachment with acp_owned or attachment_lost, and
 // `allowed` routes give the reason any client may call them.
-// e2e/acp_daemon_test.py checks each declaration against the daemon.
+// e2e/scenarios/clients/acp_daemon_test.py checks each declaration against the daemon.
 func acpOwnership(path, method string, op map[string]any) (string, error) {
 	declared, present := op["x-albedo-acp-other-clients"]
 	reason, _ := op["x-albedo-acp-reason"].(string)

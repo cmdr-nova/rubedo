@@ -10,8 +10,8 @@ Run these commands from the repository root:
 - `go -C cli/tools/apigen run .` reads the OpenAPI document via
   [`main.go`](main.go) and writes the generated files.
 - `go -C cli/tools/apigen run . -check` fails when generated files differ from
-  the checked-in outputs, or when a generated Gleam directory holds a module the
-  generator no longer writes.
+  the checked-in outputs, or when a generated Gleam directory or the Go protocol
+  package holds obsolete generator output.
 
 Both commands run `gleam format` on the Gleam output, so `gleam` must be on
 `PATH`. `nix develop` provides it.
@@ -20,9 +20,13 @@ Both commands run `gleam format` on the Gleam output, so `gleam` must be on
 
 The generator writes these outputs and uses these modules:
 
-- [`api.gen.go`](../../internal/daemon/protocol/api.gen.go) and
-  [`digest.gen.go`](../../internal/daemon/protocol/digest.gen.go) receive the
-  generated Go client and protocol digest.
+- [`split.go`](split.go) groups Go client declarations by the operations that
+  use them. Shared declarations go in
+  [`api.gen.go`](../../internal/daemon/protocol/api.gen.go) and domain-specific
+  types and builders go in `api_*.gen.go` beside it. Generation removes obsolete
+  domain files.
+- [`digest.gen.go`](../../internal/daemon/protocol/digest.gen.go) receives the
+  protocol digest.
 - [`api_digest.gleam`](../../../apps/albedo/src/albedo/http/api_digest.gleam)
   receives the daemon API digest.
 - [`patches.go`](patches.go) emits patch-only presence fields and containing
