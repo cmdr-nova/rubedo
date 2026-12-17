@@ -13,10 +13,10 @@ const apiURL = moduleURL(`
   export class ApiError extends Error {
     constructor(status, code, message) { super(message); this.status = status; this.code = code; }
   }
-  export const calls = { patches: [], reads: 0 };
+  export const calls = { patches: [], reads: 0, loginReads: [] };
   export const replies = { patches: [], reads: [] };
   export function reset() {
-    calls.patches = []; calls.reads = 0; replies.patches = []; replies.reads = [];
+    calls.patches = []; calls.reads = 0; calls.loginReads = []; replies.patches = []; replies.reads = [];
   }
   export async function patchSettingsGroup(group, etag, body) {
     calls.patches.push({ etag, body });
@@ -31,7 +31,7 @@ const apiURL = moduleURL(`
     return typeof reply === 'function' ? reply() : reply;
   }
   export function startLogin() { return new Promise(() => {}); }
-  export function readLogin(id) { return Promise.reject(new Error('404 not_found')); }
+  export function readLogin(id) { calls.loginReads.push(id); return Promise.reject(new Error('404 not_found')); }
   export async function cancelLogin() {}
   export async function answerLogin() {}
 `);
@@ -516,13 +516,20 @@ test('a corrupt resume entry is dropped, not thrown', () => {
   assert.equal(storage.has(RESUME_KEY), false);
 });
 
-test('a resumed login that already ended is dropped with its entry', async () => {
+test('a resumed login that already ended is dropped with its entry', async (t) => {
   start({ s: definition() });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   storage.set(RESUME_KEY, JSON.stringify({ name: 's', id: 'gone', url: null }));
   mcp.resume();
   assert.equal(mcp.signIns.has('s'), true);
   // the first poll (after 1 s) finds the login gone
-  await new Promise((done) => setTimeout(done, 1200));
+  t.mock.timers.tick(999);
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(api.calls.loginReads, []);
+  assert.equal(mcp.signIns.has('s'), true);
+  t.mock.timers.tick(1);
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(api.calls.loginReads, ['gone']);
   assert.equal(mcp.signIns.has('s'), false, 'no "signing in" left behind');
   assert.equal(storage.has(RESUME_KEY), false);
 });

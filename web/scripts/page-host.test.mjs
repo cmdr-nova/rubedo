@@ -40,18 +40,31 @@ const limit = JSON.parse(
   ),
 );
 
-test('every message a page sends counts against the guard', async () => {
-  let now = 1_000_000;
-  const realNow = Date.now;
-  Date.now = () => now;
-  try {
-    const answers = [];
-    const page = { postMessage: (message) => answers.push(message) };
-    const host = new PageHost(
-      () => ({ contentWindow: page }),
-      () => ({ title: 'board', version: 1, session: 's1', theme: 'dark' }),
-    );
-    const say = (id) =>
+test('every message a page sends counts against the guard', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const answers = [];
+  let onAnswer = null;
+  const page = {
+    postMessage: (message) => {
+      answers.push(message);
+      onAnswer?.();
+    },
+  };
+  const host = new PageHost(
+    () => ({ contentWindow: page }),
+    () => ({ title: 'board', version: 1, session: 's1', theme: 'dark' }),
+  );
+  const say = (id) =>
+    new Promise((resolve, reject) => {
+      const missed = setImmediate(() => {
+        onAnswer = null;
+        reject(new Error(`no reply for message ${id}`));
+      });
+      onAnswer = () => {
+        clearImmediate(missed);
+        onAnswer = null;
+        resolve();
+      };
       host.receive({
         source: page,
         data: {
@@ -64,40 +77,35 @@ test('every message a page sends counts against the guard', async () => {
           },
         },
       });
-    for (let id = 1; id <= limit.messages + 1; id++) {
-      say(id);
-      await new Promise((resolve) => setImmediate(resolve));
-    }
-    assert.equal(api.sent.length, limit.messages);
-    assert.deepEqual(
-      answers
-        .filter((answer) => answer.error)
-        .map((answer) => [answer.id, answer.error.code]),
-      [[limit.messages + 1, -32001]],
-    );
-    assert.equal(host.held.length, 1);
-    await host.release();
-    assert.equal(api.sent.length, limit.messages + 1);
-    assert.match(
-      api.sent[limit.messages].text,
-      new RegExp(`m${limit.messages + 1}$`),
-    );
-    assert.equal(host.held.length, 0);
-    // The burst went out at one instant. A millisecond before its window
-    // ends, a message is still held; at the end, the page may send again.
-    now += limit.window_ms - 1;
-    say(limit.messages + 2);
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(api.sent.length, limit.messages + 1);
-    assert.equal(host.held.length, 1);
-    assert.equal(answers.at(-1).error?.code, -32001);
-    host.discard();
-    now += 1;
-    say(limit.messages + 3);
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(api.sent.length, limit.messages + 2);
-    assert.equal(host.held.length, 0);
-  } finally {
-    Date.now = realNow;
+    });
+  for (let id = 1; id <= limit.messages + 1; id++) {
+    await say(id);
   }
+  assert.equal(api.sent.length, limit.messages);
+  assert.deepEqual(
+    answers
+      .filter((answer) => answer.error)
+      .map((answer) => [answer.id, answer.error.code]),
+    [[limit.messages + 1, -32001]],
+  );
+  assert.equal(host.held.length, 1);
+  await host.release();
+  assert.equal(api.sent.length, limit.messages + 1);
+  assert.match(
+    api.sent[limit.messages].text,
+    new RegExp(`m${limit.messages + 1}$`),
+  );
+  assert.equal(host.held.length, 0);
+  // The burst went out at one instant. A millisecond before its window
+  // ends, a message is still held; at the end, the page may send again.
+  t.mock.timers.tick(limit.window_ms - 1);
+  await say(limit.messages + 2);
+  assert.equal(api.sent.length, limit.messages + 1);
+  assert.equal(host.held.length, 1);
+  assert.equal(answers.at(-1).error?.code, -32001);
+  host.discard();
+  t.mock.timers.tick(1);
+  await say(limit.messages + 3);
+  assert.equal(api.sent.length, limit.messages + 2);
+  assert.equal(host.held.length, 0);
 });

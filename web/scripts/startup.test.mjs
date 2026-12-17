@@ -34,7 +34,14 @@ test('a refused protocol reloads once until a connection is admitted', async () 
           removeItem: (key) => stored.delete(key),
         };
         let reloads = 0;
-        globalThis.location = { hash: '', reload: () => reloads++ };
+        let onReload = null;
+        globalThis.location = {
+          hash: '',
+          reload: () => {
+            reloads++;
+            onReload?.();
+          },
+        };
         let startup = await page();
         let guarded = false;
         for (const event of events) {
@@ -45,10 +52,24 @@ test('a refused protocol reloads once until a connection is admitted', async () 
             // Gate code missing for a stale build reloads on its own guard,
             // whatever the protocol guard holds, and the reloaded gate loads.
             const before = reloads;
-            void startup.load('gate', async () => {
+            let missed;
+            const reloaded = new Promise((resolve) => {
+              missed = setImmediate(resolve);
+              onReload = () => {
+                clearImmediate(missed);
+                onReload = null;
+                resolve();
+              };
+            });
+            const loading = startup.load('gate', async () => {
               throw new Error('missing');
             });
-            await new Promise((resolve) => setTimeout(resolve));
+            try {
+              await Promise.race([loading, reloaded]);
+            } finally {
+              clearImmediate(missed);
+              onReload = null;
+            }
             assert.equal(reloads, before + 1);
             startup = await page();
             await startup.load('gate', async () => {});

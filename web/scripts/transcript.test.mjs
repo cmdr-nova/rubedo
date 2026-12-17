@@ -754,19 +754,28 @@ test('sending a lone dot submits a continue input without adding a user bubble o
   assert.equal(transcript.pending.length, 0);
 });
 
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
 /** History reads that answer only when the test says so, in the order they were asked. */
 function heldReads() {
   const asked = [];
+  let seen = 0;
   api.answerHistory(
     (at) =>
       new Promise((resolve, reject) => asked.push({ at, resolve, reject })),
   );
+  asked.next = async () => {
+    if (seen < asked.length) return asked[seen++];
+    await flush();
+    assert.ok(seen < asked.length, 'expected a history read');
+    return asked[seen++];
+  };
   return asked;
 }
-const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
 const liveIds = (transcript) => transcript.live.map((item) => item.id);
 
-test('a reply committed while an earlier read is in flight stays live until a later read brings its entry', async () => {
+test('a reply committed while an earlier read is in flight stays live until a later read brings its entry', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   api.reset([]);
   const asked = heldReads();
   const transcript = new Transcript('session');
@@ -782,7 +791,8 @@ test('a reply committed while an earlier read is in flight stays live until a la
         },
       ],
     });
-    await settle();
+    t.mock.timers.tick(60);
+    const first = await asked.next();
     assert.equal(asked.length, 1);
     stream.emit({
       events: [
@@ -793,28 +803,30 @@ test('a reply committed while an earlier read is in flight stays live until a la
         },
       ],
     });
-    await settle();
+    t.mock.timers.tick(60);
+    await flush();
+    assert.equal(asked.length, 1);
     assert.deepEqual(liveIds(transcript), ['m1', 'm2']);
 
     // The first read went out before m2 committed, so its answer lacks m2.
-    asked[0].resolve({
+    first.resolve({
       items: [message('assistant', 3, 3, 'first')],
       newer: null,
     });
-    await settle();
+    const second = await asked.next();
     assert.deepEqual(liveIds(transcript), ['m2']);
     assert.equal(
       asked.length,
       2,
       'the shared poll reads again for the commit that came during it',
     );
-    assert.deepEqual(asked[1].at, { after: 3 });
+    assert.deepEqual(second.at, { after: 3 });
 
-    asked[1].resolve({
+    second.resolve({
       items: [message('assistant', 4, 4, 'second')],
       newer: null,
     });
-    await settle();
+    await flush();
     assert.deepEqual(liveIds(transcript), []);
     assert.deepEqual(
       transcript.entries.map((e) => e.position),
@@ -825,7 +837,8 @@ test('a reply committed while an earlier read is in flight stays live until a la
   }
 });
 
-test('a failed history read keeps the committed reply live, even once the session rests', async () => {
+test('a failed history read keeps the committed reply live, even once the session rests', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   api.reset([]);
   const asked = heldReads();
   const transcript = new Transcript('session');
@@ -843,16 +856,17 @@ test('a failed history read keeps the committed reply live, even once the sessio
         { type: 'status', data: { phase: 'idle' } },
       ],
     });
-    await settle();
-    asked[0].reject(new Error('daemon unreachable'));
-    await settle();
+    t.mock.timers.tick(60);
+    const first = await asked.next();
+    first.reject(new Error('daemon unreachable'));
+    await flush();
     assert.deepEqual(liveIds(transcript), ['m1']);
     assert.deepEqual(transcript.progress, []);
 
     // The next poll that succeeds is what retires it.
     const poll = transcript.poll();
-    await settle();
-    asked[1].resolve({
+    const second = await asked.next();
+    second.resolve({
       items: [message('assistant', 3, 3, 'answer')],
       newer: null,
     });
