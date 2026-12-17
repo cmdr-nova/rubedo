@@ -58,7 +58,7 @@ from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import subproc
 
@@ -757,8 +757,14 @@ def app_dir(entry: dict[str, Any]) -> str:
     return entry.get("otp_app") or entry["name"]
 
 
+class BuildClock(Protocol):
+    def monotonic(self) -> float: ...
+    def time(self) -> float: ...
+
+
 class Builder:
-    def __init__(self, mode: str, toolchain: str) -> None:
+    def __init__(self, mode: str, toolchain: str, clock: BuildClock) -> None:
+        self.clock = clock
         self.mode = mode
         self.toolchain = toolchain
         self.cache = CACHE / toolchain[:16]
@@ -787,11 +793,13 @@ class Builder:
         finally:
             shutil.rmtree(staging, ignore_errors=True)
 
-    def run(self, plan: Plan) -> tuple[bool, str]:
+    def run(self, plan: Plan) -> tuple[bool, str, float]:
+        started = self.clock.monotonic()
         try:
-            return self.attempt(plan)
+            success, log = self.attempt(plan)
         except Exception as error:  # noqa: BLE001  # reported as this package's failure
-            return False, f"{type(error).__name__}: {error}\n"
+            success, log = False, f"{type(error).__name__}: {error}\n"
+        return success, log, self.clock.monotonic() - started
 
     def attempt(self, plan: Plan) -> tuple[bool, str]:
         log: list[str] = []
@@ -995,7 +1003,7 @@ class Builder:
         for toolchain in CACHE.iterdir():
             if toolchain != self.cache:
                 shutil.rmtree(toolchain, ignore_errors=True)
-        cutoff = time.time() - STALE_AFTER_SECONDS
+        cutoff = self.clock.time() - STALE_AFTER_SECONDS
         for entry in self.cache.iterdir():
             if entry.is_dir() and entry.stat().st_mtime < cutoff:
                 shutil.rmtree(entry, ignore_errors=True)
@@ -1042,12 +1050,12 @@ def _schedule_ready(
     pool: ThreadPoolExecutor,
     plans: dict[str, Plan],
     todo: list[str],
-    running: dict[Future[tuple[bool, str]], tuple[str, float]],
+    running: dict[Future[tuple[bool, str, float]], str],
     finished: dict[str, bool],
     jobs: int,
 ) -> bool:
     ok = True
-    active_names = {n for n, _ in running.values()}
+    active_names = set(running.values())
     for name in list(todo):
         # A dependency still in this run builds first, so its artefact
         # is cached for this one.
@@ -1064,22 +1072,21 @@ def _schedule_ready(
             )
         elif not waiting and len(running) < jobs:
             todo.remove(name)
-            running[pool.submit(builder.run, plans[name])] = (name, time.monotonic())
+            running[pool.submit(builder.run, plans[name])] = name
             active_names.add(name)
     return ok
 
 
 def _collect_finished(
-    running: dict[Future[tuple[bool, str]], tuple[str, float]],
+    running: dict[Future[tuple[bool, str, float]], str],
     finished: dict[str, bool],
 ) -> bool:
     ok = True
     done, _ = wait(running, return_when=FIRST_COMPLETED)
     for future in done:
-        name, started = running.pop(future)
-        success, log = future.result()
+        name = running.pop(future)
+        success, log, seconds = future.result()
         finished[name] = success
-        seconds = time.monotonic() - started
         if success:
             print(f"ok      {name} ({seconds:.1f}s)")
         else:
@@ -1094,8 +1101,9 @@ def build_all(
     order: list[str],
     closures: dict[str, Closure],
     selected: set[str],
+    clock: BuildClock,
 ) -> bool:
-    builder = Builder(mode, toolchain_key())
+    builder = Builder(mode, toolchain_key(), clock)
     plans = _make_plans(builder.toolchain, workspace, order, closures)
     todo = [
         name
@@ -1108,7 +1116,7 @@ def build_all(
             print(f"skip    {name} (no test/)")
     jobs = int(os.environ.get("ALBEDO_TEST_BUILD_JOBS") or min(8, os.cpu_count() or 1))
     finished: dict[str, bool] = {}
-    running: dict[Future[tuple[bool, str]], tuple[str, float]] = {}
+    running: dict[Future[tuple[bool, str, float]], str] = {}
     ok = True
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         while todo or running:
@@ -1184,12 +1192,12 @@ def sync(workspace: Workspace, names: list[str]) -> None:
         )
 
 
-def main() -> int:
+def main(clock: BuildClock = time) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("mode", choices=["check", "test", "sync"])
     parser.add_argument("packages", nargs="*", help="only these packages")
     args = parser.parse_args()
-    started = time.monotonic()
+    started = clock.monotonic()
     workspace = Workspace.load()
     unknown = set(args.packages) - set(workspace.packages)
     if unknown:
@@ -1233,11 +1241,10 @@ def main() -> int:
             != 0
         ):
             return 1
-    ok = build_all(args.mode, workspace, order, closures, selected)
+    ok = build_all(args.mode, workspace, order, closures, selected, clock)
     status = "passed" if ok else "FAILED"
-    print(
-        f"workspace packages: {args.mode} {status} in {time.monotonic() - started:.1f}s"
-    )
+    seconds = clock.monotonic() - started
+    print(f"workspace packages: {args.mode} {status} in {seconds:.1f}s")
     return 0 if ok else 1
 
 
