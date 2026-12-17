@@ -262,7 +262,7 @@ func FuzzSessionResources(f *testing.F) {
 		a := &adapter{writer: w, cancel: func() {}}
 		s := &session{
 			id:          "sess-1",
-			adapter:     a,
+			io:          &a.sessionIO,
 			v2:          v2,
 			planUpdates: planUpdates,
 		}

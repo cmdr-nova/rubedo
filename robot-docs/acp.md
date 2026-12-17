@@ -13,11 +13,11 @@ and slow editors have bounded buffered output.
 
 ## Requests
 
-`requestRoutes` in [`server.go`](../cli/internal/acp/server.go) defines every
-supported ACP method (`initialize`, `authenticate`, `session/list`,
-`session/new`, `session/resume`, `session/load`, `session/close`,
-`session/delete`, `session/set_config_option`, `session/prompt`, and the
-`session/cancel` notification).
+`routeForMethod` in [`server.go`](../cli/internal/acp/server.go) maps
+`authenticate`, `session/list`, `session/new`, `session/resume`, `session/load`,
+`session/close`, `session/delete`, `session/set_config_option`, and
+`session/prompt`. The reader handles `initialize` and the `session/cancel`
+notification before routing requests.
 
 Each route declares whether it runs on a worker and whether requests targeting
 one session keep arrival order while other sessions stay independent. An ordered
@@ -48,7 +48,7 @@ use `session/resume` to attach to an existing session. Pass
 `replayFrom: {"type":"start"}` to receive history through the captured cutoff
 followed by a `replay_complete` notification. Omit the cursor to receive the
 current session snapshot without retransmitting history. See
-[v2 wire handling](../cli/internal/acp/v2.go) and
+[v2 wire handling](../cli/internal/acp/load.go) and
 [session attachment](../cli/internal/acp/load.go).
 
 A successful `session/prompt` response carries the admitted user message ID.
@@ -71,8 +71,12 @@ waits for its response before releasing the attachment.
 [`state.go`](../cli/internal/acp/state.go) stores one session's lifecycle as a
 value containing an observation phase, one activity slot, one queued activity,
 and the daemon turn that work belongs to. Its transitions are pure and return
-effects that [`session.go`](../cli/internal/acp/session.go) performs. Add a new
-state to that value rather than adding a flag to `session`.
+effects through interfaces for session actions and editor output.
+[`session.go`](../cli/internal/acp/session.go) runs those effects against the
+attached session. The session shares the adapter's editor writer and
+diagnostics, and uses the daemon backend that attached it. Request routing and
+attachment ownership stay with the [adapter](../cli/internal/acp/server.go). Add
+a new state to the lifecycle value rather than adding a flag to `session`.
 
 When an idle session loses its stream or lease, its next prompt or configuration
 request reattaches using the saved workspace and editor MCP servers. The
@@ -136,12 +140,13 @@ value wholesale, so no caller merges partial results.
 
 ## Output and reconciliation
 
-[`update.go`](../cli/internal/acp/update.go) defines every session update the
-adapter sends, keyed by `updateKind`. The writer coalesces consecutive agent and
-thought chunks of one message up to 32 KiB and bounds its queue at 4 MiB.
-[`reconcile.go`](../cli/internal/acp/reconcile.go) keeps the bounded identity
-metadata that orders live output against durable replay, marking the session
-`lost` instead of dropping the excess when it reaches its limit.
+[The wire update definitions](../cli/internal/acp/load.go) define every session
+update the adapter sends, keyed by `updateKind`. The writer coalesces
+consecutive agent and thought chunks of one message up to 32 KiB and bounds its
+queue at 4 MiB. [Transcript reconciliation](../cli/internal/acp/load.go) keeps
+the bounded identity metadata that orders live output against durable replay,
+marking the session `lost` instead of dropping the excess when it reaches its
+limit.
 
 `usage_update` is sent only once the window is known, because ACP requires a
 non-null size. That window is the session's override or the model's configured
@@ -164,21 +169,22 @@ during a turn waits for admission like a queued prompt, using a 195 s deadline
 that outlasts the daemon's action so the verdict reaches the editor.
 
 A `/mcp-sign-in [server]` prompt, alone in one text block, runs no turn: in v1
-the adapter answers it itself ([`sign_in.go`](../cli/internal/acp/sign_in.go)).
-It reads the session's `acp.mcp_servers` from `GET /sessions/{id}`, picks the
-HTTP server it names or, without a name, the only one that needs a sign-in, and
-for a named one albedo does not sign in to here answers with its `auth.reason`;
-it starts `PUT /sessions/{id}/acp-mcp-sign-ins/{login_id}` with the server's
-name and the `browser` flow, so the adapter never reads or sends the server's
-URL. It answers as agent text with the authorization URL, the server's origin
-and, once known, its issuer and the workspace the sign-in is for, then ends the
-prompt with `end_turn`; with nothing needing a sign-in, it says so. A failure
-answers with a fixed sentence, chosen by a refusal's `code`, never an error's
-text, which may carry a URL. Nothing it sends holds a token or the editor's
-header values. It is the session's activity, as `/compact` is: it waits for a
-running prompt, a prompt sent while it runs is refused, `session/cancel` stops
-its requests and answers it `cancelled` with nothing else, and `session/close`
-waits for that answer.
+the adapter answers it itself
+([local command handling](../cli/internal/acp/validation.go)). It reads the
+session's `acp.mcp_servers` from `GET /sessions/{id}`, picks the HTTP server it
+names or, without a name, the only one that needs a sign-in, and for a named one
+albedo does not sign in to here answers with its `auth.reason`; it starts
+`PUT /sessions/{id}/acp-mcp-sign-ins/{login_id}` with the server's name and the
+`browser` flow, so the adapter never reads or sends the server's URL. It answers
+as agent text with the authorization URL, the server's origin and, once known,
+its issuer and the workspace the sign-in is for, then ends the prompt with
+`end_turn`; with nothing needing a sign-in, it says so. A failure answers with a
+fixed sentence, chosen by a refusal's `code`, never an error's text, which may
+carry a URL. Nothing it sends holds a token or the editor's header values. It is
+the session's activity, as `/compact` is: it waits for a running prompt, a
+prompt sent while it runs is refused, `session/cancel` stops its requests and
+answers it `cancelled` with nothing else, and `session/close` waits for that
+answer.
 
 A `/mcp-sign-out <server>` prompt runs the same way. It signs out of the sign-in
 that server uses, the one for the session's workspace and the server's URL,

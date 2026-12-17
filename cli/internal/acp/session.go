@@ -33,8 +33,9 @@ type session struct {
 	replayCancel     context.CancelFunc
 	ready            <-chan struct{}
 	closeWait        chan struct{} // signalled after the outstanding prompt response is written
-	adapter          *adapter
-	stop             context.CancelFunc
+	io               *sessionIO
+	backend          Backend
+	cancelSession    context.CancelFunc
 	acceptedKeys     map[string]string
 	seenMessages     map[string]bool
 	held             []*activity
@@ -68,12 +69,13 @@ type session struct {
 	replayV2     bool
 }
 
-func newSession(a *adapter, attachment protocol.ACPAttachment) *session {
+func (a *adapter) newSession(attachment protocol.ACPAttachment) *session {
 	ctx, cancel := context.WithCancel(a.ctx)
 	current := &session{
-		adapter:         a,
+		io:              &a.sessionIO,
+		backend:         a.backend,
 		ctx:             ctx,
-		stop:            cancel,
+		cancelSession:   cancel,
 		id:              attachment.SessionID,
 		cursor:          attachment.Cursor,
 		client:          a.backend.Observer(attachment.SessionID, attachment.Cursor),
@@ -84,9 +86,7 @@ func newSession(a *adapter, attachment protocol.ACPAttachment) *session {
 		reconciler:      newReconciler(),
 		watch:           a.watch,
 	}
-	if current.watch == nil {
-		current.watch = current.client.StreamSubscribed
-	}
+	current.setDefaultWatch()
 	current.inherited = slices.Clone(attachment.PendingInputIDs)
 	if attachment.ActiveTurn != nil {
 		current.turn = attachment.ActiveTurn.TurnID
@@ -108,6 +108,14 @@ func newSession(a *adapter, attachment protocol.ACPAttachment) *session {
 	current.limitReconciliation()
 	return current
 }
+
+func (s *session) setDefaultWatch() {
+	if s.watch == nil {
+		s.watch = s.client.StreamSubscribed
+	}
+}
+
+func (s *session) stop() { s.cancelSession() }
 
 func (s *session) start() {
 	ready := make(chan struct{})
@@ -171,7 +179,7 @@ func (s *session) renewLeaseOnce(renewed *time.Time, lease time.Duration) bool {
 	if done {
 		return false
 	}
-	err := s.adapter.backend.Renew(s.ctx, s.id)
+	err := s.backend.Renew(s.ctx, s.id)
 	if err == nil {
 		*renewed = time.Now()
 		return true
@@ -196,7 +204,7 @@ func (s *session) disconnect(message string) {
 		len(s.live) == 0 && len(s.boundaries) == 0 {
 		s.observation = disconnected
 		s.stop()
-		s.adapter.note("session %s: %s while idle; the next prompt reattaches", s.id, message)
+		s.io.note("session %s: %s while idle; the next prompt reattaches", s.id, message)
 		return
 	}
 	s.fail(message + "; reload the session history")
@@ -234,7 +242,7 @@ func (s *session) prompt(message request, blocks []json.RawMessage) bool {
 
 func (s *session) runOrRefuse(message request, effects []effect, refusal *rpcError) {
 	if refusal != nil {
-		s.adapter.respond(message.ID, nil, refusal)
+		s.io.respond(message.ID, nil, refusal)
 		return
 	}
 	s.runEffects(effects)
@@ -253,7 +261,7 @@ func (s *session) prepareInput(a *activity) {
 		s.finishPending(a, map[string]string{"messageId": id}, nil)
 		return
 	}
-	handle, err := s.adapter.backend.Prepare(s.id, a.blocks, a.key)
+	handle, err := s.backend.Prepare(s.id, a.blocks, a.key)
 	if err != nil {
 		s.runEffects(s.submitted(a, err))
 		return
@@ -297,7 +305,7 @@ func (s *session) cancelForClose(ctx context.Context) error {
 
 func (s *session) cancelInput(id string, a *activity) {
 	go func() {
-		receipt, err := s.adapter.backend.Cancel(s.ctx, s.id, id)
+		receipt, err := s.backend.Cancel(s.ctx, s.id, id)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.runEffects(s.cancelled(id, a, err, receipt))
@@ -315,7 +323,7 @@ func (s *session) fail(message string) {
 func (s *session) compact(a *activity) {
 	ctx, cancel := context.WithTimeout(s.ctx, 195*time.Second)
 	defer cancel()
-	result, err := s.adapter.backend.Compact(ctx, s.id)
+	result, err := s.backend.Compact(ctx, s.id)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	enabled := s.compactionEnabled
@@ -398,12 +406,18 @@ func (s *session) compacted(event daemon.StreamEvent) {
 
 func (s *session) runEffects(effects []effect) {
 	for _, item := range effects {
-		item.apply(s)
+		item.apply(s, s.io)
 	}
 	if s.observation == lost && len(s.held) > 0 {
 		s.rejectHeld(s.failure)
 	}
 	s.releaseNotes()
+}
+
+func (s *session) announceAccepted(a *activity) {
+	if s.v2 {
+		s.v2Accepted(a)
+	}
 }
 
 func (s *session) compactionID(event daemon.StreamEvent) string {
@@ -421,7 +435,7 @@ func (s *session) compactionID(event daemon.StreamEvent) string {
 }
 
 func (s *session) finishWithBarrier(item finishEffect) {
-	wire := s.adapter.response(item.request.ID, item.result, item.failure)
+	wire := s.io.response(item.request.ID, item.result, item.failure)
 	if s.v2 {
 		a := item.activity
 		if a.acknowledged {
@@ -439,9 +453,9 @@ func (s *session) finishWithBarrier(item finishEffect) {
 			if failure == nil {
 				failure = problem(-32800, "cancelled", "Prompt cancelled before insertion")
 			}
-			wire = s.adapter.response(item.request.ID, nil, failure)
+			wire = s.io.response(item.request.ID, nil, failure)
 			for _, id := range a.retries {
-				s.adapter.respond(id, nil, failure)
+				s.io.respond(id, nil, failure)
 			}
 		}
 	}
@@ -449,9 +463,8 @@ func (s *session) finishWithBarrier(item finishEffect) {
 }
 
 func (s *session) writeFinal(a *activity, wire map[string]any) {
-	barrier, err := s.adapter.writer.enqueue(wire, true)
+	barrier, err := s.io.enqueue(wire, true)
 	if err != nil {
-		s.adapter.cancel()
 		return
 	}
 	go func() {
@@ -459,7 +472,7 @@ func (s *session) writeFinal(a *activity, wire map[string]any) {
 		case <-barrier:
 		case <-s.ctx.Done():
 			return
-		case <-s.adapter.writer.done:
+		case <-s.io.writerDone():
 			return
 		}
 		s.mu.Lock()
@@ -486,7 +499,7 @@ func (s *session) submit(a *activity) {
 		if !eligible {
 			return
 		}
-		err := s.adapter.backend.Submit(s.ctx, a.handle)
+		err := s.backend.Submit(s.ctx, a.handle)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.runEffects(s.submitted(a, err))
@@ -589,16 +602,13 @@ func (s *session) notice(text, id string) {
 // reading loses the oldest, then hears how many it lost, and never ends the
 // adapter. The text is a whole message, so v2 never needs to remember its id.
 func (s *session) sendNotice(id, text string) {
-	err := s.adapter.writer.enqueueNotice(func(dropped int) []any {
+	s.io.sendNotice(func(dropped int) []any {
 		var messages []any
 		if dropped > 0 {
 			messages = s.noticeMessages(id+"-dropped", fmt.Sprintf("albedo dropped %d notices the editor had not read.", dropped))
 		}
 		return append(messages, s.noticeMessages(id, text)...)
 	})
-	if err != nil {
-		s.adapter.cancel()
-	}
 }
 
 func (s *session) noticeMessages(id, text string) []any {

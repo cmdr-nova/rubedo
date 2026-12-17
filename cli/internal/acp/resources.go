@@ -106,7 +106,7 @@ func (s *session) readResource(resource resourceMask) {
 	case s.observation == buffering:
 		s.resources.pending |= resource
 	case err != nil:
-		s.adapter.note("session %s: could not refresh %s: %v", s.id, resource.name(), err)
+		s.io.note("session %s: could not refresh %s: %v", s.id, resource.name(), err)
 		// A failed first catalog read still leaves the local command usable.
 		// Keep the last known skill commands on subsequent failures.
 		if resource == commandsResource && s.resources.sent&commandsResource == 0 {

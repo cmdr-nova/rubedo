@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 
 	"albedo/cli/internal/daemon"
@@ -75,7 +74,27 @@ func promptCancelled() sdk.PromptResponse {
 }
 
 type effect interface {
-	apply(*session)
+	apply(effectSession, effectOutput)
+}
+
+// effectSession performs activities against the attached session. The pure
+// transitions produce effect values without depending on its implementation.
+type effectSession interface {
+	finishWithBarrier(finishEffect)
+	announceAccepted(*activity)
+	submit(*activity)
+	admit(*activity)
+	compact(*activity)
+	startAccount(*activity)
+	cancelInput(string, *activity)
+	clearReconciliation()
+	fetchContextWindow(int)
+	update(any)
+}
+
+type effectOutput interface {
+	respond(json.RawMessage, any, error)
+	writeDiagnostic(string)
 }
 
 type respondEffect struct {
@@ -84,7 +103,9 @@ type respondEffect struct {
 	request request
 }
 
-func (e respondEffect) apply(s *session) { s.adapter.respond(e.request.ID, e.result, e.failure) }
+func (e respondEffect) apply(_ effectSession, out effectOutput) {
+	out.respond(e.request.ID, e.result, e.failure)
+}
 
 type finishEffect struct {
 	activity *activity
@@ -93,62 +114,56 @@ type finishEffect struct {
 	request  request
 }
 
-func (e finishEffect) apply(s *session) { s.finishWithBarrier(e) }
+func (e finishEffect) apply(s effectSession, _ effectOutput) { s.finishWithBarrier(e) }
 
 type acceptedEffect struct{ activity *activity }
 
-func (e acceptedEffect) apply(s *session) {
-	if s.v2 {
-		s.v2Accepted(e.activity)
-	}
-}
+func (e acceptedEffect) apply(s effectSession, _ effectOutput) { s.announceAccepted(e.activity) }
 
 type submitEffect struct{ activity *activity }
 
-func (e submitEffect) apply(s *session) { s.submit(e.activity) }
+func (e submitEffect) apply(s effectSession, _ effectOutput) { s.submit(e.activity) }
 
 type admitEffect struct{ activity *activity }
 
-func (e admitEffect) apply(s *session) { s.admit(e.activity) }
+func (e admitEffect) apply(s effectSession, _ effectOutput) { s.admit(e.activity) }
 
 type compactEffect struct{ activity *activity }
 
-func (e compactEffect) apply(s *session) { go s.compact(e.activity) }
+func (e compactEffect) apply(s effectSession, _ effectOutput) { go s.compact(e.activity) }
 
 type accountEffect struct{ activity *activity }
 
-func (e accountEffect) apply(s *session) { s.startAccount(e.activity) }
+func (e accountEffect) apply(s effectSession, _ effectOutput) { s.startAccount(e.activity) }
 
 type stopEffect struct{ activity *activity }
 
-func (e stopEffect) apply(*session) { e.activity.stop() }
+func (e stopEffect) apply(effectSession, effectOutput) { e.activity.stop() }
 
 type cancelEffect struct {
 	activity *activity
 	id       string
 }
 
-func (e cancelEffect) apply(s *session) { s.cancelInput(e.id, e.activity) }
+func (e cancelEffect) apply(s effectSession, _ effectOutput) { s.cancelInput(e.id, e.activity) }
 
 type diagnosticEffect struct{ message string }
 
-func (e diagnosticEffect) apply(s *session) {
-	if s.adapter.diagnostics != nil {
-		_, _ = fmt.Fprintln(s.adapter.diagnostics, e.message)
-	}
-}
+func (e diagnosticEffect) apply(_ effectSession, out effectOutput) { out.writeDiagnostic(e.message) }
 
 type clearReconciliationEffect struct{}
 
-func (clearReconciliationEffect) apply(s *session) { s.clearReconciliation() }
+func (clearReconciliationEffect) apply(s effectSession, _ effectOutput) { s.clearReconciliation() }
 
 type fetchWindowEffect struct{ generation int }
 
-func (e fetchWindowEffect) apply(s *session) { go s.fetchContextWindow(e.generation) }
+func (e fetchWindowEffect) apply(s effectSession, _ effectOutput) {
+	go s.fetchContextWindow(e.generation)
+}
 
 type updateEffect struct{ update any }
 
-func (e updateEffect) apply(s *session) { s.update(e.update) }
+func (e updateEffect) apply(s effectSession, _ effectOutput) { s.update(e.update) }
 
 type sessionState struct {
 	active      *activity
