@@ -350,6 +350,19 @@ class OwnedChrome:
                         return f"ws://127.0.0.1:{port}{path}"
             await asyncio.sleep(0.05)
 
+    @property
+    def pid(self) -> int | None:
+        return self.process.pid if self.process is not None else None
+
+    def require_running(self, message: str) -> None:
+        if self.process is None or self.process.poll() is not None:
+            raise LaunchError(message, reason="process_exited")
+
+    def startup_diagnostics(self) -> tuple[str, int | None]:
+        return self.stderr_tail(), (
+            self.process.poll() if self.process is not None else None
+        )
+
     def stderr_tail(self) -> str:
         if self.log is None or self.log.closed:
             return ""
@@ -460,11 +473,7 @@ atexit.register(_cleanup_at_exit)
 async def _finalize_spawn(
     owner: OwnedChrome, browser: Browser, *, headless: bool
 ) -> Browser:
-    if owner.process is None or owner.process.poll() is not None:
-        raise LaunchError(
-            "Chrome exited during CDP initialization.", reason="process_exited"
-        )
-    browser.set_owner(owner)
+    owner.require_running("Chrome exited during CDP initialization.")
     await hooks.register(browser, owned=True, headless=headless)
     return browser
 
@@ -558,12 +567,14 @@ async def spawn(
             owner.start(binary, headless=headless, sandbox=sandbox, args=extra)
             endpoint = await owner.endpoint()
             browser = await connect(
-                endpoint, max_message_bytes=max_message_bytes, _view=False
+                endpoint,
+                max_message_bytes=max_message_bytes,
+                _view=False,
+                _owner=owner,
             )
             return await _finalize_spawn(owner, browser, headless=headless)
     except BaseException as exc:
-        tail = owner.stderr_tail()
-        code = owner.process.poll() if owner.process else None
+        tail, code = owner.startup_diagnostics()
         await _cleanup_failed_spawn(exc, owner, browser)
         if isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
             raise

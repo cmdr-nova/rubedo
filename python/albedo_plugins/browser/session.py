@@ -4,10 +4,10 @@ import asyncio
 import contextlib
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Never, Protocol, SupportsIndex, Unpack, override
 from urllib.parse import SplitResult, urlsplit, urlunsplit
-lazy import subprocess
 lazy import urllib.request  # One GET at connect time; not worth every kernel's boot.
 
 from albedo_plugins.browser import hooks
@@ -18,21 +18,23 @@ from albedo_plugins.browser.errors import (
     TargetGone,
     UnsupportedOperation,
 )
-from albedo_plugins.browser.events import EventOptions, EventScope
 from albedo_plugins.browser.page import Page
 from albedo_plugins.browser.transport import (
     DEFAULT_MAX_MESSAGE_BYTES,
     JSON,
     CDPSession,
     Connection,
+    EventOptions,
+    EventScope,
     positive,
 )
 
 
 class _ProcessOwner(Protocol):
-    process: subprocess.Popen[bytes] | None
     profile: Path
 
+    @property
+    def pid(self) -> int | None: ...
     async def wait(self, seconds: float) -> bool: ...
     async def stop(self) -> None: ...
 
@@ -44,6 +46,7 @@ class Browser:
         endpoint: str,
         *,
         headers: dict[str, str] | None = None,
+        owner: _ProcessOwner | None = None,
     ) -> None:
         self._connection = connection
         self.endpoint = endpoint
@@ -56,9 +59,8 @@ class Browser:
         self._pages: dict[str, Page] = {}
         self._routes: dict[str, Page] = {}
         self._contexts: set[str] = set()
-        self._owner: _ProcessOwner | None = None
+        self._owner = owner
         self._close_task: asyncio.Task[None] | None = None
-        connection.on_event = self._on_event
 
     @property
     def connection(self) -> Connection:
@@ -71,9 +73,6 @@ class Browser:
     @property
     def is_closing(self) -> bool:
         return self._close_task is not None
-
-    def set_owner(self, owner: _ProcessOwner) -> None:
-        self._owner = owner
 
     def register_route(self, session_id: str, page: Page) -> None:
         self._routes[session_id] = page
@@ -97,7 +96,15 @@ class Browser:
         self._pages.pop(old_target_id, None)
         self._pages[new_target_id] = page
 
-    def _on_event(self, method: str, params: JSON, session_id: str | None) -> None:
+    async def initialize(self) -> None:
+        try:
+            self.version = await self.cdp.send("Browser.getVersion")
+            await self.cdp.send("Target.setDiscoverTargets", {"discover": True})
+        except BaseException:
+            await self.disconnect()
+            raise
+
+    def handle_event(self, method: str, params: JSON, session_id: str | None) -> None:
         page = self._routes.get(session_id)
         if page is not None and session_id is not None:
             page.handle_event(method, params, session_id)
@@ -273,7 +280,7 @@ class Browser:
             await page.stop_tasks()
         self._routes.clear()
         await old.close()
-        replacement = await connect(
+        connection = await _open_transport(
             self.endpoint,
             timeout=old.timeout,
             headers=self._headers,
@@ -282,13 +289,20 @@ class Browser:
                 if max_message_bytes is None
                 else max_message_bytes
             ),
+            on_event=self.handle_event,
         )
+        cdp = CDPSession(connection)
+        try:
+            version = await cdp.send("Browser.getVersion")
+            await cdp.send("Target.setDiscoverTargets", {"discover": True})
+        except BaseException:
+            await connection.close()
+            raise
         # Transfer only transport ownership; the original Browser retains its
         # process, profiles, contexts and page handles. There is no await below.
-        self._connection = replacement.connection
-        self.cdp = CDPSession(self._connection)
-        self.version = replacement.version
-        self._connection.on_event = self._on_event
+        self._connection = connection
+        self.cdp = cdp
+        self.version = version
         return True
 
     @property
@@ -300,7 +314,7 @@ class Browser:
     def pid(self) -> int | None:
         """Launched PID (retained for diagnostics after close), or None for
         connect()."""
-        return self._owner.process.pid if self._owner and self._owner.process else None
+        return self._owner.pid if self._owner else None
 
     @property
     def profile(self) -> Path | None:
@@ -403,24 +417,14 @@ async def _discover_ws_url(
     return ws_url
 
 
-async def connect(
-    endpoint: str | None = None,
+async def _open_transport(
+    endpoint: str,
     *,
-    timeout: float = 15,
-    headers: dict[str, str] | None = None,
-    max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES,
-    _view: bool = True,
-) -> Browser:
-    """Attach to a browser-level CDP endpoint; do not launch or own its process.
-
-    Accepts an HTTP base URL (discovers /json/version) or a browser WebSocket URL.
-    Headers are sent to discovery and the WebSocket handshake, but never saved in
-    reconnect descriptors. Environment proxies are deliberately disabled.
-    """
-    positive(timeout, "timeout")
-    endpoint = endpoint or os.environ.get(
-        "ALBEDO_BROWSER_CDP_URL", "http://127.0.0.1:9222"
-    )
+    timeout: float,
+    headers: dict[str, str] | None,
+    max_message_bytes: int,
+    on_event: Callable[[str, JSON, str | None], None],
+) -> Connection:
     parsed = urlsplit(endpoint)
     if parsed.scheme not in {"http", "https", "ws", "wss"} or not parsed.hostname:
         raise ValueError("Expected an http(s) or ws(s) CDP endpoint")
@@ -433,16 +437,49 @@ async def connect(
         raise ValueError(
             "Use the browser endpoint from /json/version, not a page WebSocket URL"
         )
-    connection = await Connection.open(
-        ws_url, timeout=timeout, headers=headers, max_message_bytes=max_message_bytes
+    return await Connection.open(
+        ws_url,
+        timeout=timeout,
+        headers=headers,
+        max_message_bytes=max_message_bytes,
+        on_event=on_event,
     )
-    browser = Browser(connection, endpoint, headers=headers)
-    try:
-        browser.version = await browser.cdp.send("Browser.getVersion")
-        await browser.cdp.send("Target.setDiscoverTargets", {"discover": True})
-    except BaseException:
-        await browser.disconnect()
-        raise
+
+
+async def connect(
+    endpoint: str | None = None,
+    *,
+    timeout: float = 15,
+    headers: dict[str, str] | None = None,
+    max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES,
+    _view: bool = True,
+    _owner: _ProcessOwner | None = None,
+) -> Browser:
+    """Attach to a browser-level CDP endpoint; do not launch or own its process.
+
+    Accepts an HTTP base URL (discovers /json/version) or a browser WebSocket URL.
+    Headers are sent to discovery and the WebSocket handshake, but never saved in
+    reconnect descriptors. Environment proxies are deliberately disabled.
+    """
+    positive(timeout, "timeout")
+    endpoint = endpoint or os.environ.get(
+        "ALBEDO_BROWSER_CDP_URL", "http://127.0.0.1:9222"
+    )
+    browser: Browser | None = None
+
+    def dispatch(method: str, params: JSON, session_id: str | None) -> None:
+        if browser is not None:
+            browser.handle_event(method, params, session_id)
+
+    connection = await _open_transport(
+        endpoint,
+        timeout=timeout,
+        headers=headers,
+        max_message_bytes=max_message_bytes,
+        on_event=dispatch,
+    )
+    browser = Browser(connection, endpoint, headers=headers, owner=_owner)
+    await browser.initialize()
     if _view:
         await hooks.register(browser, owned=False, headless=None)
     return browser

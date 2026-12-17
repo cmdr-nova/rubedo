@@ -39,7 +39,6 @@ from albedo_plugins.browser.errors import (
     UnsupportedOperation,
     WaitTimeout,
 )
-from albedo_plugins.browser.events import EventOptions, EventScope
 from albedo_plugins.browser.observation import (
     Node,
     NodeQuery,
@@ -47,12 +46,15 @@ from albedo_plugins.browser.observation import (
     attributes_from_node,
     find,
 )
-from albedo_plugins.browser.recovery import PageCDPSession, RecoverySetting
 from albedo_plugins.browser.transport import (
     JSON,
     CDPSession,
     Connection,
+    EventOptions,
+    EventScope,
     FrozenJSON,
+    PageCDPSession,
+    RecoverySetting,
     freeze_json,
     positive,
 )

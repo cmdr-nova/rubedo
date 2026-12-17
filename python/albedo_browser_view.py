@@ -220,6 +220,22 @@ class View:
         else:
             await self.out.text({"type": "closed", "detail": detail})
 
+    async def serve(self, incoming: Coroutine[object, object, None]) -> None:
+        """Run this view until the browser closes, the client leaves, or it ends."""
+        pump = asyncio.create_task(self.pump())
+        reader = asyncio.create_task(incoming)
+        ended = asyncio.create_task(self.closed.wait())
+        try:
+            await self.start()
+            await asyncio.wait(
+                {pump, reader, ended}, return_when=asyncio.FIRST_COMPLETED
+            )
+        finally:
+            for task in (pump, reader, ended, *self.tasks):
+                task.cancel()
+            await self.report_closed("the browser view ended")
+            await self.ws.close()
+
     # ---- the browser's events -------------------------------------------
 
     async def pump(self) -> None:
@@ -766,17 +782,7 @@ async def run(arguments: list[str]) -> int:
         await out.packet(FRAME_GONE, f"could not reach the browser: {exc}".encode())
         return 0
     view = View(ws, out)
-    pump = asyncio.create_task(view.pump())
-    reader = asyncio.create_task(commands(view))
-    ended = asyncio.create_task(view.closed.wait())
-    try:
-        await view.start()
-        await asyncio.wait({pump, reader, ended}, return_when=asyncio.FIRST_COMPLETED)
-    finally:
-        for task in (pump, reader, ended, *view.tasks):
-            task.cancel()
-        await view.report_closed("the browser view ended")
-        await ws.close()
+    await view.serve(commands(view))
     return 0
 
 

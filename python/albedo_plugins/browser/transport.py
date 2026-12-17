@@ -4,9 +4,9 @@ import asyncio
 import json
 import math
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Never, SupportsIndex, overload, override
+from typing import Any, Never, Protocol, SupportsIndex, TypedDict, overload, override
 
 from albedo_plugins.browser.errors import (
     BrowserError,
@@ -167,6 +167,7 @@ class Connection:
         *,
         timeout: float,
         max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES,
+        on_event: Callable[[str, JSON, str | None], None] | None = None,
     ) -> None:
         self.socket = socket
         self.max_message_bytes = max_message_bytes
@@ -176,7 +177,7 @@ class Connection:
         self._pending: dict[int, _PendingCommand] = {}
         self._subscriptions: set[Subscription] = set()
         self._closed: ConnectionLost | None = None
-        self.on_event: Callable[[str, JSON, str | None], None] | None = None
+        self._on_event = on_event
         self._reader = asyncio.create_task(self._read(), name="browser-cdp-reader")
 
     @classmethod
@@ -187,6 +188,7 @@ class Connection:
         timeout: float = 15,
         headers: dict[str, str] | None = None,
         max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES,
+        on_event: Callable[[str, JSON, str | None], None] | None = None,
     ) -> Connection:
         positive(timeout, "timeout")
         if max_message_bytes < 1024:
@@ -202,7 +204,12 @@ class Connection:
             raise ConnectionLost(
                 "Could not open the CDP WebSocket.", cause=type(exc).__name__
             ) from exc
-        return cls(socket, timeout=timeout, max_message_bytes=max_message_bytes)
+        return cls(
+            socket,
+            timeout=timeout,
+            max_message_bytes=max_message_bytes,
+            on_event=on_event,
+        )
 
     @property
     def closed(self) -> bool:
@@ -340,8 +347,8 @@ class Connection:
         method = message.get("method", "")
         params = message.get("params", {})
         session_id = message.get("sessionId")
-        if self.on_event is not None:
-            self.on_event(method, params, session_id)
+        if self._on_event is not None:
+            self._on_event(method, params, session_id)
         matching = [
             sub
             for sub in tuple(self._subscriptions)
@@ -421,4 +428,151 @@ class CDPSession:
     ) -> JSON:
         return await self.connection.send(
             method, params, session_id=self.session_id, timeout=timeout
+        )
+
+
+class EventOptions(TypedDict, total=False):
+    capacity: int
+    max_bytes: int
+    enable: bool
+
+
+class EventScope:
+    """Explicit event subscription scope, separate from observation and interaction."""
+
+    def __init__(
+        self,
+        cdp: CDPSession,
+        method: str,
+        *,
+        capacity: int = DEFAULT_EVENT_CAPACITY,
+        max_bytes: int = DEFAULT_EVENT_MAX_BYTES,
+        enable: bool = True,
+    ) -> None:
+        self.cdp = cdp
+        self.method = method
+        self.capacity = capacity
+        self.max_bytes = max_bytes
+        self.enable = enable
+        self.subscription: Subscription | None = None
+
+    async def __aenter__(self) -> Subscription:
+        if self.subscription is not None:
+            raise RuntimeError("An event scope cannot be entered twice")
+        subscription = self.cdp.connection.subscribe(
+            self.method,
+            self.cdp.session_id,
+            capacity=self.capacity,
+            max_bytes=self.max_bytes,
+        )
+        self.subscription = subscription
+        try:
+            if self.enable:
+                domain = self.method.partition(".")[0]
+                if domain not in {
+                    "Network",
+                    "Runtime",
+                    "Page",
+                    "DOM",
+                    "Accessibility",
+                    "Log",
+                    "Performance",
+                    "Security",
+                }:
+                    raise ValueError(
+                        f"Enable {domain} explicitly with CDP, then use enable=False"
+                    )
+                await self.cdp.send(f"{domain}.enable")
+        except BaseException:
+            subscription.close()
+            raise
+        else:
+            return subscription
+
+    async def __aexit__(self, *exc: object) -> None:
+        if self.subscription is not None:
+            self.subscription.close()
+
+
+# A closed list, not "anything beginning with Emulation.set". Each entry has
+# replacement semantics. Clear commands share a key with their matching setter.
+RECOVERY_SETTINGS = frozendict(
+    {
+        "Emulation.setDeviceMetricsOverride": "metrics",
+        "Emulation.clearDeviceMetricsOverride": "metrics",
+        "Emulation.setTouchEmulationEnabled": "touch",
+        "Emulation.setEmulatedMedia": "media",
+        "Emulation.setTimezoneOverride": "timezone",
+        "Emulation.setLocaleOverride": "locale",
+        "Emulation.setUserAgentOverride": "user_agent",
+        "Network.setUserAgentOverride": "user_agent",
+        "Emulation.setGeolocationOverride": "geolocation",
+        "Emulation.clearGeolocationOverride": "geolocation",
+        "Emulation.setCPUThrottlingRate": "cpu",
+        "Emulation.setDefaultBackgroundColorOverride": "background",
+        "Emulation.setEmulatedVisionDeficiency": "vision",
+    }
+)
+MAX_RECOVERY_SETTINGS_BYTES = 256 * 1024
+
+
+class RecoverySetting(TypedDict):
+    method: str
+    params: FrozenJSON
+
+
+class _RecoverablePage(Protocol):
+    cdp: PageCDPSession
+
+    async def apply_recovery_setting(
+        self,
+        session: PageCDPSession,
+        key: str,
+        method: str,
+        payload: FrozenJSON,
+        *,
+        max_bytes: int,
+        send_fn: Callable[[], Awaitable[JSON]],
+    ) -> JSON: ...
+
+
+class PageCDPSession(CDPSession):
+    """Raw CDP plus retention of the documented root-page emulation setters.
+
+    Sending still happens exactly once. Settings are saved only after success.
+    A saved CDPSession is tied to its original attachment, never silently rebound.
+    """
+
+    def __init__(
+        self, page: _RecoverablePage, connection: Connection, session_id: str
+    ) -> None:
+        super().__init__(connection, session_id)
+        self.page = page
+
+    @override
+    async def send(
+        self,
+        method: str,
+        params: Mapping[str, object] | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> JSON:
+        if self is not self.page.cdp:
+            raise ConnectionLost(
+                "This CDP session was replaced; use page.cdp after reattachment."
+            )
+        key = RECOVERY_SETTINGS.get(method)
+        if key is None:
+            return await super().send(method, params, timeout=timeout)
+        # Serialize configuration and reattachment, so a late acknowledgement
+        # cannot overwrite a newer intended setting. Freeze before the first await.
+        payload: FrozenJSON = freeze_json(params or {})
+        base_send = super().send
+        return await self.page.apply_recovery_setting(
+            self,
+            key,
+            method,
+            payload,
+            max_bytes=MAX_RECOVERY_SETTINGS_BYTES,
+            send_fn=lambda: base_send(method, payload, timeout=timeout),
         )

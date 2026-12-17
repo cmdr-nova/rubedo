@@ -45,13 +45,12 @@ from albedo_plugins.browser.errors import (
     UnsupportedOperation,
     WaitTimeout,
 )
-lazy from albedo_plugins.browser.events import EventScope
 lazy from albedo_plugins.browser.launch import cleanup_all as cleanup_all
 lazy from albedo_plugins.browser.launch import spawn
 lazy from albedo_plugins.browser.observation import Node, Observation, find, one, render
 lazy from albedo_plugins.browser.page import Page
 lazy from albedo_plugins.browser.session import Browser, connect
-lazy from albedo_plugins.browser.transport import CDPSession, Subscription
+lazy from albedo_plugins.browser.transport import CDPSession, EventScope, Subscription
 
 __all__ = [
     "ActionOutcomeUnknown",
