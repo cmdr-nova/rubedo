@@ -496,7 +496,7 @@ worktrees = ["worktrees_test.py"]
 # ACP adapter: before the daemon and harness rules below, which would shadow it.
 "cli/internal/acp/**" = ["acp_tck_test.py", "acp_test.py", "acp_daemon_test.py"]
 "cli/internal/app/**" = ["acp_test.py", "acp_daemon_test.py"]
-"cli/internal/cli/acp.go" = ["acp_test.py", "acp_daemon_test.py"]
+"cli/internal/cli/root.go" = ["acp_test.py", "acp_daemon_test.py"]
 "cli/internal/daemon/sessions.go" = ["acp_test.py", "acp_daemon_test.py"]
 "cli/internal/daemon/history_test.go" = ["acp_test.py", "acp_daemon_test.py"]
 "robot-docs/acp.md" = ["acp_test.py", "acp_daemon_test.py"]

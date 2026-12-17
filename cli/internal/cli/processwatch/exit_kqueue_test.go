@@ -1,6 +1,6 @@
 //go:build darwin || dragonfly || freebsd || netbsd || openbsd
 
-package cli
+package processwatch
 
 import (
 	"errors"
@@ -18,7 +18,7 @@ func TestTheExitWatchSeesTheExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = process.Process.Kill(); _ = process.Wait() })
-	watch, err := watchExit(process.Process.Pid)
+	watch, err := WatchExit(process.Process.Pid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestTheExitWatchSeesTheExit(t *testing.T) {
 		t.Fatal("the exit was not reported")
 	}
 	_ = process.Wait()
-	if _, err := watchExit(process.Process.Pid); !errors.Is(err, errProcessGone) {
+	if _, err := WatchExit(process.Process.Pid); !errors.Is(err, ErrGone) {
 		t.Fatalf("a reaped process returned %v", err)
 	}
 }

@@ -1,6 +1,6 @@
 //go:build darwin || dragonfly || freebsd || netbsd || openbsd
 
-package cli
+package processwatch
 
 import (
 	"errors"
@@ -9,7 +9,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// watchExit registers for the exit of the process that has pid now, through
+// WatchExit registers for the exit of the process that has pid now, through
 // kqueue's EVFILT_PROC filter with NOTE_EXIT. kevent(2) reports ESRCH for a
 // process that does not exist, and an exit after the registration is queued
 // even when it happens before Wait. The kernels attach the registration to
@@ -18,7 +18,7 @@ import (
 // process that is already a zombie: such a registration either fails, fires
 // at once, or never fires, and the last ends the wait at its deadline, which
 // the caller reports as an exit not established.
-func watchExit(pid int) (exitWatch, error) {
+func WatchExit(pid int) (ExitWatch, error) {
 	kq, err := unix.Kqueue()
 	if err != nil {
 		return nil, err
@@ -29,7 +29,7 @@ func watchExit(pid int) (exitWatch, error) {
 	if _, err := unix.Kevent(kq, []unix.Kevent_t{change}, nil, nil); err != nil {
 		_ = unix.Close(kq)
 		if errors.Is(err, unix.ESRCH) {
-			return nil, errProcessGone
+			return nil, ErrGone
 		}
 		return nil, err
 	}

@@ -1,6 +1,6 @@
 //go:build linux
 
-package cli
+package processwatch
 
 import (
 	"errors"
@@ -11,17 +11,17 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// openPidfd holds the process that has pid now. A signal through the handle
+// Open holds the process that has pid now. A signal through the handle
 // reaches that process only, even after it exits and another takes the PID.
-func openPidfd(pid int) (processHandle, error) {
+func Open(pid int) (Handle, error) {
 	fd, err := unix.PidfdOpen(pid, 0)
 	switch {
 	case err == nil:
 		return pidfd(fd), nil
 	case errors.Is(err, unix.ESRCH):
-		return nil, errProcessGone
+		return nil, ErrGone
 	case errors.Is(err, unix.ENOSYS), errors.Is(err, unix.EINVAL), errors.Is(err, unix.EPERM):
-		return nil, errNoProcessHandle
+		return nil, ErrUnavailable
 	}
 	return nil, err
 }
@@ -31,7 +31,7 @@ type pidfd int
 func (p pidfd) Signal(signal syscall.Signal) error {
 	err := unix.PidfdSendSignal(int(p), signal, nil, 0)
 	if errors.Is(err, unix.ESRCH) {
-		return errProcessGone
+		return ErrGone
 	}
 	return err
 }
@@ -56,6 +56,6 @@ func (p pidfd) Wait(d time.Duration) bool {
 
 func (p pidfd) Close() error { return unix.Close(int(p)) }
 
-// watchExit watches pid through a pidfd, which reads as ready once the
+// WatchExit watches pid through a pidfd, which reads as ready once the
 // process exits.
-func watchExit(pid int) (exitWatch, error) { return openPidfd(pid) }
+func WatchExit(pid int) (ExitWatch, error) { return Open(pid) }

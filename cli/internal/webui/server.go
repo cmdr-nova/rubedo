@@ -42,8 +42,8 @@ type Upstream interface {
 type Server struct {
 	*Access
 
-	// Identity answers IdentityPath; nil answers nothing.
-	Identity *Identity
+	// identity answers IdentityPath; nil answers nothing.
+	identity *Identity
 	proxy    *httputil.ReverseProxy
 	frames   *httputil.ReverseProxy
 	upstream Upstream
@@ -57,11 +57,11 @@ type Server struct {
 func KeyPath() string { return filepath.Join(config.HomeDir(), "web-key") }
 
 // New checks the built client and loads the private sign-in key when required.
-func New(dist string, upstream Upstream, noAuth bool) (*Server, error) {
+func New(dist string, upstream Upstream, access *Access, noAuth bool) (*Server, error) {
 	if _, err := os.Stat(filepath.Join(dist, "index.html")); err != nil {
 		return nil, fmt.Errorf("the web client is not built (%s has no index.html); run npm ci && npm run build in web/", dist)
 	}
-	s := &Server{dist: dist, noAuth: noAuth, Access: NewAccess(), upstream: upstream, static: http.FileServer(http.Dir(dist))}
+	s := &Server{dist: dist, noAuth: noAuth, Access: access, upstream: upstream, static: http.FileServer(http.Dir(dist))}
 	if !noAuth {
 		key, err := loadSignInKey()
 		if err != nil {
@@ -103,6 +103,14 @@ func loadSignInKey() (string, error) {
 		}
 	}
 	return key, nil
+}
+
+// BindIdentity configures proof and shutdown for this gateway before it serves.
+// It returns the secret to include in the gateway manifest.
+func (s *Server) BindIdentity(pid int, stop func()) string {
+	secret := NewGatewaySecret()
+	s.identity = &Identity{Secret: secret, PID: pid, Stop: stop}
+	return secret
 }
 
 // Key returns the sign-in key for launch links, or an empty string when sign-in
@@ -148,7 +156,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// it is answered before the name, network and sign-in checks that a
 	// local command reaching the recorded URL might not pass.
 	if r.URL.Path == IdentityPath {
-		s.Identity.ServeHTTP(w, r)
+		s.identity.ServeHTTP(w, r)
 		return
 	}
 	// Every answer on the frame route is sandboxed, refusals included.

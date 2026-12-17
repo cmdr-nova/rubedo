@@ -52,7 +52,7 @@ func newServer(t *testing.T, daemonHandler http.HandlerFunc) (*Server, *fakeUpst
 		t.Cleanup(backend.Close)
 		upstream.snapshot.Port = backend.Listener.Addr().(*net.TCPAddr).Port
 	}
-	server, err := New(dist, upstream, false)
+	server, err := New(dist, upstream, NewAccess(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestUnauthenticatedGatewayKeepsItsAdmissionChecks(t *testing.T) {
 	upstream := &fakeUpstream{snapshot: daemon.ConnectionSnapshot{
 		Port: backend.Listener.Addr().(*net.TCPAddr).Port, Token: "secret",
 	}}
-	server, err := New(dist, upstream, true)
+	server, err := New(dist, upstream, NewAccess(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,7 +444,7 @@ func TestProxyFollowsADaemonRestartedWithAnotherContract(t *testing.T) {
 	fresh := daemon.ConnectionSnapshot{Port: restarted.Listener.Addr().(*net.TCPAddr).Port, Token: "fresh"}
 	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: gone, Token: "stale"}, func(context.Context) (daemon.ConnectionSnapshot, error) { return fresh, nil })
 	t.Cleanup(conn.HTTPClient().CloseIdleConnections)
-	server, err := New(dist, conn, false)
+	server, err := New(dist, conn, NewAccess(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -480,7 +480,7 @@ func TestUnreachableDaemonNamesWhyItWasNotFound(t *testing.T) {
 		rediscovered.Add(1)
 		return daemon.ConnectionSnapshot{}, errors.New("no daemon.json")
 	})
-	server, err := New(dist, conn, false)
+	server, err := New(dist, conn, NewAccess(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -589,7 +589,7 @@ func TestTheShellRevalidatesByItsBytesAndAssetsAreImmutable(t *testing.T) {
 }
 
 func TestMissingBuildNamesTheFix(t *testing.T) {
-	if _, err := New(t.TempDir(), &fakeUpstream{}, false); err == nil {
+	if _, err := New(t.TempDir(), &fakeUpstream{}, NewAccess(), false); err == nil {
 		t.Fatal("an empty dist was accepted")
 	}
 }
@@ -835,6 +835,9 @@ func readMessageLimit(t *testing.T) messageGuardLimit {
 }
 
 func TestWebSocketUpgradeKeepsTokenBehindProxy(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
 	forwarded := make(chan *http.Request, 1)
 	server, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		forwarded <- r.Clone(r.Context())
@@ -844,7 +847,7 @@ func TestWebSocketUpgradeKeepsTokenBehindProxy(t *testing.T) {
 			return
 		}
 		defer func() { _ = connection.Close() }()
-		if err := connection.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		if err := connection.SetDeadline(deadline); err != nil {
 			t.Error(err)
 			return
 		}
@@ -858,15 +861,15 @@ func TestWebSocketUpgradeKeepsTokenBehindProxy(t *testing.T) {
 	})
 	proxy := httptest.NewServer(server)
 	defer proxy.Close()
-	connection, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", proxy.Listener.Addr().String())
+	connection, err := (&net.Dialer{}).DialContext(ctx, "tcp", proxy.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = connection.Close() }()
-	if err = connection.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
+	if err = connection.SetDeadline(deadline); err != nil {
 		t.Fatal(err)
 	}
-	call, err := http.NewRequestWithContext(t.Context(), http.MethodGet, proxy.URL+"/api/events", http.NoBody)
+	call, err := http.NewRequestWithContext(ctx, http.MethodGet, proxy.URL+"/api/events", http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1188,16 +1191,16 @@ func TestAGatewayWithoutSignInRefusesProxiedRequests(t *testing.T) {
 // command might not pass, and only for the secret it was given.
 func TestTheGatewayProvesItOwnsItsManifest(t *testing.T) {
 	server, _ := newServer(t, nil)
-	server.Identity = &Identity{Secret: NewGatewaySecret(), PID: os.Getpid()}
+	secret := server.BindIdentity(os.Getpid(), nil)
 	listener := httptest.NewServer(server)
 	t.Cleanup(listener.Close)
-	manifest := Manifest{URL: listener.URL, PID: os.Getpid(), Secret: server.Identity.Secret}
+	manifest := Manifest{URL: listener.URL, PID: os.Getpid(), Secret: secret}
 	if !ProveGateway(manifest) {
 		t.Fatal("the gateway did not prove it owns its manifest")
 	}
 	for name, other := range map[string]Manifest{
 		"another secret":  {URL: listener.URL, PID: os.Getpid(), Secret: NewGatewaySecret()},
-		"another process": {URL: listener.URL, PID: os.Getpid() + 1, Secret: server.Identity.Secret},
+		"another process": {URL: listener.URL, PID: os.Getpid() + 1, Secret: secret},
 		"no secret":       {URL: listener.URL, PID: os.Getpid()},
 	} {
 		if ProveGateway(other) {

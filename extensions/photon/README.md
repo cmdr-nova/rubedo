@@ -50,17 +50,17 @@ stays on the source daemon when a session moves.
 Because `Tick` does not pre-gate on `enabled_by_default("photon")`, a
 per-session opt-in runs Photon even when `"photon"` is disabled globally.
 
-[The Go CLI](../../cli/internal/cli/photon_spectrum.go) writes `photon.json`
-inside the Albedo home. [`config.gleam`](src/albedo_ext_photon/config.gleam)
-acquires `settings_store.lock` (reentrant with settings `Info` callbacks),
-inspects `photon.json` with `albedo_file/info.read_link`, and requires a regular
-file at most 65,536 bytes with no group or world access bits
-(`mode & 0o077 == 0`). Only a missing file (`info.Missing`) falls back to legacy
-environment variables; unreadable paths, symlinks, directories, oversized files,
-or permissive modes return no pairing without falling back to the environment.
-The module validates session, project, and E.164 contact fields with the same
-checks as the helper so partial or refused files never enter a restart loop. The
-helper exchanges project credentials for renewable iMessage credentials.
+[The Go CLI](../../cli/internal/cli/photon.go) writes `photon.json` inside the
+Albedo home. [`config.gleam`](src/albedo_ext_photon/config.gleam) acquires
+`settings_store.lock` (reentrant with settings `Info` callbacks), inspects
+`photon.json` with `albedo_file/info.read_link`, and requires a regular file at
+most 65,536 bytes with no group or world access bits (`mode & 0o077 == 0`). Only
+a missing file (`info.Missing`) falls back to legacy environment variables;
+unreadable paths, symlinks, directories, oversized files, or permissive modes
+return no pairing without falling back to the environment. The module validates
+session, project, and E.164 contact fields with the same checks as the helper so
+partial or refused files never enter a restart loop. The helper exchanges
+project credentials for renewable iMessage credentials.
 [`status.gleam`](src/albedo_ext_photon/status.gleam) reports ready after the
 helper finishes its first replay and the daemon acknowledges the checkpoint.
 

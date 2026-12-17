@@ -91,15 +91,16 @@ without sign-in and without `--public-url` refuses any request carrying
 from the same build. Each gateway writes `web.json` recording the SHA-256 of its
 own executable under `build` and the directory of web files it serves under
 `web_dist`. A detached gateway is also out of date when it serves a different
-directory than [`selectWebDist`](../cli/internal/cli/web_upgrade.go) picks now,
-since an update can change only the web files. The staleness check, the launch,
-and the check after start share that selection.
+directory than [`selectWebDist`](../cli/internal/cli/web_background.go) picks
+now, since an update can change only the web files. The staleness check, the
+launch, and the check after start share that selection.
 
 For a gateway from another build or stale web files, the CLI stops the detached
 process and restarts it with its recorded options, port, and key, serving the
-selected web files (see [`web_upgrade.go`](../cli/internal/cli/web_upgrade.go)).
-A bind URL with port 0 stays in `web.json` as the configured selection, while
-`port` records the actual bound port.
+selected web files (see
+[`web_background.go`](../cli/internal/cli/web_background.go)). A bind URL with
+port 0 stays in `web.json` as the configured selection, while `port` records the
+actual bound port.
 
 The replacement receives that bound port through the hidden `--replace-port`
 flag, which stands in only for port 0 so existing links keep working and
@@ -117,8 +118,8 @@ gateway that cannot prove ownership stays running. That includes four cases:
 - Another process listening on the recorded port.
 
 The refusal is a `handStopError` in
-[`detached.go`](../cli/internal/cli/detached.go) that names the case from the
-record (plus the unit for a service gateway when found) and points to
+[`web_background.go`](../cli/internal/cli/web_background.go) that names the case
+from the record (plus the unit for a service gateway when found) and points to
 [Stop a gateway by hand](../docs/web.md#stop-a-gateway-by-hand). Link to that
 section rather than repeating it.
 
@@ -148,7 +149,7 @@ record claiming no sign-in leaves the key in place.
 
 ### Stopping and replacing a gateway
 
-[`stopGateway`](../cli/internal/cli/detached.go) is the only way the web
+[`stopGateway`](../cli/internal/cli/web_background.go) is the only way the web
 commands stop a recorded gateway, covering `--stop`, `--new-link`, automatic
 replacement, a declared service's stop, and the handoff from a detached gateway
 to `--save`.
@@ -170,11 +171,11 @@ the process to exit just as it does after an acknowledgement.
 
 The CLI watches for exit starting before it sends the stop request, using
 `kqueue` (`EVFILT_PROC` and `NOTE_EXIT` in
-[`detached_kqueue.go`](../cli/internal/cli/detached_kqueue.go)) on macOS and the
-BSDs, or a pidfd on Linux. Because the watch follows the process, a zombie
-counts as exited and a process reusing the PID does not. On other platforms, the
-CLI waits for the PID to disappear, so a zombie or reused PID leaves the exit
-not established. `stopGateway` reports one of three outcomes:
+[`exit_kqueue.go`](../cli/internal/cli/processwatch/exit_kqueue.go)) on macOS
+and the BSDs, or a pidfd on Linux. Because the watch follows the process, a
+zombie counts as exited and a process reusing the PID does not. On other
+platforms, the CLI waits for the PID to disappear, so a zombie or reused PID
+leaves the exit not established. `stopGateway` reports one of three outcomes:
 
 - The gateway exited.
 - The gateway was killed and its exit was confirmed.
@@ -190,8 +191,8 @@ the PID can still change in between.
 `albedo proxy --stop` and the proxy's `--save` handoff stop a recorded proxy the
 same way, using a secret in `proxy.json` and the same challenge. A detached
 start that never becomes ready terminates its own child through the child's
-process handle in [`startExecutable`](../cli/internal/cli/detached.go), not by
-PID.
+process handle in [`startExecutable`](../cli/internal/cli/web_background.go),
+not by PID.
 
 The CLI restarts a CLI login service through its service manager when that
 service starts this installation, and leaves a declared service to its owner.
@@ -1041,8 +1042,8 @@ script stops the daemon, gateway, and `albedo-iroh`, keeping screenshots in
 `albedo web install` installs a login service on Linux or macOS and waits for
 the gateway to listen. The default service uses loopback on port 4317. The
 install command accepts `--bind-url`, `--port`, repeatable `--allow`, and the
-`--no-auth` override. See [`web_options.go`](../cli/internal/cli/web_options.go)
-and [`web_background.go`](../cli/internal/cli/web_background.go).
+`--no-auth` override. See [`web.go`](../cli/internal/cli/web.go) and
+[`web_background.go`](../cli/internal/cli/web_background.go).
 
 Refreshing an active service restarts it in five cases:
 
