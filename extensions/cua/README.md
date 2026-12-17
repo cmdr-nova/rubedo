@@ -8,18 +8,24 @@ tables.
 - [`extension`](src/albedo_ext_cua.gleam) exports `extension()`.
 - [`extension.gleam`](src/albedo_ext_cua/extension.gleam) registers the `cua`
   Python module and its settings section.
-- [`cua.py`](../../python/albedo_plugins/cua.py) manages the persistent
-  `cua-driver` subprocess and JSON-RPC communication.
+- [`cua/`](../../python/albedo_plugins/cua/__init__.py) splits the driver
+  binding across [`api.py`](../../python/albedo_plugins/cua/api.py) (`Cua`,
+  `Window`, and `setup`),
+  [`driver.py`](../../python/albedo_plugins/cua/driver.py) (persistent
+  `cua-driver` subprocess and JSON-RPC communication), and
+  [`observation.py`](../../python/albedo_plugins/cua/observation.py)
+  (`Observation`, `find`, `one`, and `render`).
 - [`cua_context.py`](../../python/albedo_plugins/cua_context.py) shares the
   active settings reader, media callback and `CuaError` between the driver and
   Spaces. Both read the current callbacks installed by `setup`.
 - [`cua_spaces.py`](../../python/albedo_plugins/cua_spaces.py) is `cua.spaces`,
-  the cua-spacesd client. `cua.py` imports it on the first use of `cua.spaces`,
-  not at kernel boot, because importing it costs a kernel about 350 KB of heap.
-  Only sessions with the `cua` extension enabled load the plugin at all. Keep it
-  out of `cua.py`'s module-level imports. A top-level `albedo_*` module that
-  `cua_spaces.py` needs must be imported by `cua.py` itself, since the kernel's
-  own directory has left `sys.path` by then.
+  the cua-spacesd client. `cua/api.py` imports it on the first use of
+  `cua.spaces`, not at kernel boot, because importing it costs a kernel about
+  350 KB of heap. Only sessions with the `cua` extension enabled load the plugin
+  at all. Keep it out of `cua`'s eager module-level imports. A top-level
+  `albedo_*` module that `cua_spaces.py` needs must be imported by
+  `cua/__init__.py` itself, since the kernel's own directory has left `sys.path`
+  by then.
 
 ## Driver and actions
 

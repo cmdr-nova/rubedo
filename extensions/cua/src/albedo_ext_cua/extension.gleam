@@ -6,7 +6,7 @@ import albedo_sdk/settings
 import gleam/dynamic/decode
 
 /// The kernel's Python reads these through `cua.settings`
-/// (`albedo_plugins/cua.py`); they are declared here so the daemon can list
+/// (`albedo_plugins/cua/api.py`); they are declared here so the daemon can list
 /// and save them.
 fn config_section() -> settings.Section(Nil) {
   settings.section(
