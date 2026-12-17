@@ -70,7 +70,7 @@ prefix.
 
 ## Read retained output
 
-[`output.read(id, offset=0, limit=4000)`](../python/albedo_cells.py) pages
+[`output.read(id, offset=0, limit=4000)`](../python/albedo_cell_tools.py) pages
 retained cell or job output.
 [`job.read(offset=0, limit=4000)`](../python/albedo_output.py) with an explicit
 limit uses the same paging rules. Each page is an awaitable string. Pass its
@@ -271,12 +271,12 @@ split counters are missing or unreadable, it falls back to the resident set in
 [Linux status-field definitions](https://docs.kernel.org/filesystems/proc.html)
 describe which mappings each counter includes.
 
-[`guard_memory`](../python/albedo_cells.py) samples while cells run, at 100 ms
-intervals. It interrupts cells that pass their threshold and tries to stop their
-worker threads. If an interrupt lands during a namespace deletion, the kernel
-defers its signal on the deadline thread while the same cell is active. This
-lets the deletion finish without swallowing the interrupt as a name error.
-Sampling can overshoot the cap. A cell that starts above it gets 8 MiB of
+[`MemoryGuard.run`](../python/albedo_cell_memory.py) samples while cells run, at
+100 ms intervals. It interrupts cells that pass their threshold and tries to
+stop their worker threads. If an interrupt lands during a namespace deletion,
+the kernel defers its signal on the deadline thread while the same cell is
+active. This lets the deletion finish without swallowing the interrupt as a name
+error. Sampling can overshoot the cap. A cell that starts above it gets 8 MiB of
 cleanup slack so it can release retained objects.
 [`albedo_spill.relieve`](../python/albedo_spill.py) can move large namespace
 values to disk and replace them with `Paged` handles when memory remains high.
@@ -344,13 +344,14 @@ Deadlines have their own thread because a background alarm writes to the daemon
 and can block while an attached daemon is not reading, and no deadline may wait
 behind that write.
 
-[`stop_threads`](../python/albedo_cells.py) can leave a worker to the guard
-after one second if the process is back under its cap. If workers remain after
-five seconds and keep the process over its cap, the foreground cell requests a
-kernel restart. That happens only for threads the socket shutdown above cannot
-reach.
+[`MemoryGuard._stop_threads`](../python/albedo_cell_memory.py) can leave a
+worker to the guard after one second if the process is back under its cap. If
+workers remain after five seconds and keep the process over its cap, the
+foreground cell requests a kernel restart. That happens only for threads the
+socket shutdown above cannot reach.
 
-Before it asks, [`save_for_restart`](../python/albedo_cells.py) saves the
+Before it asks,
+[`MemoryGuard._save_for_restart`](../python/albedo_cell_memory.py) saves the
 namespace. It gets the session's state path from the daemon through the
 `session.state` host route and writes a snapshot there. The replacement then
 restores the variables the old kernel held, subject to the
@@ -921,10 +922,10 @@ A module outside the list loads at adoption, before the workspace enters
 so every spare and the one zygote import the same list for the daemon's life.
 
 The kernel imports the
-[standard-library modules exposed to cells](../python/albedo_cells.py) and the
-[memory cap's `resource` module](../python/albedo_memory.py) before the zygote
-forks. Every adopted kernel uses these modules and can share the imported pages.
-Each session still gets its own builtins dictionary.
+[standard-library modules exposed to cells](../python/albedo_cell_compile.py)
+and the [memory cap's `resource` module](../python/albedo_memory.py) before the
+zygote forks. Every adopted kernel uses these modules and can share the imported
+pages. Each session still gets its own builtins dictionary.
 
 The list does not cover every shipped module. A zygote exits after a minute
 without forks, and from then on each kernel it forked keeps the modules it

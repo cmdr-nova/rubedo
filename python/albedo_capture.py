@@ -94,6 +94,7 @@ class Capture:
         max_fps: float | None = None,
         clip_room: int | None = None,
         max_clip_bytes: int = MAX_CLIP_BYTES,
+        snapshots: bool = False,
     ) -> None:
         self.id: str = id
         self.kind: str = kind
@@ -106,8 +107,7 @@ class Capture:
         self._tail: bytearray | None = None
         self.seen: int = 0
         self.finished: bool = False
-        self.trace: albedo_trace.Trace = albedo_trace.Trace()
-        self.interruption: str = "cancelled"
+        self.trace: albedo_trace.Trace = albedo_trace.Trace(snapshots=snapshots)
         self.images: list[Attachment] = []
         # The file holding the whole output once it passed the preview, and
         # how much of it is there; `spill` stays set after the file closes.
@@ -539,6 +539,29 @@ class Capture:
             f"not attached, this cell's {full} is full: saved to {path}; "
             f"show_media({path!r}) in another cell"
         )
+
+    def child(self, id: str) -> Capture:
+        """Create a nested cell capture inheriting media and trace limits."""
+        return Capture(
+            id,
+            text_only=self.text_only,
+            media=self.media,
+            max_fps=self.max_fps,
+            clip_room=self.room_left(),
+            max_clip_bytes=self.max_clip_bytes,
+            snapshots=self.trace.snapshots,
+        )
+
+    def display_trace(
+        self, content: str, *, title: str = "", description: str = ""
+    ) -> None:
+        self.trace.display(content, title=title, description=description)
+
+    def finish_trace(self) -> dict[str, object]:
+        return self.trace.finish()
+
+    def release_trace(self) -> None:
+        self.trace.release()
 
     def encoded_images(
         self, ship: Callable[[str, bytes], str] | None = None
