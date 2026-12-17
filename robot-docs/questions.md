@@ -101,11 +101,11 @@ sets and a `/questions` command.
 
 ## Clients
 
-[The terminal dock](../cli/internal/tui/chat_questions.go) takes the composer's
-place while a set is open. A new blocking set opens the dock. A set that does
-not block arrives folded to one row above the composer when the composer holds
-text. Escape folds the dock, and Tab on an empty composer or `/questions` opens
-it again. Drafts last as long as their set is open.
+[The terminal dock](../cli/internal/tui/chat/questions/dock.go) takes the
+composer's place while a set is open. A new blocking set opens the dock. A set
+that does not block arrives folded to one row above the composer when the
+composer holds text. Escape folds the dock, and Tab on an empty composer or
+`/questions` opens it again. Drafts last as long as their set is open.
 
 In the dock, digits pick options, and any other character starts the person's
 own answer, so no letter is a command. Enter moves to the next question and

@@ -1,4 +1,4 @@
-// The faces albedo makes, ported from the terminal client (cli/internal/tui/moods.go)
+// The faces albedo makes, ported from the terminal client (cli/internal/tui/chat/transcript/moods.go)
 // so the same turn wears the same face in both clients: the pools, their
 // order and the seeded pick are kept identical.
 

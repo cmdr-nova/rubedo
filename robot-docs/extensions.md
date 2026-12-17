@@ -135,12 +135,12 @@ account remains accessible when its provider stops offering sign-in. Model
 accounts belong under **providers**.
 
 The [web pane builder](../web/src/lib/settings/panes.ts) and
-[terminal settings index](../cli/internal/tui/settings_index.go) own navigation
-and controls. Both generate field editors from the declaration. A service with a
-dedicated management screen also shows its declared settings in its pane. For
-example, **Discord** includes message debounce. Its bot manager appears in the
-same web pane. In the terminal, it opens from **manage Discord** when a session
-is open. See [web settings](web.md#settings) and
+[terminal settings index](../cli/internal/tui/screens/settings/index.go) own
+navigation and controls. Both generate field editors from the declaration. A
+service with a dedicated management screen also shows its declared settings in
+its pane. For example, **Discord** includes message debounce. Its bot manager
+appears in the same web pane. In the terminal, it opens from **manage Discord**
+when a session is open. See [web settings](web.md#settings) and
 [terminal settings](tui.md#settings).
 
 ## SDK imports and native bindings

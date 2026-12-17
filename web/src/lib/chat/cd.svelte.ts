@@ -12,8 +12,8 @@ import {
 } from '../api';
 import { bareHost, splitHost } from './folderQuery';
 
-// The one question a /cd to another host's folder asks (cli/internal/tui
-// cd_question.go and cd_move.go): yes moves the whole session to that
+// The one question a /cd to another host's folder asks (see
+// cli/internal/tui/screens/pickers/folder/transfer): yes moves the whole session to that
 // host's daemon, no moves only its kernel there, as /cd always did. Once
 // the target is live the move waits in its checklist: every binding still
 // armed here is listed, and finishing disarms them all; later leaves this

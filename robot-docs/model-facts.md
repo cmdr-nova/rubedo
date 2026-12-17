@@ -124,9 +124,9 @@ entry to `$ALBEDO_HOME/model-facts.json` on the daemon host:
 ```
 
 Run `/compact-at` without an argument to inspect the effective window. In the
-[TUI model picker](../cli/internal/tui/model_picker.go), Ctrl+E sets a
-compaction window across profiles using that model ID. It also works when the
-model has no known window. An empty field clears the saved choice. A numeric
+[TUI model picker](../cli/internal/tui/screens/pickers/model/picker.go), Ctrl+E
+sets a compaction window across profiles using that model ID. It also works when
+the model has no known window. An empty field clears the saved choice. A numeric
 `/compact-at` overrides the window for just the current session, and the model
 may set it too, mid-turn, with the same parsing and bounds.
 

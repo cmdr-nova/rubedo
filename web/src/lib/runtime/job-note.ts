@@ -2,7 +2,7 @@
 // each: "job finished[ on host] (outcome, duration): command" from
 // python/albedo_plugins/run.py and remote.py, and "cell finished (status=...,
 // ran Ns): summary" from the kernel's cell announcement. The transcript shows
-// such a note as one summary row. cli/internal/tui/job_note.go reads the same
+// such a note as one summary row. cli/internal/tui/chat/jobnote/note.go reads the same
 // lines, and apps/albedo/test/fixtures/job-notes/cases.json holds both to one
 // result.
 

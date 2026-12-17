@@ -7,8 +7,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 
-	"albedo/cli/internal/tui/chrome"
+	"albedo/cli/internal/terminalclient/chrome"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -98,17 +99,32 @@ func RenderGallery(t *testing.T) {
 	UseTerminal(t)
 	for _, screen := range slices.Sorted(maps.Keys(screens)) {
 		t.Run(screen, func(t *testing.T) {
-			for _, state := range screens[screen] {
-				for _, size := range shotSizes {
-					view := state.View(size.width, size.height)
-					if view == "" {
-						t.Errorf("%s/%s drew nothing at %s", screen, state.Name, size.name)
+			render := func(t *testing.T) {
+				t.Helper()
+				for _, state := range screens[screen] {
+					for _, size := range shotSizes {
+						view := state.View(size.width, size.height)
+						if view == "" {
+							t.Errorf("%s/%s drew nothing at %s", screen, state.Name, size.name)
+						}
+						write(t, screen+"--"+state.Name+"--"+size.name, view)
 					}
-					write(t, screen+"--"+state.Name+"--"+size.name, view)
 				}
 			}
+			withShotClock(t, screen, render)
 		})
 	}
+}
+
+// These screens show elapsed or remaining time. Freeze their clock for both
+// the gallery and fit checks so their fixtures show the same state every run.
+func withShotClock(t *testing.T, screen string, draw func(*testing.T)) {
+	t.Helper()
+	if screen == "accounts" || screen == "advanced" {
+		synctest.Test(t, draw)
+		return
+	}
+	draw(t)
 }
 
 func checkStateFits(t *testing.T, state State, size shotSize) {
@@ -146,9 +162,12 @@ func CheckFits(t *testing.T) {
 				if screen == "folders" {
 					t.Parallel()
 				}
-				for _, size := range shotSizes {
-					checkStateFits(t, state, size)
-				}
+				withShotClock(t, screen, func(t *testing.T) {
+					t.Helper()
+					for _, size := range shotSizes {
+						checkStateFits(t, state, size)
+					}
+				})
 			})
 		}
 	}

@@ -21,13 +21,14 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+	uv "github.com/charmbracelet/ultraviolet"
+
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
 	"albedo/cli/internal/platform/config"
 	"albedo/cli/internal/testutil"
-
-	tea "charm.land/bubbletea/v2"
-	uv "github.com/charmbracelet/ultraviolet"
+	"albedo/cli/internal/tui/chat/transcript"
 )
 
 // ---------------------------------------------------------------- fixtures
@@ -264,7 +265,7 @@ func utf8Start(c byte) bool { return c&0xc0 != 0x80 }
 // hydrates it from the daemon's stream events. Nothing is fetched: every
 // command the model returns is dropped, so no benchmark touches a network or a
 // daemon, and no clock is awaited.
-func perfApp(tb testing.TB, fixture perfFixture, width, height int, flags DisplayFlags) *Workspace {
+func perfApp(tb testing.TB, fixture perfFixture, width, height int, flags transcript.DisplayFlags) *Workspace {
 	tb.Helper()
 	app := perfAppWith(tb, fixture, width, height, flags, fixture.Stream)
 	tb.Cleanup(app.Chat.Close)
@@ -273,7 +274,7 @@ func perfApp(tb testing.TB, fixture perfFixture, width, height int, flags Displa
 
 // perfAppWith opens the session and hydrates it from events, which is what the
 // stream does when it delivers a page.
-func perfAppWith(tb testing.TB, fixture perfFixture, width, height int, flags DisplayFlags, events []daemon.StreamEvent) *Workspace {
+func perfAppWith(tb testing.TB, fixture perfFixture, width, height int, flags transcript.DisplayFlags, events []daemon.StreamEvent) *Workspace {
 	tb.Helper()
 	session := fixture.Session
 	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
@@ -302,7 +303,7 @@ func perfFeed(app *Workspace, events []daemon.StreamEvent) {
 // perfWorking is the fixture's session with a job that outlived its grace: the
 // client the idle measurements caught animating forever.
 func perfWorking(session daemon.Session) daemon.Session {
-	started := time.Now().Add(-4 * time.Minute).UnixMilli()
+	started := time.Unix(1_700_000_000, 0).UnixMilli()
 	jobs := int64(1)
 	session.Status.RunningJobs = []protocol.KernelJob{{
 		ID: "job-1", Command: "go -C cli test ./internal/tui -count=1", StartedAt: started,
@@ -396,7 +397,7 @@ func benchmarkFrameModes(b *testing.B, width, height int) {
 		// is the same string every time. Its wire bytes are the steady state.
 		fixture := perfFixtureFor(b)
 		fixture.Session.Glances = nil
-		app := perfApp(b, fixture, width, height, DisplayFlags{})
+		app := perfApp(b, fixture, width, height, transcript.DisplayFlags{})
 		terminal := newPerfTerminal(width, height)
 		content := app.Client.View().Content
 		b.ReportAllocs()
@@ -412,7 +413,7 @@ func benchmarkFrameModes(b *testing.B, width, height int) {
 		// costs are separate numbers.
 		fixture := perfFixtureFor(b)
 		fixture.Session.Glances = nil
-		app := perfApp(b, fixture, width, height, DisplayFlags{})
+		app := perfApp(b, fixture, width, height, transcript.DisplayFlags{})
 		b.ReportAllocs()
 		b.ResetTimer()
 		var size int
@@ -426,7 +427,7 @@ func benchmarkFrameModes(b *testing.B, width, height int) {
 		// An idle session whose extensions report work: every frame joins the
 		// transcript and the sidebar with lipgloss.
 		fixture := perfFixtureFor(b)
-		app := perfApp(b, fixture, width, height, DisplayFlags{})
+		app := perfApp(b, fixture, width, height, transcript.DisplayFlags{})
 		if app.Chat.sidebarWidth() == 0 {
 			b.Fatalf("%dx%d leaves no room for the sidebar", width, height)
 		}
@@ -445,7 +446,7 @@ func benchmarkFrameModes(b *testing.B, width, height int) {
 		// every tick redraws the frame, which differs in the status line only.
 		fixture := perfFixtureFor(b)
 		fixture.Session = perfWorking(fixture.Session)
-		app := perfApp(b, fixture, width, height, DisplayFlags{})
+		app := perfApp(b, fixture, width, height, transcript.DisplayFlags{})
 		terminal := newPerfTerminal(width, height)
 		b.ReportAllocs()
 		b.ResetTimer()
@@ -461,7 +462,7 @@ func benchmarkFrameModes(b *testing.B, width, height int) {
 		// wakeup, against animating/face's total.
 		fixture := perfFixtureFor(b)
 		fixture.Session = perfWorking(fixture.Session)
-		app := perfApp(b, fixture, width, height, DisplayFlags{})
+		app := perfApp(b, fixture, width, height, transcript.DisplayFlags{})
 		b.ReportAllocs()
 		b.ResetTimer()
 		var size int
@@ -476,7 +477,7 @@ func benchmarkFrameModes(b *testing.B, width, height int) {
 		// Tools, thoughts and diffs expanded, which is the long-transcript case.
 		fixture := perfFixtureFor(b)
 		fixture.Session = perfWorking(fixture.Session)
-		app := perfApp(b, fixture, width, height, DisplayFlags{Thinking: true, Tools: true, Diffs: true})
+		app := perfApp(b, fixture, width, height, transcript.DisplayFlags{Thinking: true, Tools: true, Diffs: true})
 		terminal := newPerfTerminal(width, height)
 		b.ReportAllocs()
 		b.ResetTimer()
@@ -506,7 +507,7 @@ func BenchmarkStreamReply(b *testing.B) {
 		width, height int
 	}{{"200x50", 200, 50}, {"120x40", 120, 40}} {
 		b.Run(size.name, func(b *testing.B) {
-			app := perfApp(b, fixture, size.width, size.height, DisplayFlags{})
+			app := perfApp(b, fixture, size.width, size.height, transcript.DisplayFlags{})
 			terminal := newPerfTerminal(size.width, size.height)
 			// One short reply first, so style and renderer setup is not the
 			// measurement.
@@ -631,7 +632,7 @@ func BenchmarkHydrate(b *testing.B) {
 			if actualRows != rows {
 				b.Skipf("fixture has %d of %d requested rows", actualRows, rows)
 			}
-			build := func() *Workspace { return perfAppWith(b, fixture, 200, 50, DisplayFlags{}, events) }
+			build := func() *Workspace { return perfAppWith(b, fixture, 200, 50, transcript.DisplayFlags{}, events) }
 			b.ReportAllocs()
 			b.ResetTimer()
 			for range b.N {
@@ -708,7 +709,7 @@ func perfRetained(build func() *Workspace) int64 {
 // back, drawing a frame per step.
 func BenchmarkScroll(b *testing.B) {
 	fixture := perfFixtureFor(b)
-	app := perfAppWith(b, fixture, 200, 50, DisplayFlags{}, perfHistory(fixture, len(fixture.Full)))
+	app := perfAppWith(b, fixture, 200, 50, transcript.DisplayFlags{}, perfHistory(fixture, len(fixture.Full)))
 	b.Cleanup(app.Chat.Close)
 	terminal := newPerfTerminal(200, 50)
 
@@ -745,7 +746,7 @@ func BenchmarkScroll(b *testing.B) {
 // top: cold is what that costs.
 func BenchmarkRebuild(b *testing.B) {
 	fixture := perfFixtureFor(b)
-	app := perfAppWith(b, fixture, 200, 50, DisplayFlags{}, perfHistory(fixture, len(fixture.Full)))
+	app := perfAppWith(b, fixture, 200, 50, transcript.DisplayFlags{}, perfHistory(fixture, len(fixture.Full)))
 	b.Cleanup(app.Chat.Close)
 	chat := &app.Chat
 	if chat.History.Len() == 0 || chat.droppedSettledLines == 0 {
@@ -775,9 +776,7 @@ func BenchmarkRebuild(b *testing.B) {
 // clearPieces empties the markdown piece cache, so a rebuild can be measured
 // with nothing of its transcript cached.
 func clearPieces() {
-	pieces.mu.Lock()
-	defer pieces.mu.Unlock()
-	pieces.fresh, pieces.stale, pieces.bytes = nil, nil, 0
+	transcript.ResetMarkdownCache()
 }
 
 // ---------------------------------------------------------------- idle
@@ -788,7 +787,7 @@ func BenchmarkIdleTick(b *testing.B) {
 	b.Run("face-tick", func(b *testing.B) {
 		fixture := perfFixtureFor(b)
 		fixture.Session = perfWorking(fixture.Session)
-		app := perfApp(b, fixture, 200, 50, DisplayFlags{})
+		app := perfApp(b, fixture, 200, 50, transcript.DisplayFlags{})
 		terminal := newPerfTerminal(200, 50)
 		session, generation := app.Chat.SessionID, app.Chat.Generation
 		b.ReportAllocs()
@@ -803,7 +802,7 @@ func BenchmarkIdleTick(b *testing.B) {
 	b.Run("status-poll", func(b *testing.B) {
 		fixture := perfFixtureFor(b)
 		fixture.Session = perfWorking(fixture.Session)
-		app := perfApp(b, fixture, 200, 50, DisplayFlags{})
+		app := perfApp(b, fixture, 200, 50, transcript.DisplayFlags{})
 		terminal := newPerfTerminal(200, 50)
 		session, generation := app.Chat.SessionID, app.Chat.Generation
 		b.ReportAllocs()

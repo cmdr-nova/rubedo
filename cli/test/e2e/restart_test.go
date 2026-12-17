@@ -68,7 +68,6 @@ func openWorkspace(t *testing.T, session *daemon.Session) *tui.Workspace {
 		return func() tea.Msg { return fn(time.Unix(1_750_000_000, 0)) }
 	}
 	app.Tick = immediate
-	app.FolderPicker.Tick = immediate
 	app.Client.Update(tea.WindowSizeMsg{Width: 80, Height: 22})
 	t.Cleanup(app.Chat.Close)
 	return app

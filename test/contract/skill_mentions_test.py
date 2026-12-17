@@ -2,7 +2,7 @@
 
 The daemon activates a skill named `$name` in prose
 (packages/albedo_sdk/src/albedo_sdk/skills/mentions.gleam). The TUI
-(cli/internal/tui/skill_mentions.go) and the web client
+(cli/internal/tui/chat/commandmenu/mentions.go) and the web client
 (web/src/lib/chat/skill-mentions.ts) each re-implement where a `$` starts a
 mention, to offer completion while it is typed. A composer that disagrees
 offers a name the daemon then ignores, or offers none where it would load one.
@@ -99,7 +99,7 @@ def start(stack: contextlib.ExitStack) -> Peers:
     build = stack.enter_context(tempfile.TemporaryDirectory(prefix="mentioncheck-"))
     binary = Path(build) / "mentioncheck"
     subproc.run(
-        ["go", "build", "-o", str(binary), "./internal/tui/mentioncheck"],
+        ["go", "build", "-o", str(binary), "./internal/tui/chat/mentioncheck"],
         cwd=ROOT / "cli",
         check=True,
         env=dict(os.environ, CGO_ENABLED="0"),

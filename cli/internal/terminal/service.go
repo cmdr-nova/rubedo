@@ -13,11 +13,13 @@ import (
 	"strings"
 	"time"
 
+	"albedo/cli/internal/tui/screens/settings/fields"
+
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
 
+	"albedo/cli/internal/terminalclient/chrome"
 	"albedo/cli/internal/tui"
-	"albedo/cli/internal/tui/chrome"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -117,7 +119,7 @@ func (t *Service) runApp(ctx context.Context, prepared app.PreparedOpen, build f
 	if err = chrome.DetectInk(); err != nil {
 		return nil, err
 	}
-	tui.LoadPrefs()
+	fields.LoadPrefs()
 	leanHeap()
 	model := build(settings)
 	var root tea.Model = model.Client

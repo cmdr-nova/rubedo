@@ -450,8 +450,7 @@ Enter saves the edit, Escape lets the message go as it was, and submitting an
 empty composer drops it.
 
 The terminal client keeps this behavior in
-[`chat_queue_edit.go`](../cli/internal/tui/chat_queue_edit.go). The web client
-keeps it in
+[`composer.go`](../cli/internal/tui/composer.go). The web client keeps it in
 [`transcript.svelte.ts`](../web/src/lib/transcript/transcript.svelte.ts). Its
 queue panel shows a pencil icon on your waiting messages (clicking the text
 edits too), and its remove button (`×`) loads the message back into the composer

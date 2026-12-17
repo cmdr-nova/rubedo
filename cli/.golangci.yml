@@ -141,6 +141,7 @@ linters:
         tui-layer:
           files:
             - '**/internal/tui/**'
+            - '**/internal/terminalclient/chrome/**'
           deny:
             - pkg: albedo/cli/internal/acp
               desc: 'tui must not import acp'
@@ -177,7 +178,7 @@ linters:
     exhaustruct_v5:
       explicit-mode: true
       enforce-patterns:
-        - '^albedo/cli/internal/tui(/chrome)?\.(burstRows|liveRows|settled|sidebar|body|composer|ramp|highlight|renderer|piece)Key$'
+        - '^albedo/cli/internal/(tui|tui/chat/transcript|terminalclient/chrome)\.(burstRows|liveRows|settled|sidebar|body|composer|ramp|highlight|renderer|piece)Key$'
     forbidigo:
       analyze-types: true
       forbid:

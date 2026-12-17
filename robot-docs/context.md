@@ -81,7 +81,7 @@ rejected for these resources.
 [`context_snapshot.page`](../apps/albedo/src/albedo/observation/context_snapshot.gleam)
 numbers pages from zero and caps each page at 8,000 Unicode scalars. A pending
 snapshot cannot provide a page. The terminal inspector consumes this interface
-in [`context_inspector.go`](../cli/internal/tui/context_inspector.go).
+in [`inspector.go`](../cli/internal/tui/screens/inspect/context/inspector.go).
 
 ## Related pages
 

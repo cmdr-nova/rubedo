@@ -9,8 +9,8 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"albedo/cli/internal/terminalclient/chrome"
 	"albedo/cli/internal/terminalui"
-	"albedo/cli/internal/tui/chrome"
 
 	"bloomfx.dev/bloom/anim"
 	tea "charm.land/bubbletea/v2"

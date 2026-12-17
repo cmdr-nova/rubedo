@@ -32,7 +32,7 @@ The blocked message leaves the decision to allow the file to the person.
 
 The [session snapshot](../../cli/internal/daemon/sessions.go) supplies the
 effective selection when chat opens and after configuration changes.
-[The local prompt](../../cli/internal/tui/localprompt/direnv.go) checks
+[The local prompt](../../cli/internal/tui/chat/localprompt/direnv.go) checks
 `direnv status --json` when the extension becomes enabled or the chat moves,
 only for a local daemon and workspace. Disabling the extension clears the
 question and invalidates pending replies. When a file is blocked, the TUI

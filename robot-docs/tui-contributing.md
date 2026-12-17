@@ -8,12 +8,12 @@ independently.
 
 Build list screens from
 [`terminalui.Page`](../cli/internal/terminalui/layout.go),
-[`listView`](../cli/internal/tui/list_view.go),
-[`chrome.Confirm`](../cli/internal/tui/chrome/confirm.go), and `Match` and
-`Words` from
+[`widgets.ListView`](../cli/internal/terminalclient/widgets/list.go),
+[`chrome.Confirm`](../cli/internal/terminalclient/chrome/confirm.go), and
+`Match` and `Words` from
 [`pickersearch`](../cli/internal/terminalui/pickersearch/search.go). Embed
-[`pageStatus`](../cli/internal/tui/page.go) for loading, saving, errors, and
-request generations.
+[`screenstate.PageStatus`](../cli/internal/tui/screens/screenstate/status.go)
+for loading, saving, errors, and request generations.
 
 Return the page from the screen's `Page` method and register it with
 `terminalclient.BindPage` in `Workspace.mount`. The client renders the active
@@ -39,15 +39,15 @@ both clients when changing matching rules.
 ## Keep requests within their screen generation
 
 Carry the starting generation on every asynchronous request and reply. Use
-`pageStatus.settle` or an equivalent generation check before accepting a reply.
+`PageStatus.Settle` or an equivalent generation check before accepting a reply.
 Commands can outlive a closed screen, so reopening the screen must use a new
 generation. Also invalidate in-flight requests when their target changes.
 
 Keep the last valid rows after a failed refresh. A reply without a listing does
 not establish that the listing is empty. Re-read state after a mutation,
 including a refused mutation. Follow
-[`WebhooksPageModel`](../cli/internal/tui/webhooks_page.go) for the load, save,
-and refresh flow.
+[the webhooks model](../cli/internal/tui/screens/settings/integrations/webhooks/page.go)
+for the load, save, and refresh flow.
 
 ## Preserve key meanings
 
@@ -89,13 +89,15 @@ bounds. Include notices and wrapped input when sizing the viewport.
 
 Do not clear the filter on Escape instead of going back. Keep ordinary typing,
 including spaces, available to the filter. Existing exceptions include Ctrl+R
-for rename in the [session picker](../cli/internal/tui/session_viewer.go) and
-[login profile picker](../cli/internal/tui/login.go). The
-[agents canvas](../cli/internal/tui/agents/operations.go) uses Ctrl+X to delete
-and Ctrl+F to search. The
-[Discord channel view](../cli/internal/tui/discord_page.go) uses Space to cycle
-delivery. Preserve existing exceptions when changing those screens rather than
-applying the table blindly.
+for rename in the
+[session picker](../cli/internal/tui/screens/pickers/sessions/session_viewer.go)
+and
+[login profile picker](../cli/internal/tui/screens/settings/accounts/login.go).
+The [agents canvas](../cli/internal/tui/screens/agents/operations.go) uses
+Ctrl+X to delete and Ctrl+F to search. The
+[Discord channel view](../cli/internal/tui/screens/settings/integrations/discord/page.go)
+uses Space to cycle delivery. Preserve existing exceptions when changing those
+screens rather than applying the table blindly.
 
 ## Confirm consequential actions
 

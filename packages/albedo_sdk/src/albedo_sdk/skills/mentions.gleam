@@ -1,7 +1,7 @@
 //// Explicit skill names in prose, excluding escapes and Markdown code.
 ////
 //// The CLI and web composers complete names under the same rules
-//// (cli/internal/tui/skill_mentions.go, web/src/lib/chat/skill-mentions.ts), so a
+//// (cli/internal/tui/chat/commandmenu/mentions.go, web/src/lib/chat/skill-mentions.ts), so a
 //// change here belongs in both.
 
 import gleam/list

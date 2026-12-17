@@ -241,9 +241,10 @@ drafts containing fences, indented code, inline code, escapes, and astral text
 that end in a typed mention.
 
 The Gleam peer returns the completed names that the daemon reads. One Go process
-([mentioncheck](../cli/internal/tui/mentioncheck/main.go)) and one Node process
-([skill-mentions-check.mjs](../web/scripts/skill-mentions-check.mjs)) report
-where each composer offers completion, measured in runes and in UTF-16 units.
+([mentioncheck](../cli/internal/tui/chat/mentioncheck/main.go)) and one Node
+process ([skill-mentions-check.mjs](../web/scripts/skill-mentions-check.mjs))
+report where each composer offers completion, measured in runes and in UTF-16
+units.
 
 ### `pairing_addresses`
 

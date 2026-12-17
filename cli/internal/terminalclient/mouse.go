@@ -5,7 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"albedo/cli/internal/tui/chrome"
+	"albedo/cli/internal/terminalclient/chrome"
 )
 
 func (c *Client) keys(render chrome.FooterRenderer) string {

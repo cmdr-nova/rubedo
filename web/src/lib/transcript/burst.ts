@@ -2,7 +2,7 @@ import type { components } from '../api.gen';
 
 // A burst is the work between two pieces of prose: thinking and tool calls,
 // read as one past-tense line, the way the terminal client writes it
-// (cli/internal/tui/burst.go): `thought 12s · read tui/{chat,moods}.go ·
+// (cli/internal/tui/chat/transcript/burst.go): `thought 12s · read tui/{chat,moods}.go ·
 // ran go test ×2`.
 
 export type Trace = components['schemas']['ToolTrace'];

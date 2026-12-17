@@ -1,0 +1,111 @@
+// Package forms provides editable controls shared by settings screens.
+package forms
+
+import (
+	"slices"
+	"strings"
+
+	"albedo/cli/internal/terminalclient/chrome"
+
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+// Form is a column of text fields with one focused; the MCP and webhook
+// forms both build on it.
+type Form struct {
+	Inputs map[string]*textinput.Model
+	Focus  int
+}
+
+// New makes a field for each key, the masked ones echoing dots, with a
+// length limit no pasted secret reaches.
+func New(keys []string, masked ...string) Form {
+	f := Form{Inputs: map[string]*textinput.Model{}}
+	for _, key := range keys {
+		input := chrome.NewField()
+		input.CharLimit, input.EchoMode = 4096, chrome.FieldEchoMode(slices.Contains(masked, key))
+		f.Inputs[key] = &input
+	}
+	return f
+}
+
+// FocusField focuses the field named current and blurs the rest.
+func (f *Form) FocusField(current string) {
+	for key, input := range f.Inputs {
+		if key == current {
+			input.Focus()
+		} else {
+			input.Blur()
+		}
+	}
+}
+
+// Key applies the movement keys every form shares, cycling through fields
+// from first on; submit reports that the form should be saved.
+func (f *Form) Key(msg tea.Msg, fields []string, first int) (submit, handled bool) {
+	key, ok := msg.(tea.KeyPressMsg)
+	if !ok {
+		return false, false
+	}
+	var delta int
+	switch key.String() {
+	case "tab", "down":
+		delta = 1
+	case "shift+tab", "up":
+		delta = -1
+	case "ctrl+s":
+		return true, true
+	case "enter":
+		if f.Focus == len(fields)-1 {
+			return true, true
+		}
+		delta = 1
+	default:
+		return false, false
+	}
+	n := len(fields) - first
+	f.Focus = first + (f.Focus-first+delta+n)%n
+	f.FocusField(fields[f.Focus])
+	return false, true
+}
+
+// Value is a field's text without surrounding space.
+func (f *Form) Value(key string) string { return strings.TrimSpace(f.Inputs[key].Value()) }
+
+// Fit sizes the fields to the columns their rows leave for a value; a
+// textinput without a width shows only the first rune of its placeholder.
+func (f *Form) Fit(width int) {
+	for _, input := range f.Inputs {
+		input.SetWidth(max(1, width))
+		if input.Focused() {
+			input.SetValue(input.Value())
+		}
+	}
+}
+
+// Row is one labelled field, marked when focused.
+func Row(focused bool, label string, pad int, value string, width int) string {
+	lead := "  "
+	if focused {
+		lead = chrome.PromptLead()
+	}
+	return ansi.Truncate(lead+padRight(label, pad)+value, width, "…")
+}
+
+// Footer explains the focused field, then offers the keys every form
+// shares after any of its own.
+func Footer(render chrome.FooterRenderer, note string, width int, own ...chrome.Hint) string {
+	hints := make([]chrome.Hint, 0, len(own)+4)
+	hints = append(hints, own...)
+	hints = append(hints, chrome.Hint{Key: chrome.TabArrowKeys, Does: "move"}, chrome.Hint{Key: "ctrl+s", Does: "save"}, chrome.Hint{Key: "enter", Does: "next"}, chrome.Hint{Key: "esc", Does: "cancel"})
+	return render(width, hints, chrome.DefaultStyles.Faint.Render(note), note != "")
+}
+
+func padRight(s string, n int) string {
+	if len(s) >= n {
+		return s + " "
+	}
+	return s + strings.Repeat(" ", n-len(s))
+}

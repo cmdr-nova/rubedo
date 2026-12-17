@@ -13,6 +13,18 @@ The [client](../cli/internal/terminalclient/client.go) runs the Bubble Tea event
 loop, and each route registers a renderer, input handler, and resize handler
 together. The [workspace](../cli/internal/tui/app.go) binds those routes to
 daemon operations, including remote attachment and sign-in.
+[Session transitions](../cli/internal/tui/sessions.go) own attachment handoff
+and session refresh. [Command handling](../cli/internal/tui/commands.go)
+coordinates settings and account changes. Individual
+[screens](../cli/internal/tui/screens) own their models, input and views.
+
+[Chat](../cli/internal/tui/chat.go) routes messages for the open session. The
+[composer](../cli/internal/tui/composer.go) handles typing, shell input and
+queue edits. [Attachments](../cli/internal/tui/attachments.go) handle pastes,
+thumbnails and external editing. The [stream](../cli/internal/tui/stream.go)
+joins live events with older history. The
+[view](../cli/internal/tui/chat_view.go) lays out the viewport and resolves row
+actions.
 
 The outer client runs on the alternate screen and owns focus, mouse mode, window
 titles, and navigation animation. It reserves two columns on each side at widths
@@ -31,11 +43,11 @@ list, leaving room for the selection and action keys. Chat composes its viewport
 and input with the
 [conversation renderer](../cli/internal/terminalui/conversation.go), preserving
 terminal image sequences and transcript selection coordinates. The
-[agents screen](../cli/internal/tui/agents/view.go) owns its tree, draft, and
-outstanding sends, drawing the graph into a
-[viewport-sized buffer](../cli/internal/tui/agents/canvas.go). Screens share
-[palette and controls](../cli/internal/tui/chrome/theme.go) and the
-[picker search matcher](../cli/internal/terminalui/pickersearch/search.go).
+[agents screen](../cli/internal/tui/screens/agents/view.go) owns its tree,
+draft, and outstanding sends, drawing the graph into a
+[viewport-sized buffer](../cli/internal/tui/screens/agents/canvas.go). Screens
+share [palette and controls](../cli/internal/terminalclient/chrome/theme.go) and
+the [picker search matcher](../cli/internal/terminalui/pickersearch/search.go).
 
 Follow [Add or change a terminal screen](tui-contributing.md) for shared
 components, keyboard conventions, confirmation behavior, and stale-request
@@ -98,28 +110,29 @@ through the choices.
 quits only when the composer is empty. While a queued message is being edited it
 quits as before. Holding Backspace deletes characters for 0.6 seconds and then
 whole words, at most one every 80 ms. A terminal reports a held key as repeated
-presses, so [`heldBackspace`](../cli/internal/tui/chat_backspace.go) reads a
-hold from presses no more than 110 ms apart; tapping is slower and always
-deletes one character.
+presses, so [`heldBackspace`](../cli/internal/tui/composer.go) reads a hold from
+presses no more than 110 ms apart; tapping is slower and always deletes one
+character.
 
-[`ChatModel.Init`](../cli/internal/tui/chat_subscription.go) starts the stream
-subscription and status requests. Opening a session from the picker shows its
-cached transcript preview, rendered with the same speaker labels, Markdown, tool
+[`ChatModel.Init`](../cli/internal/tui/stream.go) starts the stream subscription
+and status requests. Opening a session from the picker shows its cached
+transcript preview, rendered with the same speaker labels, Markdown, tool
 groups, and signoffs as chat, until the first stream reset supplies the chat
 history. The subscription delivers daemon events as Bubble Tea messages, and the
-subscription code handles cancellation and stream termination. Chat transcript
-state and rendering live in
-[`transcript_state.go`](../cli/internal/tui/transcript_state.go) and
-[`transcript.go`](../cli/internal/tui/transcript.go).
+subscription code handles cancellation and stream termination. The shared
+[transcript package](../cli/internal/tui/chat/transcript) reduces live and
+replayed events, retains history, and renders rows for chat and session
+previews. Chat owns stream commands and the viewport. The session picker owns
+preview requests.
 
 The active turn shows elapsed time beside its animated face. A completed reply
 ends with its outcome face, duration, and a clickable `⧉` control that copies
 the original Markdown. When an idle session resumes, the client restores that
 row from recorded history, including the outcome of a stopped response.
 
-Loading [older history](../cli/internal/tui/chat_history.go) joins a reply
-across page boundaries so its duration and copy action cover the whole reply.
-Older pages and stream resets use each
+Loading [older history](../cli/internal/tui/stream.go) joins a reply across page
+boundaries so its duration and copy action cover the whole reply. Older pages
+and stream resets use each
 [replayed row's position](../cli/internal/daemon/history.go) to stamp transcript
 entries, including signoffs, while live commit events carry their own stamp and
 retire provisional output. If a turn cannot start, the reason appears above the
@@ -127,16 +140,16 @@ transcript.
 
 A note made only of background job and cell completion lines folds to one
 summary row that opens to the full text.
-[`job_note.go`](../cli/internal/tui/job_note.go) reads those lines, and the web
-client's [`job-note.ts`](../web/src/lib/runtime/job-note.ts) reads them the same
-way. Change both with the
+[`note.go`](../cli/internal/tui/chat/jobnote/note.go) reads those lines, and the
+web client's [`job-note.ts`](../web/src/lib/runtime/job-note.ts) reads them the
+same way. Change both with the
 [shared cases](../apps/albedo/test/fixtures/job-notes/cases.json) when the
 notice text in [`run.py`](../python/bindings/execution/albedo_plugins/run.py),
 [`remote.py`](../python/bindings/execution/albedo_plugins/remote.py), or the
 kernel's cell announcement changes. A line neither client can read leaves its
 note unfolded.
 
-[`chat_shell.go`](../cli/internal/tui/chat_shell.go) parses shell input, submits
+[`composer.go`](../cli/internal/tui/composer.go) parses shell input, submits
 commands through the daemon client, and updates their output in chat. Only one
 shell card retains expanded output. Closing the card or expanding another one
 releases that output and invalidates the pending fetch. Reopening the same card
@@ -159,21 +172,22 @@ chat headers show the effective level. Unknown levels display
 `Provider default`, and unsupported profile levels remain visible in the
 selectors with an unsupported warning and a model-default bypass.
 
-The [model picker](../cli/internal/tui/model_picker.go) separates the effective
-reasoning level from its source in the details pane. Left and Right choose a
-level, with the actual default annotated. Ctrl+X resets the staged choice to the
-profile or model default. When the profile has an override, Ctrl+T switches the
-staged choice between the profile and model default. Enter applies the choice
-only to this session, and Escape cancels it. Ctrl+S separately asks to apply and
-save the selected model and reasoning for the named profile. Confirming the
-prompt updates that profile without changing the starting profile.
+The [model picker](../cli/internal/tui/screens/pickers/model/picker.go)
+separates the effective reasoning level from its source in the details pane.
+Left and Right choose a level, with the actual default annotated. Ctrl+X resets
+the staged choice to the profile or model default. When the profile has an
+override, Ctrl+T switches the staged choice between the profile and model
+default. Enter applies the choice only to this session, and Escape cancels it.
+Ctrl+S separately asks to apply and save the selected model and reasoning for
+the named profile. Confirming the prompt updates that profile without changing
+the starting profile.
 
-The [chat selector](../cli/internal/tui/effort_selector.go), opened with
-`/effort`, uses a vertical list. The actual default level is annotated instead
-of appearing as a separate row. Up and Down preview levels, Ctrl+X resets to
-default, and Ctrl+T switches the default source when a profile override exists.
-Previewing does not save the choice. Enter applies it and Escape restores the
-composer. The list keeps the highlight visible in short terminals.
+The [chat selector](../cli/internal/tui/composer.go), opened with `/effort`,
+uses a vertical list. The actual default level is annotated instead of appearing
+as a separate row. Up and Down preview levels, Ctrl+X resets to default, and
+Ctrl+T switches the default source when a profile override exists. Previewing
+does not save the choice. Enter applies it and Escape restores the composer. The
+list keeps the highlight visible in short terminals.
 [Models](models.md#reasoning-defaults) owns the saved choice and provider
 resolution contract.
 
@@ -185,25 +199,27 @@ For example, searching for **Honcho** opens its settings, where **account**
 leads to the Honcho sign-in. Press Enter to open the selected destination, and
 press Escape to return to the same place in the index.
 
-[`settings_index.go`](../cli/internal/tui/settings_index.go) routes each choice
-to the screen that owns it, matching enabled owners in the global inventory to
-their [declared settings](extensions.md#settings-panes). Declared field panes
-also work from the session picker by opening **extensions** or typing an
-extension name directly in the settings index. Inside **extensions**, **all
-settings** searches every declared field, and in **manage extensions**, Ctrl+W
-opens the selected extension's settings when it has a pane. Escape returns to
-the filtered list. Session-specific choices appear when a session is open. Use
-the shared [client conventions](contributing.md#preserve-client-conventions)
-when naming a destination.
+The [settings index](../cli/internal/tui/screens/settings/index.go) matches
+enabled extensions in the global inventory to their
+[declared settings](extensions.md#settings-panes). The
+[workspace](../cli/internal/tui/commands.go) opens the corresponding screen and
+keeps its return path. Open **extensions** from the session picker or type an
+extension name in the settings index to reach its declared fields. Inside
+**extensions**, **all settings** searches every declared field, and in **manage
+extensions**, Ctrl+W opens the selected extension's settings when it has a pane.
+Escape returns to the filtered list. Session-specific choices appear when a
+session is open. Use the shared
+[client conventions](contributing.md#preserve-client-conventions) when naming a
+destination.
 
 ## Terminal preferences
 
-[`prefs.go`](../cli/internal/tui/prefs.go) owns client-only preferences in
-`tui.json` under the Albedo home, separate from the daemon's settings. The
-client reads `tui.json` once at start and uses the defaults if the file is
-missing or unreadable. A save replaces the file atomically and keeps unknown
-keys so other versions can share the file. Do not store daemon settings or
-anything another client needs in `tui.json`.
+The [terminal preferences](../cli/internal/tui/screens/settings/fields/prefs.go)
+live in `tui.json` under the Albedo home. The client reads `tui.json` once at
+start and uses the defaults if the file is missing or unreadable. A save
+replaces the file atomically and keeps unknown keys so other versions can share
+the file. Do not store daemon settings or anything another client needs in
+`tui.json`.
 
 `/config` lists the file as its last section under **terminal**, with fields
 drawn using the same rows and keys as the daemon's sections. A pick there writes
@@ -249,13 +265,13 @@ pickers that offer a session to act on list all sessions.
 
 ## Accounts
 
-[`/accounts`](../cli/internal/tui/accounts.go), with `/login` as an alias, lists
-sign-in accounts grouped by service, then API keys, tool sign-ins, services not
-yet signed in to, and an advanced row. Service names and model lists live in
-`accountServices`, while other sign-in services keep the daemon's label and
-detail. Each service section ends with a row that adds an account, and a service
-with two or more accounts numbers them and shows its rotation mode on the
-section rule.
+[`/accounts`](../cli/internal/tui/screens/settings/accounts/accounts.go), with
+`/login` as an alias, lists sign-in accounts grouped by service, then API keys,
+tool sign-ins, services not yet signed in to, and an advanced row. Service names
+and model lists live in `accountServices`, while other sign-in services keep the
+daemon's label and detail. Each service section ends with a row that adds an
+account, and a service with two or more accounts numbers them and shows its
+rotation mode on the section rule.
 
 With no accounts, keys, or setups, the screen shows first-run choices from the
 daemon's model sign-ins followed by **API key or endpoint**. In `/accounts`,
@@ -271,8 +287,9 @@ Because the daemon joins new model accounts to the service's profiles, provider
 settings change behind the screen's copy. A setup saved after a sign-in
 completes, or after a refused save, reads the settings ETag again
 (`providersETag` in
-[`login_provider.go`](../cli/internal/tui/login_provider.go)). A save naming the
-ETag from before the sign-in is refused, and so is every retry.
+[`login_provider.go`](../cli/internal/tui/screens/settings/accounts/login_provider.go)).
+A save naming the ETag from before the sign-in is refused, and so is every
+retry.
 
 Tab cycles the service's rotation mode, and Alt+Up or Alt+Down reorder its
 accounts. Both write through
@@ -285,29 +302,30 @@ sign-ins**, Enter on a connected saved account opens the same confirmation.
 Environment accounts cannot be renamed or signed out.
 
 The advanced row opens the setups list in
-[`login_accounts.go`](../cli/internal/tui/login_accounts.go). It keeps profile
-selection, editing, renaming, removal, account pins, and the setup forms. Do not
-show profiles or setups in the main accounts list.
+[`login_accounts.go`](../cli/internal/tui/screens/settings/accounts/login_accounts.go).
+It keeps profile selection, editing, renaming, removal, account pins, and the
+setup forms. Do not show profiles or setups in the main accounts list.
 
-The folder picker shows connection progress across the full list while a remote
-folder listing waits for host setup. Folder counts appear once the listing
-arrives.
+The [folder picker](../cli/internal/tui/screens/pickers/folder/picker.go) owns
+workspace search, host status, and folder previews. It shows connection progress
+across the full list while a remote listing waits for host setup. Folder counts
+appear once the listing arrives.
 
 ## MCP servers
 
 The `/mcp` page
-([`capability_pages.go`](../cli/internal/tui/capability_pages.go)) lists the
-configured MCP servers and, after them, the servers an ACP session's editor
-supplied, read from `acp.mcp_servers` of `GET /sessions/{id}`
-([`mcp_editor_servers.go`](../cli/internal/tui/mcp_editor_servers.go)). An
-editor server's row is marked `editor`, or `unavailable` when the session could
-not open it, and shows its kind and origin, never its URL. Its pane leads with
-the daemon's `availability.reason` word for word (a stdio server that did not
-start shows its reason too), then the kind, origin, where its sign-in stands,
-the workspace that sign-in is for (`auth.workspace`, `~` for the home directory)
-and the issuer once known. The editor owns these servers, so their rows answer
-no toggle, edit, delete or enable key. A server with `auth` answers ctrl+L,
-which signs in (or again) through
+([`capability_pages.go`](../cli/internal/tui/screens/settings/extensions/capability_pages.go))
+lists the configured MCP servers and, after them, the servers an ACP session's
+editor supplied, read from `acp.mcp_servers` of `GET /sessions/{id}`
+([`mcp_editor_servers.go`](../cli/internal/tui/screens/settings/extensions/mcp_editor_servers.go)).
+An editor server's row is marked `editor`, or `unavailable` when the session
+could not open it, and shows its kind and origin, never its URL. Its pane leads
+with the daemon's `availability.reason` word for word (a stdio server that did
+not start shows its reason too), then the kind, origin, where its sign-in
+stands, the workspace that sign-in is for (`auth.workspace`, `~` for the home
+directory) and the issuer once known. The editor owns these servers, so their
+rows answer no toggle, edit, delete or enable key. A server with `auth` answers
+ctrl+L, which signs in (or again) through
 `PUT /sessions/{id}/acp-mcp-sign-ins/{login_id}`
 ([`daemon.StartEditorServerSignIn`](../cli/internal/daemon/settings.go)), and,
 while albedo keeps its sign-in record (`auth.stored`), ctrl+U, which asks naming
@@ -320,25 +338,27 @@ has no sign-in key and says why. A sign-in that could not start, or any failure
 the page shows, reads as text: its escape sequences and control characters go.
 
 The page opens and follows a sign-in as it does a configured server's
-([`mcp_sign_in.go`](../cli/internal/tui/mcp_sign_in.go)). While one is in flight
-the pane leads with it: the authorization link whole under a lead note,
-hard-wrapped with an OSC 8 hyperlink like the accounts page's, for a terminal
-whose browser did not open, then the workspace. Esc or ctrl+C cancels it. A
-start still in flight when the user cancels is cancelled when the daemon
-answers, so its callback listener never stays open. A reload that no longer
-lists the server at the origin (and workspace) the sign-in started for cancels
-it. The footer of a page whose extension is off says
+([`mcp_sign_in.go`](../cli/internal/tui/screens/settings/extensions/mcp_sign_in.go)).
+While one is in flight the pane leads with it: the authorization link whole
+under a lead note, hard-wrapped with an OSC 8 hyperlink like the accounts
+page's, for a terminal whose browser did not open, then the workspace. Esc or
+ctrl+C cancels it. A start still in flight when the user cancels is cancelled
+when the daemon answers, so its callback listener never stays open. A reload
+that no longer lists the server at the origin (and workspace) the sign-in
+started for cancels it. The footer of a page whose extension is off says
 `configured MCP servers are off`, and says nothing of the extension when every
 row is the editor's, which editor-mcp serves. See [ACP](acp.md#mcp-overlays).
 
 ## Moving a session
 
 `/cd` to another host's folder opens the
-[question box](../cli/internal/tui/cd_question.go). It asks the daemon's
-preflight, and [`cd_move.go`](../cli/internal/tui/cd_move.go) starts and follows
-the move when the user chooses yes. In a short terminal, the question and
-destination stay above the scrolling profile choices. An unavailable preflight
-shows its reason under yes and offers only no.
+[question box](../cli/internal/tui/screens/pickers/folder/transfer/question.go).
+[Transfer requests](../cli/internal/tui/screens/pickers/folder/transfer/requests.go)
+ask for preflight and follow the move when the user chooses yes. The
+[workspace](../cli/internal/tui/sessions.go) opens the session on its new daemon
+after the move. In a short terminal, the question and destination stay above the
+scrolling profile choices. An unavailable preflight shows its reason under yes
+and offers only no.
 
 Once the target is live, the checklist lists the move's bindings and then, under
 "notes from _host_", the notes the target gave when it went live (the move's
@@ -364,18 +384,19 @@ screen covers these states. The rules behind the codes are in
 
 ## Persona catalog editing
 
-[`/personas`](../cli/internal/tui/personas_page.go) lists the active workspace's
-catalog, including global fallback entries. Ctrl+G switches between that view
-and global entries alone. Typing filters the list. Enter or Ctrl+E opens the
-selected definition in `$EDITOR`, then `$VISUAL`, then `nano`. Editor commands
-can include quoted arguments. GUI editors must wait for the file to close, such
-as `EDITOR="code --wait"`.
+[`/personas`](../cli/internal/tui/screens/pickers/personas/page.go) lists the
+active workspace's catalog, including global fallback entries. Ctrl+G switches
+between that view and global entries alone. Typing filters the list. Enter or
+Ctrl+E opens the selected definition in `$EDITOR`, then `$VISUAL`, then `nano`.
+Editor commands can include quoted arguments. GUI editors must wait for the file
+to close, such as `EDITOR="code --wait"`.
 
-The [editor buffer](../cli/internal/tui/persona_document.go) is Markdown with
-editable `name`, `description`, `model`, `effort`, and `includes` frontmatter.
-The body is the authored instructions, not flattened includes. The ID and scope
-stay with the selected catalog entry. Include paths still resolve against its
-original source on the daemon, not against the temporary editor file.
+The [editor buffer](../cli/internal/tui/screens/pickers/personas/document.go) is
+Markdown with editable `name`, `description`, `model`, `effort`, and `includes`
+frontmatter. The body is the authored instructions, not flattened includes. The
+ID and scope stay with the selected catalog entry. Include paths still resolve
+against its original source on the daemon, not against the temporary editor
+file.
 
 On returning, press Enter to save a catalog revision, Ctrl+E to reopen the
 draft, or Escape to discard it after confirmation. An unchanged edit saves
@@ -417,15 +438,19 @@ matching display name. The adapter uses the definition's name as assistant
 attribution, while Albedo branding, session titles, roles, and model display
 names stay separate. `/model` can still change the model. See
 [persona contracts](../extensions/personas/README.md) and the
-[wide and narrow gallery](../cli/internal/tui/shot_personas_test.go).
+[wide and narrow gallery](../cli/internal/tui/screens/pickers/personas/shot_test.go).
 
 ## Screens and tests
 
-Screen-specific models and rendering live beside the application model. For
-example, [`webhooks_page.go`](../cli/internal/tui/webhooks_page.go) and
-[`discord_page.go`](../cli/internal/tui/discord_page.go) implement their
-respective pages. Screenshot fixtures and tests live in the same package,
-including [`shot_chat_test.go`](../cli/internal/tui/shot_chat_test.go).
+Each settings screen owns its model, rendering, and gallery fixtures. The
+[declared settings screen](../cli/internal/tui/screens/settings/fields/page.go)
+edits fields, the
+[extension manager](../cli/internal/tui/screens/settings/extensions/picker.go)
+changes enabled extensions, and
+[webhooks](../cli/internal/tui/screens/settings/integrations/webhooks/page.go)
+and [Discord](../cli/internal/tui/screens/settings/integrations/discord/page.go)
+own their service controls. Chat gallery fixtures live in
+[`gallery_test.go`](../cli/internal/tui/gallery_test.go).
 
 The [Go client boundary](../docs/client-api.md) owns typed daemon operations and
 transport recovery. Follow [Change the HTTP API](../docs/contributing-api.md)

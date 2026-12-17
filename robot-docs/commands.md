@@ -58,8 +58,8 @@ submitting turns.
 
 ## Client commands
 
-[CLI command handling](../cli/internal/tui/commands.go) merges daemon commands
-with client views. Settings commands share core owners
+[CLI command handling](../cli/internal/tui/chat/commandmenu/menu.go) merges
+daemon commands with client views. Settings commands share core owners
 ([settings](settings.md)), workspace commands follow
 [workspaces](workspaces.md), and kernel commands follow [kernel](kernel.md).
 Built-in resource declarations live in

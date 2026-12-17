@@ -21,7 +21,7 @@ styles/compat.go is gone: its package-level vars snapshotted every embedded
 style at init, which is the cost this patch exists to remove, and nothing we
 link uses them.
 
-output is unchanged: cli/internal/tui/chroma_patch_test.go renders every
+output is unchanged: cli/internal/tui/chat/transcript/markdown_fuzz_test.go renders every
 language a reply names and every file name a diff names, in both of our
 palettes, against testdata/chroma_highlights.golden, which was taken from the
 stock module (build with a -modfile whose go.mod drops the replace).

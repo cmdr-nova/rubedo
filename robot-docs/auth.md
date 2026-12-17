@@ -643,8 +643,8 @@ profile that uses the sign-in (meaning a profile of that extension without an
 API key), and then never again. Sending records the ID in the `ui` group's
 `dismissed_notices`, which every client reads. Editing the message instead puts
 it back in the composer and records nothing. The terminal holds the message in
-[`terms.go`](../cli/internal/tui/terms.go) and
-[`app_terms.go`](../cli/internal/tui/app_terms.go), and the web client uses
+[`warning.go`](../cli/internal/tui/screens/terms/warning.go) and
+[`commands.go`](../cli/internal/tui/commands.go), and the web client uses
 [`terms.svelte.ts`](../web/src/lib/runtime/terms.svelte.ts) and
 [`TermsDialog.svelte`](../web/src/lib/TermsDialog.svelte). Messages sent by
 agents, schedules, or other non-human callers are never held.
