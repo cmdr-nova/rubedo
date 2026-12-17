@@ -598,7 +598,8 @@ pub fn idle(harness: Harness, timeout_ms: Int) -> Nil {
   session.watch(harness.session, process.self(), key, fn() {
     process.send(woken, Nil)
   })
-  let result = await_idle(harness, woken, timeout_ms)
+  let deadline = albedo_clock.monotonic_ms() + timeout_ms
+  let result = await_idle(harness, woken, deadline)
   session.unwatch(harness.session, process.self(), key)
   case result {
     Ok(Nil) -> Nil
@@ -614,17 +615,18 @@ pub fn idle(harness: Harness, timeout_ms: Int) -> Nil {
 fn await_idle(
   harness: Harness,
   woken: Subject(Nil),
-  remaining: Int,
+  deadline: Int,
 ) -> Result(Nil, Nil) {
   let assert Ok(summary) = session.summary(harness.session)
+  let remaining = deadline - albedo_clock.monotonic_ms()
   case summary.status.phase, remaining > 0 {
     session_activity.Idle, _ -> Ok(Nil)
     _, False -> Error(Nil)
     _, True -> {
-      // A watcher is woken on each published change; the bound only keeps
-      // a missed wake from hanging the test.
-      let _ = process.receive(woken, 50)
-      await_idle(harness, woken, remaining - 50)
+      // A burst of changes may wake the watcher immediately. Count only
+      // elapsed time and recheck periodically in case a wake was missed.
+      let _ = process.receive(woken, int.min(remaining, 50))
+      await_idle(harness, woken, deadline)
     }
   }
 }
