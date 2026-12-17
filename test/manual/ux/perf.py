@@ -1,7 +1,6 @@
 """Measure the web client's memory, counts, traces and CPU in a UI review run.
 
     import sys; sys.path.insert(0, "test/manual/ux"); import perf
-from wait import Stopwatch
     ui = await perf.start("perf-idle-001")
     try:
         await ui.load("dense")
@@ -79,7 +78,7 @@ FONT_COMBOS_JS = """() => {
   return [...seen].sort();
 }"""
 
-ANIMATIONS_JS = """() => document.getAnimations({ subtree: true }).filter((a) => {
+ANIMATIONS_JS = r"""() => document.getAnimations({ subtree: true }).filter((a) => {
   const timing = a.effect?.getComputedTiming?.() ?? {};
   return a.playState === 'running' && timing.iterations === Infinity;
 }).map((a) => {
