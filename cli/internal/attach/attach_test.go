@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"albedo/cli/internal/daemon"
@@ -124,14 +125,15 @@ func TestOpenNamesAHostWithoutADaemon(t *testing.T) {
 }
 
 func TestOpenGivesUpOnAHostThatNeverAnswers(t *testing.T) {
-	ssh := &fakeSSH{hang: true}
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	_, err := Open(ctx, "vassago", "", Options{Run: ssh.run, Config: noConfig})
-	if err == nil || time.Since(start) > 5*time.Second {
-		t.Fatalf("err = %v after %s", err, time.Since(start))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		ssh := &fakeSSH{hang: true}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, err := Open(ctx, "vassago", "", Options{Run: ssh.run, Config: noConfig})
+		if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() == nil {
+			t.Fatalf("Open returned %v with caller context %v, want caller deadline exceeded", err, ctx.Err())
+		}
+	})
 }
 
 func TestBaseArgsRideTheUsersControlPath(t *testing.T) {
