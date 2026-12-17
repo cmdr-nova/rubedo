@@ -76,6 +76,11 @@ each call is one keyed follow, and a follow ends when the daemon sends `end`
 (the call returns nil), a `failure` (an `APIError` carrying its code), or the
 socket fails.
 
+A caller can cancel while
+[the event hub](../cli/internal/daemon/event_socket.go) is opening a socket for
+another follow. Cancellation before admission sends no subscription and leaves
+the other follows running.
+
 One reader goroutine routes frames by key into a per-follow queue of at most 64
 batches and 4 MiB, and each caller decodes its own batches. A caller that falls
 behind that bound does not stall other follows: the client stops that follow,

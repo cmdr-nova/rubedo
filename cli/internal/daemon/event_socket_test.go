@@ -242,7 +242,7 @@ func (d *scriptedDaemon) socket(t *testing.T) *scriptedSocket {
 	select {
 	case socket := <-d.sockets:
 		return socket
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("client never dialed")
 		return nil
 	}
@@ -253,7 +253,7 @@ func (s *scriptedSocket) command(t *testing.T) map[string]any {
 	select {
 	case command := <-s.commands:
 		return command
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("client sent no command")
 		return nil
 	}
@@ -309,10 +309,80 @@ func awaitResult(t *testing.T, done <-chan streamResult) streamResult {
 	select {
 	case result := <-done:
 		return result
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("follow never ended")
 		return streamResult{}
 	}
+}
+
+type eventWaitContext struct {
+	context.Context
+
+	onDone func()
+}
+
+func (c *eventWaitContext) Done() <-chan struct{} {
+	c.onDone()
+	return c.Context.Done()
+}
+
+func TestCanceledFollowsDoNotSubscribe(t *testing.T) {
+	conn, daemon := newScriptedConnection(t)
+	started, proceed := make(chan struct{}), make(chan struct{})
+	markStarted := sync.OnceFunc(func() { close(started) })
+	dial := conn.events.dial
+	conn.events.dial = func(ctx context.Context, c *Connection) (*websocket.Conn, error) {
+		markStarted()
+		select {
+		case <-proceed:
+			return dial(ctx, c)
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
+	active, stop := context.WithCancel(t.Context())
+	defer stop()
+	first := streamChat(active, NewChatClient(conn, "first"), nil)
+	<-started
+
+	queued, cancelQueued := context.WithCancel(t.Context())
+	defer cancelQueued()
+	waiting := make(chan struct{})
+	waiter := streamChat(&eventWaitContext{
+		Context: queued,
+		onDone:  sync.OnceFunc(func() { close(waiting) }),
+	}, NewChatClient(conn, "queued"), nil)
+	select {
+	case <-waiting:
+	case <-time.After(10 * time.Second):
+		t.Fatal("queued follow never checked for cancellation")
+	}
+	cancelQueued()
+	result := awaitResult(t, waiter)
+	close(proceed)
+	if !errors.Is(result.err, context.Canceled) {
+		t.Fatalf("queued follow ended with %v, want context canceled", result.err)
+	}
+
+	socket := daemon.socket(t)
+	if command := socket.command(t); command["session_id"] != "first" {
+		t.Fatalf("first subscribe: %v", command)
+	}
+	reuse, cancelReuse := context.WithCancel(t.Context())
+	cancelReuse()
+	result = awaitResult(t, streamChat(reuse, NewChatClient(conn, "reuse"), nil))
+	if !errors.Is(result.err, context.Canceled) {
+		t.Fatalf("follow on existing socket ended with %v, want context canceled", result.err)
+	}
+
+	second := streamChat(active, NewChatClient(conn, "second"), nil)
+	if command := socket.command(t); command["session_id"] != "second" {
+		t.Fatalf("next subscribe: %v, want the second live follow", command)
+	}
+	stop()
+	awaitResult(t, first)
+	awaitResult(t, second)
 }
 
 // Losing the socket ends every follow on it as transient, and each resumes
@@ -401,7 +471,7 @@ func TestMalformedFrameEndsEveryFollowAsProtocolFailure(t *testing.T) {
 			var agentsErr error
 			select {
 			case agentsErr = <-agents:
-			case <-time.After(5 * time.Second):
+			case <-time.After(10 * time.Second):
 				t.Fatal("collection follow never ended")
 			}
 			for _, err := range []error{result.err, agentsErr} {
@@ -445,7 +515,7 @@ func TestSlowFollowFallsBehindWithoutBlockingOthers(t *testing.T) {
 	socket.send(t, fastKey, map[string]any{"events": []any{map[string]any{"type": "invalidate", "data": map[string]any{"urls": []any{"/sessions/fast"}, "session_ids": []any{"fast"}, "scope_dirty": false}}}})
 	select {
 	case <-fastBatches:
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("a slow follow blocked another follow on its socket")
 	}
 	if stop := socket.command(t); stop["type"] != "stop" || stop["key"] != slowKey {

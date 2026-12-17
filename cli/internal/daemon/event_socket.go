@@ -55,10 +55,11 @@ var transientFollowFailures = map[string]bool{
 type eventSocketDialer func(context.Context, *Connection) (*websocket.Conn, error)
 
 type eventHub struct {
-	dial   eventSocketDialer // nil dials the daemon; tests replace it
-	socket *eventSocket
-	mu     sync.Mutex
-	keys   uint64
+	dial     eventSocketDialer // nil dials the daemon; tests replace it
+	socket   *eventSocket
+	openGate chan struct{}
+	openOnce sync.Once
+	keys     uint64
 }
 
 type eventSocket struct {
@@ -145,48 +146,75 @@ func (f *eventFollow) next(ctx context.Context) ([]byte, error) {
 }
 
 func (h *eventHub) open(ctx context.Context, conn *Connection, command followCommand) (*eventFollow, *eventSocket, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.openOnce.Do(func() { h.openGate = make(chan struct{}, 1) })
+	select {
+	case h.openGate <- struct{}{}:
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	}
+	defer func() { <-h.openGate }()
 	for range 2 {
-		socket := h.socket
-		if socket == nil {
-			dial := h.dial
-			if dial == nil {
-				dial = dialEventSocket
-			}
-			ws, err := dial(ctx, conn)
-			if err != nil {
-				return nil, nil, classifyStreamFailure(err)
-			}
-			socket = &eventSocket{ws: ws, follows: map[string]*eventFollow{}}
-			h.socket = socket
-			go socket.read(h)
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		socket, err := h.socketForFollow(ctx, conn)
+		if err != nil {
+			return nil, nil, err
 		}
 		h.keys++
 		follow := &eventFollow{key: strconv.FormatUint(h.keys, 10), queue: make(chan []byte, followQueueBatches), done: make(chan struct{})}
-		if socket.add(follow) {
-			encoded, err := json.Marshal(eventCommand{followCommand: command, Key: follow.key})
-			if err == nil {
-				err = socket.ws.WriteText(encoded)
+		encoded, err := json.Marshal(eventCommand{followCommand: command, Key: follow.key})
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if h.socket == nil {
+				_ = socket.ws.NetConn().Close()
 			}
-			if err != nil {
-				socket.fail(streamFailure(StreamTransient, err))
-				return nil, nil, streamFailure(StreamTransient, err)
-			}
-			return follow, socket, nil
+			return nil, nil, ctxErr
 		}
-		// The socket closed between its last follow leaving and this one.
-		h.socket = nil
+		if !socket.add(follow) {
+			// The socket closed between its last follow leaving and this one.
+			h.socket = nil
+			continue
+		}
+		if h.socket == nil {
+			h.socket = socket
+			go socket.read(h)
+		}
+		if err == nil {
+			err = socket.ws.WriteText(encoded)
+		}
+		if err != nil {
+			failure := streamFailure(StreamTransient, err)
+			socket.fail(failure)
+			return nil, nil, failure
+		}
+		return follow, socket, nil
 	}
 	return nil, nil, streamFailure(StreamTransient, errors.New("event socket closed while subscribing"))
 }
 
+// socketForFollow runs under openGate. A newly dialed socket is published only
+// once open registers a follow on it.
+func (h *eventHub) socketForFollow(ctx context.Context, conn *Connection) (*eventSocket, error) {
+	if h.socket != nil {
+		return h.socket, nil
+	}
+	dial := h.dial
+	if dial == nil {
+		dial = dialEventSocket
+	}
+	ws, err := dial(ctx, conn)
+	if err != nil {
+		return nil, classifyStreamFailure(err)
+	}
+	return &eventSocket{ws: ws, follows: map[string]*eventFollow{}}, nil
+}
+
 func (h *eventHub) forget(socket *eventSocket) {
-	h.mu.Lock()
+	h.openGate <- struct{}{}
 	if h.socket == socket {
 		h.socket = nil
 	}
-	h.mu.Unlock()
+	<-h.openGate
 }
 
 func (s *eventSocket) add(follow *eventFollow) bool {
