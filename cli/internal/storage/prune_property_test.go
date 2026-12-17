@@ -34,7 +34,7 @@ type pruneFile struct {
 // reads SQLite and deletes, too slow to run per case.
 func TestPruneListsExactlyTheEligibleFiles(t *testing.T) {
 	t.Parallel()
-	now := time.Now()
+	now := storageTestTime()
 	property.Check(t, func(r *rapid.T) {
 		home := t.TempDir()
 		kernelNames := []string{"gone.state", "other.state", "notes.txt", "x.state.originals"}
@@ -109,7 +109,6 @@ func TestPruneListsExactlyTheEligibleFiles(t *testing.T) {
 			}
 		}
 		service := testService(home)
-		service.Now = func() time.Time { return now }
 		report, err := service.OfflineReport(t.Context())
 		if err != nil {
 			r.Fatal(err)

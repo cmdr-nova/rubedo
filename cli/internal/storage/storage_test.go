@@ -61,7 +61,13 @@ c.close()`
 			t.Fatal(err)
 		}
 	}
-	old := time.Now().Add(-31 * 24 * time.Hour)
+	for _, path := range []string{recent, protected, recentBreaking} {
+		now := storageTestTime()
+		if err := os.Chtimes(path, now, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := storageTestTime().Add(-31 * 24 * time.Hour)
 	for _, path := range []string{live, orphan, backup, unrelated, breaking, partial} {
 		if err := os.Chtimes(path, old, old); err != nil {
 			t.Fatal(err)
@@ -139,8 +145,10 @@ func TestStorageRefusesSymlinkDirectory(t *testing.T) {
 	}
 }
 
+func storageTestTime() time.Time { return time.Unix(1_750_000_000, 0) }
+
 func testService(home string) *Service {
-	return &Service{Command: testCommand, Home: home, Now: time.Now, Running: func() (bool, error) { return false, nil }, DeleteSessions: func(context.Context, []string) error { panic("offline test attempted session deletion") }}
+	return &Service{Command: testCommand, Home: home, Now: storageTestTime, Running: func() (bool, error) { return false, nil }, DeleteSessions: func(context.Context, []string) error { panic("offline test attempted session deletion") }}
 }
 
 // Candidate races occur during the confirmation wait. Force them locally so
@@ -157,7 +165,7 @@ func TestCleanupRevalidatesBeforeAnyDeletion(t *testing.T) {
 			}
 			approved := filepath.Join(backups, "albedo-before-image-store-1.sqlite")
 			untouched := filepath.Join(backups, "albedo-before-image-store-2.sqlite")
-			old := time.Now().Add(-31 * 24 * time.Hour)
+			old := storageTestTime().Add(-31 * 24 * time.Hour)
 			for _, file := range []string{approved, untouched} {
 				if err := os.WriteFile(file, []byte("data"), 0o600); err != nil {
 					t.Fatal(err)
@@ -276,7 +284,7 @@ with sqlite3.connect(sys.argv[1]) as db:
 	if err := os.WriteFile(candidate, []byte("retain"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	old := time.Now().Add(-31 * 24 * time.Hour)
+	old := storageTestTime().Add(-31 * 24 * time.Hour)
 	if err := os.Chtimes(candidate, old, old); err != nil {
 		t.Fatal(err)
 	}

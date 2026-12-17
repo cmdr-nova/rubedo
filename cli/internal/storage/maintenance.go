@@ -32,44 +32,51 @@ func (s *Service) startMaintenance(ctx context.Context, files []daemon.StorageFi
 	if err != nil {
 		return nil, err
 	}
-	helper := &maintenance{command: command}
-	helper.command.Stderr = &helper.stderr
-	input, err := helper.command.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
-	helper.input = input
-	output, err := helper.command.StdoutPipe()
-	if err != nil {
-		_ = input.Close()
-		return nil, err
-	}
-	helper.output = json.NewDecoder(output)
-	helper.output.DisallowUnknownFields()
-	if err := helper.command.Start(); err != nil {
-		_ = input.Close()
-		return nil, err
-	}
 	paths := make([]string, 0, len(files))
 	for _, file := range files {
 		paths = append(paths, file.Path)
 	}
+	helper := &maintenance{command: command}
+	if err := helper.start(ctx, paths); err != nil {
+		return nil, err
+	}
+	return helper, nil
+}
+
+func (m *maintenance) start(ctx context.Context, paths []string) error {
+	m.command.Stderr = &m.stderr
+	input, err := m.command.StdinPipe()
+	if err != nil {
+		return err
+	}
+	m.input = input
+	output, err := m.command.StdoutPipe()
+	if err != nil {
+		_ = input.Close()
+		return err
+	}
+	m.output = json.NewDecoder(output)
+	m.output.DisallowUnknownFields()
+	if err := m.command.Start(); err != nil {
+		_ = input.Close()
+		return err
+	}
 	if err := json.NewEncoder(input).Encode(struct {
 		Paths []string `json:"paths"`
 	}{paths}); err != nil {
-		helper.close()
-		return nil, helper.failure(ctx, err)
+		m.close()
+		return m.failure(ctx, err)
 	}
 	var message maintenanceMessage
-	if err := helper.output.Decode(&message); err != nil {
-		helper.close()
-		return nil, helper.failure(ctx, err)
+	if err := m.output.Decode(&message); err != nil {
+		m.close()
+		return m.failure(ctx, err)
 	}
 	if !message.Ready || message.Result != nil {
-		helper.close()
-		return nil, helper.failure(ctx, errors.New("invalid maintenance readiness"))
+		m.close()
+		return m.failure(ctx, errors.New("invalid maintenance readiness"))
 	}
-	return helper, nil
+	return nil
 }
 
 // close always reaps the child, including revalidation failures before authorization.
