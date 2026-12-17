@@ -38,8 +38,8 @@ def main() -> None:
         operation_id,
         text,
     )
-    from image_support import png
-    from reference_support import run_reference
+    from scenario_support.image_support import png
+    from scenario_support.reference_support import run_reference
 
     daemon = Daemon("reference-store")
     daemon.env["ALBEDO_STANDBY"] = "0"

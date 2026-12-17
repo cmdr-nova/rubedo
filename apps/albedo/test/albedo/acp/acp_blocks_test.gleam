@@ -9,7 +9,7 @@
 //// generator builds valid prompts of every block kind and breaks at most
 //// one field of one block; the request goes through `http_api.input` and
 //// `acp.images` as `POST /sessions/{id}/inputs` reads it. This replaced
-//// the invalid-block and invalid-URI cases of `e2e/acp_test.py`.
+//// the invalid-block and invalid-URI cases of `e2e/scenarios/clients/acp_test.py`.
 
 import albedo/acp/acp
 import albedo/http/http_api

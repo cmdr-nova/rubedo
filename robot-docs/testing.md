@@ -299,13 +299,14 @@ suite logs stay under `/tmp/albedo-discovery/<start>/` with a `summary.txt` that
 names the seed. The gate does not run discovery.
 
 End-to-end properties run against a real daemon, so a case costs what its daemon
-work costs. A [crash-point case](../e2e/crash_durability_test.py) kills and
+work costs. A
+[crash-point case](../e2e/scenarios/storage/crash_durability_test.py) kills and
 restarts the daemon and takes about a second, so pass a smaller case count when
 a round must fit a short budget. An end-to-end property keeps one daemon for its
 whole run, opened outside the `@given` function. When it needs settings the
 daemon reads at boot, set them in `prepare`, as the
-[event socket property](../e2e/events_test.py) does. Turn each confirmed failure
-into a named regression test and a fix.
+[event socket property](../e2e/scenarios/clients/events_test.py) does. Turn each
+confirmed failure into a named regression test and a fix.
 
 ## Static checks
 
@@ -448,8 +449,8 @@ started or a command line that names its own scratch directory. Suites run side
 by side, and other gates may share the machine, so a pattern such as
 `pkill -f albedo_transfer_relay` ends other tests' work mid-call. The move
 scenarios drop their relays with `drop_relays` in
-[\_transfer_support.py](../e2e/_transfer_support.py), which matches the loopback
-host's home.
+[\_transfer_support.py](../e2e/scenario_support/_transfer_support.py), which
+matches the loopback host's home.
 
 ## Stalls in daemon logs
 
@@ -568,11 +569,11 @@ stops the daemons of a gate still running in another checkout.
 
 ## Mixed-version moves
 
-[`move_versions_test.py`](../e2e/move_versions_test.py) runs this checkout's
-daemon beside an older reference daemon. Both run as peer daemons, using real
-moves over the loopback SSH that `move_test.py` uses. Each source session has a
-transcript, kernel cells, a memory note, a work item, a vent, a delivered
-webhook letter, a schedule, and a workspace link.
+[`move_versions_test.py`](../e2e/scenarios/storage/move_versions_test.py) runs
+this checkout's daemon beside an older reference daemon. Both run as peer
+daemons, using real moves over the loopback SSH that `move_test.py` uses. Each
+source session has a transcript, kernel cells, a memory note, a work item, a
+vent, a delivered webhook letter, a schedule, and a workspace link.
 
 A move from the reference to this daemon is the supported path. The scenario
 finishes the checklist, then verifies the carried data and runs a cell and a
@@ -600,16 +601,17 @@ host, or when the reference falls back past a transfer protocol change:
 
 1. Set `REFERENCE` to the full commit hash.
 2. Run
-   `nix develop -c e2e/run.sh e2e/move_versions_test.py e2e/downgrade_test.py`.
+   `nix develop -c e2e/run.sh e2e/scenarios/storage/move_versions_test.py e2e/scenarios/storage/downgrade_test.py`.
 3. Report a failure of the supported move as an incompatibility between the two
    builds. Do not loosen an assertion to make it pass.
 
-[`reference_support.py`](../e2e/reference_support.py) builds the reference on
-first use. Its `run_reference` points a test daemon's next boot at the reference
-daemon and CLI, and its kernels at the current `ALBEDO_KERNEL_PYTHON`: a cached
-build names the interpreter it was built with, which a change to the kernel's
-dependencies replaces. [`downgrade_test.py`](../e2e/downgrade_test.py) uses it
-to restart a home this checkout upgraded on the reference build, and checks that
+[`reference_support.py`](../e2e/scenario_support/reference_support.py) builds
+the reference on first use. Its `run_reference` points a test daemon's next boot
+at the reference daemon and CLI, and its kernels at the current
+`ALBEDO_KERNEL_PYTHON`: a cached build names the interpreter it was built with,
+which a change to the kernel's dependencies replaces.
+[`downgrade_test.py`](../e2e/scenarios/storage/downgrade_test.py) uses it to
+restart a home this checkout upgraded on the reference build, and checks that
 the reference reads a session this checkout wrote. A rollback across a breaking
 migration is not supported, so bump the pin past each new breaking migration.
 See [downgrades](migrations.md#downgrades).

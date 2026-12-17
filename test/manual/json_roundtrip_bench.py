@@ -39,7 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
 import harness
 import subproc
 from harness import Albedo, Provider, python, text
-from inspect_support import Inspection
+from scenario_support.inspect_support import Inspection
 
 CALL = "len(await commands.catalog())"
 ANSWER = "a streamed word " * 200

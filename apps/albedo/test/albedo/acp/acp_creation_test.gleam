@@ -6,7 +6,7 @@
 //// token kept as itself rather than its digest, and an editor server's
 //// literal env or header value reaching the durable creation intent, which
 //// the daemon stores and returns as `creation.submitted`. These replaced
-//// the creation cases of `e2e/acp_daemon_test.py`; one creation stays in
+//// the creation cases of `e2e/scenarios/clients/acp_daemon_test.py`; one creation stays in
 //// its ownership sweep, which shows the marker the guards read.
 
 import albedo/acp/acp

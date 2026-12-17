@@ -13,8 +13,8 @@ from unittest.mock import Mock, patch
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "e2e"))
-import active_output_test
-from active_output_test import PausedOutput
+from scenarios.runtime import active_output_test
+from scenarios.runtime.active_output_test import PausedOutput
 
 
 def authored(batches: list[dict[str, Any]]) -> type:

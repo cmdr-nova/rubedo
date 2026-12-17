@@ -22,7 +22,7 @@ Use `--scenario NAME` to reproduce the gates for one workload (`boot`, `long`,
 same baseline JSON to reproduce historical comparisons. Record mode requires
 `--runs 1` and `--url`, and records responses instead of measuring.
 [`run.py`](../perf/run.py) defines the arguments and exit status, and
-[`scenarios.py`](../perf/scenarios.py) defines the workloads.
+[`workloads.py`](../perf/workloads.py) defines the workloads.
 
 ## Measurements
 
@@ -56,7 +56,7 @@ tolerance floor. Keep workload and calibration rationale with those entries.
 | Disk windows            | `write_window` applies workload-specific windows. Long-run disk gates exclude warm-up and count write calls to every file except `home/albedo.sqlite`, leaving lumpy WAL backfill timing out of `disk_appended_per_turn`.                         |
 | HTTP bytes              | [`transport.py`](../perf/transport.py) counts request and response bytes through the local proxy. Replay preserves response bytes, not provider latency or upstream packet timing.                                                                |
 
-The [scenario definitions](../perf/scenarios.py) set warm-up periods and timer
+The [scenario definitions](../perf/workloads.py) set warm-up periods and timer
 scaling for the kernel pool. Read the metric and window together before
 comparing runs.
 
@@ -79,7 +79,7 @@ Both fail the run immediately, printing the old and new PIDs and the log since
 the last checkpoint.
 
 The `pool` scenario configures two spares and waits for that sharing cohort
-before its warm and adopted checkpoints. [`scenarios.py`](../perf/scenarios.py)
+before its warm and adopted checkpoints. [`workloads.py`](../perf/workloads.py)
 defines these workload boundaries.
 
 Every checkpoint measures each held kernel in the process tree. The daemon

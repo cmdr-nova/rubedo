@@ -74,7 +74,7 @@ pub fn a_queued_input_cancelled_leaves_the_running_turn_and_never_runs_test() ->
 /// An editor prompt that arrives while the session runs a turn of its own (a
 /// job wake) waits instead of joining it; cancelling it answers Cancelled,
 /// the wake turn runs on, and the prompt never reaches the model. This
-/// replaced `e2e/acp_test.py`'s cancel of a prompt queued behind a system
+/// replaced `e2e/scenarios/clients/acp_test.py`'s cancel of a prompt queued behind a system
 /// turn; the adapter's answer to the receipt is `state_model_test.go`'s.
 pub fn an_editor_prompt_queued_behind_a_system_turn_cancels_alone_test() -> Nil {
   let gate = process.new_subject()

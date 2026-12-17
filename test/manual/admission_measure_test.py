@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 
 from harness import ROOT, Albedo, Provider, text
-from inspect_support import Inspection
+from scenario_support.inspect_support import Inspection
 
 
 def test_mixed_burst() -> None:

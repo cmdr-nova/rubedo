@@ -19,8 +19,8 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
 import subproc
-from inspect_support import Inspection, inspection_node
 from manual.agent_density import linux_home, processes
+from scenario_support.inspect_support import Inspection, inspection_node
 
 
 def tree(app: Any, *, others: bool = False) -> list[dict[str, Any]]:

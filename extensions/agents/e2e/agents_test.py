@@ -12,7 +12,7 @@ agents_control_test.gleam, agents_verifier_test.gleam, mail_wake_test.gleam).
 import json
 import os
 import re
-import time
+from collections.abc import Callable
 from typing import Any
 
 import wait
@@ -109,20 +109,21 @@ def _wait_for_child_answers(
     roots: list[str],
     children: list[str],
     children_by_root: dict[str, list[str]],
+    stopwatch: Callable[[], wait.Stopwatch] = wait.Stopwatch,
 ) -> float:
     slowest = 0.0
 
     def ready() -> bool:
         nonlocal slowest
         answers = mail_senders(app, roots)
-        tick = time.monotonic()
+        timed = stopwatch()
         for root in roots:
             with app.api(f"/sessions?scope=all&family_id={root}") as response:
                 assert len(json.load(response)["items"]) == CHILDREN + 1
         for child in children[::6]:
             with app.api(f"/sessions/{child}?tail=0") as response:
                 json.load(response)
-        slowest = max(slowest, time.monotonic() - tick)
+        slowest = max(slowest, timed.elapsed())
         return all(
             set(senders) == set(children_by_root[root])
             for root, senders in zip(roots, answers, strict=True)
@@ -139,9 +140,9 @@ def test_children_boot_answer_and_close_with_their_kernels() -> None:
         Albedo(provider) as app,
     ):
         roots = [app.session() for _ in range(ROOTS)]
-        started = time.monotonic()
+        boot_deadline = wait.Deadline(30)
         children, children_by_root = _spawn_children(app, roots, holder)
-        assert time.monotonic() - started < 30, "spawn must not await kernel boot"
+        assert boot_deadline.remaining(), "spawn must not await kernel boot"
         slowest = _wait_for_child_answers(app, roots, children, children_by_root)
         for session in children + roots:
             app.idle(session)

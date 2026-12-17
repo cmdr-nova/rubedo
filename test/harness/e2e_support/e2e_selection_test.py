@@ -13,7 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "e2e"))
 import e2e_select
 import scenario_files
 
-AREAS = e2e_select.tomllib.loads((e2e_select.E2E / "areas.toml").read_text())["areas"]
+CONFIG = e2e_select.tomllib.loads((e2e_select.E2E / "areas.toml").read_text())
+AREAS = CONFIG["areas"]
+COMPOSITION_SCENARIOS = CONFIG["extension_composition"]
 EXTENSION_SCENARIOS = [
     path
     for path in scenario_files.files()
@@ -32,6 +34,27 @@ def test_every_mapped_scenario_exists(pattern: str, name: str) -> None:
     # A deleted or moved scenario left in areas.toml selects nothing, so the
     # change it guarded runs no scenario at all.
     assert scenario_files.find(name) is not None, pattern
+
+
+@pytest.mark.parametrize(
+    ("extension", "name"),
+    [
+        (extension, name)
+        for extension, names in COMPOSITION_SCENARIOS.items()
+        for name in names
+    ],
+)
+def test_shared_scenarios_are_selected_for_their_extensions(
+    extension: str, name: str
+) -> None:
+    scenario = scenario_files.find(name)
+    assert scenario is not None
+    assert scenario.is_relative_to(scenario_files.SCENARIOS)
+    # Workspace and package changes can leave every scenario token unmatched.
+    change = f"extensions/{extension}/package.nix"
+    with patch.object(e2e_select, "durations", return_value={name: 200}):
+        selected, _ = e2e_select.select([change])
+    assert name in selected
 
 
 def test_some_extension_owns_a_scenario() -> None:
@@ -69,7 +92,7 @@ def test_changed_file_supersedes_its_smoke_scenario_at_any_budget(
     duration: int,
 ) -> None:
     with patch.object(e2e_select, "durations", return_value={HTTP_CONSUMER: duration}):
-        selected, _ = e2e_select.select(["e2e/http_consumer_test.py"])
+        selected, _ = e2e_select.select(["e2e/scenarios/clients/http_consumer_test.py"])
     assert HTTP_CONSUMER in selected
     assert HTTP_SMOKE not in selected
 

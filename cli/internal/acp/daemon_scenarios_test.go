@@ -1,5 +1,5 @@
 // These tests run the adapter against fakeDaemon over its real HTTP client.
-// They replaced end-to-end cases of e2e/acp_test.py whose daemon side is
+// They replaced end-to-end cases of e2e/scenarios/clients/acp_test.py whose daemon side is
 // generic (session creation, listing, paging) or whose failure a live daemon
 // cannot schedule on cue; the daemon's own rules are checked in its tests.
 package acp

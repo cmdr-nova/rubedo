@@ -13,8 +13,8 @@ import re
 from typing import Any
 
 import wait
-from discord_fake_support import FakeDiscord
 from harness import Albedo, Provider, Reply, python, text
+from scenario_support.discord_fake_support import FakeDiscord
 
 OWNER = "100000000000000010"
 STRANGER = "100000000000000020"

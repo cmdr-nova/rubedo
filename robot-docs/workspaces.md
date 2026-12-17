@@ -304,8 +304,8 @@ Keep older-to-newer moves working:
 - Settle rows imported from an older daemon in the adapter's `activate`, as
   webhooks does.
 
-[`move_versions_test.py`](../e2e/move_versions_test.py) moves a session from a
-pinned older build to this checkout.
+[`move_versions_test.py`](../e2e/scenarios/storage/move_versions_test.py) moves
+a session from a pinned older build to this checkout.
 [`move_preflight_test.gleam`](../apps/albedo/test/albedo/transfer/move_preflight_test.gleam)
 checks that the preflight refuses a target that lacks a column, and writes
 nothing there.

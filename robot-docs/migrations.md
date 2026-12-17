@@ -476,8 +476,9 @@ references left pointing to the retired table by older upgrades. The webhooks
 [the webhook ledger](../extensions/webhooks/src/albedo_ext_webhooks/ledger.gleam)
 posts inbox letters for deliveries that waited from before the inbox.
 
-[`downgrade_test.py`](../e2e/downgrade_test.py) opens a home this checkout
-upgraded with the [reference build](testing.md#mixed-version-moves).
+[`downgrade_test.py`](../e2e/scenarios/storage/downgrade_test.py) opens a home
+this checkout upgraded with the
+[reference build](testing.md#mixed-version-moves).
 [`migration_test.gleam`](../apps/albedo/test/albedo/storage/migration_test.gleam)
 checks that a home recording an unknown breaking migration is found without
 writing to it, and

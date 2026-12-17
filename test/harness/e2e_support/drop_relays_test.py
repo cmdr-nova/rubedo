@@ -14,7 +14,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 import subproc
-from _transfer_support import drop_relays
+from scenario_support._transfer_support import drop_relays
 
 
 def relay(stack: ExitStack, home: Path) -> subprocess.Popen[bytes]:

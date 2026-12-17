@@ -1,20 +1,21 @@
 """Where the end-to-end scenario files live.
 
-Core scenarios live in ``e2e/``. A scenario that belongs to one shipped
-extension lives beside it, in ``extensions/<name>/e2e/``, and still imports the
-shared harness from ``e2e/``. Files are named by their basename everywhere, so
-two scenario files may not share one.
+Core and cross-extension composition scenarios live under ``e2e/scenarios/``.
+A scenario that belongs to one shipped extension lives beside it, in
+``extensions/<name>/e2e/``, and imports the shared harness from ``e2e/``.
+Scenario basenames must be unique.
 """
 
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "e2e"
+SCENARIOS = CORE / "scenarios"
 EXTENSIONS = ROOT / "extensions"
 
 
 def files() -> list[Path]:
-    found = [*CORE.glob("*_test.py"), *EXTENSIONS.glob("*/e2e/*_test.py")]
+    found = [*SCENARIOS.rglob("*_test.py"), *EXTENSIONS.glob("*/e2e/*_test.py")]
     names: dict[str, Path] = {}
     for path in found:
         other = names.setdefault(path.name, path)
@@ -34,8 +35,10 @@ def is_scenario(path: str) -> bool:
     parts = Path(path).parts
     if not path.endswith("_test.py"):
         return False
-    return (len(parts) == 2 and parts[0] == "e2e") or (
-        len(parts) == 4 and parts[0] == "extensions" and parts[2] == "e2e"
+    return (
+        parts[:2] == ("e2e", "scenarios")
+        or (len(parts) == 2 and parts[0] == "e2e")
+        or (len(parts) == 4 and parts[0] == "extensions" and parts[2] == "e2e")
     )
 
 

@@ -28,7 +28,7 @@ import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
-from inspect_support import inspection_node
+from scenario_support.inspect_support import inspection_node
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import subproc

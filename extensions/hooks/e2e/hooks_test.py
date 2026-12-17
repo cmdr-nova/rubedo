@@ -19,7 +19,6 @@ is tested in test/harness/plugins/session_hooks_test.py. The test owns the globa
 hooks.json."""
 
 import json
-import time
 from typing import Any
 
 from harness import (
@@ -55,11 +54,16 @@ def enable(app: Albedo) -> None:
 
 
 def turn(
-    app: Albedo, provider: Provider, sid: str, prompt: str
+    app: Albedo,
+    provider: Provider,
+    sid: str,
+    prompt: str,
+    *,
+    timeout: float = 30,
 ) -> list[dict[str, Any]]:
     before = len(provider.requests)
     app.prompt(sid, prompt).close()
-    app.idle(sid)
+    app.idle(sid, timeout=timeout)
     return [r["request"] for r in provider.requests[before:]]
 
 
@@ -146,10 +150,8 @@ def test_session_hooks_gate_a_cells_write_and_see_the_prompt() -> None:
             text("done"),
         ]
         # The guard runs while the cell waits on its write; a hook the daemon
-        # reached through the kernel's busy loop would stall until its wait.
-        started = time.monotonic()
-        requests = turn(app, provider, sid, "write them")
-        assert time.monotonic() - started < 20
+        # reached through the kernel's busy loop would stall until its 30s wait.
+        requests = turn(app, provider, sid, "write them", timeout=20)
         assert not (app.workspace / "leak").exists()
         assert (app.workspace / "fine").read_text() == "ok"
         assert "REMEMBER_THE_PLAN for write them" in json.dumps(

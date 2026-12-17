@@ -22,8 +22,9 @@ access control. Regenerate them with `go -C cli generate ./internal/daemon`.
    batch.
 
 The ordinary HTTP scenario in
-[`http_consumer_test.py`](../e2e/http_consumer_test.py) exercises creation,
-identified input recovery, stream reconnection, and history reconciliation.
+[`http_consumer_test.py`](../e2e/scenarios/clients/http_consumer_test.py)
+exercises creation, identified input recovery, stream reconnection, and history
+reconciliation.
 
 ## Edit observed configuration
 

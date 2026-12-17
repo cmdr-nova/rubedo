@@ -263,6 +263,52 @@ class Server(ThreadingHTTPServer):
         with self.answered:
             return self.answered.wait_for(lambda: self.closed_streams >= wanted, 10)
 
+    def handle_command(self, command: dict[str, Any]) -> Any:
+        """Apply one JSON control command from `serve`'s stdin protocol."""
+        if "push" in command:
+            self.push(command["push"])
+            return None
+        if "seen" in command:
+            return self.seen
+        if "answer" in command:
+            return self.answer(command["answer"])
+        if "streams" in command:
+            return self.wait_for_stream()
+        if "expire" in command:
+            self.expire_next_call.set()
+            return None
+        return self._handle_events_command(command)
+
+    def _handle_events_command(self, command: dict[str, Any]) -> Any:
+        """Answers one Events command, or sets a server attribute a command
+        names."""
+        if "emit_event" in command:
+            self.emit_event(command["emit_event"])
+            return None
+        if "event_gap" in command:
+            # Every occurrence up to now is gone: replay starts here.
+            with self.answered:
+                self.event_floor = len(self.event_log)
+                self.answered.notify_all()
+            return None
+        if "event_cursor" in command:
+            return self.events_cursor()
+        if "event_mismatch" in command:
+            self.event_mismatch = True
+            return None
+        if "event_error" in command:
+            self.event_error = command["event_error"]
+            self.event_types_after = command.get("event_types_after")
+            return None
+        for attr in _SERVER_ATTR_COMMANDS:
+            if attr in command:
+                setattr(self, attr, command[attr])
+                return None
+        for key, method in _SERVER_METHOD_COMMANDS.items():
+            if key in command:
+                return method(self, command[key])
+        return {"error": "unknown command"}
+
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -1203,53 +1249,6 @@ _SERVER_METHOD_COMMANDS: dict[str, Callable[[Server, Any], Any]] = {
 }
 
 
-def _handle_command(server: Server, command: dict[str, Any]) -> Any:
-    if "push" in command:
-        server.push(command["push"])
-        return None
-    if "seen" in command:
-        return server.seen
-    if "answer" in command:
-        return server.answer(command["answer"])
-    if "streams" in command:
-        return server.wait_for_stream()
-    if "expire" in command:
-        server.expire_next_call.set()
-        return None
-    return _handle_events_command(server, command)
-
-
-def _handle_events_command(server: Server, command: dict[str, Any]) -> Any:
-    """Answers one Events command, or sets a server attribute a command
-    names."""
-    if "emit_event" in command:
-        server.emit_event(command["emit_event"])
-        return None
-    if "event_gap" in command:
-        # Every occurrence up to now is gone: replay starts here.
-        with server.answered:
-            server.event_floor = len(server.event_log)
-            server.answered.notify_all()
-        return None
-    if "event_cursor" in command:
-        return server.events_cursor()
-    if "event_mismatch" in command:
-        server.event_mismatch = True
-        return None
-    if "event_error" in command:
-        server.event_error = command["event_error"]
-        server.event_types_after = command.get("event_types_after")
-        return None
-    for attr in _SERVER_ATTR_COMMANDS:
-        if attr in command:
-            setattr(server, attr, command[attr])
-            return None
-    for key, method in _SERVER_METHOD_COMMANDS.items():
-        if key in command:
-            return method(server, command[key])
-    return {"error": "unknown command"}
-
-
 def serve(arguments: Sequence[str] | None) -> None:
     """Runs one server for a test in another process (the Gleam MCP client
     conformance suite): prints its URL, then answers one JSON command per
@@ -1308,7 +1307,7 @@ def serve(arguments: Sequence[str] | None) -> None:
     print(json.dumps(server.url), flush=True)
     for line in sys.stdin:
         command = json.loads(line)
-        print(json.dumps(_handle_command(server, command)), flush=True)
+        print(json.dumps(server.handle_command(command)), flush=True)
     server.stop()
 
 

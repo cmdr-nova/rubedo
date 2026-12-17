@@ -34,7 +34,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Self, override
 
-from provider_events import (
+from scenario_support.provider_events import (
     chat_events,
     gemini_events,
     messages_events,

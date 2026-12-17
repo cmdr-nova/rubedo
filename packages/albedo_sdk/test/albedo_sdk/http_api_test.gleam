@@ -566,7 +566,7 @@ pub fn an_exact_route_outranks_a_rest_that_matches_nothing_test() -> Nil {
 
 /// The scheme of `Authorization: Bearer <token>` compares without case and
 /// one or more spaces follow it (RFC 9110 section 11.1); the token compares
-/// exactly. Found by e2e/events_test.py, where `bearer <token>` was refused.
+/// exactly. Found by e2e/scenarios/clients/events_test.py, where `bearer <token>` was refused.
 pub fn bearer_reads_any_scheme_case_and_spacing_test() -> Nil {
   let token =
     qcheck.non_empty_string_from(qcheck.alphanumeric_ascii_codepoint())

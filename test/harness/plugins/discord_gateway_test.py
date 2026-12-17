@@ -27,8 +27,8 @@ import pytest
 
 import albedo_discord
 import subproc
-from discord_fake_support import FakeDiscord
-from network_support import TunnelProxy
+from scenario_support.discord_fake_support import FakeDiscord
+from scenario_support.network_support import TunnelProxy
 
 ROOT = Path(__file__).resolve().parents[3]
 

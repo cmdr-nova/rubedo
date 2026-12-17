@@ -4,7 +4,7 @@ Every flaky test is treated as a product bug until shown otherwise, and most
 only fail when the machine is busy. This keeps two cores hashing and one
 process rewriting and fsyncing a 1 MiB file while the command runs:
 
-    python3 test/manual/stress.py python3 -m pytest e2e/acp_test.py -k turn
+    python3 test/manual/stress.py pytest e2e/scenarios/clients/acp_test.py -k turn
 
 With no command it runs the Python e2e suite. It exits with the command's code.
 """

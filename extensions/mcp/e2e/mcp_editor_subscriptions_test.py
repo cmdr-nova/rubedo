@@ -21,9 +21,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from acp_support import AcpClient
 from harness import Albedo, Provider, Reply, cell_output, python, text, wait_until
-from reference_support import run_current, run_reference
+from scenario_support.acp_support import AcpClient
+from scenario_support.reference_support import run_current, run_reference
 
 E2E = Path(__file__).resolve().parents[3] / "e2e"
 URI = "file:///notes.md"

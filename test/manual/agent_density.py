@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
 import harness
 import subproc
 from harness import ROOT, Albedo, Daemon, Provider, python, text
-from inspect_support import Inspection
+from scenario_support.inspect_support import Inspection
 
 DEFINE = """import fractions
 answer = 7

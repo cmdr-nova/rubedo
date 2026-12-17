@@ -22,7 +22,8 @@ import pytest
 from compare import compare, load_budgets, print_summary
 from measurement import exited_kernels
 from safety import SecretScanner
-from scenarios import (
+from transport import decode_request_body
+from workloads import (
     NAMES,
     KernelReleased,
     ReleaseLog,
@@ -30,7 +31,6 @@ from scenarios import (
     pool_cohort_ready,
     retained_kernel_pid,
 )
-from transport import decode_request_body
 
 
 def test_required_budgets_name_live_scenarios_and_metrics() -> None:

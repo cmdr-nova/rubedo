@@ -11,7 +11,7 @@
 //// while each request is held, while each tool cell runs, and after the
 //// session rests, mixed with steering messages, on the in-process harness
 //// with the real session, store, kernel, and shell helper. These replaced
-//// the daemon scenarios in `e2e/shell_commands_test.py`; the daemon keeps
+//// the daemon scenarios in `e2e/scenarios/runtime/shell_commands_test.py`; the daemon keeps
 //// the restart, crash, process-reaping, and login-shell journeys.
 
 import albedo/commands/shell_commands

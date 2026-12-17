@@ -51,10 +51,10 @@ package passes every lint rule without an exception and consists of these files:
 | [`gleam.toml`](../extensions/checklist/gleam.toml)                                     | The package and the packages it imports                  |
 | [`albedo_ext_checklist.gleam`](../extensions/checklist/src/albedo_ext_checklist.gleam) | The top module, which exports the constructor            |
 | [`checklist.py`](../python/albedo_plugins/checklist.py)                                | The model's Python binding                               |
-| [`checklist_test.py`](../extensions/checklist/e2e/checklist_test.py)                   | The move to another daemon, through the real daemons     |
+| [`checklist_test.py`](../e2e/scenarios/storage/checklist_test.py)                      | The move to another daemon, through the real daemons     |
 | [`extensions.gleam`](../apps/albedo/src/albedo/composition/extensions.gleam)           | The registration, outside the extension's directory      |
 | [`shelves.gleam`](../apps/albedo/src/albedo/composition/shelves.gleam)                 | The shelf and line clients show, outside the directory   |
-| [`api_docs_test.py`](../e2e/api_docs_test.py)                                          | The check that the model is told about every Python call |
+| [`api_docs_test.py`](../e2e/scenarios/extensions/api_docs_test.py)                     | The check that the model is told about every Python call |
 
 Read those files beside the sections below. The sections follow the order you
 would write them in.
@@ -221,10 +221,11 @@ workspace reads `context.workspace`. See
 
 Tell the model about every call in the `ToolPlugin`'s instructions. Name each
 one with its binding, as `checklist.add(text)`, and name the error class `setup`
-returns. [`api_docs_test.py`](../e2e/api_docs_test.py) enables every installed
-extension on a real daemon. It fails for each public call in the kernel's
-namespace that the provider request never names, and for each shipped module
-with a `setup` that no extension loaded. It needs no list of plugins.
+returns. [`api_docs_test.py`](../e2e/scenarios/extensions/api_docs_test.py)
+enables every installed extension on a real daemon. It fails for each public
+call in the kernel's namespace that the provider request never names, and for
+each shipped module with a `setup` that no extension loaded. It needs no list of
+plugins.
 
 A route or module name that another enabled extension already contributes makes
 your extension inactive for the session, with a warning. Choose names after the
@@ -431,7 +432,7 @@ ledger and its stop hook's single hold are checked against a model in
 [`checklist_ledger_test.gleam`](../apps/albedo/test/albedo/composition/checklist_ledger_test.gleam),
 and its cleaner by the schema-wide deletion check in
 [`session_delete_tables_test.gleam`](../apps/albedo/test/albedo/session/session_delete_tables_test.gleam).
-[`checklist_test.py`](../extensions/checklist/e2e/checklist_test.py) keeps what
+[`checklist_test.py`](../e2e/scenarios/storage/checklist_test.py) keeps what
 only daemons show: a cell that calls the binding from a live kernel, and a move
 to a peer daemon whose own items already use the moved ids. The scripted model
 replies to each user message with a Python cell chosen by a marker in the

@@ -63,7 +63,7 @@ stale or partly installed environment is rebuilt rather than reused. A prepared
 environment can be reused without checking for a newer `uv`. See
 [Remote kernels](../docs/remote-kernels.md) for host requirements. Real-cell
 coverage for the bundled Pydantic lives in
-[`python_test.py`](../e2e/python_test.py) locally and in
+[`python_test.py`](../e2e/scenarios/runtime/python_test.py) locally and in
 [`remote_kernels_test.py`](../extensions/remote/e2e/remote_kernels_test.py) over
 SSH, and both assert that the import resolves inside the kernel interpreter's
 prefix.

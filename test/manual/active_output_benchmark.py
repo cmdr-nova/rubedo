@@ -24,7 +24,11 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
 import harness
-from active_output_test import ActiveOutputProbe, PausedOutput, active_text
+from scenarios.runtime.active_output_test import (
+    ActiveOutputProbe,
+    PausedOutput,
+    active_text,
+)
 
 
 def summary(values: list[float]) -> dict[str, Any]:
@@ -163,7 +167,9 @@ def _measure_throughput(
         )
         for label in order:
             app = apps[label]
-            output = PausedOutput(app, app.provider, chunks, thinking)
+            output = PausedOutput(
+                app, app.provider, chunks, thinking, clock=time.perf_counter
+            )
             outputs.append(output)
             assert output.prefix_at is not None and output.first_text_at is not None
             builds[label]["responsive_delivery_ms"].append(

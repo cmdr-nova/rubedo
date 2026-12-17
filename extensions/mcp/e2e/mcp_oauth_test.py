@@ -23,7 +23,6 @@ import hashlib
 import json
 import socket
 import stat
-import time
 import urllib.error
 import urllib.request
 from typing import Any, override
@@ -32,7 +31,6 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 
 import wait
-from acp_support import AcpClient
 from fake_mcp_http_server import SCHEMA, Server
 from fake_oauth_server import AuthServer
 from harness import (
@@ -45,6 +43,7 @@ from harness import (
     operation_id,
     text,
 )
+from scenario_support.acp_support import AcpClient
 
 TOOLS = [
     {"name": name, "description": f"{name} one message", "inputSchema": SCHEMA}
@@ -232,8 +231,11 @@ def test_sign_in_refresh_and_step_up() -> None:
         assert "echoed" in web.output(web.turn("echo"))
         assert web.bearers()[-1] == f"Bearer {token}"
 
-        # A token about to expire is refreshed before it is sent.
-        creds["mcp"]["web"]["oauth"]["expires"] = int(time.time() * 1000) + 1000
+        # A token about to expire is refreshed before it is sent (within the
+        # 60s skew window, derived from the daemon-recorded expiry).
+        creds["mcp"]["web"]["oauth"]["expires"] -= (
+            int(web.auth.expires_in * 1000) - 30_000
+        )
         (app.home / "creds.json").write_text(json.dumps(creds))
         seen = len(web.server.seen)
         assert "echoed" in web.output(web.turn("echo again"))

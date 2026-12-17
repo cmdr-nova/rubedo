@@ -90,8 +90,8 @@ route in [`rpc.gleam`](src/albedo_ext_macos_messages/rpc.gleam):
 - `await messages.send(to, text, service=None, key=None)`
 
 The module declares `PLATFORMS = ("darwin",)` so
-[`api_docs_test.py`](../../e2e/api_docs_test.py) checks it on macOS and skips it
-on Linux.
+[`api_docs_test.py`](../../e2e/scenarios/extensions/api_docs_test.py) checks it
+on macOS and skips it on Linux.
 
 ## Related pages
 

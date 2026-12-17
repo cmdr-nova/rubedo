@@ -22,7 +22,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
 from harness import ROOT, Albedo, Provider, python, text
-from inspect_support import Inspection
+from scenario_support.inspect_support import Inspection
 
 SESSIONS = int(os.environ.get("STOP_LOAD_SESSIONS", "24"))
 BURNERS = int(os.environ.get("STOP_LOAD_BURNERS", str(os.cpu_count() or 4)))

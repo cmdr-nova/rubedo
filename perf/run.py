@@ -17,7 +17,7 @@ import resources
 import subproc
 from compare import compare, load, print_summary
 from safety import SecretScanner
-from scenarios import (
+from workloads import (
     KERNEL_WARMUP_CELLS,
     NAMES,
     WARMUP_TURNS,

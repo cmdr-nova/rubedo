@@ -1,4 +1,4 @@
-//// The end-to-end scenario (`e2e/model_catalogs_test.py`) checks that a fresh
+//// The end-to-end scenario (`e2e/scenarios/providers/model_catalogs_test.py`) checks that a fresh
 //// home fetches the catalogue on its first boot.
 
 import gleeunit

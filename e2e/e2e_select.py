@@ -15,6 +15,8 @@ import xml.etree.ElementTree as ElementTree
 from collections.abc import Collection
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
+
 import scenario_files
 import subproc
 
@@ -111,15 +113,20 @@ _INFRA_FILES = frozenset(
 
 
 def _add_extension_candidates(
-    path: str, candidates: dict[str, str], must_keep: set[str]
+    path: str,
+    composition: dict[str, list[str]],
+    candidates: dict[str, str],
+    must_keep: set[str],
 ) -> None:
-    # An extension's own scenarios cover every change inside it.
+    # Extension-owned scenarios and shared composition are both mandatory.
     parts = Path(path).parts
     if len(parts) <= 2 or parts[0] != "extensions":
         return
-    for scenario in scenario_files.extension_files(parts[1]):
-        candidates[scenario.name] = f"{path} is inside extension {parts[1]}"
-        must_keep.add(scenario.name)
+    extension = parts[1]
+    names = [scenario.name for scenario in scenario_files.extension_files(extension)]
+    for name in (*names, *composition.get(extension, ())):
+        candidates[name] = f"{path} is inside extension {extension}"
+        must_keep.add(name)
 
 
 def _add_area_candidates(
@@ -149,6 +156,7 @@ def _add_token_candidates(path: str, candidates: dict[str, str]) -> None:
 def _collect_candidates(
     paths: Collection[str],
     rules: dict[str, list[str]],
+    composition: dict[str, list[str]],
     reasons: dict[str, str],
 ) -> tuple[dict[str, str], set[str]]:
     candidates: dict[str, str] = {}
@@ -164,7 +172,7 @@ def _collect_candidates(
                 candidates[name] = f"changed {path}"
                 must_keep.add(name)
             continue
-        _add_extension_candidates(path, candidates, must_keep)
+        _add_extension_candidates(path, composition, candidates, must_keep)
         _add_area_candidates(path, rules, candidates, must_keep)
         _add_token_candidates(path, candidates)
     return candidates, must_keep
@@ -202,9 +210,11 @@ def _trim_to_budget(
 
 
 def select(paths: Collection[str]) -> tuple[list[str], dict[str, str]]:
-    rules = tomllib.loads((E2E / "areas.toml").read_text())["areas"]
+    config = tomllib.loads((E2E / "areas.toml").read_text())
     reasons = dict.fromkeys(SMOKE, "required smoke coverage")
-    candidates, must_keep = _collect_candidates(paths, rules, reasons)
+    candidates, must_keep = _collect_candidates(
+        paths, config["areas"], config["extension_composition"], reasons
+    )
     # A required whole file already includes its smoke method. Keep smoke
     # narrow for files that only matched heuristically.
     smoke = {name for name in SMOKE if name.split("::", 1)[0] not in must_keep}

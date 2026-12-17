@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the reference daemon and CLI that mixed-version scenarios run beside
-# this checkout's (e2e/move_versions_test.py), then print the directory
+# this checkout's (e2e/scenarios/storage/move_versions_test.py), then print the directory
 # holding them: `daemon/albedo-daemon` (a launcher for ALBEDO_DAEMON) and
 # `albedo` (the CLI for ALBEDO_TEST_CLI).
 #

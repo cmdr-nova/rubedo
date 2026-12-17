@@ -15,11 +15,9 @@ apps/albedo/test/albedo/composition/imagegen_plugin_test.gleam.
 import base64
 import contextlib
 import json
-import time
 from pathlib import Path
 from typing import Any
 
-from _imagegen_support import ImageService, png
 from harness import (
     Albedo,
     Provider,
@@ -28,6 +26,7 @@ from harness import (
     python,
     text,
 )
+from scenario_support._imagegen_support import ImageService, png
 
 
 class Images:
@@ -59,7 +58,7 @@ class Images:
                     "type": "oauth",
                     "access": "image-fixture-access",
                     "refresh": "never-refresh-fixture",
-                    "expires": int(time.time() * 1000) + 86400000,
+                    "expires": 9_999_999_999_999,
                     "accountId": "image-fixture-account",
                     "email": "image@example.invalid",
                 }

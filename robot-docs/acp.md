@@ -265,10 +265,10 @@ receives `acp_owned` or `attachment_lost`, whereas `allowed` requires an
 `x-albedo-acp-reason` explaining why any client may make the change. The API
 generator ([`cli/tools/apigen`](../cli/tools/apigen/metadata.go)) rejects a
 change without a declaration. The ownership sweep in
-[`e2e/acp_daemon_test.py`](../e2e/acp_daemon_test.py) sends every `refused`
-operation to an ACP session both without a token and with another connection's
-token. Declare a new route before adding its guard, and give an `allowed` route
-the reason a reviewer needs.
+[`e2e/scenarios/clients/acp_daemon_test.py`](../e2e/scenarios/clients/acp_daemon_test.py)
+sends every `refused` operation to an ACP session both without a token and with
+another connection's token. Declare a new route before adding its guard, and
+give an `allowed` route the reason a reviewer needs.
 
 The daemon's
 [`session_history`](../apps/albedo/src/albedo/session/session_history.gleam)
@@ -379,27 +379,28 @@ revision it captured. See
 
 The [upstream compatibility kit](https://github.com/agentclientprotocol/acp-tck)
 checks ACP v1 and the v2 draft against the checkout's stdio adapter. The
-[compatibility test](../e2e/acp_tck_test.py) runs in the full end-to-end gate
-with a private daemon and scripted provider. The v2 provider calls the Python
-tool to write a workspace file so the kit can check tool progress and file
-changes. Its output gives the path to the JSON report, which includes the
-verdict and unexercised requirements. Any failed requirement, including an
-advisory one, fails the gate.
+[compatibility test](../e2e/scenarios/clients/acp_tck_test.py) runs in the full
+end-to-end gate with a private daemon and scripted provider. The v2 provider
+calls the Python tool to write a workspace file so the kit can check tool
+progress and file changes. Its output gives the path to the JSON report, which
+includes the verdict and unexercised requirements. Any failed requirement,
+including an advisory one, fails the gate.
 
 To run it on its own after building the CLI:
 
 ```sh
 nix develop -c go -C cli build -o bin/ ./cmd/albedo...
-nix develop -c e2e/run.sh e2e/acp_tck_test.py
+nix develop -c e2e/run.sh e2e/scenarios/clients/acp_tck_test.py
 ```
 
 Test the adapter's own protocol and recovery rules against the fake daemon in
 [`cli/internal/acp`](../cli/internal/acp/daemon_scenarios_test.go), and the
 daemon's attachment, block, and overlay rules in
 [`apps/albedo/test/albedo/acp`](../apps/albedo/test/albedo/acp). The
-[adapter integration tests](../e2e/acp_test.py) keep only the journeys that need
-both processes: mixed turns streamed and replayed by `session/load`, and an
-editor MCP server whose process lives as long as its session.
+[adapter integration tests](../e2e/scenarios/clients/acp_test.py) keep only the
+journeys that need both processes: mixed turns streamed and replayed by
+`session/load`, and an editor MCP server whose process lives as long as its
+session.
 
 ## Related pages
 

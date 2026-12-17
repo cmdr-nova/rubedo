@@ -8,7 +8,6 @@ import contextlib
 import json
 from urllib.parse import urlsplit
 
-from _honcho_support import Honcho
 from harness import (
     Albedo,
     Provider,
@@ -18,7 +17,8 @@ from harness import (
     text,
     wait_until,
 )
-from network_support import TunnelProxy
+from scenario_support._honcho_support import Honcho
+from scenario_support.network_support import TunnelProxy
 
 
 def configure(app: Albedo, proxy: TunnelProxy, *, enabled: bool = True) -> None:

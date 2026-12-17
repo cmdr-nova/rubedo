@@ -5,7 +5,7 @@
 // would close it to the devices it was opened to. The same file pins what a
 // second albedo web does against a recorded server: attach with the same
 // options, refuse different ones, and treat --allow as a set; and the links it
-// prints for a published origin. e2e/web_test.py covers one round trip;
+// prints for a published origin. e2e/scenarios/clients/web_test.py covers one round trip;
 // these cover every combination of options without spawning a server each.
 package cli
 

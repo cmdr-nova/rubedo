@@ -62,7 +62,7 @@ import threading
 import time
 import urllib.error
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Never, Self, cast, override
@@ -73,11 +73,11 @@ import fake_provider
 import scratch
 import subproc
 import wait
-from _ws_support import session_batch
 from fake_provider import Reply as Reply
 from fake_provider import error as error
 from fake_provider import python as python
 from fake_provider import text as text
+from scenario_support._ws_support import session_batch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -178,6 +178,41 @@ class _Connection(http.client.HTTPConnection):
             and time.monotonic() - self.used_at < KEEP_ALIVE_SECONDS
         )
 
+    def exchange(
+        self,
+        method: str,
+        path: str,
+        payload: bytes | None,
+        headers: dict[str, Any],
+    ) -> _Response:
+        """Send one request and track its response for keep-alive reuse."""
+        self.used_at = time.monotonic()
+        try:
+            self.request(method, path, payload, headers)
+            response = cast("_Response", self.getresponse())
+        except BaseException:
+            self.close()
+            raise
+        response.attach(self)
+        self.response = response
+        return response
+
+    def retire(self) -> None:
+        """Stop reusing this connection, closing it now if no response is open."""
+        self.reusable = False
+        if self.response is None or self.response.isclosed():
+            self.close()
+
+    def mark_unusable(self) -> None:
+        """Mark this connection non-reusable after an undrainable response."""
+        self.reusable = False
+
+    def finish_response(self, *, will_close: bool) -> None:
+        """Record response completion and close if the connection cannot be reused."""
+        self.used_at = time.monotonic()
+        if will_close or not self.reusable:
+            self.close()
+
 
 class _Response(http.client.HTTPResponse):
     """Closing drains a short unread body so the connection can be reused;
@@ -185,16 +220,19 @@ class _Response(http.client.HTTPResponse):
 
     connection: _Connection | None = None
 
+    def attach(self, connection: _Connection) -> None:
+        self.connection = connection
+
     def _drain_for_reuse(self, connection: _Connection) -> None:
         if self.isclosed():
             return
         if self.length is None or self.length > 1 << 20:
-            connection.reusable = False
+            connection.mark_unusable()
             return
         try:
             self.read()
         except OSError, http.client.HTTPException:
-            connection.reusable = False
+            connection.mark_unusable()
 
     @override
     def close(self) -> None:
@@ -208,9 +246,7 @@ class _Response(http.client.HTTPResponse):
             self._drain_for_reuse(connection)
         super().close()
         if connection is not None:
-            connection.used_at = time.monotonic()
-            if self.will_close or not connection.reusable:
-                connection.close()
+            connection.finish_response(will_close=self.will_close)
 
 
 def log_tail(path: Path, offset: int = 0) -> str:
@@ -226,7 +262,13 @@ def log_tail(path: Path, offset: int = 0) -> str:
 class Daemon:
     """One daemon and its hermetic home, stopping with this process."""
 
-    def __init__(self, name: str) -> None:
+    def __init__(
+        self,
+        name: str,
+        *,
+        env: Mapping[str, str] | None = None,
+        boot_action: Callable[[Daemon], Any] | None = None,
+    ) -> None:
         self.lock = threading.RLock()
         # Resolved, so a path the daemon reports through a symlink (macOS /tmp) matches.
         self.root = Path(tempfile.mkdtemp(prefix=f"{name}-")).resolve()
@@ -283,11 +325,13 @@ class Daemon:
         self.open_files: tuple[int, int] | None = None
         # The environment before any fixture prepared it.
         self.pristine_env = dict(self.env)
+        if env:
+            self.env.update(env)
         self.connection: Any = None
         self.base: Any = None
         self._pid: int | None = None
         self._local = threading.local()
-        self.boot_action: Callable[[Daemon], Any] | None = None
+        self.boot_action: Callable[[Daemon], Any] | None = boot_action
         self._launchers: list[subprocess.Popen[bytes]] = []
         self._commands: list[subprocess.Popen[Any]] = []
         with _daemons_lock:
@@ -477,9 +521,7 @@ class Daemon:
             if connection is not None:
                 # A response still being read, such as an event stream, keeps
                 # its socket; closing it gives the connection up.
-                connection.reusable = False
-                if connection.response is None or connection.response.isclosed():
-                    connection.close()
+                connection.retire()
             connection = self._local.connection = _Connection(port, token)
         return connection
 
@@ -496,7 +538,6 @@ class Daemon:
         TIME_WAIT; the host runs out and unrelated connections fail."""
         connection = self._connection()
         assert self.connection is not None
-        connection.used_at = time.monotonic()
         payload = (
             None
             if body is None
@@ -504,24 +545,18 @@ class Daemon:
             if isinstance(body, bytes)
             else json.dumps(body).encode()
         )
-        try:
-            connection.request(
-                method or ("GET" if payload is None else "POST"),
-                path,
-                payload,
-                {
-                    "Authorization": "Bearer " + self.connection["token"],
-                    "Content-Type": "application/merge-patch+json"
-                    if method == "PATCH"
-                    else "application/json",
-                    **(headers or {}),
-                },
-            )
-            response = cast("_Response", connection.getresponse())
-        except BaseException:
-            connection.close()
-            raise
-        response.connection, connection.response = connection, response
+        response = connection.exchange(
+            method or ("GET" if payload is None else "POST"),
+            path,
+            payload,
+            {
+                "Authorization": "Bearer " + self.connection["token"],
+                "Content-Type": "application/merge-patch+json"
+                if method == "PATCH"
+                else "application/json",
+                **(headers or {}),
+            },
+        )
         if response.status < 400:
             return response
         payload = response.read()
@@ -1013,9 +1048,7 @@ class Albedo:
         target of a move: a private home on the run's daemon snapshot, offline,
         without a standby. ``prepare(daemon)`` runs before it boots. It is
         discarded with the fixture, failed or not."""
-        peer = Daemon(name)
-        peer.env["ALBEDO_STANDBY"] = "0"
-        peer.boot_action = prepare
+        peer = Daemon(name, env={"ALBEDO_STANDBY": "0"}, boot_action=prepare)
         # Owned before it boots, so a boot that fails half way is still discarded.
         self.peers.append(peer)
         peer.boot()

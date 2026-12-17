@@ -14,7 +14,7 @@ These files make up the suite:
 - [`compare.py`](compare.py) compares a result JSON file against an optional
   `--baseline`.
 - [`budgets.toml`](budgets.toml) defines the metric limits.
-- [`scenarios.py`](scenarios.py) owns the measured workloads.
+- [`workloads.py`](workloads.py) owns the measured workloads.
 - [`measurement.py`](measurement.py) samples process metrics.
 - [`transport.py`](transport.py) records and replays provider traffic.
 

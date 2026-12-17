@@ -10,7 +10,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import hypothesis_profiles
-from inspect_support import inspection_node
+from scenario_support.inspect_support import inspection_node
 
 
 class BoundedLog(BytesIO):

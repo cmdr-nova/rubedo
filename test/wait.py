@@ -20,6 +20,17 @@ class Deadline:
         return max(0.0, self._end - self._clock.monotonic())
 
 
+class Stopwatch:
+    """Measure elapsed time with an injectable monotonic clock."""
+
+    def __init__(self, clock: MonotonicClock = time) -> None:
+        self._clock = clock
+        self._start = clock.monotonic()
+
+    def elapsed(self) -> float:
+        return self._clock.monotonic() - self._start
+
+
 def poll_until(
     condition: Callable[[], Any],
     timeout: float,
