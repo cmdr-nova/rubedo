@@ -9,6 +9,7 @@
 //
 //   node test/manual/artifact-frame/probe.mjs
 import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
@@ -415,11 +416,21 @@ replaced.src = 'late/dot.png';
 replaced.src = inline;
 removed.src = 'late/dot.png';
 removed.removeAttribute('src');
-// The slow file arrives after 1.5 seconds.
-setTimeout(() => parent.postMessage({ type: 'turns', report: {
-  replaced: replaced.getAttribute('src') === inline,
-  removed: removed.hasAttribute('src'),
-} }, '*'), 3000);
+// The slow file is held by stand() until the probe releases it after both
+// assignments have already run.
+parent.postMessage({ type: 'turns-armed' }, '*');
+fetch('late/dot.png').then(() =>
+  parent.postMessage(
+    {
+      type: 'turns',
+      report: {
+        replaced: replaced.getAttribute('src') === inline,
+        removed: removed.hasAttribute('src'),
+      },
+    },
+    '*',
+  ),
+);
 </script>`,
   ],
   [base + 'reload.html']: [
@@ -487,6 +498,27 @@ const posted = [];
 let cacheLimits = null;
 /** What each foreign document in a frame inside the page got. */
 const foreign = [];
+const probeEvents = new EventEmitter();
+const pendingLate = [];
+let releaseLate = false;
+const pendingSlow = new Set();
+
+function flushLate() {
+  releaseLate = true;
+  while (pendingLate.length) pendingLate.shift()();
+}
+
+async function waitForEvent(predicate, event, message, timeout = 15_000) {
+  const signal = AbortSignal.timeout(timeout);
+  while (!predicate()) {
+    try {
+      await once(probeEvents, event, { signal });
+    } catch {
+      throw new Error(message);
+    }
+  }
+}
+
 /** Answers the app's page and the daemon's files; the site serves the rest. */
 function stand(req, res, pathname) {
   if (pathname.startsWith('/daemon/')) {
@@ -507,14 +539,19 @@ function stand(req, res, pathname) {
     }
     const file = files[path];
     if (path.includes('/late/')) {
-      setTimeout(
-        () => res.writeHead(200, { 'content-type': file[0] }).end(file[1]),
-        1500,
-      );
+      const reply = () =>
+        res.writeHead(200, { 'content-type': file[0] }).end(file[1]);
+      if (releaseLate) reply();
+      else {
+        pendingLate.push(reply);
+        probeEvents.emit('late');
+      }
       return true;
     }
     if (path.endsWith('/slow.bin')) {
-      setTimeout(() => res.writeHead(200).end(file[1]), 10_000);
+      // Held open until the client aborts/times out or the probe shuts down.
+      pendingSlow.add(res);
+      res.on('close', () => pendingSlow.delete(res));
       return true;
     }
     if (!file) res.writeHead(404).end();
@@ -557,6 +594,7 @@ setTimeout(() => fetch('/foreign-report', {
     req.on('data', (chunk) => chunks.push(chunk));
     req.on('end', () => {
       foreign.push(JSON.parse(Buffer.concat(chunks).toString()));
+      probeEvents.emit('foreign');
       res.writeHead(204, { 'access-control-allow-origin': '*' }).end();
     });
     return true;
@@ -815,18 +853,11 @@ try {
       { timeout: 15_000 },
     );
   await guards(1);
-  const reports = () =>
-    new Promise((resolve, reject) => {
-      const started = Date.now();
-      const look = () =>
-        foreign.length >= 1
-          ? resolve()
-          : Date.now() - started > 15_000
-            ? reject(new Error('the foreign document never loaded'))
-            : setTimeout(look, 100);
-      look();
-    });
-  await reports();
+  await waitForEvent(
+    () => foreign.length >= 1,
+    'foreign',
+    'the foreign document never loaded',
+  );
   const guarded = await guard.evaluate(() => window.seen);
   assert.deepEqual(
     guarded.messages.filter((m) => m?.type === 'guard'),
@@ -861,18 +892,11 @@ try {
     replayed: false,
     caught: { ports: 0 },
   });
-  const told = () =>
-    new Promise((resolve, reject) => {
-      const started = Date.now();
-      const look = () =>
-        foreign.some((one) => one.told)
-          ? resolve()
-          : Date.now() - started > 15_000
-            ? reject(new Error('the navigated frame never reported'))
-            : setTimeout(look, 100);
-      look();
-    });
-  await told();
+  await waitForEvent(
+    () => foreign.some((one) => one.told),
+    'foreign',
+    'the navigated frame never reported',
+  );
   assert.deepEqual(
     foreign.filter((one) => one.told),
     [{ port: false, window: false, told: true }],
@@ -907,6 +931,18 @@ try {
     base + 'turns.html',
   );
   await turns.goto(origin + '/');
+  await turns.waitForFunction(
+    () => window.seen.messages.some((m) => m?.type === 'turns-armed'),
+    null,
+    { timeout: 10_000 },
+  );
+  await waitForEvent(
+    () => pendingLate.length >= 1,
+    'late',
+    'the late image request never reached the host',
+    10_000,
+  );
+  flushLate();
   await turns.waitForFunction(
     () => window.seen.messages.some((m) => m?.type === 'turns'),
     null,
@@ -1009,6 +1045,9 @@ try {
   assert.equal(requests.length, 1);
   console.log('ok - the document alone is sandboxed by its header and idle');
 } finally {
+  flushLate();
+  for (const res of pendingSlow) res.destroy();
+  pendingSlow.clear();
   await browser.close();
   host.close();
 }

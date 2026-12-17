@@ -1,6 +1,6 @@
 """Opt-in: a real ssh target end to end. Needs working SSH key authentication.
 
-    python3 test/manual/remote_ssh.py [user@host]
+    python3 test/manual/live/remote_ssh.py [user@host]
 
 Exercises staging, kernel boot, tool calls, relay, degradation is NOT tested
 here (that needs a broken target), and control-master reuse across calls.
@@ -12,10 +12,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "test"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "python"))
 from albedo_api import PythonApi
 from albedo_capture import Capture
 from albedo_plugins import remote
+from wait import Stopwatch
 
 
 async def main(host: str) -> int:
@@ -56,12 +58,10 @@ async def main(host: str) -> int:
     assert isinstance(relay, list)
     print("relay answer:", relay[0])
 
-    import time
-
-    started = time.monotonic()
+    timer = Stopwatch()
     again = rem.run("true")
     await again
-    print(f"second call over the control socket: {time.monotonic() - started:.2f}s")
+    print(f"second call over the control socket: {timer.elapsed():.2f}s")
 
     await rem.close()
     print("closed:", rem.closed)

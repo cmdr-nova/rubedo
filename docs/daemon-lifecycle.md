@@ -561,8 +561,8 @@ run in the gate. They do not prove that every systemd or macOS release produces
 those observations.
 
 The optional native procedures are
-[`service_linux.py`](../test/manual/service_linux.py) and
-[`service_darwin.py`](../test/manual/service_darwin.py). Their module
+[`service_linux.py`](../test/manual/services/service_linux.py) and
+[`service_darwin.py`](../test/manual/services/service_darwin.py). Their module
 instructions describe prerequisites and private test homes. They exercise
 installation, shutdown, kernel survival, and service removal against the host's
 real manager. A result applies to the tested host and manager version. No

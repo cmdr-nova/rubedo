@@ -30,6 +30,9 @@ class Stopwatch:
     def elapsed(self) -> float:
         return self._clock.monotonic() - self._start
 
+    def elapsed_ms(self) -> float:
+        return self.elapsed() * 1000
+
 
 def poll_until(
     condition: Callable[[], Any],

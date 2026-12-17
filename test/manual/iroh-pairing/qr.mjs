@@ -65,22 +65,6 @@ function decode(png, name) {
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 
-async function until(check, what, timeout = relayWait) {
-  const deadline = Date.now() + timeout;
-  let last;
-  for (;;) {
-    try {
-      last = await check();
-      if (last) return last;
-    } catch (error) {
-      last = error;
-    }
-    if (Date.now() > deadline)
-      throw new Error(`Timed out waiting for ${what}: ${last}`);
-    await new Promise((r) => setTimeout(r, 250));
-  }
-}
-
 async function goSettings(page, title) {
   const toggle = button(page, 'settings');
   if (await toggle.count()) await toggle.first().click();
@@ -102,10 +86,16 @@ async function createInvitation(page, name) {
   const before = (await field.count()) ? await field.inputValue() : '';
   await page.locator('#invitation-name').fill(name);
   await button(page, 'create invitation').click();
-  return until(async () => {
-    const value = (await field.count()) ? await field.inputValue() : '';
-    return value && value !== before ? value : false;
-  }, 'a new invitation link');
+  const handle = await page.waitForFunction(
+    (previous) => {
+      const input = document.querySelector('#invitation-link');
+      const value = input ? input.value : '';
+      return value && value !== previous ? value : false;
+    },
+    before,
+    { timeout: relayWait },
+  );
+  return handle.jsonValue();
 }
 
 // Luminance, 0 to 255, at fractions of a PNG's width and height, read in a

@@ -106,16 +106,16 @@ verifies that reusing rendered tool outputs avoids re-parsing earlier cell JSON.
 
 ## Runtime admission measurements
 
-[`admission_measure_test.py`](../test/manual/admission_measure_test.py) uses the
-shared real-daemon harness to burst 24 sessions through concurrent opens,
-composition observations, and stops. Its
+[`admission_measure_test.py`](../test/manual/bench/admission_measure_test.py)
+uses the shared real-daemon harness to burst 24 sessions through concurrent
+opens, composition observations, and stops. Its
 [probe](../apps/albedo/test/albedo/manual/albedo_admission_measure_probe.erl)
 uses public runtime entrypoints. Run the same fixture normally and under CPU and
 disk contention:
 
 ```sh
-ALBEDO_ADMISSION_REPORT=/tmp/admission.jsonl nix develop -c python3 -m pytest test/manual/admission_measure_test.py
-ALBEDO_ADMISSION_REPORT=/tmp/admission-stress.jsonl nix develop -c python3 test/manual/stress.py python3 -m pytest test/manual/admission_measure_test.py
+ALBEDO_ADMISSION_REPORT=/tmp/admission.jsonl nix develop -c python3 -m pytest test/manual/bench/admission_measure_test.py
+ALBEDO_ADMISSION_REPORT=/tmp/admission-stress.jsonl nix develop -c python3 test/manual/stress.py python3 -m pytest test/manual/bench/admission_measure_test.py
 ```
 
 [`runtime/measurement`](../apps/albedo/src/albedo/runtime/measurement.gleam)

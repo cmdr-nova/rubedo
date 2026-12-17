@@ -12,15 +12,20 @@ the flows that could cause one on two boards and checks errors() after each::
     print(await ui.stop())
 """
 
-import asyncio
+import sys
 import traceback
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 
 import kit
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from manual.bench.timing import await_window
 
 # scenario: the long chat's window and a note tied into it
 BOARDS = {"notes-long": ("w0", "w1"), "canvas-groups": ("w2", "w4")}
 STALE = "stale tether:"
+AUDIT_WINDOW_S = 0.8
 
 GRIP = """(id) => {
   const sel = `.window-slot[data-id="${CSS.escape(id)}"] .grip`;
@@ -67,7 +72,7 @@ class _TetherFlows:
     async def tie(self, text: str | None) -> None:
         grip = await self.ui.js(GRIP, self.note_id)
         where = await self.passage(text) if text else [grip[0] + 40, grip[1] + 160]
-        await asyncio.sleep(0.2)
+        await self.ui.frames(2)
         await self.ui.drag((grip[0], grip[1]), (where[0], where[1]), steps=12)
 
     async def pile(self) -> None:
@@ -92,7 +97,24 @@ class _TetherFlows:
 
     async def stream(self) -> None:
         await self.ui.say(self.chat, "slow please")
-        await asyncio.sleep(5)
+        await self.ui.wait_js(
+            """(id) => {
+              const rows = [...document.querySelectorAll(
+                `.window-slot[data-id="${CSS.escape(id)}"] .rows > .row`
+              )];
+              for (let i = rows.length - 1; i >= 0; i--) {
+                if (rows[i].textContent?.includes('slow please')) {
+                  const reply = rows[i + 1];
+                  return !!reply && (reply.textContent?.length ?? 0) >= 300;
+                }
+              }
+              return false;
+            }""",
+            self.chat_id,
+            limit=20.0,
+            label="streaming reply growth",
+        )
+        await self.ui.frames(2)
 
     async def move_chat(self) -> None:
         head = (await self.ui.window(self.chat))["head"]
@@ -107,18 +129,60 @@ class _TetherFlows:
             '`.window-slot[data-id="${CSS.escape(id)}"] .dismiss`).click()',
             self.note_id,
         )
-        await asyncio.sleep(0.8)
+        await self.ui.wait_js(
+            """(id) => ![...document.querySelectorAll(
+              `.board-view .window-slot[data-id="${CSS.escape(id)}"]`
+            )].some((s) => !s.closest('.window-parking'))""",
+            self.note_id,
+            label="note dismissed",
+        )
+        await self.ui.frames(2)
         await self.ui.palette("undo layout change")
+        await self.ui.wait_js(
+            """(id) => [...document.querySelectorAll(
+              `.board-view .window-slot[data-id="${CSS.escape(id)}"]`
+            )].some((s) => !s.closest('.window-parking'))""",
+            self.note_id,
+            label="note restored",
+        )
+        await self.ui.frames(2)
 
     async def boards(self) -> None:
+        before = await self.ui.js(
+            "() => JSON.parse(localStorage.getItem('albedo.boards.v1') ?? '{}').active"
+        )
         await self.ui.palette("new board")
-        await asyncio.sleep(1)
+        await self.ui.wait_js(
+            "(before) => JSON.parse("
+            "localStorage.getItem('albedo.boards.v1') ?? '{}'"
+            ").active !== before",
+            before,
+            label="new board active",
+        )
+        await self.ui.frames(2)
         await self.ui.palette("previous board")
+        await self.ui.wait_js(
+            "(before) => JSON.parse("
+            "localStorage.getItem('albedo.boards.v1') ?? '{}'"
+            ").active === before",
+            before,
+            label="previous board active",
+        )
+        await self.ui.frames(2)
 
     async def sizes(self) -> None:
         await self.ui.size(1000, 700)
-        await asyncio.sleep(1)
+        await self.ui.wait_js(
+            "() => innerWidth === 1000 && innerHeight === 700",
+            label="viewport 1000x700",
+        )
+        await self.ui.frames(5)
         await self.ui.size(1440, 900)
+        await self.ui.wait_js(
+            "() => innerWidth === 1440 && innerHeight === 900",
+            label="viewport 1440x900",
+        )
+        await self.ui.frames(5)
 
     async def theme(self) -> None:
         await self.ui.palette("theme: dark")
@@ -133,8 +197,17 @@ class _TetherFlows:
 
     async def layouts(self) -> None:
         await self.ui.palette("layout: canvas")
-        await asyncio.sleep(1)
+        await self.ui.wait_js(
+            "() => !!document.querySelector('.board-view:not(.tiled)')",
+            label="canvas layout",
+        )
+        await self.ui.frames(5)
         await self.ui.palette("layout: tiles")
+        await self.ui.wait_js(
+            "() => !!document.querySelector('.board-view.tiled')",
+            label="tiles layout",
+        )
+        await self.ui.frames(5)
 
     async def scroll(self, top: float) -> None:
         await self.ui.scroll(self.chat, top)
@@ -178,9 +251,14 @@ async def check(ui: kit.Review, boards: dict[str, tuple[str, str]] = BOARDS) -> 
     for scenario, (chat, note) in boards.items():
         await ui.load(scenario)
         await ui.size(1440, 900)
-        await asyncio.sleep(1.5)
-        drawn = await ui.js(DRAWN)
+        await ui.wait_js(
+            "() => innerWidth === 1440 && innerHeight === 900",
+            label=f"{scenario} viewport",
+        )
+        drawn = await ui.wait_js(DRAWN, limit=10.0, label=f"{scenario} tethers drawn")
         assert drawn, f"{scenario}: no tether is drawn, so nothing would be checked"
+        # Let Tethers.svelte's 500 ms resting audit tick once before baseline `seen`.
+        await await_window(AUDIT_WINDOW_S)
         seen = len(await ui.errors())
         for name, flow in await steps(ui, chat, note):
             label = f"{scenario}: {name}"
@@ -192,7 +270,7 @@ async def check(ui: kit.Review, boards: dict[str, tuple[str, str]] = BOARDS) -> 
                 )
                 print(f"FAIL {label} (could not run)")
                 continue
-            await asyncio.sleep(0.8)
+            await await_window(AUDIT_WINDOW_S)
             news = (await ui.errors())[seen:]
             seen += len(news)
             stale = [e for e in news if e.startswith(STALE)]

@@ -1,5 +1,5 @@
 //// Run explicitly with: gleam run -m albedo/manual/stream_rate_benchmark
-//// Streams from test/manual/mock_openai_server.py (start it first; its origin
+//// Streams from test/manual/bench/mock_openai_server.py (start it first; its origin
 //// from ALBEDO_BENCH_ORIGIN, default http://127.0.0.1:8765, and for https the
 //// CA to trust from ALBEDO_BENCH_CA) through the real transport and reducers,
 //// and prints VM CPU and reductions per token and send-to-callback latency.

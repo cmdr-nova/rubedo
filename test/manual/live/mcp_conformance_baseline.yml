@@ -1,6 +1,6 @@
 # Known failures of albedo's MCP client in the conformance suite's client
 # scenarios (@modelcontextprotocol/conformance 0.2.0-alpha.12), in the suite's
-# --expected-failures format. test/manual/mcp_conformance.py passes it to every
+# --expected-failures format. test/manual/live/mcp_conformance.py passes it to every
 # scenario: a failure listed here is known, one not listed fails the run, and a
 # listed entry that passes fails the run too, so remove it in the change that
 # fixes it. Each entry's comment gives its classification and reason.

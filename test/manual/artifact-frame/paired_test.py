@@ -17,12 +17,12 @@ Run it from the repository root in the Nix development shell, after
 import json
 import os
 import subprocess
-import time
 from pathlib import Path
 from typing import Any
 
 import subproc
 from harness import Albedo, Provider, fresh_prompt, python, text
+from wait import poll_until
 
 ROOT = Path(__file__).resolve().parents[3]
 TITLE = "paired preview"
@@ -168,11 +168,14 @@ def test_a_paired_browser_shows_an_artifact_with_its_files() -> None:
             assert printed and printed[-1].startswith("holding"), "".join(printed)
             # The bridge saves the page's storage 400 ms after it changes,
             # through the open page. Wait for it, with the page still open.
-            state = saved()
-            deadline = time.monotonic() + 20
-            while state != {"saved": "yes"} and time.monotonic() < deadline:
-                time.sleep(0.5)
+            state: Any = None
+
+            def has_saved_state() -> bool:
+                nonlocal state
                 state = saved()
+                return state == {"saved": "yes"}
+
+            poll_until(has_saved_state, 20.0, interval=0.5)
             browser.stdin.write("\n")
             browser.stdin.flush()
             rest, _ = browser.communicate(timeout=60)

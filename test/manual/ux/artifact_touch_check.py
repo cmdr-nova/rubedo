@@ -42,14 +42,27 @@ async def _wait_persisted_artifact(
     ui: kit.Review,
 ) -> tuple[dict[str, str], str, dict[str, Any]]:
     # Board saves are debounced; a visible title can precede its record.
-    while True:
-        saved = await ui.storage()
-        active = json.loads(saved.get("albedo.boards.v1", "{}")).get("active")
-        key = "albedo.board.v3:" + str(active)
-        board = json.loads(saved.get(key, '{"windows":{}}'))
-        if any(w["type"] == "artifact" for w in board["windows"].values()):
-            return saved, key, board
-        await asyncio.sleep(0.05)
+    await ui.wait_js(
+        """() => {
+          const active = JSON.parse(
+            localStorage.getItem('albedo.boards.v1') ?? '{}'
+          ).active;
+          const board = JSON.parse(
+            localStorage.getItem('albedo.board.v3:' + String(active))
+            ?? '{"windows":{}}'
+          );
+          return Object.values(board.windows ?? {}).some(
+            (w) => w.type === 'artifact'
+          );
+        }""",
+        limit=10.0,
+        label="persisted artifact window",
+    )
+    saved = await ui.storage()
+    active = json.loads(saved.get("albedo.boards.v1", "{}")).get("active")
+    key = "albedo.board.v3:" + str(active)
+    board = json.loads(saved.get(key, '{"windows":{}}'))
+    return saved, key, board
 
 
 async def _eval_in_world(cdp: Any, context_id: int, expression: str) -> Any:
@@ -73,19 +86,24 @@ async def _dispatch_touch_scroll(
         {"type": "touchStart", "touchPoints": [{"x": x, "y": y, "id": 0}]},
     )
     distance = min(200, box["height"] - 70)
-    for n in range(1, 16):
+
+    async def move_touch(tx: float, ty: float) -> None:
         await ui.page.cdp.send(
             "Input.dispatchTouchEvent",
-            {
-                "type": "touchMove",
-                "touchPoints": [{"x": x, "y": y - distance * n / 15, "id": 0}],
-            },
+            {"type": "touchMove", "touchPoints": [{"x": tx, "y": ty, "id": 0}]},
         )
-        await asyncio.sleep(0.025)
+
+    await ui.gestures.glide(
+        (x, y),
+        (x, y - distance),
+        steps=15,
+        step_interval=0.025,
+        emit=move_touch,
+    )
     await ui.page.cdp.send(
         "Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}
     )
-    await asyncio.sleep(0.3)
+    await ui.gestures.dwell(0.3)
     return x, y
 
 
@@ -130,15 +148,16 @@ async def _check_wheel_behavior(
 
 
 async def _wait_pointer_state(ui: kit.Review, wanted: bool) -> None:
-    while True:
-        value = await ui.js(
-            "() => getComputedStyle("
-            "document.querySelector('.window-slot .artifact iframe')"
-            ").pointerEvents"
-        )
-        if (value != "none") == wanted:
-            return
-        await asyncio.sleep(0.05)
+    await ui.wait_js(
+        """(wanted) => {
+          const iframe = document.querySelector('.window-slot .artifact iframe');
+          if (!iframe) return false;
+          return (getComputedStyle(iframe).pointerEvents !== 'none') === wanted;
+        }""",
+        wanted,
+        limit=10.0,
+        label=f"artifact iframe pointerEvents enabled={wanted}",
+    )
 
 
 async def _check_live_density_change(ui: kit.Review, width: int) -> None:

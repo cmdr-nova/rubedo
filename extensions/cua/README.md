@@ -64,7 +64,8 @@ older revision raises `CuaError` with code `protocol_mismatch`, naming the
 `built_against` and `server` protocols, on that call and every later one. A
 newer revision of the same version warns once with a `RuntimeWarning`, because
 revisions are additive. When you raise `PROTOCOL`, regenerate the test schema
-with `test/manual/cua_spaces_schema.py`: a unit test checks that the two agree.
+with `test/manual/live/cua_spaces_schema.py`: a unit test checks that the two
+agree.
 
 A computer is the spacesd of a host that provides Spaces. The `computers` table
 of the `cua` section in `extensions.json` names them, for example

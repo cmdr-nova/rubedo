@@ -1,6 +1,6 @@
 """Disk writes of a running albedo daemon's process tree over a few minutes (macOS).
 
-python3 test/manual/disk_writes.py --minutes 10 [--home ~/.albedo]
+python3 test/manual/bench/disk_writes.py --minutes 10 [--home ~/.albedo]
 
 Reads each process's ri_diskio_byteswritten (proc_pid_rusage, RUSAGE_INFO_V2)
 every --interval seconds: the daemon from $ALBEDO_HOME/daemon.json and every
@@ -20,8 +20,9 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import subproc
+from manual.bench.timing import SleepClock, sample_for
 
 RUSAGE_INFO_V2 = 2
 # rusage_info_v2: ri_diskio_byteswritten follows 18 uint64 fields and the uuid.
@@ -81,14 +82,20 @@ def size(value: float) -> str:
 
 
 def _sample_writes(
-    libproc: ctypes.CDLL, daemon: int, minutes: float, interval: float
+    libproc: ctypes.CDLL,
+    daemon: int,
+    minutes: float,
+    interval: float,
+    *,
+    clock: SleepClock = time,
 ) -> tuple[dict[int, int], dict[int, int], dict[int, str]]:
     start: dict[int, int] = {}
     last: dict[int, int] = {}
     names: dict[int, str] = {}
-    deadline = time.monotonic() + minutes * 60
     first = True
-    while True:
+
+    def step() -> None:
+        nonlocal first
         for pid, command in tree(daemon).items():
             value = written(libproc, pid)
             if value is None:
@@ -98,9 +105,9 @@ def _sample_writes(
             last[pid] = value
             names[pid] = command
         first = False
-        if time.monotonic() >= deadline:
-            return start, last, names
-        time.sleep(min(interval, max(0, deadline - time.monotonic())))
+
+    sample_for(minutes * 60, interval, step, clock=clock)
+    return start, last, names
 
 
 def _print_report(

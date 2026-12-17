@@ -1,6 +1,7 @@
 """Measure the web client's memory, counts, traces and CPU in a UI review run.
 
     import sys; sys.path.insert(0, "test/manual/ux"); import perf
+from wait import Stopwatch
     ui = await perf.start("perf-idle-001")
     try:
         await ui.load("dense")
@@ -31,13 +32,13 @@ import re
 import statistics
 import sys
 import tempfile
-import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import subproc
+from manual.bench.timing import Stopwatch, await_window
 
 PERFORMANCE = (
     "TaskDuration",
@@ -278,10 +279,10 @@ async def cpu(ui: Any, seconds: float) -> dict[str, Any]:
     """CPU each Chrome process used over the next seconds, as a percentage of
     one core, and the page's main-thread work in that window."""
     before, used = await metrics(ui), await processes(ui)
-    started = time.monotonic()
-    await asyncio.sleep(seconds)
+    timer = Stopwatch()
+    await await_window(seconds)
     after, now = await metrics(ui), await processes(ui)
-    elapsed = time.monotonic() - started
+    elapsed = timer.elapsed()
     spent: collections.Counter[str] = collections.Counter()
     for p in now:
         spent[p["type"]] += p["cpuTime"]
@@ -303,7 +304,7 @@ async def profile(ui: Any, seconds: float, path: str | Path) -> list[tuple[str, 
     await cdp.send("Profiler.enable", {})
     await cdp.send("Profiler.setSamplingInterval", {"interval": 200})
     await cdp.send("Profiler.start", {})
-    await asyncio.sleep(seconds)
+    await await_window(seconds)
     found = (await cdp.send("Profiler.stop", {}))["profile"]
     await asyncio.to_thread(Path(path).write_text, json.dumps(found))
     return hot(found)
@@ -640,14 +641,11 @@ async def trace(
 ) -> dict[str, float]:
     """Capture a Chrome trace for seconds and return thread-CPU ms/s and
     frame/layout rates."""
-    started = 0.0
     elapsed = seconds
 
     async def wait(_cdp: Any) -> None:
-        nonlocal started, elapsed
-        started = time.monotonic()
-        await asyncio.sleep(seconds)
-        elapsed = time.monotonic() - started
+        nonlocal elapsed
+        elapsed = await await_window(seconds)
 
     events = await _capture_trace(ui, categories, wait, path)
     return summarize_trace_events(events, elapsed)
@@ -669,9 +667,7 @@ async def counts(ui: Any, *, idle_seconds: float = 2.0) -> dict[str, Any]:
 
     async def wait(_browser_cdp: Any) -> None:
         nonlocal elapsed
-        t0 = time.monotonic()
-        await asyncio.sleep(idle_seconds)
-        elapsed = time.monotonic() - t0
+        elapsed = await await_window(idle_seconds)
 
     events = await _capture_trace(
         ui,
@@ -725,8 +721,7 @@ async def wheel_up(
 
     for _ in range(notches):
         await ui.wheel(cx, cy, 0, delta_y, wait=interval)
-    if settle > 0:
-        await asyncio.sleep(settle)
+    await await_window(settle)
     frames: list[list[int]] = await ui.js(
         "() => { window.__albedoWheelStop = true;"
         " return window.__albedoWheelFrames ?? []; }"
@@ -883,6 +878,32 @@ def evaluate_budgets(
     return failures
 
 
+async def _wait_idle(ui: Any, *, focused_pty: bool = False) -> None:
+    """Wait for focus state, fonts, finite animations, and layout frames to settle."""
+    await ui.js("() => document.fonts?.ready")
+    await ui.wait_js(
+        """(focusedPty) => {
+          const inPty = !!document.activeElement?.closest(
+            '.window-slot[data-type=pty]'
+          );
+          if (focusedPty ? !inPty : !!document.activeElement?.closest('.window-slot')) {
+            return false;
+          }
+          const finiteRunning = document
+            .getAnimations({ subtree: true })
+            .some((a) => {
+              const timing = a.effect?.getComputedTiming?.() ?? {};
+              return a.playState === 'running' && timing.iterations !== Infinity;
+            });
+          return !finiteRunning;
+        }""",
+        focused_pty,
+        limit=10.0,
+        label="idle benchmark state",
+    )
+    await ui.frames(6)
+
+
 async def check(
     *,
     base: str | Path | None = None,
@@ -892,7 +913,7 @@ async def check(
 ) -> dict[str, Any]:
     """Without dist, builds this checkout's web client into a temporary directory:
     an old <base>/dist would check code that isn't this checkout's."""
-    started = time.monotonic()
+    timer = Stopwatch()
     with contextlib.ExitStack() as owned:
         if dist is None:
             temp_root = Path(
@@ -918,7 +939,7 @@ async def check(
             await ui.fresh("tiles")
             await ui.open_chat("a huge chat")
             await ui.blur()
-            await asyncio.sleep(1.2)
+            await _wait_idle(ui)
             scenarios["huge_chat"] = await counts(ui, idle_seconds=idle_seconds)
             scenarios["huge_chat_wheel"] = await wheel_up(ui, "w0")
 
@@ -926,7 +947,7 @@ async def check(
             term = await ui.window("w3")
             tx, ty, tw, th = term["box"]
             await ui.click(tx + tw / 2, ty + th / 2)
-            await asyncio.sleep(0.8)
+            await _wait_idle(ui, focused_pty=True)
             scenarios["terminal_focused"] = {
                 **(await counts(ui, idle_seconds=idle_seconds)),
                 "webgl": int(
@@ -935,14 +956,14 @@ async def check(
             }
 
             await ui.blur()
-            await asyncio.sleep(0.8)
+            await _wait_idle(ui)
             scenarios["terminal_unfocused"] = await counts(
                 ui, idle_seconds=idle_seconds
             )
 
             await ui.load("dense")
             await ui.blur()
-            await asyncio.sleep(1.2)
+            await _wait_idle(ui)
             scenarios["dense"] = await counts(ui, idle_seconds=idle_seconds)
 
             page_errors = await ui.errors()
@@ -959,7 +980,7 @@ async def check(
 
             return {
                 "verdict": "fail" if failures else "pass",
-                "elapsed_s": round(time.monotonic() - started, 2),
+                "elapsed_s": round(timer.elapsed(), 2),
                 "scenarios": scenarios,
                 "page_errors": page_errors,
                 "failures": failures,

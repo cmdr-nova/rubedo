@@ -75,9 +75,15 @@ try {
         new Promise((done) => {
           let frames = 0;
           let worst = 0;
-          let last = performance.now();
-          const start = last;
+          let start = null;
+          let last = null;
           const tick = (now) => {
+            if (start === null) {
+              start = now;
+              last = now;
+              requestAnimationFrame(tick);
+              return;
+            }
             frames++;
             worst = Math.max(worst, now - last);
             last = now;

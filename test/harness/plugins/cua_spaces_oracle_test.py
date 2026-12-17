@@ -6,7 +6,7 @@ spacesd here: requests the SDK encodes must decode with the binding's codec to
 what was asked, and responses the binding encodes must reach the SDK as the
 same message. The schema the binding uses comes from
 test/harness/cua_spaces_schema.jsonl (regenerate it with
-test/manual/cua_spaces_schema.py).
+test/manual/live/cua_spaces_schema.py).
 
 The SDK is not a dependency of the repository and must not share the test's
 process: its import name `cua` is the kernel binding's. Point CUA_SDK_PYTHON at

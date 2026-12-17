@@ -8,7 +8,7 @@
 //// the calls a model would
 //// through `dispatch`, and signs in through the daemon's sign-in service
 //// whenever albedo says the server needs it, standing in for the person.
-//// `test/manual/mcp_conformance.py` builds it and runs the suite.
+//// `test/manual/live/mcp_conformance.py` builds it and runs the suite.
 
 import albedo_bytes/ids
 import albedo_clock

@@ -2,7 +2,7 @@
 -export([env/2, token/0, measure/2, trust/1]).
 
 %% Helpers for albedo/manual/stream_rate_benchmark: streams against
-%% test/manual/mock_openai_server.py, each in its own process, measured
+%% test/manual/bench/mock_openai_server.py, each in its own process, measured
 %% together.
 
 env(Name, Default) ->

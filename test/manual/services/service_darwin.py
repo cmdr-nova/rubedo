@@ -1,7 +1,7 @@
 """Exercise production launchd commands on a private macOS agent.
 
-Run `nix develop --command python3 test/manual/service_darwin.py` after building
-cli/bin/albedo. The runner builds one sealed snapshot unless ALBEDO_TEST_DAEMON
+Run `nix develop --command python3 test/manual/services/service_darwin.py` after
+building cli/bin/albedo. The runner builds one sealed snapshot unless ALBEDO_TEST_DAEMON
 is supplied. The agent's HOME, LaunchAgents directory, ALBEDO_HOME and label are
 private to the run. Captures and logs stay in the printed evidence directory
 (ALBEDO_LAUNCHD_EVIDENCE, or a new temporary one), which the run never removes.
@@ -15,14 +15,15 @@ import signal
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "test"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "e2e"))
 import subproc
 from harness import ROOT, Albedo, Provider, alive, python, text, wait_until
+from wait import poll_until
 
 LAUNCHCTL = "/bin/launchctl"
 # Runner-only settings that must never reach the managed daemon.
@@ -174,10 +175,12 @@ def _cleanup_production_lifecycle(
             "disabled_unchanged": launchctl("print-disabled", f"gui/{uid}").stdout
             == disabled_before,
         }
-        deadline = time.monotonic() + 30
-        while cleanup["survivors"] and time.monotonic() < deadline:
-            time.sleep(0.5)
-            cleanup["survivors"] = processes_naming(f"ALBEDO_HOME={app.home}")
+        poll_until(
+            lambda: not processes_naming(f"ALBEDO_HOME={app.home}"),
+            30.0,
+            interval=0.5,
+        )
+        cleanup["survivors"] = processes_naming(f"ALBEDO_HOME={app.home}")
         assert cleanup["print"] in (None, 113)
         assert cleanup["survivors"] == []
         assert cleanup["disabled_unchanged"]
@@ -259,13 +262,15 @@ def test_production_lifecycle() -> None:
             _run_cli(app, evidence, "daemon", "--stop")
             assert alive(kernel_pid)
             # Real OS timer is under test: clean exit stays idle beyond throttle.
-            deadline = time.monotonic() + 11
-            while time.monotonic() < deadline:
-                assert (
+            restarted = poll_until(
+                lambda: (
                     "\tstate = not running\n"
-                    in launchctl("print", target, check=True).stdout
-                )
-                time.sleep(0.5)
+                    not in launchctl("print", target, check=True).stdout
+                ),
+                11.0,
+                interval=0.5,
+            )
+            assert not restarted, "launchd restarted daemon after clean exit"
             _run_cli(app, evidence, "daemon")
             _check_identity(app, target, evidence, "restarted")
             assert (

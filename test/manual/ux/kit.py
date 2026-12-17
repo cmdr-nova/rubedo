@@ -28,7 +28,6 @@ import re
 import shutil
 import signal
 import sys
-import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -38,6 +37,9 @@ from lifecycle_support import acquire_base, reserve_run
 from lifecycle_support import processes as home_processes
 from lifecycle_support import reap as reap_home
 from seed import ROOT, daemon_env, fake_model_argv, find_cli, web_build, web_deps_argv
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from manual.bench.timing import GesturePacer
 
 
 @dataclass
@@ -293,6 +295,131 @@ console.error = (...a) => {
   consoleError(...a);
 };"""
 
+_PAGE_READY = """() => {
+  const phone = document.querySelector('.phone');
+  const shell = document.querySelector('.shell');
+  if (!phone && !shell) return false;
+  if (phone) {
+    return !!(
+      phone.querySelector('.chat .thread:not(.waiting)')
+      || phone.querySelector('.sessions button, .sessions .none')
+    );
+  }
+  if (!document.querySelector('.board-view')) return false;
+  if (document.querySelector('header.topbar .link')) return false;
+  const slots = [...document.querySelectorAll('.board-view .window-slot')]
+    .filter((s) => !s.closest('.window-parking') && s.checkVisibility());
+  for (const slot of slots) {
+    if (slot.dataset.type === 'session') {
+      if (!slot.querySelector('.thread:not(.waiting)')) return false;
+    } else if (slot.dataset.type === 'pty') {
+      if (!slot.querySelector('.pty-view .xterm')) return false;
+    }
+  }
+  return true;
+}"""
+
+_BOARD_SAVED = """() => {
+  const boards = JSON.parse(localStorage.getItem('albedo.boards.v1') ?? '{}');
+  if (!boards.active) return false;
+  const board = JSON.parse(
+    localStorage.getItem('albedo.board.v3:' + boards.active) ?? 'null'
+  );
+  if (!board?.root || !board.windows) return false;
+  const view = document.querySelector('.board-view');
+  if (!view) return false;
+  if (view.classList.contains('tiled') !== (board.root.kind !== 'canvas')) {
+    return false;
+  }
+  const slots = [...document.querySelectorAll('.board-view .window-slot')]
+    .filter((s) => !s.closest('.window-parking'));
+  if (slots.length !== Object.keys(board.windows).length) return false;
+  for (const s of slots) {
+    if (!Object.prototype.hasOwnProperty.call(board.windows, s.dataset.id)) {
+      return false;
+    }
+  }
+  const domFloats = new Set(
+    slots.filter((s) => s.dataset.place === 'float').map((s) => s.dataset.id)
+  );
+  const savedFloats = new Set(
+    (board.floats ?? []).map((f) => f.tile?.window).filter(Boolean)
+  );
+  if (domFloats.size !== savedFloats.size) return false;
+  for (const id of domFloats) {
+    if (!savedFloats.has(id)) return false;
+  }
+  const countCanvases = (tile, isRoot) => {
+    if (!tile) return 0;
+    let total = !isRoot && tile.kind === 'canvas' ? 1 : 0;
+    for (const c of tile.children ?? []) total += countCanvases(c.tile ?? c, false);
+    return total;
+  };
+  if (
+    document.querySelectorAll('.canvas-tile.nested').length
+    !== countCanvases(board.root, true)
+  ) {
+    return false;
+  }
+  if (board.root.kind === 'canvas' && board.root.viewport) {
+    const vp = document.querySelector('.svelte-flow__viewport')?.style.transform ?? '';
+    const m = new RegExp(
+      'translate\\\\(([-\\\\d.]+)px,\\\\s*([-\\\\d.]+)px\\\\)'
+      + '\\\\s*scale\\\\(([-\\\\d.]+)\\\\)'
+    ).exec(vp);
+    if (m) {
+      const sv = board.root.viewport;
+      if (
+        Math.abs(parseFloat(m[1]) - sv.x) > 1.5
+        || Math.abs(parseFloat(m[2]) - sv.y) > 1.5
+        || Math.abs(parseFloat(m[3]) - sv.zoom) > 0.02
+      ) {
+        return false;
+      }
+    }
+  }
+  const knownBoards = new Set(
+    (boards.entries ?? []).map((entry) => entry?.id).filter(Boolean)
+  );
+  for (const host of document.querySelectorAll('.window-host[data-window]')) {
+    const key = host.dataset.window ?? '';
+    const sep = key.indexOf(':');
+    if (sep <= 0) continue;
+    const bid = key.slice(0, sep);
+    if (!knownBoards.has(bid)) continue;
+    const wid = key.slice(sep + 1);
+    const other = JSON.parse(localStorage.getItem('albedo.board.v3:' + bid) ?? 'null');
+    if (!other?.windows || !Object.prototype.hasOwnProperty.call(other.windows, wid)) {
+      return false;
+    }
+  }
+  return true;
+}"""
+
+_PTY_READY = """() => {
+  const screens = [...document.querySelectorAll(
+    '.board-view .window-slot[data-type=pty] .pty-view .xterm-screen'
+  )].filter((el) => !el.closest('.window-parking'));
+  return screens.some((el) => el.getBoundingClientRect().width > 0);
+}"""
+
+_CANVAS_SETTLED = """() => new Promise((resolve) => {
+  const read = () =>
+    document.querySelector('.svelte-flow__viewport')?.style.transform ?? '';
+  let last = read();
+  let still = 0;
+  let total = 0;
+  const step = () => {
+    const now = read();
+    total += 1;
+    if (now === last) still += 1;
+    else { last = now; still = 0; }
+    if (still >= 6 || total >= 180) return resolve(now);
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+})"""
+
 SHIFTED = dict(zip("1234567890-=[]\\;',./`", '!@#$%^&*()_+{}|:"<>?~', strict=True))
 UNSHIFTED = {v: k for k, v in SHIFTED.items()}
 PUNCTUATION = {
@@ -394,7 +521,9 @@ class Review:
     cli: str = ""
     dpr: float = 1.0
     accessibility: bool = True
+    gestures: GesturePacer = field(default_factory=GesturePacer)
     _web_started: bool = False
+    _shots: int = 0
 
     @property
     def home(self) -> Path:
@@ -405,6 +534,51 @@ class Review:
         if args:
             source = f"() => ({source})(...{json.dumps(list(args))})"
         return await self.page.evaluate(source)
+
+    async def frames(self, count: int = 2) -> None:
+        """Wait for count browser animation frames to flush layout and paint."""
+        await self.js(
+            """(count) => new Promise((resolve) => {
+              const step = (left) => {
+                if (left <= 0) resolve(null);
+                else requestAnimationFrame(() => step(left - 1));
+              };
+              step(count);
+            })""",
+            count,
+        )
+
+    async def wait_js(
+        self,
+        source: str,
+        *args: Any,
+        limit: float = 10.0,
+        label: str = "browser condition",
+    ) -> Any:
+        """Evaluate predicate source on each animation frame until truthy."""
+        limit_ms = max(1, int(limit * 1000))
+        wrapper = (
+            "() => new Promise((resolve, reject) => {"
+            f" const fn = ({source}\n);"
+            f" const args = {json.dumps(list(args))};"
+            f" const end = performance.now() + {limit_ms};"
+            " const tick = () => {"
+            "   try {"
+            "     const value = fn(...args);"
+            "     if (value) return resolve({ ok: true, value });"
+            "   } catch (error) {"
+            "     return reject(error);"
+            "   }"
+            "   if (performance.now() >= end) return resolve({ ok: false });"
+            "   requestAnimationFrame(tick);"
+            " };"
+            " tick();"
+            "})"
+        )
+        outcome = await self.page.evaluate(wrapper, timeout=limit + 5.0)
+        if not outcome["ok"]:
+            raise TimeoutError(f"timed out waiting for {label}")
+        return outcome["value"]
 
     # the page
 
@@ -436,8 +610,9 @@ class Review:
         await self.page.cdp.send("Emulation.setEmulatedMedia", {"features": features})
 
     async def reload(self) -> None:
-        await self.page.goto(self.url)
-        await asyncio.sleep(2.5)
+        await self.page.goto(self.url, wait="load")
+        await self.wait_js(_PAGE_READY, limit=15.0, label="page ready")
+        await self.frames(2)
 
     async def errors(self) -> list[str]:
         """Errors and rejections the page threw since it last loaded, and
@@ -527,7 +702,8 @@ class Review:
         viewport = await self.page.evaluate("() => [innerWidth, innerHeight]")
         await self.size(1440, 900)
         await build(self)
-        await asyncio.sleep(0.6)
+        await self.wait_js(_BOARD_SAVED, limit=10.0, label=f"{scenario} board save")
+        await self.frames(2)
         cramped = [
             w
             for w in await self.windows()
@@ -630,12 +806,12 @@ class Review:
         click with no hover first or no gap between press and release.
         count=2 is a double click."""
         await self.raw("mouseMoved", x, y, buttons=0, mods=mods)
-        await asyncio.sleep(0.1)
+        await self.frames(2)
         for n in range(1, count + 1):
             await self.raw("mousePressed", x, y, mods=mods, count=n)
-            await asyncio.sleep(0.08)
+            await self.gestures.dwell(0.08)
             await self.raw("mouseReleased", x, y, buttons=0, mods=mods, count=n)
-        await asyncio.sleep(0.4)
+        await self.frames(2)
 
     async def pick(self, w: str) -> None:
         """Cmd-click a window's title bar, adding it to the picked set."""
@@ -662,31 +838,35 @@ class Review:
         """Press at a and start a carry. Then probe() to look and release() to drop."""
         await self.raw("mouseMoved", *a, buttons=0, mods=mods)
         await self.raw("mousePressed", *a, mods=mods)
-        for n in range(1, 6):
-            await self.raw("mouseMoved", a[0] + 2 * n, a[1] + 2 * n, mods=mods)
-            await asyncio.sleep(0.03)
-        self._at = (a[0] + 10, a[1] + 10)
+        self._at = await self.gestures.glide(
+            a,
+            (a[0] + 10, a[1] + 10),
+            steps=5,
+            step_interval=0.03,
+            emit=lambda gx, gy: self.raw("mouseMoved", gx, gy, mods=mods),
+        )
 
     async def probe(
         self, x: float, y: float, *, steps: int = 6, mods: int = 0, wait: float = 0.35
     ) -> dict[str, Any]:
         """While holding: glide to (x, y) and return the overlay there."""
-        x0, y0 = self._at
-        for n in range(1, steps + 1):
-            await self.raw(
-                "mouseMoved",
-                x0 + (x - x0) * n / steps,
-                y0 + (y - y0) * n / steps,
-                mods=mods,
-            )
-            await asyncio.sleep(0.03)
-        self._at = (x, y)
-        await asyncio.sleep(wait)
+        self._at = await self.gestures.glide(
+            self._at,
+            (x, y),
+            steps=steps,
+            step_interval=0.03,
+            emit=lambda gx, gy: self.raw("mouseMoved", gx, gy, mods=mods),
+        )
+        await self.gestures.dwell(wait)
         return await self.overlay()
 
     async def release(self, x: float, y: float, *, mods: int = 0) -> None:
         await self.raw("mouseReleased", x, y, buttons=0, mods=mods)
-        await asyncio.sleep(0.6)
+        await self.wait_js(
+            "() => !document.querySelector('.board-view.carrying, .docking .preview')",
+            label="drag release",
+        )
+        await self.frames(3)
 
     async def wheel(
         self,
@@ -710,8 +890,7 @@ class Review:
                 "modifiers": mods,
             },
         )
-        if wait > 0:
-            await asyncio.sleep(wait)
+        await self.gestures.dwell(wait)
 
     async def key(self, k: str, mods: int = 0, *, text: str | None = None) -> None:
         """Press one key.
@@ -729,7 +908,7 @@ class Review:
             },
         }
         await self.page.cdp.send("Input.dispatchKeyEvent", up)
-        await asyncio.sleep(0.05)
+        await self.frames(2)
 
     async def type(self, text: str) -> None:
         """Insert text at the focus, as a paste or an IME does."""
@@ -738,31 +917,78 @@ class Review:
     async def blur(self) -> None:
         await self.page.evaluate("() => document.activeElement?.blur()")
 
+    async def _open_palette(self) -> None:
+        await self.blur()
+        await self.key("k", META)
+        await self.wait_js(
+            "() => {"
+            " const input = document.querySelector("
+            "'dialog[aria-label=\"Command palette\"][open] input'"
+            ");"
+            " return !!input && document.activeElement === input;"
+            "}",
+            label="command palette open",
+        )
+
     async def palette(self, command: str) -> str | None:
         """Run a command palette entry: Cmd-K, type, Enter. Returns what the
         board said back, if anything. palette('layout: canvas'),
         palette('theme: dark')."""
-        await self.blur()
-        await self.key("k", META)
-        await asyncio.sleep(0.4)
+        await self._open_palette()
         await self.type(command)
-        await asyncio.sleep(0.3)
+        await self.wait_js(
+            """(command) => {
+              const dialog = document.querySelector(
+                'dialog[aria-label="Command palette"][open]'
+              );
+              const input = dialog?.querySelector('input');
+              if (!dialog || !input || input.value !== command) return false;
+              if (dialog.querySelector('.none')?.textContent.includes('searching')) {
+                return false;
+              }
+              return dialog.querySelectorAll('.item').length > 0;
+            }""",
+            command,
+            label=f"palette match for {command!r}",
+        )
         await self.key("Enter")
-        await asyncio.sleep(0.9)
+        await self.wait_js(
+            "() => !document.querySelector("
+            "'dialog[aria-label=\"Command palette\"][open]'"
+            ")",
+            label="command palette close",
+        )
+        await self.frames(2)
         return await self.toast()
 
     async def palette_items(self, query: str) -> list[str]:
         """The palette entries a query shows, without running one."""
-        await self.blur()
-        await self.key("k", META)
-        await asyncio.sleep(0.4)
+        await self._open_palette()
         await self.type(query)
-        await asyncio.sleep(0.3)
+        await self.wait_js(
+            """(query) => {
+              const dialog = document.querySelector(
+                'dialog[aria-label="Command palette"][open]'
+              );
+              const input = dialog?.querySelector('input');
+              if (!dialog || !input || input.value !== query) return false;
+              return !dialog.querySelector('.none')?.textContent.includes('searching');
+            }""",
+            query,
+            label=f"palette results for {query!r}",
+        )
+        await self.frames(2)
         items = await self.page.evaluate(
             "() => [...document.querySelectorAll('.item .label')]"
             ".map((e) => e.textContent.trim())"
         )
         await self.key("Escape")
+        await self.wait_js(
+            "() => !document.querySelector("
+            "'dialog[aria-label=\"Command palette\"][open]'"
+            ")",
+            label="command palette close",
+        )
         return items
 
     async def open_chat(self, name: str) -> None:
@@ -783,7 +1009,33 @@ class Review:
         if point is None:
             raise LookupError(f"no sidebar row named {name!r}")
         await self.click(*point)
-        await asyncio.sleep(0.8)
+        await self.wait_js(
+            """(name) => {
+              const focus = document.querySelector('.focus');
+              if (
+                focus?.getAttribute('aria-label') === name
+                && focus.querySelector('.thread:not(.waiting)')
+              ) {
+                return true;
+              }
+              return [...document.querySelectorAll(
+                '.board-view .window-slot[data-type=session]'
+              )].some((slot) => {
+                if (slot.closest('.window-parking') || !slot.checkVisibility()) {
+                  return false;
+                }
+                const title = slot.querySelector('header h2')?.getAttribute('title')
+                  ?? '';
+                return (
+                  (title === name || title.startsWith(name + ' in '))
+                  && !!slot.querySelector('.thread:not(.waiting)')
+                );
+              });
+            }""",
+            name,
+            label=f"chat {name!r} ready",
+        )
+        await self.frames(2)
 
     async def say(self, w: str, text: str) -> None:
         """Type into a chat window's composer and send it."""
@@ -795,29 +1047,65 @@ class Review:
             window["id"],
         )
         await self.type(text)
+        if text.strip():
+            await self.wait_js(
+                "(id) => {"
+                " const el = document.querySelector("
+                '`.window-slot[data-id="${CSS.escape(id)}"] .editor`'
+                " );"
+                " return !!el && el.textContent.trim().length > 0;"
+                "}",
+                window["id"],
+                label="composer text",
+            )
         await self.key("Enter")
-        await asyncio.sleep(0.5)
+        await self.wait_js(
+            "(id) => {"
+            " const el = document.querySelector("
+            '`.window-slot[data-id="${CSS.escape(id)}"] .editor`'
+            " );"
+            " return !!el && el.textContent.trim() === '';"
+            "}",
+            window["id"],
+            label="composer submit",
+        )
+        await self.frames(2)
 
     async def rename_at(self, x: float, y: float, name: str) -> None:
         """Double-click a name (a section, a tab, a group) and type a new one;
         '' clears it."""
         await self.click(x, y, count=2)
+        await self.wait_js(
+            "() => !!document.activeElement?.matches('input.name-field')",
+            label="rename input focus",
+        )
         await self.key("a", META)
         if name:
             await self.type(name)
         else:
             await self.key("Backspace")
         await self.key("Enter")
-        await asyncio.sleep(0.5)
+        await self.wait_js(
+            "() => !document.querySelector('input.name-field')",
+            label="rename commit",
+        )
+        await self.frames(2)
 
     async def group(self, name: str = "") -> None:
         """Alt-G: make the picked windows a section, named name."""
         await self.key("g", ALT)
-        await asyncio.sleep(0.6)
+        await self.wait_js(
+            "() => !!document.activeElement?.matches('input.name-field')",
+            label="section name input focus",
+        )
         if name:
             await self.type(name)
         await self.key("Enter")
-        await asyncio.sleep(0.5)
+        await self.wait_js(
+            "() => !document.querySelector('input.name-field')",
+            label="section name commit",
+        )
+        await self.frames(2)
         await self.blur()
 
     async def scroll(self, w: str, top: float | None = None) -> list[int]:
@@ -868,19 +1156,34 @@ class Review:
         )
         if not found:
             raise LookupError(f"no chat text {passage!r}")
-        await asyncio.sleep(0.9)
-        button = await self.page.evaluate(
-            """() => {
-              const b = document.querySelector('.selection-note')
-                ?.getBoundingClientRect();
-              return b ? [b.x + b.width / 2, b.y + b.height / 2] : null;
-            }"""
-        )
-        if button is None:
-            raise LookupError("selecting chat text offered no note button")
-        before = {w["w"] for w in await self.windows()}
+        try:
+            button = await self.wait_js(
+                """() => {
+                  const b = document.querySelector('.selection-note')
+                    ?.getBoundingClientRect();
+                  return b && b.width > 0
+                    ? [b.x + b.width / 2, b.y + b.height / 2]
+                    : null;
+                }""",
+                limit=5.0,
+                label="selection note button",
+            )
+        except TimeoutError:
+            raise LookupError("selecting chat text offered no note button") from None
+        existing = await self.windows()
+        before = {w["w"] for w in existing}
+        before_ids = [w["id"] for w in existing]
         await self.click(*button)
-        await asyncio.sleep(0.6)
+        await self.wait_js(
+            """(beforeIds) => {
+              const el = document.activeElement;
+              if (!el || el.tagName !== 'TEXTAREA') return false;
+              const slot = el.closest('.window-slot[data-type=note]');
+              return !!slot && !beforeIds.includes(slot.dataset.id);
+            }""",
+            before_ids,
+            label="new note editor focus",
+        )
         await self.type(body)
         await self.key("Escape")
         await self.blur()
@@ -925,7 +1228,8 @@ class Review:
             x, y, w, h = box
             params["clip"] = {"x": x, "y": y, "width": w, "height": h, "scale": scale}
         data = await self.page.cdp.send("Page.captureScreenshot", params)
-        path = self.run / "shots" / f"{int(time.time() * 1000)}-{slug(label)}.png"
+        self._shots += 1
+        path = self.run / "shots" / f"{self._shots:04d}-{slug(label)}.png"
         path.write_bytes(base64.b64decode(data["data"]))
         if show:
             tools.show_image(str(path))
@@ -1199,7 +1503,8 @@ async def tiles_basic(ui: Review) -> None:
         await ui.open_chat(name)
     await ui.blur()
     await ui.key("t")
-    await asyncio.sleep(1.5)
+    await ui.wait_js(_PTY_READY, label="terminal ready")
+    await ui.frames(2)
 
 
 @scenario(
@@ -1243,13 +1548,13 @@ async def canvas_groups(ui: Review) -> None:
         await ui.open_chat(name)
     await ui.blur()
     await ui.key("!")
-    await asyncio.sleep(0.8)
+    await ui.js(_CANVAS_SETTLED)
     await ui.pick("w0")
     await ui.pick("w1")
     await ui.group("pair")
     await ui.note("passages can scroll far", "is this the right place for it?")
     await ui.key("!")
-    await asyncio.sleep(0.8)
+    await ui.js(_CANVAS_SETTLED)
 
 
 @scenario(
@@ -1292,7 +1597,8 @@ async def dense(ui: Review) -> None:
         await ui.open_chat(name)
     await ui.blur()
     await ui.key("t")
-    await asyncio.sleep(1.5)
+    await ui.wait_js(_PTY_READY, label="terminal ready")
+    await ui.frames(2)
 
 
 @scenario(

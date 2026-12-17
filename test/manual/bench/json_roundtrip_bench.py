@@ -7,12 +7,12 @@ come from the daemon's own VM over inspection, so build the daemon you want to
 measure and point at it:
 
     ALBEDO_TEST_DAEMON=$(test/snapshot-daemon.sh /tmp/bench/old) \
-        python3 test/manual/json_roundtrip_bench.py
+        python3 test/manual/bench/json_roundtrip_bench.py
 
 Or compare builds in one run, interleaved ABBA so a busy machine slows both
 alike (give each build a label):
 
-    python3 test/manual/json_roundtrip_bench.py \
+    python3 test/manual/bench/json_roundtrip_bench.py \
         --daemon old=/tmp/bench/old/albedo-daemon \
         --daemon new=/tmp/bench/new/albedo-daemon
 
@@ -34,12 +34,13 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
-
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "test"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "e2e"))
 import harness
 import subproc
 from harness import Albedo, Provider, python, text
 from scenario_support.inspect_support import Inspection
+from wait import MonotonicClock, Stopwatch
 
 CALL = "len(await commands.catalog())"
 ANSWER = "a streamed word " * 200
@@ -92,7 +93,13 @@ class Meter:
         return int(out) / 1024 if out.strip() else 0.0
 
 
-def load(app: Albedo, sessions: list[str], meter: Meter) -> tuple[float, float]:
+def load(
+    app: Albedo,
+    sessions: list[str],
+    meter: Meter,
+    *,
+    clock: MonotonicClock = time,
+) -> tuple[float, float]:
     """Run every session at once: the wall time and the highest RSS seen."""
 
     def run(session: str) -> None:
@@ -108,13 +115,13 @@ def load(app: Albedo, sessions: list[str], meter: Meter) -> tuple[float, float]:
 
     threads = [threading.Thread(target=run, args=(s,)) for s in sessions]
     watcher = threading.Thread(target=watch)
-    started = time.monotonic()
+    timer = Stopwatch(clock)
     watcher.start()
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
-    wall = time.monotonic() - started
+    wall = timer.elapsed()
     done.set()
     watcher.join()
     return wall, peak[0]

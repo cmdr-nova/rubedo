@@ -18,7 +18,8 @@ from typing import Any
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "test"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "e2e"))
 import subproc
 from harness import ROOT, Albedo, Provider, alive, python, text, wait_until
 

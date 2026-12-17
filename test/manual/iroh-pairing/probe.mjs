@@ -64,23 +64,6 @@ function pairedIds() {
     .sort();
 }
 
-async function until(check, what, timeout = relayWait) {
-  const deadline = Date.now() + timeout;
-  let last;
-  for (;;) {
-    try {
-      last = await check();
-      if (last) return last;
-    } catch (error) {
-      // A page reloading under the check, or a CLI call while the daemon starts.
-      last = error;
-    }
-    if (Date.now() > deadline)
-      throw new Error(`Timed out waiting for ${what}: ${last}`);
-    await new Promise((r) => setTimeout(r, 250));
-  }
-}
-
 // The pairing state this browser profile holds: Web Storage and the
 // keys in IndexedDB. Never creates the database, so the page's upgrade runs.
 function pairingState(page) {
@@ -120,13 +103,49 @@ function pairingState(page) {
   });
 }
 async function assertForgotten(page) {
-  const state = await until(async () => {
-    const now = await pairingState(page);
-    return now.signer === null && now.pending === null && !now.keys.length
-      ? now
-      : false;
-  }, 'the browser to hold no pairing');
-  assert.deepEqual(state, { signer: null, pending: null, keys: [] });
+  const handle = await page.waitForFunction(
+    async () => {
+      const signer = localStorage.getItem('albedo.iroh.signer');
+      const pending = localStorage.getItem('albedo.iroh.signer.pending');
+      if (signer !== null || pending !== null) return false;
+      const known = await indexedDB.databases();
+      if (!known.some((db) => db.name === 'albedo.pairing')) {
+        return { signer, pending, keys: [] };
+      }
+      const keys = await new Promise((resolve, reject) => {
+        const open = indexedDB.open('albedo.pairing');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          if (!db.objectStoreNames.contains('signers')) {
+            db.close();
+            resolve([]);
+            return;
+          }
+          const all = db
+            .transaction('signers')
+            .objectStore('signers')
+            .getAllKeys();
+          all.onsuccess = () => {
+            db.close();
+            resolve(all.result);
+          };
+          all.onerror = () => {
+            db.close();
+            reject(all.error);
+          };
+        };
+      });
+      return keys.length === 0 ? { signer, pending, keys: [] } : false;
+    },
+    null,
+    { timeout: relayWait },
+  );
+  assert.deepEqual(await handle.jsonValue(), {
+    signer: null,
+    pending: null,
+    keys: [],
+  });
 }
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });
@@ -171,11 +190,18 @@ function listing(admin) {
   });
 }
 async function refreshAdmin(admin) {
-  await button(admin, 'refresh').click();
-  await button(admin, 'refresh').waitFor();
-  await until(
-    async () => await button(admin, 'refresh').isEnabled(),
-    'the pairing list to refresh',
+  const refresh = button(admin, 'refresh');
+  await refresh.click();
+  await refresh.waitFor({ timeout: relayWait });
+  await admin.waitForFunction(
+    () => {
+      const el = [...document.querySelectorAll('button')].find(
+        (b) => b.textContent?.trim() === 'refresh',
+      );
+      return Boolean(el && !el.disabled);
+    },
+    null,
+    { timeout: relayWait },
   );
 }
 async function createInvitation(admin, name = '', timeout = relayWait) {
@@ -183,14 +209,16 @@ async function createInvitation(admin, name = '', timeout = relayWait) {
   const before = (await field.count()) ? await field.inputValue() : '';
   await admin.locator('#invitation-name').fill(name);
   await button(admin, 'create invitation').click();
-  return until(
-    async () => {
-      const value = (await field.count()) ? await field.inputValue() : '';
-      return value && value !== before ? value : false;
+  const handle = await admin.waitForFunction(
+    (previous) => {
+      const input = document.querySelector('#invitation-link');
+      const value = input ? input.value : '';
+      return value && value !== previous ? value : false;
     },
-    'a new invitation link',
-    timeout,
+    before,
+    { timeout },
   );
+  return handle.jsonValue();
 }
 // The relay an invitation link names. The invitation holds the version, the
 // endpoint ID, the code, and the expiry in 69 bytes, then the relay after its
@@ -576,10 +604,11 @@ async function probe(origin) {
     await button(card(admin, first), 'rename').click();
     await admin.locator('#rename-browser').fill('Renamed tablet');
     await button(card(admin, first), 'save').click();
-    await until(
-      () => pairedApps()[0]?.name === 'Renamed tablet',
-      'the CLI to list the new name',
-    );
+    await card(admin, first)
+      .locator('strong')
+      .filter({ hasText: /^Renamed tablet$/ })
+      .waitFor({ timeout: relayWait });
+    assert.equal(pairedApps()[0]?.name, 'Renamed tablet');
     // execFileSync throws when the CLI exits nonzero.
     cli('pair', 'rename', first, 'Signed tablet');
     await refreshAdmin(admin);
@@ -628,10 +657,20 @@ async function probe(origin) {
     assert.deepEqual(pairedIds(), [first]);
     await admin.reload();
     await goSettings(admin, 'pairing');
-    const after = await until(async () => {
-      const app = (await listing(admin)).browsers.find((b) => b.id === first);
-      return app.last_connected_at > before.last_connected_at ? app : false;
-    }, 'the reconnection to be recorded');
+    const afterHandle = await admin.waitForFunction(
+      async ({ id, previous }) => {
+        const response = await fetch('/api/server/iroh/browsers', {
+          headers: { 'X-Albedo-Pairing': '1' },
+        });
+        if (!response.ok) return false;
+        const body = await response.json();
+        const app = body.browsers.find((b) => b.id === id);
+        return app && app.last_connected_at > previous ? app : false;
+      },
+      { id: first, previous: before.last_connected_at },
+      { timeout: relayWait },
+    );
+    const after = await afterHandle.jsonValue();
     assert.equal(after.name, 'Signed tablet');
     await admin.screenshot({ path: join(evidence, 'paired-settings.png') });
     await paired.screenshot({ path: join(evidence, 'reconnected-phone.png') });
@@ -657,10 +696,15 @@ async function probe(origin) {
     await shots(paired, 'move-connecting');
     await moveNotice(paired, 'moved').waitFor({ timeout: 120_000 });
     await shots(paired, 'move-moved');
-    const moved = await until(async () => {
-      const link = await paired.locator('#invitation-link').inputValue();
-      return link || false;
-    }, 'the invitation through the new relay');
+    const movedHandle = await paired.waitForFunction(
+      () => {
+        const input = document.querySelector('#invitation-link');
+        return input?.value || false;
+      },
+      null,
+      { timeout: relayWait },
+    );
+    const moved = await movedHandle.jsonValue();
     assert.equal(invitedRelay(moved), otherRelay);
     assert.equal((await listing(admin)).relay, otherRelay);
     assert.deepEqual(await savedPairing(paired), {
@@ -674,9 +718,11 @@ async function probe(origin) {
     // A reset measures again. This measurement answers a relay other than
     // the first choice, so a daemon that restored that choice fails here.
     await goSettings(paired, 'pairing');
-    await until(
-      async () => (await relayField.inputValue()) === otherRelay,
-      'the form to show the new relay',
+    await paired.waitForFunction(
+      (expected) =>
+        document.querySelector('#pairing-relay')?.value === expected,
+      otherRelay,
+      { timeout: relayWait },
     );
     measureNext(resetRelay);
     await relayField.fill('');
@@ -748,11 +794,7 @@ async function probe(origin) {
     await shots(paired, 'move-lost');
     relays.show(baseRelay);
     await refreshAdmin(paired).catch(() => {});
-    await until(
-      async () => (await banner(paired).count()) === 0,
-      'the page to reconnect',
-      90_000,
-    );
+    await banner(paired).waitFor({ state: 'detached', timeout: 90_000 });
     assert.equal((await listing(admin)).relay, baseRelay);
     assert.deepEqual(await savedPairing(paired), {
       relay: baseRelay,
@@ -776,45 +818,58 @@ async function probe(origin) {
       relays.hide(otherRelay);
       relays.cut(otherRelay);
     }
-    const ending = await until(
-      async () =>
-        ((await settingsPhase(paired, 'unknown').count()) && 'unknown') ||
-        ((await moveNotice(paired, 'moved').count()) && 'moved'),
-      'the confirmation to end',
-      120_000,
-    );
+    const endState = paired
+      .locator('[data-phase="unknown"], [data-move="moved"]')
+      .first();
+    await endState.waitFor({ timeout: 120_000 });
+    const ending =
+      (await endState.getAttribute('data-phase')) === 'unknown'
+        ? 'unknown'
+        : 'moved';
     if (ending === 'unknown') await shots(paired, 'move-unknown');
     relays.show(otherRelay);
-    const settled = await until(
+    const settledHandle = await paired.waitForFunction(
       async () => {
-        const saved = await savedPairing(paired);
-        return saved.moving === null ? saved : false;
+        const id = localStorage.getItem('albedo.iroh.signer');
+        if (!id) return false;
+        const db = await new Promise((resolve, reject) => {
+          const open = indexedDB.open('albedo.pairing', 1);
+          open.onsuccess = () => resolve(open.result);
+          open.onerror = () => reject(open.error);
+        });
+        const item = await new Promise((resolve, reject) => {
+          const get = db.transaction('signers').objectStore('signers').get(id);
+          get.onsuccess = () => resolve(get.result);
+          get.onerror = () => reject(get.error);
+        });
+        db.close();
+        if (!item || item.moving) return false;
+        return { relay: JSON.parse(item.host).relay, moving: null };
       },
-      'the browser to settle the move',
-      180_000,
+      null,
+      { timeout: 180_000 },
     );
+    const settled = await settledHandle.jsonValue();
     const inUse = (await listing(admin)).relay;
     assert.equal(settled.relay, inUse);
-    await until(
-      async () => (await banner(paired).count()) === 0,
-      'the page to reconnect',
-      90_000,
-    );
+    await banner(paired).waitFor({ state: 'detached', timeout: 90_000 });
     // The screen ends its own wait for the answer before it takes edits.
-    await until(
-      async () =>
-        (await settingsPhase(paired, 'unknown').count()) === 0 &&
-        (await relayField.isEnabled()),
-      'the settings to end their wait',
-      120_000,
-    );
+    await settingsPhase(paired, 'unknown').waitFor({
+      state: 'detached',
+      timeout: 120_000,
+    });
+    await paired
+      .locator('#pairing-relay:enabled')
+      .waitFor({ timeout: 120_000 });
     // Open the settings afresh, so the edits below start from the addresses
     // in use.
     await paired.keyboard.press('Escape');
     await goSettings(paired, 'pairing');
-    await until(
-      async () => (await relayField.inputValue()) === inUse,
-      'the settings to show the relay in use',
+    await paired.waitForFunction(
+      (expected) =>
+        document.querySelector('#pairing-relay')?.value === expected,
+      inUse,
+      { timeout: relayWait },
     );
     step(
       `A confirmation cut off ended as ${ending}, and the browser settled on the relay in use (${inUse === otherRelay ? 'moved' : 'unchanged'}).`,

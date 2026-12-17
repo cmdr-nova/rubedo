@@ -206,20 +206,53 @@ async def check_history_arriving(ui: Review, *, rounds: int = 3) -> None:
           .find((row) => row.textContent.includes('a brisk chat'))
           .querySelector('button[aria-label="open full screen"]').click()"""
     )
-    await asyncio.sleep(2.5)
+    await ui.wait_js(
+        f"""() => {{
+          const view = {SCROLLER};
+          return (
+            !!view
+            && view.scrollTop > 0
+            && !!view.querySelector('.thread:not(.waiting)')
+            && !!document.querySelector('.board-view .window-slot[data-type=session]')
+          );
+        }}""",
+        limit=15.0,
+        label="brisk chat ready",
+    )
+    await ui.frames(2)
     session = (await ui.windows())[0]["id"].removeprefix("session:")
     for _ in range(8):
-        await ui.js(f"() => {{ {SCROLLER}.scrollTop = 0; }}")
-        await asyncio.sleep(1)
+        if not await ui.js(f"() => !!{SCROLLER}.querySelector('.quiet')"):
+            break
+        before_height = await ui.js(f"() => {SCROLLER}.scrollHeight")
+        await ui.js(
+            f"() => {{ const view = {SCROLLER}; view.scrollTop = 0;"
+            " view.dispatchEvent(new Event('scroll')); }"
+        )
+        await ui.wait_js(
+            f"(before) => {{ const view = {SCROLLER};"
+            " return !view.querySelector('.quiet') || view.scrollHeight > before; }",
+            before_height,
+            limit=10.0,
+            label="older transcript page",
+        )
+        await ui.frames(2)
     await ui.js(TORN)
     daemon = Daemon(ui.home, ui.env)
     daemon.connect()
     results = []
     for _ in range(rounds):
         await ui.js(
-            f"() => {{ const view = {SCROLLER}; view.scrollTop = view.scrollHeight; }}"
+            f"() => {{ const view = {SCROLLER}; view.scrollTop = view.scrollHeight;"
+            " view.dispatchEvent(new Event('scroll')); }"
         )
-        await asyncio.sleep(1.2)
+        await ui.wait_js(
+            f"() => {{ const view = {SCROLLER};"
+            " return view.scrollHeight - view.scrollTop - view.clientHeight <= 2; }",
+            limit=10.0,
+            label="scroll to transcript end",
+        )
+        await ui.frames(6)
         await ui.js("() => { window.__torn = []; }")
         done = asyncio.Event()
         replying = asyncio.create_task(reply(daemon, session, done))
@@ -227,7 +260,12 @@ async def check_history_arriving(ui: Review, *, rounds: int = 3) -> None:
             await ui.wheel(750, 415, 0, -120, wait=0.08)
         done.set()
         await replying
-        await asyncio.sleep(0.8)
+        await ui.wait_js(
+            "() => !document.querySelector('button[aria-label=\"stop this turn\"]')",
+            limit=10.0,
+            label="arriving reply turn idle",
+        )
+        await ui.frames(6)
         results.append(await ui.js("() => window.__torn"))
     assert not any(results), results
 

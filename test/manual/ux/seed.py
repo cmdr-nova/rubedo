@@ -15,11 +15,9 @@ copies for each review run).
 import argparse
 import json
 import os
-import secrets
 import shutil
 import subprocess
 import sys
-import time
 import urllib.error
 import urllib.request
 import uuid
@@ -31,6 +29,7 @@ from lifecycle_support import acquire_base, reap
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import subproc
+from wait import poll_until
 
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
@@ -206,8 +205,7 @@ CHATS = [
 
 def operation_id() -> str:
     """A UUIDv7, the identity the daemon wants for a new session or input."""
-    bits = (int(time.time() * 1000) << 80) | (7 << 76) | secrets.randbits(76)
-    return str(uuid.UUID(int=(bits & ~(3 << 62)) | (2 << 62)))
+    return str(uuid.uuid7())
 
 
 def sh(*argv: str | Path, **kwargs: Any) -> str:
@@ -301,21 +299,20 @@ class Daemon:
             f"/sessions/{session}/inputs/{operation_id()}",
             {"kind": "message", "text": message},
         )
-        deadline = time.monotonic() + 60
-        while time.monotonic() < deadline:
+
+        def settled() -> bool:
             try:
                 snapshot, _ = self.api("GET", f"/sessions/{session}?tail=0")
             except urllib.error.HTTPError as failure:
                 if failure.code != 503:
                     raise
-            else:
-                if (
-                    snapshot["status"]["phase"] == "idle"
-                    and not snapshot["pending_inputs"]
-                ):
-                    return
-            time.sleep(0.2)
-        raise SystemExit(f"{session} did not settle after {message!r}")
+                return False
+            return (
+                snapshot["status"]["phase"] == "idle" and not snapshot["pending_inputs"]
+            )
+
+        if not poll_until(settled, 60.0, interval=0.2):
+            raise SystemExit(f"{session} did not settle after {message!r}")
 
     def name(self, session: str, name: str) -> None:
         _, headers = self.api("GET", f"/sessions/{session}/configuration")

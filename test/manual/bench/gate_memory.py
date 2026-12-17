@@ -15,8 +15,9 @@ import threading
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import subproc
+from wait import MonotonicClock, Stopwatch
 
 STAT_KEYS = (
     "anon",
@@ -196,12 +197,12 @@ def processes(
     return totals, detail
 
 
-def main() -> int:
+def main(clock: MonotonicClock = time) -> int:
     out = Path(sys.argv[1])
     command = sys.argv[sys.argv.index("--") + 1 :]
     out.mkdir(parents=True, exist_ok=True)
     group = cgroup()
-    start = time.monotonic()
+    timer = Stopwatch(clock)
     with (
         (out / "output.log").open("w") as log,
         (out / "samples.jsonl").open("w") as samples,
@@ -213,7 +214,7 @@ def main() -> int:
         def pump() -> None:
             assert child.stdout
             for line in child.stdout:
-                stamp = f"[{time.monotonic() - start:7.1f}] "
+                stamp = f"[{timer.elapsed():7.1f}] "
                 log.write(stamp + line)
                 log.flush()
                 sys.stdout.write(stamp + line)
@@ -223,17 +224,18 @@ def main() -> int:
         reader.start()
         tick = 0
         while child.poll() is None:
-            record: dict[str, object] = {"t": round(time.monotonic() - start, 1)}
+            record: dict[str, object] = {"t": round(timer.elapsed(), 1)}
             record.update(memory_stat(group))
             if tick % 3 == 0:
                 record["procs"], record["detail"] = processes(with_pss=tick % 6 == 0)
             samples.write(json.dumps(record) + "\n")
             samples.flush()
             tick += 1
-            time.sleep(1)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                child.wait(timeout=1.0)
         reader.join(timeout=10)
         final = memory_stat(group)
-        elapsed = time.monotonic() - start
+        elapsed = timer.elapsed()
         samples.write(
             json.dumps({"t": round(elapsed, 1), "final": True, **final}) + "\n"
         )

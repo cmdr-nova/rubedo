@@ -1,7 +1,7 @@
 """Opt-in mixed runtime admission measurement through the shared daemon harness.
 
-Run with `python3 -m pytest test/manual/admission_measure_test.py`. JSONL samples go to
-ALBEDO_ADMISSION_REPORT (default /tmp/albedo-admission-measure.jsonl).
+Run with `python3 -m pytest test/manual/bench/admission_measure_test.py`. JSONL samples
+go to ALBEDO_ADMISSION_REPORT (default /tmp/albedo-admission-measure.jsonl).
 """
 
 import json

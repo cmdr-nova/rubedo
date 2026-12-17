@@ -19,7 +19,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
 import subproc
-from manual.agent_density import linux_home, processes
+from manual.bench.agent_density import linux_home, processes
 from scenario_support.inspect_support import Inspection, inspection_node
 
 

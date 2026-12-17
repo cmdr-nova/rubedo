@@ -1,7 +1,7 @@
 """Measure one kernel's resident memory at boot and under scaled workloads.
 
 Run in nix develop:
-  python test/manual/kernel_memory_benchmark.py \
+  python test/manual/bench/kernel_memory_benchmark.py \
     [--scale 1 10] [--output /tmp/kernel-memory.json]
 
 Boots the kernel over stdio with the daemon's default module list, samples RSS
@@ -19,16 +19,17 @@ import struct
 import subprocess
 import sys
 import tempfile
-import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "test"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "test"))
 import scratch
 import subproc
+from manual.bench.timing import measure_seconds, wait_window
+from wait import Deadline
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 KERNEL = ROOT / "python" / "albedo_kernel.py"  # --kernel-dir points elsewhere
 
 scratch.claim("kernel-memory")
@@ -140,12 +141,15 @@ class Kernel:
     def wait_for(
         self, predicate: Callable[[dict[str, Any]], Any], timeout: float = 120.0
     ) -> dict[str, Any]:
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+        deadline = Deadline(timeout)
+        while True:
             for index, frame in enumerate(self.buffered):
                 if predicate(frame):
                     return self.buffered.pop(index)
-            frame = self.recv(max(0.05, deadline - time.monotonic()))
+            remaining = deadline.remaining()
+            if not remaining:
+                break
+            frame = self.recv(max(0.05, remaining))
             if frame is None:
                 continue
             if frame.get("type") == "call":
@@ -258,10 +262,10 @@ def main() -> None:
     }
     workspace = tempfile.mkdtemp(prefix="albedo-kernel-bench-")
     kernel = Kernel(MODULES, workspace, kernel_path)
-    started = time.perf_counter()
-    kernel.wait_for(lambda f: f.get("type") == "ready")
-    boot_seconds = time.perf_counter() - started
-    time.sleep(0.2)
+    _, boot_seconds = measure_seconds(
+        lambda: kernel.wait_for(lambda f: f.get("type") == "ready")
+    )
+    wait_window(0.2)
     boot_rss = rss_kib(kernel.process.pid)
     boot_accounting = kernel.accounting()
     report["boot"] = {
@@ -277,11 +281,11 @@ def main() -> None:
         for scale in args.scale:
             fresh = Kernel(MODULES, workspace, kernel_path)
             fresh.wait_for(lambda f: f.get("type") == "ready")
-            time.sleep(0.1)
+            wait_window(0.1)
             before = rss_kib(fresh.process.pid)
-            started = time.perf_counter()
-            workload(fresh, scale, workspace)
-            seconds = time.perf_counter() - started
+            _, seconds = measure_seconds(
+                lambda fn=workload, k=fresh, s=scale: fn(k, s, workspace)
+            )
             after = rss_kib(fresh.process.pid)
             accounting = fresh.accounting()
             settled = rss_kib(fresh.process.pid)

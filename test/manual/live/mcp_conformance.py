@@ -8,10 +8,10 @@ command: `client <url>` starts a BEAM running
 `albedo_ext_mcp/conformance_client` in a fresh ALBEDO_HOME under a scratch
 directory, which is removed at the end.
 
-    python3 test/manual/mcp_conformance.py --requirements 2026-07-28
-    python3 test/manual/mcp_conformance.py --scenario tools_call \
+    python3 test/manual/live/mcp_conformance.py --requirements 2026-07-28
+    python3 test/manual/live/mcp_conformance.py --scenario tools_call \
         --scenario auth/scope-step-up
-    python3 test/manual/mcp_conformance.py --scenario initialize \
+    python3 test/manual/live/mcp_conformance.py --scenario initialize \
         --spec-version 2025-11-25
 
 Every scenario is judged against mcp_conformance_baseline.yml, the known
@@ -39,11 +39,11 @@ import textwrap
 from dataclasses import dataclass
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "test"))
 import subproc
 
 SUITE = "@modelcontextprotocol/conformance@0.2.0-alpha.12"
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 PACKAGE = ROOT / "extensions" / "mcp"
 ADAPTER = "albedo_ext_mcp@conformance_client"
 HOMES = "ALBEDO_CONFORMANCE_HOMES"

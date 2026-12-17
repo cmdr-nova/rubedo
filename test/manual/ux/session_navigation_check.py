@@ -8,8 +8,6 @@ Run with a disposable UI review from README.md::
 The daemon suite cannot observe which chat the browser puts in front.
 """
 
-import asyncio
-
 import kit
 
 FIRST = ("hello chat", "hi there")
@@ -17,9 +15,7 @@ SECOND = ("markdown, code and tables", "think about where this goes")
 
 
 async def _wait(ui: kit.Review, condition: str, *args: str) -> None:
-    async with asyncio.timeout(10):
-        while not await ui.js(condition, *args):  # noqa: ASYNC110  # polling browser DOM
-            await asyncio.sleep(0.05)
+    await ui.wait_js(condition, *args, limit=10.0, label="navigation condition")
 
 
 async def _tap(ui: kit.Review, selector: str) -> None:

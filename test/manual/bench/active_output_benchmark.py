@@ -1,8 +1,9 @@
 """Compare exported daemons through the real gated-provider E2E harness.
 
 Run in nix develop:
-  python test/manual/active_output_benchmark.py --baseline /tmp/baseline/albedo-daemon \
-      --candidate /tmp/candidate/albedo-daemon --output /tmp/active-output-results.json
+  python test/manual/bench/active_output_benchmark.py \
+      --baseline /tmp/baseline/albedo-daemon --candidate /tmp/candidate/albedo-daemon \
+      --output /tmp/active-output-results.json
 
 Twenty attachments follow one discarded warmup per case, alternating builds.
 HTTP capture and complete reference hydration are timed separately. Throughput
@@ -15,30 +16,25 @@ import contextlib
 import json
 import os
 import platform
-import statistics
 import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "test"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "e2e"))
 import harness
+from manual.bench.timing import (
+    latency_summary,
+    measure_seconds,
+)
 from scenarios.runtime.active_output_test import (
     ActiveOutputProbe,
     PausedOutput,
     active_text,
 )
-
-
-def summary(values: list[float]) -> dict[str, Any]:
-    ordered = sorted(values)
-    return {
-        "samples": len(values),
-        "median_ms": statistics.median(values),
-        "p95_ms": ordered[int((len(ordered) - 1) * 0.95)],
-        "raw_ms": values,
-    }
+from wait import MonotonicClock, Stopwatch
 
 
 class MemorySampler:
@@ -59,17 +55,22 @@ class MemorySampler:
             self.stop.wait(0.005)
 
 
-def capture(app: harness.Albedo, paused: PausedOutput) -> tuple[float, float, bool]:
-    started = time.perf_counter()
+def capture(
+    app: harness.Albedo,
+    paused: PausedOutput,
+    *,
+    clock: MonotonicClock = time,
+) -> tuple[float, float, bool]:
+    timer = Stopwatch(clock)
     batch = app.stream_page(paused.session)
-    captured = time.perf_counter()
+    captured_ms = timer.elapsed_ms()
     descriptors = batch["snapshot"].get("active_output", [])
     restored = {item["kind"]: active_text(app, item) for item in descriptors}
-    complete = time.perf_counter()
+    complete_ms = timer.elapsed_ms()
     available = restored.get("text") == paused.prefix and (
         not paused.thinking or restored.get("thinking") == paused.thinking
     )
-    return ((captured - started) * 1000, (complete - started) * 1000, available)
+    return (captured_ms, complete_ms, available)
 
 
 def delete_session(app: harness.Albedo, session: str) -> None:
@@ -132,25 +133,31 @@ def _sample_attachments(
     other_sessions: dict[str, str],
     builds: dict[str, dict[str, Any]],
     samples: int,
+    *,
+    clock: MonotonicClock = time,
 ) -> None:
     for index in range(samples):
         order = (
             ("baseline", "candidate") if index % 2 == 0 else ("candidate", "baseline")
         )
         for label in order:
-            capture_ms, hydrated_ms, restored = capture(apps[label], paused[label])
+            capture_ms, hydrated_ms, restored = capture(
+                apps[label], paused[label], clock=clock
+            )
             measurements = builds[label]
             measurements["capture_ms"].append(capture_ms)
             measurements["hydrated_ms"].append(hydrated_ms)
             measurements["restored"].append(restored)
-            started = time.perf_counter()
-            with apps[label].api(
-                f"/sessions/{other_sessions[label]}?tail=0"
-            ) as response:
-                json.load(response)
-            measurements["unrelated_session_ms"].append(
-                (time.perf_counter() - started) * 1000
-            )
+
+            def read_unrelated(current_label: str = label) -> None:
+                with apps[current_label].api(
+                    f"/sessions/{other_sessions[current_label]}?tail=0"
+                ) as response:
+                    json.load(response)
+
+            _, seconds = measure_seconds(read_unrelated, clock=clock)
+            unrelated_ms = seconds * 1000
+            measurements["unrelated_session_ms"].append(unrelated_ms)
 
 
 def _measure_throughput(
@@ -160,7 +167,10 @@ def _measure_throughput(
     thinking: str,
     trials: int,
     outputs: list[PausedOutput],
+    *,
+    clock: MonotonicClock = time,
 ) -> None:
+    timer = Stopwatch(clock)
     for trial in range(trials):
         order = (
             ("baseline", "candidate") if trial % 2 == 0 else ("candidate", "baseline")
@@ -168,7 +178,7 @@ def _measure_throughput(
         for label in order:
             app = apps[label]
             output = PausedOutput(
-                app, app.provider, chunks, thinking, clock=time.perf_counter
+                app, app.provider, chunks, thinking, clock=timer.elapsed
             )
             outputs.append(output)
             assert output.prefix_at is not None and output.first_text_at is not None
@@ -178,7 +188,7 @@ def _measure_throughput(
             output.finish()
             delete_session(app, output.session)
     for measurements in builds.values():
-        measurements["responsive_delivery"] = summary(
+        measurements["responsive_delivery"] = latency_summary(
             measurements.pop("responsive_delivery_ms")
         )
 
@@ -209,9 +219,9 @@ def _run_case(
         }
     _sample_attachments(apps, paused, other_sessions, builds, args.samples)
     for label, measurements in builds.items():
-        measurements["capture"] = summary(measurements.pop("capture_ms"))
-        measurements["hydrated"] = summary(measurements.pop("hydrated_ms"))
-        measurements["unrelated_session"] = summary(
+        measurements["capture"] = latency_summary(measurements.pop("capture_ms"))
+        measurements["hydrated"] = latency_summary(measurements.pop("hydrated_ms"))
+        measurements["unrelated_session"] = latency_summary(
             measurements.pop("unrelated_session_ms")
         )
         measurements["all_attachments_restored"] = all(measurements.pop("restored"))

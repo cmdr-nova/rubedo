@@ -19,7 +19,7 @@
 // registration or unknown manager state, no mutation after the file or the
 // loaded definition changed under the command, the expected verdict for the
 // world, and a faulted command that a plain retry completes. A real launchd
-// is exercised only by the manual test/manual/service_darwin.py.
+// is exercised only by the manual test/manual/services/service_darwin.py.
 package entrypoint
 
 import (

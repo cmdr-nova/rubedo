@@ -5,12 +5,12 @@ import fcntl
 import os
 import signal
 import sys
-import time
 from pathlib import Path
 from typing import BinaryIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import subproc
+from wait import poll_until
 
 
 def acquire_base(base: Path, *, exclusive: bool) -> BinaryIO:
@@ -54,9 +54,12 @@ def reap(home: Path) -> list[str]:
     for line in processes(home):
         with contextlib.suppress(ProcessLookupError):
             os.kill(int(line.split()[0]), signal.SIGTERM)
-    deadline = time.monotonic() + 5
-    while True:
+    remaining: list[str] = []
+
+    def all_gone() -> bool:
+        nonlocal remaining
         remaining = processes(home)
-        if not remaining or time.monotonic() >= deadline:
-            return remaining
-        time.sleep(0.05)
+        return not remaining
+
+    poll_until(all_gone, 5.0, interval=0.05)
+    return remaining

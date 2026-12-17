@@ -1,6 +1,6 @@
 """Measure private-daemon agent density and first-cell latency, without a real model.
 
-Run with nix develop -c python3 test/manual/agent_density.py --agents 50
+Run with nix develop -c python3 test/manual/bench/agent_density.py --agents 50
 --output /tmp/density/baseline-50.json. ALBEDO_TEST_DAEMON may name a snapshot.
 The default keeps kernels resident; --idle-seconds and --settle test reaping.
 """
@@ -9,7 +9,6 @@ import argparse
 import collections
 import ctypes
 import json
-import math
 import os
 import platform
 import sqlite3
@@ -22,11 +21,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "test"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "e2e"))
 import harness
 import subproc
 from harness import ROOT, Albedo, Daemon, Provider, python, text
+from manual.bench.timing import (
+    SleepClock,
+    percentile,
+    wait_window,
+)
 from scenario_support.inspect_support import Inspection
+from wait import MonotonicClock, Stopwatch, poll_until
 
 DEFINE = """import fractions
 answer = 7
@@ -220,7 +226,13 @@ def cpu_spent(
 
 
 def measure(
-    app: Albedo, label: str, count: int, baseline: int, window: float = 0.0
+    app: Albedo,
+    label: str,
+    count: int,
+    baseline: int,
+    window: float = 0.0,
+    *,
+    clock: SleepClock = time,
 ) -> dict[str, Any]:
     items = processes(app)
     for item in items:
@@ -240,7 +252,7 @@ def measure(
     }
     if window > 0:
         before = cpu_snapshot(app)
-        time.sleep(window)
+        wait_window(window, clock=clock)
         spent = cpu_spent(before, cpu_snapshot(app))
         total = sum(spent.values())
         result["idle_cpu"] = {
@@ -268,7 +280,7 @@ def measure(
 
 
 class _DensityHarness:
-    def __init__(self, daemon: Daemon) -> None:
+    def __init__(self, daemon: Daemon, *, clock: MonotonicClock = time) -> None:
         self.release_model = threading.Event()
         self.condition = threading.Condition()
         self.finished: dict[str, float] = {}
@@ -276,6 +288,7 @@ class _DensityHarness:
         self.failures: list[str] = []
         self.recipient = ""
         self.gate = daemon.root / "cell-gate"
+        self.timer = Stopwatch(clock)
 
     def script(self, request: dict[str, Any]) -> Any:
         # Notes (a restored namespace, hook context) arrive as their own user
@@ -298,7 +311,7 @@ class _DensityHarness:
         if prompt.startswith("recall:") and "DENSITY_OK" not in output:
             self.failures.append(f"namespace round-trip failed: {prompt}: {output}")
         with self.condition:
-            self.finished[prompt] = time.perf_counter()
+            self.finished[prompt] = self.timer.elapsed()
             self.condition.notify_all()
         return text("ok")
 
@@ -398,11 +411,13 @@ def _measure_recall_samples(
     state: _DensityHarness,
     samples: int,
     settle: float,
+    *,
+    clock: SleepClock = time,
 ) -> dict[str, Any]:
     latencies = []
     for index in range(samples):
         prompt = f"recall:{index}"
-        started = time.perf_counter()
+        started = state.timer.elapsed()
         app.prompt(sessions[index % len(sessions)], prompt).close()
         with state.condition:
             if not state.condition.wait_for(
@@ -411,12 +426,12 @@ def _measure_recall_samples(
                 raise AssertionError("first cell result timed out")
             latencies.append((state.finished[prompt] - started) * 1000)
         app.idle(sessions[index % len(sessions)])
-        time.sleep(settle)
+        wait_window(settle, clock=clock)
     ordered = sorted(latencies)
     return {
         "samples": latencies,
-        "p50": ordered[math.ceil(len(ordered) * 0.5) - 1],
-        "p95": ordered[math.ceil(len(ordered) * 0.95) - 1],
+        "p50": percentile(ordered, 0.5),
+        "p95": percentile(ordered, 0.95),
     }
 
 
@@ -427,12 +442,12 @@ def _measure_burst(
     burst_count: int,
 ) -> dict[str, Any]:
     prompts = [f"recall:burst{i}" for i in range(burst_count)]
-    started = time.perf_counter()
+    started = state.timer.elapsed()
     submitted = {}
     for index, prompt in enumerate(prompts):
-        submitted[prompt] = time.perf_counter()
+        submitted[prompt] = state.timer.elapsed()
         app.prompt(sessions[index % len(sessions)], prompt).close()
-    submit_ms = (time.perf_counter() - started) * 1000
+    submit_ms = (state.timer.elapsed() - started) * 1000
     with state.condition:
         if not state.condition.wait_for(
             lambda: all(p in state.finished for p in prompts), timeout=180
@@ -445,27 +460,24 @@ def _measure_burst(
     return {
         "agents": burst_count,
         "p50": burst[len(burst) // 2],
-        "p95": burst[math.ceil(len(burst) * 0.95) - 1],
+        "p95": percentile(burst, 0.95),
         "max": burst[-1],
         "submit_ms": submit_ms,
         "own_p50": own[len(own) // 2],
-        "own_p95": own[math.ceil(len(own) * 0.95) - 1],
+        "own_p95": percentile(own, 0.95),
     }
 
 
 def _wait_for_cleanup(daemon: Daemon) -> list[str]:
-    deadline = time.monotonic() + 10
-    while True:
+    def remaining() -> list[str]:
         leftovers = subproc.check_output(
             ["ps", "-axo", "pid=,command="],
             text=True,
         )
-        remaining = [
-            line for line in leftovers.splitlines() if str(daemon.home) in line
-        ]
-        if not remaining or time.monotonic() >= deadline:
-            return remaining
-        time.sleep(0.05)
+        return [line for line in leftovers.splitlines() if str(daemon.home) in line]
+
+    poll_until(lambda: not remaining(), 10.0, interval=0.05)
+    return remaining()
 
 
 def main() -> None:
@@ -508,7 +520,7 @@ def main() -> None:
             result["empty_daemon_bytes"] = baseline
             if args.idle_window > 0:
                 before = cpu_snapshot(app)
-                time.sleep(args.idle_window)
+                wait_window(args.idle_window)
                 spent = cpu_spent(before, cpu_snapshot(app))
                 result["empty_idle_cpu"] = {
                     "window_s": args.idle_window,
@@ -523,7 +535,7 @@ def main() -> None:
             phase_cpu = result["phase_cpu"] = {}
             before = cpu_snapshot(app)
             _run_turns(app, sessions, "define", workers)
-            time.sleep(args.settle)
+            wait_window(args.settle)
             # A cell in a new session, then whatever release the settle allows.
             _charge_phase(app, phase_cpu, "first_turn_and_release", args.agents, before)
             result["states"].append(
@@ -542,7 +554,7 @@ def main() -> None:
                 _charge_phase(app, phase_cpu, "burst", args.burst, before)
                 print(json.dumps(result["burst_ms"]), flush=True)
             _run_turns(app, sessions, "mail", workers)
-            time.sleep(args.settle)
+            wait_window(args.settle)
             result["states"].append(
                 measure(app, "waiting_mail", args.agents, baseline, args.idle_window)
             )
@@ -553,7 +565,7 @@ def main() -> None:
                     lambda: len(state.held) == args.agents, timeout=180
                 ):
                     raise AssertionError(f"only {len(state.held)} model waits admitted")
-            time.sleep(args.settle)
+            wait_window(args.settle)
             result["states"].append(
                 measure(app, "waiting_model", args.agents, baseline, args.idle_window)
             )

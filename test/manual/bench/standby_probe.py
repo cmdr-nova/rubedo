@@ -1,7 +1,7 @@
 """Time `albedo daemon` (CLI exec to a ready, attached daemon) on a fresh
 home, cold and through a standby, interleaved.
 
-nix develop -c python3 test/manual/standby_probe.py \
+nix develop -c python3 test/manual/bench/standby_probe.py \
     <snapshot-launcher> <cli> <output.json> [repetitions]
 
 Every daemon and standby is private to the run (its own homes and
@@ -19,12 +19,23 @@ import tempfile
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import subproc
+from manual.bench.timing import (
+    measure_seconds,
+    wait_window,
+)
+from wait import MonotonicClock, poll_until
 
 
 def _boot_daemon(
-    cli: str, root: Path, base: dict[str, str], name: str, **extra: str
+    cli: str,
+    root: Path,
+    base: dict[str, str],
+    name: str,
+    *,
+    clock: MonotonicClock = time,
+    **extra: str,
 ) -> tuple[float, int, dict[str, str]]:
     home = root / name
     home.mkdir()
@@ -38,9 +49,13 @@ def _boot_daemon(
         encoding="utf-8",
     )
     env = dict(base, ALBEDO_HOME=str(home), **extra)
-    started = time.monotonic()
-    subproc.run([cli, "daemon"], env=env, check=True, capture_output=True, timeout=60)
-    elapsed = time.monotonic() - started
+
+    def boot() -> None:
+        subproc.run(
+            [cli, "daemon"], env=env, check=True, capture_output=True, timeout=60
+        )
+
+    _, elapsed = measure_seconds(boot, clock=clock)
     pid = json.loads((home / "daemon.json").read_text(encoding="utf-8"))["pid"]
     return elapsed * 1000, pid, env
 
@@ -56,8 +71,7 @@ def _stop_daemon(cli: str, env: dict[str, str]) -> None:
 
 
 def _wait_for_standby(standbys: Path, timeout: float = 30) -> int:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    def ready_pid() -> int | None:
         for path in standbys.glob("*.json"):
             try:
                 record = json.loads(path.read_text(encoding="utf-8"))
@@ -65,9 +79,13 @@ def _wait_for_standby(standbys: Path, timeout: float = 30) -> int:
             except OSError, ValueError, KeyError:
                 continue
             if Path(record["socket"]).exists():
-                return record["pid"]
-        time.sleep(0.02)
-    raise SystemExit("no standby came up")
+                return int(record["pid"])
+        return None
+
+    pid = poll_until(ready_pid, timeout, interval=0.02)
+    if pid is None:
+        raise SystemExit("no standby came up")
+    return pid
 
 
 def _cleanup_standbys(standbys: Path, root: Path) -> None:
@@ -109,7 +127,7 @@ def main() -> None:
             waiting = _wait_for_standby(standbys)
             # The standby has nothing left to load once it listens; settle the
             # machine the way an idle laptop would be.
-            time.sleep(0.5)
+            wait_window(0.5)
             elapsed, pid, env = _boot_daemon(cli, root, base, f"standby-{n}")
             if pid != waiting:
                 raise SystemExit(f"boot {n} did not take the standby")

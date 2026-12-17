@@ -1,6 +1,6 @@
 """A local streaming model server for transport benchmarks.
 
-Run explicitly: python3 test/manual/mock_openai_server.py [port] [cert key]
+Run explicitly: python3 test/manual/bench/mock_openai_server.py [port] [cert key]
 The base URL picks the stream: http://127.0.0.1:PORT/<rate>/<tokens>[/<option>...]/v1
 streams <tokens> deltas at <rate> per second (0 for as fast as the socket
 takes them), one SSE event per write, over HTTP/1.1 chunked encoding on
@@ -21,9 +21,12 @@ import json
 import random
 import ssl
 import sys
-import time
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from manual.bench.timing import StreamPacer
 
 WORDS = [
     "the",
@@ -344,16 +347,11 @@ async def stream(writer: asyncio.StreamWriter, path: str) -> None:
     )
     writer.write(head.encode())
     sent = timings[name] = []
-    interval = 1 / rate if rate > 0 else 0.0
     # A random phase, so parallel streams do not all send in the same instant.
-    started = time.monotonic() + random.random() * interval
+    pacer = StreamPacer(rate, random.random())
     for is_delta, event in wire(*plan(count, share)):
-        if is_delta and interval:
-            delay = started + len(sent) * interval - time.monotonic()
-            if delay > 0:
-                await asyncio.sleep(delay)
         if is_delta:
-            sent.append(time.time_ns())
+            sent.append(await pacer.pace_and_stamp())
         writer.write(chunked(event))
         await writer.drain()
     writer.write(b"0\r\n\r\n")

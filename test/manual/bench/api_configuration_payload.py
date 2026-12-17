@@ -1,7 +1,7 @@
 """Compare a narrow edit with the full snapshot formerly embedded in its reply.
 
 Run with a prebuilt ALBEDO_TEST_DAEMON and CLI, using nix develop:
-python3 -m pytest test/manual/api_configuration_payload.py
+python3 -m pytest test/manual/bench/api_configuration_payload.py
 The measurement is written to /tmp/albedo-api-configuration-payload.json.
 
 The full snapshot is a lower bound on the former envelope, not a timed baseline.
@@ -12,7 +12,7 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "e2e"))
 from harness import Albedo, Provider, text
 
 

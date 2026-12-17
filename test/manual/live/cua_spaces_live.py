@@ -1,6 +1,6 @@
 """Check cua.spaces against a real computer's cua-spacesd.
 
-    CUA_ENV_TOKEN=<host token> python3 test/manual/cua_spaces_live.py 100.64.0.16:3211
+    CUA_ENV_TOKEN=<token> python3 test/manual/live/cua_spaces_live.py 100.64.0.16:3211
     CUA_SPACE_TOKEN=<space token> ... --space fast-deer --port 57355
     ... --lifecycle
 
@@ -15,13 +15,14 @@ import argparse
 import asyncio
 import os
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "test"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "python"))
 from albedo_plugins import cua_spaces as spaces
 from albedo_plugins.cua import cua
+from wait import Stopwatch
 
 
 async def drive(space: Any, label: str) -> None:
@@ -61,11 +62,11 @@ async def main() -> None:
         token = os.environ["CUA_SPACE_TOKEN"]
         await drive(computer.space(args.space, port=args.port, token=token), args.space)
     if args.lifecycle:
-        started = time.monotonic()
+        timer = Stopwatch()
         box = await computer.create(
             f"cua-live-{os.urandom(3).hex()}", cpus=1, memory_mb=1024
         )
-        print("created", box.id, f"{time.monotonic() - started:.1f}s")
+        print("created", box.id, f"{timer.elapsed():.1f}s")
         try:
             await drive(box, "throwaway")
             click = await box.click(10, 10)
