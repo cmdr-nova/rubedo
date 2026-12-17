@@ -210,6 +210,96 @@ class _ReadWindow:
         self.line_chars = 0
         self.fragments.clear()
 
+    def _scan_chunk(self, text: str, end_line: int | None) -> int | None:
+        separator_count = _count_line_separators(text)
+        window_complete = self.stopped_line is not None or (
+            self.last_line is not None and self.number > self.last_line
+        )
+        if not separator_count:
+            self.extend(text, 0, len(text))
+            return None
+        if window_complete or self.number + separator_count < self.start_line:
+            self.number += separator_count
+            if end_line is not None and self.number > end_line:
+                return end_line
+            # Skipped lines need only an unfinished-line flag for EOF.
+            # A requested line begins after a separator resets this state.
+            self.line_chars = int(text[-1] not in LINE_SEPARATORS)
+            return None
+        position = 0
+        for boundary in LINE_BOUNDARIES.finditer(text):
+            self.extend(text, position, boundary.start())
+            self.finish_line()
+            if end_line is not None and self.number > end_line:
+                return end_line
+            position = boundary.end()
+        self.extend(text, position, len(text))
+        return None
+
+    def _scan_ascii_lines(self, text: str) -> int:
+        lines = text.splitlines()
+        total = len(lines)
+        last = total if self.last_line is None else min(total, self.last_line)
+        self.lines = lines[self.start_line - 1 : last]
+        return total
+
+    def _scan_stream(
+        self,
+        source: BufferedReader,
+        end_line: int | None,
+        *,
+        first_chunk: bytes,
+        first_text: str,
+        at_eof: bool,
+    ) -> int:
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        text = first_text if at_eof else decoder.decode(first_chunk)
+        skip_lf = False
+        while True:
+            if skip_lf and text.startswith("\n"):
+                text = text[1:]
+            reached = self._scan_chunk(text, end_line)
+            if reached is not None:
+                return reached
+            skip_lf = text.endswith("\r")
+            if at_eof:
+                if self.line_chars:
+                    self.finish_line()
+                return self.number - 1
+            chunk = source.read(READ_CHUNK_BYTES)
+            at_eof = not chunk
+            text = decoder.decode(chunk, final=at_eof)
+
+    def scan_read(self, source: BufferedReader, end_line: int | None) -> int:
+        chunk = source.read(READ_CHUNK_BYTES)
+        at_eof = len(chunk) < READ_CHUNK_BYTES or not source.peek(1)
+        text = chunk.decode("utf-8", errors="replace") if at_eof else ""
+        # Native splitting is cheap for a bounded ASCII file. Unicode uses spans
+        # instead, so dense replacement characters never build a list of substrings.
+        if at_eof and text.isascii():
+            return self._scan_ascii_lines(text)
+        return self._scan_stream(
+            source,
+            end_line,
+            first_chunk=chunk,
+            first_text=text,
+            at_eof=at_eof,
+        )
+
+    def format_numbered_rows(self) -> tuple[list[str], int | None, int]:
+        body: list[str] = []
+        used = 0
+        number = self.stopped_line
+        row_chars = self.stopped_row_chars
+        for current, text in enumerate(self.lines, self.start_line):
+            row = f"{current:>6} | {text}"
+            if used + len(row) + 1 > self.max_chars:
+                number, row_chars = current, len(row)
+                break
+            used += len(row) + 1
+            body.append(row)
+        return body, number, row_chars
+
 
 def _count_line_separators(text: str) -> int:
     if not any(separator in text for separator in LINE_SEPARATORS):
@@ -217,33 +307,6 @@ def _count_line_separators(text: str) -> int:
     return sum(text.count(separator) for separator in LINE_SEPARATORS) - text.count(
         "\r\n"
     )
-
-
-def _scan_chunk(text: str, window: _ReadWindow, end_line: int | None) -> int | None:
-    separator_count = _count_line_separators(text)
-    window_complete = window.stopped_line is not None or (
-        window.last_line is not None and window.number > window.last_line
-    )
-    if not separator_count:
-        window.extend(text, 0, len(text))
-        return None
-    if window_complete or window.number + separator_count < window.start_line:
-        window.number += separator_count
-        if end_line is not None and window.number > end_line:
-            return end_line
-        # Skipped lines need only an unfinished-line flag for EOF.
-        # A requested line begins after a separator resets this state.
-        window.line_chars = int(text[-1] not in LINE_SEPARATORS)
-        return None
-    position = 0
-    for boundary in LINE_BOUNDARIES.finditer(text):
-        window.extend(text, position, boundary.start())
-        window.finish_line()
-        if end_line is not None and window.number > end_line:
-            return end_line
-        position = boundary.end()
-    window.extend(text, position, len(text))
-    return None
 
 
 def _validate_read_args(
@@ -259,79 +322,6 @@ def _validate_read_args(
             "start_line >= 1, end_line >= start_line, limit >= 1 line, "
             "0 < max_chars <= 200000"
         )
-
-
-def _scan_ascii_lines(text: str, window: _ReadWindow) -> int:
-    lines = text.splitlines()
-    total = len(lines)
-    last = total if window.last_line is None else min(total, window.last_line)
-    window.lines = lines[window.start_line - 1 : last]
-    return total
-
-
-def _scan_stream(
-    source: BufferedReader,
-    window: _ReadWindow,
-    end_line: int | None,
-    *,
-    first_chunk: bytes,
-    first_text: str,
-    at_eof: bool,
-) -> int:
-    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-    text = first_text if at_eof else decoder.decode(first_chunk)
-    skip_lf = False
-    while True:
-        if skip_lf and text.startswith("\n"):
-            text = text[1:]
-        reached = _scan_chunk(text, window, end_line)
-        if reached is not None:
-            return reached
-        skip_lf = text.endswith("\r")
-        if at_eof:
-            if window.line_chars:
-                window.finish_line()
-            return window.number - 1
-        chunk = source.read(READ_CHUNK_BYTES)
-        at_eof = not chunk
-        text = decoder.decode(chunk, final=at_eof)
-
-
-def _scan_read(
-    source: BufferedReader, window: _ReadWindow, end_line: int | None
-) -> int:
-    chunk = source.read(READ_CHUNK_BYTES)
-    at_eof = len(chunk) < READ_CHUNK_BYTES or not source.peek(1)
-    text = chunk.decode("utf-8", errors="replace") if at_eof else ""
-    # Native splitting is cheap for a bounded ASCII file. Unicode uses spans
-    # instead, so dense replacement characters never build a list of substrings.
-    if at_eof and text.isascii():
-        return _scan_ascii_lines(text, window)
-    return _scan_stream(
-        source,
-        window,
-        end_line,
-        first_chunk=chunk,
-        first_text=text,
-        at_eof=at_eof,
-    )
-
-
-def _format_numbered_rows(
-    window: _ReadWindow, *, start_line: int, max_chars: int
-) -> tuple[list[str], int | None, int]:
-    body: list[str] = []
-    used = 0
-    number = window.stopped_line
-    row_chars = window.stopped_row_chars
-    for current, text in enumerate(window.lines, start_line):
-        row = f"{current:>6} | {text}"
-        if used + len(row) + 1 > max_chars:
-            number, row_chars = current, len(row)
-            break
-        used += len(row) + 1
-        body.append(row)
-    return body, number, row_chars
 
 
 def _read_truncation_note(
@@ -442,14 +432,12 @@ class Files:
             last = limited_last if last is None else min(last, limited_last)
         window = _ReadWindow(start_line, last, max_chars)
         with target.open("rb") as source:
-            total = _scan_read(source, window, end_line)
+            total = window.scan_read(source, end_line)
         if start_line > total:
             return Text(f"[{path} has {total} lines; nothing at line {start_line}]")
         requested = total if end_line is None else min(end_line, total)
         last = requested if last is None else min(last, requested)
-        body, number, row_chars = _format_numbered_rows(
-            window, start_line=start_line, max_chars=max_chars
-        )
+        body, number, row_chars = window.format_numbered_rows()
         note = _read_truncation_note(
             body_empty=not body,
             number=number,
