@@ -170,6 +170,7 @@ pub fn pool(
       let _expired = credentials.expire(connection.account)
       Nil
     },
+    succeeded: fn(connection) { credentials.lift(connection.account, None) },
   )
 }
 

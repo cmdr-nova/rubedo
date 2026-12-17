@@ -490,7 +490,7 @@ pub fn mark(
     credentials.order(scope, pool, "", identity, limit.meter)
     |> list.filter(fn(value) {
       identity(credentials.value(value)) != used
-      && credentials.until(value, limit.meter) <= now
+      && credentials.ready(value, limit.meter, now)
     })
   let next_label = case next {
     [] -> ""

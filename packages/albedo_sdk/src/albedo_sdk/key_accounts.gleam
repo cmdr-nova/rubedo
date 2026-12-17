@@ -75,6 +75,7 @@ pub fn pool(
       stream(connection.client, request, on_event)
     },
     reject: fn(_) { Nil },
+    succeeded: fn(connection) { lift(connection.account) },
   )
 }
 
@@ -231,9 +232,10 @@ pub fn stored(profile: Profile) -> Result(List(Account), String) {
 /// Choose for a session among a plain profile's candidates, one that names no
 /// account: the saved keys the provider's endpoint policy accepts, then its
 /// environment keys. The user's saved selection among them wins over the rest
-/// of the saved keys, and an account not rate limited wins over a limited
-/// one. The chosen account is remembered for the session, like `select`.
-/// `None` when there are no candidates.
+/// of the saved keys, an account not rate limited wins over a limited one,
+/// and a limit due for another try wins over the other limits. The chosen
+/// account is remembered for the session, like `select`. `None` when there
+/// are no candidates.
 fn choose_unbound(
   saved: List(Account),
   environment: List(Account),
@@ -245,7 +247,11 @@ fn choose_unbound(
   }
   let candidates = list.append(saved, environment)
   let available = list.filter(candidates, fn(account) { !limited(account) })
-  case list.append(available, candidates) {
+  let due =
+    list.filter(candidates, fn(account) {
+      accounts.ready(native_raw(account.native), None, albedo_clock.system_ms())
+    })
+  case list.flatten([available, due, candidates]) {
     [] -> None
     [account, ..] -> {
       remember(account, session)
@@ -331,6 +337,33 @@ pub fn mark_limited(
     account.native,
     lasting,
   )
+}
+
+/// Lift the cooldown this snapshot was selected under, after a request on it
+/// succeeded. A snapshot that was not limited reads and writes nothing, and a
+/// cooldown recorded since, or a changed key, stays.
+fn lift(account: Account) -> Nil {
+  let mark = accounts.mark_of(native_raw(account.native), None)
+  use <- bool.guard(when: mark.until <= albedo_clock.system_ms(), return: Nil)
+  let store = account.profile.store
+  case text_or(account.native, "source", "saved") {
+    Ok("saved") -> {
+      let _lifted =
+        accounts.lift_exact(
+          credential_store.path(account.profile.home),
+          store,
+          saved_hit(
+            identity(account.native),
+            account.key,
+            endpoint_of(account.native),
+          ),
+          mark,
+          None,
+        )
+      Nil
+    }
+    _ -> accounts.lift_note(store, account.identity, mark)
+  }
 }
 
 /// Capture one environment variable as a key account. Return `None` for an
@@ -429,6 +462,7 @@ pub fn environment_values(
             #("_albedo_account_id", dyn(id)),
             #("source", dyn("env")),
             #("limitedUntil", dyn(accounts.noted(store, id))),
+            #("limitedAt", dyn(accounts.noted_at(store, id))),
           ]),
         )
       }
@@ -596,6 +630,7 @@ fn select_profile_values(
             #("source", dyn("inline")),
             #("_albedo_account_id", dyn(id)),
             #("limitedUntil", dyn(accounts.noted(store, id))),
+            #("limitedAt", dyn(accounts.noted_at(store, id))),
           ]),
         ],
         credential_store.Automatic,
@@ -729,6 +764,7 @@ fn environment_native(
               #("_albedo_account_id", dyn(id)),
               #("source", dyn("env")),
               #("limitedUntil", dyn(accounts.noted(store, id))),
+              #("limitedAt", dyn(accounts.noted_at(store, id))),
               #("trimmed_env", dyn(True)),
             ]),
           )
@@ -798,20 +834,29 @@ fn mark_saved_account(
   accounts.mark_exact(
     credential_store.path(home),
     store,
-    fn(value) {
-      case credential_store.object(value) {
-        Ok(value) ->
-          credential_store.text(value, "type") == Ok("key")
-          && credential_store.text(value, "apiKey") == Ok(key)
-          && identity(value) == id
-          && endpoint_of(value) == endpoint
-        Error(_) -> False
-      }
-    },
+    saved_hit(id, key, endpoint),
     until,
     None,
   )
   |> result.replace(Nil)
+}
+
+/// Matches the saved key account with this identity, key and endpoint.
+fn saved_hit(
+  id: Result(String, Nil),
+  key: String,
+  endpoint: Dynamic,
+) -> fn(Dynamic) -> Bool {
+  fn(value) {
+    case credential_store.object(value) {
+      Ok(value) ->
+        credential_store.text(value, "type") == Ok("key")
+        && credential_store.text(value, "apiKey") == Ok(key)
+        && identity(value) == id
+        && endpoint_of(value) == endpoint
+      Error(_) -> False
+    }
+  }
 }
 
 fn mark_env_account(
@@ -888,7 +933,8 @@ fn summary(
   let next = case resolve_values(home, store, profile, keys) {
     Ok(#(values, _)) ->
       list.filter(values, fn(value) {
-        identity(value) != Ok(id) && !accounts.limited(native_raw(value), now)
+        identity(value) != Ok(id)
+        && accounts.ready(native_raw(value), None, now)
       })
     Error(_) -> []
   }

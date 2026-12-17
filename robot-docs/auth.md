@@ -400,6 +400,27 @@ table holds at most one entry per saved account and store. Limited accounts
 follow the ready ones, soonest reset first. The selected flag is not read for a
 list.
 
+A provider can lift a limit before the reset it named, and only a request finds
+out. Each mark records when it was made as `limitedAt` (the registry limits of
+environment and inline keys keep the time beside the end). A limited account
+whose mark is at least `accounts.probe_interval` (ten minutes) old, or has no
+`limitedAt`, is due: it goes before the other limited accounts, and
+`accounts.ready` counts it as room, so a request that hits a limit moves to it
+instead of failing. The interval is when a limited account becomes eligible for
+another try, not a cap on requests: a due account that answers with another
+limit gets a fresh mark, but a session's first request can still go to a freshly
+marked account when every account is limited, and concurrent sessions can pick
+the same due account. `limitedAt` is per account: a meter mark also delays the
+other meters' next try, and a success on another meter lifts nothing until a
+snapshot taken after that mark.
+
+When a request succeeds, `rotation.stream` calls the pool's `succeeded`, which
+calls `credentials.lift` or `key_accounts.lift`. These drop the limit the
+snapshot was selected under for its meter, and the account-wide `limitedUntil`
+with it, unless the account's mark has changed since: another end, or the same
+end recorded again with a newer `limitedAt`. A snapshot that was not limited
+reads and writes nothing.
+
 Every mode, `Automatic` included, leaves out an account that needs sign-in.
 `credentials.refuse` sets `needsSignIn` on the captured saved credential under
 the settings lock when the provider definitively refuses it.
@@ -413,8 +434,8 @@ replaces the record and clears the mark.
 A Claude sign-in's limit comes from two places. First, the
 [quota poller](quota.md)'s `heal` marks the account until the latest reset of a
 window reported at 100 percent, so new sessions pass over it before a request is
-refused. A report with room never clears a mark. Second, a 429 marks it from the
-response headers, which the model stream's
+refused. A report with room never clears a mark; a success on the account does.
+Second, a 429 marks it from the response headers, which the model stream's
 [HTTP pump](../packages/albedo_model_stream/src/albedo_model_stream/http.gleam)
 hands the wire as a `RefusalHeaders` event. `claude/accounts.limit_until` picks
 the reset timestamp (epoch seconds) in this order:

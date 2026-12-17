@@ -546,7 +546,7 @@ pub fn limited(
     credentials.order("codex", bound, "", identity, None)
     |> list.find(fn(value) {
       identity(credentials.value(value)) != identity(credentials.value(stored))
-      && credentials.until(value, None) <= albedo_clock.system_ms()
+      && credentials.ready(value, None, albedo_clock.system_ms())
     })
     |> result.map(fn(value) { describe(credentials.value(value)) })
     |> result.unwrap("")

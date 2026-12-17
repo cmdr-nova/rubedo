@@ -172,6 +172,12 @@ fn resolve(
           stream_connection(context, connection, request, on_event)
         },
         reject: fn(connection) { expire(connection) },
+        succeeded: fn(connection) {
+          case connection.stored {
+            Some(stored) -> credentials.lift(stored, None)
+            None -> Nil
+          }
+        },
       ),
       auth,
       fn(connection, error, _) {

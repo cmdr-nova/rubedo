@@ -400,7 +400,7 @@ pub fn room(
     |> list.any(fn(value) {
       let account = credentials.value(value)
       identity(account) != used
-      && credentials.until(value, None) <= now
+      && credentials.ready(value, None, now)
       && account.access != ""
       && account.refresh != ""
     })
@@ -518,7 +518,8 @@ pub fn encode(account: Account) -> json.Json {
 /// The quota poller's report heals the account's limit mark: a window at 100
 /// percent keeps the account aside until the latest such window resets, so
 /// rotation passes over it before a request hits the limit. A report with
-/// room never clears a mark; marks end on their own.
+/// room never clears a mark; marks end on their own or when a request on the
+/// account succeeds.
 pub fn heal(
   home: String,
   account: String,

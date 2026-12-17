@@ -711,7 +711,7 @@ pub fn limited(
     |> result.unwrap([])
     |> list.find(fn(v) {
       access(credentials.value(v)) != access(credentials.value(account))
-      && credentials.until(v, None) <= albedo_clock.system_ms()
+      && credentials.ready(v, None, albedo_clock.system_ms())
     })
     |> result.map(fn(v) { label(credentials.value(v)) })
     |> result.unwrap("")

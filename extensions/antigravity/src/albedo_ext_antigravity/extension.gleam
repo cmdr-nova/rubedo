@@ -407,6 +407,7 @@ fn profile_pool(
       stream(connection.access, request, on_event)
     },
     reject: fn(access) { accounts.expire(access.account) },
+    succeeded: fn(access) { credentials.lift(access.account, meter) },
   )
 }
 

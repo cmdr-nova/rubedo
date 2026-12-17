@@ -7,6 +7,7 @@ import albedo_ext_antigravity/accounts as antigravity_accounts
 import albedo_ext_antigravity/extension as antigravity
 import albedo_ext_claude/accounts as claude_accounts
 import albedo_ext_claude/extension as claude
+import albedo_ext_codex/accounts as codex_store
 import albedo_ext_codex/extension as codex
 import albedo_ext_codex/wire as codex_wire
 import albedo_ext_openai/extension as openai
@@ -122,6 +123,7 @@ pub fn an_impatient_request_neither_hops_nor_waits_test() -> Nil {
         fn(account) { account },
       ),
       reject: fn(_) { Nil },
+      succeeded: fn(_) { Nil },
     )
   let upstream =
     rotation.upstream(
@@ -580,6 +582,64 @@ pub fn codex_limit_summaries_only_offer_bound_accounts_test() -> Nil {
   scratch.cleanup(root)
 }
 
+/// Every account of the rotation is marked limited, and the provider has
+/// since lifted the later mark early. The request tries the soonest reset,
+/// then moves to the stale mark instead of failing, and the success lifts it.
+pub fn codex_retries_a_stale_limit_and_a_success_lifts_it_test() -> Nil {
+  let #(root, _, home) = scratch.fixture()
+  let soon = albedo_clock.system_ms() + 3_600_000
+  let later = soon + 86_400_000
+  let marked =
+    codex_accounts
+    |> string.replace(
+      "\"accountId\":\"acct-one\",",
+      "\"accountId\":\"acct-one\",\"limitedUntil\":"
+        <> int.to_string(soon)
+        <> ",",
+    )
+    |> string.replace(
+      "\"accountId\":\"acct-two\",",
+      "\"accountId\":\"acct-two\",\"limitedUntil\":"
+        <> int.to_string(later)
+        <> ",",
+    )
+  let _ = scratch.write(home, "creds.json", marked)
+  let _ = scratch.write(home, "config.json", codex_profiles)
+  let body =
+    "{\"error\":{\"type\":\"usage_limit_reached\",\"resets_in_seconds\":3600}}"
+  let tried = process.new_subject()
+  let pool =
+    codex.profile_pool(home, "stale-session", "rotating", fn(client, _, _) {
+      process.send(tried, client.connection.api_key)
+      case client.connection.api_key {
+        "codex-one" -> Error(codex_wire.refusal(429, body))
+        _ -> Ok(types.Turn(None, [], [], None, types.Complete, None, [], None))
+      }
+    })
+  let assert Ok(first) = pool.current()
+  let assert Ok(_) =
+    rotation.stream(
+      pool,
+      first,
+      request(),
+      fn(_) { types.Continue },
+      rotation.Budget(8, 0, no_wait, False),
+      fn(_) { Nil },
+    )
+  drain(tried, []) |> should.equal(["codex-one", "codex-two"])
+  let assert Ok(next) = pool.current()
+  next.client.connection.api_key |> should.equal("codex-two")
+  credentials.until(next.stored, None) |> should.equal(0)
+  // The account that answered 429 again carries a fresh mark, so the next
+  // request does not try it again before its reset or the probe interval.
+  let assert Ok(stored) =
+    credentials.accounts(home, "openai-codex", codex_store.decoder())
+  let assert Ok(one) =
+    list.find(stored, fn(account) { credentials.public_id(account) == "one" })
+  credentials.ready(one, None, albedo_clock.system_ms()) |> should.be_false
+  scratch.cleanup(root)
+}
+
 fn assert_no_limit_sibling(marked: Option(rotation.Marked)) -> Nil {
   let assert Some(rotation.Recorded(rotation.Limited(
     lasting: True,
@@ -915,11 +975,11 @@ fn unique() -> Int
 
 pub fn account_order_keeps_selected_limited_and_tied_deadlines_distinct_test() -> Nil {
   let entries = [
-    accounts.Entry("limited-selected", "a", True, 300),
-    accounts.Entry("open", "b", False, 0),
-    accounts.Entry("selected", "c", True, 0),
-    accounts.Entry("limited-first", "d", False, 200),
-    accounts.Entry("limited-second", "e", False, 200),
+    accounts.Entry("limited-selected", "a", True, 300, 100),
+    accounts.Entry("open", "b", False, 0, 0),
+    accounts.Entry("selected", "c", True, 0, 0),
+    accounts.Entry("limited-first", "d", False, 200, 100),
+    accounts.Entry("limited-second", "e", False, 200, 100),
   ]
   accounts.order(entries, "session", Some("b"), 100)
   |> should.equal([

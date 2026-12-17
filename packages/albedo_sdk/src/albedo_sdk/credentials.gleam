@@ -3,6 +3,7 @@
 import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_bytes/scalars
+import albedo_clock
 import albedo_env
 import albedo_process/local
 import albedo_process/lock as key_lock
@@ -842,6 +843,7 @@ fn stored_candidates(
                 #("label", dyn(profile)),
                 #("_albedo_account_id", dyn(id)),
                 #("limitedUntil", dyn(accounts.noted(store, id))),
+                #("limitedAt", dyn(accounts.noted_at(store, id))),
               ]),
             ),
           ])
@@ -935,6 +937,44 @@ pub fn selected(account: Stored(a)) -> Bool {
 /// This is a captured observation, not a new read of the account store.
 pub fn until(account: Stored(a), meter: Option(String)) -> Int {
   stored_until(account.native, meter)
+}
+
+/// Whether rotation may send to this snapshot for `meter` at `now`: it is not
+/// limited, or its limit is due for another try (`accounts.ready`).
+pub fn ready(account: Stored(a), meter: Option(String), now: Int) -> Bool {
+  accounts.ready(stored_value(account.native), meter, now)
+}
+
+/// Lift the limit this snapshot was selected under for `meter`, after a
+/// request on it succeeded: the provider lifted the limit before the reset it
+/// named. A snapshot that was not limited reads and writes nothing, and a
+/// limit recorded since the snapshot, or a changed credential, stays.
+pub fn lift(account: Stored(a), meter: Option(String)) -> Nil {
+  let mark = accounts.mark_of(stored_value(account.native), meter)
+  use <- bool.guard(when: mark.until <= albedo_clock.system_ms(), return: Nil)
+  case account.native {
+    SavedAccount(home, store, original) -> {
+      let _lifted =
+        accounts.lift_exact(
+          credential_store.path(home),
+          store,
+          fn(current) {
+            case credential_store.object(current) {
+              Ok(current) -> same_material(original, current)
+              Error(_) -> False
+            }
+          },
+          mark,
+          meter,
+        )
+      Nil
+    }
+    InlineKey(store:, value:, ..) | EnvironmentKey(store:, value:, ..) ->
+      case credential_store.text(value, "_albedo_account_id") {
+        Ok(id) -> accounts.lift_note(store, id, mark)
+        Error(_) -> Nil
+      }
+  }
 }
 
 /// Read the snapshot's public account ID, or an empty string when absent.

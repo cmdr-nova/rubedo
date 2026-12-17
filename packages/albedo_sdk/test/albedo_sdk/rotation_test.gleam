@@ -114,6 +114,7 @@ pub fn backoff_precedes_account_selection_test() -> Nil {
         }
       },
       reject: fn(_) { Nil },
+      succeeded: fn(_) { Nil },
     )
   let budget =
     rotation.Budget(0, 0, fn(_) { process.send(available, "recovered") }, False)
@@ -128,6 +129,44 @@ pub fn backoff_precedes_account_selection_test() -> Nil {
     )
   assert result == Error(types.InvalidRequest("recovered account served"))
   Nil
+}
+
+/// A success is what tells a limited account's mark is stale, so the pool
+/// hears it for the account that answered, and only after an answer.
+pub fn the_pool_hears_which_account_answered_test() -> Nil {
+  let refused =
+    types.Refused(
+      types.RateLimited(types.RateLimit(Some(types.Lasting), Some(1), None)),
+      Some(429),
+      "",
+    )
+  let heard = process.new_subject()
+  let pool =
+    rotation.Pool(
+      current: fn() { Ok("stale") },
+      mark: fn(_, _) { Some(rotation.Marked(types.Lasting, True)) },
+      same: fn(a, b) { a == b },
+      stream: fn(account, _, _) {
+        case account {
+          "limited" -> Error(refused)
+          _ ->
+            Ok(types.Turn(None, [], [], None, types.Complete, None, [], None))
+        }
+      },
+      reject: fn(_) { Nil },
+      succeeded: fn(account) { process.send(heard, account) },
+    )
+  let assert Ok(_) =
+    rotation.stream(
+      pool,
+      "limited",
+      request(),
+      fn(_) { types.Continue },
+      rotation.Budget(8, 0, fn(_) { panic as "nothing should wait" }, False),
+      fn(_) { Nil },
+    )
+  assert process.receive(heard, 0) == Ok("stale")
+  assert process.receive(heard, 0) == Error(Nil)
 }
 
 pub fn upstream_explains_the_limit_recorded_by_the_attempt_test() -> Nil {
@@ -145,6 +184,7 @@ pub fn upstream_explains_the_limit_recorded_by_the_attempt_test() -> Nil {
       same: fn(a, b) { a == b },
       stream: fn(_, _, _) { Error(refused) },
       reject: fn(_) { Nil },
+      succeeded: fn(_) { Nil },
     )
   let upstream =
     rotation.upstream(
@@ -280,6 +320,7 @@ fn run(
       same: fn(a, b) { a == b },
       stream: fn(account, _, _) { attempt(account) },
       reject: fn(account: Account) { reject_account(case_, account) },
+      succeeded: fn(_) { Nil },
     )
   let pause = fn(ms) {
     let state = get()

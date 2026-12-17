@@ -397,6 +397,7 @@ fn profile_pool_with_fast(
       let _revoked = accounts.revoke(client.stored)
       Nil
     },
+    succeeded: fn(client) { credentials.lift(client.stored, None) },
   )
 }
 

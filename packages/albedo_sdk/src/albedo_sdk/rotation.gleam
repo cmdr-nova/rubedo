@@ -2,7 +2,9 @@
 //// request that hits a limit is recorded against its account and handed to
 //// the next one with room; when none has room, a brief limit is waited out
 //// and a lasting one fails fast. A 429 arrives before any output, so a retry
-//// repeats nothing the model or the user saw.
+//// repeats nothing the model or the user saw. A limit can end before the
+//// reset it named, so a limited account whose mark is old enough counts as
+//// having room again (`accounts.ready`), and a success lifts its mark.
 ////
 //// A provider supplies a `Pool`: how to find the session's account, how to
 //// record a limit against one, and how to stream on one. `sdk/accounts`
@@ -122,6 +124,9 @@ pub type Pool(account) {
     /// `current` signs in afresh or moves to a sibling. A pool whose
     /// credential cannot be renewed, such as an API key, does nothing.
     reject: fn(account) -> Nil,
+    /// Hears that a request on `account` succeeded, so a limit it was
+    /// selected under has been lifted by the provider and can be dropped.
+    succeeded: fn(account) -> Nil,
   )
 }
 
@@ -233,6 +238,10 @@ pub fn stream(
         limit,
         failed,
       )
+    Ok(_) as served -> {
+      pool.succeeded(account)
+      served
+    }
     other -> other
   }
 }

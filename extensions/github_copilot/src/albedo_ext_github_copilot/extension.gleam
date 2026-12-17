@@ -138,6 +138,9 @@ fn pool(
       |> wire.stream(connection.client, _, on_event)
     },
     reject: fn(connection) { accounts.expire(connection.access) },
+    succeeded: fn(connection) {
+      credentials.lift(connection.access.account, None)
+    },
   )
 }
 

@@ -257,7 +257,7 @@ pub fn mark(
     |> result.unwrap([])
     |> list.find(fn(account) {
       identity(credentials.value(account)) != used
-      && credentials.until(account, None) <= albedo_clock.system_ms()
+      && credentials.ready(account, None, albedo_clock.system_ms())
     })
     |> result.map(fn(account) { label(credentials.value(account)) })
     |> result.unwrap("")
