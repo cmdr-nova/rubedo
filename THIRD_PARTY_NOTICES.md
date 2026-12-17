@@ -7,8 +7,8 @@ The Python kernel's saved-state design follows prime-agent's REPL runtime
 own so one unserialisable object costs only itself, cap per variable and in
 aggregate, write through a temporary file in the same directory, and record the
 working directory alongside the values. Albedo's implementation
-(`python/albedo_state.py`, `save_state` and `load_state`) is its own code and
-falls back to `pickle` where prime-agent requires `dill`.
+(`python/runtime/cells/albedo_state.py`, `save_state` and `load_state`) is its
+own code and falls back to `pickle` where prime-agent requires `dill`.
 
 prime-agent is distributed under the MIT License:
 
@@ -186,4 +186,5 @@ definitions under the [MIT license](e2e/fixtures/photon/proto/LICENSE.photon).
 Its Google API annotation files carry Apache-2.0 notices. The Python helper uses
 h2, hpack, hyperframe, Pillow and pillow-heif. The Tapback lookup table contains
 fully qualified emoji and components from Unicode Emoji 17.0's `emoji-test.txt`,
-distributed under the [Unicode license](python/photon/LICENSE.unicode).
+distributed under the
+[Unicode license](python/runtime/services/photon/LICENSE.unicode).

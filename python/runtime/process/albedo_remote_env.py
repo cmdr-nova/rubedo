@@ -95,7 +95,7 @@ def _visible_sites() -> list[str]:
 
 
 def _build(uv: str, env: Path, visible_sites: list[str]) -> None:
-    project = Path(__file__).resolve().parent
+    project = Path(__file__).resolve().parents[2]
     _run_uv(uv, ["venv", "--python", sys.executable, str(env)], project, env)
     _run_uv(
         uv,

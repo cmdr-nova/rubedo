@@ -8,8 +8,9 @@ capabilities or tables.
 - [`extension`](src/albedo_ext_files.gleam) exports `extension()`.
 - [`extension.gleam`](src/albedo_ext_files/extension.gleam) registers the
   `files` module and the `files.image` host route.
-- [`files.py`](../../python/albedo_plugins/files.py) implements file operations
-  and supervised searches inside the kernel's working directory.
+- [`files.py`](../../python/bindings/execution/albedo_plugins/files.py)
+  implements file operations and supervised searches inside the kernel's working
+  directory.
 
 ## Read, edit, and uploaded media
 

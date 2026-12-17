@@ -425,7 +425,8 @@ def test_the_plugin_loads_no_filter_code_until_a_filter_is_used() -> None:
         # Every kernel loads the plugin, and few filter: the filter code is
         # memory each of them would otherwise keep.
         probe = (
-            "import sys; sys.path.insert(0, sys.argv[1]); import albedo_plugins.mcp; "
+            "import sys; sys.path.insert(0, sys.argv[1]); import albedo_api; "
+            "import albedo_plugins.mcp; "
             "print('albedo_plugins.mcp_filters' in sys.modules)"
         )
         result = subproc.run(

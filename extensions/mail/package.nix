@@ -2,7 +2,7 @@
   perSystem = {mkGleamPackage, ...}: {
     gleamProjects."extensions/mail" = mkGleamPackage {
       dir = ./.;
-      runtime.files = [../../python/albedo_plugins/mail.py];
+      runtime.files = [../../python/bindings/services/albedo_plugins/mail.py];
     };
   };
 }

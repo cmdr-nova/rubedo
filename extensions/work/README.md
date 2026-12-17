@@ -10,8 +10,8 @@ default) stores a revision-checked work ledger shared across linked workspaces.
   `ServicePlugin`, `GlancePlugin`, `MigrationPlugin`, `CleanPlugin`,
   `FollowPlugin`, `ToolPlugin` (`work`)
 
-[`work.py`](../../python/albedo_plugins/work.py) exposes `work.list`, `get`,
-`create`, `update`, and `delete`, while
+[`work.py`](../../python/bindings/session/albedo_plugins/work.py) exposes
+`work.list`, `get`, `create`, `update`, and `delete`, while
 [`service.gleam`](src/albedo_ext_work/service.gleam) serves
 `/extensions/work/items` and `/extensions/work/items/{id}`. Mutating calls check
 the caller's last-read revision. `FollowPlugin` moves ledger entries to the

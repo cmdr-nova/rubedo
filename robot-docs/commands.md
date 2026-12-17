@@ -51,7 +51,8 @@ invoke user-only commands or submit user turns
 
 ## Python bindings
 
-At kernel boot, [`commands.py`](../python/albedo_plugins/commands.py) generates
+At kernel boot,
+[`commands.py`](../python/bindings/session/albedo_plugins/commands.py) generates
 async methods for model-callable commands alongside `commands.catalog()` and
 `commands.invoke(name, arguments)`. Model calls return data rather than
 submitting turns.

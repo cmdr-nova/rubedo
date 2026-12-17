@@ -35,6 +35,7 @@ import albedo_cell_invoke
 import albedo_cell_jobs
 import albedo_cell_memory
 import albedo_cell_tools
+import albedo_layout
 import albedo_link
 import albedo_memory
 import albedo_notices
@@ -1900,7 +1901,7 @@ def _finalize_startup() -> None:
     # and a worker thread's stack on top of the memory it allocates.
     _ = albedo_memory.install()
     # Match an interactive Python session only after loading trusted plugins.
-    sys.path[0] = ""
+    albedo_layout.enter_workspace()
     # Plugin bindings and session objects are rebuilt on every start, never saved.
     INJECTED.update(NAMESPACE)
     bindings = {

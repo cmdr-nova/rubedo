@@ -664,7 +664,7 @@ async def connect(
 ) -> RemoteConnection:
     """Connect `remote` to a Colab runtime and return the RemoteConnection.
 
-    ssh runs `python -m albedo_ws` as its ProxyCommand, bridging stdio to the
+    ssh runs the WebSocket helper as its ProxyCommand, bridging stdio to the
     runtime's websocket proxy. The proxy url and token come from a fresh listing
     (they expire) and reach the bridge through its environment, never a command
     line. Nothing is written to ~/.ssh/config.
@@ -683,9 +683,9 @@ async def connect(
             "",
         )
     )
-    proxy = f"{shlex.quote(albedo_proc.named_python('colab'))} -m albedo_ws".replace(
-        "%", "%%"
-    )
+    proxy = shlex.join(
+        [albedo_proc.named_python("colab"), str(PRIV / "runtime/services/albedo_ws.py")]
+    ).replace("%", "%%")
     host = _host(live.id)
     route = await _route()
     albedo_ssh.alias(

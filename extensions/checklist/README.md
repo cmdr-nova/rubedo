@@ -12,8 +12,8 @@ example.
 - **Plugins**: `AcpPlanPlugin`, `ToolPlugin` (`checklist`), `CommandPlugin`
   (`/checklist`), `HookPlugin` (`remind`), `CleanPlugin`, `TransferPlugin`
 
-[`checklist.py`](../../python/albedo_plugins/checklist.py) exposes
-`checklist.add`, `items`, and `check` over the `checklist` host route.
+[`checklist.py`](../../python/bindings/session/albedo_plugins/checklist.py)
+exposes `checklist.add`, `items`, and `check` over the `checklist` host route.
 [`ledger.gleam`](src/albedo_ext_checklist/ledger.gleam) caps item text at 500
 Unicode scalars and keeps the latest 50 completed items by first completion.
 Re-checking preserves completion order, and legacy rows without completion order

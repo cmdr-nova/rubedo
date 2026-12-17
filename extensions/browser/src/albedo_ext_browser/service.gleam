@@ -2,7 +2,7 @@
 //// WebSocket relay that streams one into the web client
 //// (robot-docs/browser-view.md).
 ////
-//// The relay is a validated pipe. `python/albedo_browser_view.py` speaks to
+//// The relay is a validated pipe. `python/runtime/services/albedo_browser_view.py` speaks to
 //// the browser over CDP and to the daemon over a 4-byte-framed stdio port:
 //// a helper packet's first byte is 0x00 for a UTF-8 JSON text frame or 0x01
 //// for a binary frame, and the daemon forwards client text commands verbatim
@@ -42,7 +42,7 @@ const tick_ms = 15_000
 const endpoint_variable = "ALBEDO_BROWSER_VIEW_ENDPOINT"
 
 /// The helper script, beside the kernel's own in the daemon's Python tree.
-const helper_script = "albedo_browser_view.py"
+const helper_script = "runtime/services/albedo_browser_view.py"
 
 pub fn service(registry: registry.Registry) -> extension.Service {
   extension.Service(

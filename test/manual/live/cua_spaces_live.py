@@ -18,8 +18,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "test"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "python"))
+from albedo_layout import ROOT
+
+sys.path.insert(0, str(ROOT.parent / "test"))
 from albedo_plugins import cua_spaces as spaces
 from albedo_plugins.cua import cua
 from wait import Stopwatch

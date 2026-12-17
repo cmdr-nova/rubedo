@@ -1,6 +1,7 @@
 """The MCP stdio launcher stops a server that will not stop by itself.
 
-The daemon runs every configured stdio server under python/mcp_stdio.py and
+The daemon runs every configured stdio server under
+python/runtime/services/mcp_stdio.py and
 closes the launcher's stdin to stop it. A server may ignore that EOF and
 SIGTERM, and may have started children of its own. A defect that skips the
 SIGKILL escalation, signals only the server's pid instead of its process
@@ -59,7 +60,7 @@ def run_deaf_server(stack: contextlib.ExitStack) -> list[int] | None:
         [sys.executable, "-c", LAUNCH, "", sys.executable, "-c", DEAF_SERVER],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        env={**os.environ, "PYTHONPATH": str(PYTHON)},
+        env={**os.environ, "PYTHONPATH": str(PYTHON / "runtime/services")},
     )
     stack.callback(launcher.kill)
     assert launcher.stdin is not None and launcher.stdout is not None

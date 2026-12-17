@@ -36,9 +36,10 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-import albedo_bundle
-import albedo_link
-import albedo_proc
+from albedo_layout import ROOT
+lazy import albedo_bundle
+lazy import albedo_link
+lazy import albedo_proc
 
 GONE = 3
 NO_FOLDER = 4
@@ -66,7 +67,7 @@ def connect(run_dir: str) -> socket.socket | None:
         os.chdir(previous)
 
 
-KERNEL = str(Path(__file__).resolve().parent / "albedo_kernel.py")
+KERNEL = str(ROOT / "albedo_kernel.py")
 
 
 def start(

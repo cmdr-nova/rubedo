@@ -10,7 +10,7 @@
 ////
 //// Only steps the kernel is not running a cell through post a frame: a call
 //// a cell makes holds the kernel's loop until it returns, so the kernel runs
-//// the hooks on those calls itself (python/albedo_plugins/hooks_runtime.py).
+//// the hooks on those calls itself (python/bindings/execution/albedo_plugins/hooks_runtime.py).
 
 import albedo_clock
 import albedo_process/actor_call

@@ -2,7 +2,7 @@
   perSystem = {mkGleamPackage, ...}: {
     gleamProjects."extensions/worktrees" = mkGleamPackage {
       dir = ./.;
-      runtime.files = [../../python/albedo_plugins/worktrees.py ../../python/albedo_worktree.py];
+      runtime.files = [../../python/bindings/session/albedo_plugins/worktrees.py ../../python/runtime/process/albedo_worktree.py];
     };
   };
 }

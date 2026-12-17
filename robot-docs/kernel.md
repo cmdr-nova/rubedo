@@ -4,8 +4,8 @@ A session's Python kernel runs cells in a process separate from the daemon. The
 daemon opens or reattaches to it through
 [`kernel.open`](../apps/albedo/src/albedo/kernel.gleam). The Python entry point
 is [`albedo_kernel.py`](../python/albedo_kernel.py), which starts
-[`albedo_cells.main`](../python/albedo_cells.py). Kernel namespace snapshots are
-described in [Python kernel state](kernel-state.md).
+[`albedo_cells.main`](../python/runtime/cells/albedo_cells.py). Kernel namespace
+snapshots are described in [Python kernel state](kernel-state.md).
 
 ## Kernel Python environment
 
@@ -31,10 +31,11 @@ The project owns every package a cell may rely on, including `dill`, Pydantic v2
 cells can `import pydantic` and use `BaseModel`, validation, and serialization
 without installing anything or relying on host site-packages. The `mcp` binding
 checks tool results against their output schemas with `jsonschema`, in a helper
-process ([`albedo_schema_check.py`](../python/albedo_schema_check.py)) the
-kernel starts with its own interpreter. Do not add a cell dependency anywhere
-else or vendor it. Instead, change `python/pyproject.toml`, re-lock with
-`uv lock --project python`, and let both launch paths pick it up.
+process
+([`albedo_schema_check.py`](../python/runtime/services/albedo_schema_check.py))
+the kernel starts with its own interpreter. Do not add a cell dependency
+anywhere else or vendor it. Instead, change `python/pyproject.toml`, re-lock
+with `uv lock --project python`, and let both launch paths pick it up.
 
 The [Nix package](../python/package.nix) builds the same locked set as a virtual
 environment (with Python 3.15) and exposes its wheels as `testWheels` for
@@ -47,16 +48,16 @@ checks `python3` on `PATH`, `/run/current-system/sw/bin/python3`,
 `/nix/var/nix/profiles/default/bin/python3`, and on NixOS hosts without
 `python3` on `PATH` any matching `/nix/store/*-python3-3.*/bin/python3`. To
 prepare a new environment, Albedo
-[fetches the latest stable `uv` release](../python/albedo_uv.py) for the target
-platform. The [SSH helper](../python/albedo_ssh.py) probes and installs the
-remote executable with the same host aliases and connection options as the
-environment probe. The release downloader never imports the SSH script, which
-the daemon runs as `__main__`. If no usable host interpreter is found, NixOS
-hosts try realizing `nixpkgs#python3` with `nix` or `nix-build` first (avoiding
-`stub-ld` failures on generic Linux builds), and otherwise the remote `uv`
-installs Python at the project's minimum major and minor version.
+[fetches the latest stable `uv` release](../python/runtime/process/albedo_uv.py)
+for the target platform. The [SSH helper](../python/albedo_ssh.py) probes and
+installs the remote executable with the same host aliases and connection options
+as the environment probe. The release downloader never imports the SSH script,
+which the daemon runs as `__main__`. If no usable host interpreter is found,
+NixOS hosts try realizing `nixpkgs#python3` with `nix` or `nix-build` first
+(avoiding `stub-ld` failures on generic Linux builds), and otherwise the remote
+`uv` installs Python at the project's minimum major and minor version.
 
-[Environment preparation](../python/albedo_remote_env.py) runs
+[Environment preparation](../python/runtime/process/albedo_remote_env.py) runs
 `uv sync --locked` for either interpreter, and its startup check requires
 `dill`, `jsonschema`, and `pydantic` to load from the prepared environment so a
 stale or partly installed environment is rebuilt rather than reused. A prepared
@@ -70,14 +71,14 @@ prefix.
 
 ## Read retained output
 
-[`output.read(id, offset=0, limit=4000)`](../python/albedo_cell_tools.py) pages
-retained cell or job output.
-[`job.read(offset=0, limit=4000)`](../python/albedo_output.py) with an explicit
-limit uses the same paging rules. Each page is an awaitable string. Pass its
-`next_offset` back as `offset` rather than adding `limit`. A page can stop short
-of the byte limit to leave a UTF-8 character intact. An unchanged offset means
-no further bytes are available yet. If the writer is still running, retry from
-that offset when more output arrives.
+[`output.read(id, offset=0, limit=4000)`](../python/runtime/cells/albedo_cell_tools.py)
+pages retained cell or job output.
+[`job.read(offset=0, limit=4000)`](../python/runtime/cells/albedo_output.py)
+with an explicit limit uses the same paging rules. Each page is an awaitable
+string. Pass its `next_offset` back as `offset` rather than adding `limit`. A
+page can stop short of the byte limit to leave a UTF-8 character intact. An
+unchanged offset means no further bytes are available yet. If the writer is
+still running, retry from that offset when more output arrives.
 
 Use a positive limit of at least four bytes to fit any UTF-8 character. A page
 can read up to 64 KiB and raises if the requested bytes are no longer retained.
@@ -221,17 +222,17 @@ housekeeping as extension plugins.
 
 ### Plugin imports and WebSocket limits
 
-[`albedo_cells.main`](../python/albedo_cells.py) imports the plugin modules with
-the kernel's own directory first on `sys.path`, then replaces that entry with
-the workspace. A submodule loaded on first use, as
+[`albedo_cells.main`](../python/runtime/cells/albedo_cells.py) imports the
+plugin modules with the kernel's own directory first on `sys.path`, then
+replaces that entry with the workspace. A submodule loaded on first use, as
 [the browser package](../python/albedo_plugins/browser/__init__.py) loads its
 own, can import a top-level `albedo_*` module only if startup already loaded it.
 [The browser package](../python/albedo_plugins/browser/__init__.py) loads
-[the shared WebSocket client](../python/albedo_ws.py) and
-[hook decorators](../python/albedo_hook.py) at startup. Its lazy submodules
-import those bindings through the browser package. Do not put the kernel's
-directory back on `sys.path` to fix a missing module, because a workspace file
-would then shadow it.
+[the shared WebSocket client](../python/runtime/services/albedo_ws.py) and
+[hook decorators](../python/runtime/wire/albedo_hook.py) at startup. Its lazy
+submodules import those bindings through the browser package. Do not put the
+kernel's directory back on `sys.path` to fix a missing module, because a
+workspace file would then shadow it.
 [kernel_lazy_imports_test.py](../test/harness/kernel/kernel_lazy_imports_test.py)
 imports every plugin module, then each plugin package's submodules after that
 switch.
@@ -261,7 +262,7 @@ has no side effects.
 
 ## Memory cap
 
-[`albedo_memory`](../python/albedo_memory.py) reads
+[`albedo_memory`](../python/runtime/cells/albedo_memory.py) reads
 `ALBEDO_KERNEL_MEMORY_BYTES`, which defaults to 256 MiB. On Linux, its preferred
 measurement sums `RssAnon`, `RssShmem`, and `VmSwap` from `/proc/self/status`.
 This counts resident anonymous and shared memory plus private anonymous swap. It
@@ -271,24 +272,25 @@ split counters are missing or unreadable, it falls back to the resident set in
 [Linux status-field definitions](https://docs.kernel.org/filesystems/proc.html)
 describe which mappings each counter includes.
 
-[`MemoryGuard.run`](../python/albedo_cell_memory.py) samples while cells run, at
-100 ms intervals. It interrupts cells that pass their threshold and tries to
-stop their worker threads. If an interrupt lands during a namespace deletion,
-the kernel defers its signal on the deadline thread while the same cell is
-active. This lets the deletion finish without swallowing the interrupt as a name
-error. Sampling can overshoot the cap. A cell that starts above it gets 8 MiB of
-cleanup slack so it can release retained objects.
-[`albedo_spill.relieve`](../python/albedo_spill.py) can move large namespace
-values to disk and replace them with `Paged` handles when memory remains high.
+[`MemoryGuard.run`](../python/runtime/cells/albedo_cell_memory.py) samples while
+cells run, at 100 ms intervals. It interrupts cells that pass their threshold
+and tries to stop their worker threads. If an interrupt lands during a namespace
+deletion, the kernel defers its signal on the deadline thread while the same
+cell is active. This lets the deletion finish without swallowing the interrupt
+as a name error. Sampling can overshoot the cap. A cell that starts above it
+gets 8 MiB of cleanup slack so it can release retained objects.
+[`albedo_spill.relieve`](../python/runtime/cells/albedo_spill.py) can move large
+namespace values to disk and replace them with `Paged` handles when memory
+remains high.
 
-[`albedo_spill.near_cap`](../python/albedo_spill.py) adds a note to the output
-of a cell that ends with the footprint at 80% of the cap or more. The note gives
-the footprint, the cap, and up to three of the largest namespace values of at
-least 1 MiB. A cell that starts at or above that mark gets the note only after
-another 8 MiB of growth. A cell the cap interrupted, or one whose values moved
-to disk, gets those notes instead. The note is written when the cell ends, so it
-helps a later cell. A single cell that grows from below the mark to the cap gets
-only the interrupt.
+[`albedo_spill.near_cap`](../python/runtime/cells/albedo_spill.py) adds a note
+to the output of a cell that ends with the footprint at 80% of the cap or more.
+The note gives the footprint, the cap, and up to three of the largest namespace
+values of at least 1 MiB. A cell that starts at or above that mark gets the note
+only after another 8 MiB of growth. A cell the cap interrupted, or one whose
+values moved to disk, gets those notes instead. The note is written when the
+cell ends, so it helps a later cell. A single cell that grows from below the
+mark to the cap gets only the interrupt.
 
 `albedo_memory.enforce` also sets a soft allocation limit above the starting
 allocation size plus the cap and a platform margin, when supported. It uses
@@ -305,22 +307,22 @@ Under allocation pressure, thread startup can fail before reporting that it
 started, leaving `Thread.start()` waiting. Start worker threads before beginning
 a deliberately allocation-heavy workload.
 
-[`albedo_memory.stop_cell_threads`](../python/albedo_memory.py) first cancels
-the tasks queued behind each `ThreadPoolExecutor` worker that runs cell code,
-then raises the exception. It leaves the pool open. The order matters because a
-worker whose task is stopped takes the next queued task. It does not cancel the
-queue of the event loop's default executor, because the kernel's own
+[`albedo_memory.stop_cell_threads`](../python/runtime/cells/albedo_memory.py)
+first cancels the tasks queued behind each `ThreadPoolExecutor` worker that runs
+cell code, then raises the exception. It leaves the pool open. The order matters
+because a worker whose task is stopped takes the next queued task. It does not
+cancel the queue of the event loop's default executor, because the kernel's own
 `asyncio.to_thread` calls wait there.
 
 One second after a memory interrupt, the guard also shuts down the sockets that
 the remaining threads wait on. It does this on each sample while the process is
 over its cap and threads still run cell code.
-[`albedo_memory.unblock_cell_threads`](../python/albedo_memory.py) looks for
-sockets in each thread's three innermost frames, so a blocked read returns and
-the exception lands. The guard does this work because the cell's own thread can
-be waiting for its pool, as it does when leaving `with ThreadPoolExecutor()`.
-The interrupted cell's output reports how many tasks were cancelled and how many
-sockets were shut down.
+[`albedo_memory.unblock_cell_threads`](../python/runtime/cells/albedo_memory.py)
+looks for sockets in each thread's three innermost frames, so a blocked read
+returns and the exception lands. The guard does this work because the cell's own
+thread can be waiting for its pool, as it does when leaving
+`with ThreadPoolExecutor()`. The interrupted cell's output reports how many
+tasks were cancelled and how many sockets were shut down.
 
 Keep these limits when changing it:
 
@@ -338,22 +340,22 @@ changing the supported Python version.
 
 The kernel itself starts no thread per cell. Each cell's deadline and background
 timers run as alarms on the two threads that
-[`albedo_alarms`](../python/albedo_alarms.py) starts with the kernel, so a cell
-that leaves the process at its limit cannot stop the next cell from starting.
-Deadlines have their own thread because a background alarm writes to the daemon
-and can block while an attached daemon is not reading, and no deadline may wait
-behind that write.
+[`albedo_alarms`](../python/runtime/cells/albedo_alarms.py) starts with the
+kernel, so a cell that leaves the process at its limit cannot stop the next cell
+from starting. Deadlines have their own thread because a background alarm writes
+to the daemon and can block while an attached daemon is not reading, and no
+deadline may wait behind that write.
 
-[`MemoryGuard._stop_threads`](../python/albedo_cell_memory.py) can leave a
-worker to the guard after one second if the process is back under its cap. If
-workers remain after five seconds and keep the process over its cap, the
+[`MemoryGuard._stop_threads`](../python/runtime/cells/albedo_cell_memory.py) can
+leave a worker to the guard after one second if the process is back under its
+cap. If workers remain after five seconds and keep the process over its cap, the
 foreground cell requests a kernel restart. That happens only for threads the
 socket shutdown above cannot reach.
 
 Before it asks,
-[`MemoryGuard._save_for_restart`](../python/albedo_cell_memory.py) saves the
-namespace. It gets the session's state path from the daemon through the
-`session.state` host route and writes a snapshot there. The replacement then
+[`MemoryGuard._save_for_restart`](../python/runtime/cells/albedo_cell_memory.py)
+saves the namespace. It gets the session's state path from the daemon through
+the `session.state` host route and writes a snapshot there. The replacement then
 restores the variables the old kernel held, subject to the
 [saved-state limits](kernel-state.md). If the route or the save fails, the
 replacement restores the previous checkpoint. The cell's output says which of
@@ -366,25 +368,27 @@ output says the kernel stays past its cap.
 
 ## Process jobs
 
-Use [`run(program, *args, cwd=..., env=...)`](../python/albedo_plugins/run.py)
+Use
+[`run(program, *args, cwd=..., env=...)`](../python/bindings/execution/albedo_plugins/run.py)
 for external programs. It starts a job immediately and returns a handle. Pass
 arguments separately and use `cwd` for the working directory. For captured text,
 `await run("git", "status").text()` waits for completion and checks the exit
 status.
 
-The [cell guard](../python/albedo_shell.py) refuses direct process launches even
-without a process binding. The run binding registers its
-[shell translator](../python/albedo_plugins/run_shell.py) during setup. It
-suggests `run()` calls for simple shell commands. It falls back to general
-`run()` guidance when a pipeline has a missing command or when nested shell
-commands or multiple directory changes would make it lose the working directory.
+The [cell guard](../python/runtime/process/albedo_shell.py) refuses direct
+process launches even without a process binding. The run binding registers its
+[shell translator](../python/bindings/execution/albedo_plugins/run_shell.py)
+during setup. It suggests `run()` calls for simple shell commands. It falls back
+to general `run()` guidance when a pipeline has a missing command or when nested
+shell commands or multiple directory changes would make it lose the working
+directory.
 
 Bind a job before awaiting it when later calls need its handle. Start
 independent jobs before waiting for their results. Read bounded previews with
 `job.tail` or use the output-read interface for larger results. Do not treat a
 preview as complete output. The job and capture implementations are in
-[run.py](../python/albedo_plugins/run.py) and
-[albedo_capture.py](../python/albedo_capture.py).
+[run.py](../python/bindings/execution/albedo_plugins/run.py) and
+[albedo_capture.py](../python/runtime/cells/albedo_capture.py).
 
 Concurrent stops of a local job share one cleanup attempt. Once the process
 group is gone, later stops return the recorded signals and outcome. A group that
@@ -418,9 +422,10 @@ release does not preserve stage history, so restored job handles cannot report
 it. A pipeline passed as one shell command to degraded `rem.shell` is opaque and
 has no per-stage report.
 
-The [live output reader](../python/albedo_output.py) can page across a retained
-prefix and the recent tail when they touch or overlap. A request that crosses a
-gap between them fails because part of the page is unavailable.
+The [live output reader](../python/runtime/cells/albedo_output.py) can page
+across a retained prefix and the recent tail when they touch or overlap. A
+request that crosses a gap between them fails because part of the page is
+unavailable.
 
 [`kernel/jobs`](../apps/albedo/src/albedo/kernel/jobs.gleam) owns live and saved
 job observations, and its `capability` is the `kernel_jobs` record the run
@@ -441,13 +446,13 @@ cell carry `parent_id` naming that cell and promote to top-level if they outlive
 it. `live_job_count` counts top-level items.
 
 `rem.run` jobs join the job book through the
-[remote plugin](../python/albedo_plugins/remote.py). Each open remote kernel
-answers its own book over the SSH channel. Degraded SSH command-mode jobs list
-from this kernel, keeping as many finished ones as local `run` does. A host that
-does not answer within 3 seconds lists only the jobs its start frames named, and
-reading one of its jobs fails as unavailable. Watching jobs does not count as
-using the connection, so it never delays the idle close. A closed connection's
-finished jobs leave the book.
+[remote plugin](../python/bindings/execution/albedo_plugins/remote.py). Each
+open remote kernel answers its own book over the SSH channel. Degraded SSH
+command-mode jobs list from this kernel, keeping as many finished ones as local
+`run` does. A host that does not answer within 3 seconds lists only the jobs its
+start frames named, and reading one of its jobs fails as unavailable. Watching
+jobs does not count as using the connection, so it never delays the idle close.
+A closed connection's finished jobs leave the book.
 
 ## Unresponsive kernels
 
@@ -544,18 +549,19 @@ outcome instead of running the call twice or leaving the cell waiting forever.
 
 The daemon reads frames with OTP's `json`, which refuses `NaN`, the infinities,
 and the escape of a lone surrogate, and it abandons a kernel whose frame it
-cannot read. [`albedo_link`](../python/albedo_link.py) therefore refuses `NaN`
-and the infinities in any frame. It refuses a lone surrogate in a host `call`,
-whose arguments name what the call acts on, so the call fails in the cell. Text
-another frame only shows, such as a file-change trace naming a path decoded with
-`surrogateescape`, crosses with each lone surrogate replaced by U+FFFD.
+cannot read. [`albedo_link`](../python/runtime/process/albedo_link.py) therefore
+refuses `NaN` and the infinities in any frame. It refuses a lone surrogate in a
+host `call`, whose arguments name what the call acts on, so the call fails in
+the cell. Text another frame only shows, such as a file-change trace naming a
+path decoded with `surrogateescape`, crosses with each lone surrogate replaced
+by U+FFFD.
 
 A remote call's result is a value, so
-[`albedo_values`](../python/albedo_values.py) carries non-finite floats and
-strings holding lone surrogates as markers, allowing the caller to read them
-back exactly. A plain dict whose keys a JSON object cannot hold, or whose key
-set reads as a marker, crosses as its key and value pairs. That encoding holds
-for both results and arguments sent by a remote call.
+[`albedo_values`](../python/runtime/wire/albedo_values.py) carries non-finite
+floats and strings holding lone surrogates as markers, allowing the caller to
+read them back exactly. A plain dict whose keys a JSON object cannot hold, or
+whose key set reads as a marker, crosses as its key and value pairs. That
+encoding holds for both results and arguments sent by a remote call.
 
 A remote call's reply is one frame of at most 8 MiB. Its value may take up to 7
 MiB as encoded JSON, and the rest holds the envelope and a job's mirrored state.
@@ -578,11 +584,11 @@ so the kernel's call raises and the link stays up.
 
 The 512-level limit leaves room for the frame's own levels and the reader's
 stack. It is far above the 32 levels that
-[`albedo_values`](../python/albedo_values.py) encodes for a value crossing a
-kernel connection, which is a separate limit governing values encoded by a
-kernel rather than plain JSON returned by a host. The reply is the only daemon
-frame that carries host data unparsed, because other frames are built from typed
-fields with fixed depth.
+[`albedo_values`](../python/runtime/wire/albedo_values.py) encodes for a value
+crossing a kernel connection, which is a separate limit governing values encoded
+by a kernel rather than plain JSON returned by a host. The reply is the only
+daemon frame that carries host data unparsed, because other frames are built
+from typed fields with fixed depth.
 
 ### Clip and binary frames
 
@@ -630,14 +636,15 @@ expired receipt costs that attachment, not the rest of the cell output. See
 
 ## Checked messages
 
-[`albedo_protocol.py`](../python/albedo_protocol.py) owns the dictionary shape
-of every frame at the kernel and remote boundaries. Its `TypedDict` classes are
-the contract producers and consumers use, and `parse_incoming` (kernel requests)
-and `parse_remote` (remote replies and events) validate an untrusted frame
-against that contract with strict standard-library checks on `type` before it
-reaches an event loop. Numbers are not booleans, booleans are not integers, and
-strings are never coerced. Unknown fields are kept, because frames such as
-`done` and job views carry payloads their types only partly describe.
+[`albedo_protocol.py`](../python/runtime/wire/albedo_protocol.py) owns the
+dictionary shape of every frame at the kernel and remote boundaries. Its
+`TypedDict` classes are the contract producers and consumers use, and
+`parse_incoming` (kernel requests) and `parse_remote` (remote replies and
+events) validate an untrusted frame against that contract with strict
+standard-library checks on `type` before it reaches an event loop. Numbers are
+not booleans, booleans are not integers, and strings are never coerced. Unknown
+fields are kept, because frames such as `done` and job views carry payloads
+their types only partly describe.
 
 Three relationships need a check beside the shape:
 
@@ -881,9 +888,9 @@ records it through the session link.
 
 ## Idle remote visits
 
-The [`remote` plugin](../python/albedo_plugins/remote.py) closes a visiting
-`remote.connect()` channel after an hour without calls, pending or unsent
-requests, running remote jobs, or live remote references. Set
+The [`remote` plugin](../python/bindings/execution/albedo_plugins/remote.py)
+closes a visiting `remote.connect()` channel after an hour without calls,
+pending or unsent requests, running remote jobs, or live remote references. Set
 `ALBEDO_REMOTE_IDLE_SECONDS` to change this interval, clamped to one second
 through one week. A live reference keeps remote browser pages and other remote
 objects alive. Local browser and desktop sessions are unchanged. Closing a Colab
@@ -912,20 +919,23 @@ the modules that the harness base and the built-in default extensions declare in
 static plugins or `PythonPreloadPlugin` hints, plus `hook`. The hint imports a
 module without running its setup. Editor MCP uses it to preload the binding
 before the runtime knows which servers the editor will supply. It passes the
-list to `albedo_spare.py` and `albedo_zygote.py` as a JSON argument. The spare
-resolves each name with `albedo_api.plugin_module`, the resolver session loading
-uses, so bare (`mcp`) and qualified (`albedo_plugins.mcp`) spellings both
-preload. The reserved `hook` name resolves to
-[`albedo_hook`](../python/albedo_hook.py). Do not keep a module list in Python.
-A module outside the list loads at adoption, before the workspace enters
-`sys.path`, like a cold kernel's modules. Users' default changes are left out,
-so every spare and the one zygote import the same list for the daemon's life.
+list to `albedo_spare.py` and `albedo_zygote.py` as a JSON argument. The
+[layout](../python/albedo_layout.py) adds the shipped runtime roots at boot. The
+spare resolves each name with `albedo_api.plugin_module`, the resolver session
+loading uses, so bare (`mcp`) and qualified (`albedo_plugins.mcp`) spellings
+both preload. The reserved `hook` name resolves to
+[`albedo_hook`](../python/runtime/wire/albedo_hook.py). Do not keep a module
+list in Python. A module outside the list loads at adoption, before the
+workspace enters `sys.path`, like a cold kernel's modules. Users' default
+changes are left out, so every spare and the one zygote import the same list for
+the daemon's life.
 
 The kernel imports the
-[standard-library modules exposed to cells](../python/albedo_cell_compile.py)
-and the [memory cap's `resource` module](../python/albedo_memory.py) before the
-zygote forks. Every adopted kernel uses these modules and can share the imported
-pages. Each session still gets its own builtins dictionary.
+[standard-library modules exposed to cells](../python/runtime/cells/albedo_cell_compile.py)
+and the
+[memory cap's `resource` module](../python/runtime/cells/albedo_memory.py)
+before the zygote forks. Every adopted kernel uses these modules and can share
+the imported pages. Each session still gets its own builtins dictionary.
 
 The list does not cover every shipped module. A zygote exits after a minute
 without forks, and from then on each kernel it forked keeps the modules it

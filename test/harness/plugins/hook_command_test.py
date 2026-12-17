@@ -30,7 +30,7 @@ from albedo_hook_command import VERDICT_LIMIT, bounded, verdict
 
 ROOT = Path(__file__).resolve().parents[3]
 
-RUNNER = ROOT / "python" / "albedo_hook_command.py"
+RUNNER = ROOT / "python" / "runtime/process/albedo_hook_command.py"
 EVENTS = ["PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop"]
 
 

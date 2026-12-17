@@ -2,7 +2,7 @@
   perSystem = {mkGleamPackage, ...}: {
     gleamProjects."extensions/mbx" = mkGleamPackage {
       dir = ./.;
-      runtime.files = [../../python/albedo_plugins/mbx.py];
+      runtime.files = [../../python/bindings/execution/albedo_plugins/mbx.py];
     };
   };
 }

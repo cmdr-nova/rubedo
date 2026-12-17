@@ -347,7 +347,7 @@ def test_helper_watchdog_terminates_native_code_even_if_alarm_was_ignored() -> N
     helper = ROOT / "python" / "albedo_signal.py"
     code = (
         f"import sys; sys.path.insert(0, {str(helper.parent)!r})\n"
-        "import ctypes, runpy, signal, albedo_proc\n"
+        "import ctypes, runpy, signal, albedo_layout, albedo_proc\n"
         "signal.signal(signal.SIGALRM, signal.SIG_IGN)\n"
         # Scale the helper's timer and start it at the native hold so
         # interpreter startup cannot consume the alarm before the stall.

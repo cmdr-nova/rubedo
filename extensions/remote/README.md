@@ -10,16 +10,17 @@ over persistent connections.
 - **Plugins**: `ToolPlugin` (`remote` Python module), `SettingsPlugin` (`remote`
   fields `host`, `remoteCwd`, and `python`)
 
-[`remote.py`](../../python/albedo_plugins/remote.py) exposes `remote.connect`,
-`remote.configure`, `remote.connections`, and `remote.close_all`. Targets
-resolve in order from `remote.configure()`, `$ALBEDO_SSH`, and `"remote"` in
-`extensions.json`. The daemon supplies the configured defaults through
-`remote.settings`, including fallback values from the legacy `ssh` section.
+[`remote.py`](../../python/bindings/execution/albedo_plugins/remote.py) exposes
+`remote.connect`, `remote.configure`, `remote.connections`, and
+`remote.close_all`. Targets resolve in order from `remote.configure()`,
+`$ALBEDO_SSH`, and `"remote"` in `extensions.json`. The daemon supplies the
+configured defaults through `remote.settings`, including fallback values from
+the legacy `ssh` section.
 
-[`remote_ref.py`](../../python/albedo_plugins/remote_ref.py) owns call
-references and their mirrored results.
-[`remote_commands.py`](../../python/albedo_plugins/remote_commands.py) tracks
-SSH command-mode jobs through launch, completion, and retention.
+[`remote_ref.py`](../../python/bindings/execution/albedo_plugins/remote_ref.py)
+owns call references and their mirrored results.
+[`remote_commands.py`](../../python/bindings/execution/albedo_plugins/remote_commands.py)
+tracks SSH command-mode jobs through launch, completion, and retention.
 
 - Every remote call crosses the network and must be awaited (even calls that are
   synchronous locally).

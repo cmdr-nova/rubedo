@@ -18,9 +18,10 @@ from pathlib import Path
 from typing import Any, override
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "python"))
+from albedo_layout import ROOT as PYTHON_ROOT
 from albedo_plugins import cua_spaces as spaces
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = PYTHON_ROOT.parent
 
 OUT = ROOT / "test" / "harness" / "cua_spaces_schema.jsonl"
 USED = [

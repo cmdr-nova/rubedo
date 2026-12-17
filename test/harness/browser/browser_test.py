@@ -427,6 +427,7 @@ def test_a_screenshot_shown_again_attaches_once() -> None:
 
 WATCHED_CHILD = """
 import asyncio, json, sys
+import albedo_api
 from albedo_plugins.browser import launch, spawn
 
 async def main():

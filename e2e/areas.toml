@@ -10,13 +10,15 @@ persistent_agent = ["persistent_agent_test.py"]
 worktrees = ["worktrees_test.py"]
 
 [areas]
-"python/albedo_plugins/honcho.py" = ["honcho_test.py"]
-"python/photon/*" = ["photon_test.py"]
+"python/bindings/services/albedo_plugins/honcho.py" = ["honcho_test.py"]
+"python/runtime/services/photon/*" = ["photon_test.py"]
 "e2e/fixtures/photon/*" = ["photon_test.py"]
-"python/albedo_photon.py" = ["photon_test.py"]
-"python/albedo_plugins/photon.py" = ["photon_test.py"]
-"python/albedo_macos_messages.py" = ["macos_messages_test.py"]
-"python/albedo_plugins/macos_messages.py" = ["macos_messages_test.py"]
+"python/runtime/services/albedo_photon.py" = ["photon_test.py"]
+"python/bindings/services/albedo_plugins/photon.py" = ["photon_test.py"]
+"python/runtime/process/albedo_macos_messages.py" = ["macos_messages_test.py"]
+"python/bindings/services/albedo_plugins/macos_messages.py" = [
+  "macos_messages_test.py",
+]
 "cli/internal/cli/photon*.go" = ["photon_test.py"]
 "cli/internal/daemon/photon.go" = ["photon_test.py"]
 "docs/openapi.yaml" = ["openapi_fuzz_test.py"]
@@ -415,9 +417,9 @@ worktrees = ["worktrees_test.py"]
 ]
 "packages/albedo_http/src/albedo_http/proxy.gleam" = ["network_test.py"]
 "packages/albedo_http/src/albedo_http/route.gleam" = ["network_test.py"]
-"python/albedo_proxy.py" = ["discord_test.py"]
-"python/albedo_proxy_http.py" = ["discord_test.py"]
-"python/albedo_ws.py" = ["discord_test.py"]
+"python/runtime/services/albedo_proxy.py" = ["discord_test.py"]
+"python/runtime/services/albedo_proxy_http.py" = ["discord_test.py"]
+"python/runtime/services/albedo_ws.py" = ["discord_test.py"]
 # The adapter contract every owner declares what a move carries through.
 "packages/albedo_sdk/src/albedo_sdk/transfer.gleam" = [
   "move_test.py",
@@ -449,7 +451,7 @@ worktrees = ["worktrees_test.py"]
 "packages/albedo_process/src/albedo_process/subscriptions.gleam" = [
   "artifacts_test.py",
 ]
-"python/albedo_plugins/questions.py" = ["questions_test.py"]
+"python/bindings/session/albedo_plugins/questions.py" = ["questions_test.py"]
 "packages/albedo_sdk/src/albedo_sdk/skills/**" = ["skills_test.py"]
 "packages/albedo_sdk/src/albedo_sdk/capabilities.gleam" = [
   "skills_test.py",
@@ -509,7 +511,7 @@ worktrees = ["worktrees_test.py"]
 "packages/albedo_sdk/src/albedo_sdk/local_command.gleam" = ["worktrees_test.py"]
 "extensions/jj/src/albedo_ext_jj/**" = ["worktrees_test.py"]
 "extensions/git/src/albedo_ext_git/**" = ["worktrees_test.py"]
-"python/albedo_plugins/worktrees.py" = ["worktrees_test.py"]
+"python/bindings/session/albedo_plugins/worktrees.py" = ["worktrees_test.py"]
 "robot-docs/worktrees.md" = ["worktrees_test.py"]
 "packages/albedo_sdk/src/albedo_sdk/links.gleam" = [
   "integration_test.py",
@@ -524,23 +526,29 @@ worktrees = ["worktrees_test.py"]
 ]
 "extensions/memory/src/albedo_ext_memory/**" = ["links_test.py"]
 "extensions/agents/src/albedo_ext_agents/**" = ["worktrees_test.py"]
-"python/albedo_plugins/agents.py" = [
+"python/bindings/session/albedo_plugins/agents.py" = [
   "python_test.py",
   "prompt_test.py",
   "worktrees_test.py",
 ]
-"python/albedo_link.py" = ["python_test.py", "kernel_detach_test.py"]
-"python/albedo_helper_lifetime.py" = ["hooks_test.py"]
-"python/albedo_hook_command.py" = ["hooks_test.py"]
-"python/albedo_hook.py" = ["hooks_test.py"]
-"python/albedo_file_values.py" = ["remote_kernels_test.py"]
-"python/albedo_prompt_values.py" = ["prompt_test.py"]
-"python/albedo_worktree.py" = ["worktrees_test.py"]
+"python/runtime/process/albedo_link.py" = [
+  "python_test.py",
+  "kernel_detach_test.py",
+]
+"python/runtime/process/albedo_helper_lifetime.py" = ["hooks_test.py"]
+"python/runtime/process/albedo_hook_command.py" = ["hooks_test.py"]
+"python/runtime/wire/albedo_hook.py" = ["hooks_test.py"]
+"python/runtime/wire/albedo_file_values.py" = ["remote_kernels_test.py"]
+"python/runtime/wire/albedo_prompt_values.py" = ["prompt_test.py"]
+"python/runtime/process/albedo_worktree.py" = ["worktrees_test.py"]
 "python/uv.lock" = ["remote_kernels_test.py"]
 "python/pyproject.toml" = ["remote_kernels_test.py"]
 # The saved namespace and the check that lets a restored kernel be released.
-"python/albedo_state.py" = ["python_test.py", "prompt_test.py"]
-"python/albedo_quiescence.py" = ["python_test.py", "prompt_test.py"]
+"python/runtime/cells/albedo_state.py" = ["python_test.py", "prompt_test.py"]
+"python/runtime/cells/albedo_quiescence.py" = [
+  "python_test.py",
+  "prompt_test.py",
+]
 "python/**" = ["python_test.py", "prompt_test.py"]
 # Shared extension libraries: the LCM graph and strategy, the rolling
 # strategy snapcompact falls back to, and the models.dev catalogue.
@@ -646,7 +654,7 @@ worktrees = ["worktrees_test.py"]
   "acp_test.py",
   "settings_test.py",
 ]
-"python/albedo_plugins/mcp.py" = ["mcp_test.py"]
+"python/bindings/services/albedo_plugins/mcp.py" = ["mcp_test.py"]
 "extensions/mcp/README.md" = ["acp_test.py"]
 "packages/albedo_gemini/**" = ["integration_test.py", "prompt_test.py"]
 # The OpenAI-compatible wire most providers and the fake provider speak.
@@ -710,7 +718,7 @@ worktrees = ["worktrees_test.py"]
 "extensions/codex/src/albedo_ext_codex/imagegen*.gleam" = ["imagegen_test.py"]
 "extensions/codex/src/albedo_ext_codex/images.gleam" = ["imagegen_test.py"]
 "packages/albedo_sdk/src/albedo_sdk/imagegen.gleam" = ["imagegen_test.py"]
-"python/albedo_plugins/imagegen.py" = ["imagegen_test.py"]
+"python/bindings/services/albedo_plugins/imagegen.py" = ["imagegen_test.py"]
 "e2e/scenario_support/_imagegen_support.py" = ["imagegen_test.py"]
 "packages/albedo_sdk/src/albedo_sdk/http.gleam" = ["model_catalogs_test.py"]
 "packages/albedo_ports/src/albedo_ports/subprocess.gleam" = [

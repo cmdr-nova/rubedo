@@ -46,10 +46,10 @@ GUID.
 
 [`bridge.gleam`](src/albedo_ext_macos_messages/bridge.gleam) runs the one-shot
 Python helper
-[`albedo_macos_messages.py`](../../python/albedo_macos_messages.py) through
-[`sdk/helper`](../../packages/albedo_sdk/src/albedo_sdk/helper.gleam) with a
-15-second timeout and cancellation cleanup via
-[`albedo_helper_lifetime.py`](../../python/albedo_helper_lifetime.py).
+[`albedo_macos_messages.py`](../../python/runtime/process/albedo_macos_messages.py)
+through [`sdk/helper`](../../packages/albedo_sdk/src/albedo_sdk/helper.gleam)
+with a 15-second timeout and cancellation cleanup via
+[`albedo_helper_lifetime.py`](../../python/runtime/process/albedo_helper_lifetime.py).
 
 - **Read-only database access**: the helper opens `chat.db` with SQLite URI
   `?mode=ro` and sets `PRAGMA query_only = ON`. It decodes `message.text` and
@@ -78,9 +78,10 @@ Python helper
 
 ## Kernel binding
 
-[`macos_messages.py`](../../python/albedo_plugins/macos_messages.py) exposes
-`messages` and `MessagesError` to the Python kernel through the `macos_messages`
-route in [`rpc.gleam`](src/albedo_ext_macos_messages/rpc.gleam):
+[`macos_messages.py`](../../python/bindings/services/albedo_plugins/macos_messages.py)
+exposes `messages` and `MessagesError` to the Python kernel through the
+`macos_messages` route in
+[`rpc.gleam`](src/albedo_ext_macos_messages/rpc.gleam):
 
 - `await messages.status()`
 - `await messages.contacts(query=None, limit=20)`

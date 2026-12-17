@@ -9,15 +9,15 @@ take a path and timeout and return a `Saved` report. A busy kernel returns
 
 ## Saved namespace
 
-[`save_state`](../python/albedo_state.py) excludes the values of names beginning
-with `_` and injected names. It records module import names, serializes other
-values with `dill` when available or `pickle` otherwise, and stores captured
-definition source separately. Each value is serialized on its own, so a
-reference from one value to a class or function bound to another top-level name
-is saved as that name. Restore loads values in the order those references need
-and binds each to the restored object. An instance therefore stays an instance
-of its class's name, and a replayed class definition does not replace the loaded
-class.
+[`save_state`](../python/runtime/cells/albedo_state.py) excludes the values of
+names beginning with `_` and injected names. It records module import names,
+serializes other values with `dill` when available or `pickle` otherwise, and
+stores captured definition source separately. Each value is serialized on its
+own, so a reference from one value to a class or function bound to another
+top-level name is saved as that name. Restore loads values in the order those
+references need and binds each to the restored object. An instance therefore
+stays an instance of its class's name, and a replayed class definition does not
+replace the loaded class.
 
 The [kernel project](../python/pyproject.toml) includes `dill` so its locked
 environment can restore values saved by older kernels that had `dill` installed.
@@ -43,12 +43,12 @@ components, not a promise about the total file size.
 
 ## Restore and trust
 
-[`load_state`](../python/albedo_state.py) restores path entries, kernel state,
-and definition source eagerly. For a matching writer, namespace values stay in
-the snapshot until their names are used, and saved modules import on first use.
-The outer pickle is scanned into file offsets without retaining value bytes. The
-open snapshot descriptor keeps those offsets valid after a checkpoint replaces
-the path.
+[`load_state`](../python/runtime/cells/albedo_state.py) restores path entries,
+kernel state, and definition source eagerly. For a matching writer, namespace
+values stay in the snapshot until their names are used, and saved modules import
+on first use. The outer pickle is scanned into file offsets without retaining
+value bytes. The open snapshot descriptor keeps those offsets valid after a
+checkpoint replaces the path.
 
 The `restored` report lists available names, and `lazy` lists names not loaded
 yet. If the indexed reader fails, restore retries the ordinary pickle reader and
@@ -101,8 +101,8 @@ the last pending slice is loaded or discarded, or the kernel exits. The slices
 are not reindexed against each new snapshot.
 
 That descriptor is the kernel's own, not work it holds. The kernel names it in
-the resources its [release check](../python/albedo_quiescence.py) ignores, so a
-restored kernel with unread values can still be released.
+the resources its [release check](../python/runtime/cells/albedo_quiescence.py)
+ignores, so a restored kernel with unread values can still be released.
 
 When the saved writer matches the running interpreter, restore can load
 functions serialized by that interpreter. Across CPython minors, the same
@@ -131,18 +131,19 @@ Loading uses pickle and executes saved definition source. A state file therefore
 belongs to the session's trust domain and must not be treated as safe untrusted
 input. A successful restore does not imply every name survived. The `Saved`
 report also includes `output_lost` when the saved kernel state reports lost
-output or job-book channels. See [`restore_kernel`](../python/albedo_cells.py).
+output or job-book channels. See
+[`restore_kernel`](../python/runtime/cells/albedo_cells.py).
 
-The [run extension](../python/albedo_plugins/run.py) checks each saved job
-record before restoring its handle. If a record has invalid fields, the kernel
-includes the run extension's error in `output_lost`. The job book preserves the
-cell that started each retained job. A job restored from an older snapshot
-without that field appears without a parent.
+The [run extension](../python/bindings/execution/albedo_plugins/run.py) checks
+each saved job record before restoring its handle. If a record has invalid
+fields, the kernel includes the run extension's error in `output_lost`. The job
+book preserves the cell that started each retained job. A job restored from an
+older snapshot without that field appears without a parent.
 
 ## Unchanged snapshots
 
-[`snapshot`](../python/albedo_cells.py) reuses its previous report without
-writing when the path and kernel change counter match and the file's
+[`snapshot`](../python/runtime/cells/albedo_cells.py) reuses its previous report
+without writing when the path and kernel change counter match and the file's
 modification time and size still match. This is an optimization, not a content
 integrity check. The kernel refuses a snapshot while cells are active or queued.
 The save before a [memory-cap restart](kernel.md#memory-cap) is the exception.
@@ -163,8 +164,9 @@ crashes mid-cell before settling, a restarted kernel restores from that previous
 rest's checkpoint rather than the unsettled cells.
 
 Because nearly every kernel saves, its first checkpoint is part of its
-steady-state memory. [`albedo_state.py`](../python/albedo_state.py) imports
-`pickle` at module load. Before freezing its heap,
+steady-state memory.
+[`albedo_state.py`](../python/runtime/cells/albedo_state.py) imports `pickle` at
+module load. Before freezing its heap,
 [`albedo_zygote.main`](../python/albedo_zygote.py) also calls `engine` to load
 the selected serializer, including optional `dill`. Forks can then share those
 imported objects. Keep serializer imports before the freeze rather than making

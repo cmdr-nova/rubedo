@@ -22,11 +22,14 @@
   selected = lib.attrValues (lib.intersectAttrs byName resources);
   files = owners: lib.fileset.unions (lib.concatMap (owner: owner.files or []) owners);
   declaredFiles = files (lib.attrValues resources);
-  pluginInit = ../../python/albedo_plugins/__init__.py;
+  bindingRoots =
+    map (group: ../../python/bindings + "/${group}/albedo_plugins")
+    (lib.attrNames (lib.filterAttrs (_: kind: kind == "directory") (builtins.readDir ../../python/bindings)));
+  pluginTrees = [../../python/albedo_plugins] ++ bindingRoots;
   # Check all owners even when the shipment selects only a subset.
   unownedPlugins = lib.fileset.toList (lib.fileset.difference
-    (lib.fileset.fileFilter (file: file.hasExt "py") ../../python/albedo_plugins)
-    (lib.fileset.unions [pluginInit declaredFiles]));
+    (lib.fileset.unions (map (lib.fileset.fileFilter (file: file.hasExt "py")) pluginTrees))
+    declaredFiles);
   binaries = lib.concatMap (owner: owner.bin or []) selected;
   environment = lib.concatMap (owner:
     lib.concatLists (lib.mapAttrsToList (name: value: ["--set" name value]) (owner.env or {})))
@@ -40,9 +43,9 @@
         ../../python/package.nix
         (lib.fileset.maybeMissing ../../python/.venv)
         ../../python/albedo_plugins
+        ../../python/bindings
         declaredFiles
       ]))
-    pluginInit
     (files selected)
   ];
   daemonSource = lib.fileset.toSource {

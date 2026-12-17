@@ -9,7 +9,7 @@ import hashlib
 import os
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+from albedo_layout import ROOT as ROOT
 
 
 def digest(root: Path = ROOT) -> str:

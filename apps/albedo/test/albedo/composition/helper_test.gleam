@@ -72,7 +72,7 @@ fn read_file(path: String) -> Result(BitArray, Dynamic)
 
 pub fn expired_wait_returns_timeout_test() -> Nil {
   assert helper.run(
-      "albedo_verifier.py",
+      "runtime/process/albedo_verifier.py",
       "verifier",
       "{\"command\":\"sleep 60\"}",
       0,
@@ -85,7 +85,12 @@ pub fn expired_wait_returns_timeout_test() -> Nil {
 fn cancel_when_ready(request: String, ready: String) -> Nil {
   let caller =
     process.spawn_unlinked(fn() {
-      helper.run("albedo_verifier.py", "verifier", request, 300_000)
+      helper.run(
+        "runtime/process/albedo_verifier.py",
+        "verifier",
+        request,
+        300_000,
+      )
     })
   let monitor = process.monitor(caller)
   use <- albedo_protect.finally(after: fn() {
@@ -108,7 +113,7 @@ fn await_ready(path: String, deadline: Int) -> Nil {
 
 pub fn successful_helper_exits_without_watchdog_shutdown_failure_test() -> Nil {
   assert helper.run(
-      "albedo_verifier.py",
+      "runtime/process/albedo_verifier.py",
       "verifier",
       "{\"command\":\"exit 0\"}",
       5000,
@@ -124,7 +129,12 @@ pub fn descendants_are_stopped_after_the_command_leader_exits_test() -> Nil {
       #("command", json.string("sleep 60 & echo $! > descendant; exit 0")),
     ])
     |> json.to_string
-  assert helper.run("albedo_verifier.py", "verifier", request, 5000)
+  assert helper.run(
+      "runtime/process/albedo_verifier.py",
+      "verifier",
+      request,
+      5000,
+    )
     == helper.Exited(0, "")
   let assert Ok(bytes) = read_file(directory <> "/descendant")
   let assert Ok(text) = bit_array.to_string(bytes)
@@ -143,7 +153,13 @@ pub fn output_past_the_cap_overflows_test() -> Nil {
     ])
     |> json.to_string
   case
-    helper.run_capped("albedo_verifier.py", "verifier", request, 30_000, cap)
+    helper.run_capped(
+      "runtime/process/albedo_verifier.py",
+      "verifier",
+      request,
+      30_000,
+      cap,
+    )
   {
     helper.Overflowed(1) -> {
       assert overflows

@@ -14,13 +14,17 @@ PYTHON = Path("python").resolve()
 BROWSER = PYTHON / "albedo_plugins/browser"
 WHITELIST = Path("test/checks/vulture_whitelist.py")
 SCHEMA_READERS = {
-    PYTHON / "albedo_api.py": {"HostMedia": [PYTHON / "albedo_capture.py"]},
+    PYTHON / "albedo_api.py": {
+        "HostMedia": [PYTHON / "runtime/cells/albedo_capture.py"]
+    },
     BROWSER / "observation.py": {
         "AXNode": [BROWSER / "capture.py"],
         "Node": [BROWSER / "capture.py", WHITELIST],
         "Observation": [BROWSER / "page.py"],
     },
-    PYTHON / "albedo_plugins/commands.py": {"CommandSummary": [WHITELIST]},
+    PYTHON / "bindings/session/albedo_plugins/commands.py": {
+        "CommandSummary": [WHITELIST]
+    },
 }
 
 

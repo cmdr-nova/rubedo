@@ -12,8 +12,8 @@ Urgent issues belong in the normal assistant reply.
 
 ## Python binding
 
-[`paperclips.py`](../../python/albedo_plugins/paperclips.py) exposes three async
-functions:
+[`paperclips.py`](../../python/bindings/session/albedo_plugins/paperclips.py)
+exposes three async functions:
 
 - `await paperclips.vent(topic, message, suggestion="", title="")` records a
   report where `topic` is `harness`, `workflow`, `bug`, `user`, or `other`.

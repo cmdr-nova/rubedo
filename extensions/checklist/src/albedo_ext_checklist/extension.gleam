@@ -35,7 +35,7 @@ pub fn extension() -> extension.Extension {
     requires: [],
     plugins: [
       extension.AcpPlanPlugin(plan),
-      // The Python module `priv/python/albedo_plugins/checklist.py`, and the
+      // The Python module `priv/python/bindings/session/albedo_plugins/checklist.py`, and the
       // host route its calls reach. A static declaration: nothing here runs
       // until the kernel loads the module or calls the route.
       extension.ToolPlugin(

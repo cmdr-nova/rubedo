@@ -157,6 +157,8 @@ class _StandaloneTools:
         py_dir = str(ROOT / "python")
         if py_dir not in sys.path:
             sys.path.insert(0, py_dir)
+        # Install the shipped runtime and binding roots as kernel startup does.
+        importlib.import_module("albedo_api")
         return importlib.import_module("albedo_plugins.browser").browser
 
     def run(

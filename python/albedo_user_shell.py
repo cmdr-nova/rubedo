@@ -19,7 +19,10 @@ import threading
 from pathlib import Path
 from typing import Literal
 
-import albedo_proc
+import albedo_layout
+lazy import albedo_proc
+
+albedo_layout.add_import_roots(albedo_layout.RUNTIME_ROOTS)
 
 CAP = 16 * 1024 * 1024
 # Each frame waits for the daemon to store it. Output read while one is

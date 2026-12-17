@@ -1,7 +1,7 @@
 //// Who may switch, close and cancel which session through the agents tool,
 //// what a cancel stops, and how a child's verifier gates its answer
 //// (`albedo_ext_agents`, robot-docs/agent-sessions.md and the `agents`
-//// binding's docs in python/albedo_plugins/agents.py).
+//// binding's docs in python/bindings/session/albedo_plugins/agents.py).
 ////
 //// The contract: a session may switch, close or cancel its own children
 //// and the peers it started, and no one else, not even a grandchild or

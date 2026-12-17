@@ -16,7 +16,7 @@ from pathlib import Path
 
 import albedo_trace
 
-HELPER = Path(__file__).resolve().parents[1] / "albedo_schema_check.py"
+HELPER = Path(__file__).resolve().parents[1] / "runtime/services/albedo_schema_check.py"
 # The helper ends a check after 2 s; past this the helper itself is stuck,
 # so it is stopped and the next check starts another.
 ANSWER_SECONDS = 10.0

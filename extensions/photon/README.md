@@ -83,11 +83,11 @@ containing the locked Python project's `photon` dependency group.
 
 ## Receive a text
 
-The [Python](../../python/albedo_photon.py) helper connects over TLS and
-resolves the recipient's direct chat.
-[session.py](../../python/photon/session.py) polls Photon's ordered event log,
-using the first replay to establish the starting sequence and subsequent replays
-to admit incoming texts from the paired sender and chat.
+The [Python](../../python/runtime/services/albedo_photon.py) helper connects
+over TLS and resolves the recipient's direct chat.
+[session.py](../../python/runtime/services/photon/session.py) polls Photon's
+ordered event log, using the first replay to establish the starting sequence and
+subsequent replays to admit incoming texts from the paired sender and chat.
 
 Messages can split one send into an Apple URL balloon followed by its caption.
 The helper holds a URL balloon through the next replay poll (normally two
@@ -110,18 +110,18 @@ helper follows them rather than copies:
   256 bytes). Photon's GUIDs are far shorter. The bound keeps the GUID in a
   body's `iMessage [guid]:` prefix from crowding out the notes after it.
 
-`event_frame` in [content.py](../../python/photon/content.py) keeps every event
-line within `frame`. Text over `text` loses its end. A frame still too long then
-drops its images, and the end of its text if it must. Each loss adds a note
-before the text, as do attachment notes and the ledger's note for an image that
-did not decode, so no cut at the end of the text removes them. A message whose
-GUID is over `guid` or is not well-formed Unicode, or whose smallest cut still
-exceeds `frame`, is sent as a `lost` event of a few dozen bytes. The ledger
-records a `Lost` event, and a GUID over the bound that reaches it anyway, as the
-`ledger.lost` note under a key built from the event's sequence. Replay keeps the
-sequence, so a replayed loss posts no second note, and the key names no GUID, so
-no reply or Tapback can address it. Either way the event is acknowledged and
-replay continues.
+`event_frame` in [content.py](../../python/runtime/services/photon/content.py)
+keeps every event line within `frame`. Text over `text` loses its end. A frame
+still too long then drops its images, and the end of its text if it must. Each
+loss adds a note before the text, as do attachment notes and the ledger's note
+for an image that did not decode, so no cut at the end of the text removes them.
+A message whose GUID is over `guid` or is not well-formed Unicode, or whose
+smallest cut still exceeds `frame`, is sent as a `lost` event of a few dozen
+bytes. The ledger records a `Lost` event, and a GUID over the bound that reaches
+it anyway, as the `ledger.lost` note under a key built from the event's
+sequence. Replay keeps the sequence, so a replayed loss posts no second note,
+and the key names no GUID, so no reply or Tapback can address it. Either way the
+event is acknowledged and replay continues.
 
 Each acknowledgement has a five-minute deadline starting before the helper emits
 the frame. On expiry the helper exits. The daemon restarts it and replays from
@@ -137,10 +137,11 @@ delivery of the newest accepted text before sending a `read` chat action.
 
 Incoming primary photos stream over TLS, waiting briefly for pending transfers
 because checkpoint advancement does not retry omitted attachments. Live Photo
-motion tracks are skipped. [The helper](../../python/photon/content.py) applies
-camera orientation and converts photos to JPEG, up to 2,000 pixels on the
-longest edge, within the per-image and message byte caps. Failed transfers or
-conversions attach a note instead of silent omission.
+motion tracks are skipped.
+[The helper](../../python/runtime/services/photon/content.py) applies camera
+orientation and converts photos to JPEG, up to 2,000 pixels on the longest edge,
+within the per-image and message byte caps. Failed transfers or conversions
+attach a note instead of silent omission.
 
 ## Chat actions and typing
 
@@ -169,8 +170,8 @@ the helper is ready. The manager runs each automatic reply send in an unlinked,
 monitored worker guarded by `albedo_protect.attempt` so sender failures clear
 `sender` state without crashing the manager actor. Ordinary UI and scheduled
 turns do not auto-send to iMessage.
-[The formatter](../../python/photon/content.py) converts inline bold, italic,
-and strikethrough to native formatting while preserving code.
+[The formatter](../../python/runtime/services/photon/content.py) converts inline
+bold, italic, and strikethrough to native formatting while preserving code.
 
 Python bindings use the `photon` route in
 [`albedo_ext_photon.gleam`](src/albedo_ext_photon.gleam):

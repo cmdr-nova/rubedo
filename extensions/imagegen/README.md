@@ -9,8 +9,9 @@ extension is off by default, has no extension dependencies, declares
 - [`extension`](src/albedo_ext_imagegen.gleam) exports `extension()`.
 - [`extension.gleam`](src/albedo_ext_imagegen/extension.gleam) starts daemon
   call admission and serves session-leased `imagegen` host routes.
-- [`imagegen.py`](../../python/albedo_plugins/imagegen.py) reads local
-  references, validates PNG responses, and publishes files atomically.
+- [`imagegen.py`](../../python/bindings/services/albedo_plugins/imagegen.py)
+  reads local references, validates PNG responses, and publishes files
+  atomically.
 
 ## Select a driver and generate
 

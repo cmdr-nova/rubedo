@@ -23,11 +23,11 @@ to `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, and `Stop`. It keeps raw
 model-facing prompt text on `UserPromptSubmit` and maps inner `run`,
 `files.edit`, and `files.write` calls to `Bash`, `Edit`, and `Write`.
 
-[`albedo_hook_command.py`](../../python/albedo_hook_command.py) runs matching
-hooks with JSON on stdin in the session workspace (or the helper directory if
-the workspace is missing). The default per-command timeout is 600 s. Exit status
-2 blocks, while other failures and invalid output fail open with a note, so
-command hooks are not a fail-closed security boundary.
+[`albedo_hook_command.py`](../../python/runtime/process/albedo_hook_command.py)
+runs matching hooks with JSON on stdin in the session workspace (or the helper
+directory if the workspace is missing). The default per-command timeout is 600
+s. Exit status 2 blocks, while other failures and invalid output fail open with
+a note, so command hooks are not a fail-closed security boundary.
 
 The merged verdict is kept within 8 MiB. When it would be larger, the helper
 keeps the decision fields (`block`, `halt`, `arguments`) whole. It then keeps
@@ -77,7 +77,7 @@ hooks.json's commands run as one hook, named `hooks.json`.
 ## Session hooks
 
 A session sets its own hooks from its kernel with the `hooks` binding
-([`hooks.py`](../../python/albedo_plugins/hooks.py)):
+([`hooks.py`](../../python/bindings/execution/albedo_plugins/hooks.py)):
 `await hooks.set(name, event, fn, matcher="")`, `await hooks.list()`,
 `await hooks.remove(name)`, and `await hooks.clear()`. A hook is a plain
 module-level `def` or `async def` without closures, called as `fn(event)` on
@@ -107,11 +107,11 @@ the session's hooks for the event, and when there are any it posts a
 `session_hook` frame through the `KernelEvents` capability, which boots a kernel
 when the session keeps none. The frame carries a fresh nonce, the input, and
 each hook's name, matcher, and source. The kernel
-([`hooks_runtime.py`](../../python/albedo_plugins/hooks_runtime.py)) runs the
-hooks whose matcher matches, the function `hooks.set` installed when its source
-is unchanged and otherwise one rebuilt from the source in the session's
-namespace, as after a restart. The binding and executor share the
-[live functions and recursion guard](../../python/albedo_plugins/hooks_state.py)
+([`hooks_runtime.py`](../../python/bindings/execution/albedo_plugins/hooks_runtime.py))
+runs the hooks whose matcher matches, the function `hooks.set` installed when
+its source is unchanged and otherwise one rebuilt from the source in the
+session's namespace, as after a restart. The binding and executor share the
+[live functions and recursion guard](../../python/bindings/execution/albedo_plugins/hooks_state.py)
 so registering a hook does not load the executor. The kernel answers the merged
 verdict on `hooks.answer`. The daemon waits 30 s for it (12 s on `PostCompact`),
 and a hook that raises, returns something else, or outlasts the wait fails open
@@ -139,10 +139,10 @@ A call a cell makes (`run`, `files.edit`, `files.write`) holds the kernel's loop
 until its hooks answer, so a frame for it would wait out its deadline. The
 kernel runs the session's `PreToolUse` and `PostToolUse` hooks on those calls
 itself, before reporting them to the daemon
-([`albedo_hook.py`](../../python/albedo_hook.py)), on a thread with its own loop
-bounded at 30 s: such a hook cannot await the kernel's tools. Those calls carry
-a `within`, empty outside a cell, and the extension reads no session hooks for
-them. The kernel reads the session's hooks once, on the first such call. A call
-a hook itself makes runs no session hooks.
+([`albedo_hook.py`](../../python/runtime/wire/albedo_hook.py)), on a thread with
+its own loop bounded at 30 s: such a hook cannot await the kernel's tools. Those
+calls carry a `within`, empty outside a cell, and the extension reads no session
+hooks for them. The kernel reads the session's hooks once, on the first such
+call. A call a hook itself makes runs no session hooks.
 
 See [the core hooks contract](../../robot-docs/hooks.md).

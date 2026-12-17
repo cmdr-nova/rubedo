@@ -121,7 +121,8 @@
           apps="$daemon/lib/albedo"
           priv="$apps/albedo/priv"
           test -f "$priv/python/albedo_kernel.py"
-          test -z "$(find "$priv/python/albedo_plugins" -mindepth 1 -maxdepth 1 ! -name '__*' -print)"
+          test ! -e "$priv/python/albedo_plugins"
+          test ! -e "$priv/python/bindings"
           test -z "$(find "$apps" -maxdepth 1 -name 'albedo_ext_*' -print)"
           for app in albedo_{anthropic,gemini,jwt,lcm,models_dev,opencode,questions,rolling} aws_{event_stream,sigv4}; do
             test ! -e "$apps/$app"

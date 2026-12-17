@@ -139,3 +139,43 @@ def test_spare_preload_keeps_lazy_and_http_modules_unloaded() -> None:
     assert result.returncode == 0, result.stderr
     loaded = json.loads(result.stdout)
     assert loaded == [], f"spare preload eagerly imported: {loaded}"
+
+
+def test_moved_bindings_keep_snapshot_names_and_ignore_workspace_shadows(
+    tmp_path: Path,
+) -> None:
+    workspace_package = tmp_path / "albedo_plugins"
+    workspace_package.mkdir()
+    (workspace_package / "run_shims.py").write_text(
+        "raise AssertionError('workspace shadow loaded')\n"
+    )
+    probe = """
+import importlib
+import pickle
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import albedo_spare
+albedo_spare.preimport(["agents"])
+assert "albedo_plugins.run_shims" not in sys.modules
+
+import albedo_layout
+import albedo_plugins
+albedo_layout.enter_workspace()
+locations = albedo_plugins.__spec__.submodule_search_locations
+assert list(locations) == albedo_plugins.__path__
+agent = importlib.import_module("albedo_plugins.agents").Agent
+assert pickle.loads(b"calbedo_plugins.agents\\nAgent\\n.") is agent
+importlib.import_module("albedo_plugins.run_shims")
+group = importlib.import_module("albedo_proc").Group
+assert pickle.loads(b"calbedo_proc\\nGroup\\n.") is group
+"""
+    result = subproc.run(
+        [sys.executable, "-I", "-c", probe, str(PYTHON)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

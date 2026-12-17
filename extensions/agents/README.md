@@ -14,8 +14,8 @@ explicit prompt files.
 - **Plugins**: `ServicePlugin`, `ToolPlugin` (`agents`, `prompts`),
   `ManagedPlugin`
 
-[`agents.py`](../../python/albedo_plugins/agents.py) exposes the Python client
-API:
+[`agents.py`](../../python/bindings/session/albedo_plugins/agents.py) exposes
+the Python client API:
 
 - Module helpers include `agents.start` (root peer), `agents.get`,
   `agents.models`, `agents.set_role`, `agents.progress`, `agents.cancel_all`,
@@ -24,8 +24,9 @@ API:
   children) include `messages`, `search_messages`, `switch`, `close`, `cancel`,
   `delete`, and `set_verifier`.
 
-[`prompts.py`](../../python/albedo_plugins/prompts.py) exposes `PromptSet`,
-`PromptSource`, `CompactionPolicy`, `prompts.compose`, and `prompts.load_files`.
+[`prompts.py`](../../python/bindings/session/albedo_plugins/prompts.py) exposes
+`PromptSet`, `PromptSource`, `CompactionPolicy`, `prompts.compose`, and
+`prompts.load_files`.
 
 ## Starting agents and prompts
 

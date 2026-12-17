@@ -3,8 +3,8 @@
 [The MCP package](src/albedo_ext_mcp.gleam) provides session-owned MCP
 connections and exposes discovered operations through Python. Configured servers
 and ACP editor-supplied servers use separate host routes and share the
-[`mcp` Python binding](../../python/albedo_plugins/mcp.py). See also the
-[MCP user guide](guide.md).
+[`mcp` Python binding](../../python/bindings/services/albedo_plugins/mcp.py).
+See also the [MCP user guide](guide.md).
 
 - `"mcp"` (`configured_extension`, off by default) has no extension dependencies
   (`requires: []`) and declares
@@ -1211,10 +1211,11 @@ hook is named `on_progress` so that every ordinary tool argument name,
 [Events subscriptions](#upstream-events) and their filters, `mcp.channels` its
 [channel subscriptions](#channel-notifications), and `mcp.resources` its
 [resource subscriptions](#resource-subscriptions). See
-[`mcp.py`](../../python/albedo_plugins/mcp.py). The binding saves live filters
-and passes their registry, the in-flight nonces, and the kernel's execution
-context to [`mcp_filters.py`](../../python/albedo_plugins/mcp_filters.py) when a
-batch arrives. Keep rebuilding and running filters in this lazy module so
+[`mcp.py`](../../python/bindings/services/albedo_plugins/mcp.py). The binding
+saves live filters and passes their registry, the in-flight nonces, and the
+kernel's execution context to
+[`mcp_filters.py`](../../python/bindings/services/albedo_plugins/mcp_filters.py)
+when a batch arrives. Keep rebuilding and running filters in this lazy module so
 subscribing alone does not load the executor.
 
 ### Structured results
@@ -1244,20 +1245,20 @@ A schema without `$schema` is JSON Schema 2020-12; 2019-09, draft-07, draft-06
 and draft-04 are also checked (basic#json-schema-usage: implementations MUST
 support 2020-12 and SHOULD document the others). The check never dereferences a
 `$ref` outside the schema. It runs in
-[`albedo_schema_check.py`](../../python/albedo_schema_check.py), a helper
-process [`mcp_schema.py`](../../python/albedo_plugins/mcp_schema.py) starts with
-the kernel's interpreter (`-I`) on the first result to check and keeps, so the
-kernel never imports `jsonschema` and a hostile schema never holds its event
-loop. A `structuredContent` over 1 MiB of JSON is not checked and never sent to
-the helper. The helper skips a schema or result nested deeper than 64 levels or
-with more than 10,000 objects, and an interval timer ends a check after 2 s,
-which also interrupts a backtracking `pattern`. The helper limits itself too: a
-check that spends 4 s of CPU kills it (`RLIMIT_CPU`), and on Linux it may map at
-most 1 GiB (`RLIMIT_AS`); macOS refuses an address-space limit, so there the 1
-MiB input bound and the CPU limit hold. A helper that does not answer within 10
-s, or a check cancelled while it runs, is killed and reaped; the next check
-starts another. The binding's shutdown cleanup (`api.on_shutdown`) kills and
-reaps it with the kernel.
+[`albedo_schema_check.py`](../../python/runtime/services/albedo_schema_check.py),
+a helper process [`mcp_schema.py`](../../python/albedo_plugins/mcp_schema.py)
+starts with the kernel's interpreter (`-I`) on the first result to check and
+keeps, so the kernel never imports `jsonschema` and a hostile schema never holds
+its event loop. A `structuredContent` over 1 MiB of JSON is not checked and
+never sent to the helper. The helper skips a schema or result nested deeper than
+64 levels or with more than 10,000 objects, and an interval timer ends a check
+after 2 s, which also interrupts a backtracking `pattern`. The helper limits
+itself too: a check that spends 4 s of CPU kills it (`RLIMIT_CPU`), and on Linux
+it may map at most 1 GiB (`RLIMIT_AS`); macOS refuses an address-space limit, so
+there the 1 MiB input bound and the CPU limit hold. A helper that does not
+answer within 10 s, or a check cancelled while it runs, is killed and reaped;
+the next check starts another. The binding's shutdown cleanup
+(`api.on_shutdown`) kills and reaps it with the kernel.
 
 ## Outbound routing
 

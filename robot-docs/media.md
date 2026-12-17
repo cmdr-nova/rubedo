@@ -57,8 +57,8 @@ A cell attaches at most 4 pictures and clips together. Its pictures hold at most
 5 MiB combined, keeping the result inside the kernel link's 8 MiB frame. Each
 clip may hold 20 MiB and a cell's clips 40 MiB combined, because clips cross the
 link in raw parts beside the result (see [Kernel](kernel.md#session-layer)). The
-kernel's [`clip_type`](../python/albedo_capture.py) ports the Gleam reader so
-the cell fails at the call.
+kernel's [`clip_type`](../python/runtime/cells/albedo_capture.py) ports the
+Gleam reader so the cell fails at the call.
 [`clip_header_parity_test`](../apps/albedo/test/albedo/composition/clip_header_parity_test.gleam)
 checks that both return the same answer over fixtures cut from real encoder
 output, so change both readers together.

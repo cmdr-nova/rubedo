@@ -52,7 +52,7 @@ def _class_type_strings(node: ast.ClassDef) -> set[str] | None:
 
 
 def typed_frames() -> tuple[set[str], set[str]]:
-    tree = ast.parse((PYTHON / "albedo_protocol.py").read_text())
+    tree = ast.parse((PYTHON / "runtime/wire/albedo_protocol.py").read_text())
     frames: dict[str, set[str]] = {}
     aliases: dict[str, ast.AST] = {}
     for node in tree.body:
@@ -104,10 +104,10 @@ def daemon_frames() -> tuple[set[str], set[str]]:
 def python_frame_literals() -> set[str]:
     kinds: set[str] = set()
     for path in (
-        "albedo_cells.py",
-        "albedo_link.py",
-        "albedo_plugins/run.py",
-        "albedo_plugins/remote.py",
+        "runtime/cells/albedo_cells.py",
+        "runtime/process/albedo_link.py",
+        "bindings/execution/albedo_plugins/run.py",
+        "bindings/execution/albedo_plugins/remote.py",
     ):
         tree = ast.parse((PYTHON / path).read_text())
         kinds |= {
@@ -122,14 +122,14 @@ def test_daemon_requests_have_python_types() -> None:
     incoming, _ = typed_frames()
     produced, _ = daemon_frames()
     assert incoming - REMOTE_REQUESTS == produced
-    remote = (PYTHON / "albedo_plugins/remote.py").read_text()
+    remote = (PYTHON / "bindings/execution/albedo_plugins/remote.py").read_text()
     for kind in REMOTE_REQUESTS:
         assert re.search(rf'"type": "{kind}"', remote)
 
 
 def test_python_request_handlers_match_types() -> None:
     incoming, _ = typed_frames()
-    tree = ast.parse((PYTHON / "albedo_cells.py").read_text())
+    tree = ast.parse((PYTHON / "runtime/cells/albedo_cells.py").read_text())
     handled: set[str] = set()
     for node in ast.walk(tree):
         match node:
@@ -143,7 +143,7 @@ def test_python_request_handlers_match_types() -> None:
                     handled |= strings(value)
     assert handled == incoming
     # The parsers select their validator by the wire discriminator.
-    protocol = ast.parse((PYTHON / "albedo_protocol.py").read_text())
+    protocol = ast.parse((PYTHON / "runtime/wire/albedo_protocol.py").read_text())
     registries = {
         node.target.id: {
             key.value for key in node.value.keys if isinstance(key, ast.Constant)
@@ -163,7 +163,7 @@ def test_daemon_consumers_have_python_types() -> None:
     _, consumed = daemon_frames()
     assert consumed - outgoing == UNTYPED_OBSERVATIONS
     assert outgoing - consumed == REMOTE_REPLIES
-    remote = (PYTHON / "albedo_plugins/remote.py").read_text()
+    remote = (PYTHON / "bindings/execution/albedo_plugins/remote.py").read_text()
     for kind in REMOTE_REPLIES:
         assert re.search(rf'frame\["type"\] == "{kind}"', remote)
 

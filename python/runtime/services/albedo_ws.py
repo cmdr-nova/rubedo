@@ -1,6 +1,6 @@
 """A small asyncio WebSocket client, and a stdio bridge for ssh's ProxyCommand.
 
-    python -m albedo_ws    # ALBEDO_WS_URL, and ALBEDO_WS_HEADERS as a JSON object
+    python python/runtime/services/albedo_ws.py    # URL and headers from env
 
 The bridge copies stdin to binary messages and messages to stdout until either
 side ends. The url and headers travel in the environment because they carry

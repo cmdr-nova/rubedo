@@ -16,8 +16,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 
 from support import read_message, write_message
 
+from albedo_layout import RUNTIME_ROOTS, add_import_roots
+
 
 def main() -> int:
+    add_import_roots(RUNTIME_ROOTS)
     requests = sys.stdin.buffer
     answers = sys.stdout.buffer
     sys.stdout = sys.stderr

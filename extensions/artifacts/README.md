@@ -12,9 +12,9 @@ has no extension dependencies, declares `["invalidate"]`, and creates
 
 ## Model binding
 
-[`artifacts.py`](../../python/albedo_plugins/artifacts.py) exposes async
-`artifacts.create` and `update` (which accept `html`, `files`, or `directory`),
-along with `list`, `get`, `read`, `state`, `errors`, and `url`.
+[`artifacts.py`](../../python/bindings/session/albedo_plugins/artifacts.py)
+exposes async `artifacts.create` and `update` (which accept `html`, `files`, or
+`directory`), along with `list`, `get`, `read`, `state`, `errors`, and `url`.
 
 - `create` and `update` require an entry file and reject HTML with root-relative
   `src` or `href` paths (`/` followed by non-`/`).

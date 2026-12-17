@@ -7,12 +7,13 @@ path to the underlying executable bypasses its wrapper.
 
 ## Register a wrapper
 
-Call [`run.register_shim`](../python/albedo_plugins/run.py) during plugin
-`setup`. A [spare kernel](kernel.md#fresh-spare-kernels) may import a plugin
-that the session never enables. Supply a
-[`Shim`](../python/albedo_plugins/run_shims.py) with the program it needs, the
-name it wraps and the script to install. A plugin can also supply fallback
-directories and environment variables for jobs that use the wrapper.
+Call [`run.register_shim`](../python/bindings/execution/albedo_plugins/run.py)
+during plugin `setup`. A [spare kernel](kernel.md#fresh-spare-kernels) may
+import a plugin that the session never enables. Supply a
+[`Shim`](../python/bindings/execution/albedo_plugins/run_shims.py) with the
+program it needs, the name it wraps and the script to install. A plugin can also
+supply fallback directories and environment variables for jobs that use the
+wrapper.
 
 Keep the wrapper script and its lookup policy in the plugin. Start a shell
 wrapper with `#!/bin/sh` and a second line beginning with
@@ -25,11 +26,11 @@ another Albedo home even when the current build omits its plugin.
 1. `run()` calls environment hooks such as
    [direnv](../extensions/direnv/README.md) and applies the job's `env`
    overrides.
-2. [`prepend`](../python/albedo_plugins/run_shims.py) removes inherited wrapper
-   directories under this home's shim root and those it recognizes by their
-   script headers in other homes. It keeps unrelated tool directories with the
-   same names. It appends a fallback directory only when a required program is
-   missing.
+2. [`prepend`](../python/bindings/execution/albedo_plugins/run_shims.py) removes
+   inherited wrapper directories under this home's shim root and those it
+   recognizes by their script headers in other homes. It keeps unrelated tool
+   directories with the same names. It appends a fallback directory only when a
+   required program is missing.
 3. It checks all required programs on that unwrapped `PATH` before adding any
    wrappers. It prepends the active directories in registration order and adds
    their environment variables to the job.

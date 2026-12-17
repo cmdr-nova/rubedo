@@ -76,7 +76,7 @@ core configuration holds while it waits for the writer.
 - A prompt hook queries the human peer on user prompts and adds up to 4,000
   Unicode scalars as a hidden note. **Honcho observations** in web settings or
   `/v` in the TUI display that note.
-- [`honcho.py`](../../python/albedo_plugins/honcho.py) and
+- [`honcho.py`](../../python/bindings/services/albedo_plugins/honcho.py) and
   [`client.gleam`](src/albedo_ext_honcho/client.gleam) expose
   `await honcho.status()` and `await honcho.ask(question)` (3-second connect
   timeout and 60-second total timeout).

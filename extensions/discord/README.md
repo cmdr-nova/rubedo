@@ -153,10 +153,11 @@ request with the queued messages.
 
 ## Kernel binding
 
-[`discord.py`](../../python/albedo_plugins/discord.py) exposes `send`, `dm`,
-`history`, `show_media`, `fetch_media`, `react`, `channels`, `status`, and
-[`ask`](#question-cards). [`refs.gleam`](src/albedo_ext_discord/refs.gleam) maps
-short handles (`c3`) and channel names.
+[`discord.py`](../../python/bindings/services/albedo_plugins/discord.py) exposes
+`send`, `dm`, `history`, `show_media`, `fetch_media`, `react`, `channels`,
+`status`, and [`ask`](#question-cards).
+[`refs.gleam`](src/albedo_ext_discord/refs.gleam) maps short handles (`c3`) and
+channel names.
 
 `send` and `dm` accept up to 10 files of at most 10 MiB each. Host errors raise
 `DiscordError`. End silent turns with `await end_turn()`
@@ -244,7 +245,8 @@ manager restarts bots whose resolved route changes.
 ## Bot process and transfers
 
 [`manager.gleam`](src/albedo_ext_discord/manager.gleam) reconciles bot helper
-processes running [`albedo_discord.py`](../../python/albedo_discord.py) through
+processes running
+[`albedo_discord.py`](../../python/runtime/services/albedo_discord.py) through
 [`port.gleam`](src/albedo_ext_discord/port.gleam) and
 [`helper_port.gleam`](../../packages/albedo_sdk/src/albedo_sdk/helper_port.gleam)
 (`open` through

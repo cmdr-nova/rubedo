@@ -57,7 +57,8 @@ descriptions use `1-1,024` trimmed Unicode scalars.
 
 ## Activation and Python API
 
-[`skills.py`](../../python/albedo_plugins/skills.py) exposes two async helpers:
+[`skills.py`](../../python/bindings/session/albedo_plugins/skills.py) exposes
+two async helpers:
 
 - `await skills.resources(name)` lists bundled resource names.
 - `await skills.read(name, resource="SKILL.md", offset=0, limit=16384)` reads

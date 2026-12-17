@@ -30,9 +30,14 @@ pub fn open(
   on_line: fn(String) -> Nil,
 ) -> Result(Bot, String) {
   helper_port.open(
-    host_resources.PythonScript("albedo_discord.py", "discord", env, [
-      albedo_ports.Line(65_536),
-    ]),
+    host_resources.PythonScript(
+      "runtime/services/albedo_discord.py",
+      "discord",
+      env,
+      [
+        albedo_ports.Line(65_536),
+      ],
+    ),
     on_line,
   )
   |> result.map(fn(helper) {

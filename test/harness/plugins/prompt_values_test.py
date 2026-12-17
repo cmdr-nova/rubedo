@@ -172,6 +172,7 @@ def test_compose_rejects_oversized_repetition_before_joining() -> None:
         import resource
         import sys
         sys.path.insert(0, sys.argv[1] + "/python")
+        import albedo_api
         from albedo_plugins.prompts import PromptSet, compose
 
         limit = 128 * 1024 * 1024

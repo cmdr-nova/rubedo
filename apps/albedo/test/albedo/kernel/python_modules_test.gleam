@@ -32,17 +32,26 @@ pub fn declared_modules_are_shipped_test() -> Nil {
 fn shipped(name: String) -> Bool {
   case name {
     "hook" ->
-      albedo_file.read(priv.path(["python", "albedo_hook.py"])) |> result.is_ok
+      albedo_file.read(
+        priv.path(["python", "runtime", "wire", "albedo_hook.py"]),
+      )
+      |> result.is_ok
     _ -> shipped_plugin(name)
   }
 }
 
 fn shipped_plugin(name: String) -> Bool {
-  albedo_file.read(priv.path(["python", "albedo_plugins", name <> ".py"]))
-  |> result.lazy_or(fn() {
-    albedo_file.read(
-      priv.path(["python", "albedo_plugins", name, "__init__.py"]),
-    )
+  [
+    ["python", "albedo_plugins"],
+    ["python", "bindings", "session", "albedo_plugins"],
+    ["python", "bindings", "execution", "albedo_plugins"],
+    ["python", "bindings", "services", "albedo_plugins"],
+  ]
+  |> list.any(fn(root) {
+    albedo_file.read(priv.path(list.append(root, [name <> ".py"])))
+    |> result.lazy_or(fn() {
+      albedo_file.read(priv.path(list.append(root, [name, "__init__.py"])))
+    })
+    |> result.is_ok
   })
-  |> result.is_ok
 }

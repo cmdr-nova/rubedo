@@ -314,23 +314,24 @@ row that joins the running turn at its next step, while the model can still act
 on the result, and starts a turn when the session rests. If it waited until the
 turn ended, the model would only receive it after already reporting to the user.
 
-The kernel's [`albedo_notices`](../python/albedo_notices.py) chooses each
-notice's key and sends `{key, display, text}` to `jobs.completed` or
-`cells.completed`. [The SDK](../packages/albedo_sdk/src/albedo_sdk/notice.gleam)
-posts the notice as `Once` under that key. The job route also accepts metadata
-from local and remote jobs so kernels can deliver notices across daemon
-upgrades. The kernel watches the notice until everything it names was read,
-awaited, or stopped here, then withdraws it by key (`jobs.withdraw`,
-`cells.withdraw`). A cell awaits `albedo_notices.settle` for local watchers
-before it reports its result. A [remote job](../python/albedo_plugins/remote.py)
-can acknowledge a read asynchronously, so the withdrawal can still race the next
+The kernel's [`albedo_notices`](../python/runtime/cells/albedo_notices.py)
+chooses each notice's key and sends `{key, display, text}` to `jobs.completed`
+or `cells.completed`.
+[The SDK](../packages/albedo_sdk/src/albedo_sdk/notice.gleam) posts the notice
+as `Once` under that key. The job route also accepts metadata from local and
+remote jobs so kernels can deliver notices across daemon upgrades. The kernel
+watches the notice until everything it names was read, awaited, or stopped here,
+then withdraws it by key (`jobs.withdraw`, `cells.withdraw`). A cell awaits
+`albedo_notices.settle` for local watchers before it reports its result. A
+[remote job](../python/bindings/execution/albedo_plugins/remote.py) can
+acknowledge a read asynchronously, so the withdrawal can still race the next
 steering commit. The kernel never learns row IDs and never polls.
 
 In SSH command mode,
-[the fallback job](../python/albedo_plugins/remote_commands.py) retries a
-completion post with the same key. If the reply was lost, the job watches that
-key immediately so reading the result during the retry delay withdraws a notice
-the daemon may already have stored.
+[the fallback job](../python/bindings/execution/albedo_plugins/remote_commands.py)
+retries a completion post with the same key. If the reply was lost, the job
+watches that key immediately so reading the result during the retry delay
+withdraws a notice the daemon may already have stored.
 
 A kernel started before notice keys outlives a daemon upgrade and keeps the
 older protocol until it is replaced. Such a kernel sends no key, keeps the key
@@ -355,12 +356,12 @@ keeps the command's output and its attachment and delivery state.
 
 A letter, a notice, or an event often needs no user-facing output once the model
 finishes handling it. `end_turn(reason="", *, force=False)`, a core kernel name
-in [`albedo_cells.py`](../python/albedo_cells.py) (`no_reply()` is an alias),
-ends such a turn without user-facing output once its step's tool calls finish.
-It refuses if the current cell has written to stdout or stderr or attached
-media, and returns that output and media with the error. Call `end_turn()` in a
-separate silent cell after reviewing that result, or pass `force=True` to end
-the turn without seeing it.
+in [`albedo_cells.py`](../python/runtime/cells/albedo_cells.py) (`no_reply()` is
+an alias), ends such a turn without user-facing output once its step's tool
+calls finish. It refuses if the current cell has written to stdout or stderr or
+attached media, and returns that output and media with the error. Call
+`end_turn()` in a separate silent cell after reviewing that result, or pass
+`force=True` to end the turn without seeing it.
 
 On success, `end_turn` calls `cells.end_turn`
 ([`kernel/cells`](../apps/albedo/src/albedo/kernel/cells.gleam)), which raises

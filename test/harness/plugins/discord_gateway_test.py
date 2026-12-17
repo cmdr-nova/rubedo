@@ -32,7 +32,7 @@ from scenario_support.network_support import TunnelProxy
 
 ROOT = Path(__file__).resolve().parents[3]
 
-BOT = ROOT / "python" / "albedo_discord.py"
+BOT = ROOT / "python" / "runtime/services/albedo_discord.py"
 ALICE = {"id": "100000000000000001", "username": "alice", "global_name": "Alice"}
 OTHER_BOT = {"id": "100000000000000002", "username": "otherbot", "bot": True}
 

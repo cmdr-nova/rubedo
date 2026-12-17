@@ -277,6 +277,7 @@ def test_validation_does_not_import_pydantic() -> None:
     code = (
         "import sys\n"
         f"sys.path.insert(0, {str(ROOT / 'python')!r})\n"
+        "import albedo_layout\n"
         "from albedo_protocol import parse_incoming, parse_remote\n"
         "parse_incoming({'type': 'execute', 'id': 'c1', 'code': 'x = 1'})\n"
         "parse_remote({'type': 'ready', 'pid': 1, 'pgid': None, 'leader': None})\n"

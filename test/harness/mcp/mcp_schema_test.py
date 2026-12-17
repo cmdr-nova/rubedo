@@ -1,5 +1,6 @@
 """How `mcp.call` checks a tool's structuredContent against its outputSchema
-(albedo_plugins/mcp_schema.py and the helper python/albedo_schema_check.py).
+(albedo_plugins/mcp_schema.py and
+python/runtime/services/albedo_schema_check.py).
 
 server/tools#output-schema: "Clients SHOULD validate structured results
 against this schema". basic#json-schema-usage: a schema without `$schema` is

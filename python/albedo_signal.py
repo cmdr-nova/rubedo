@@ -17,8 +17,11 @@ import sys
 import threading
 from collections.abc import Mapping
 
-import albedo_identity
-import albedo_proc
+import albedo_layout
+lazy import albedo_identity
+lazy import albedo_proc
+
+albedo_layout.add_import_roots(albedo_layout.RUNTIME_ROOTS)
 
 TERM_MS = 250
 KILL_MS = 1000  # the supervisor's remaining budget is short: this is the last resort

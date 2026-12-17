@@ -120,10 +120,12 @@ polls and sign-in exchanges the same way. The HTTP client's
 [connection coordinator](../packages/albedo_http/src/albedo_http/connect.gleam)
 negotiates the tunnel before destination TLS, and connection pool keys include
 the route. The Discord helper and Colab's SSH bridge receive the route in
-`ALBEDO_OUTBOUND_PROXY`, read by [`albedo_proxy`](../python/albedo_proxy.py).
-The WebSocket client uses its socket routing functions. Discord and Colab import
-[`albedo_proxy_http`](../python/albedo_proxy_http.py) for synchronous HTTP, so
-preloading the browser binding leaves the HTTP client unloaded.
+`ALBEDO_OUTBOUND_PROXY`, read by
+[`albedo_proxy`](../python/runtime/services/albedo_proxy.py). The WebSocket
+client uses its socket routing functions. Discord and Colab import
+[`albedo_proxy_http`](../python/runtime/services/albedo_proxy_http.py) for
+synchronous HTTP, so preloading the browser binding leaves the HTTP client
+unloaded.
 
 ## Related pages
 

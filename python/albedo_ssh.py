@@ -39,9 +39,12 @@ lazy import tarfile  # staging a host is rare; not worth every kernel's boot
 lazy import tempfile
 lazy import tomllib
 
-import albedo_bundle
-import albedo_uv
-from albedo_shell import sh
+import albedo_layout
+lazy import albedo_bundle
+lazy import albedo_uv
+lazy from albedo_shell import sh
+
+albedo_layout.add_import_roots(albedo_layout.RUNTIME_ROOTS)
 
 CONNECT_TIMEOUT = 10  # seconds ssh may take to reach a host
 PROBE_TIMEOUT = 30  # seconds for the whole probe command
@@ -717,7 +720,8 @@ def _probe_env_check(
     directory = sh(t"CDPATH= cd -- {remote_cwd} && ") if remote_cwd else ""
     current = selector(root, command, remote_cwd)
     source = "host" if supported else "managed"
-    setup = shlex.join([f"{root}/albedo_remote_env.py", current, source])
+    helper = f"{root}/runtime/process/albedo_remote_env.py"
+    setup = shlex.join([helper, current, source])
     if supported:
         return setup, sh(t"{directory:raw}{command} {setup:raw}")
     check = sh(

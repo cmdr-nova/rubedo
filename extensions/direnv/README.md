@@ -8,9 +8,10 @@ changing the selection, reload the session to apply it to a running kernel.
 
 ## In the kernel
 
-[Plugin setup](../../python/albedo_plugins/direnv.py) registers `refresh` with
-[`run.on_prepare_environment`](../../python/albedo_plugins/run.py). Keep
-registration in `setup` because a
+[Plugin setup](../../python/bindings/execution/albedo_plugins/direnv.py)
+registers `refresh` with
+[`run.on_prepare_environment`](../../python/bindings/execution/albedo_plugins/run.py).
+Keep registration in `setup` because a
 [spare kernel](../../robot-docs/kernel.md#fresh-spare-kernels) can import the
 module before it knows the session's selection.
 

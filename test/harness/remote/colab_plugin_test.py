@@ -334,7 +334,7 @@ def test_connect_names_the_host_in_memory_and_leaves_ssh_config_alone() -> None:
             argv = albedo_ssh.base("colab-gpu-t4-1")
             options = [argv[i + 1] for i, arg in enumerate(argv) if arg == "-o"]
             assert options[0].startswith("ProxyCommand=")
-            assert "-m albedo_ws" in options[0]
+            assert options[0].endswith("/runtime/services/albedo_ws.py")
             assert options.index("StrictHostKeyChecking=no") < options.index(
                 "StrictHostKeyChecking=accept-new"
             )
@@ -388,6 +388,7 @@ def test_importing_the_plugin_does_not_import_pydantic() -> None:
         code = (
             "import sys\n"
             f"sys.path.insert(0, {str(ROOT / 'python')!r})\n"
+            "import albedo_api\n"
             "from albedo_plugins import colab\n"
             "assert 'pydantic' not in sys.modules, 'colab import loaded pydantic'\n"
             "colab._parse_instance({'endpoint': 'e1'})\n"

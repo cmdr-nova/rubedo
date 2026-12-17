@@ -2,7 +2,7 @@
   perSystem = {mkGleamPackage, ...}: {
     gleamProjects."extensions/imagegen" = mkGleamPackage {
       dir = ./.;
-      runtime.files = [../../python/albedo_plugins/imagegen.py ../../apps/albedo/priv/skills/imagegen];
+      runtime.files = [../../python/bindings/services/albedo_plugins/imagegen.py ../../apps/albedo/priv/skills/imagegen];
     };
   };
 }

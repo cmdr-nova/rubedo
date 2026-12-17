@@ -26,7 +26,7 @@ from ws_support import handshake, read_frame, server_frame
 
 ROOT = Path(__file__).resolve().parents[3]
 
-HELPER = ROOT / "python/albedo_browser_view.py"
+HELPER = ROOT / "python/runtime/services/albedo_browser_view.py"
 
 PAGE = (
     "<!doctype html><title>View</title>"

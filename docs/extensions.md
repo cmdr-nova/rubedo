@@ -50,7 +50,7 @@ package passes every lint rule without an exception and consists of these files:
 | [`transfer.gleam`](../extensions/checklist/src/albedo_ext_checklist/transfer.gleam)    | The transfer adapter                                     |
 | [`gleam.toml`](../extensions/checklist/gleam.toml)                                     | The package and the packages it imports                  |
 | [`albedo_ext_checklist.gleam`](../extensions/checklist/src/albedo_ext_checklist.gleam) | The top module, which exports the constructor            |
-| [`checklist.py`](../python/albedo_plugins/checklist.py)                                | The model's Python binding                               |
+| [`checklist.py`](../python/bindings/session/albedo_plugins/checklist.py)               | The model's Python binding                               |
 | [`checklist_test.py`](../e2e/scenarios/storage/checklist_test.py)                      | The move to another daemon, through the real daemons     |
 | [`extensions.gleam`](../apps/albedo/src/albedo/composition/extensions.gleam)           | The registration, outside the extension's directory      |
 | [`shelves.gleam`](../apps/albedo/src/albedo/composition/shelves.gleam)                 | The shelf and line clients show, outside the directory   |
@@ -186,12 +186,13 @@ the home. See [migrations](../robot-docs/migrations.md#downgrades).
 A Python binding is a module the kernel loads into every session that enables
 the extension. It has two halves:
 
-1. Write the module as `python/albedo_plugins/<module>.py`. The kernel imports
-   `albedo_plugins.<module>` for each name in a `ToolPlugin`'s `python_modules`,
-   then calls its `setup(api)`. `setup` returns a dict of the names it adds to
-   the model's namespace. The
-   [checklist module](../python/albedo_plugins/checklist.py) returns
-   `{"checklist": Checklist()}`. Each method calls
+1. Write the module in its namespace portion under
+   `python/bindings/<group>/albedo_plugins`. Keep module names unique across
+   portions. The kernel imports `albedo_plugins.<module>` for each name in a
+   `ToolPlugin`'s `python_modules`, then calls its `setup(api)`. `setup` returns
+   a dict of the names it adds to the model's namespace. The
+   [checklist module](../python/bindings/session/albedo_plugins/checklist.py)
+   returns `{"checklist": Checklist()}`. Each method calls
    `await host("checklist.add", {"text": text})`, where `host` is `api.host`.
    [`albedo_api.load_plugins`](../python/albedo_api.py) refuses a name another
    module already bound.
@@ -621,15 +622,16 @@ describe the required failure boundaries.
 observes work must send the event to its owner and return `hook.proceed`
 promptly.
 
-For calls inside Python cells, use [`albedo_hook`](../python/albedo_hook.py).
-Use `reported(name, fields)` when method parameters map to hook arguments, or
+For calls inside Python cells, use
+[`albedo_hook`](../python/runtime/wire/albedo_hook.py). Use
+`reported(name, fields)` when method parameters map to hook arguments, or
 `around(name, arguments, run)` for an asynchronous callback. Execute with the
 rewritten arguments, not the original arguments. Use `before` and `after` when
 completion must be reported separately.
 
 For command-hook configuration, inspect the parser in
-[`albedo_hook_command.py`](../python/albedo_hook_command.py). The
-[hook reference](../robot-docs/hooks.md#command-hooks) describes command
+[`albedo_hook_command.py`](../python/runtime/process/albedo_hook_command.py).
+The [hook reference](../robot-docs/hooks.md#command-hooks) describes command
 execution and failure behavior. Command hooks are not a fail-closed security
 boundary.
 

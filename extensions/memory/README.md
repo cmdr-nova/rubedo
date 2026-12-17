@@ -11,10 +11,10 @@ current workspace's origin.
 - **Plugins**: `TransferPlugin`, `ToolPlugin` (`memory`), `LinkedSummaryPlugin`,
   `ManagedPlugin`
 
-[`memory.py`](../../python/albedo_plugins/memory.py) exposes `memory.read`,
-`save`, `append`, `journal`, `grep`, and `search` (FTS5 over paragraphs).
-[`files.gleam`](src/albedo_ext_memory/files.gleam) owns file storage and
-snapshots.
+[`memory.py`](../../python/bindings/session/albedo_plugins/memory.py) exposes
+`memory.read`, `save`, `append`, `journal`, `grep`, and `search` (FTS5 over
+paragraphs). [`files.gleam`](src/albedo_ext_memory/files.gleam) owns file
+storage and snapshots.
 
 ## Snapshots, identity, and locks
 

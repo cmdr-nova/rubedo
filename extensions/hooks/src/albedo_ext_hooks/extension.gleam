@@ -1,6 +1,6 @@
 //// Claude Code compatible command hooks from `$ALBEDO_HOME/hooks.json`,
 //// built on the hook seam: each step of a turn runs the commands configured
-//// for its Claude Code event (priv/python/albedo_hook_command.py), then the
+//// for its Claude Code event (priv/python/runtime/process/albedo_hook_command.py), then the
 //// Python hooks the session set for itself (`session`, `running`), and
 //// answers their merged verdict. See robot-docs/hooks.md.
 
@@ -304,7 +304,12 @@ fn evaluate_with(
     // The helper enforces each command's own timeout; this only stops
     // waiting on a helper that outlives every one of them.
     Configured -> {
-      let run = helper.run("albedo_hook_command.py", "hook", request, _)
+      let run = helper.run(
+        "runtime/process/albedo_hook_command.py",
+        "hook",
+        request,
+        _,
+      )
       case compacting {
         False -> answer(run(660_000))
         True ->

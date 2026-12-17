@@ -2,7 +2,7 @@
   perSystem = {mkGleamPackage, ...}: {
     gleamProjects."extensions/paperclips" = mkGleamPackage {
       dir = ./.;
-      runtime.files = [../../python/albedo_plugins/paperclips.py];
+      runtime.files = [../../python/bindings/session/albedo_plugins/paperclips.py];
     };
   };
 }

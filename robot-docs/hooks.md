@@ -31,7 +31,7 @@ to turns and kernel calls.
 See
 [`hook.Event` and `hook.Call`](../packages/albedo_sdk/src/albedo_sdk/hook.gleam),
 [the model loop](../apps/albedo/src/albedo/model_loop/loop.gleam), and
-[Python reporting](../python/albedo_hook.py).
+[Python reporting](../python/runtime/wire/albedo_hook.py).
 
 ## Hook context
 
@@ -71,10 +71,11 @@ and notes accumulate, and crashed hooks add a note and proceed.
 
 `hook.route` handles kernel inner-call reports and returns a halt as a refusal.
 Outer notes publish to the user via the model loop, while
-[`albedo_hook.py`](../python/albedo_hook.py) prints inner notes and context into
-cell output (capped at 65,536 characters). Synchronous `host_now` reporting in
-[`albedo_cells.py`](../python/albedo_cells.py) waits up to 30 seconds, whereas
-async reporting waits without that timeout. Ordinary errors fail open.
+[`albedo_hook.py`](../python/runtime/wire/albedo_hook.py) prints inner notes and
+context into cell output (capped at 65,536 characters). Synchronous `host_now`
+reporting in [`albedo_cells.py`](../python/runtime/cells/albedo_cells.py) waits
+up to 30 seconds, whereas async reporting waits without that timeout. Ordinary
+errors fail open.
 
 ## Command hooks
 
@@ -82,12 +83,12 @@ The [hooks extension](../extensions/hooks/README.md) reads
 `$ALBEDO_HOME/hooks.json`, at most 1 MiB of UTF-8 JSON, and maps events to
 `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `PreCompact`, and
 `PostCompact`. It runs matching shell commands via
-[`albedo_hook_command.py`](../python/albedo_hook_command.py) with process-group
-cleanup (600 s per-command default timeout, 660 s extension helper timeout) and
-fails open on non-2 errors or invalid output. It fails closed, ending the turn,
-when the helper's verdict is too large to read whole, except for compaction
-hooks. Compaction hooks report progress in the compaction status and cannot veto
-a fold. See the extension's
+[`albedo_hook_command.py`](../python/runtime/process/albedo_hook_command.py)
+with process-group cleanup (600 s per-command default timeout, 660 s extension
+helper timeout) and fails open on non-2 errors or invalid output. It fails
+closed, ending the turn, when the helper's verdict is too large to read whole,
+except for compaction hooks. Compaction hooks report progress in the compaction
+status and cannot veto a fold. See the extension's
 [compaction hook contract](../extensions/hooks/README.md#compaction-hooks) for
 payloads, output, and deadlines.
 

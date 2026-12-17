@@ -16,7 +16,7 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
-const helper_script = "albedo_macos_messages.py"
+const helper_script = "runtime/process/albedo_macos_messages.py"
 
 const helper_label = "macos-messages"
 

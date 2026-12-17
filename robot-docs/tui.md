@@ -131,9 +131,10 @@ summary row that opens to the full text.
 client's [`job-note.ts`](../web/src/lib/runtime/job-note.ts) reads them the same
 way. Change both with the
 [shared cases](../apps/albedo/test/fixtures/job-notes/cases.json) when the
-notice text in [`run.py`](../python/albedo_plugins/run.py),
-[`remote.py`](../python/albedo_plugins/remote.py), or the kernel's cell
-announcement changes. A line neither client can read leaves its note unfolded.
+notice text in [`run.py`](../python/bindings/execution/albedo_plugins/run.py),
+[`remote.py`](../python/bindings/execution/albedo_plugins/remote.py), or the
+kernel's cell announcement changes. A line neither client can read leaves its
+note unfolded.
 
 [`chat_shell.go`](../cli/internal/tui/chat_shell.go) parses shell input, submits
 commands through the daemon client, and updates their output in chat. Only one

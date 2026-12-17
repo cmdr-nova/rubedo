@@ -33,8 +33,9 @@ tables.
   `$ALBEDO_CUA_DRIVER`, `$CUA_DRIVER_PATH`, `$ALBEDO_CUA_SOCKET`, `"cua"` fields
   in `extensions.json`, and `PATH` lookup. The daemon sends the saved fields
   through `cua.settings`. Call `await cua.close()` to end the driver session.
-  The [helper supervisor](../../python/albedo_helper_lifetime.py) also stops the
-  driver process group if the kernel exits abruptly.
+  The
+  [helper supervisor](../../python/runtime/process/albedo_helper_lifetime.py)
+  also stops the driver process group if the kernel exits abruptly.
 - `apps`, `windows`, and `window` return `Window` handles. `observe` and
   `desktop` capture element trees and attach screenshots to the cell. `render`,
   `find`, and `one` inspect observations, and `zoom` captures cropped regions.

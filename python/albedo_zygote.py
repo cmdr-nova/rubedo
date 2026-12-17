@@ -23,11 +23,11 @@ import socket
 import sys
 import traceback
 
-import albedo_bundle
-import albedo_cells
-import albedo_proc
 import albedo_spare
-import albedo_state
+lazy import albedo_bundle
+lazy import albedo_cells
+lazy import albedo_proc
+lazy import albedo_state
 
 
 def child(connection: socket.socket, bundle: str) -> None:

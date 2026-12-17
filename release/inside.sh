@@ -146,7 +146,7 @@ while IFS= read -r -d '' binary; do
   relative="$(realpath --relative-to="$(dirname "$binary")" "$private")"
   patchelf --add-rpath "\$ORIGIN/$relative" "$binary"
 done < <(find "$tree/lib/photon" -type f -name '*.so*' -print0)
-PYTHONPATH="$tree/lib/photon:python" "$tree/python/bin/python3" -s -c 'from pathlib import Path; from photon.content import normalize; assert normalize(Path("e2e/fixtures/photon/rotated.heic").read_bytes(), 5 << 20).startswith(b"\xff\xd8")'
+PYTHONPATH="$tree/lib/photon:python/runtime/services" "$tree/python/bin/python3" -s -c 'from pathlib import Path; from photon.content import normalize; assert normalize(Path("e2e/fixtures/photon/rotated.heic").read_bytes(), 5 << 20).startswith(b"\xff\xd8")'
 
 cargo +"$RUST_VERSION" build --release --locked --manifest-path native/iroh/Cargo.toml \
   --target "$IROH_TARGET" --target-dir /cache/iroh-target --bin albedo-iroh

@@ -1,6 +1,25 @@
 [tool.ruff]
 target-version = "py315"
-src = ["python", "test", "test/harness", "e2e", "perf"]
+namespace-packages = [
+  "python/albedo_plugins",
+  "python/bindings/session/albedo_plugins",
+  "python/bindings/execution/albedo_plugins",
+  "python/bindings/services/albedo_plugins",
+]
+src = [
+  "python",
+  "python/bindings/session",
+  "python/bindings/execution",
+  "python/bindings/services",
+  "python/runtime/cells",
+  "python/runtime/process",
+  "python/runtime/services",
+  "python/runtime/wire",
+  "test",
+  "test/harness",
+  "e2e",
+  "perf",
+]
 include = [
   "python/**/*.py",
   "test/**/*.py",
@@ -218,7 +237,20 @@ addopts = [
   "--strict-config",
   "-ra",
 ]
-pythonpath = ["python", "test", "test/harness", "test/contract", "e2e"]
+pythonpath = [
+  "python",
+  "python/bindings/session",
+  "python/bindings/execution",
+  "python/bindings/services",
+  "python/runtime/cells",
+  "python/runtime/process",
+  "python/runtime/services",
+  "python/runtime/wire",
+  "test",
+  "test/harness",
+  "test/contract",
+  "e2e",
+]
 testpaths = ["test/harness", "test/contract", "e2e", "extensions"]
 norecursedirs = [
   "*.egg",
@@ -236,7 +268,19 @@ xfail_strict = true
 python-version = "3.15"
 # The tests use Linux-only calls, such as os.pidfd_open, behind a skip.
 python-platform = "linux"
-extra-paths = ["python", "test", "test/harness", "e2e"]
+extra-paths = [
+  "python",
+  "python/bindings/session",
+  "python/bindings/execution",
+  "python/bindings/services",
+  "python/runtime/cells",
+  "python/runtime/process",
+  "python/runtime/services",
+  "python/runtime/wire",
+  "test",
+  "test/harness",
+  "e2e",
+]
 
 [tool.ty.src]
 include = [
@@ -321,6 +365,7 @@ forbidden_modules = [
   "albedo_gather",
   "albedo_hook_command",
   "albedo_kernel",
+  "albedo_layout",
   "albedo_link",
   "albedo_macos_messages",
   "albedo_photon",

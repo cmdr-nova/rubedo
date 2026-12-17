@@ -14,6 +14,7 @@ from collections.abc import Iterable, Iterator, Mapping, MutableMapping
 from types import CodeType, ModuleType
 from typing import override
 
+import albedo_layout
 import albedo_memory
 import albedo_shell
 import albedo_state
@@ -171,10 +172,7 @@ class Bindings(ModuleType):
 
 
 _KERNEL_DIR = pathlib.Path(os.path.realpath(__file__)).parent
-KERNEL_DIRS = {
-    str(pathlib.Path(__file__).parent) + os.sep,
-    str(_KERNEL_DIR) + os.sep,
-}
+KERNEL_DIRS = {str(albedo_layout.ROOT) + os.sep, str(_KERNEL_DIR) + os.sep}
 # Kernel frames a cell's code passes through without either raising there.
 PASSAGES = {
     os.path.realpath(_KERNEL_DIR / "albedo_cells.py"),

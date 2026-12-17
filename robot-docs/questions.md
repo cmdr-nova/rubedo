@@ -7,10 +7,10 @@ answers arrive or keeps working.
 
 ## Python
 
-[The Python plugin](../python/albedo_plugins/questions.py) exposes
-`await ask(questions, blocking=True, title=None, to=None)` and the `questions`
-object with `ask`, `list`, `get`, `answer`, `dismiss`, `withdraw`, and `wait`.
-Host refusals raise `QuestionsError`.
+[The Python plugin](../python/bindings/session/albedo_plugins/questions.py)
+exposes `await ask(questions, blocking=True, title=None, to=None)` and the
+`questions` object with `ask`, `list`, `get`, `answer`, `dismiss`, `withdraw`,
+and `wait`. Host refusals raise `QuestionsError`.
 
 Each question is a dict with `question` and optional `id`, `label`, `options`,
 `multi`, `recommended`, and `placeholder`. An option is a label string or a dict

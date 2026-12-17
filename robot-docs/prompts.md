@@ -24,16 +24,16 @@ single-persona exceptions allowing up to 18 KiB. Model, effort, task, and
 
 ## Loading and composition
 
-[`prompts.py`](../python/albedo_plugins/prompts.py) exposes immutable
-`PromptSet`, `PromptSource`, and `CompactionPolicy` types plus
+[`prompts.py`](../python/bindings/session/albedo_plugins/prompts.py) exposes
+immutable `PromptSet`, `PromptSource`, and `CompactionPolicy` types plus
 `prompts.compose`. `prompts.compose` joins instructions with two newlines,
 clears catalog ID and revision provenance, and rejects multiple compaction
 policies.
 
 `await personas.load("reviewer")`
-([`personas.py`](../python/albedo_plugins/personas.py)) resolves a visible
-[persona catalog](../extensions/personas/README.md) entry into a `PromptSet`
-without applying preset model or effort defaults.
+([`personas.py`](../python/bindings/session/albedo_plugins/personas.py))
+resolves a visible [persona catalog](../extensions/personas/README.md) entry
+into a `PromptSet` without applying preset model or effort defaults.
 `await prompts.load_files(paths)` reads 1 to 32 explicit absolute regular UTF-8
 files (including symlinks, any regular file on the daemon host) via
 [`prompt_files.gleam`](../packages/albedo_sdk/src/albedo_sdk/prompt_files.gleam)

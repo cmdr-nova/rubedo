@@ -29,7 +29,7 @@ def test_browser_preload_leaves_http_client_unloaded() -> None:
             "-c",
             (
                 "import sys; sys.path.insert(0, sys.argv[1]); "
-                "import albedo_plugins.browser; "
+                "import albedo_api; import albedo_plugins.browser; "
                 "assert 'urllib.request' not in sys.modules"
             ),
             str(PRIV),
@@ -102,8 +102,7 @@ async def _stdio_is_copied_both_ways_with_headers_from_the_environment() -> None
     async with server:
         process = await asyncio.create_subprocess_exec(
             sys.executable,
-            "-m",
-            "albedo_ws",
+            str(PRIV / "runtime/services/albedo_ws.py"),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -130,8 +129,7 @@ async def _missing_url_fails_with_a_message() -> None:
     environment = {k: v for k, v in os.environ.items() if k != "ALBEDO_WS_URL"}
     process = await asyncio.create_subprocess_exec(
         sys.executable,
-        "-m",
-        "albedo_ws",
+        str(PRIV / "runtime/services/albedo_ws.py"),
         stdin=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
         env={**environment, "PYTHONPATH": str(PRIV)},

@@ -13,10 +13,11 @@ to eligible provider extensions in configured user order.
 ## Search interface
 
 `await web_search(query, limit=8)`
-([`web_search.py`](../../python/albedo_plugins/web_search.py)) returns a record
-with `answer` and `sources` (`title`, `url`, `snippet`, `published`) and records
-a `web` trace activity. The host rejects blank queries and `limit` values
-outside `1..50`. Provider responses are untrusted external content.
+([`web_search.py`](../../python/bindings/services/albedo_plugins/web_search.py))
+returns a record with `answer` and `sources` (`title`, `url`, `snippet`,
+`published`) and records a `web` trace activity. The host rejects blank queries
+and `limit` values outside `1..50`. Provider responses are untrusted external
+content.
 
 ## Provider order
 

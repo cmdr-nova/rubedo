@@ -2,7 +2,7 @@
   perSystem = {mkGleamPackage, ...}: {
     gleamProjects."extensions/snapcompact" = mkGleamPackage {
       dir = ./.;
-      runtime.files = [../../python/albedo_plugins/transcript.py];
+      runtime.files = [../../python/bindings/session/albedo_plugins/transcript.py];
     };
   };
 }

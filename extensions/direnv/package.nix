@@ -2,7 +2,7 @@
   perSystem = {mkGleamPackage, ...}: {
     gleamProjects."extensions/direnv" = mkGleamPackage {
       dir = ./.;
-      runtime.files = [../../python/albedo_plugins/direnv.py];
+      runtime.files = [../../python/bindings/execution/albedo_plugins/direnv.py];
     };
   };
 }

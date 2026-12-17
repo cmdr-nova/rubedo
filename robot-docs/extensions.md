@@ -1738,8 +1738,9 @@ can run with any subset of the [packaged bindings](workspace-packages.md#nix).
 The same check
 [rejects import cycles between plugin modules](../pyproject.toml), including
 lazy imports. If a lazy executor needs binding state, pass it at the call site
-as [MCP does](../python/albedo_plugins/mcp.py) or put the shared state in a
-[separate module](../python/albedo_plugins/hooks_state.py).
+as [MCP does](../python/bindings/services/albedo_plugins/mcp.py) or put the
+shared state in a
+[separate module](../python/bindings/execution/albedo_plugins/hooks_state.py).
 
 Use `python_modules` for modules owned by one contribution and
 `shared_python_modules` for modules intentionally shared across contributions or

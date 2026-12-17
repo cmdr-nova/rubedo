@@ -834,7 +834,10 @@ fn runnable(path: String) -> Result(String, String) {
 /// The Python script a stdio server is launched through.
 fn launcher() -> Result(String, Nil) {
   use dir <- result.map(priv.directory())
-  albedo_file.join(albedo_file.join(dir, "python"), "mcp_stdio.py")
+  albedo_file.join(
+    albedo_file.join(dir, "python"),
+    "runtime/services/mcp_stdio.py",
+  )
 }
 
 /// The configured servers in name order, and the retry interval, from the

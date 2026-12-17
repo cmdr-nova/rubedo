@@ -97,7 +97,7 @@ def check_the_swap(swap: SwapWake, gate: Path, code: str) -> None:
     first, _ = swap.cell(code)
     assert first["status"] == "backgrounded", first
 
-    with (swap.bundle / "albedo_bundle.py").open("a") as source:
+    with (swap.bundle / "runtime/process/albedo_bundle.py").open("a") as source:
         source.write(MARKER)
     app.restart()
 

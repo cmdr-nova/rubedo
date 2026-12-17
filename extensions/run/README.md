@@ -11,16 +11,16 @@ kernels without shell expansion.
 - **Plugins**: `ClientPlugin` (`/jobs`), `ServicePlugin`, `ToolPlugin` (`run`
   with `jobs` route), `CommandPlugin` (`/jobs`)
 
-[`run.py`](../../python/albedo_plugins/run.py) provides `run(...)` and job
-handles for piping, polling output, waiting on completion, and stopping jobs.
-Plugins can call `run.on_prepare_environment` during setup to register a
-synchronous callback. Each `run()` calls these callbacks in registration order
-before applying job overrides and resolving the program. The
+[`run.py`](../../python/bindings/execution/albedo_plugins/run.py) provides
+`run(...)` and job handles for piping, polling output, waiting on completion,
+and stopping jobs. Plugins can call `run.on_prepare_environment` during setup to
+register a synchronous callback. Each `run()` calls these callbacks in
+registration order before applying job overrides and resolving the program. The
 [direnv extension](../direnv/README.md) uses this to refresh the environment.
 Internal jobs that call `start` directly skip these callbacks.
 
-[`run_process.py`](../../python/albedo_plugins/run_process.py) starts local
-subprocesses and feeds output from one job into another.
+[`run_process.py`](../../python/bindings/execution/albedo_plugins/run_process.py)
+starts local subprocesses and feeds output from one job into another.
 
 The [Nix](../nix/README.md) and [mbx](../mbx/README.md) plugins call
 `run.register_shim` during setup. Each job resolves its

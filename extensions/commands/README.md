@@ -22,8 +22,8 @@ command-execution routes:
 - `/reload personas` reloads conventional persona files through the
   [`personas`](../personas/README.md) service.
 
-[`commands.py`](../../python/albedo_plugins/commands.py) exposes
-`commands.catalog()` and `commands.invoke(name, arguments)` alongside generated
-async methods for model-callable commands.
+[`commands.py`](../../python/bindings/session/albedo_plugins/commands.py)
+exposes `commands.catalog()` and `commands.invoke(name, arguments)` alongside
+generated async methods for model-callable commands.
 
 See [commands](../../robot-docs/commands.md).

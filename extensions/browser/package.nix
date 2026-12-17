@@ -6,7 +6,7 @@
   }: {
     gleamProjects."extensions/browser" = mkGleamPackage {
       dir = ./.;
-      runtime.files = [../../python/albedo_plugins/browser ../../python/albedo_ws.py ../../python/albedo_proxy.py ../../python/albedo_browser_view.py];
+      runtime.files = [../../python/albedo_plugins/browser ../../python/runtime/services/albedo_ws.py ../../python/runtime/services/albedo_proxy.py ../../python/runtime/services/albedo_browser_view.py];
       runtime.bin = [config.packages.chrome-headless-shell];
     };
   };

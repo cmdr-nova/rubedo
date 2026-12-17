@@ -192,9 +192,14 @@ fn default_deps(host: extension.Startup) -> Deps {
     read_threaded: config.threaded_answers,
     open_helper: fn(env, on_line) {
       helper_port.open(
-        host_resources.PythonScript("albedo_photon.py", "photon-bridge", env, [
-          albedo_ports.Line(65_536),
-        ]),
+        host_resources.PythonScript(
+          "runtime/services/albedo_photon.py",
+          "photon-bridge",
+          env,
+          [
+            albedo_ports.Line(65_536),
+          ],
+        ),
         on_line,
       )
     },

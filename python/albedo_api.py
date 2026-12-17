@@ -3,6 +3,7 @@
 import ast
 import asyncio
 import importlib
+import importlib.util
 import inspect
 import keyword
 import textwrap
@@ -10,6 +11,7 @@ from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol, Self, TypedDict, TypeVar, overload
 
+from albedo_layout import ROOT, add_import_roots, import_roots
 from albedo_protocol import (
     CellClaim as CellClaim,
 )
@@ -61,6 +63,35 @@ from albedo_protocol import (
 from albedo_protocol import (
     State as State,
 )
+
+
+def _install_binding_roots() -> None:
+    """Make the shipped albedo_plugins portions available before loading cells."""
+    roots = (ROOT, *import_roots("bindings", namespace="albedo_plugins"))
+    portions = [root / "albedo_plugins" for root in roots]
+    portions = [portion for portion in portions if portion.is_dir()]
+    if not portions:
+        return
+
+    add_import_roots(roots)
+    spec = importlib.util.find_spec("albedo_plugins")
+    if (
+        spec is None
+        or spec.origin is not None
+        or spec.submodule_search_locations is None
+    ):
+        raise ImportError("albedo_plugins must be the shipped namespace package")
+
+    # A namespace normally recalculates its search locations when sys.path
+    # changes. Keep builtin imports rooted in the shipped tree after the
+    # workspace enters sys.path, including bindings with lazy dependencies.
+    namespace = importlib.import_module("albedo_plugins")
+    namespace.__path__ = [str(portion) for portion in portions]
+    if namespace.__spec__ is not None:
+        namespace.__spec__.submodule_search_locations = namespace.__path__
+
+
+_install_binding_roots()
 
 RETAIN = 1024 * 1024  # output bytes kept per channel; a late pipe reads them
 OUTPUT_PREVIEW = 64 * 1024

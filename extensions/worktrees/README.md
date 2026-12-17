@@ -9,8 +9,8 @@ through the host worktree service.
 - **Tables**: `[]` (core owns the `worktrees` table)
 - **Plugins**: `TransferPlugin`, `ToolPlugin` (`worktrees`), `ManagedPlugin`
 
-[`worktrees.py`](../../python/albedo_plugins/worktrees.py) exposes
-`worktrees.create`, `get`, `query`, `list`, and `remove`, delegating to
+[`worktrees.py`](../../python/bindings/session/albedo_plugins/worktrees.py)
+exposes `worktrees.create`, `get`, `query`, `list`, and `remove`, delegating to
 [Git](../git/README.md) and [Jujutsu](../jj/README.md) `WorktreePlugin`
 providers through the host's `Worktrees` capability. `ManagedPlugin` injects
 checkout and origin context for worktree sessions, identifying the origin as the

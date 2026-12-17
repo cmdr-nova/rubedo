@@ -8,10 +8,10 @@ session after changing the selection.
 
 ## Cargo jobs
 
-The [plugin](../../python/albedo_plugins/mbx.py) registers a `cargo` wrapper for
-jobs that can find `mbx` on `PATH`. The wrapper runs mbx in Cargo shim mode so
-checkouts can share compiled work. Set `ALBEDO_NO_MBX` to any nonempty value,
-including `0`, to run the next `cargo` on `PATH`.
+The [plugin](../../python/bindings/execution/albedo_plugins/mbx.py) registers a
+`cargo` wrapper for jobs that can find `mbx` on `PATH`. The wrapper runs mbx in
+Cargo shim mode so checkouts can share compiled work. Set `ALBEDO_NO_MBX` to any
+nonempty value, including `0`, to run the next `cargo` on `PATH`.
 
 The wrapper removes `SDKROOT` for the mbx process because `xcrun --sdk` expects
 an SDK name. When the [Nix extension](../nix/README.md) sets `ALBEDO_NIX_ENV`,

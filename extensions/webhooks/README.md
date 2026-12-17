@@ -112,12 +112,13 @@ Received payloads are untrusted external data, not instructions.
 
 ## Management
 
-[`webhooks.py`](../../python/albedo_plugins/webhooks.py) exposes `list`,
-`delivery`, `create`, `rotate`, `configure`, `enable`, `disable`, and `delete`,
-handled by [`rpc.gleam`](src/albedo_ext_webhooks/rpc.gleam). Mutating hooks
-requires the human to enable agent management on the Webhooks page and pass the
-current `revision`. Reading deliveries needs no management permission. Hook list
-and detail views batch queue status in one SQLite snapshot. `create_at` and
+[`webhooks.py`](../../python/bindings/services/albedo_plugins/webhooks.py)
+exposes `list`, `delivery`, `create`, `rotate`, `configure`, `enable`,
+`disable`, and `delete`, handled by
+[`rpc.gleam`](src/albedo_ext_webhooks/rpc.gleam). Mutating hooks requires the
+human to enable agent management on the Webhooks page and pass the current
+`revision`. Reading deliveries needs no management permission. Hook list and
+detail views batch queue status in one SQLite snapshot. `create_at` and
 `rotate_at` save the new key in `creds.json["webhooks"]` through
 `credentials.replace`, which commits its reference to `webhook_hooks.secret` and
 `secret_ref` with the row while holding the settings lock. A rotation's

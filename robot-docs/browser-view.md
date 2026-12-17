@@ -53,8 +53,8 @@ digits, `-`, or `_`.
 ## The relay
 
 Each view connection opens
-[`python/albedo_browser_view.py`](../python/albedo_browser_view.py) beside the
-kernel's own Python scripts, through
+[`python/runtime/services/albedo_browser_view.py`](../python/runtime/services/albedo_browser_view.py)
+beside the kernel's own Python scripts, through
 [`sdk/helper.open`](../packages/albedo_sdk/src/albedo_sdk/helper.gleam). The
 daemon is a checked pipe between that helper and the WebSocket:
 

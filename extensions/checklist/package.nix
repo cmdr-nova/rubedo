@@ -2,7 +2,7 @@
   perSystem = {mkGleamPackage, ...}: {
     gleamProjects."extensions/checklist" = mkGleamPackage {
       dir = ./.;
-      runtime.files = [../../python/albedo_plugins/checklist.py];
+      runtime.files = [../../python/bindings/session/albedo_plugins/checklist.py];
     };
   };
 }

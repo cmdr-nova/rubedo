@@ -48,13 +48,14 @@ def test_a_vm_without_an_install_gets_typed_errors() -> None:
         # No roots, so a TLS client fails its certificate check rather
         # than trusting roots albedo's policy would leave out.
         " [] = 'albedo_sdk@host_resources':trusted_roots(),"
-        ' Script = {python_script, <<"albedo_discord.py">>, <<"probe">>, [], []},'
+        ' Script = {python_script, <<"runtime/services/albedo_discord.py">>,'
+        ' <<"probe">>, [], []},'
         " {error, not_installed} ="
         "   'albedo_sdk@host_resources':open_python(Script),"
         " {error, not_installed} ="
         "   'albedo_sdk@host_resources':open_kernel_script(Script),"
         ' {start_failed, <<"albedo\'s host resources are not installed">>} ='
-        "   'albedo_sdk@helper':run(<<\"albedo_hook_command.py\">>,"
+        "   'albedo_sdk@helper':run(<<\"runtime/process/albedo_hook_command.py\">>,"
         '     <<"probe">>, <<"{}">>, 1000),'
     )
 
