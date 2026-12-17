@@ -12,12 +12,10 @@ import io
 import subprocess
 import sys
 import tempfile
-import time
+import threading
 from pathlib import Path
 from typing import Any
 from unittest import mock
-
-import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 import albedo_bridge
@@ -32,20 +30,35 @@ def start_dying_kernel() -> None:
         albedo_bridge.KERNEL = str(kernel)
         albedo_bridge.START_TIMEOUT = 120.0
         error = io.StringIO()
-        began = time.monotonic()
+        done = threading.Event()
+        raised: list[SystemExit] = []
+        returned: list[Any] = []
+
+        def run() -> None:
+            try:
+                returned.append(albedo_bridge.start(str(run_dir), "[]", "token"))
+            except SystemExit as exc:
+                raised.append(exc)
+            finally:
+                done.set()
+
+        worker = threading.Thread(target=run, daemon=True)
         try:
-            with (
-                contextlib.redirect_stderr(error),
-                pytest.raises(SystemExit) as raised,
-            ):
-                albedo_bridge.start(str(run_dir), "[]", "token")
+            with contextlib.redirect_stderr(error):
+                worker.start()
+                assert done.wait(timeout=10.0), (
+                    "bridge waited for START_TIMEOUT instead of failing on dead kernel"
+                )
+                worker.join(timeout=1.0)
         finally:
+            for sock in returned:
+                sock.close()
             albedo_bridge.KERNEL, albedo_bridge.START_TIMEOUT = (
                 old_kernel,
                 old_timeout,
             )
-        assert raised.value.code == albedo_bridge.GONE
-        assert time.monotonic() - began < 2.0
+        assert len(raised) == 1, returned
+        assert raised[0].code == albedo_bridge.GONE
         assert "status 17" in error.getvalue()
 
 

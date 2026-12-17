@@ -540,7 +540,7 @@ def test_a_filter_slower_than_the_deadline_is_reported_lost() -> None:
     with plugin_state(host=True) as stub:
 
         async def stuck(event: object) -> bool:
-            await asyncio.sleep(3600)
+            await asyncio.Event().wait()
             return True
 
         binding._FILTERS["sub-1"] = stuck

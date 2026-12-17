@@ -7,7 +7,6 @@ import select
 import signal
 import subprocess
 import sys
-import time
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any, cast
@@ -92,10 +91,31 @@ def ready(job: plugin.Job, marker: str = "ready") -> None:
     """Wait for the job to print `marker`. A shell that has not yet run its
     first line cannot be said to refuse a signal or to have started a child, and
     how soon it runs one depends on the machine's load, not on the code."""
-    deadline = time.monotonic() + 30
-    while marker not in job.tail():
-        assert time.monotonic() < deadline, f"job never printed {marker!r}"
-        run(asyncio.sleep(0.01))
+    if marker in job.tail():
+        return
+    seen = asyncio.Event()
+
+    class Watcher:
+        broken = False
+
+        def write(self, _data: bytes) -> None:
+            if marker in job.tail():
+                seen.set()
+
+        def end(self) -> None:
+            seen.set()
+
+    watcher = cast("plugin.Feed", Watcher())
+    job.outlet.feeds.append(watcher)
+    try:
+        if marker not in job.tail() and not job.outlet.closed:
+            run(asyncio.wait_for(seen.wait(), 30))
+    except TimeoutError:
+        raise AssertionError(f"job never printed {marker!r}") from None
+    finally:
+        if watcher in job.outlet.feeds:
+            job.outlet.feeds.remove(watcher)
+    assert marker in job.tail(), f"job exited before printing {marker!r}"
 
 
 def pid_from(output: str) -> int:
@@ -126,11 +146,9 @@ def test_deadline_ends_the_whole_group() -> None:
 
 def test_command_exit_ends_descendants_that_hold_no_output() -> None:
     fresh()
-    started = time.monotonic()
     job = start("sleep 30 >/dev/null 2>&1 & echo $!; exit 0", timeout=30)
-    wait(job)
+    run(asyncio.wait_for(job, 10))  # no wait for the deadline
     grandchild = pid_from(job.tail())
-    assert time.monotonic() - started < 5  # no wait for the deadline
     assert not job.timed_out
     assert job.termination is not None
     assert job.termination.gone
@@ -414,11 +432,10 @@ def test_a_zombie_only_group_ends_without_the_process_table() -> None:
         ):
             assert albedo_proc.live_members(pgid) == []
             assert not albedo_proc.alive(group)
-            started = time.monotonic()
-            ending = run(albedo_proc.terminate([group]))[0]
+            ending = run(asyncio.wait_for(albedo_proc.terminate([group]), 1))[0]
         assert ending.gone, ending
+        assert ending.signals == ()
         assert ending.note == ""
-        assert time.monotonic() - started < 1
     finally:
         parent.stdout.close()
         parent.kill()

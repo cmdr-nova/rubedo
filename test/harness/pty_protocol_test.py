@@ -12,11 +12,11 @@ import select
 import struct
 import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import Any, Self
 
 import subproc
+from wait import Deadline
 
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / "python/albedo_pty.py"
@@ -55,10 +55,10 @@ class Helper:
         self.stdin.write(struct.pack("!I", len(payload)) + payload)
         self.stdin.flush()
 
-    def read(self, size: int, deadline: float) -> bytes | None:
+    def read(self, size: int, deadline: Deadline) -> bytes | None:
         data = b""
         while len(data) < size:
-            left = deadline - time.monotonic()
+            left = deadline.remaining()
             if left <= 0 or not select.select([self.stdout], [], [], left)[0]:
                 return None
             chunk = os.read(self.stdout.fileno(), size - len(data))
@@ -69,7 +69,7 @@ class Helper:
 
     def receive(self, seconds: float) -> Any:
         """The next frame, or None when none arrives in time."""
-        deadline = time.monotonic() + seconds
+        deadline = Deadline(seconds)
         header = self.read(4, deadline)
         return header and self.read(struct.unpack("!I", header)[0], deadline)
 
@@ -91,9 +91,9 @@ def test_a_spec_without_credit_never_holds_output_back() -> None:
     with Helper() as helper:
         helper.send(b"\x01" + FLOOD)
         output = b""
-        deadline = time.monotonic() + 20
-        while b"DONE_2" not in output and time.monotonic() < deadline:
-            frame = helper.receive(5)
+        deadline = Deadline(20)
+        while b"DONE_2" not in output and (left := deadline.remaining()):
+            frame = helper.receive(min(5, left))
             assert frame is not None, "output stopped without credit"
             if frame[0] == 1:
                 output += frame[1:]

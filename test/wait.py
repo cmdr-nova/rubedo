@@ -2,7 +2,22 @@
 
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Protocol
+
+
+class MonotonicClock(Protocol):
+    def monotonic(self) -> float: ...
+
+
+class Deadline:
+    """One time budget shared across all reads in an exchange."""
+
+    def __init__(self, timeout: float, clock: MonotonicClock = time) -> None:
+        self._clock = clock
+        self._end = clock.monotonic() + timeout
+
+    def remaining(self) -> float:
+        return max(0.0, self._end - self._clock.monotonic())
 
 
 def poll_until(
@@ -13,9 +28,9 @@ def poll_until(
     clock: Any = time,
 ) -> Any:
     """Return the first truthy result of `condition`, or None after `timeout`."""
-    deadline = clock.monotonic() + timeout
+    deadline = Deadline(timeout, clock)
     while not (value := condition()):
-        if clock.monotonic() >= deadline:
+        if not deadline.remaining():
             return None
         clock.sleep(interval)  # noqa: AL030 -- shared polling helper
     return value

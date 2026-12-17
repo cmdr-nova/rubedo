@@ -12,7 +12,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import urllib.parse
 from collections.abc import AsyncGenerator
 from functools import partial
@@ -634,12 +633,15 @@ def test_only_old_screenshots_are_pruned() -> None:
         )
         for file in (old, fresh, other):
             file.write_bytes(b"x")
-        week_ago = time.time() - paths.SCREENSHOT_TTL_SECONDS - 60
+        now = 1_700_000_000.0
+        week_ago = now - paths.SCREENSHOT_TTL_SECONDS - 60
+        still_fresh = now - paths.SCREENSHOT_TTL_SECONDS + 60
         for file in (old, other):
             os.utime(file, (week_ago, week_ago))
-        paths.prune(folder)
+        os.utime(fresh, (still_fresh, still_fresh))
+        paths.prune(folder, now=now)
         assert sorted(p.name for p in folder.iterdir()) == ["fresh.png", "n.txt"]
-        paths.prune(folder / "missing")
+        paths.prune(folder / "missing", now=now)
 
 
 # The browser's own files stay out of a cell's file-change trace.

@@ -13,7 +13,7 @@ import json
 import shutil
 import struct
 import sys
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Callable
 from pathlib import Path
 from typing import Any
 
@@ -298,11 +298,19 @@ def test_a_viewer_sees_frames_and_drives_the_page() -> None:
                 }
             )
             await viewer.send({"type": "text", "text": "hello"})
-            pressed = await wait_for(
-                lambda: view.page.evaluate(
-                    "[window.clicked, document.querySelector('#field').value]"
-                ),
-                lambda value: value == [[30, 20], "hello"],
+            pressed = await view.page.evaluate(
+                """new Promise(resolve => {
+                    const field = document.querySelector('#field');
+                    const check = () => {
+                        if (window.clicked && field.value === 'hello') {
+                            resolve([window.clicked, field.value]);
+                        }
+                    };
+                    addEventListener('mousedown', check);
+                    field.addEventListener('input', check);
+                    check();
+                })""",
+                timeout=15,
             )
             assert pressed == [[30, 20], "hello"]
 
@@ -335,19 +343,3 @@ async def next_gone(viewer: Viewer) -> str:
         kind, payload = await viewer.read()
         if kind == FRAME_GONE:
             return payload.decode()
-
-
-async def wait_for(
-    read: Callable[[], Awaitable[Any]],
-    done: Callable[[Any], Any],
-    seconds: float = 15,
-) -> Any:
-    """`read` until `done(value)`, so a slow page never fails the test."""
-    deadline = asyncio.get_running_loop().time() + seconds
-    while True:
-        value = await read()
-        if done(value):
-            return value
-        if asyncio.get_running_loop().time() > deadline:
-            pytest.fail(f"the page never reached the expected state: {value!r}")
-        await asyncio.sleep(0.05)

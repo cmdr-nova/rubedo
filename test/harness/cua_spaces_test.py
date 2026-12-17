@@ -545,15 +545,18 @@ class Retry(contextlib.ExitStack):
     def calls(self, method: str) -> int:
         return self.server.calls[f"cua.env.v1.{method}"]
 
-    def run_calls(self, *methods: str, pause: float = 0.0) -> list[object]:
+    def run_calls(self, *methods: str, wait_idle_close: bool = False) -> list[object]:
         async def go() -> list[object]:
             outcomes: list[object] = []
-            for method in methods:
+            for index, method in enumerate(methods):
                 try:
                     outcomes.append(await self.endpoint.call(method))
                 except CuaError as error:
                     outcomes.append(error.code)
-                await asyncio.sleep(pause)
+                if wait_idle_close and index + 1 < len(methods) and self.endpoint._idle:
+                    channel = self.endpoint._idle[-1][0].channel
+                    assert isinstance(channel, spaces._TcpChannel)
+                    assert await asyncio.wait_for(channel.reader.read(1), 10) == b""
             await self.endpoint.close()
             return outcomes
 
@@ -563,7 +566,7 @@ class Retry(contextlib.ExitStack):
 def test_a_connection_closed_while_idle_is_replaced_before_sending() -> None:
     with Retry() as retry:
         retry.server.close_after.add(f"cua.env.v1.{WRITE}")
-        assert retry.run_calls(WRITE, WRITE, pause=0.2) == [[{}], [{}]]
+        assert retry.run_calls(WRITE, WRITE, wait_idle_close=True) == [[{}], [{}]]
         assert retry.calls(WRITE) == 2
 
 

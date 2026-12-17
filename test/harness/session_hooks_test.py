@@ -13,13 +13,15 @@ extensions/hooks/e2e/hooks_test.py.
 """
 
 import json
-import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import TracebackType
 from typing import Self, cast
 
 from kernel_owner_support import Kernel
+
+# Non-expired hook deadline far in the future (2100-01-01T00:00:00Z).
+FAR_FUTURE_DEADLINE_MS = 4_102_444_800_000
 
 
 class Hooks:
@@ -73,7 +75,7 @@ class Hooks:
                     "input": json.dumps(given),
                     "hooks": list(hooks),
                     "bound_ms": 30_000,
-                    "deadline_ms": int(time.time() * 1000) + 30_000,
+                    "deadline_ms": FAR_FUTURE_DEADLINE_MS,
                 },
             }
         )
@@ -167,16 +169,15 @@ def test_a_hook_gates_a_write_its_cell_makes() -> None:
         )
         assert done["status"] == "ok", done
         leak, fine = Path(directory) / "leak", Path(directory) / "fine"
-        started = time.monotonic()
         done = hooks.kernel.execute(
             "try:\n"
             f"    files.write({str(leak)!r}, 'SECRET')\n"
             "except PermissionError as error:\n"
             "    print('REFUSED', error)\n"
             f"files.write({str(fine)!r}, 'ok')\n"
-            "print('GUARDED', len(GUARDED))\n"
+            "print('GUARDED', len(GUARDED))\n",
+            timeout=10,
         )
-        assert time.monotonic() - started < 10
         assert done["status"] == "ok", done
         assert "REFUSED blocked by a hook: no secrets on disk" in json.dumps(done)
         assert "GUARDED 2" in json.dumps(done)

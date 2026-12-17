@@ -14,12 +14,10 @@ import base64
 import contextlib
 import json
 import os
-import queue
 import subprocess
 import sys
 import tempfile
 import threading
-import time
 from collections.abc import AsyncGenerator, Callable, Generator
 from pathlib import Path
 from typing import Any, Self, override
@@ -53,33 +51,44 @@ class BotProcess:
             env=env,
             text=True,
         )
-        self.lines: queue.Queue[dict[str, Any]] = queue.Queue()
+        self._cond = threading.Condition()
         self.seen: list[dict[str, Any]] = []
+        self._closed = False
         self.next_id = 0
         threading.Thread(target=self._pump, daemon=True).start()
 
     def _pump(self) -> None:
         assert self.proc.stdout is not None
-        for line in self.proc.stdout:
-            self.lines.put(json.loads(line))
+        try:
+            for line in self.proc.stdout:
+                parsed = json.loads(line)
+                with self._cond:
+                    self.seen.append(parsed)
+                    self._cond.notify_all()
+        finally:
+            with self._cond:
+                self._closed = True
+                self._cond.notify_all()
 
     def take(
         self, match: Callable[[dict[str, Any]], Any], timeout: float = 10
     ) -> dict[str, Any]:
         """The first line (new or already seen) satisfying `match`."""
-        for line in self.seen:
-            if match(line):
-                self.seen.remove(line)
-                return line
-        deadline = time.monotonic() + timeout
-        while True:
-            try:
-                line = self.lines.get(timeout=max(0.01, deadline - time.monotonic()))
-            except queue.Empty:
-                raise TimeoutError(f"no matching line; saw {self.seen}") from None
-            if match(line):
-                return line
-            self.seen.append(line)
+        found: dict[str, Any] | None = None
+
+        def ready() -> bool:
+            nonlocal found
+            for index, line in enumerate(self.seen):
+                if match(line):
+                    found = self.seen.pop(index)
+                    return True
+            return self._closed
+
+        with self._cond:
+            self._cond.wait_for(ready, timeout=timeout)
+            if found is not None:
+                return found
+            raise TimeoutError(f"no matching line; saw {self.seen}")
 
     def online(self) -> dict[str, Any]:
         return self.take(lambda x: x["type"] == "status" and x["state"] == "online")
@@ -889,27 +898,45 @@ def test_token_is_never_printed() -> None:
 # A gateway that stops answering, run in-process with short bounds.
 
 
+class Emitted:
+    """Status lines emitted by an in-process bot, with event-driven waits."""
+
+    def __init__(self) -> None:
+        self.lines: list[dict[str, Any]] = []
+        self._queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+    def record(self, line: dict[str, Any]) -> None:
+        self.lines.append(line)
+        self._queue.put_nowait(line)
+
+    async def next_matching(
+        self,
+        predicate: Callable[[dict[str, Any]], bool],
+        what: str,
+    ) -> dict[str, Any]:
+        try:
+            async with asyncio.timeout(10):
+                while True:
+                    line = await self._queue.get()
+                    if predicate(line):
+                        return line
+        except TimeoutError:
+            raise TimeoutError(f"timed out waiting for {what}") from None
+
+
 @contextlib.contextmanager
-def quick_gateway() -> Generator[list[dict[str, Any]]]:
+def quick_gateway() -> Generator[Emitted]:
     """Short gateway bounds, and the lines the helper emits."""
-    lines: list[dict[str, Any]] = []
+    emitted = Emitted()
     with (
-        patch.object(albedo_discord, "emit", lines.append),
+        patch.object(albedo_discord, "emit", emitted.record),
         patch.object(albedo_discord, "log", lambda _: None),
         patch.object(albedo_discord, "BACKOFF_MIN", 0.05),
         patch.object(albedo_discord, "HELLO_SECONDS", 0.5),
         patch.object(albedo_discord, "READY_SECONDS", 0.5),
         patch.object(albedo_discord, "STALL_SECONDS", 1.5),
     ):
-        yield lines
-
-
-async def until(predicate: Callable[[], bool], what: str) -> None:
-    deadline = time.monotonic() + 10
-    while not predicate():
-        if time.monotonic() > deadline:
-            raise TimeoutError(f"timed out waiting for {what}")
-        await asyncio.sleep(0.02)
+        yield emitted
 
 
 def details(lines: list[dict[str, Any]]) -> list[str]:
@@ -935,19 +962,32 @@ def test_a_socket_stalled_before_ready_is_dropped_and_the_session_resumes(
     # A reconnect that reached a socket which then said nothing waited for
     # HELLO forever, and the bot stayed offline until the daemon restarted.
     async def run() -> None:
-        with Gateway() as gateway, quick_gateway() as lines:
+        with Gateway() as gateway, quick_gateway() as emitted:
             fake = gateway.fake
             bot = albedo_discord.Bot(fake.token, fake.api_url, None)
             async with gateway_task(bot):
-                await until(lambda: bot.state == "online", "online")
+                await emitted.next_matching(
+                    lambda x: x["type"] == "status" and x["state"] == "online",
+                    "online",
+                )
                 fake.hold_gateway(stage)
                 fake.drop_connection()
-                await until(lambda: fake.connections >= 3, "a socket after the stall")
                 stalled = f"gateway stalled: {missing} within"
-                assert any(d.startswith(stalled) for d in details(lines))
+                await emitted.next_matching(
+                    lambda x: (
+                        x["type"] == "status"
+                        and isinstance(x["detail"], str)
+                        and x["detail"].startswith(stalled)
+                    ),
+                    "stalled status",
+                )
                 fake.hold_gateway(None)
-                await until(lambda: bool(fake.resumes), "RESUME")
-                await until(lambda: bot.state == "online", "online again")
+                await emitted.next_matching(
+                    lambda x: x["type"] == "status" and x["state"] == "online",
+                    "online again",
+                )
+            assert fake.connections >= 3
+            assert fake.resumes
             assert len(fake.identifies) == 1
 
     asyncio.run(run())
@@ -966,13 +1006,16 @@ def test_an_attempt_that_fails_or_hangs_anywhere_is_replaced() -> None:
         return await real(self)
 
     async def run() -> None:
-        with Gateway() as gateway, quick_gateway() as lines:
+        with Gateway() as gateway, quick_gateway() as emitted:
             fake = gateway.fake
             bot = albedo_discord.Bot(fake.token, fake.api_url, None)
             with patch.object(albedo_discord.Bot, "_run_gateway_once", flaky):
                 async with gateway_task(bot):
-                    await until(lambda: bot.state == "online", "online")
-            first, second = details(lines)[:2]
+                    await emitted.next_matching(
+                        lambda x: x["type"] == "status" and x["state"] == "online",
+                        "online",
+                    )
+            first, second = details(emitted.lines)[:2]
             assert first == "RuntimeError: boom"
             assert second.startswith("gateway stalled: nothing heard for")
 

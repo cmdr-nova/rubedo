@@ -17,7 +17,6 @@ import contextlib
 import io
 import itertools
 import threading
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from types import TracebackType
@@ -128,15 +127,14 @@ def test_a_blocking_progress_function_holds_up_neither_result_nor_cancel() -> No
     def callback(started: threading.Event) -> Callable[[Record], None]:
         def blocking(_: Record) -> None:
             started.set()
-            stuck.wait(10)
+            stuck.wait(30)
 
         return blocking
 
-    async def answered() -> float:
+    async def answered() -> None:
         host = Host()
         mcp = binding.Mcp(host, HostError)
         entered = threading.Event()
-        started = time.monotonic()
         call = asyncio.create_task(
             mcp.call("docs/build", {}, on_progress=callback(entered))
         )
@@ -144,14 +142,12 @@ def test_a_blocking_progress_function_holds_up_neither_result_nor_cancel() -> No
         await binding._handle_progress(update(host.key(), 1))
         assert await asyncio.to_thread(entered.wait, 5)
         host.release.set()
-        await call
-        return time.monotonic() - started
+        await asyncio.wait_for(call, timeout=5)
 
-    async def cancelled() -> tuple[float, Host]:
+    async def cancelled() -> Host:
         host = Host()
         mcp = binding.Mcp(host, HostError)
         entered = threading.Event()
-        started = time.monotonic()
         call = asyncio.create_task(
             mcp.call("docs/build", {}, on_progress=callback(entered))
         )
@@ -160,13 +156,12 @@ def test_a_blocking_progress_function_holds_up_neither_result_nor_cancel() -> No
         assert await asyncio.to_thread(entered.wait, 5)
         call.cancel()
         with contextlib.suppress(asyncio.CancelledError):
-            await call
-        return time.monotonic() - started, host
+            await asyncio.wait_for(call, timeout=5)
+        return host
 
     try:
-        assert asyncio.run(answered()) < 5
-        took, host = asyncio.run(cancelled())
-        assert took < 5
+        asyncio.run(answered())
+        host = asyncio.run(cancelled())
         assert host.calls[-1][0] == "mcp.cancel"
     finally:
         stuck.set()

@@ -9,7 +9,6 @@ import json
 import re
 import struct
 import sys
-import time
 from pathlib import Path
 from typing import Self
 
@@ -83,7 +82,6 @@ def test_malformed_frames_shutdown_and_clean_up_a_child() -> None:
                 )
                 started = channel.wait_for(lambda frame: frame["type"] == "job_start")
                 assert channel.process.stdin is not None
-                sent_at = time.monotonic()
                 channel.process.stdin.write(wire)
                 channel.process.stdin.flush()
                 status = channel.process.wait(timeout=5)
@@ -91,9 +89,8 @@ def test_malformed_frames_shutdown_and_clean_up_a_child() -> None:
                 with contextlib.suppress(FileNotFoundError, ProcessLookupError):
                     stat = Path(f"/proc/{started['pgid']}/stat").read_bytes()
                     assert channel.process.stdout is not None
-                    elapsed = time.monotonic() - sent_at
                     raise AssertionError(
-                        f"Kernel exited {status} after {elapsed:.3f}s on {wire!r}. "
+                        f"Kernel exited {status} on {wire!r}. "
                         f"Job {started['pgid']} started at {started['leader']}, "
                         f"observed start {albedo_proc.start_token(stat)}. "
                         f"Stat {stat!r}. Output {channel.process.stdout.read()!r}"

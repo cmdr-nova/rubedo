@@ -8,7 +8,6 @@ import pickle
 import sys
 import tempfile
 import threading
-import time
 from pathlib import Path
 from typing import Any, Never
 from unittest.mock import patch
@@ -314,22 +313,47 @@ def test_concurrent_first_read_decodes_one_object(tmp_path: Path) -> None:
     snap = Snapshot(tmp_path)
     snap.save({"value": [1, 2, 3]})
     namespace, _, _ = snap.load()
-    barrier = threading.Barrier(8)
+    assert namespace.lock is not None
+    inner_lock = namespace.lock
+    workers = 8
+    barrier = threading.Barrier(workers)
+    all_contending = threading.Event()
+    entered_lock = threading.Lock()
+    entered_count = 0
+    active_loads = 0
     original = state.loads_shared
 
+    class ContendedLock:
+        def __enter__(self) -> None:
+            nonlocal entered_count
+            with entered_lock:
+                entered_count += 1
+                if entered_count >= workers:
+                    all_contending.set()
+            inner_lock.acquire()
+
+        def __exit__(self, *exc: object) -> None:
+            inner_lock.release()
+
     def slow_load(*args: Any) -> Any:
-        time.sleep(0.02)  # noqa: AL030 -- widen lock contention window during decode
+        nonlocal active_loads
+        with entered_lock:
+            active_loads += 1
+            if active_loads > 1:
+                all_contending.set()
+        assert all_contending.wait(timeout=10)
         return original(*args)
 
     def read(_: int) -> Any:
-        barrier.wait(timeout=5)
+        barrier.wait(timeout=10)
         return namespace["value"]
 
     with (
+        patch.object(namespace, "lock", ContendedLock()),
         patch.object(state, "loads_shared", side_effect=slow_load) as loader,
-        concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool,
+        concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool,
     ):
-        values = list(pool.map(read, range(8)))
+        values = list(pool.map(read, range(workers)))
     assert loader.call_count == 1
     assert all(value is values[0] for value in values)
 

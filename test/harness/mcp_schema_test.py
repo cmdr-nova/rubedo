@@ -21,7 +21,6 @@ import os
 import resource
 import sys
 import threading
-import time
 from collections.abc import Generator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -349,12 +348,18 @@ def test_no_network_document_is_ever_fetched() -> None:
 
 def test_a_backtracking_pattern_is_cut_off_and_the_helper_carries_on() -> None:
     with checker() as check:
-        started = time.monotonic()
-        valid, error = check.verdict({"structuredContent": "a" * 40 + "!"}, HOSTILE)
-        assert valid is None
-        assert "did not finish" in str(error)
-        assert time.monotonic() - started < mcp_schema.ANSWER_SECONDS
+        checked = check.runner.run(
+            asyncio.wait_for(
+                mcp_schema.checked({"structuredContent": "a" * 40 + "!"}, HOSTILE),
+                mcp_schema.ANSWER_SECONDS,
+            )
+        )
+        assert checked["structuredContentValid"] is None
+        assert "did not finish" in str(checked["structuredContentError"])
+        helper = mcp_schema._HELPER.process
+        assert helper is not None and helper.returncode is None
         assert check.verdict({"structuredContent": ["a"]}, STRINGS) == (True, None)
+        assert mcp_schema._HELPER.process is helper
 
 
 def test_a_schema_past_the_depth_bound_is_not_checked() -> None:
@@ -386,9 +391,9 @@ def test_a_result_past_the_bounds_is_not_checked_and_kept_whole() -> None:
         assert "structuredContent has more than" in str(error)
 
 
-async def cancelled_check() -> int:
+async def cancelled_check() -> asyncio.subprocess.Process:
     """Starts a check that backtracks and cancels it mid-way; returns the
-    pid of the helper that was running it."""
+    helper process that was running it."""
     started = asyncio.Event()
     original = mcp_schema._HELPER.started
 
@@ -406,24 +411,28 @@ async def cancelled_check() -> int:
         assert process is not None
         slow.cancel()
         await asyncio.gather(slow, return_exceptions=True)
-    return process.pid
+    return process
 
 
-async def gone(pid: int) -> None:
-    """Waits up to a second for `pid` to be reaped."""
-    for _ in range(100):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return
-        await asyncio.sleep(0.01)
+def assert_gone(pid: int) -> None:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return
     raise AssertionError(f"helper {pid} is still running")
 
 
 def test_a_cancelled_check_leaves_no_helper_running() -> None:
+    async def wait_reaped() -> None:
+        reaping = tuple(mcp_schema._HELPER.reaped)
+        if reaping:
+            await asyncio.wait_for(asyncio.gather(*reaping), 10)
+
     with checker() as check:
-        pid = check.runner.run(cancelled_check())
-        check.runner.run(gone(pid))
+        process = check.runner.run(cancelled_check())
+        check.runner.run(wait_reaped())
+        assert process.returncode is not None
+        assert_gone(process.pid)
 
 
 def test_a_cancelled_check_does_not_answer_the_next() -> None:
@@ -461,4 +470,4 @@ def test_a_kernel_shutting_down_leaves_no_helper_running() -> None:
         )
         pid = int(str(done.get("output", "")).strip().splitlines()[-1])
         kernel.close()
-    asyncio.run(gone(pid))
+    assert_gone(pid)

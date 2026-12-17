@@ -60,7 +60,7 @@ class Resources:
         if kind == "timer":
             return self.loop.call_later(300, lambda: None)
         if kind == "task":
-            return self.loop.create_task(asyncio.sleep(300))
+            return self.loop.create_task(asyncio.Event().wait())
         if kind == "environment":
             os.environ[f"ALBEDO_QUIESCENCE_TEST_{slot}"] = "set"
             return None

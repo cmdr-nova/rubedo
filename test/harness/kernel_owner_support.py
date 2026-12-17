@@ -15,13 +15,13 @@ import struct
 import subprocess
 import sys
 import tempfile
-import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import scratch
 import subproc
+from wait import Deadline
 
 ROOT = Path(__file__).resolve().parents[2]
 KERNEL = ROOT / "python" / "albedo_kernel.py"
@@ -79,11 +79,15 @@ class OwnerChannel:
         self.process.stdin.flush()
 
     def recv(self, timeout: float = 30.0) -> Frame:
-        assert self.process.stdout is not None
-        # Local startup is ~70 ms, but a contended VM can delay a process for
-        # much longer; the protocol has no useful progress frame before ready.
-        if not select.select([self.process.stdout], [], [], timeout)[0]:
+        frame = self._receive(timeout)
+        if frame is None:
             raise AssertionError(f"kernel did not send a frame within {timeout} s")
+        return frame
+
+    def _receive(self, timeout: float) -> Frame | None:
+        assert self.process.stdout is not None
+        if not select.select([self.process.stdout], [], [], timeout)[0]:
+            return None
         header = self.read_exact(4)
         size = struct.unpack(">I", header)[0]
         assert size <= MAX_FRAME, "control frame exceeds the ceiling"
@@ -99,15 +103,25 @@ class OwnerChannel:
             data.extend(chunk)
         return bytes(data)
 
+    def _wait_for_until(
+        self, predicate: Callable[[Frame], Any], deadline: Deadline
+    ) -> Frame | None:
+        for index, frame in enumerate(self.buffered):
+            if predicate(frame):
+                return self.buffered.pop(index)
+        while remaining := deadline.remaining():
+            frame = self._receive(remaining)
+            if frame is None or predicate(frame):
+                return frame
+            self.buffered.append(frame)
+        return None
+
     def wait_for(
         self, predicate: Callable[[Frame], Any], timeout: float = 10.0
     ) -> Frame:
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            for index, frame in enumerate(self.buffered):
-                if predicate(frame):
-                    return self.buffered.pop(index)
-            self.buffered.append(self.recv())
+        frame = self._wait_for_until(predicate, Deadline(timeout))
+        if frame is not None:
+            return frame
         raise AssertionError(
             f"no matching frame; buffered: {[f.get('type') for f in self.buffered]}"
         )
@@ -157,14 +171,16 @@ class Kernel(OwnerChannel):
         self.cells += 1
         cell = f"s/c{self.cells}"
         self.send({"type": "execute", "id": cell, "code": code, **fields})
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            frame = self.wait_for(
+        deadline = Deadline(timeout)
+        while True:
+            frame = self._wait_for_until(
                 lambda f: (
                     f["type"] == "call" or (f["type"] == "done" and f["id"] == cell)
                 ),
-                timeout=deadline - time.monotonic(),
+                deadline,
             )
+            if frame is None:
+                break
             if frame["type"] == "done":
                 return frame
             self.answer(frame)
