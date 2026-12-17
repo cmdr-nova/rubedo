@@ -181,7 +181,7 @@ class SimpleWebSocketClient:
 
     async def send(self, data: str | bytes) -> None:
         """Send one text message for a str, one binary message for bytes."""
-        if self._closed:
+        if self._closed or self.writer.is_closing():
             raise ConnectionClosed(self.close_code or 1000, self.close_reason)
         if isinstance(data, str):
             self.writer.write(frame(TEXT, data.encode("utf-8")))
@@ -226,8 +226,7 @@ class SimpleWebSocketClient:
         if not self._close_sent:
             with contextlib.suppress(OSError, RuntimeError):
                 self._close_sent = True
-                self.writer.write(frame(CLOSE, b""))
-                await self._finish(wait_closed=False)
+                await self._finish(b"", wait_closed=False)
         return ConnectionClosed(code, reason)
 
     async def _check_frame_size(
@@ -302,16 +301,19 @@ class SimpleWebSocketClient:
             self._close_sent = True
             with contextlib.suppress(OSError, RuntimeError, struct.error):
                 payload = struct.pack("!H", code) + reason.encode("utf-8")[:123]
-                self.writer.write(frame(CLOSE, payload))
-                await self._finish(wait_closed=True)
+                await self._finish(payload, wait_closed=True)
 
-    async def _finish(self, *, wait_closed: bool) -> None:
+    async def _send_close(self, payload: bytes) -> None:
+        with contextlib.closing(self.writer):
+            self.writer.write(frame(CLOSE, payload))
+            await self.writer.drain()
+
+    async def _finish(self, payload: bytes, *, wait_closed: bool) -> None:
         """Flush the close frame and close the socket, dropping it instead
         when a peer that stopped reading holds either up past CLOSE_SECONDS."""
         try:
             async with asyncio.timeout(CLOSE_SECONDS):
-                await self.writer.drain()
-                self.writer.close()
+                await self._send_close(payload)
                 if wait_closed:
                     await self.writer.wait_closed()
         except TimeoutError:

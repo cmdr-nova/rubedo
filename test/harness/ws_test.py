@@ -8,7 +8,9 @@ import json
 import os
 import sys
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+
+import pytest
 
 import albedo_ws
 import subproc
@@ -174,3 +176,20 @@ async def _closing_a_peer_that_stopped_reading_gives_up() -> None:
 def test_closing_a_peer_that_stopped_reading_gives_up() -> None:
     # A reconnect closing a socket whose peer went quiet waited on it for good.
     asyncio.run(_closing_a_peer_that_stopped_reading_gives_up())
+
+
+def test_peer_close_releases_transport_even_if_the_reply_fails() -> None:
+    async def run() -> None:
+        reader = asyncio.StreamReader()
+        writer = MagicMock(spec=asyncio.StreamWriter)
+        writer.drain.side_effect = BrokenPipeError
+        client = SimpleWebSocketClient(reader, writer)
+        reader.feed_data(server_frame(0x8, b""))
+        with pytest.raises(albedo_ws.ConnectionClosed):
+            await client.recv_bytes()
+        writer.close.assert_called_once()
+        with pytest.raises(albedo_ws.ConnectionClosed):
+            await client.send(b"late")
+        writer.write.assert_called_once()
+
+    asyncio.run(run())

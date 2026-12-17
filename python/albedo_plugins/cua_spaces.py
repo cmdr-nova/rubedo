@@ -738,8 +738,6 @@ class _TunnelChannel:
         self.ws = ws
 
     async def send(self, data: bytes) -> None:
-        if self.ws.writer.is_closing():
-            raise _NotSent("tunnel closed before sending")
         try:
             await self.ws.send(data)
         except ConnectionClosed as error:
@@ -754,8 +752,6 @@ class _TunnelChannel:
     async def close(self) -> None:
         with contextlib.suppress(OSError, ConnectionClosed):
             await self.ws.close()
-        # ws.close() leaves the socket open when spacesd closed the tunnel first.
-        self.ws.writer.close()
 
 
 def _status_error(

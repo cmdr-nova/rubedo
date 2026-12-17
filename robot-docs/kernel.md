@@ -239,7 +239,9 @@ switch.
 The shared WebSocket client counts data fragments toward the message size limit.
 Close, ping, and pong frames have a separate 125-byte payload limit. The HTTP
 upgrade can read header lines up to at least 64 KiB, even when the message limit
-is smaller.
+is smaller. The client closes the socket even if the peer disconnects while the
+close frame drains. A send on a closing socket raises `ConnectionClosed` before
+writing, so a tunnel can tell that the request never left.
 
 ## Execution and results
 
