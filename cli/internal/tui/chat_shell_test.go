@@ -186,3 +186,82 @@ func TestHumanComposerRoutesBangWithoutCreatingModelTurn(t *testing.T) {
 		t.Fatalf("shell route state submitting=%v commands=%d model-turns=%d", m.shellSubmitting, len(commands), len(m.pendingUsers))
 	}
 }
+
+// TestShellExpansionRejectsStaleReplies exercises request ordering that a daemon
+// test cannot force through the TUI update loop.
+func TestShellExpansionRejectsStaleReplies(t *testing.T) {
+	m := newTestChatModel(t, &daemon.Session{ID: "session", Workspace: "/work"})
+	m.SetSize(100, 24)
+	a := daemon.ShellCommand{ID: "a", Command: "cat a", Status: "running", Output: "a", OutputBytes: 5}
+	b := daemon.ShellCommand{ID: "b", Command: "cat b", Status: "completed", Output: "b", OutputBytes: 10}
+	m.upsertShellCommand(a)
+	open := func(id string) uint64 {
+		entry := m.History.Entries()[m.History.Find(id)]
+		if m.Renderer.Open == nil {
+			m.Renderer.Open = map[string]bool{}
+		}
+		m.Renderer.Open[entryKey(entry)] = true
+		if m.expandShellEntry(entry) == nil {
+			t.Fatalf("no fetch for %s", id)
+		}
+		return m.shellOutputRequest
+	}
+	reply := func(id string, request uint64, text string, err error) tea.Cmd {
+		return m.handleShellOutputMsg(ChatShellOutputMsg{ID: id, Request: request, Text: text, Err: err, SessionID: m.SessionID, Generation: m.Generation})
+	}
+	first := open("a")
+	entry := m.History.Entries()[m.History.Find("a")]
+	m.Renderer.Open[entryKey(entry)] = false
+	m.collapseShellEntry(entry)
+	if cmd := reply("a", first, "first", nil); cmd != nil {
+		t.Fatal("closed expansion retried")
+	}
+	entry = m.History.Entries()[m.History.Find("a")]
+	if entry.ShellOutputLoaded || entry.ShellExpandedOutput != "" {
+		t.Fatal("closed expansion retained output")
+	}
+	second := open("a")
+	if cmd := reply("a", first, "", errTestShell); cmd != nil || m.Notices.HasError() {
+		t.Fatal("old error affected reopened expansion")
+	}
+	if !m.shellOutputLoading {
+		t.Fatal("old reply cleared the current fetch")
+	}
+	m.upsertShellCommand(b)
+	third := open("b")
+	if cmd := reply("a", second, "x", nil); cmd != nil || m.Renderer.Open[entryKey(entry)] {
+		t.Fatal("replaced expansion retried")
+	}
+	if cmd := reply("b", third, "0123456789", nil); cmd != nil {
+		t.Fatal("complete expansion retried")
+	}
+	entry = m.History.Entries()[m.History.Find("b")]
+	if !entry.ShellOutputLoaded || entry.ShellExpandedOutput != "0123456789" {
+		t.Fatal("current expansion was not displayed")
+	}
+}
+
+func TestShellExpansionRetriesWhenOutputGrows(t *testing.T) {
+	m := newTestChatModel(t, &daemon.Session{ID: "session", Workspace: "/work"})
+	command := daemon.ShellCommand{ID: "a", Status: "running", Output: "a", OutputBytes: 3}
+	m.upsertShellCommand(command)
+	entry := m.History.Entries()[0]
+	m.Renderer.Open = map[string]bool{entryKey(entry): true}
+	if m.expandShellEntry(entry) == nil {
+		t.Fatal("no initial fetch")
+	}
+	request := m.shellOutputRequest
+	command.OutputBytes = 4
+	m.upsertShellCommand(command)
+	if m.handleShellOutputMsg(ChatShellOutputMsg{ID: "a", Request: request, Text: "abc", SessionID: m.SessionID, Generation: m.Generation}) == nil {
+		t.Fatal("growing output did not retry")
+	}
+	retry := m.shellOutputRequest
+	if m.handleShellOutputMsg(ChatShellOutputMsg{ID: "a", Request: retry, Text: "abcd", SessionID: m.SessionID, Generation: m.Generation}) != nil {
+		t.Fatal("complete output retried")
+	}
+	entry = m.History.Entries()[m.History.Find("a")]
+	if !entry.ShellOutputLoaded || entry.ShellExpandedOutput != "abcd" {
+		t.Fatal("retry did not display output")
+	}
+}

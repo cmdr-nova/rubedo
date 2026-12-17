@@ -109,12 +109,12 @@ type ChatModel struct {
 	eventChan        chan streamDelivery
 	// window is the context window of windowModel, read once per model so
 	// the footer can say how full the context is.
-	window             *int
-	client             *daemon.ChatClient
-	shellIDsByCommand  map[string]string
-	shellOutputLoading map[string]bool
-	artifactConn       *daemon.Connection
-	openBrowser        func(string)
+	window            *int
+	client            *daemon.ChatClient
+	shellIDsByCommand map[string]string
+	shellOutputOwner  string
+	artifactConn      *daemon.Connection
+	openBrowser       func(string)
 	// termsFor is the terms warning a message on a profile still owes, if
 	// any; terms holds termsHeld back until it is answered.
 	termsFor func(profile string) *daemon.Terms
@@ -211,6 +211,7 @@ type ChatModel struct {
 	effortSelected     int
 	Generation         int64
 	copyStatusRevision uint64
+	shellOutputRequest uint64
 	burstEpoch         int
 	ProgressFrame      int
 	progressAt         int64 // Unix milliseconds at the most recent animation tick.
@@ -229,11 +230,12 @@ type ChatModel struct {
 	// olderBefore is the first transcript row carried by the reset or last older page.
 	olderBefore int64
 	// settledOffset counts notice rows above the settled transcript.
-	settledOffset   int
-	streamStopped   bool
-	shellSubmitting bool
-	Fast            bool
-	liveDue         bool
+	settledOffset      int
+	streamStopped      bool
+	shellSubmitting    bool
+	shellOutputLoading bool
+	Fast               bool
+	liveDue            bool
 	// queueHold is set while a hold on a queued message is in flight, so a
 	// second Up does not hold the same message twice.
 	queueHold        bool

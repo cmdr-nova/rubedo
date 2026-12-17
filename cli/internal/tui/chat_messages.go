@@ -45,8 +45,8 @@ type personaSelectedMsg struct {
 type sessionPersonaUpdatedMsg struct {
 	Session   daemon.Session
 	Err       error
-	Gen       int
 	SessionID string
+	Gen       int
 }
 
 type personasLoadedMsg struct {
@@ -96,6 +96,7 @@ type ChatShellOutputMsg struct {
 	ID, Text   string
 	SessionID  string
 	Generation int64
+	Request    uint64
 }
 
 type ChatShellCancelMsg struct {

@@ -136,8 +136,11 @@ notice text in [`run.py`](../python/albedo_plugins/run.py),
 announcement changes. A line neither client can read leaves its note unfolded.
 
 [`chat_shell.go`](../cli/internal/tui/chat_shell.go) parses shell input, submits
-commands through the daemon client, and updates their output in chat. Shell
-output is external content, not an instruction to the model.
+commands through the daemon client, and updates their output in chat. Only one
+shell card retains expanded output. Closing the card or expanding another one
+releases that output and invalidates the pending fetch. Reopening the same card
+starts a fresh request. Shell output is external content, not an instruction to
+the model.
 
 ## Reasoning controls
 

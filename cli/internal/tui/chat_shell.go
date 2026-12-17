@@ -134,22 +134,20 @@ func (m *ChatModel) cancelShellCommand(id string) tea.Cmd {
 }
 
 func (m *ChatModel) shellOutputCmd(id string) tea.Cmd {
-	if m.shellOutputLoading == nil {
-		m.shellOutputLoading = map[string]bool{}
-	}
-	if m.shellOutputLoading[id] {
+	if m.shellOutputOwner != id || m.shellOutputLoading {
 		return nil
 	}
 	target := m.shellOutputTargetBytes(id)
 	if target <= 0 {
 		return nil
 	}
-	m.collapseOtherShellOutputs(id)
-	m.shellOutputLoading[id] = true
+	m.shellOutputLoading = true
+	m.shellOutputRequest++
+	request := m.shellOutputRequest
 	session, generation, client := m.SessionID, m.Generation, m.client
 	return func() tea.Msg {
 		text, err := fetchShellOutput(client, id, target)
-		return ChatShellOutputMsg{Err: err, ID: id, Text: text, SessionID: session, Generation: generation}
+		return ChatShellOutputMsg{Err: err, ID: id, Text: text, SessionID: session, Generation: generation, Request: request}
 	}
 }
 
@@ -162,18 +160,24 @@ func (m *ChatModel) shellOutputTargetBytes(id string) int64 {
 	return 0
 }
 
-func (m *ChatModel) collapseOtherShellOutputs(keepID string) {
-	if m.Renderer.Open == nil {
-		m.Renderer.Open = map[string]bool{}
+// A request belongs to one expansion. Reopening even the same command
+// starts a new request, so a late reply cannot populate a closed card.
+func (m *ChatModel) selectShellOutput(id string) {
+	if m.shellOutputOwner == id {
+		return
 	}
-	for _, entry := range m.History.Entries() {
-		if entry.ID != keepID && entry.ShellOutputLoaded {
-			m.Renderer.Open[entryKey(entry)] = false
-			entry.ShellOutputLoaded = false
-			entry.ShellExpandedOutput = ""
-			m.History.Replace(entry)
+	if at := m.History.Find(m.shellOutputOwner); at >= 0 {
+		old := m.History.Entries()[at]
+		if m.Renderer.Open != nil {
+			m.Renderer.Open[entryKey(old)] = false
 		}
+		old.ShellOutputLoaded, old.ShellExpandedOutput = false, ""
+		m.History.Replace(old)
+		m.rebuildSettledLines()
+		m.refreshViewportContent()
 	}
+	m.shellOutputOwner = id
+	m.shellOutputLoading = false
 }
 
 func fetchShellOutput(client *daemon.ChatClient, id string, target int64) (string, error) {
@@ -200,7 +204,11 @@ func fetchShellOutput(client *daemon.ChatClient, id string, target int64) (strin
 }
 
 func (m *ChatModel) expandShellEntry(entry HistoryEntry) tea.Cmd {
-	if entry.ShellCommand == nil || entry.ShellOutputLoaded {
+	if entry.ShellCommand == nil {
+		return nil
+	}
+	m.selectShellOutput(entry.ID)
+	if entry.ShellOutputLoaded {
 		return nil
 	}
 	if entry.ShellCommand.OutputBytes <= int64(len(entry.ShellCommand.Output)) {
@@ -214,10 +222,9 @@ func (m *ChatModel) expandShellEntry(entry HistoryEntry) tea.Cmd {
 }
 
 func (m *ChatModel) collapseShellEntry(entry HistoryEntry) {
-	entry.ShellOutputLoaded, entry.ShellExpandedOutput = false, ""
-	m.History.Replace(entry)
-	m.rebuildSettledLines()
-	m.refreshViewportContent()
+	if m.shellOutputOwner == entry.ID {
+		m.selectShellOutput("")
+	}
 }
 
 func (m *ChatModel) toggleLatestShell() tea.Cmd {
@@ -284,7 +291,10 @@ func (m *ChatModel) handleShellOutputMsg(msg ChatShellOutputMsg) tea.Cmd {
 	if !m.isCurrentSession(msg.SessionID, msg.Generation) {
 		return nil
 	}
-	delete(m.shellOutputLoading, msg.ID)
+	if m.shellOutputOwner != msg.ID || !m.shellOutputLoading || m.shellOutputRequest != msg.Request {
+		return nil
+	}
+	m.shellOutputLoading = false
 	if msg.Err != nil {
 		m.AddError(msg.Err.Error())
 		return nil
