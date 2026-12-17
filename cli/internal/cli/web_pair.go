@@ -281,7 +281,7 @@ func (field invitationFieldError) Error() string {
 // of the code, the expiry as 4 big-endian bytes (0 for none), the relay after
 // its 2-byte big-endian length, and the name after its 1-byte length (0 for
 // none). An invitation longer than the reader's invitationChars is refused. The browser binding reads it (native/iroh/src/pairing.rs), and the
-// settings screen writes the same bytes (web/src/lib/invitation.ts).
+// settings screen writes the same bytes (web/src/lib/pairing/invitation.ts).
 func encodeInvitation(invite protocol.IrohInvitation) (string, error) {
 	if !hexID(invite.EndpointID) {
 		return "", invitationFieldError("endpoint_id")

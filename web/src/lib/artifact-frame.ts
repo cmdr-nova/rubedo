@@ -2,7 +2,7 @@
 // web` serves these pages itself, from /frame/. A static site cannot, so the
 // app frames /artifact-frame/, sandboxed, and answers that document's
 // requests for the artifact's files here (extensions/artifacts/README.md).
-import { apiFetch } from './transport';
+import { apiFetch } from './api/transport';
 
 /**
  * The static document that shows an artifact's page, at a folder's address.

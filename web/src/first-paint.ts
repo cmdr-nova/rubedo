@@ -3,8 +3,8 @@
 // screens use them before the workspace loads. prefs.svelte.ts keeps them
 // after. vite.config.ts writes this inline into index.html, so it only reads
 // storage and imports nothing but pure rules.
-import { FONT_FALLBACK, fontStack } from './lib/fonts';
-import { readText, textScales } from './lib/type';
+import { FONT_FALLBACK, fontStack } from './lib/ui/fonts';
+import { readText, textScales } from './lib/ui/type';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;

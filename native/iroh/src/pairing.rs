@@ -120,7 +120,7 @@ impl<'a> Bytes<'a> {
 /// - 1 byte, the name's length, 0 for none, then the name.
 ///
 /// Nothing may follow the name. `albedo pair` (`cli/internal/cli/web_pair.go`)
-/// and the settings screen (`web/src/lib/invitation.ts`) write this layout, and
+/// and the settings screen (`web/src/lib/pairing/invitation.ts`) write this layout, and
 /// `test/fixtures/pairing-invitations.json` holds cases all three sides check.
 ///
 /// # Errors

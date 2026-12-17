@@ -1,8 +1,13 @@
 <script lang="ts">
   import type { Session } from './api';
-  import { clock, liveFrames, liveMood, motion } from './live.svelte';
-  import { hasFastAnimation } from './moods';
-  import { prefs } from './prefs.svelte';
+  import {
+    clock,
+    liveFrames,
+    liveMood,
+    motion,
+  } from './transcript/live.svelte';
+  import { hasFastAnimation } from './transcript/moods';
+  import { prefs } from './ui/prefs.svelte';
 
   // The face a busy session makes, animated for what it is doing now. Every
   // frame is laid out once in the same cell, so the face holds its width as it

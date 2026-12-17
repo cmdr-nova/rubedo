@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { markdownView, renderDocument } from '../markdown';
+  import { markdownView, renderDocument } from '../ui/markdown';
 
   // `streaming` is a reply still arriving: unfinished emphasis, links and
   // code show finished, and only the changed end is redrawn. `changed`

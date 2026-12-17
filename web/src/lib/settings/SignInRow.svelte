@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { paired } from '../mode';
+  import { paired } from '../pairing/mode';
   import { onMount } from 'svelte';
   import type { Account, LoginProvider } from '../api';
   import TermsDialog from '../TermsDialog.svelte';

@@ -450,7 +450,8 @@ empty composer drops it.
 
 The terminal client keeps this behavior in
 [`chat_queue_edit.go`](../cli/internal/tui/chat_queue_edit.go). The web client
-keeps it in [`transcript.svelte.ts`](../web/src/lib/transcript.svelte.ts). Its
+keeps it in
+[`transcript.svelte.ts`](../web/src/lib/transcript/transcript.svelte.ts). Its
 queue panel shows a pencil icon on your waiting messages (clicking the text
 edits too), and its remove button (`×`) loads the message back into the composer
 instead of dropping its text. Besides the messages it sent itself, the web

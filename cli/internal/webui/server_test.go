@@ -1098,7 +1098,7 @@ func TestAPublishedIPv6OriginMatchesTheBrowsersForm(t *testing.T) {
 }
 
 // The client decides between the gateway and pairing by a mark in the page
-// (web/src/lib/mode.ts). Without it, the page `albedo web` serves would ask to
+// (web/src/lib/pairing/mode.ts). Without it, the page `albedo web` serves would ask to
 // be paired instead of opening the workspace.
 func TestTheGatewayMarksThePageItServes(t *testing.T) {
 	server, _ := newServer(t, nil)

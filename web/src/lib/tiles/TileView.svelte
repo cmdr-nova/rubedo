@@ -5,7 +5,7 @@
 
 <script lang="ts">
   import { getContext, setContext } from 'svelte';
-  import type { Board } from '../board.svelte';
+  import type { Board } from '../board/board.svelte';
   import Canvas from '../Canvas.svelte';
   import SectionHead from './SectionHead.svelte';
   import SplitView from './SplitView.svelte';

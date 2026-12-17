@@ -1,22 +1,22 @@
 <script lang="ts">
   import type { Session } from './api';
-  import { flash } from './board.svelte';
+  import { flash } from './board/board.svelte';
   import ExpandIcon from './tiles/ExpandIcon.svelte';
-  import { boards } from './boards.svelte';
-  import { ago, homePath, sessionPlace } from './format';
-  import { layout } from './layout.svelte';
-  import { busy } from './live.svelte';
+  import { boards } from './board/boards.svelte';
+  import { ago, homePath, sessionPlace } from './ui/format';
+  import { layout } from './ui/layout.svelte';
+  import { busy } from './transcript/live.svelte';
   import Ask from './Ask.svelte';
-  import { notifications } from './notifications.svelte';
-  import { triage } from './triage';
+  import { notifications } from './sessions/notifications.svelte';
+  import { triage } from './sessions/triage';
   import LiveFace from './LiveFace.svelte';
   import { tick } from 'svelte';
   import FilterChips from './FilterChips.svelte';
   import FilterMenu from './FilterMenu.svelte';
-  import { FilterInput } from './filter-input.svelte';
+  import { FilterInput } from './sessions/filter-input.svelte';
   import FilterSuggest from './FilterSuggest.svelte';
-  import { SessionSearch } from './session-search.svelte';
-  import { sessions } from './sessions.svelte';
+  import { SessionSearch } from './sessions/session-search.svelte';
+  import { sessions } from './sessions/sessions.svelte';
 
   let {
     search = $bindable(),

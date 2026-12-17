@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { Account, LoginProvider } from '../api';
-  import { paired } from '../mode';
+  import { paired } from '../pairing/mode';
   import TermsDialog from '../TermsDialog.svelte';
   import { providerLabel } from './providers';
   import { SignInFlow } from './sign-in-flow.svelte';

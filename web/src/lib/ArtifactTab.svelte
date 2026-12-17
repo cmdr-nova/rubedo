@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { paired } from './mode';
+  import { paired } from './pairing/mode';
   import { latestFrameUrl, type Artifact } from './api';
-  import { artifacts } from './artifacts.svelte';
+  import { artifacts } from './runtime/artifacts.svelte';
 
   let {
     artifact,

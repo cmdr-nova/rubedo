@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { BrowserWindow, WindowProps } from '../board.svelte';
-  import { windowBoard } from '../boards.svelte';
+  import type { BrowserWindow, WindowProps } from '../board/board.svelte';
+  import { windowBoard } from '../board/boards.svelte';
   import { windowTitle } from '../tiles/title';
   import BrowserView from '../views/BrowserView.svelte';
   import WindowFrame from './WindowFrame.svelte';

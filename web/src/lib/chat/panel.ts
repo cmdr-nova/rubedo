@@ -1,4 +1,4 @@
-import type { Scope } from '../changeset';
+import type { ChangeScope as Scope } from '../api/workspaces';
 
 /** What the full-screen chat opens in the panel beside it. */
 export type Panel =

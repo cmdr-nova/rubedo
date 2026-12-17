@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { tileElement, type Board } from '../board.svelte';
-  import { followFrames } from '../popover';
-  import type { Mark } from './moves';
-  import { half } from './dock.svelte';
+  import { tileElement, type Board } from '../board/board.svelte';
+  import { followFrames } from '../ui/popover';
+  import type { Mark } from '../board/moves';
+  import { half } from '../board/dock.svelte';
   import { frameOf } from './tree';
 
   // What the layout keys show over the board: a letter on every window to

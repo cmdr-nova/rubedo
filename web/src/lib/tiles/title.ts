@@ -1,7 +1,7 @@
-import { artifacts } from '../artifacts.svelte';
-import { place } from '../format';
+import { artifacts } from '../runtime/artifacts.svelte';
+import { place } from '../ui/format';
 import { SvelteMap } from 'svelte/reactivity';
-import { sessionRecords } from '../session-records.svelte';
+import { sessionRecords } from '../transcript/session-records.svelte';
 import { childrenOf, windows, type Tile } from './tree';
 
 type Shown = { type: string; data: Record<string, unknown> };

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Session } from './api';
-  import { ago } from './format';
-  import type { Need } from './triage';
+  import { ago } from './ui/format';
+  import type { Need } from './sessions/triage';
 
   // A chat that waits on you (triage.ts), as a card: its name, why it waits,
   // its own last words, and for a question a yes and a no to send straight

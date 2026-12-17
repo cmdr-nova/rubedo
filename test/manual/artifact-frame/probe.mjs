@@ -473,7 +473,7 @@ const frameModule = stripTypeScriptTypes(
     'utf8',
   ),
 ).replace(
-  "import { apiFetch } from './transport';",
+  "import { apiFetch } from './api/transport';",
   `const apiFetch = (target, init = {}) => {
     const path = target.slice('/api/extensions/artifacts'.length);
     window.seen.asks.push((init.method ?? 'GET') + ' ' + path);

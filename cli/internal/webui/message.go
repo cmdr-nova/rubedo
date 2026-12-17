@@ -97,7 +97,7 @@ func (s *Server) message(w http.ResponseWriter, r *http.Request) {
 	}
 	// The page can claim a click behind every message, so no claim counts:
 	// every message meets the same limit, as it does beside the chat
-	// (web/src/lib/artifacts.svelte.ts).
+	// (web/src/lib/runtime/artifacts.svelte.ts).
 	if reason := s.messages.admit(id, time.Now()); reason != "" {
 		writeError(w, http.StatusTooManyRequests, "held", reason)
 		return

@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
-  import { parse, suggest, type Command } from '../commands';
-  import { skillMentionAt } from '../skill-mentions';
+  import { parse, suggest, type Command } from '../runtime/commands';
+  import { skillMentionAt } from './skill-mentions';
   import {
     ACCEPTED,
     attachmentSize,
@@ -25,7 +25,7 @@
   } from './attachments';
   import type { Draft } from './drafts';
   import Fold from '../Fold.svelte';
-  import { dismissal, fitted } from '../popover';
+  import { dismissal, fitted } from '../ui/popover';
 
   // Enter sends, Shift-Enter starts a new line. A draft survives until it is
   // sent, in `draft`, which outlives this composer. Images and files come by
@@ -352,8 +352,7 @@
     source.focus = focus;
     const focused = () => document.activeElement === editor;
     source.focused = focused;
-    if (source.focusRequested) {
-      source.focusRequested = false;
+    if (source.consumeFocusRequest()) {
       focus();
     }
     document.addEventListener('selectionchange', updateCaret);

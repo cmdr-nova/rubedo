@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { copyText } from '../api';
-  import { clock, motion } from '../live.svelte';
-  import { frames } from '../moods';
-  import { prefs } from '../prefs.svelte';
+  import { clock, motion } from '../transcript/live.svelte';
+  import { frames } from '../transcript/moods';
+  import { prefs } from '../ui/prefs.svelte';
   import { NOTE, QUESTION, type CdQuestion } from './cd.svelte';
 
   // The /cd question for a folder on another host, centred over the page

@@ -1,9 +1,13 @@
 <script lang="ts">
   import type { Session } from '../api';
-  import { SIZE, type AgentsWindow, type WindowProps } from '../board.svelte';
-  import { refit } from '../agentTree';
-  import { windowBoard } from '../boards.svelte';
-  import { sessions } from '../sessions.svelte';
+  import {
+    SIZE,
+    type AgentsWindow,
+    type WindowProps,
+  } from '../board/board.svelte';
+  import { refit } from '../transcript/agentTree';
+  import { windowBoard } from '../board/boards.svelte';
+  import { sessions } from '../sessions/sessions.svelte';
   import AgentsView from '../views/AgentsView.svelte';
   import WindowFrame from './WindowFrame.svelte';
 

@@ -10,9 +10,9 @@ The [desktop package](../nix/packages/desktop.nix) bundles the
 [static web build](../nix/packages/web.nix). The
 [Electron main process](../desktop/main.js) serves it at `albedo://desktop/`
 without a listener, CLI or daemon. Keep that secure origin stable across
-upgrades so the [pairing key](../web/src/lib/pairing-key.ts) stays available.
-Apply the [generated headers](../web/scripts/site-policy.mjs) to the bundled
-pages, including the separate sandbox for `/artifact-frame/`.
+upgrades so the [pairing key](../web/src/lib/pairing/pairing-key.ts) stays
+available. Apply the [generated headers](../web/scripts/site-policy.mjs) to the
+bundled pages, including the separate sandbox for `/artifact-frame/`.
 
 [Pairing.svelte](../web/src/lib/Pairing.svelte) reconnects over iroh unless
 **File → Connect…** asks it to show the connection choices. Only the bundled
@@ -32,7 +32,7 @@ to the [full-screen chat](../web/src/lib/FocusChat.svelte) with
 the terminal when it receives keyboard focus.
 
 The main process allows named pane pop-outs only at the selected gateway origin.
-[Paired workspaces](../web/src/lib/popouts.svelte.ts) use one window. Hand
+[Paired workspaces](../web/src/lib/board/popouts.svelte.ts) use one window. Hand
 external HTTP and HTTPS links to the system browser. Keep Electron and Node APIs
 out of the page and its artifact frames.
 
@@ -214,8 +214,8 @@ as described in [Stop a gateway by hand](../docs/web.md#stop-a-gateway-by-hand).
 
 One web build serves both ways. `albedo web` serves the files for the daemon on
 its computer, while a static site serves the same files for pairing. At startup,
-[`mode.ts`](../web/src/lib/mode.ts) checks for the `albedo-gateway` meta tag
-that the [gateway](../cli/internal/webui/server.go) injects.
+[`mode.ts`](../web/src/lib/pairing/mode.ts) checks for the `albedo-gateway` meta
+tag that the [gateway](../cli/internal/webui/server.go) injects.
 
 When that tag is absent, `paired` is true, and the page shows the pairing screen
 and uses the iroh transport. The Vite dev server and `vite preview` add the same
@@ -318,9 +318,9 @@ Read the user steps in
 [Pair a browser on another device](../docs/web.md#pair-a-browser-on-another-device).
 [The CLI](../cli/internal/cli/web_pair.go) puts the invitation in a URL fragment
 (`#pair=<invitation>`), and `encodeInvitation` in
-[`invitation.ts`](../web/src/lib/invitation.ts) builds the same link for pairing
-settings. The invitation is base64url without padding of packed bytes rather
-than JSON so the link and QR code stay short. The bytes are, in order:
+[`invitation.ts`](../web/src/lib/pairing/invitation.ts) builds the same link for
+pairing settings. The invitation is base64url without padding of packed bytes
+rather than JSON so the link and QR code stay short. The bytes are, in order:
 
 - 1 byte, the format version (`2`)
 - 32 bytes, the daemon's endpoint ID
@@ -350,12 +350,12 @@ that fixture in its sources because its check runs the reader's tests.
 [Startup](../web/src/main.ts) removes the fragment before loading the pairing
 screen. An invitation opened in the same tab during an attempt waits for that
 attempt to finish before showing its own review screen.
-[`invitation.ts`](../web/src/lib/invitation.ts) parses the link on the web side,
-refusing oversized invitations past the bindings' 4,096-byte limit and checking
-length before trimming or parsing. A refused invitation opens the invalid-link
-screen, and an oversized fragment still leaves the address bar. The paste
-control checks length before trimming too, so oversized text can be submitted
-and opens the invalid-link screen.
+[`invitation.ts`](../web/src/lib/pairing/invitation.ts) parses the link on the
+web side, refusing oversized invitations past the bindings' 4,096-byte limit and
+checking length before trimming or parsing. A refused invitation opens the
+invalid-link screen, and an oversized fragment still leaves the address bar. The
+paste control checks length before trimming too, so oversized text can be
+submitted and opens the invalid-link screen.
 
 The paste control also holds the one invitation that a stale-build reload
 restores to the address. The pairing screen replaces it when another invitation
@@ -375,19 +375,19 @@ instead.
 ### Pairing QR codes and settings
 
 The pairing settings display a QR code beneath the invitation link so a phone
-can scan it. `qrCode` in [`qr.ts`](../web/src/lib/qr.ts) renders it as an SVG
-path using [uqr](https://github.com/unjs/uqr) in byte mode at error correction
-level M with the standard four-module quiet zone. Level M resists glare and
-moiré on a screen, whereas the CLI uses level L because a terminal has less
-room. The browser draws the code locally because the link carries the
+can scan it. `qrCode` in [`qr.ts`](../web/src/lib/pairing/qr.ts) renders it as
+an SVG path using [uqr](https://github.com/unjs/uqr) in byte mode at error
+correction level M with the standard four-module quiet zone. Level M resists
+glare and moiré on a screen, whereas the CLI uses level L because a terminal has
+less room. The browser draws the code locally because the link carries the
 invitation's secret. Do not send the link to a remote service, an image URL, or
 a log to render it.
 
 Settings load `qr.ts` dynamically only when showing an invitation so the encoder
 stays out of the initial bundle. A failed load reloads the page once for a stale
-build (as [`startup.ts`](../web/src/lib/startup.ts) describes) and otherwise
-leaves the link without a QR code. Links longer than level M's 2,331-byte
-capacity also omit the code.
+build (as [`startup.ts`](../web/src/lib/pairing/startup.ts) describes) and
+otherwise leaves the link without a QR code. Links longer than level M's
+2,331-byte capacity also omit the code.
 
 The QR code appears only beside the link it was drawn from and disappears once
 the invitation is used, expires, or is replaced. It renders dark on a white tile
@@ -406,11 +406,12 @@ Moving a relay from a paired browser follows the staged move described under
 
 1. The store saves any edited web address on its own first, then starts the
    move. It records the move beside the saved relay using `stageSignerRelay` in
-   [`pairing-key.ts`](../web/src/lib/pairing-key.ts) so a reconnect can still
-   find the computer if an answer is lost.
-2. `proveRelay` in [`iroh-transport.ts`](../web/src/lib/iroh-transport.ts) opens
-   a second connection through the new relay using the saved key while keeping
-   the active connection open. Because the binding opens a new endpoint per
+   [`pairing-key.ts`](../web/src/lib/pairing/pairing-key.ts) so a reconnect can
+   still find the computer if an answer is lost.
+2. `proveRelay` in
+   [`iroh-transport.ts`](../web/src/lib/pairing/iroh-transport.ts) opens a
+   second connection through the new relay using the saved key while keeping the
+   active connection open. Because the binding opens a new endpoint per
    connection, no binding change is needed, and both connections stay under the
    same tab's lock.
 3. `settleMove` confirms the move over the new connection and saves the new
@@ -435,8 +436,8 @@ though an already confirmed move is still saved. A new invitation clears the
 previous link as soon as the daemon issues it, even if the new link cannot be
 displayed. Each listing read carries a sequence number, and starting any change
 marks in-flight reads stale so an older read cannot erase a new invitation.
-[`pairing-settings.test.mjs`](../web/scripts/pairing-settings.test.mjs) checks
-the requests and screen state for each case.
+[`pairing-settings.test.mjs`](../web/scripts/tests/settings/pairing-settings.test.mjs)
+checks the requests and screen state for each case.
 
 A paired app's name holds at most 80 UTF-8 bytes after trimming. `trimName` in
 [`pairing-addresses.ts`](../web/src/lib/settings/pairing-addresses.ts) matches
@@ -480,9 +481,9 @@ gate shows the workspace. Do not import a module that reaches the boards from
 startup or from the pairing gate.
 
 Startup must end in a screen when one of those imports fails, a rule owned by
-[`startup.ts`](../web/src/lib/startup.ts). Because built files have hashed names
-and a newer build removes the old ones, the first import failure reloads the tab
-once and restores any open invitation to the address.
+[`startup.ts`](../web/src/lib/pairing/startup.ts). Because built files have
+hashed names and a newer build removes the old ones, the first import failure
+reloads the tab once and restores any open invitation to the address.
 
 A guard in session storage names the stage that reloaded, and only a stage that
 finishes loading clears its own guard. The gate never clears the workspace's
@@ -510,11 +511,11 @@ the key and displays daemon data.
 
 ### Paired transport and compression
 
-[`iroh-transport.ts`](../web/src/lib/iroh-transport.ts) uses the WebAssembly
-bindings for daemon requests and for event and terminal sockets, using a
-separate bidirectional QUIC stream for each exchange. `albedo-iroh` serves at
-most 32 short requests per connection concurrently, queues up to eight more
-unaccepted, and lets further requests wait in the browser until a stream
+[`iroh-transport.ts`](../web/src/lib/pairing/iroh-transport.ts) uses the
+WebAssembly bindings for daemon requests and for event and terminal sockets,
+using a separate bidirectional QUIC stream for each exchange. `albedo-iroh`
+serves at most 32 short requests per connection concurrently, queues up to eight
+more unaccepted, and lets further requests wait in the browser until a stream
 finishes. Do not reset a stream for exceeding that budget because the page
 caches a failed artifact file as missing.
 
@@ -530,7 +531,7 @@ reports a closed connection, the transport reconnects without resending a failed
 API operation. A session follow resumes from its last handled cursor, and the
 session list refreshes when its follow returns. A clear grant denial or a
 missing signing key stops retries, requiring the user to pair again with a new
-invitation. See [`transport.ts`](../web/src/lib/transport.ts) for the shared
+invitation. See [`transport.ts`](../web/src/lib/api/transport.ts) for the shared
 request layer.
 
 Before a peer proves a grant, `albedo-iroh` admits at most eight connections at
@@ -828,7 +829,7 @@ or WSS host. A rogue script running on this origin could therefore exfiltrate
 page data to any host, making the script policy the only control that stops it.
 Do not loosen `script-src`, and test pairing against the deployed headers.
 
-[`markdown.ts`](../web/src/lib/markdown.ts) renders raw tags as text, filters
+[`markdown.ts`](../web/src/lib/ui/markdown.ts) renders raw tags as text, filters
 links, and turns remote images into links, while a paired browser fetches daemon
 attachments through iroh and renders them as image or media object URLs. Keep
 API routes and frame routes off the static site, except for the static
@@ -838,11 +839,11 @@ not protect against a compromised build or origin.
 
 ### Browser authentication
 
-[`pairing-key.ts`](../web/src/lib/pairing-key.ts) stores the private signing key
-as a non-extractable `CryptoKey` carried by IndexedDB structured cloning.
-Pairing writes the key and a pending marker before contacting the daemon. If the
-daemon saves the grant and the browser loses the reply, the browser can prove it
-holds the pending key and finish saving the pairing.
+[`pairing-key.ts`](../web/src/lib/pairing/pairing-key.ts) stores the private
+signing key as a non-extractable `CryptoKey` carried by IndexedDB structured
+cloning. Pairing writes the key and a pending marker before contacting the
+daemon. If the daemon saves the grant and the browser loses the reply, the
+browser can prove it holds the pending key and finish saving the pairing.
 
 The [browser binding](../native/iroh/src/browser.rs) uses a fresh iroh transport
 key for each connection, so no TLS session is ever resumed and no proof can ride
@@ -870,9 +871,9 @@ handshake before exchanging admission messages. That early failure stops a
 mismatch from ending in a refusal that makes the page forget its key, and the
 binding reports the failure as `IrohProtocolMismatch`.
 
-[`reloadForProtocol`](../web/src/lib/startup.ts) then reloads the page once to
-load the build the site currently serves, keeping any open invitation. The
-session guard holds until a connection is admitted, so a page whose computer
+[`reloadForProtocol`](../web/src/lib/pairing/startup.ts) then reloads the page
+once to load the build the site currently serves, keeping any open invitation.
+The session guard holds until a connection is admitted, so a page whose computer
 runs another build retries on the usual backoff instead of reloading again.
 Because the helper refuses every ALPN except its own, the page sees the refusal
 whichever side is newer. Give any change to the admission stream or subsequent
@@ -899,24 +900,25 @@ difference and never blocks on one. Two checks run:
   may have updated while the tab stayed open. A daemon predating the field
   counts as different, and a failed read shows nothing.
 
-[`versions.ts`](../web/src/lib/versions.ts) decides what to show from the link
-state, both digests, and the pair the browser last dismissed. Dismissals live in
-local storage for that exact pair of digests, so another page build or daemon
-shows the notice again. Because a digest has no ordering and nothing else in
-`GET /server` orders two builds (`protocol` is a constant and `build` is a path
-label), the notice advises both actions (reloading the page and updating Albedo
-on the computer) rather than guessing which side is older. Do not compare
-`build` or capability numbers to guess.
+[`versions.ts`](../web/src/lib/pairing/versions.ts) decides what to show from
+the link state, both digests, and the pair the browser last dismissed.
+Dismissals live in local storage for that exact pair of digests, so another page
+build or daemon shows the notice again. Because a digest has no ordering and
+nothing else in `GET /server` orders two builds (`protocol` is a constant and
+`build` is a path label), the notice advises both actions (reloading the page
+and updating Albedo on the computer) rather than guessing which side is older.
+Do not compare `build` or capability numbers to guess.
 
 This version check runs only on a paired page. Under `albedo web`, the gateway's
 `CheckAPI` refuses a daemon with a different digest, so a mismatch there can
 only come from a tab older than the gateway, and the gateway page has no
 reconnect signal to recheck on.
 
-Related tests live in [`versions.test.mjs`](../web/scripts/versions.test.mjs)
-(decision model across connections, refusals, dismissals, and page builds),
-[`iroh-transport.test.mjs`](../web/scripts/iroh-transport.test.mjs) (covering
-`other-version`), and the
+Related tests live in
+[`versions.test.mjs`](../web/scripts/tests/pairing/versions.test.mjs) (decision
+model across connections, refusals, dismissals, and page builds),
+[`iroh-transport.test.mjs`](../web/scripts/tests/pairing/iroh-transport.test.mjs)
+(covering `other-version`), and the
 [paired startup probe](../test/manual/paired-startup/probe.mjs) (driving both
 states in a browser with fake bindings).
 
@@ -979,9 +981,9 @@ file is missing. Run it from the repository root in the Nix development shell
 with `CHROME=$(command -v chrome-headless-shell)`. It needs no daemon or
 network.
 
-[`qr.test.mjs`](../web/scripts/qr.test.mjs) checks what `qrCode` draws for
-generated pairing links against the standard (smallest symbol size at level M,
-quiet zone, finder and timing patterns, and valid format information).
+[`qr.test.mjs`](../web/scripts/tests/pairing/qr.test.mjs) checks what `qrCode`
+draws for generated pairing links against the standard (smallest symbol size at
+level M, quiet zone, finder and timing patterns, and valid format information).
 
 Because no QR decoder is in the web dependencies, the
 [QR probe](../test/manual/iroh-pairing/qr.mjs) decodes the rendered code with
@@ -1084,13 +1086,13 @@ while `--save` alone forgets them. Home Manager owns its own service definition
 
 On phones, [the session picker](../web/src/lib/SessionPicker.svelte) opens the
 chosen chat and dismisses the drawer even when that chat is already visible.
-[Phone history](../web/src/lib/layout.svelte.ts) adds an entry when the
+[Phone history](../web/src/lib/ui/layout.svelte.ts) adds an entry when the
 selection changes. On desktop, [the app palette](../web/src/App.svelte) displays
 a chosen session in full screen when a full-screen chat is already open.
 
-[The session store](../web/src/lib/sessions.svelte.ts) looks up records that lie
-outside the session list when a chat opens. If the client learns about the
-session while that lookup is pending, the open uses the record the client
+[The session store](../web/src/lib/sessions/sessions.svelte.ts) looks up records
+that lie outside the session list when a chat opens. If the client learns about
+the session while that lookup is pending, the open uses the record the client
 already holds.
 
 ## Session filters
@@ -1098,10 +1100,10 @@ already holds.
 A session query in the sidebar, app palette, or phone picker can include filter
 tokens (`is:worktree`, `is:pinned`, `is:archived`, `is:children`, or `is:empty`,
 each negated with a leading `-`, plus `wt` as shorthand for `worktree`).
-[`parseQuery`](../web/src/lib/session-filter.ts) extracts those tokens and
+[`parseQuery`](../web/src/lib/api/session-filter.ts) extracts those tokens and
 passes the remaining text to the daemon, so results are not limited to sessions
 already in the list. Because `is:children` lists sessions with a parent,
-[`sessionListQuery`](../web/src/lib/session-filter.ts) adds the daemon's
+[`sessionListQuery`](../web/src/lib/api/session-filter.ts) adds the daemon's
 `scope=all` parameter for it. Search text matches a display name, an ID prefix,
 or the last segment of the working directory.
 
@@ -1116,20 +1118,20 @@ completions. The tokens map to the daemon's `worktree`, `pinned`, `archived`,
 
 The `sessionFilter` browser preference holds default tokens
 (`-is:worktree -is:empty` unless changed).
-[The session store](../web/src/lib/sessions.svelte.ts) lists under them while
-the search box is empty, and when the default only excludes worktrees or empty
-sessions, it also adds the pinned sessions it would drop so a pin never
+[The session store](../web/src/lib/sessions/sessions.svelte.ts) lists under them
+while the search box is empty, and when the default only excludes worktrees or
+empty sessions, it also adds the pinned sessions it would drop so a pin never
 disappears. Typing search text or `is:children` drops the saved defaults and
 filters only by the tokens in the box so a browse default never hides a search
 result. A typed token still replaces the default for its field when the box is
 empty, and chips show only what currently applies.
 
 When that filter differs from the default or the query contains text,
-[`SessionSearch`](../web/src/lib/session-search.svelte.ts) requests results from
-the daemon with `search` set. It fetches fifty at a time, and the sidebar
-requests the next page as its end scrolls into view. Otherwise the shared list
-serves the query. Do not filter a list in the client by any field omitted from
-the summary, because the list holds only the newest sessions.
+[`SessionSearch`](../web/src/lib/sessions/session-search.svelte.ts) requests
+results from the daemon with `search` set. It fetches fifty at a time, and the
+sidebar requests the next page as its end scrolls into view. Otherwise the
+shared list serves the query. Do not filter a list in the client by any field
+omitted from the summary, because the list holds only the newest sessions.
 
 [New session](../web/src/lib/NewSession.svelte) uses only the saved worktree
 filter when requesting [recent workspaces](workspaces.md#browsing), and does not
@@ -1137,13 +1139,13 @@ filter directories you browse or paths you enter.
 
 ## Phones, tablets and foldables
 
-[`layout.svelte.ts`](../web/src/lib/layout.svelte.ts) picks the phone layout for
-a window under 760px wide with a mouse, and on a touch screen for a phone held
-upright (under 600px wide). A phone on its side, an opened foldable and a tablet
-get the canvas, as a small desk. On a touch screen under 1024px wide the session
-rail slides over the canvas from the toggle and closes when a session is opened.
-The rail starts closed there, and that state is not saved, so a desk keeps its
-own choice.
+[`layout.svelte.ts`](../web/src/lib/ui/layout.svelte.ts) picks the phone layout
+for a window under 760px wide with a mouse, and on a touch screen for a phone
+held upright (under 600px wide). A phone on its side, an opened foldable and a
+tablet get the canvas, as a small desk. On a touch screen under 1024px wide the
+session rail slides over the canvas from the toggle and closes when a session is
+opened. The rail starts closed there, and that state is not saved, so a desk
+keeps its own choice.
 
 An opened foldable is split at its fold instead: a touch screen 600 to 1023px
 wide and at least 600px tall whose shape is near square (aspect ratio 4/5 to
@@ -1154,10 +1156,10 @@ session opened from it is docked as a full chat in the second pane, so no window
 straddles the hinge. Closing that chat shows the canvas there again.
 
 The phone's [session picker](../web/src/lib/SessionPicker.svelte) lists what
-waits on you first, using [`triage.ts`](../web/src/lib/triage.ts) on the session
-summaries alone: blocked chats, idle chats whose last answer ends in a question
-(for three days), and unread replies. Working chats follow, each with its
-current step, then the usual pins and recent list. A question has yes and no
+waits on you first, using [`triage.ts`](../web/src/lib/sessions/triage.ts) on
+the session summaries alone: blocked chats, idle chats whose last answer ends in
+a question (for three days), and unread replies. Working chats follow, each with
+its current step, then the usual pins and recent list. A question has yes and no
 buttons that open the chat and send that word through the composer's normal send
 path, so the terms check and the pending state behave as if it were typed. The
 answer is held in memory, not in the history entry, so back and forward never
@@ -1177,7 +1179,7 @@ intervening turn or a failed state check prevents sending. A terms confirmation
 checks again before sending. Canvas and docked chats on a coarse pointer show
 the same yes and no chips above the composer.
 
-[`keyboard.ts`](../web/src/lib/keyboard.ts) decides whether there are keys to
+[`keyboard.ts`](../web/src/lib/ui/keyboard.ts) decides whether there are keys to
 press: at once for a mouse or trackpad (`any-hover: hover` or
 `any-pointer: fine`), or for a keyboard alone once a key is pressed outside a
 text field. Touch input clears that signal. Until then `<html>` carries
@@ -1196,7 +1198,7 @@ delete menu opens a [confirmation dialog](../web/src/lib/DeleteArtifact.svelte).
 Deletion removes every version. If the request fails, the dialog can refresh the
 list so the user can check whether the artifact still exists.
 
-[`stream.ts`](../web/src/lib/stream.ts) validates batches for session and
+[`stream.ts`](../web/src/lib/api/stream.ts) validates batches for session and
 collection follows, which travel on one event socket. A session reset applies
 its snapshot before any events that follow it in the batch. The client ignores
 event types it does not consume and still advances the session cursor after
@@ -1221,14 +1223,15 @@ paths and the limits of the paired path.
 
 [`DisplayView.svelte`](../web/src/lib/views/DisplayView.svelte),
 [`DisplayNode.svelte`](../web/src/lib/nodes/DisplayNode.svelte), and
-[`display.ts`](../web/src/lib/display.ts) render `display` trace activities from
-`display(content, title=, description=)` as unified diffs, highlighted code, or
-Markdown. When a live turn produces one, the client opens a window on the canvas
-or in the zen desk or phone dock (`Transcript.displayed`, `Board.displayShown`).
+[`display.ts`](../web/src/lib/transcript/display.ts) render `display` trace
+activities from `display(content, title=, description=)` as unified diffs,
+highlighted code, or Markdown. When a live turn produces one, the client opens a
+window on the canvas or in the zen desk or phone dock (`Transcript.displayed`,
+`Board.displayShown`).
 
 ### Markdown rendering
 
-[`markdown.ts`](../web/src/lib/markdown.ts) renders Markdown with Words
+[`markdown.ts`](../web/src/lib/ui/markdown.ts) renders Markdown with Words
 (`@pierre/words`), a WebAssembly parser requiring `'wasm-unsafe-eval'` in
 `appPolicy` ([`server.go`](../cli/internal/webui/server.go)). `markdownView`
 patches the DOM as a streamed reply grows, keeping completed blocks intact and
@@ -1250,12 +1253,12 @@ not add raw-HTML options or hooks that pass text through unescaped.
 
 ## Unread chats
 
-[`notifications.svelte.ts`](../web/src/lib/notifications.svelte.ts) marks pinned
-sessions and chats on open boards unread when a turn ends, a blocking reason
-changes, or agent mail arrives. One shared session-summary stream covers roots
-and child agents, including chats on inactive boards. Records for chats on all
-open boards load independently of their windows. Initial loads do not mark old
-answers unread.
+[`notifications.svelte.ts`](../web/src/lib/sessions/notifications.svelte.ts)
+marks pinned sessions and chats on open boards unread when a turn ends, a
+blocking reason changes, or agent mail arrives. One shared session-summary
+stream covers roots and child agents, including chats on inactive boards.
+Records for chats on all open boards load independently of their windows.
+Initial loads do not mark old answers unread.
 
 Dots appear beside chat titles and on their containing tabs and board tabs. A
 rim light plays once unless the chat's board is visible or the chat is open
@@ -1331,9 +1334,9 @@ host and gives the model their path. For a remote-workspace session, the
 composer accepts images and refuses other files, and the daemon rejects them
 too.
 
-[`Transcript`](../web/src/lib/transcript.svelte.ts) keeps a pending send's
-payloads in memory, so a reload drops that copy, including any failed send
-waiting for retry. Retry resends the same input ID with the same text and
+[`Transcript`](../web/src/lib/transcript/transcript.svelte.ts) keeps a pending
+send's payloads in memory, so a reload drops that copy, including any failed
+send waiting for retry. Retry resends the same input ID with the same text and
 attachments. `Transcript` uploads each image or clip as its own bytes through
 `uploadMedia` before the message that names it, keeping one upload ID per
 attachment so a retry repeats the same intent. A failed upload fails the send
@@ -1366,8 +1369,8 @@ and returns to the saved fraction of its height.
 the last pinned scroll position so small upward steps accumulate and unpin
 immediately instead of snapping back on layout or overscan measurement, while
 composer or queue growth under a pinned thread keeps it at the end.
-[`scroll-pin.test.mjs`](../web/scripts/scroll-pin.test.mjs) tests those
-transitions.
+[`scroll-pin.test.mjs`](../web/scripts/tests/chat/scroll-pin.test.mjs) tests
+those transitions.
 
 [`VirtualList`](../web/src/lib/chat/virtual.svelte.ts) owns the space taken by
 undrawn rows, including padding above and below drawn rows and a margin above
@@ -1375,8 +1378,8 @@ any row following a gap. It computes that space from the rows in the DOM before
 measuring them or reading the reader's position. The markup must not compute it,
 because Svelte can add and drop rows a flush before updating kept rows, causing
 scroll measurements to jump to the end.
-[`virtual-list.test.mjs`](../web/scripts/virtual-list.test.mjs) checks the
-`placeVirtualRows` placement invariant directly.
+[`virtual-list.test.mjs`](../web/scripts/tests/chat/virtual-list.test.mjs)
+checks the `placeVirtualRows` placement invariant directly.
 
 [`QueuePanel.svelte`](../web/src/lib/chat/QueuePanel.svelte) appears above the
 composer while items wait in the session's [inbox](inbox.md). It lists pending
@@ -1397,10 +1400,10 @@ collapse.
 
 Message attachments and tool strips build thumbnail `src` and `srcset`
 attributes through `thumbnailSource` in
-[`transcript.svelte.ts`](../web/src/lib/transcript.svelte.ts). They request
-`?edge=256` at 1x and `?edge=512` at 2x (served as lossy WebP) for larger
-images, decoding asynchronously so Chrome caches thumbnail bitmaps instead of
-full-resolution screenshots. Modified clicks and
+[`transcript.svelte.ts`](../web/src/lib/transcript/transcript.svelte.ts). They
+request `?edge=256` at 1x and `?edge=512` at 2x (served as lossy WebP) for
+larger images, decoding asynchronously so Chrome caches thumbnail bitmaps
+instead of full-resolution screenshots. Modified clicks and
 [`ImageGallery.svelte`](../web/src/lib/chat/ImageGallery.svelte) keep the
 original full-resolution image URL, and the gallery mounts only the active slide
 and its immediate neighbors.
@@ -1465,9 +1468,9 @@ reasoning word opens the same menu. Model lists and the composer prefer catalog
 display names, falling back to the API ID. The model names browser preference
 selects IDs, lowercase names, or catalog names everywhere through `modelName`,
 `effortName`, and `nameCase` in
-[`modelEffort.ts`](../web/src/lib/modelEffort.ts). Only IDs join the model and
-its level with a colon. IDs and catalog names both remain searchable, and IDs
-appear in model row tooltips. [Models](models.md#reasoning-defaults) owns
+[`modelEffort.ts`](../web/src/lib/ui/modelEffort.ts). Only IDs join the model
+and its level with a colon. IDs and catalog names both remain searchable, and
+IDs appear in model row tooltips. [Models](models.md#reasoning-defaults) owns
 persisted choices and provider resolution.
 
 ## Editor MCP servers
@@ -1485,9 +1488,9 @@ daemon's `availability.reason` word for word when the server is `unavailable` (a
 refused credential, a stdio command that is not a file); `unknown` and `open`
 add nothing. Below that is where its sign-in stands and the workspace it belongs
 to, with home shown as `~`, with the issuer once known
-([`editor-servers.ts`](../web/src/lib/editor-servers.ts)). Every HTTP server
-whose `auth` is neither null nor `unavailable` offers **sign in** (**sign in
-again** once signed in, and **sign out** while albedo keeps its record,
+([`editor-servers.ts`](../web/src/lib/runtime/editor-servers.ts)). Every HTTP
+server whose `auth` is neither null nor `unavailable` offers **sign in** (**sign
+in again** once signed in, and **sign out** while albedo keeps its record,
 `auth.stored`); a server the editor gave an `Authorization` header has no `auth`
 and offers neither, and one albedo does not sign in to here says why. Sign in
 starts `PUT /sessions/{id}/acp-mcp-sign-ins/{login_id}` through a `SignInFlow`
@@ -1531,7 +1534,7 @@ are not menus.
 
 ### Columns, focus, and board switching
 
-On a tiled board, [the dock](../web/src/lib/tiles/dock.svelte.ts) uses the
+On a tiled board, [the dock](../web/src/lib/board/dock.svelte.ts) uses the
 outermost left and right edges of a column for insertion. The insertion line
 moves a whole column with its width, or gives a window taken from a stack or
 tabs its own column at its previous width. A half-tile preview still splits the
@@ -1543,13 +1546,13 @@ positions that row inside a clipped viewport without scrollbars or pan gestures.
 Each open board preserves its strip offset across board switches.
 
 Shift with wheel down or up
-[focuses the next or previous column](../web/src/lib/tiles/focus.ts) starting
+[focuses the next or previous column](../web/src/lib/board/focus.ts) starting
 from the selection rather than the pointer. Selecting a fully visible window
 leaves the view still, whereas selecting a window outside the viewport reveals
 it by its hidden edge. Scrolling inside a chat or code view belongs to that
 window rather than the board. Ctrl+Shift with wheel down or up
-[steps through open boards](../web/src/lib/boards.svelte.ts), wrapping at both
-ends.
+[steps through open boards](../web/src/lib/board/boards.svelte.ts), wrapping at
+both ends.
 
 [Column commands](../web/src/lib/tiles/columns.ts) follow niri's default
 bindings: Alt+R and Alt+Shift+R cycle the selected column through the `PRESETS`
@@ -1565,12 +1568,12 @@ keeps every other column's pixel width and changes the row's span, as a resize
 does, and wraps a root that is not yet a column row. Alt+Shift+F fills the board
 with the selected pane. For a pane on a canvas, the board's or one nested in the
 tiles, Alt+F does that instead and the other column keys do nothing. Held keys
-do not repeat a column command. The [board](../web/src/lib/board.svelte.ts)
-measures the viewport from the `.layout` element and remembers a maximized
-column's earlier width in memory only, keyed by its tile ID and written only
-when the change applies, so a reload or an undo restores half the viewport
-instead. Alt with H, J, K, or L matches the physical key, as the arrows do, for
-focus, move, and swap.
+do not repeat a column command. The
+[board](../web/src/lib/board/board.svelte.ts) measures the viewport from the
+`.layout` element and remembers a maximized column's earlier width in memory
+only, keyed by its tile ID and written only when the change applies, so a reload
+or an undo restores half the viewport instead. Alt with H, J, K, or L matches
+the physical key, as the arrows do, for focus, move, and swap.
 
 Width-only column changes call [`reflow`](../web/src/lib/tiles/reflow.ts)
 themselves, because the board view slides windows only when the arrangement
@@ -1602,7 +1605,7 @@ stationary pointer does not take selection back from the wheel.
 
 ### Resizing tiles and splits
 
-[A Ctrl + right-button grab](../web/src/lib/tiles/resize-grab.ts) fixes the
+[A Ctrl + right-button grab](../web/src/lib/board/resize-grab.ts) fixes the
 edges from the initial press. [The web client](../web/src/main.ts) reserves
 Ctrl + right-click throughout the app and popout documents even outside a board,
 while an unmodified right-click keeps its menu.
@@ -1637,18 +1640,19 @@ below its minimum are omitted. Arrow keys on a focused separator nudge it
 without snapping, and double-clicking evens the whole split.
 
 For a menu that appears on a physical mouse click but not in a browser test, add
-`?input-trace` to the app URL. The [local readout](../web/src/lib/menu-trace.ts)
-displays the loaded entry bundle, delivered button and modifier events, and
-whether the page canceled the menu without sending or storing the trace.
+`?input-trace` to the app URL. The
+[local readout](../web/src/lib/ui/menu-trace.ts) displays the loaded entry
+bundle, delivered button and modifier events, and whether the page canceled the
+menu without sending or storing the trace.
 
 ## Window zoom
 
 A window's own zoom (triggered by Alt with the wheel or a pinch on a canvas, ⌥+,
 ⌥−, ⌥0, or the window menu) is stored as `zoom` in its board data from 50% to
 200% in 5% steps, omitted at 100%. `clampWindowZoom` in
-[`board.svelte.ts`](../web/src/lib/board.svelte.ts) rounds it on every change
-and on load, while an active pinch preserves its unrounded zoom so small steps
-accumulate instead of rounding away.
+[`board.svelte.ts`](../web/src/lib/board/board.svelte.ts) rounds it on every
+change and on load, while an active pinch preserves its unrounded zoom so small
+steps accumulate instead of rounding away.
 
 [`WindowFrame.svelte`](../web/src/lib/nodes/WindowFrame.svelte) lays a zoomed
 body's view out at the body's size divided by the zoom and scales it up with a
@@ -1667,7 +1671,7 @@ The transform has three layout consequences for what a window holds:
 - The wheel scrolls a zoomed window by the same CSS pixels as at 100%, which on
   screen moves `zoom` times as far, matching a zoomed canvas.
 - Measure `getBoundingClientRect` divided by `offsetWidth`, as
-  [`popover.ts`](../web/src/lib/popover.ts) does, to determine the scale an
+  [`popover.ts`](../web/src/lib/ui/popover.ts) does, to determine the scale an
   element is drawn at.
 
 ## Personas
@@ -1727,13 +1731,13 @@ model display names remain separate (see
 
 ## Settings
 
-[Service availability](../web/src/lib/services.svelte.ts) follows the connected
-daemon's global extension inventory. Chat controls, restored windows, traces,
-and the artifact palette wait for the corresponding service before polling. A
-session's tool preferences do not change which HTTP routes the daemon serves.
-The page refreshes the inventory after global saves, on reconnect, when the page
-becomes visible, and once a minute while visible for changes made by other
-clients.
+[Service availability](../web/src/lib/runtime/services.svelte.ts) follows the
+connected daemon's global extension inventory. Chat controls, restored windows,
+traces, and the artifact palette wait for the corresponding service before
+polling. A session's tool preferences do not change which HTTP routes the daemon
+serves. The page refreshes the inventory after global saves, on reconnect, when
+the page becomes visible, and once a minute while visible for changes made by
+other clients.
 
 ### Directory, appearance, and search
 
@@ -1761,7 +1765,7 @@ expandable **custom colours** section for individual colours and theme import or
 export. **text** groups sizes and font families, while **layout** groups
 controls by canvas and boards, sidebar, and chat windows.
 
-[`prefs.svelte.ts`](../web/src/lib/prefs.svelte.ts) keeps appearance in sync
+[`prefs.svelte.ts`](../web/src/lib/ui/prefs.svelte.ts) keeps appearance in sync
 once the workspace loads. Before that,
 [`first-paint.ts`](../web/src/first-paint.ts) applies saved theme, colours, text
 sizes, and font stacks so the pairing screens and startup error use them. The
@@ -1770,11 +1774,11 @@ Vite build bundles `first-paint.ts` into the inline script in
 security policies allow that script by hash.
 
 `first-paint.ts` reads text sizes and font stacks using the workspace's pure
-rules in [`type.ts`](../web/src/lib/type.ts) and
-[`fonts.ts`](../web/src/lib/fonts.ts). Keep it limited to storage reads and pure
-formatting modules, never importing boards, the API client, or Svelte state.
-[`fonts.test.mjs`](../web/scripts/fonts.test.mjs) verifies that it writes the
-same stacks as the workspace.
+rules in [`type.ts`](../web/src/lib/ui/type.ts) and
+[`fonts.ts`](../web/src/lib/ui/fonts.ts). Keep it limited to storage reads and
+pure formatting modules, never importing boards, the API client, or Svelte
+state. [`fonts.test.mjs`](../web/scripts/tests/ui/fonts.test.mjs) verifies that
+it writes the same stacks as the workspace.
 
 In [all settings](../web/src/lib/settings/ConfigurationSettings.svelte), expand
 a category to edit its fields, or filter to view matching fields across
@@ -1816,8 +1820,9 @@ the first profile).
 Writing updates every following profile of the service in one settings patch
 with the same `account_ids`, `rotation`, and a cleared `account_id`. Profiles
 pinned with `account_id` and profiles using a key saved on themselves do not
-follow. [`accounts.test.mjs`](../web/scripts/accounts.test.mjs) verifies those
-rules, so keep the mapping logic in `accounts.ts` rather than in the page.
+follow. [`accounts.test.mjs`](../web/scripts/tests/settings/accounts.test.mjs)
+verifies those rules, so keep the mapping logic in `accounts.ts` rather than in
+the page.
 
 Sign-ins run inline as a row inside their service's group through
 [`SignInRow.svelte`](../web/src/lib/settings/SignInRow.svelte), sharing
@@ -1837,12 +1842,13 @@ client's ordering and recovery obligations, while
 ## Board parking and catalog cache
 
 [Board titles](../web/src/lib/tiles/title.ts) read the
-[session records](../web/src/lib/session-records.svelte.ts) directly. The
-[session controller](../web/src/lib/sessions.svelte.ts) updates those records
-and observes chats on open boards. Keep the controller out of the title
-formatter's imports so a [pop-out](../web/src/lib/popouts.svelte.ts) can load
-the board class before the [board collection](../web/src/lib/boards.svelte.ts)
-restores saved boards or creates the first one.
+[session records](../web/src/lib/transcript/session-records.svelte.ts) directly.
+The [session controller](../web/src/lib/sessions/sessions.svelte.ts) updates
+those records and observes chats on open boards. Keep the controller out of the
+title formatter's imports so a [pop-out](../web/src/lib/board/popouts.svelte.ts)
+can load the board class before the
+[board collection](../web/src/lib/board/boards.svelte.ts) restores saved boards
+or creates the first one.
 
 [`hosts.ts`](../web/src/lib/tiles/hosts.ts) keeps up to `prefs.keptBoards`
 recently visited open boards (1-6, defaulting to 3 for the active board plus two
@@ -1863,14 +1869,14 @@ about to unmount.
 Each parked host also sets its own `visibility: hidden` and clears it after
 moving back into a slot so Chrome does not preserve `#parking`'s inherited
 `visibility: hidden`. A slotted window reads its owning board via
-`windowBoard()` in [`boards.svelte.ts`](../web/src/lib/boards.svelte.ts)
+`windowBoard()` in [`boards.svelte.ts`](../web/src/lib/board/boards.svelte.ts)
 (`BOARD_CONTEXT` from
 [`WindowSlot.svelte`](../web/src/lib/tiles/WindowSlot.svelte)) rather than
 `boards.board`, keeping parked windows isolated from the active board.
 
-`profiles()` and `models()` in [`api.ts`](../web/src/lib/api.ts) coalesce
-concurrent calls and keep a 10 s cache cleared on `providers` ETag updates and
-`/settings`, `/auth`, or `/reload` writes.
+`profiles()` and `models()` in [`models.ts`](../web/src/lib/api/models.ts)
+coalesce concurrent calls and keep a 10 s cache cleared on `providers` ETag
+updates and `/settings`, `/auth`, or `/reload` writes.
 [`ModelChoice.svelte`](../web/src/lib/ModelChoice.svelte) seeds from
 `peekProfiles` and `peekModels` so the model picker renders cached rows on its
 first frame without a spinner.
@@ -1878,13 +1884,14 @@ first frame without a spinner.
 ## Motion and streaming costs
 
 A busy session's face, [`LiveFace.svelte`](../web/src/lib/LiveFace.svelte),
-steps on one shared clock in [`live.svelte.ts`](../web/src/lib/live.svelte.ts).
-Every frame of its animation sits laid out in one grid cell, and a tick only
-moves the colour to the next one. Changing the face's text instead lays out the
-whole page and makes Chrome hit-test it again for hover, while toggling
-visibility skips layout but rebuilds compositor layers. Either alternative costs
-a frame of main-thread work twice a second for every streaming session in the
-rail, even with a dedicated compositing layer.
+steps on one shared clock in
+[`live.svelte.ts`](../web/src/lib/transcript/live.svelte.ts). Every frame of its
+animation sits laid out in one grid cell, and a tick only moves the colour to
+the next one. Changing the face's text instead lays out the whole page and makes
+Chrome hit-test it again for hover, while toggling visibility skips layout but
+rebuilds compositor layers. Either alternative costs a frame of main-thread work
+twice a second for every streaming session in the rail, even with a dedicated
+compositing layer.
 
 The `animateFaces` browser preference ("animate session faces") and
 `prefers-reduced-motion: reduce` hold every face on its first frame and stop the
@@ -1896,10 +1903,10 @@ read when a terminal opens.
 
 A chat following the end of a running turn hides an overlay scrollbar that would
 otherwise fade in and out on every streamed update.
-[`scrollbars.ts`](../web/src/lib/scrollbars.ts) distinguishes overlay scrollbars
-from gutter scrollbars (such as Chrome draws on Linux and Windows), keeping
-gutter scrollbars visible so hiding them does not reflow the chat at the start
-and end of each turn.
+[`scrollbars.ts`](../web/src/lib/ui/scrollbars.ts) distinguishes overlay
+scrollbars from gutter scrollbars (such as Chrome draws on Linux and Windows),
+keeping gutter scrollbars visible so hiding them does not reflow the chat at the
+start and end of each turn.
 
 ## Terminals
 
@@ -1924,11 +1931,11 @@ the port through
 [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam).
 
 An attach with `restart=true` stops the terminal's worker and starts a new
-shell. [`PtyClient`](../web/src/lib/terminals.svelte.ts) sends it for one attach
-only, after an explicit restart while disconnected. Its `reconnect` attaches to
-the same shell (used by the error banner's retry), and automatic reconnects
-after a dropped socket never replace the shell. Do not keep `restart` in options
-that later attaches reuse.
+shell. [`PtyClient`](../web/src/lib/runtime/terminals.svelte.ts) sends it for
+one attach only, after an explicit restart while disconnected. Its `reconnect`
+attaches to the same shell (used by the error banner's retry), and automatic
+reconnects after a dropped socket never replace the shell. Do not keep `restart`
+in options that later attaches reuse.
 
 [`PtyView.svelte`](../web/src/lib/views/PtyView.svelte) draws with xterm's WebGL
 renderer using a 600 ms blink timer, whereas the DOM renderer's CSS blink
@@ -1969,7 +1976,7 @@ the focused chat opens on its desk
 ([`BrowserView.svelte`](../web/src/lib/views/BrowserView.svelte),
 [`FocusChat.svelte`](../web/src/lib/FocusChat.svelte)).
 
-[`listBrowsers`](../web/src/lib/api.ts) reads
+[`listBrowsers`](../web/src/lib/api/extensions.ts) reads
 `GET /api/extensions/browser/sessions/{session_id}`. The reply names each
 browser's `id`, `owned` and `registered_at`, never its endpoint. A window with
 no browser to show reads that list again every 2 seconds. It asks only while it
@@ -1982,25 +1989,26 @@ window opens. It sits in the session's title bar and the chat composer, shows
 only while the session holds a browser, and opens a list like the jobs button's.
 Each time the list opens it reads `listBrowsers`, then asks every browser for
 its tabs with `probeTabs` in
-[`browsers.svelte.ts`](../web/src/lib/browsers.svelte.ts): a view socket held
-only until its `ready` message, or 4 seconds. A row picks a browser and tab, or
-a browser alone when it lists no tabs, and opens the browser window on it.
+[`browsers.svelte.ts`](../web/src/lib/runtime/browsers.svelte.ts): a view socket
+held only until its `ready` message, or 4 seconds. A row picks a browser and
+tab, or a browser alone when it lists no tabs, and opens the browser window on
+it.
 
-[`BrowserClient`](../web/src/lib/browsers.svelte.ts) connects one socket per
-shown browser to `/api/extensions/browser/view/{session_id}/{browser_id}`. The
-daemon forwards what the client sends verbatim, so send only the commands
-[`browsers.svelte.ts`](../web/src/lib/browsers.svelte.ts) declares. Do not add
-arbitrary DevTools commands here. A socket that drops is tried again five times,
-from half a second doubling to eight: about fifteen seconds together. That
-covers a daemon restart or a proxy hiccup. After the last try the view says the
-browser is not reachable and offers to look again. A `closed` message means the
-browser itself is gone: the window drops that browser, says why, and looks for
-another.
+[`BrowserClient`](../web/src/lib/runtime/browsers.svelte.ts) connects one socket
+per shown browser to `/api/extensions/browser/view/{session_id}/{browser_id}`.
+The daemon forwards what the client sends verbatim, so send only the commands
+[`browsers.svelte.ts`](../web/src/lib/runtime/browsers.svelte.ts) declares. Do
+not add arbitrary DevTools commands here. A socket that drops is tried again
+five times, from half a second doubling to eight: about fifteen seconds
+together. That covers a daemon restart or a proxy hiccup. After the last try the
+view says the browser is not reachable and offers to look again. A `closed`
+message means the browser itself is gone: the window drops that browser, says
+why, and looks for another.
 
 A binary frame is a 4-byte big-endian metadata length, that many bytes of JSON,
 then a JPEG. `decodeFrame` in
-[`browser-view.ts`](../web/src/lib/browser-view.ts) reads it and rejects a frame
-whose metadata is short, malformed or has no size.
+[`browser-view.ts`](../web/src/lib/runtime/browser-view.ts) reads it and rejects
+a frame whose metadata is short, malformed or has no size.
 [`BrowserView.svelte`](../web/src/lib/views/BrowserView.svelte) decodes each
 JPEG with `createImageBitmap`, keeps the newest one, and draws it letterboxed
 into the canvas at the screen's device pixel ratio. It acknowledges a frame
@@ -2065,8 +2073,8 @@ behind those codes.
 (`--weight-regular`, `--weight-medium`, and `--weight-strong`). Write every font
 size as one step multiplied by the region's scale,
 `calc(var(--type-sm) * var(--ui-scale))` for chrome or `* var(--canvas-scale)`
-inside canvas windows. [`type.ts`](../web/src/lib/type.ts) sets both scales from
-the text size settings.
+inside canvas windows. [`type.ts`](../web/src/lib/ui/type.ts) sets both scales
+from the text size settings.
 
 Because the browser retains a font instance for each system font size and weight
 for the life of the page (about 1 MB each on macOS), do not add sizes between

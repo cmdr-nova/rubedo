@@ -7,7 +7,7 @@
     type QueueCollection,
     type QueueItem,
   } from '../api';
-  import type { Transcript } from '../transcript.svelte';
+  import type { Transcript } from '../transcript/transcript.svelte';
   let { sessionId, transcript }: { sessionId: string; transcript: Transcript } =
     $props();
   const items = $derived(transcript.queue);

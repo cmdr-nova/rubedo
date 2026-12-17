@@ -1,6 +1,6 @@
 import type { Attachment } from 'svelte/attachments';
-import { apiFetch, onApiReconnect } from '../transport';
-import { paired } from '../mode';
+import { apiFetch, onApiReconnect } from '../api/transport';
+import { paired } from '../pairing/mode';
 
 export function pairedMedia(path: string): boolean {
   return paired && path.startsWith('/api/');

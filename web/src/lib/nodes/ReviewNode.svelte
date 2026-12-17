@@ -1,12 +1,12 @@
 <script lang="ts">
   import type { SelectedLineRange } from '@pierre/diffs';
-  import { diffKey, diffs, quoteLines } from '../anchors';
+  import { diffKey, diffs, quoteLines } from '../sessions/anchors';
   import { sendMessage, uuidv7 } from '../api';
-  import type { ReviewWindow, WindowProps } from '../board.svelte';
-  import { windowBoard } from '../boards.svelte';
-  import type { ChangedFile } from '../changeset';
-  import { sendNotes } from '../notes';
-  import { sessions } from '../sessions.svelte';
+  import type { ReviewWindow, WindowProps } from '../board/board.svelte';
+  import { windowBoard } from '../board/boards.svelte';
+  import type { ChangedFile } from '../transcript/changeset';
+  import { sendNotes } from '../sessions/notes';
+  import { sessions } from '../sessions/sessions.svelte';
   import DiffClient from '../views/DiffClient.svelte';
   import WindowFrame from './WindowFrame.svelte';
 

@@ -1,11 +1,11 @@
 <script lang="ts">
   import { File, type SelectedLineRange } from '@pierre/diffs';
   import { untrack } from 'svelte';
-  import { diffs } from '../anchors';
+  import { diffs } from '../sessions/anchors';
   import { ApiError, readFile, type FileText } from '../api';
-  import { FILE_CHANGE } from '../changeset';
+  import { FILE_CHANGE } from '../transcript/changeset';
   import Markdown from '../chat/Markdown.svelte';
-  import { prefs } from '../prefs.svelte';
+  import { prefs } from '../ui/prefs.svelte';
 
   // One file as it is now, read from the session's machine and highlighted
   // by Pierre. A Markdown file can read rendered instead, its changed blocks

@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { boards } from './lib/boards.svelte';
-  import { popup, startPopup } from './lib/popouts.svelte';
-  import { sessions } from './lib/sessions.svelte';
+  import { boards } from './lib/board/boards.svelte';
+  import { popup, startPopup } from './lib/board/popouts.svelte';
+  import { sessions } from './lib/sessions/sessions.svelte';
   import BoardView from './lib/tiles/BoardView.svelte';
   import { tileTitle } from './lib/tiles/title';
   import WindowSlot from './lib/tiles/WindowSlot.svelte';

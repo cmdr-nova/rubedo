@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Component } from 'svelte';
-  import type { Window, WindowProps } from '../board.svelte';
+  import type { Window, WindowProps } from '../board/board.svelte';
 
   // A window whose component loads on first use (lazy.ts). `props` is passed
   // through as one object, so getters on it stay live.

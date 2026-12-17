@@ -15,8 +15,8 @@
     signInLine,
     signInOffered,
     SignIns,
-  } from './editor-servers';
-  import { homePath } from './format';
+  } from './runtime/editor-servers';
+  import { homePath } from './ui/format';
   import MenuButton from './MenuButton.svelte';
   import { SignInFlow } from './settings/sign-in-flow.svelte';
 

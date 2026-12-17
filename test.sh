@@ -70,7 +70,7 @@ suite_command() {
   # peer process per side (test/contract/run.py). It loads the snapshot's beams.
   contracts) python3 test/contract/run.py ;;
   photon) "${ALBEDO_PHOTON_TEST_PYTHON:-python3}" -m pytest -q test/photon ;;
-  web) node --test web/scripts/*.test.mjs ;;
+  web) node --test "web/scripts/**/*.test.mjs" ;;
   web-check) npm --prefix web run check ;;
   # The Go e2e suite builds its own CLI and boots a hermetic daemon, so it must
   # never reuse a cached run. Bound parallel scenarios while the other suites run.

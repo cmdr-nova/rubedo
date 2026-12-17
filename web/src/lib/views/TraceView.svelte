@@ -4,10 +4,14 @@
   import { cubicOut } from 'svelte/easing';
   import { slide } from 'svelte/transition';
   import { getSession, readContentBatch, type Session } from '../api';
-  import { horizontalLink } from '../scale';
-  import { busy } from '../live.svelte';
-  import { sessions } from '../sessions.svelte';
-  import { commandName, oneLine, type Trace as CallTrace } from '../burst';
+  import { horizontalLink } from '../transcript/scale';
+  import { busy } from '../transcript/live.svelte';
+  import { sessions } from '../sessions/sessions.svelte';
+  import {
+    commandName,
+    oneLine,
+    type Trace as CallTrace,
+  } from '../transcript/burst';
   import {
     clockOf,
     count,
@@ -23,8 +27,8 @@
     type Spent,
     type Step,
     type Trace,
-  } from '../trace';
-  import { traceLink } from '../tracelink.svelte';
+  } from '../transcript/trace';
+  import { traceLink } from '../transcript/tracelink.svelte';
 
   // A task as albedo ran it (robot-docs/web.md): one lane per agent, its
   // model and tool calls taking turns along it, and under each lane how full

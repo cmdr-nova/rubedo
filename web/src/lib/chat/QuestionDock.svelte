@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { SessionQuestions } from '../questions.svelte';
+  import type { SessionQuestions } from '../runtime/questions.svelte';
 
   let { questions }: { questions: SessionQuestions } = $props();
 

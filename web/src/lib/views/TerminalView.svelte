@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { serviceEnabled } from '../services.svelte';
+  import { serviceEnabled } from '../runtime/services.svelte';
   const enabled = $derived(serviceEnabled('run'));
   import { tick } from 'svelte';
   import { listJobs, stopJob, type Job } from '../api';
-  import { Tail, headline, outcome, readable } from '../jobs.svelte';
+  import { Tail, headline, outcome, readable } from '../runtime/jobs.svelte';
 
   // One job's output, following it while it runs: the body of the terminal
   // window on the canvas and of the terminal that opens inside a chat on a

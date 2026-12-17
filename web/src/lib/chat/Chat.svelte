@@ -70,9 +70,9 @@
 <script lang="ts">
   import { daemonMedia, mediaUrl } from './media';
   import { onMount, tick, untrack, type Snippet } from 'svelte';
-  import { busy, clock } from '../live.svelte';
-  import { boards } from '../boards.svelte';
-  import { popped } from '../board.svelte';
+  import { busy, clock } from '../transcript/live.svelte';
+  import { boards } from '../board/boards.svelte';
+  import { popped } from '../board/board.svelte';
   import {
     ApiError,
     browse,
@@ -89,13 +89,13 @@
     type LoginTerms,
     type Session,
   } from '../api';
-  import { terms } from '../terms.svelte';
-  import type { Usage } from '../context';
-  import { watchFamily } from '../agents';
-  import { workingBelow } from '../agentTree';
-  import { sessions } from '../sessions.svelte';
+  import { terms } from '../runtime/terms.svelte';
+  import type { Usage } from '../transcript/context';
+  import { watchFamily } from '../sessions/agents';
+  import { workingBelow } from '../transcript/agentTree';
+  import { sessions } from '../sessions/sessions.svelte';
   import { agentBubbleRole } from './mailRole';
-  import { compose, drafts, finishNotes } from '../notes';
+  import { compose, drafts, finishNotes } from '../sessions/notes';
   import { draftOf } from './drafts';
   import {
     clipKind,
@@ -104,12 +104,12 @@
     type Attached,
     type AttachedFile,
   } from './attachments';
-  import { fullStamp, stamp } from '../format';
+  import { fullStamp, stamp } from '../ui/format';
   import LiveFace from '../LiveFace.svelte';
   import { chatName } from '../settings/chat-name.svelte';
-  import { prefs } from '../prefs.svelte';
-  import { overlayScrollbars } from '../scrollbars';
-  import { face, formatElapsed } from '../moods';
+  import { prefs } from '../ui/prefs.svelte';
+  import { overlayScrollbars } from '../ui/scrollbars';
+  import { face, formatElapsed } from '../transcript/moods';
   import {
     thumbnailSource,
     Transcript,
@@ -117,8 +117,8 @@
     type Group,
     type Made,
     type Picture,
-  } from '../transcript.svelte';
-  import { traceLink } from '../tracelink.svelte';
+  } from '../transcript/transcript.svelte';
+  import { traceLink } from '../transcript/tracelink.svelte';
   import { defaultRangeExtractor } from '@tanstack/virtual-core';
   import { VirtualList } from './virtual.svelte';
   import { ScrollPin, type ScrollSample } from './scroll-pin';
@@ -131,13 +131,13 @@
   import WorkSteps from './WorkSteps.svelte';
   import ShellCommand from './ShellCommand.svelte';
   import { pendingShell, resolveShell } from './shellAttempts';
-  import type { Scope } from '../changeset';
+  import type { Scope } from '../transcript/changeset';
   import AgentsButton from '../AgentsButton.svelte';
   import ArtifactsButton from '../ArtifactsButton.svelte';
   import SkillsButton from '../SkillsButton.svelte';
   import JobsButton from '../JobsButton.svelte';
   import EditorServersButton from '../EditorServersButton.svelte';
-  import { headline } from '../jobs.svelte';
+  import { headline } from '../runtime/jobs.svelte';
   import BrowsersButton from '../BrowsersButton.svelte';
   import MenuButton from '../MenuButton.svelte';
   import ContextChip from './ContextChip.svelte';
@@ -148,17 +148,17 @@
     cdCommand,
     invoke,
     type Command,
-  } from '../commands';
-  import { SideQuestions } from '../side-questions.svelte';
-  import { serviceEnabled } from '../services.svelte';
-  import { SessionQuestions } from '../questions.svelte';
-  import { layout } from '../layout.svelte';
-  import { asks } from '../triage';
+  } from '../runtime/commands';
+  import { SideQuestions } from '../runtime/side-questions.svelte';
+  import { serviceEnabled } from '../runtime/services.svelte';
+  import { SessionQuestions } from '../runtime/questions.svelte';
+  import { layout } from '../ui/layout.svelte';
+  import { asks } from '../sessions/triage';
   import SideQuestion from './SideQuestion.svelte';
   import QuestionDock from './QuestionDock.svelte';
-  import { cdTarget, splitHost } from '../folderQuery';
+  import { cdTarget, splitHost } from './folderQuery';
   import { CdQuestion } from './cd.svelte';
-  import { lazy } from '../lazy';
+  import { lazy } from '../ui/lazy';
   // Panels a chat opens on request, loaded the first time.
   const artifactView = lazy(() => import('../views/ArtifactView.svelte'));
   const displayView = lazy(() => import('../views/DisplayView.svelte'));
@@ -1369,14 +1369,14 @@
   /** Opens the session a side question continued in, the way any session opens here. */
   async function openContinued(id: string) {
     const draft = draftOf(id);
-    draft.focusRequested = true;
+    draft.requestFocus();
     sessions.refresh();
     if (full) layout.focusSession(id);
     else if (layout.phone) layout.open(id);
     else boards.board?.openSession(id, windowId);
     await tick();
     if (draft.focus) {
-      draft.focusRequested = false;
+      draft.consumeFocusRequest();
       draft.focus();
     }
   }

@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { serviceEnabled } from '../services.svelte';
+  import { serviceEnabled } from '../runtime/services.svelte';
   const enabled = $derived(serviceEnabled('browser'));
   import { onMount } from 'svelte';
   import { devicePixelRatio } from 'svelte/reactivity/window';
   import { listBrowsers } from '../api';
-  import { BrowserClient } from '../browsers.svelte';
+  import { BrowserClient } from '../runtime/browsers.svelte';
   import {
     letterbox,
     modifiers,
@@ -15,7 +15,7 @@
     type Bytes,
     type FrameMeta,
     type Placement,
-  } from '../browser-view';
+  } from '../runtime/browser-view';
 
   // The agent's own browser, relayed from the session's kernel (see the
   // browser extension and the view relay it opens): the body of a browser

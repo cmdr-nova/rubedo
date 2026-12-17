@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { serviceEnabled } from './services.svelte';
+  import { serviceEnabled } from './runtime/services.svelte';
   const enabled = $derived(serviceEnabled('artifacts'));
   import { listArtifacts, type Artifact } from './api';
-  import { ago } from './format';
+  import { ago } from './ui/format';
   import MenuButton from './MenuButton.svelte';
   import ArtifactTab from './ArtifactTab.svelte';
 

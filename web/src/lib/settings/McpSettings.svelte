@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { serviceEnabled } from '../services.svelte';
+  import { serviceEnabled } from '../runtime/services.svelte';
   const extensionOn = $derived(serviceEnabled('mcp'));
   import SettingsEmpty from './SettingsEmpty.svelte';
   import SettingsPane from './SettingsPane.svelte';

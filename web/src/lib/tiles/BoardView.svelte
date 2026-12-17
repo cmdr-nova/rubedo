@@ -1,18 +1,18 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { tileElement, type Board, type Float } from '../board.svelte';
-  import { mac, shortcut } from '../keys';
+  import { tileElement, type Board, type Float } from '../board/board.svelte';
+  import { mac, shortcut } from '../ui/keys';
   import Tethers from '../Tethers.svelte';
   import TraceTie from '../TraceTie.svelte';
-  import { Dock, guideBoxes, type Where } from './dock.svelte';
+  import { Dock, guideBoxes, type Where } from '../board/dock.svelte';
   import { reflow } from './reflow';
   import TileView from './TileView.svelte';
   import { hosts, windowOfHost } from './hosts';
   import { columnRow, find, paneTrail, shape, windows } from './tree';
   import type { ResizePreview } from './resize';
-  import { resizeGrab } from './resize-grab';
-  import { focusColumn } from './focus';
-  import { prefs } from '../prefs.svelte';
+  import { resizeGrab } from '../board/resize-grab';
+  import { focusColumn } from '../board/focus';
+  import { prefs } from '../ui/prefs.svelte';
   import WindowSlot from './WindowSlot.svelte';
 
   // A board as its layout tree lays it out: a canvas, tiles, tabs, or any of

@@ -5,7 +5,7 @@
     Position,
     type NodeProps,
   } from '@xyflow/svelte';
-  import { limits, type SlotNode } from '../board.svelte';
+  import { limits, type SlotNode } from '../board/board.svelte';
   import SectionHead from '../tiles/SectionHead.svelte';
   import { getContext, setContext } from 'svelte';
   import TileView, { DEPTH } from '../tiles/TileView.svelte';

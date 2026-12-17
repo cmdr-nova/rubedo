@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { UsageWindow, WindowProps } from '../board.svelte';
+  import type { UsageWindow, WindowProps } from '../board/board.svelte';
   import UsageView from '../views/UsageView.svelte';
   import WindowFrame from './WindowFrame.svelte';
 

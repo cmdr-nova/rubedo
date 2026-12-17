@@ -91,7 +91,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 ## madoromi
 
 The web client's default colours, its seasons and its accent presets
-(`web/src/lib/prefs.svelte.ts`, with fallbacks in `web/src/app.css` and
+(`web/src/lib/ui/prefs.svelte.ts`, with fallbacks in `web/src/app.css` and
 `web/index.html`) are hex values from madoromi by samhain
 (https://github.com/the-moonwitch/madoromi, https://madoromi.moonwit.ch/,
 https://bsky.app/profile/personhood.removal.surgery), colours measured from
@@ -111,11 +111,12 @@ lists them with links.
 ## Lobe icons
 
 The usage screens draw the mark of a model's or an account's provider
-(`web/src/lib/usageIcons.ts`, `web/src/lib/UsageIcon.svelte`): @lobehub's static
-SVG icons (https://github.com/lobehub/lobe-icons, https://icons.lobehub.com),
-`@lobehub/icons-static-svg` 1.102.0, imported at build time so the bundle
-carries only the marks that are drawn. They are used unmodified and painted as
-masks in the theme's own colour. The client's about pane lists them with links.
+(`web/src/lib/usage/usageIcons.ts`, `web/src/lib/UsageIcon.svelte`): @lobehub's
+static SVG icons (https://github.com/lobehub/lobe-icons,
+https://icons.lobehub.com), `@lobehub/icons-static-svg` 1.102.0, imported at
+build time so the bundle carries only the marks that are drawn. They are used
+unmodified and painted as masks in the theme's own colour. The client's about
+pane lists them with links.
 
 lobe-icons is distributed under the MIT License:
 

@@ -201,7 +201,7 @@ func TestUsageBarsShareOneScale(t *testing.T) {
 // The ledger records a pooled account as the uuid the provider minted, and
 // ollama as the name of its own profile, so a row that shows the account entire
 // names nobody, or says what the row already said. The web client names these
-// rows the same way (`lineWho` in web/src/lib/usage.ts), and the cases here are
+// rows the same way (`lineWho` in web/src/lib/usage/usage.ts), and the cases here are
 // its cases.
 func TestUsageWhoNamesAnAccountOnlyWhenItSaysSomething(t *testing.T) {
 	const (

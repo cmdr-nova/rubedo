@@ -11,8 +11,8 @@
     type Session,
     type SessionConfigPatch,
   } from '../api';
-  import { busy } from '../live.svelte';
-  import { sessions } from '../sessions.svelte';
+  import { busy } from '../transcript/live.svelte';
+  import { sessions } from '../sessions/sessions.svelte';
 
   let {
     session,

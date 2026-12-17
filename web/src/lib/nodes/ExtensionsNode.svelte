@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { ExtensionsWindow, WindowProps } from '../board.svelte';
-  import { sessions } from '../sessions.svelte';
+  import type { ExtensionsWindow, WindowProps } from '../board/board.svelte';
+  import { sessions } from '../sessions/sessions.svelte';
   import ExtensionsView from '../views/ExtensionsView.svelte';
   import WindowFrame from './WindowFrame.svelte';
 

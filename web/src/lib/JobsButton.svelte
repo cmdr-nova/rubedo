@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { serviceEnabled } from './services.svelte';
+  import { serviceEnabled } from './runtime/services.svelte';
   const enabled = $derived(serviceEnabled('run'));
   import type { Job } from './api';
-  import { ago } from './format';
-  import { headline, outcome, watchJobs } from './jobs.svelte';
+  import { ago } from './ui/format';
+  import { headline, outcome, watchJobs } from './runtime/jobs.svelte';
   import MenuButton from './MenuButton.svelte';
 
   // The session's background jobs: an activity pulse (not a prompt: that is a live terminal), with how many are

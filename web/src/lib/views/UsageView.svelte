@@ -34,13 +34,13 @@
     type Line,
     type Scope,
     type Totals,
-  } from '../usage';
+  } from '../usage/usage';
   import {
     pokeUsage,
     watchUsage,
     type Reading,
     type UsageDays,
-  } from '../usageWatch';
+  } from '../usage/usageWatch';
 
   // What the provider calls used (today, the last week by day, the last month
   // when asked) and what is left of each limit (robot-docs/web.md). The top-bar

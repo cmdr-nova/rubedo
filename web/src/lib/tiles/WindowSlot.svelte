@@ -3,12 +3,11 @@
   import {
     BOARD_CONTEXT,
     buffered,
-    windowData,
     type Board,
     type Window,
     type WindowProps,
     type WindowType,
-  } from '../board.svelte';
+  } from '../board/board.svelte';
   import ChipNode from '../nodes/ChipNode.svelte';
   import { loaders, type Eager, type WindowComponent } from '../nodes/loaders';
   import NoteNode from '../nodes/NoteNode.svelte';
@@ -69,7 +68,7 @@
       untrack(() => {
         // A closed window stays mounted until its host is swept, a frame later, still showing what it last held.
         let data: Window['data'] = owner.windows[id].data;
-        const current = windowData(owner, id);
+        const current = owner.windowData(id);
         const props: WindowProps<Window> = {
           id,
           get data() {

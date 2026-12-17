@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { Board } from '../board.svelte';
-  import { prefs } from '../prefs.svelte';
-  import { notifications } from '../notifications.svelte';
+  import type { Board } from '../board/board.svelte';
+  import { prefs } from '../ui/prefs.svelte';
+  import { notifications } from '../sessions/notifications.svelte';
   import NameField from './NameField.svelte';
   import TileView from './TileView.svelte';
   import { tileTitle } from './title';

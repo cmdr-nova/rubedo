@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { boards } from '../boards.svelte';
+  import { boards } from '../board/boards.svelte';
   import {
     boardOf,
     type SettingsWindow,
     type WindowProps,
-  } from '../board.svelte';
+  } from '../board/board.svelte';
   import Settings from '../Settings.svelte';
   import { hosts } from '../tiles/hosts';
   import WindowFrame from './WindowFrame.svelte';

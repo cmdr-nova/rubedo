@@ -186,7 +186,7 @@ func usageAccounts(profile string, lines []daemon.UsageLine) int {
 // rows have to be told apart. An account named after its own profile says
 // nothing the row has not said already, and the row recorded with no account
 // says that much. The web client says it the same way (`lineWho` in
-// `web/src/lib/usage.ts`).
+// `web/src/lib/usage/usage.ts`).
 func usageWho(line daemon.UsageLine, lines []daemon.UsageLine) string {
 	several := usageAccounts(line.Profile, lines) > 1
 	account := usageAccountText(line.Account, several)
@@ -240,7 +240,7 @@ type usageProvider struct {
 // usageProviderNames are the services behind the endpoints a provider string
 // records, which is usually "<protocol>:<base URL>" and so names nothing a
 // reader knows. A host no entry names, and a subdomain of one it does name, is
-// shown as itself. The web client keeps the same table (`web/src/lib/usage.ts`):
+// shown as itself. The web client keeps the same table (`web/src/lib/usage/usage.ts`):
 // change both, and TestUsageProviderNameParityBridge says when they disagree.
 var usageProviderNames = []usageProvider{
 	{host: "chatgpt.com", name: "ChatGPT"},

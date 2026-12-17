@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { dismissal, fitted, floating } from './popover';
+  import { dismissal, fitted, floating } from './ui/popover';
 
   // float puts the pane in the top layer, out of reach of a window's clipping.
   // row styles are global, a list drawn without the pane gets them from `.menu-rows`

@@ -220,7 +220,7 @@ func forwarded(r *http.Request) bool {
 
 // gatewayMark tells the client that this gateway serves it, so it talks to the
 // daemon behind the gateway. The same files on a static host carry no mark and
-// reach a daemon by pairing (web/src/lib/mode.ts).
+// reach a daemon by pairing (web/src/lib/pairing/mode.ts).
 const gatewayMark = `<meta name="albedo-gateway" content="1" />`
 
 // leadingDoctype is the document type declaration at the start of a page,

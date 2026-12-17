@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { effortChoices, effortName, modelName } from '../modelEffort';
+  import { effortChoices, effortName, modelName } from '../ui/modelEffort';
   import type {
     LoginProvider,
     ProviderSettings,

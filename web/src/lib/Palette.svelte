@@ -18,10 +18,10 @@
   import { onDestroy, untrack } from 'svelte';
   import FilterChips from './FilterChips.svelte';
   import FilterMenu from './FilterMenu.svelte';
-  import { FilterInput } from './filter-input.svelte';
+  import { FilterInput } from './sessions/filter-input.svelte';
   import FilterSuggest from './FilterSuggest.svelte';
-  import { keepFocus } from './popover';
-  import type { SessionFilter } from './session-filter';
+  import { keepFocus } from './ui/popover';
+  import type { SessionFilter } from './api/session-filter';
   import SearchCard from './SearchCard.svelte';
 
   // Opens and closes without animation: it is used many times a day and

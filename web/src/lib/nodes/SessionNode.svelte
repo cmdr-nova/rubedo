@@ -1,21 +1,25 @@
 <script lang="ts">
   import { copyText } from '../api';
-  import type { ChipKind, SessionWindow, WindowProps } from '../board.svelte';
+  import type {
+    ChipKind,
+    SessionWindow,
+    WindowProps,
+  } from '../board/board.svelte';
   import Chat from '../chat/Chat.svelte';
   import type { Panel } from '../chat/panel';
   import ContextChip from '../chat/ContextChip.svelte';
   import ModelPicker from '../chat/ModelPicker.svelte';
-  import { place } from '../format';
-  import { windowBoard } from '../boards.svelte';
-  import { busy } from '../live.svelte';
-  import { prefs } from '../prefs.svelte';
-  import { notifications } from '../notifications.svelte';
+  import { place } from '../ui/format';
+  import { windowBoard } from '../board/boards.svelte';
+  import { busy } from '../transcript/live.svelte';
+  import { prefs } from '../ui/prefs.svelte';
+  import { notifications } from '../sessions/notifications.svelte';
   import AgentsButton from '../AgentsButton.svelte';
   import ArtifactsButton from '../ArtifactsButton.svelte';
   import SkillsButton from '../SkillsButton.svelte';
   import JobsButton from '../JobsButton.svelte';
   import EditorServersButton from '../EditorServersButton.svelte';
-  import { sessions } from '../sessions.svelte';
+  import { sessions } from '../sessions/sessions.svelte';
   import BrowsersButton from '../BrowsersButton.svelte';
   import WindowFrame from './WindowFrame.svelte';
 

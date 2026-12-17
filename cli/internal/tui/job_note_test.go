@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// The web client summarizes the same notes (web/scripts/job-note.test.mjs), so
+// The web client summarizes the same notes (web/scripts/tests/runtime/job-note.test.mjs), so
 // both read their cases from one file.
 func TestCompactJobNoteSharedCases(t *testing.T) {
 	var corpus struct {

@@ -3,7 +3,7 @@ package agents
 // The agents canvas orders and folds an agent's siblings in the client alone:
 // a daemon run cannot see which dot comes first, that a closed batch folds,
 // or that the order holds still while the selection moves. These cases mirror
-// web/scripts/agent-order.test.mjs, so the two clients keep one rule.
+// web/scripts/tests/transcript/agent-order.test.mjs, so the two clients keep one rule.
 
 import (
 	"slices"

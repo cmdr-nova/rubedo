@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import type { ConnectorBox } from './connectorOcclusion';
+  import type { ConnectorBox } from './board/connectorOcclusion';
 
   let {
     holes,

@@ -2,7 +2,7 @@
   import { daemonMedia, mediaUrl } from './media';
   import { tick, untrack } from 'svelte';
   import type { Session } from '../api';
-  import { summarize, type Step } from '../burst';
+  import { summarize, type Step } from '../transcript/burst';
   import {
     displayedIn,
     jsonField,
@@ -13,17 +13,17 @@
     type Displayed,
     type Made,
     type Transcript,
-  } from '../transcript.svelte';
+  } from '../transcript/transcript.svelte';
   import { clipKind } from './attachments';
   import Clips from './Clips.svelte';
   import ImageGallery from './ImageGallery.svelte';
   import Markdown from './Markdown.svelte';
   import LiveFace from '../LiveFace.svelte';
-  import { prefs } from '../prefs.svelte';
+  import { prefs } from '../ui/prefs.svelte';
   import ToolStep from './ToolStep.svelte';
   import ArtifactTab from '../ArtifactTab.svelte';
-  import { traceLink } from '../tracelink.svelte';
-  import { scrollToShow } from '../anchors';
+  import { traceLink } from '../transcript/tracelink.svelte';
+  import { scrollToShow } from '../sessions/anchors';
 
   // A turn's thinking and tool use between two messages (and its mid-turn prose
   // when traces collapse), read as one line of what it did. The run still going

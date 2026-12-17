@@ -12,13 +12,13 @@
     ZOOM,
     type Board,
     type SlotNode as Slot,
-  } from './board.svelte';
-  import { prefs } from './prefs.svelte';
+  } from './board/board.svelte';
+  import { prefs } from './ui/prefs.svelte';
   import Dots from './Dots.svelte';
   import FlowBinder from './FlowBinder.svelte';
   import SlotNode from './nodes/SlotNode.svelte';
   import { canvasOf, type Canvas, type Tile } from './tiles/tree';
-  import { pixels, zoomFactor } from './wheel';
+  import { pixels, zoomFactor } from './ui/wheel';
   import CanvasControls from './tiles/CanvasControls.svelte';
 
   // One canvas of a board: the whole board, a tile of it, or one sitting on

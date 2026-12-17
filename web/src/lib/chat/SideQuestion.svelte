@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { SideQuestions } from '../side-questions.svelte';
+  import type { SideQuestions } from '../runtime/side-questions.svelte';
   import Markdown from './Markdown.svelte';
 
   let {

@@ -7,7 +7,7 @@ import {
   type Login,
   type LoginProvider,
 } from '../api';
-import { safeHref } from '../markdown';
+import { safeHref } from '../ui/markdown';
 
 const pollMs = 1000;
 

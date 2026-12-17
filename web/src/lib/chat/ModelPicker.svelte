@@ -7,18 +7,18 @@
     effectiveEffort,
     modelName,
     profileOverride,
-  } from '../modelEffort';
-  import { prefs } from '../prefs.svelte';
+  } from '../ui/modelEffort';
+  import { prefs } from '../ui/prefs.svelte';
   import { settingsRevisions } from '../settings/revisions.svelte';
   import EffortBar from '../EffortBar.svelte';
-  import { busy } from '../live.svelte';
+  import { busy } from '../transcript/live.svelte';
   import ModelChoice from '../ModelChoice.svelte';
   import ProviderIcon, { iconFor } from '../settings/ProviderIcon.svelte';
   import {
     acquireModelChoice,
     type ModelChoiceBinding,
-  } from './model-choice-state.svelte';
-  import { fit, keepFocus } from '../popover';
+  } from '../sessions/model-choice-state.svelte';
+  import { fit, keepFocus } from '../ui/popover';
   import Menu from '../Menu.svelte';
 
   // The composer's model and reasoning words share one session-bound save lane.

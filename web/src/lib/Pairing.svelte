@@ -10,7 +10,7 @@
     pasteReady,
     takeInvitation,
     type InvitationTarget,
-  } from './invitation';
+  } from './pairing/invitation';
   import {
     forgetPairing,
     pairingKey as storageKey,
@@ -18,7 +18,7 @@
     prepareSigner,
     readSigner,
     retainSigners,
-  } from './pairing-key';
+  } from './pairing/pairing-key';
   import {
     connectSigner,
     grantDenied,
@@ -27,19 +27,19 @@
     loadIroh,
     protocolMismatch,
     type LinkState,
-  } from './iroh-transport';
+  } from './pairing/iroh-transport';
   import { readApiDigest } from './api';
   import { apiDigest } from './api-digest.gen';
-  import { FRAME_MS } from './moods';
-  import { reloadForProtocol } from './startup';
-  import { installApiTransport, notifyApiConnected } from './transport';
+  import { FRAME_MS } from './transcript/moods';
+  import { reloadForProtocol } from './pairing/startup';
+  import { installApiTransport, notifyApiConnected } from './api/transport';
   import {
     pairKey,
     readDismissed,
     saveDismissed,
     versionNotice,
     type DaemonDigest,
-  } from './versions';
+  } from './pairing/versions';
 
   let { client }: { client: Snippet } = $props();
   const desktop = location.protocol === 'albedo:';

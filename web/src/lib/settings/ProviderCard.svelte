@@ -14,7 +14,7 @@
     effortName,
     modelName,
     profileOverride,
-  } from '../modelEffort';
+  } from '../ui/modelEffort';
   import SignIn from './SignIn.svelte';
   import ProviderIcon, { iconFor } from './ProviderIcon.svelte';
   import {

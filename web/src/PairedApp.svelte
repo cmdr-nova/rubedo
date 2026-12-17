@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Component } from 'svelte';
   import Pairing from './lib/Pairing.svelte';
-  import { load, showStartupError } from './lib/startup';
+  import { load, showStartupError } from './lib/pairing/startup';
 
   // Loaded once, the first time the gate shows the workspace. A failure
   // reloads once for a stale build (lib/startup.ts), then shows the startup

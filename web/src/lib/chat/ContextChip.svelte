@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { sessions } from '../sessions.svelte';
+  import { sessions } from '../sessions/sessions.svelte';
   import { untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import {
@@ -30,11 +30,11 @@
     type HistoryEntry,
     type SegmentKey,
     type Usage,
-  } from '../context';
-  import { busy } from '../live.svelte';
-  import { dismissal, fit, keepFocus } from '../popover';
+  } from '../transcript/context';
+  import { busy } from '../transcript/live.svelte';
+  import { dismissal, fit, keepFocus } from '../ui/popover';
   import Menu from '../Menu.svelte';
-  import { shownModelFor } from './model-choice-state.svelte';
+  import { shownModelFor } from '../sessions/model-choice-state.svelte';
 
   // Per-session compaction queue shared across docked and undocked context chips,
   // so changes made while the session is busy apply as soon as the turn finishes.

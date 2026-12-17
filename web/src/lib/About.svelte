@@ -1,6 +1,6 @@
 <script lang="ts">
   import Keys from './Keys.svelte';
-  import { dismissal } from './popover';
+  import { dismissal } from './ui/popover';
 
   // A pane under the (?) beside settings: what albedo is, who makes it (on
   // tiles two to a row, an odd one centred under them), and whose work it is

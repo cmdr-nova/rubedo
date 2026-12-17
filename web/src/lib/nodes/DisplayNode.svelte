@@ -1,11 +1,11 @@
 <script lang="ts">
   import type { SelectedLineRange } from '@pierre/diffs';
-  import { diffKey, diffs, quoteLines } from '../anchors';
+  import { diffKey, diffs, quoteLines } from '../sessions/anchors';
   import { copyText } from '../api';
-  import type { DisplayWindow, WindowProps } from '../board.svelte';
-  import { boards } from '../boards.svelte';
-  import type { DisplayMode } from '../display';
-  import { prefs } from '../prefs.svelte';
+  import type { DisplayWindow, WindowProps } from '../board/board.svelte';
+  import { boards } from '../board/boards.svelte';
+  import type { DisplayMode } from '../transcript/display';
+  import { prefs } from '../ui/prefs.svelte';
   import DisplayView from '../views/DisplayView.svelte';
   import WindowFrame from './WindowFrame.svelte';
 

@@ -14,7 +14,7 @@
     standing,
     sinceText,
     type LimitGroup,
-  } from './usage';
+  } from './usage/usage';
 
   // The limits the daemon polls, grouped by account: how much the account has
   // used of each cap, when that cap resets, and how old the reading is. A reading

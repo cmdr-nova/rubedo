@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { TraceWindow, WindowProps } from '../board.svelte';
-  import { boards } from '../boards.svelte';
-  import { sessions } from '../sessions.svelte';
+  import type { TraceWindow, WindowProps } from '../board/board.svelte';
+  import { boards } from '../board/boards.svelte';
+  import { sessions } from '../sessions/sessions.svelte';
   import TraceView from '../views/TraceView.svelte';
   import WindowFrame from './WindowFrame.svelte';
 

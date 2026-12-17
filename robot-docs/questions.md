@@ -115,9 +115,9 @@ scroll the transcript.
 
 [The web dock](../web/src/lib/chat/QuestionDock.svelte) sits above the composer
 and draws from the store in
-[`questions.svelte.ts`](../web/src/lib/questions.svelte.ts). Both clients send
-`{selected, custom}` objects and the revision they read. Both keep the last sets
-they read when a refresh fails.
+[`questions.svelte.ts`](../web/src/lib/runtime/questions.svelte.ts). Both
+clients send `{selected, custom}` objects and the revision they read. Both keep
+the last sets they read when a refresh fails.
 
 A set can also settle where a client hears no notice, as on a Discord card. The
 answer still arrives as the person's message, so each client reads the open sets

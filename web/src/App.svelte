@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { paired } from './lib/mode';
+  import { paired } from './lib/pairing/mode';
   import { tick, untrack } from 'svelte';
-  import { boards } from './lib/boards.svelte';
-  import { sendAllNotes } from './lib/notes';
+  import { boards } from './lib/board/boards.svelte';
+  import { sendAllNotes } from './lib/sessions/notes';
   import BoardView from './lib/tiles/BoardView.svelte';
-  import { focusToward, nearest, type Direction } from './lib/tiles/focus';
+  import { focusToward, nearest, type Direction } from './lib/board/focus';
   import Marks from './lib/tiles/Marks.svelte';
-  import { marks, moveToward, sideOf, type Mark } from './lib/tiles/moves';
+  import { marks, moveToward, sideOf, type Mark } from './lib/board/moves';
   import { canvasOf, frameOf, paneTrail, type Tile } from './lib/tiles/tree';
   import { fieldChord } from './lib/tiles/chords';
   import {
@@ -15,7 +15,7 @@
     cycleWidth,
     expel,
   } from './lib/tiles/columns';
-  import { ago, place, rank, sessionPlace } from './lib/format';
+  import { ago, place, rank, sessionPlace } from './lib/ui/format';
   import {
     altSwitchesTabs,
     boardJumpKey,
@@ -26,14 +26,14 @@
     redo,
     shortcut,
     typing,
-  } from './lib/keys';
+  } from './lib/ui/keys';
   import DeleteArtifact from './lib/DeleteArtifact.svelte';
   import Palette, { itemLabel, type Item } from './lib/Palette.svelte';
-  import { prefs } from './lib/prefs.svelte';
-  import { busy } from './lib/live.svelte';
+  import { prefs } from './lib/ui/prefs.svelte';
+  import { busy } from './lib/transcript/live.svelte';
   import About from './lib/About.svelte';
-  import './lib/keyboard';
-  import { layout } from './lib/layout.svelte';
+  import './lib/ui/keyboard';
+  import { layout } from './lib/ui/layout.svelte';
   import Phone from './lib/Phone.svelte';
   import Rail from './lib/Rail.svelte';
   import {
@@ -41,15 +41,15 @@
     overriding,
     parseQuery,
     type SessionFilter,
-  } from './lib/session-filter';
-  import { SessionSearch } from './lib/session-search.svelte';
-  import { sessions } from './lib/sessions.svelte';
-  import { serviceEnabled, watchServices } from './lib/services.svelte';
+  } from './lib/api/session-filter';
+  import { SessionSearch } from './lib/sessions/session-search.svelte';
+  import { sessions } from './lib/sessions/sessions.svelte';
+  import { serviceEnabled, watchServices } from './lib/runtime/services.svelte';
   import { mcp } from './lib/settings/mcp.svelte';
-  import { settingsNav } from './lib/settingsNav.svelte';
-  import { slotOf, type Board } from './lib/board.svelte';
+  import { settingsNav } from './lib/settings/settingsNav.svelte';
+  import { slotOf, type Board } from './lib/board/board.svelte';
   import Tabs from './lib/Tabs.svelte';
-  import { lazy } from './lib/lazy';
+  import { lazy } from './lib/ui/lazy';
   // Opened only on request, so loaded then: zen mode, the usage pane, the
   // phone's settings and usage sheets, the new session dialog.
   const focusChat = lazy(() => import('./lib/FocusChat.svelte'));
@@ -58,8 +58,8 @@
   const usageSheet = lazy(() => import('./lib/UsageSheet.svelte'));
   const newSession = lazy(() => import('./lib/NewSession.svelte'));
   import { deleteArtifact, listArtifacts, type Artifact } from './lib/api';
-  import { artifacts } from './lib/artifacts.svelte';
-  import * as popouts from './lib/popouts.svelte';
+  import { artifacts } from './lib/runtime/artifacts.svelte';
+  import * as popouts from './lib/board/popouts.svelte';
 
   const RAIL_KEY = 'albedo.rail';
   // On a touch screen with little room (a tablet held upright) the sessions

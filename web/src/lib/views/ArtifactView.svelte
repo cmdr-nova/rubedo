@@ -8,11 +8,11 @@
     frameHost,
     frameRoot,
   } from '../artifact-frame';
-  import { paired } from '../mode';
-  import { artifacts, PageHost, pageHosts } from '../artifacts.svelte';
-  import { boards } from '../boards.svelte';
-  import { prefs } from '../prefs.svelte';
-  import { tying } from '../tie.svelte';
+  import { paired } from '../pairing/mode';
+  import { artifacts, PageHost, pageHosts } from '../runtime/artifacts.svelte';
+  import { boards } from '../board/boards.svelte';
+  import { prefs } from '../ui/prefs.svelte';
+  import { tying } from '../runtime/tie.svelte';
 
   // One version of an artifact's page, live: the body of an artifact window
   // on the canvas and of the artifact that opens inside a chat on a phone.

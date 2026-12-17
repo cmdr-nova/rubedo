@@ -1,8 +1,8 @@
 <script lang="ts">
   import { FileDiff, processFile, type SelectedLineRange } from '@pierre/diffs';
   import { untrack } from 'svelte';
-  import { diffs } from '../anchors';
-  import { prefs } from '../prefs.svelte';
+  import { diffs } from '../sessions/anchors';
+  import { prefs } from '../ui/prefs.svelte';
 
   // One file's diff, highlighted by @pierre/diffs (Shiki underneath). Notes
   // about its lines live on the canvas, not in the file: the diff only says

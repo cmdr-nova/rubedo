@@ -1,19 +1,19 @@
 <script lang="ts">
   import type { Session } from './api';
-  import { boards } from './boards.svelte';
-  import { ago, place, rank, sessionPlace } from './format';
-  import { busy } from './live.svelte';
-  import { layout } from './layout.svelte';
+  import { boards } from './board/boards.svelte';
+  import { ago, place, rank, sessionPlace } from './ui/format';
+  import { busy } from './transcript/live.svelte';
+  import { layout } from './ui/layout.svelte';
   import Ask from './Ask.svelte';
   import LiveFace from './LiveFace.svelte';
   import FilterChips from './FilterChips.svelte';
   import FilterMenu from './FilterMenu.svelte';
-  import { FilterInput } from './filter-input.svelte';
+  import { FilterInput } from './sessions/filter-input.svelte';
   import FilterSuggest from './FilterSuggest.svelte';
-  import { SessionSearch } from './session-search.svelte';
-  import { notifications } from './notifications.svelte';
-  import { sessions } from './sessions.svelte';
-  import { doing, triage } from './triage';
+  import { SessionSearch } from './sessions/session-search.svelte';
+  import { notifications } from './sessions/notifications.svelte';
+  import { sessions } from './sessions/sessions.svelte';
+  import { doing, triage } from './sessions/triage';
 
   // The phone's way to pick a session, and its way to check on them. First
   // what waits on you, with a question's own words and a yes or no to send

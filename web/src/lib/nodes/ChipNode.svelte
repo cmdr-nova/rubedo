@@ -1,14 +1,14 @@
 <script lang="ts">
   import AgentsButton from '../AgentsButton.svelte';
   import ArtifactsButton from '../ArtifactsButton.svelte';
-  import { type ChipWindow, type WindowProps } from '../board.svelte';
-  import { boards } from '../boards.svelte';
+  import { type ChipWindow, type WindowProps } from '../board/board.svelte';
+  import { boards } from '../board/boards.svelte';
   import ContextChip from '../chat/ContextChip.svelte';
   import ModelPicker from '../chat/ModelPicker.svelte';
   import JobsButton from '../JobsButton.svelte';
   import SkillsButton from '../SkillsButton.svelte';
-  import { busy } from '../live.svelte';
-  import { sessions } from '../sessions.svelte';
+  import { busy } from '../transcript/live.svelte';
+  import { sessions } from '../sessions/sessions.svelte';
   import WindowFrame from './WindowFrame.svelte';
 
   // A chat title-bar chip torn off onto the canvas, tied to the chat window it

@@ -16,7 +16,7 @@ import {
   type PairedBrowser,
   type PairingMove,
 } from '../api';
-import { encodeInvitation, InvitationError } from '../invitation';
+import { encodeInvitation, InvitationError } from '../pairing/invitation';
 import {
   addressChange,
   shownRelay,

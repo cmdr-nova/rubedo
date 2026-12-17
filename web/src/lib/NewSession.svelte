@@ -22,10 +22,10 @@
     type RecentWorkspace,
     type Session,
   } from './api';
-  import { boards } from './boards.svelte';
+  import { boards } from './board/boards.svelte';
   import TermsDialog from './TermsDialog.svelte';
-  import { terms } from './terms.svelte';
-  import { effortTone } from './context';
+  import { terms } from './runtime/terms.svelte';
+  import { effortTone } from './transcript/context';
   import EffortBar from './EffortBar.svelte';
   import {
     bareHost,
@@ -34,23 +34,23 @@
     parseQuery,
     splitHost,
     upQuery,
-  } from './folderQuery';
-  import { homePath, rank } from './format';
+  } from './chat/folderQuery';
+  import { homePath, rank } from './ui/format';
   import {
     effortChoices,
     effectiveEffort,
     choiceForLevel,
     modelName,
     startingEffort,
-  } from './modelEffort';
+  } from './ui/modelEffort';
   import {
     isPersonaSelectionBlocked,
     resolvedPersonaEffort,
     resolvedPersonaModel,
     syncResolvedPersonaRow,
-  } from './newSessionPersona';
-  import { dismissal, fitted, keepFocus } from './popover';
-  import { sessions } from './sessions.svelte';
+  } from './sessions/newSessionPersona';
+  import { dismissal, fitted, keepFocus } from './ui/popover';
+  import { sessions } from './sessions/sessions.svelte';
 
   // Starting a session as three cards, one question each: where, which
   // model, what to do. The trail along the top says what was picked and

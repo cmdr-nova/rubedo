@@ -2,7 +2,7 @@
   import SettingsPanel from './SettingsPanel.svelte';
   import SettingsPane from './SettingsPane.svelte';
   import { copyText } from '../api';
-  import { notifications } from '../notifications.svelte';
+  import { notifications } from '../sessions/notifications.svelte';
   import {
     ACCENTS,
     DEFAULTS,
@@ -18,8 +18,8 @@
     type Mode,
     type Palette,
     type Theme,
-  } from '../prefs.svelte';
-  import { SIZE_MAX, SIZE_MIN, TEXT_DEFAULTS } from '../type';
+  } from '../ui/prefs.svelte';
+  import { SIZE_MAX, SIZE_MIN, TEXT_DEFAULTS } from '../ui/type';
 
   import { chatName } from './chat-name.svelte';
   let draftName = $state<string | null>(null);

@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { describe, showTarget, targetAt } from '../anchors';
-  import type { NoteWindow, WindowProps } from '../board.svelte';
-  import { windowBoard } from '../boards.svelte';
-  import { sendable, sendNotes, windowName } from '../notes';
-  import { tying } from '../tie.svelte';
+  import { describe, showTarget, targetAt } from '../sessions/anchors';
+  import type { NoteWindow, WindowProps } from '../board/board.svelte';
+  import { windowBoard } from '../board/boards.svelte';
+  import { sendable, sendNotes, windowName } from '../sessions/notes';
+  import { tying } from '../runtime/tie.svelte';
 
   // A note on the canvas. Drag its top edge to move it; drag the tie from
   // its corner onto a window, a message, a block or the selected text in a

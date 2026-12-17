@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { dismissal, fitted } from './popover';
+  import { dismissal, fitted } from './ui/popover';
 
   // A row of controls that folds behind one button when it does not fit in
   // `room` with `keep` to spare. The row never shrinks, so its width is what

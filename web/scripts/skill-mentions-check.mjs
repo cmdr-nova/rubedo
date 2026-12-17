@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline';
 process.removeAllListeners('warning');
 const source = stripTypeScriptTypes(
   await readFile(
-    new URL('../src/lib/skill-mentions.ts', import.meta.url),
+    new URL('../src/lib/chat/skill-mentions.ts', import.meta.url),
     'utf8',
   ),
   { mode: 'transform' },

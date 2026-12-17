@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { Session } from '../api';
-  import { stateOf, watchFamily } from '../agents';
+  import { stateOf, watchFamily } from '../sessions/agents';
   import {
     BAR,
     CARD,
@@ -12,11 +12,11 @@
     shapeOf,
     withoutInactive,
     type Placed,
-  } from '../agentTree';
-  import { boards } from '../boards.svelte';
-  import { busy } from '../live.svelte';
+  } from '../transcript/agentTree';
+  import { boards } from '../board/boards.svelte';
+  import { busy } from '../transcript/live.svelte';
   import LiveFace from '../LiveFace.svelte';
-  import { pixels, zoomFactor } from '../wheel';
+  import { pixels, zoomFactor } from '../ui/wheel';
 
   // One family as a tree: active branches growing right, closed folds and
   // finished branches balanced left, with closed leaf sets folded per parent

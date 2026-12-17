@@ -5,8 +5,9 @@ artifacts, and extension resources. These files and scripts implement the
 client:
 
 - [`src/App.svelte`](src/App.svelte) owns the application view.
-- [`api.ts`](src/lib/api.ts) calls the same-origin `/api` proxy.
-- [`stream.ts`](src/lib/stream.ts) follows session events.
+- [`api/client.ts`](src/lib/api/client.ts) and the domain modules under
+  [`api/index.ts`](src/lib/api/index.ts) call the same-origin `/api` proxy.
+- [`stream.ts`](src/lib/api/stream.ts) follows session events.
 - [`albedo web`](../cli/internal/webui/server.go) serves the built client and
   forwards requests to the daemon.
 - [`package.json`](package.json) defines `npm --prefix web run build` and

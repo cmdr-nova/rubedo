@@ -8,7 +8,7 @@
     option,
     redo,
     shortcut,
-  } from './keys';
+  } from './ui/keys';
 
   // Every key the board answers, grouped, for `?`: the palette lists the
   // commands with their keys too, the canvas's view bar its gestures. Keep

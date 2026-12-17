@@ -1,5 +1,10 @@
 <script lang="ts">
-  import { limitMark, markMask, modelMark, providerMark } from './usageIcons';
+  import {
+    limitMark,
+    markMask,
+    modelMark,
+    providerMark,
+  } from './usage/usageIcons';
 
   // A model's or an account's mark, from the usage screens only: 16 px at the
   // base text size, growing with it (`--mark-size`, which a parent's centring

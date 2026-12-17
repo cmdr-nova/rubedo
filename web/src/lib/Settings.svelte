@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { paired } from './mode';
+  import { paired } from './pairing/mode';
   import { onMount } from 'svelte';
   import {
     extensionChoices,
@@ -16,18 +16,18 @@
   import SettingsIcon from './settings/SettingsIcon.svelte';
   import ExtensionIcon from './settings/ExtensionIcon.svelte';
   import ExtensionSwitch from './settings/ExtensionSwitch.svelte';
-  import { forgetPairing } from './pairing-key';
+  import { forgetPairing } from './pairing/pairing-key';
   import PairingSettings from './settings/PairingSettings.svelte';
   import BrowserSettings from './settings/BrowserSettings.svelte';
   import AccountsSettings from './settings/AccountsSettings.svelte';
   import ConfigurationSettings from './settings/ConfigurationSettings.svelte';
   import ToolSignIns from './settings/ToolSignIns.svelte';
   import { mcp } from './settings/mcp.svelte';
-  import { settingsNav } from './settingsNav.svelte';
+  import { settingsNav } from './settings/settingsNav.svelte';
   import ExtensionsView from './views/ExtensionsView.svelte';
   import PersonasSettings from './settings/PersonasSettings.svelte';
   import PersonaSessionSwitch from './settings/PersonaSessionSwitch.svelte';
-  import { sessions } from './sessions.svelte';
+  import { sessions } from './sessions/sessions.svelte';
 
   let {
     onclose,

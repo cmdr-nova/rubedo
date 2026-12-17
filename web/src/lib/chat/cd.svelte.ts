@@ -10,7 +10,7 @@ import {
   type TransferPreflight,
   type TransferRunsThere,
 } from '../api';
-import { bareHost, splitHost } from '../folderQuery';
+import { bareHost, splitHost } from './folderQuery';
 
 // The one question a /cd to another host's folder asks (cli/internal/tui
 // cd_question.go and cd_move.go): yes moves the whole session to that

@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { serviceEnabled } from './services.svelte';
+  import { serviceEnabled } from './runtime/services.svelte';
   const enabled = $derived(serviceEnabled('skills'));
   import { listSkillLoads, type SkillLoadSummary } from './api';
-  import { ago } from './format';
+  import { ago } from './ui/format';
   import MenuButton from './MenuButton.svelte';
 
   // The skills a session loaded, by its model or by a slash command: a book

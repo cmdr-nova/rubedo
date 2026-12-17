@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { Board } from '../board.svelte';
+  import type { Board } from '../board/board.svelte';
   import Gesture, { drawn } from '../Gesture.svelte';
-  import { canvasKeys } from '../keys';
+  import { canvasKeys } from '../ui/keys';
   import ExpandIcon from './ExpandIcon.svelte';
   import { canvasOf, type Canvas } from './tree';
 

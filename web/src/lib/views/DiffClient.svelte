@@ -8,7 +8,7 @@
     type CheckoutChanges,
     type HistoryEntry,
   } from '../api';
-  import { namer } from '../burst';
+  import { namer } from '../transcript/burst';
   import {
     FILE_CHANGE,
     fromCheckout,
@@ -16,13 +16,13 @@
     partChange,
     type ChangedFile,
     type Scope,
-  } from '../changeset';
-  import { busy } from '../live.svelte';
-  import { prefs } from '../prefs.svelte';
-  import { readTurn, turnChanges } from '../review';
-  import { sessions } from '../sessions.svelte';
+  } from '../transcript/changeset';
+  import { busy } from '../transcript/live.svelte';
+  import { prefs } from '../ui/prefs.svelte';
+  import { readTurn, turnChanges } from '../transcript/review';
+  import { sessions } from '../sessions/sessions.svelte';
   import FileTree from './FileTree.svelte';
-  import { lazy } from '../lazy';
+  import { lazy } from '../ui/lazy';
 
   // The highlighter is large; it loads with the first diff.
   const DiffView = import('./DiffView.svelte').then((module) => module.default);

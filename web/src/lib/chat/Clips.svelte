@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Picture } from '../transcript.svelte';
+  import type { Picture } from '../transcript/transcript.svelte';
   import { clipKind } from './attachments';
   import { daemonMedia, mediaUrl } from './media';
 

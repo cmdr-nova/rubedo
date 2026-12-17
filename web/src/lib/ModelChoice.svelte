@@ -8,7 +8,7 @@
     type Model,
     type Profile,
   } from './api';
-  import { shortCount } from './context';
+  import { shortCount } from './transcript/context';
   import {
     compareRank,
     matchFields,
@@ -16,9 +16,9 @@
     searchWords,
     splitSegments,
     type MatchRank,
-  } from './format';
+  } from './ui/format';
   import EffortBar from './EffortBar.svelte';
-  import { modelName, startingEffort } from './modelEffort';
+  import { modelName, startingEffort } from './ui/modelEffort';
   import SearchCard from './SearchCard.svelte';
   import ProviderIcon, { iconFor } from './settings/ProviderIcon.svelte';
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { serviceEnabled } from './services.svelte';
+  import { serviceEnabled } from './runtime/services.svelte';
   const enabled = $derived(serviceEnabled('browser'));
   import { listBrowsers } from './api';
   import {
@@ -8,9 +8,9 @@
     targetLabel,
     type BrowserHandle,
     type Target,
-  } from './browser-view';
-  import { browserPresence, probeTabs } from './browsers.svelte';
-  import { ago } from './format';
+  } from './runtime/browser-view';
+  import { browserPresence, probeTabs } from './runtime/browsers.svelte';
+  import { ago } from './ui/format';
   import MenuButton from './MenuButton.svelte';
 
   // The agent's browsers and their tabs, listed before a browser window opens,

@@ -1,6 +1,6 @@
 import type { Component } from 'svelte';
-import type { Window, WindowProps, WindowType } from '../board.svelte';
-import { lazy } from '../lazy';
+import type { Window, WindowProps, WindowType } from '../board/board.svelte';
+import { lazy } from '../ui/lazy';
 
 /** The windows a page has from the start; WindowSlot imports them directly. */
 export type Eager = 'session' | 'note' | 'chip';

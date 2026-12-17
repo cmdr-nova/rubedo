@@ -26,17 +26,17 @@
     targetLines,
     textRange,
     textTarget,
-  } from './anchors';
+  } from './sessions/anchors';
   import {
     chipForWindow,
     slotOf,
     type Board,
     type NoteWindow,
     type Target,
-  } from './board.svelte';
-  import { selection, tying } from './tie.svelte';
+  } from './board/board.svelte';
+  import { selection, tying } from './runtime/tie.svelte';
   import ConnectorClip from './ConnectorClip.svelte';
-  import { connectorOcclusion } from './connectorOcclusion';
+  import { connectorOcclusion } from './board/connectorOcclusion';
 
   // The lines from notes to what they are about. Targets live inside windows
   // that scroll and redraw on their own, so the lines are measured in screen

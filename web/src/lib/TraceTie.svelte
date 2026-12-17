@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { traceLink } from './tracelink.svelte';
+  import { traceLink } from './transcript/tracelink.svelte';
   import ConnectorClip from './ConnectorClip.svelte';
-  import { connectorOcclusion } from './connectorOcclusion';
+  import { connectorOcclusion } from './board/connectorOcclusion';
 
   // The line between a tool call's bar in a trace and the call in its chat,
   // while either is under the pointer. Both live in windows that scroll and

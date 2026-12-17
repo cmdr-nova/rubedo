@@ -7,7 +7,7 @@
     effectiveEffort,
     profileOverride,
     choiceForLevel,
-  } from './modelEffort';
+  } from './ui/modelEffort';
 
   let {
     efforts,

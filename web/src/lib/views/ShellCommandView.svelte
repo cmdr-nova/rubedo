@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { copyText, stopShellCommand, type ShellCommand } from '../api';
-  import { ShellOutput } from '../shell-commands.svelte';
+  import { ShellOutput } from '../runtime/shell-commands.svelte';
 
   let {
     sessionId,

@@ -3,7 +3,7 @@
 The daemon activates a skill named `$name` in prose
 (packages/albedo_sdk/src/albedo_sdk/skills/mentions.gleam). The TUI
 (cli/internal/tui/skill_mentions.go) and the web client
-(web/src/lib/skill-mentions.ts) each re-implement where a `$` starts a
+(web/src/lib/chat/skill-mentions.ts) each re-implement where a `$` starts a
 mention, to offer completion while it is typed. A composer that disagrees
 offers a name the daemon then ignores, or offers none where it would load one.
 The three are different languages, and Go counts runes where TypeScript counts

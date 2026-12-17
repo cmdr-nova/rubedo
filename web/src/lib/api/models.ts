@@ -1,0 +1,305 @@
+import type { components } from '../api.gen';
+import {
+  apiClient,
+  observeSettingsRevisions,
+  onCatalogInvalidated,
+  requestRaw,
+  unwrap,
+  type Page,
+} from './client';
+import type { PromptSet, SessionConfigPatch } from './sessions';
+
+/** A provider profile: an account and endpoint, with the model and effort a new session starts on. */
+export type Profile = Pick<
+  components['schemas']['ProviderProfile'],
+  'extension' | 'endpoint' | 'model' | 'effort'
+> & { id: string };
+
+const CATALOG_TTL_MS = 10_000;
+let providersRevision = '';
+type ProfilesResult = { fallback: string | null; profiles: Profile[] };
+let cachedProfiles: { value: ProfilesResult; at: number } | null = null;
+let inflightProfiles: Promise<ProfilesResult> | null = null;
+const cachedModels = new Map<string, { value: Model[]; at: number }>();
+const inflightModels = new Map<string, Promise<Model[]>>();
+
+function clearCatalogCache() {
+  cachedProfiles = null;
+  cachedModels.clear();
+}
+
+onCatalogInvalidated(clearCatalogCache);
+observeSettingsRevisions((group, etag) => {
+  if (group === 'providers' && etag !== providersRevision) {
+    providersRevision = etag;
+    clearCatalogCache();
+  }
+});
+
+function modelCacheKey(profile: string, sessionId?: string, initial = false) {
+  return JSON.stringify([profile, sessionId ?? '', initial]);
+}
+
+/** Last read profile list when already fetched, for painting pickers without a spinner. */
+export function peekProfiles(): ProfilesResult | null {
+  return cachedProfiles?.value ?? null;
+}
+
+/** Last read model catalogue for `profile` when already fetched. */
+export function peekModels(
+  profile: string,
+  sessionId?: string,
+  initial = false,
+): Model[] | null {
+  return (
+    cachedModels.get(modelCacheKey(profile, sessionId, initial))?.value ?? null
+  );
+}
+
+export function profiles(): Promise<ProfilesResult> {
+  if (cachedProfiles && Date.now() - cachedProfiles.at < CATALOG_TTL_MS)
+    return Promise.resolve(cachedProfiles.value);
+  if (inflightProfiles) return inflightProfiles;
+  inflightProfiles = apiClient
+    .GET('/settings/providers')
+    .then(unwrap)
+    .then((providers) => {
+      const list = Object.entries(providers.profiles).map(([id, profile]) => ({
+        ...profile,
+        id,
+      }));
+      const result: ProfilesResult = {
+        fallback: providers.default_profile,
+        profiles: list.sort((a, b) => a.id.localeCompare(b.id)),
+      };
+      cachedProfiles = { value: result, at: Date.now() };
+      return result;
+    })
+    .finally(() => {
+      inflightProfiles = null;
+    });
+  return inflightProfiles;
+}
+
+export type Model = components['schemas']['Model'];
+
+/** A profile's whole catalogue, every page of it. */
+export function models(
+  profile: string,
+  sessionId?: string,
+  initial = false,
+): Promise<Model[]> {
+  const key = modelCacheKey(profile, sessionId, initial);
+  const cached = cachedModels.get(key);
+  if (cached && Date.now() - cached.at < CATALOG_TTL_MS)
+    return Promise.resolve(cached.value);
+  const pending = inflightModels.get(key);
+  if (pending) return pending;
+  const load = (async () => {
+    const items: Model[] = [];
+    let next: string | null = null;
+    do {
+      const page = unwrap(
+        await apiClient.GET('/models', {
+          params: {
+            query: {
+              provider_profile: profile,
+              ...(sessionId ? { session: sessionId } : {}),
+              ...(initial ? { initial: 'true' as const } : {}),
+              ...(next ? { next } : {}),
+            },
+          },
+        }),
+      ) as Page<Model>;
+      items.push(...page.items);
+      next = page.next;
+    } while (next);
+    cachedModels.set(key, { value: items, at: Date.now() });
+    return items;
+  })().finally(() => {
+    inflightModels.delete(key);
+  });
+  inflightModels.set(key, load);
+  return load;
+}
+
+/** The models an extension offers before any profile uses it, as the TUI's new-profile flow lists them. */
+export async function providerModels(
+  extension: string,
+  endpoint?: string,
+): Promise<Model[]> {
+  const items: Model[] = [];
+  let next: string | null = null;
+  do {
+    const page = unwrap(
+      await apiClient.GET('/models', {
+        params: {
+          query: {
+            provider: extension,
+            ...(endpoint ? { endpoint } : {}),
+            ...(next ? { next } : {}),
+          },
+        },
+      }),
+    ) as Page<Model>;
+    items.push(...page.items);
+    next = page.next;
+  } while (next);
+  return items;
+}
+
+export type Persona = components['schemas']['PersonaMetadata'];
+export type PersonaCompaction =
+  components['schemas']['PersonaCompactionPolicy'];
+export type PersonaDetail = components['schemas']['PersonaDefinition'];
+export type PersonaWrite = components['schemas']['PersonaWrite'];
+export type PersonaReloadResult = components['schemas']['PersonaReloadResult'];
+
+/** Bind a loaded catalog definition to an immutable, generic prompt value. */
+export function promptsForPersona(persona: PersonaDetail): PromptSet {
+  return {
+    system: persona.instructions.trim() ? persona.instructions : null,
+    compaction: persona.compaction ?? null,
+    sources: [
+      {
+        name: persona.name,
+        path: persona.source,
+        workspace: persona.workspace,
+        id: persona.id,
+        revision: persona.revision,
+      },
+    ],
+  };
+}
+
+/** Map opt-in catalog defaults without guessing a profile for legacy model IDs. */
+export function defaultsForPersona(
+  persona: Pick<PersonaDetail, 'model' | 'effort'>,
+): Pick<SessionConfigPatch, 'provider_profile' | 'model' | 'effort'> {
+  const defaults: Pick<
+    SessionConfigPatch,
+    'provider_profile' | 'model' | 'effort'
+  > = {};
+  if (persona.model) {
+    const slash = persona.model.indexOf('/');
+    if (slash > 0) {
+      defaults.provider_profile = persona.model.slice(0, slash);
+      defaults.model = persona.model.slice(slash + 1);
+    } else {
+      defaults.model = persona.model;
+    }
+  }
+  if (persona.effort != null) defaults.effort = persona.effort;
+  return defaults;
+}
+
+export async function personas(workspace: string): Promise<Persona[]> {
+  const { data } = await requestRaw<{ items: Persona[] }>(
+    'GET',
+    '/extensions/personas/items',
+    { query: { workspace } },
+  );
+  return data.items;
+}
+
+export async function personaWithEtag(
+  workspace: string,
+  id: string,
+): Promise<{ value: PersonaDetail; etag: string }> {
+  const { data, response } = await requestRaw<PersonaDetail>(
+    'GET',
+    `/extensions/personas/items/${encodeURIComponent(id)}`,
+    { query: { workspace } },
+  );
+  const etag = response.headers.get('etag');
+  if (!etag) throw new Error('Persona response did not include an ETag');
+  return { value: data, etag };
+}
+
+export async function savePersona(
+  workspace: string,
+  id: string,
+  payload: Omit<PersonaWrite, 'workspace'>,
+  etag?: string,
+): Promise<PersonaDetail> {
+  const { data } = await requestRaw<PersonaDetail>(
+    'PUT',
+    `/extensions/personas/items/${encodeURIComponent(id)}`,
+    {
+      body: { ...payload, workspace },
+      headers: etag ? { 'if-match': etag } : { 'if-none-match': '*' },
+    },
+  );
+  return data;
+}
+
+export async function previewPersona(
+  workspace: string,
+  id: string,
+  payload: Omit<PersonaWrite, 'workspace'>,
+  etag?: string,
+): Promise<{ instructions: string }> {
+  const { data } = await requestRaw<{ instructions: string }>(
+    'POST',
+    `/extensions/personas/items/${encodeURIComponent(id)}/preview`,
+    {
+      body: { ...payload, workspace },
+      headers: etag ? { 'if-match': etag } : undefined,
+    },
+  );
+  return data;
+}
+
+export async function reloadPersonas(
+  workspace: string,
+): Promise<PersonaReloadResult> {
+  const { data } = await requestRaw<PersonaReloadResult>(
+    'POST',
+    '/extensions/personas/reload',
+    { body: { workspace } },
+  );
+  return data;
+}
+
+export async function importPersona(
+  workspace: string,
+  path: string,
+  etag?: string,
+): Promise<PersonaDetail> {
+  const { data } = await requestRaw<PersonaDetail>(
+    'POST',
+    '/extensions/personas/import',
+    {
+      body: { workspace, path },
+      headers: etag ? { 'if-match': etag } : { 'if-none-match': '*' },
+    },
+  );
+  return data;
+}
+
+export async function exportPersona(
+  workspace: string,
+  id: string,
+): Promise<components['schemas']['PersonaExport']> {
+  const { data } = await requestRaw<components['schemas']['PersonaExport']>(
+    'GET',
+    `/extensions/personas/items/${encodeURIComponent(id)}/export`,
+    { query: { workspace } },
+  );
+  return data;
+}
+
+export async function archivePersona(
+  workspace: string,
+  id: string,
+  etag: string,
+): Promise<void> {
+  await requestRaw<void>(
+    'DELETE',
+    `/extensions/personas/items/${encodeURIComponent(id)}`,
+    {
+      query: { workspace },
+      headers: { 'if-match': etag },
+    },
+  );
+}

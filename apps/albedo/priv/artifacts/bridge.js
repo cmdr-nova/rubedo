@@ -458,7 +458,7 @@
       height: rect.height,
     };
   }
-  // A passage as the window keeps it (web/src/lib/quote.ts): its words, and
+  // A passage as the window keeps it (web/src/lib/ui/quote.ts): its words, and
   // a little of the text either side, inside the element that holds it.
   function passageOf(scope, range) {
     var before = document.createRange();

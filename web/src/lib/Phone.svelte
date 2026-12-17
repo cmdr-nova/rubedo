@@ -1,11 +1,11 @@
 <script lang="ts">
   import Chat from './chat/Chat.svelte';
-  import { layout } from './layout.svelte';
+  import { layout } from './ui/layout.svelte';
   import SessionPicker from './SessionPicker.svelte';
-  import { sessions } from './sessions.svelte';
+  import { sessions } from './sessions/sessions.svelte';
   import { mcp } from './settings/mcp.svelte';
-  import { notifications } from './notifications.svelte';
-  import { needOf } from './triage';
+  import { notifications } from './sessions/notifications.svelte';
+  import { needOf } from './sessions/triage';
 
   // The client on a narrow screen: the session list, or one session's chat
   // filling the screen. A review opens inside the chat.

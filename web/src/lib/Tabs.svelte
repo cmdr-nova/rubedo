@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { boardJumpKey } from './keys';
-  import { boards } from './boards.svelte';
-  import { notifications } from './notifications.svelte';
+  import { boardJumpKey } from './ui/keys';
+  import { boards } from './board/boards.svelte';
+  import { notifications } from './sessions/notifications.svelte';
 
   let dragging = $state<string | null>(null);
 

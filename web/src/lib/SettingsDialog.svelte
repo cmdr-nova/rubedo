@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import Settings from './Settings.svelte';
-  import { keepFocus } from './popover';
+  import { keepFocus } from './ui/popover';
 
   let { onclose }: { onclose: () => void } = $props();
   let dialog = $state<HTMLDialogElement>();

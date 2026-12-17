@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { Job } from '../api';
-  import type { TerminalWindow, WindowProps } from '../board.svelte';
-  import { headline } from '../jobs.svelte';
-  import { sessions } from '../sessions.svelte';
+  import type { TerminalWindow, WindowProps } from '../board/board.svelte';
+  import { headline } from '../runtime/jobs.svelte';
+  import { sessions } from '../sessions/sessions.svelte';
   import TerminalView from '../views/TerminalView.svelte';
   import WindowFrame from './WindowFrame.svelte';
 

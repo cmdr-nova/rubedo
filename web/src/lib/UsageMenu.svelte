@@ -1,6 +1,6 @@
 <script lang="ts">
   import LimitRows from './LimitRows.svelte';
-  import { dismissal, keepFocus } from './popover';
+  import { dismissal, keepFocus } from './ui/popover';
   import {
     USAGE_COPY,
     countText,
@@ -11,8 +11,8 @@
     sinceText,
     troubled,
     usageNote,
-  } from './usage';
-  import { pokeUsage, watchUsage, type Reading } from './usageWatch';
+  } from './usage/usage';
+  import { pokeUsage, watchUsage, type Reading } from './usage/usageWatch';
 
   // The top bar's usage pane (robot-docs/web.md): a click elsewhere or Escape
   // closes it, and the focus goes back to the button that opened it. Today's

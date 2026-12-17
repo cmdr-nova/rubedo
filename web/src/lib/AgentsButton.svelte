@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { Session } from './api';
-  import { pokeFamily, stateOf, watchFamily } from './agents';
-  import { descendants, ranksOf } from './agentTree';
-  import { ago } from './format';
+  import { pokeFamily, stateOf, watchFamily } from './sessions/agents';
+  import { descendants, ranksOf } from './transcript/agentTree';
+  import { ago } from './ui/format';
   import MenuButton from './MenuButton.svelte';
 
   // The agents a session started, below the one the window shows: a branching

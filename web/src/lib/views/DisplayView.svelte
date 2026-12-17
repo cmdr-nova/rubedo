@@ -1,12 +1,12 @@
 <script lang="ts">
   import { File, type SelectedLineRange } from '@pierre/diffs';
   import { untrack } from 'svelte';
-  import { diffKey, diffs } from '../anchors';
+  import { diffKey, diffs } from '../sessions/anchors';
   import { copyText, readContentBatch } from '../api';
-  import { oneLine, type Trace } from '../burst';
+  import { oneLine, type Trace } from '../transcript/burst';
   import Markdown from '../chat/Markdown.svelte';
-  import { parseDisplay, type DisplayMode } from '../display';
-  import { prefs } from '../prefs.svelte';
+  import { parseDisplay, type DisplayMode } from '../transcript/display';
+  import { prefs } from '../ui/prefs.svelte';
   import DiffView from './DiffView.svelte';
 
   // Generic display viewer: shows one `display()` activity from a cell's trace

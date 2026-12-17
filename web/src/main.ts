@@ -1,9 +1,9 @@
 import { mount, type Component } from 'svelte';
-import { carryInvitation, takeInvitation } from './lib/invitation';
+import { carryInvitation, takeInvitation } from './lib/pairing/invitation';
 import '@xyflow/svelte/dist/base.css';
 import './app.css';
-import { paired } from './lib/mode';
-import { load, optional, showStartupError } from './lib/startup';
+import { paired } from './lib/pairing/mode';
+import { load, optional, showStartupError } from './lib/pairing/startup';
 
 // Remove the one-time credential before loading the paired connection code.
 if (paired) carryInvitation(takeInvitation());
@@ -19,7 +19,7 @@ const params = new URLSearchParams(location.search);
 // The trace's listeners go first, to see what the ones below stop.
 if (params.has('input-trace'))
   await optional(async () => {
-    const { traceSecondaryClick } = await import('./lib/menu-trace');
+    const { traceSecondaryClick } = await import('./lib/ui/menu-trace');
     traceSecondaryClick(
       new URL(import.meta.url).pathname.split('/').pop() ?? 'dev',
     );
@@ -83,7 +83,10 @@ else showStartupError(target);
 async function gatewayRoute(): Promise<Component> {
   if (params.has('pop')) {
     const [{ popup }, { default: Popout }] = await load('app', () =>
-      Promise.all([import('./lib/popouts.svelte'), import('./Popout.svelte')]),
+      Promise.all([
+        import('./lib/board/popouts.svelte'),
+        import('./Popout.svelte'),
+      ]),
     );
     // An address that names no pane opens the workspace, as it always has.
     if (popup) return Popout;

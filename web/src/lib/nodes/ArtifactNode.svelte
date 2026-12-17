@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { paired } from '../mode';
+  import { paired } from '../pairing/mode';
   import { frameUrl, latestFrameUrl } from '../api';
-  import { artifacts } from '../artifacts.svelte';
-  import type { ArtifactWindow, WindowProps } from '../board.svelte';
-  import { boards } from '../boards.svelte';
-  import { ago } from '../format';
+  import { artifacts } from '../runtime/artifacts.svelte';
+  import type { ArtifactWindow, WindowProps } from '../board/board.svelte';
+  import { boards } from '../board/boards.svelte';
+  import { ago } from '../ui/format';
   import MenuButton from '../MenuButton.svelte';
   import ArtifactView from '../views/ArtifactView.svelte';
   import WindowFrame from './WindowFrame.svelte';

@@ -5,11 +5,15 @@
   import { WebLinksAddon } from '@xterm/addon-web-links';
   import { WebglAddon } from '@xterm/addon-webgl';
   import '@xterm/xterm/css/xterm.css';
-  import { windowBoard } from '../boards.svelte';
-  import { PtyClient, type TerminalReady } from '../terminals.svelte';
-  import { prefs } from '../prefs.svelte';
-  import { option } from '../keys';
-  import { MINIMUM_CONTRAST, terminalColors, toHex } from '../terminal-theme';
+  import { windowBoard } from '../board/boards.svelte';
+  import { PtyClient, type TerminalReady } from '../runtime/terminals.svelte';
+  import { prefs } from '../ui/prefs.svelte';
+  import { option } from '../ui/keys';
+  import {
+    MINIMUM_CONTRAST,
+    terminalColors,
+    toHex,
+  } from '../runtime/terminal-theme';
 
   let {
     terminalId,

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { FilterChip } from './session-filter';
+  import type { FilterChip } from './api/session-filter';
 
   let {
     chips,

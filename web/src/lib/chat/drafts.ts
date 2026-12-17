@@ -158,7 +158,17 @@ export class Draft {
   /** Focuses the editor while its composer is mounted. */
   focus: (() => void) | null = null;
   focused: (() => boolean) | null = null;
-  focusRequested = false;
+  #focusRequested = false;
+
+  requestFocus() {
+    this.#focusRequested = true;
+  }
+
+  consumeFocusRequest(): boolean {
+    if (!this.#focusRequested) return false;
+    this.#focusRequested = false;
+    return true;
+  }
 
   /**
    * Appends cancelled messages after what is typed, each a paragraph, their

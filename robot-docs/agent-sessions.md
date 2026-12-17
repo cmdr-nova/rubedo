@@ -71,7 +71,7 @@ Clients sort working agents before idle, then closed, ordered by most recent
 descendant activity so active children bring parent branches to the top of the
 list. Ties break by creation time and ID. Keep
 [TUI ordering](../cli/internal/tui/agents/order.go) and
-[web ordering](../web/src/lib/agentTree.ts) aligned.
+[web ordering](../web/src/lib/transcript/agentTree.ts) aligned.
 
 ## Deletion boundary
 

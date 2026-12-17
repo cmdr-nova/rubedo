@@ -1,22 +1,22 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { type PairedBrowser } from '../api';
-  import { computerID } from '../invitation';
-  import { paired } from '../mode';
-  import type { QrCode } from '../qr';
+  import { computerID } from '../pairing/invitation';
+  import { paired } from '../pairing/mode';
+  import type { QrCode } from '../pairing/qr';
   import {
     pairingKey,
     settleSignerRelay,
     stageSignerRelay,
-  } from '../pairing-key';
+  } from '../pairing/pairing-key';
   import {
     adoptConnection,
     proveRelay,
     recheckMove,
     settleMove,
     type Proof,
-  } from '../iroh-transport';
-  import { onApiReconnect } from '../transport';
+  } from '../pairing/iroh-transport';
+  import { onApiReconnect } from '../api/transport';
   import {
     nameFits,
     relayChange,
@@ -73,7 +73,7 @@
   // The encoder loads only once an invitation needs its code. A code shows
   // only beside the link it was drawn from, so a replaced, used, or expired
   // invitation takes its code with it.
-  let encoder: Promise<typeof import('../qr')> | undefined;
+  let encoder: Promise<typeof import('../pairing/qr')> | undefined;
   let drawn = $state<{ link: string; code: QrCode }>();
   const qr = $derived(
     drawn && drawn.link === settings.invitation?.link ? drawn.code : undefined,
@@ -82,7 +82,7 @@
     const link = settings.invitation?.link;
     if (!link) return;
     let current = true;
-    encoder ??= import('../qr');
+    encoder ??= import('../pairing/qr');
     encoder.then(
       ({ qrCode }) => {
         const code = qrCode(link);

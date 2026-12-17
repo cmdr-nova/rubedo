@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { paired } from '../mode';
+  import { paired } from '../pairing/mode';
   import type { Snippet } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
-  import { WINDOW_ZOOM } from '../board.svelte';
-  import { windowBoard } from '../boards.svelte';
-  import { option } from '../keys';
-  import { layout } from '../layout.svelte';
-  import { popOut, popup } from '../popouts.svelte';
-  import { prefs } from '../prefs.svelte';
+  import { WINDOW_ZOOM } from '../board/board.svelte';
+  import { windowBoard } from '../board/boards.svelte';
+  import { option } from '../ui/keys';
+  import { layout } from '../ui/layout.svelte';
+  import { popOut, popup } from '../board/popouts.svelte';
+  import { prefs } from '../ui/prefs.svelte';
   import ExpandIcon from '../tiles/ExpandIcon.svelte';
   import Menu from '../Menu.svelte';
 

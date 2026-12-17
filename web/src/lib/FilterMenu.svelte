@@ -1,7 +1,7 @@
 <script lang="ts">
   import Menu from './Menu.svelte';
-  import type { FilterInput } from './filter-input.svelte';
-  import { FILTER_SUGGESTIONS } from './session-filter';
+  import type { FilterInput } from './sessions/filter-input.svelte';
+  import { FILTER_SUGGESTIONS } from './api/session-filter';
 
   let {
     filter,

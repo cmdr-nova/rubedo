@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { Board } from '../board.svelte';
+  import type { Board } from '../board/board.svelte';
   import TileView from './TileView.svelte';
-  import { measureGutter, trackResize } from './resize-grab';
+  import { measureGutter, trackResize } from '../board/resize-grab';
   import { planGutter } from './resize';
   import type { Split } from './tree';
 

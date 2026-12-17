@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { PtyWindow, WindowProps } from '../board.svelte';
-  import type { TerminalReady } from '../terminals.svelte';
-  import { place } from '../format';
+  import type { PtyWindow, WindowProps } from '../board/board.svelte';
+  import type { TerminalReady } from '../runtime/terminals.svelte';
+  import { place } from '../ui/format';
   import { shells, windowTitle } from '../tiles/title';
   import PtyView from '../views/PtyView.svelte';
   import WindowFrame from './WindowFrame.svelte';

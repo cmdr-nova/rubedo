@@ -645,7 +645,7 @@ API key), and then never again. Sending records the ID in the `ui` group's
 it back in the composer and records nothing. The terminal holds the message in
 [`terms.go`](../cli/internal/tui/terms.go) and
 [`app_terms.go`](../cli/internal/tui/app_terms.go), and the web client uses
-[`terms.svelte.ts`](../web/src/lib/terms.svelte.ts) and
+[`terms.svelte.ts`](../web/src/lib/runtime/terms.svelte.ts) and
 [`TermsDialog.svelte`](../web/src/lib/TermsDialog.svelte). Messages sent by
 agents, schedules, or other non-human callers are never held.
 

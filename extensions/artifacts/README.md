@@ -61,7 +61,7 @@ and no daemon access.
 ### Gateways and message rate limits
 
 - **Message rate limit.** `albedo.send(text)` posts to chat as the user.
-  [`PageHost`](../../web/src/lib/artifacts.svelte.ts) (beside chat) and
+  [`PageHost`](../../web/src/lib/runtime/artifacts.svelte.ts) (beside chat) and
   [`message.go`](../../cli/internal/webui/message.go) (standalone tab
   `.albedo/message`) each enforce five messages per minute from
   [`artifact-message-limit.json`](../../test/fixtures/artifact-message-limit.json).

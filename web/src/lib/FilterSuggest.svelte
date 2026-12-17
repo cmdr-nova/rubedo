@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { fitted } from './popover';
-  import type { FilterSuggestion } from './session-filter';
+  import { fitted } from './ui/popover';
+  import type { FilterSuggestion } from './api/session-filter';
 
   let {
     items,

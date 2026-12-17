@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { HistoryEntry } from '../api';
-  import { highlightCode, type HighlightedToken } from '../markdown';
-  import { jsonField, type Transcript } from '../transcript.svelte';
-  import { traceLink } from '../tracelink.svelte';
+  import { highlightCode, type HighlightedToken } from '../ui/markdown';
+  import { jsonField, type Transcript } from '../transcript/transcript.svelte';
+  import { traceLink } from '../transcript/tracelink.svelte';
 
   // One tool call in a turn's steps: a line naming what ran, opening to the
   // code and what came back. Full content is fetched on opening.

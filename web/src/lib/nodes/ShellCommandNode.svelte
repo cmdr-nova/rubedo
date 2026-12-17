@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ShellCommand } from '../api';
-  import type { ShellCommandWindow, WindowProps } from '../board.svelte';
-  import { headline } from '../jobs.svelte';
+  import type { ShellCommandWindow, WindowProps } from '../board/board.svelte';
+  import { headline } from '../runtime/jobs.svelte';
   import ShellCommandView from '../views/ShellCommandView.svelte';
   import WindowFrame from './WindowFrame.svelte';
 

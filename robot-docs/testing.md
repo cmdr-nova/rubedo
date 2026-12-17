@@ -438,9 +438,9 @@ unit workflow sets `GOTMPDIR` to `/workspace` so Go builds use disk space while
 daemon tests use the shared memory filesystem.
 
 Do not let a test start background work that it does not check. For example,
-[dev-proxy.test.mjs](../web/scripts/dev-proxy.test.mjs) loads only the server
-options from `vite.config.ts`. Loading the config's plugins makes Vite
-pre-bundle the client's dependencies when its server starts, and CI's fresh
+[dev-proxy.test.mjs](../web/scripts/tests/tooling/dev-proxy.test.mjs) loads only
+the server options from `vite.config.ts`. Loading the config's plugins makes
+Vite pre-bundle the client's dependencies when its server starts, and CI's fresh
 `node_modules` has no cache for that work.
 
 A test may signal only processes it can identify as its own, such as a PID it
