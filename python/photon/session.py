@@ -102,6 +102,15 @@ class PendingLink:
             and not msg.text(74)
         )
 
+    def combine(self, msg: Message, caption: Incoming) -> Incoming | None:
+        if not self.matches(msg):
+            return None
+        return Incoming(
+            guid=caption["guid"],
+            text=self.message["text"] + "\n" + caption["text"],
+            images=caption["images"],
+        )
+
 
 class Session:
     def __init__(self, client: Client, chat: str, limits: dict[str, int]) -> None:
@@ -129,9 +138,8 @@ class Session:
                 return  # Keep the durable checkpoint before the pending link.
             link = self.link
             self.link = None
-            if link.matches(msg):
-                text["text"] = link.message["text"] + "\n" + text["text"]
-                await self.publish(seq, text)
+            if (combined := link.combine(msg, text)) is not None:
+                await self.publish(seq, combined)
                 return
             await self.publish(link.sequence, link.message)
         if (
@@ -240,6 +248,29 @@ class Session:
             else:
                 raise ValueError("invalid daemon command")
 
+    async def serve(
+        self,
+        recipient: str,
+        cursor: int | None,
+        assigned: str | None,
+        reader: asyncio.StreamReader,
+    ) -> None:
+        actions = asyncio.create_task(self.act())
+        tasks = [
+            asyncio.create_task(self.replay(recipient, cursor, assigned)),
+            asyncio.create_task(self.commands(reader)),
+        ]
+        try:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            self.actions.put_nowait(None)
+            await actions
+
 
 def _read_start_frame() -> tuple[int | None, dict[str, int]] | None:
     # Read the start line before attaching the pipe so an empty smoke-test
@@ -287,19 +318,7 @@ async def run() -> None:
         lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer
     )
     session = Session(client, chat, limits)
-    actions = asyncio.create_task(session.act())
-    tasks = [
-        asyncio.create_task(session.replay(recipient, cursor, assigned)),
-        asyncio.create_task(session.commands(reader)),
-    ]
     try:
-        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        for task in done:
-            task.result()
+        await session.serve(recipient, cursor, assigned, reader)
     finally:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        session.actions.put_nowait(None)
-        await actions
         transport.close()
