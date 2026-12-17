@@ -647,6 +647,7 @@ func (m *Model) accountPane(a daemon.Account, width int) []string {
 		lines = append(lines, widgets.FactRows("source", "the daemon's environment", width)...)
 	}
 	lines = append(lines, "")
+	lines = append(lines, limitNote(a, service, width)...)
 	back, all := g.allLimited()
 	switch {
 	case a.Source == "env":
@@ -663,6 +664,15 @@ func (m *Model) accountPane(a daemon.Account, width int) []string {
 		lines = append(lines, widgets.PaneNote("ctrl+d signs out this account. "+m.signOutConsequence(a), width)...)
 	}
 	return lines
+}
+
+// limitNote offers to clear a limited account's limit, which the provider
+// may have lifted before the time it named.
+func limitNote(a daemon.Account, service string, width int) []string {
+	if _, limited := limitedUntil(a); !limited || a.NeedsSignIn {
+		return nil
+	}
+	return widgets.PaneNote("ctrl+l clears the limit if "+service+" lifted it early.", width)
 }
 
 // readyServiceBesides names another service with an account that can run
@@ -788,8 +798,12 @@ func (m *Model) inlineSignInHints() []chrome.Hint {
 }
 
 func (m *Model) accountRowHints(account daemon.Account) []chrome.Hint {
+	var lift []chrome.Hint
+	if _, limited := limitedUntil(account); limited {
+		lift = []chrome.Hint{{Key: "ctrl+l", Does: "clear limit"}}
+	}
 	if account.Source == "env" {
-		return []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}, {Key: "esc", Does: "back"}}
+		return slices.Concat([]chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}}, lift, []chrome.Hint{{Key: "esc", Does: "back"}})
 	}
 	if account.NeedsSignIn {
 		return []chrome.Hint{{Key: "enter", Does: "sign in again"}, {Key: chrome.VerticalKeys, Does: "select"}, {Key: "ctrl+d", Does: "sign out"}, {Key: "esc", Does: "back"}}
@@ -801,6 +815,7 @@ func (m *Model) accountRowHints(account daemon.Account) []chrome.Hint {
 	if group, ok := m.groupOf(account); ok && group.rotates() {
 		hints = append(hints, chrome.Hint{Key: "tab", Does: "rotation"}, chrome.Hint{Key: chrome.AltVerticalKeys, Does: "order"})
 	}
+	hints = append(hints, lift...)
 	hints = append(hints, chrome.Hint{Key: "ctrl+r", Does: "rename"})
 	if m.destination != ToolSignIns {
 		hints = append(hints, chrome.Hint{Key: "ctrl+d", Does: "sign out"})
@@ -876,7 +891,7 @@ func (m *Model) accountsKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		return false, nil
 	}
 	switch key {
-	case "tab", "alt+up", "alt+down", "ctrl+r", "ctrl+x", "ctrl+d":
+	case "tab", "alt+up", "alt+down", "ctrl+r", "ctrl+x", "ctrl+d", "ctrl+l":
 	default:
 		return false, nil
 	}
@@ -884,6 +899,9 @@ func (m *Model) accountsKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	account, known := m.accountByID(id)
 	if !isAccount || !known {
 		return true, nil
+	}
+	if key == "ctrl+l" {
+		return true, m.clearLimit(account)
 	}
 	if account.Source == "env" {
 		m.Error = ""
@@ -898,6 +916,21 @@ func (m *Model) accountsKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	default:
 		return true, m.rotateAccountKey(key, account)
 	}
+}
+
+// clearLimit forgets a limited account's limit, for when the provider
+// lifted it before the time it named, then re-reads the accounts.
+func (m *Model) clearLimit(account daemon.Account) tea.Cmd {
+	if _, limited := limitedUntil(account); !limited {
+		return nil
+	}
+	m.Error = ""
+	m.Step = StepSaving
+	m.focus = rowAccount + account.ID
+	m.listBusy = "clearing " + account.Label + "'s limit…"
+	m.buildChoosePicker()
+	conn, id := m.Conn, account.ID
+	return m.reloadCmd(func(ctx context.Context) error { _, err := daemon.ClearAccountLimit(ctx, conn, id); return err })
 }
 
 func (m *Model) rotateAccountKey(key string, account daemon.Account) tea.Cmd {

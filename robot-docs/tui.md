@@ -299,7 +299,9 @@ extension. Ctrl+R renames an account. Ctrl+X asks to sign out in the footer and
 names what keeps running or stops. Signing out the last account of a service
 [removes its setups](auth.md#accounts) too, and the footer says so. In **tool
 sign-ins**, Enter on a connected saved account opens the same confirmation.
-Environment accounts cannot be renamed or signed out.
+Environment accounts cannot be renamed or signed out. Ctrl+L on a limited
+account, environment accounts included, calls `daemon.ClearAccountLimit` to
+forget the limit when the provider lifted it early ([limits](auth.md#rotation)).
 
 The advanced row opens the setups list in
 [`login_accounts.go`](../cli/internal/tui/screens/settings/accounts/login_accounts.go).

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"albedo/cli/internal/testutil"
 	"albedo/cli/internal/testutil/tuishots"
@@ -133,6 +134,60 @@ func TestAccountsSignOutSaysWhatKeepsRunningAndAsksEvenWhenPinned(t *testing.T) 
 	}
 	if m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape}); m.Step != StepChoose || m.confirm.Asking() {
 		t.Fatalf("esc did not keep the account: step %v", m.Step)
+	}
+}
+
+// A provider can lift a limit before the time it named; ctrl+l tells the
+// daemon to forget it, and the list shows what the daemon reads back.
+func TestAccountsCtrlLClearsALimitTheProviderLiftedEarly(t *testing.T) {
+	until := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
+	var cleared []string
+	conn := testutil.AttachDaemon(t, func(w http.ResponseWriter, r *http.Request) {
+		account := func(id string) map[string]any {
+			limit := any(nil)
+			if id == "work" && !slices.Contains(cleared, id) {
+				limit = until
+			}
+			return map[string]any{
+				"id": id, "provider": "claude", "label": id + "@studio.io", "detail": "", "kind": "model", "source": "saved",
+				"endpoint": nil, "limited_until": limit, "email": nil, "plan": nil, "needs_sign_in": false, "selected_by_profiles": []string{}, "rotated_by_profiles": []string{"claude"},
+			}
+		}
+		switch {
+		case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/limit"):
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/auth/accounts/"), "/limit")
+			cleared = append(cleared, id)
+			_ = json.NewEncoder(w).Encode(account(id))
+		case r.URL.Path == "/auth":
+			_ = json.NewEncoder(w).Encode(map[string]any{"providers": []any{}, "accounts": []any{account("me"), account("work")}})
+		case r.URL.Path == "/settings":
+			_ = json.NewEncoder(w).Encode(testwire.Settings())
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	m := accountsModel(120, 40)
+	m.Conn = conn
+	m.Accounts[1].LimitedUntil = until
+	m.buildChoosePicker()
+
+	// An account with room has no limit to clear.
+	focusLoginRow(&m, "acct:me")
+	if _, cmd := pressCtrl(m, 'l'); cmd != nil {
+		t.Fatalf("ctrl+l on a ready account sent a request")
+	}
+	focusLoginRow(&m, "acct:work")
+	if !strings.Contains(plainView(m), "ctrl+l clears the limit") {
+		t.Fatalf("a limited account does not offer ctrl+l:\n%s", plainView(m))
+	}
+	m, cmd := pressCtrl(m, 'l')
+	m = settleLogin(m, cmd)
+	if !reflect.DeepEqual(cleared, []string{"work"}) {
+		t.Fatalf("ctrl+l cleared %v, want [work]", cleared)
+	}
+	if a, ok := m.accountByID("work"); !ok || a.LimitedUntil != "" || m.Step != StepChoose {
+		t.Fatalf("the list still shows the limit: %+v step %v", a, m.Step)
 	}
 }
 
