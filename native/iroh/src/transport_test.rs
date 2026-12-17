@@ -12,8 +12,8 @@ use std::{
 };
 
 use albedo_iroh::{
-    ALPN, Grant, Hello, HttpRequest, Purpose, Request, Response, Result, SignIn, proof_message,
-    protocol_refused, read_json, write_json,
+    ALPN, Grant, Hello, HttpRequest, Purpose, Request, Response, Result, SignIn, parse_relay,
+    proof_message, protocol_refused, read_json, write_json,
 };
 use iroh::{
     Endpoint, RelayMode, SecretKey,
@@ -30,8 +30,8 @@ use tokio::{
 mod coding;
 
 use super::{
-    Daemon, Gate, MAX_LONG_STREAMS_PER_CONNECTION, MAX_STREAMS_PER_CONNECTION, Pace, Shared, Slots,
-    admit, transport,
+    Daemon, DeliveryDeadline, MAX_LONG_STREAMS_PER_CONNECTION, MAX_STREAMS_PER_CONNECTION, Shared,
+    Slots, transport,
 };
 
 pub const SIGNER: &str = "4f3c0a7b9e1d2c5f6a8b0c1d2e3f405162738495a6b7c8d9e0f1a2b3c4d5e6f7";
@@ -54,6 +54,7 @@ type Handler = Arc<dyn Fn(Seen) -> Pin<Box<dyn Future<Output = Reply> + Send>> +
 pub struct FakeDaemon {
     pub port: u16,
     pub seen: Arc<Mutex<Vec<Seen>>>,
+    updates: watch::Receiver<usize>,
 }
 
 impl FakeDaemon {
@@ -61,17 +62,23 @@ impl FakeDaemon {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Vec::new()));
+        let (notify, updates) = watch::channel(0usize);
         let log = seen.clone();
         tokio::spawn(async move {
             while let Ok((socket, _)) = listener.accept().await {
                 let handler = handler.clone();
                 let log = log.clone();
+                let notify = notify.clone();
                 tokio::spawn(async move {
-                    let _ = serve_http(socket, handler, log).await;
+                    let _ = serve_http(socket, handler, log, notify).await;
                 });
             }
         });
-        Self { port, seen }
+        Self {
+            port,
+            seen,
+            updates,
+        }
     }
 
     pub fn paths(&self) -> Vec<String> {
@@ -83,12 +90,33 @@ impl FakeDaemon {
             .map(|seen| seen.path.clone())
             .collect()
     }
+
+    /// Waits until `ready` holds for the non-membership paths recorded so far,
+    /// or fails after five seconds.
+    pub async fn wait_paths(&self, mut ready: impl FnMut(&[String]) -> bool) {
+        let mut updates = self.updates.clone();
+        time::timeout(Duration::from_secs(5), async {
+            loop {
+                // Observe the current generation before reading `seen`, so any
+                // request recorded afterwards still wakes `changed()`.
+                updates.borrow_and_update();
+                let paths = self.paths();
+                if ready(&paths) {
+                    return;
+                }
+                updates.changed().await.unwrap();
+            }
+        })
+        .await
+        .expect("the condition did not hold in time");
+    }
 }
 
 async fn serve_http(
     socket: tokio::net::TcpStream,
     handler: Handler,
     log: Arc<Mutex<Vec<Seen>>>,
+    notify: watch::Sender<usize>,
 ) -> Result<()> {
     let (read, mut write) = socket.into_split();
     let mut read = BufReader::new(read);
@@ -119,6 +147,7 @@ async fn serve_http(
         read.read_exact(&mut body).await?;
         let seen = Seen { path, headers };
         log.lock().unwrap().push(seen.clone());
+        notify.send_modify(|count| *count += 1);
         let (status, headers, body) = handler(seen).await;
         let mut head = format!("HTTP/1.1 {status} X\r\n");
         for (name, value) in headers {
@@ -238,9 +267,40 @@ pub struct Companion {
     pub close: Arc<Notify>,
 }
 
+/// Drives a companion's retirement delivery deadline deterministically:
+/// `armed` resolves once the companion starts waiting, and `expire` ends the
+/// wait on command.
+struct DeliveryGate {
+    armed: watch::Receiver<bool>,
+    expire: watch::Sender<bool>,
+}
+
+impl DeliveryGate {
+    fn pair() -> (Self, DeliveryDeadline) {
+        let (mark_armed, armed) = watch::channel(false);
+        let (expire, expired) = watch::channel(false);
+        let deadline: DeliveryDeadline = Arc::new(move || {
+            mark_armed.send_replace(true);
+            let mut expired = expired.clone();
+            Box::pin(async move {
+                let _ = expired.wait_for(|&done| done).await;
+            })
+        });
+        (Self { armed, expire }, deadline)
+    }
+
+    async fn armed(&mut self) {
+        let _ = self.armed.wait_for(|&started| started).await;
+    }
+
+    fn expire(&self) {
+        self.expire.send_replace(true);
+    }
+}
+
 impl Companion {
     pub async fn start(daemon: &FakeDaemon, browser: QuicTransportConfig) -> Self {
-        Self::start_retiring_on_answer(daemon, browser, false).await
+        Self::start_with(daemon, browser, |shared, _| shared).await
     }
 
     /// `start`, but when `retire_on_answer` is set each stream's exchange
@@ -250,6 +310,52 @@ impl Companion {
         daemon: &FakeDaemon,
         browser: QuicTransportConfig,
         retire_on_answer: bool,
+    ) -> Self {
+        Self::start_with(daemon, browser, move |shared, retire| {
+            if retire_on_answer {
+                let retire = retire.clone();
+                shared.on_answer(Arc::new(move |stream| {
+                    retire.send_replace(Some(stream));
+                }))
+            } else {
+                shared
+            }
+        })
+        .await
+    }
+
+    /// `start`, returning a signal that triggers when a connection's
+    /// short-stream budget fills and waits for a handler to free.
+    async fn start_with_budget_signal(
+        daemon: &FakeDaemon,
+        browser: QuicTransportConfig,
+    ) -> (Self, watch::Receiver<bool>) {
+        let (notify, full) = watch::channel(false);
+        let companion = Self::start_with(daemon, browser, move |shared, _| {
+            shared.on_stream_budget_full(notify)
+        })
+        .await;
+        (companion, full)
+    }
+
+    /// `start`, returning a gate that observes and triggers the retirement
+    /// delivery deadline.
+    async fn start_with_delivery_deadline(
+        daemon: &FakeDaemon,
+        browser: QuicTransportConfig,
+    ) -> (Self, DeliveryGate) {
+        let (gate, deadline) = DeliveryGate::pair();
+        let companion = Self::start_with(daemon, browser, move |shared, _| {
+            shared.with_delivery_deadline(deadline)
+        })
+        .await;
+        (companion, gate)
+    }
+
+    async fn start_with(
+        daemon: &FakeDaemon,
+        browser: QuicTransportConfig,
+        configure: impl FnOnce(Shared, &Arc<watch::Sender<Option<u64>>>) -> Shared,
     ) -> Self {
         let server = Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
@@ -262,14 +368,7 @@ impl Companion {
         let (retire, retiring) = watch::channel(None);
         let retire = Arc::new(retire);
         let shared = Shared::new(Arc::new(Daemon::new(daemon.port, TOKEN).unwrap()), retiring);
-        let shared = if retire_on_answer {
-            let retire = retire.clone();
-            shared.on_answer(Arc::new(move |stream| {
-                retire.send_replace(Some(stream));
-            }))
-        } else {
-            shared
-        };
+        let shared = configure(shared, &retire);
         let close = Arc::new(Notify::new());
         let closing = close.clone();
         tokio::spawn(async move {
@@ -374,17 +473,6 @@ pub async fn socket(
     Ok((send, recv))
 }
 
-/// Waits until `ready` holds, polling, or fails after five seconds.
-pub async fn eventually(mut ready: impl FnMut() -> bool) {
-    time::timeout(Duration::from_secs(5), async {
-        while !ready() {
-            time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the condition did not hold in time");
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_request_past_the_stream_budget_waits_for_a_free_handler() {
     // Each held file waits for one permit; `/free` answers at once.
@@ -400,7 +488,9 @@ async fn a_request_past_the_stream_budget_waits_for_a_free_handler() {
         }
     }))
     .await;
-    let peer = admitted_connection(&daemon).await;
+    let (companion, mut budget_full) =
+        Companion::start_with_budget_signal(&daemon, QuicTransportConfig::builder().build()).await;
+    let peer = companion.connect().await;
     let connection = peer.connection.clone();
 
     let held: Vec<_> = (0..MAX_STREAMS_PER_CONNECTION)
@@ -411,11 +501,35 @@ async fn a_request_past_the_stream_budget_waits_for_a_free_handler() {
             )
         })
         .collect();
-    eventually(|| daemon.paths().len() == MAX_STREAMS_PER_CONNECTION).await;
+    daemon
+        .wait_paths(|paths| paths.len() == MAX_STREAMS_PER_CONNECTION)
+        .await;
+    time::timeout(Duration::from_secs(5), budget_full.wait_for(|&full| full))
+        .await
+        .expect("the companion did not wait on the stream budget")
+        .unwrap();
 
-    let extra = tokio::spawn(exchange(connection.clone(), "GET", "/free", b""));
-    time::sleep(Duration::from_millis(500)).await;
-    assert!(!extra.is_finished(), "{:?}", extra.await);
+    let (mut send, mut recv) = connection.open_bi().await.unwrap();
+    let request = Request::Http(HttpRequest {
+        method: "GET".into(),
+        path: "/free".into(),
+        headers: vec![],
+        body_bytes: 0,
+    });
+    write_json(&mut send, &request).await.unwrap();
+    send.finish().unwrap();
+    // Wait until the companion's QUIC transport has acknowledged the entire
+    // waiting request without resetting it.
+    let ack = time::timeout(Duration::from_secs(5), send.stopped())
+        .await
+        .expect("the companion did not acknowledge the waiting request")
+        .unwrap();
+    assert_eq!(ack, None);
+    let extra = tokio::spawn(async move {
+        let response: Response = read_json(&mut recv).await?;
+        let body = recv.read_to_end(1 << 20).await?;
+        Result::Ok((response, body))
+    });
     assert!(!daemon.paths().contains(&"/free".to_owned()));
 
     release.add_permits(1);
@@ -502,6 +616,19 @@ async fn retiring_peer(daemon: &FakeDaemon, signal: &Signal, browser: QuicTransp
     peer
 }
 
+/// Connects a browser to a new companion of a retiring daemon with a
+/// deterministic delivery deadline gate.
+async fn retiring_peer_with_deadline(
+    daemon: &FakeDaemon,
+    signal: &Signal,
+    browser: QuicTransportConfig,
+) -> (Peer, DeliveryGate) {
+    let (companion, gate) = Companion::start_with_delivery_deadline(daemon, browser).await;
+    let peer = companion.connect().await;
+    *signal.lock().unwrap() = Some(peer.retire.clone());
+    (peer, gate)
+}
+
 /// Large enough that sending it takes far longer than a confirmation's trip
 /// to the daemon.
 const ANSWER_BYTES: usize = 16 * 1024 * 1024;
@@ -553,37 +680,36 @@ async fn a_retiring_companion_confirms_delivery_after_the_browser_has_the_answer
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_retiring_companion_confirms_at_once_when_the_browser_is_gone() {
     let (daemon, mut confirmations, signal) = retiring_daemon(Some(ANSWER_BYTES)).await;
-    let peer = retiring_peer(&daemon, &signal, QuicTransportConfig::builder().build()).await;
+    let (peer, _gate) =
+        retiring_peer_with_deadline(&daemon, &signal, QuicTransportConfig::builder().build()).await;
     let (_recv, _) = retiring_request(&peer.connection).await;
     peer.connection.close(0u32.into(), b"");
-    let started = time::Instant::now();
+    // The delivery deadline never expires here, so confirmation can come only
+    // from noticing that the browser closed.
     let (stream, _, named) = time::timeout(Duration::from_secs(5), confirmations.recv())
         .await
         .expect("no confirmation")
         .unwrap();
     assert_eq!(stream, named);
-    assert!(
-        started.elapsed() < super::DELIVERY_WAIT,
-        "{:?}",
-        started.elapsed()
-    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_retiring_companion_confirms_after_its_wait_when_the_browser_stalls() {
     let (daemon, mut confirmations, signal) = retiring_daemon(Some(ANSWER_BYTES)).await;
-    let peer = retiring_peer(&daemon, &signal, QuicTransportConfig::builder().build()).await;
-    let started = time::Instant::now();
+    let (peer, mut gate) =
+        retiring_peer_with_deadline(&daemon, &signal, QuicTransportConfig::builder().build()).await;
     // The browser keeps the connection but never reads the answer.
     let (_recv, _) = retiring_request(&peer.connection).await;
+    time::timeout(Duration::from_secs(5), gate.armed())
+        .await
+        .expect("the companion did not arm its delivery deadline");
+    assert!(confirmations.try_recv().is_err());
+    gate.expire();
     let (stream, _, named) = time::timeout(Duration::from_secs(10), confirmations.recv())
         .await
         .expect("no confirmation")
         .unwrap();
     assert_eq!(stream, named);
-    let waited = started.elapsed();
-    assert!(waited >= super::DELIVERY_WAIT, "{waited:?}");
-    assert!(waited < super::DELIVERY_WAIT * 3, "{waited:?}");
 }
 
 /// How a browser in `admission` makes its proof.
@@ -621,29 +747,12 @@ async fn admission(
         .unwrap();
     let daemon_id = server.id();
     let address = server.addr();
-    let companion = Daemon::new(daemon.port, TOKEN).unwrap();
+    let (_retire, retiring) = watch::channel(None);
+    let shared = Shared::new(Arc::new(Daemon::new(daemon.port, TOKEN).unwrap()), retiring);
     let replayed = matches!(proof, Proof::Replayed);
-    let serving = tokio::spawn(async move {
-        // The earlier connection stays open, so its session is still live
-        // when its proof is played back.
-        let earlier = if replayed {
-            Some(server.accept().await.unwrap().await.unwrap())
-        } else {
-            None
-        };
-        let connection = server.accept().await.unwrap().await.unwrap();
-        let slots = Slots::new(4, 4);
-        let pace = Pace::new(Duration::from_millis(1), 8);
-        let gate = Gate {
-            slots: &slots,
-            pace: &pace,
-            deadline: time::Instant::now() + Duration::from_secs(10),
-        };
-        let _ = admit(&companion, daemon_id, &connection, gate).await;
-        connection.closed().await;
-        drop(earlier);
-        server.close().await;
-    });
+    let serving = tokio::spawn(shared.accept(server.clone(), parse_relay(RELAY).unwrap()));
+    // For `Proof::Replayed`, the earlier connection stays open so its session
+    // is still live when its proof is played back.
     let earlier = if replayed {
         Some(client.connect(address.clone(), ALPN).await.unwrap())
     } else {
@@ -673,6 +782,7 @@ async fn admission(
         earlier.close(0u32.into(), b"");
     }
     client.close().await;
+    server.close().await;
     let _ = time::timeout(Duration::from_secs(5), serving).await;
     grant
 }
@@ -741,7 +851,9 @@ async fn long_lived_streams_never_take_the_handlers_short_requests_need() {
                 .unwrap(),
         );
     }
-    eventually(|| daemon.paths().len() == MAX_LONG_STREAMS_PER_CONNECTION).await;
+    daemon
+        .wait_paths(|paths| paths.len() == MAX_LONG_STREAMS_PER_CONNECTION)
+        .await;
     // One more long-lived stream is refused at once instead of waiting.
     let (_send, mut recv) = socket(connection.clone(), "/events/over").await.unwrap();
     let refused: Response = time::timeout(Duration::from_secs(10), read_json(&mut recv))
@@ -782,15 +894,9 @@ async fn retiring_cancels_every_stream_but_the_one_it_drains() {
     let held = tokio::spawn(exchange(peer.connection.clone(), "GET", "/held", b""));
     let elsewhere = tokio::spawn(exchange(other.connection.clone(), "GET", "/held", b""));
     let held_socket = socket(peer.connection.clone(), "/held").await.unwrap();
-    eventually(|| {
-        daemon
-            .paths()
-            .iter()
-            .filter(|path| *path == "/held")
-            .count()
-            == 3
-    })
-    .await;
+    daemon
+        .wait_paths(|paths| paths.iter().filter(|path| *path == "/held").count() == 3)
+        .await;
 
     let (mut recv, response) = retiring_request(&peer.connection).await;
     assert_eq!(response.status, 200);
@@ -851,20 +957,22 @@ async fn a_retirement_that_lands_as_the_answer_ends_is_still_confirmed() {
 async fn a_retiring_answer_without_headers_still_confirms_by_the_deadline() {
     // The daemon signals retirement and then never sends response headers.
     let (daemon, mut confirmations, signal) = retiring_daemon(None).await;
-    let peer = retiring_peer(&daemon, &signal, QuicTransportConfig::builder().build()).await;
-    let started = time::Instant::now();
+    let (peer, mut gate) =
+        retiring_peer_with_deadline(&daemon, &signal, QuicTransportConfig::builder().build()).await;
     let opened = tokio::spawn({
         let connection = peer.connection.clone();
         async move { retiring_request(&connection).await }
     });
+    time::timeout(Duration::from_secs(5), gate.armed())
+        .await
+        .expect("the companion did not arm its delivery deadline");
+    assert!(confirmations.try_recv().is_err());
+    gate.expire();
     let (stream, _, named) = time::timeout(Duration::from_secs(10), confirmations.recv())
         .await
         .expect("no confirmation")
         .unwrap();
     assert_eq!(stream, named);
-    let waited = started.elapsed();
-    assert!(waited >= super::DELIVERY_WAIT, "{waited:?}");
-    assert!(waited < super::DELIVERY_WAIT * 3, "{waited:?}");
     opened.abort();
 }
 

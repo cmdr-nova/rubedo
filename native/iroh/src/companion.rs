@@ -165,7 +165,7 @@ impl Options {
     }
 }
 
-fn open_identity(state_dir: &Path) -> Result<(SecretKey, fs::File)> {
+async fn open_identity(state_dir: &Path) -> Result<(SecretKey, fs::File)> {
     let mut builder = fs::DirBuilder::new();
     builder.mode(0o700).recursive(true).create(state_dir)?;
     let metadata = state_dir.symlink_metadata()?;
@@ -180,7 +180,9 @@ fn open_identity(state_dir: &Path) -> Result<(SecretKey, fs::File)> {
         .truncate(false)
         .mode(0o600)
         .open(state_dir.join("serve.lock"))?;
-    lock_within(&lock, LOCK_WAIT).map_err(|error| format!("lock iroh state directory: {error}"))?;
+    lock_within(&lock, LOCK_WAIT)
+        .await
+        .map_err(|error| format!("lock iroh state directory: {error}"))?;
     let key_path = state_dir.join("secret.key");
     match key_path.symlink_metadata() {
         Ok(metadata) => {
@@ -219,13 +221,16 @@ fn open_identity(state_dir: &Path) -> Result<(SecretKey, fs::File)> {
 }
 
 /// Takes the lock, retrying while another process holds it until `wait` ends.
-/// This blocks the thread, which is acceptable only before serving starts.
-fn lock_within(file: &fs::File, wait: Duration) -> std::result::Result<(), fs::TryLockError> {
-    let deadline = std::time::Instant::now() + wait;
+async fn lock_within(file: &fs::File, wait: Duration) -> std::result::Result<(), fs::TryLockError> {
+    let deadline = Instant::now() + wait;
     loop {
         match file.try_lock() {
-            Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(LOCK_RETRY);
+            Err(fs::TryLockError::WouldBlock) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    return Err(fs::TryLockError::WouldBlock);
+                }
+                time::sleep(LOCK_RETRY.min(deadline - now)).await;
             }
             result => return result,
         }
@@ -235,7 +240,7 @@ fn lock_within(file: &fs::File, wait: Duration) -> std::result::Result<(), fs::T
 pub async fn run() -> Result<()> {
     let options = Options::parse()?;
     let daemon = Arc::new(Daemon::from_env()?);
-    let (secret, _lock) = open_identity(&options.state_dir)?;
+    let (secret, _lock) = open_identity(&options.state_dir).await?;
     let endpoint = bind(&secret, &options.relay).await?;
     let mut terminate = signal(SignalKind::terminate())?;
     let mut commands = commands();
@@ -436,6 +441,9 @@ async fn bind(secret: &SecretKey, relay: &RelayUrl) -> Result<Endpoint> {
         .await?)
 }
 
+#[cfg(test)]
+type DeliveryDeadline = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+
 /// What every connection of this companion shares: the daemon, the
 /// admission budgets, the retirement signal, and which connection serves
 /// each live stream.
@@ -452,6 +460,14 @@ struct Shared {
     /// signal retirement exactly then.
     #[cfg(test)]
     answered: Option<Arc<dyn Fn(u64) + Send + Sync>>,
+    /// Replaces the retirement delivery wait so a test can drive the deadline
+    /// deterministically.
+    #[cfg(test)]
+    delivery_deadline: Option<DeliveryDeadline>,
+    /// Signaled when `serve_peer` finds the short-stream budget full and waits
+    /// for a handler to free.
+    #[cfg(test)]
+    stream_budget_full: Option<watch::Sender<bool>>,
 }
 
 impl Shared {
@@ -469,6 +485,10 @@ impl Shared {
             streams: Arc::new(Mutex::new(HashMap::new())),
             #[cfg(test)]
             answered: None,
+            #[cfg(test)]
+            delivery_deadline: None,
+            #[cfg(test)]
+            stream_budget_full: None,
         }
     }
 
@@ -521,9 +541,29 @@ impl Shared {
             .remove(&stream);
     }
 
+    fn delivery_deadline(&self) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        #[cfg(test)]
+        if let Some(factory) = &self.delivery_deadline {
+            return factory();
+        }
+        Box::pin(time::sleep(DELIVERY_WAIT))
+    }
+
     #[cfg(test)]
     fn on_answer(mut self, answered: Arc<dyn Fn(u64) + Send + Sync>) -> Self {
         self.answered = Some(answered);
+        self
+    }
+
+    #[cfg(test)]
+    fn with_delivery_deadline(mut self, deadline: DeliveryDeadline) -> Self {
+        self.delivery_deadline = Some(deadline);
+        self
+    }
+
+    #[cfg(test)]
+    fn on_stream_budget_full(mut self, full: watch::Sender<bool>) -> Self {
+        self.stream_budget_full = Some(full);
         self
     }
 }
@@ -748,11 +788,20 @@ impl Shared {
                 // wins. A long-lived stream trades it for a long handler once its
                 // request is read.
                 (permit, request) = async {
-                    let permit = streams
-                        .clone()
-                        .acquire_owned()
-                        .await
-                        .expect("the stream semaphore is never closed");
+                    let permit = match streams.clone().try_acquire_owned() {
+                        Ok(permit) => permit,
+                        Err(_) => {
+                            #[cfg(test)]
+                            if let Some(full) = &self.stream_budget_full {
+                                full.send_replace(true);
+                            }
+                            streams
+                                .clone()
+                                .acquire_owned()
+                                .await
+                                .expect("the stream semaphore is never closed")
+                        }
+                    };
                     (permit, connection.accept_bi().await)
                 } => {
                     let (mut send, recv) = request?;
@@ -1096,9 +1145,9 @@ impl Shared {
         let daemon = &self.daemon;
         let mut retire = self.retire.clone();
         let stopped = send.stopped();
-        // Set once the daemon retires this companion to drain this stream: the
-        // whole answer, headers included, must be on its way by then.
-        let mut deadline: Option<Instant> = None;
+        // Armed once the daemon retires this companion to drain this stream:
+        // the whole answer, headers included, must be on its way by then.
+        let mut deadline: Option<Pin<Box<dyn Future<Output = ()> + Send>>> = None;
         let outcome = {
             let exchange = async {
                 let request = time::timeout(PROTOCOL_TIMEOUT, read_json(&mut recv)).await??;
@@ -1138,8 +1187,6 @@ impl Shared {
             };
             tokio::pin!(exchange);
             tokio::pin!(stopped);
-            let expired = time::sleep(Duration::MAX / 4);
-            tokio::pin!(expired);
             loop {
                 // A retirement that came first counts as a change.
                 let retiring = *retire.borrow_and_update();
@@ -1148,18 +1195,23 @@ impl Shared {
                         break Err("the companion is retiring".into());
                     }
                     Some(_) if deadline.is_none() => {
-                        let at = Instant::now() + DELIVERY_WAIT;
-                        deadline = Some(at);
-                        expired.as_mut().reset(at);
+                        deadline = Some(self.delivery_deadline());
                     }
                     _ => (),
                 }
+                let armed = deadline.is_some();
+                let expired = async {
+                    match deadline.as_mut() {
+                        Some(wait) => wait.await,
+                        None => std::future::pending().await,
+                    }
+                };
                 tokio::select! {
                     biased;
                     _ = &mut stopped => break Ok(()),
-                    () = &mut expired => break Err("the answer missed its delivery deadline".into()),
+                    () = expired => break Err("the answer missed its delivery deadline".into()),
                     outcome = &mut exchange => break outcome,
-                    changed = retire.changed(), if deadline.is_none() => {
+                    changed = retire.changed(), if !armed => {
                         if changed.is_err() {
                             // The companion is shutting down.
                             break Err("the companion stopped".into());
@@ -1171,13 +1223,17 @@ impl Shared {
         // The retirement may have come after the last check, even as the
         // exchange ended, and this stream must still confirm it.
         if self.settle(route.stream) {
-            let deadline = deadline.unwrap_or_else(|| Instant::now() + DELIVERY_WAIT);
+            let deadline = deadline.unwrap_or_else(|| self.delivery_deadline());
             // The browser has every byte once its transport acknowledges them.
             // When the answer failed, the browser is gone or stalled, so there
             // is nothing to wait for. Either way the daemon may close this
             // companion now.
             if outcome.is_ok() {
-                let _ = time::timeout_at(deadline, send.stopped()).await;
+                tokio::select! {
+                    biased;
+                    _ = send.stopped() => (),
+                    () = deadline => (),
+                }
             }
             daemon.delivered(route.stream).await;
             self.forget(route.stream);
@@ -1301,17 +1357,19 @@ fn grant_outcome(status: StatusCode, problem: Option<&[u8]>) -> Grant {
 #[cfg(test)]
 mod tests {
     use super::{
-        Arrival, Grant, Line, MAX_PROBLEM_BODY, MEMBERSHIP_TOLERATED_UNAVAILABLE, Membership, Pace,
-        Roster, Slot, Slots, grant_outcome, lock_within, read_limited,
+        Arrival, DELIVERY_WAIT, Daemon, Grant, Line, MAX_PROBLEM_BODY,
+        MEMBERSHIP_TOLERATED_UNAVAILABLE, Membership, Pace, Roster, Shared, Slot, Slots,
+        grant_outcome, lock_within, read_limited,
     };
     use proptest::prelude::*;
     use reqwest::StatusCode;
     use std::{
         collections::{HashMap, VecDeque},
         fs,
+        sync::Arc,
         time::Duration,
     };
-    use tokio::sync::oneshot::error::TryRecvError;
+    use tokio::sync::{oneshot::error::TryRecvError, watch};
     use tokio::time::{self, Instant};
 
     fn problem(code: &str) -> Vec<u8> {
@@ -1737,27 +1795,38 @@ mod tests {
         (open(), open())
     }
 
-    #[test]
-    fn lock_waits_for_a_closing_companion() {
-        let (old, new) = lock_pair("closing");
-        old.try_lock().unwrap();
-        let closing = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(200));
-            drop(old);
-        });
-        lock_within(&new, Duration::from_secs(5)).unwrap();
-        closing.join().unwrap();
+    #[tokio::test(start_paused = true)]
+    async fn default_delivery_deadline_waits_for_delivery_wait() {
+        let (_retire, retiring) = watch::channel(None);
+        let shared = Shared::new(Arc::new(Daemon::new(1, "token").unwrap()), retiring);
+        let started = Instant::now();
+        shared.delivery_deadline().await;
+        assert_eq!(started.elapsed(), DELIVERY_WAIT);
     }
 
-    #[test]
-    fn lock_held_by_a_running_companion_fails_after_the_wait() {
+    #[tokio::test(start_paused = true)]
+    async fn lock_waits_for_a_closing_companion() {
+        let (old, new) = lock_pair("closing");
+        old.try_lock().unwrap();
+        let started = Instant::now();
+        let closing = tokio::spawn(async move {
+            time::sleep(Duration::from_millis(175)).await;
+            drop(old);
+        });
+        lock_within(&new, Duration::from_secs(5)).await.unwrap();
+        closing.await.unwrap();
+        assert_eq!(started.elapsed(), Duration::from_millis(200));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn lock_held_by_a_running_companion_fails_after_the_wait() {
         let (running, new) = lock_pair("running");
         running.try_lock().unwrap();
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         assert!(matches!(
-            lock_within(&new, Duration::from_millis(200)),
+            lock_within(&new, Duration::from_millis(200)).await,
             Err(fs::TryLockError::WouldBlock)
         ));
-        assert!(started.elapsed() >= Duration::from_millis(200));
+        assert_eq!(started.elapsed(), Duration::from_millis(200));
     }
 }

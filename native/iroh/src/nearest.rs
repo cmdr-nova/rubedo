@@ -146,19 +146,17 @@ mod tests {
         assert!(connected([(b, false), (a, true)], a));
     }
 
-    /// An attempt that finishes with `outcome` after `after`, or never.
-    async fn after(after: Option<u64>, outcome: Option<&str>) -> Option<&str> {
-        match after {
-            Some(ms) => {
-                time::sleep(Duration::from_millis(ms)).await;
-                outcome
-            }
-            None => std::future::pending().await,
-        }
-    }
-
     #[tokio::test(start_paused = true)]
     async fn the_fastest_success_wins_in_any_order() {
+        let after = |ms: Option<u64>, outcome: Option<&'static str>| async move {
+            match ms {
+                Some(ms) => {
+                    time::sleep(Duration::from_millis(ms)).await;
+                    outcome
+                }
+                None => std::future::pending().await,
+            }
+        };
         let deadline = Instant::now() + Duration::from_secs(6);
         let attempts = [
             (Some(300), Some("west")),
@@ -178,6 +176,15 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn nothing_wins_when_no_attempt_succeeds_by_the_deadline() {
+        let after = |ms: Option<u64>, outcome: Option<&'static str>| async move {
+            match ms {
+                Some(ms) => {
+                    time::sleep(Duration::from_millis(ms)).await;
+                    outcome
+                }
+                None => std::future::pending().await,
+            }
+        };
         let started = Instant::now();
         let deadline = started + Duration::from_secs(6);
         let attempts = [
