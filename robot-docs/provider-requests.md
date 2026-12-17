@@ -172,8 +172,10 @@ A provider can stream tool-call arguments that are broken JSON or not a JSON
 object. The tool refuses the call, and the transcript keeps the call and that
 result. Every encoder replays such arguments as an empty object, so a backend
 that checks them does not refuse each later request in the session. Arguments
-that are a JSON object are sent unchanged, and the stored replay is never
-rewritten.
+that are a JSON object within the backend's argument size limit are sent
+unchanged, and the stored replay is never rewritten. The OpenAI-compatible
+encoder also sends `"{}"` for arguments longer than the 1 MiB limit that the
+Responses backend accepts.
 
 - The OpenAI-compatible
   [request encoder](../packages/albedo_openai/src/albedo_openai/request.gleam)

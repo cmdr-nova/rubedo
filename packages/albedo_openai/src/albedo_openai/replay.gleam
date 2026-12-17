@@ -12,12 +12,14 @@ import gleam/dynamic/decode
 import gleam/json
 import gleam/list
 import gleam/result
+import gleam/string
 
-/// Send function-call arguments that are a JSON object byte for byte, and any
-/// others, broken or not an object, as `{}`. A provider sent them, the tool
-/// refused them, and a strict backend would refuse every later request that
-/// replays them. A Responses `call_id` too long to send is shortened by
-/// `call_id`. Other replay fields and the stored item are left intact.
+/// Send function-call arguments that are a JSON object within the backend's
+/// argument size limit byte for byte, and any others, broken, not an object,
+/// or too large, as `{}`. A provider can send arguments that a strict backend
+/// refuses when replaying them. A Responses `call_id` too long to send is
+/// shortened by `call_id`. Other replay fields and the stored item are left
+/// intact.
 pub fn repair(item: types.ReplayItem) -> types.ReplayItem {
   let protocol = types.replay_protocol(item)
   let value = types.replay_value(item)
@@ -82,11 +84,15 @@ fn repair_calls(
   }
 }
 
+/// The Responses API rejects function-call arguments longer than 1 MiB.
+const max_arguments_bytes = 1_048_576
+
 fn repair_arguments(object: Dynamic) -> Result(Dynamic, Nil) {
   use arguments <- result.try(fields.string(object, "arguments"))
+  let size = string.code_unit_size(arguments)
   case json.parse(arguments, decode.dict(decode.string, decode.dynamic)) {
-    Ok(_) -> Error(Nil)
-    Error(_) -> put(object, "arguments", dynamic.string("{}"))
+    Ok(_) if size <= max_arguments_bytes -> Error(Nil)
+    _ -> put(object, "arguments", dynamic.string("{}"))
   }
 }
 

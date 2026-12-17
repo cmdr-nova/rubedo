@@ -1,7 +1,8 @@
 //// Tool calls replayed to an OpenAI-style provider. A provider can stream
 //// arguments that are broken JSON or not an object, the tool refuses them,
 //// and the stored turn keeps them. The defects: such arguments reaching the
-//// provider again, so a strict backend refuses every later request; valid
+//// provider again, so a strict backend refuses every later request; arguments
+//// over the backend's size limit also reaching it; valid
 //// arguments rewritten, which changes what the model sees and breaks prompt
 //// caching; other fields of the call lost; and the stored replay changed.
 //// The chat-to-Responses bridge and both encoders are checked together, since
@@ -122,6 +123,32 @@ pub fn long_call_ids_pair_within_the_responses_limit_test() -> Nil {
   use #(id, sent) <- list.each(list.zip(ids, call_ids))
   assert string.length(sent) <= 64
   assert string.length(id) > 64 || sent == id
+}
+
+pub fn oversized_arguments_are_replayed_as_empty_object_test() -> Nil {
+  let arguments =
+    json.object([#("code", json.string(string.repeat(" ", 1_048_576)))])
+    |> json.to_string
+  let chat = chat_message([#("call-1", Arguments(arguments, True))])
+  let stored = json.to_string(types.replay_json(chat))
+  let assert Ok([sent]) =
+    request.inputs(types.ChatCompletions, [types.Replay(chat)])
+  let assert Ok([call]) =
+    decode.run(
+      json_value(sent),
+      decode.at(["tool_calls"], decode.list(decode.dynamic)),
+    )
+  assert decode.run(call, decode.at(["function", "arguments"], decode.string))
+    == Ok("{}")
+  assert json.to_string(types.replay_json(chat)) == stored
+
+  let item = responses_call(#("call-1", Arguments(arguments, True)))
+  let assert Ok([sent]) = request.inputs(types.Responses, [types.Replay(item)])
+  assert responses_arguments(sent) == #("call-1", "{}")
+
+  let assert Ok(bridged) = bridge.responses_inputs([types.Replay(chat)])
+  let assert Ok(sent) = request.inputs(types.Responses, bridged)
+  assert list.map(sent, responses_arguments) == [#("call-1", "{}")]
 }
 
 fn sent_call_id(item: json.Json) -> String {
