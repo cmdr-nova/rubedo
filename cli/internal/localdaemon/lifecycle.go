@@ -3,6 +3,7 @@ package localdaemon
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -353,13 +354,17 @@ func startupDelay(delay time.Duration) time.Duration {
 	return max(time.Millisecond, delay/startupScale)
 }
 
-func watchStartup(home string) startupProgress {
+func watchStartup(home string, initialLogSize *int64) startupProgress {
 	progress := startupProgress{logPath: filepath.Join(home, "daemon.log"), lastProgress: time.Now()}
 	if info, err := os.Stat(progress.logPath); err == nil {
 		progress.logSize = info.Size()
 		progress.logInfo = info
 	}
 	progress.logStart = progress.logSize
+	if initialLogSize != nil {
+		// Count writes made between launching the daemon and starting the watch.
+		progress.logSize = *initialLogSize
+	}
 	return progress
 }
 
@@ -372,13 +377,13 @@ type LogStart struct {
 }
 
 func MarkLogStart(home string) LogStart {
-	progress := watchStartup(home)
+	progress := watchStartup(home, nil)
 	return LogStart{info: progress.logInfo, size: progress.logSize}
 }
 
 // watchStartupFrom watches startup progress, reporting the log from mark on.
 func watchStartupFrom(home string, mark LogStart) startupProgress {
-	progress := watchStartup(home)
+	progress := watchStartup(home, nil)
 	progress.logStart = min(mark.size, progress.logSize)
 	if mark.info != nil && progress.logInfo != nil && !os.SameFile(mark.info, progress.logInfo) {
 		progress.logStart = rotatedLogStart(progress.logPath)
@@ -449,7 +454,7 @@ func acquireLauncher(ctx context.Context, homeDir string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	progress := watchStartup(homeDir)
+	progress := watchStartup(homeDir, nil)
 	for {
 		if err := ctx.Err(); err != nil {
 			_ = file.Close()
@@ -632,8 +637,7 @@ func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions, dea
 
 func awaitLocalStartup(ctx, parent context.Context, options LocalOptions, dead daemon.ConnectionSnapshot, logPath string, logStart int64, exited <-chan error) (*daemon.Connection, error) {
 	contended := false
-	progress := watchStartup(options.HomeDir)
-	progress.logSize = logStart
+	progress := watchStartup(options.HomeDir, &logStart)
 	for {
 		discovery, err := Discover(ctx, options.HomeDir)
 		if err == nil && discovery.Kind == Running {
@@ -719,4 +723,24 @@ func startupExitError(waitErr error, logPath string, logStart int64, projectRoot
 		return fmt.Errorf("%s: %w", message, waitErr)
 	}
 	return errors.New(message)
+}
+
+// SealedBuildDigest returns the lowercase SHA-256 digest of a sealed daemon
+// application, or an empty string if its seal is missing or malformed.
+func SealedBuildDigest(appDir string) string {
+	const hexLength = sha256.Size * 2
+	file, err := os.DirFS(appDir).Open(".build-digest-v2")
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.LimitReader(file, hexLength+2))
+	if err != nil || len(data) != hexLength+1 || data[hexLength] != '\n' {
+		return ""
+	}
+	digest := string(data[:hexLength])
+	if strings.Trim(digest, "0123456789abcdef") != "" {
+		return ""
+	}
+	return digest
 }

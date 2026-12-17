@@ -224,14 +224,14 @@ func TestDiscoveryAndLauncherWaitHonorCancellation(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
 			defer cancel()
-			started := time.Now()
-			if err := operation(ctx); !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("deadline lost: %v", err)
-			}
-			// Ignoring the caller means waiting out the operation's own budget, at
-			// least the 5 s health probe. A tighter bound measures the scheduler: on
-			// a busy CI cgroup a bare <-ctx.Done() wakes up to 160 ms late.
-			if time.Since(started) >= discoveryProbeTimeout {
+			result := make(chan error, 1)
+			go func() { result <- operation(ctx) }()
+			select {
+			case err := <-result:
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("deadline lost: %v", err)
+				}
+			case <-time.After(discoveryProbeTimeout):
 				t.Fatal("discovery or launcher wait ignored caller deadline")
 			}
 		})

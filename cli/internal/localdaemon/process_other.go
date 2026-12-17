@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 )
 
 func detach(cmd *exec.Cmd) {}
@@ -32,3 +33,13 @@ func HomeHeld(string) bool { return true }
 
 // recordedDaemonGone cannot check the record's process here; assume it runs.
 func recordedDaemonGone(string, int) bool { return false }
+
+func PrepareDaemonLog(string) error { return nil }
+
+func lockDaemonLog(home string) (*os.File, error) {
+	return os.OpenFile(filepath.Join(home, "daemon-log.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+}
+
+func Serve(context.Context, LocalOptions) error { return errors.New("daemon services require Linux") }
+
+func ValidateServiceLauncher(LocalOptions) error { return errors.New("daemon services require Linux") }

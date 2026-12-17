@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -16,11 +17,14 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
+	"albedo/cli/internal/platform/loginservice"
 	"albedo/cli/internal/testutil"
+	"albedo/cli/internal/testutil/property"
+
+	"pgregory.net/rapid"
 )
 
 func TestStartupHelperProcess(t *testing.T) {
@@ -28,8 +32,12 @@ func TestStartupHelperProcess(t *testing.T) {
 	if mode == "" {
 		return
 	}
-	enterHelperGate()
-	go exitWithOwner()
+	child := enterHelperGate()
+	if mode == "service-check" {
+		child.report(false)
+		<-child.released
+		return
+	}
 	if scale, err := strconv.Atoi(os.Getenv("ALBEDO_STARTUP_TEST_SCALE")); err == nil {
 		startupScale = time.Duration(scale)
 	}
@@ -51,23 +59,22 @@ func TestStartupHelperProcess(t *testing.T) {
 		serveOnRecordedPort(home, mode)
 	}
 	if mode == "gated" && gatedStartup != nil {
-		gatedStartup(home)
+		gatedStartup(home, child)
 	}
 	if mode == "progress" {
-		for range 5 {
-			fmt.Println("startup: controlled progress")
-			time.Sleep(startupDelay(time.Second))
-		}
+		fmt.Println("startup: controlled progress")
+		child.report(true)
+		<-child.released
 		publishAndServe(home)
+		return
 	}
-	for {
-		time.Sleep(time.Second)
-	}
+	child.report(true)
+	<-child.released
 }
 
 // gatedStartup is the "gated" helper, where the platform can hold the home
 // lock a daemon holds.
-var gatedStartup func(home string)
+var gatedStartup func(home string, child *startupChild)
 
 func publishReadyRecord(home string, port int) {
 	root, err := os.OpenRoot(home)
@@ -104,24 +111,6 @@ func publishAndServe(home string) {
 	_ = server.Serve(listener)
 }
 
-// exitWithOwner ends the helper once the test process that started it is
-// gone. The helper runs detached, and a test that returns before the helper
-// records its pid (a cancelled launch) cannot kill it from its cleanup.
-func exitWithOwner() {
-	owner, err := strconv.Atoi(os.Getenv("ALBEDO_STARTUP_TEST_OWNER"))
-	if err != nil {
-		panic("the startup helper has no owner: " + err.Error())
-	}
-	process, err := os.FindProcess(owner)
-	if err != nil {
-		os.Exit(0)
-	}
-	for process.Signal(syscall.Signal(0)) == nil {
-		time.Sleep(200 * time.Millisecond)
-	}
-	os.Exit(0)
-}
-
 // serveOnRecordedPort is a daemon that binds the port a dead daemon's
 // daemon.json names before it publishes its own record.
 func serveOnRecordedPort(home, mode string) {
@@ -147,7 +136,9 @@ func serveOnRecordedPort(home, mode string) {
 	if sameToken {
 		body = fmt.Sprintf(`{"pid":%d,`, os.Getpid()) + readyServer[1:]
 	}
+	served := make(chan struct{})
 	go func() {
+		defer close(served)
 		server := &http.Server{
 			ReadHeaderTimeout: time.Second,
 			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -162,9 +153,9 @@ func serveOnRecordedPort(home, mode string) {
 				}
 				if r.Header.Get("Authorization") != "Bearer token" {
 					w.WriteHeader(http.StatusUnauthorized)
-					return
+				} else {
+					_, _ = fmt.Fprint(w, body)
 				}
-				_, _ = fmt.Fprint(w, body)
 				select {
 				case probed <- struct{}{}:
 				default:
@@ -173,16 +164,14 @@ func serveOnRecordedPort(home, mode string) {
 		}
 		_ = server.Serve(listener)
 	}()
-	if sameToken || webhook {
-		<-probed
-	} else {
-		time.Sleep(startupDelay(time.Second))
+	select {
+	case <-probed:
+	case <-served:
+		panic("replacement listener stopped before serving the stale discovery")
 	}
 	ready.Store(true)
 	publishReadyRecord(home, old.Port)
-	for {
-		time.Sleep(time.Second)
-	}
+	<-served
 }
 
 // scaleStartup runs this test's startup budgets, and its helper's, ten times faster.
@@ -200,12 +189,19 @@ func scaleStartupBy(t *testing.T, factor int) {
 
 func startupHelper(t *testing.T, mode string) string {
 	t.Helper()
+	home, _ := startupHelperWithGate(t, mode)
+	return home
+}
+
+func startupHelperWithGate(t *testing.T, mode string) (string, *startupGate) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("executable wrapper requires Unix")
 	}
-	openHelperGate(t)
 	home := t.TempDir()
+	gate := openHelperGate(t)
 	t.Setenv("ALBEDO_SYSTEMCTL", filepath.Join(home, "no-systemctl"))
+	t.Setenv("ALBEDO_LAUNCHCTL", filepath.Join(home, "no-launchctl"))
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -215,15 +211,14 @@ func startupHelper(t *testing.T, mode string) string {
 	testutil.WriteExecutable(t, wrapper, script)
 	t.Setenv("ALBEDO_DAEMON", wrapper)
 	t.Setenv("ALBEDO_STARTUP_TEST_HELPER", mode)
-	t.Setenv("ALBEDO_STARTUP_TEST_OWNER", strconv.Itoa(os.Getpid()))
-	return home
+	return home, gate
 }
 
 // Two launchers wait on one progressing daemon and both attach. How long a
 // logging daemon may take is TestStartupStallsOnlyAfterTheIdleBudget's.
 func TestLaunchWaitsForAProgressingDaemon(t *testing.T) {
 	scaleStartup(t)
-	home := startupHelper(t, "progress")
+	home, gate := startupHelperWithGate(t, "progress")
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 	defer cancel()
 	finished := make(chan error, 2)
@@ -236,6 +231,7 @@ func TestLaunchWaitsForAProgressingDaemon(t *testing.T) {
 			finished <- err
 		}()
 	}
+	gate.await(t).peer.release(t)
 	for range 2 {
 		if err := <-finished; err != nil {
 			t.Errorf("healthy progressing daemon did not finish startup: %v", err)
@@ -312,27 +308,39 @@ func TestLaunchStartupCancellationAndDeath(t *testing.T) {
 		}
 	})
 	t.Run("cancellation", func(t *testing.T) {
-		home := startupHelper(t, "stall")
+		home, gate := startupHelperWithGate(t, "stall")
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		timer := time.AfterFunc(100*time.Millisecond, cancel)
-		defer timer.Stop()
-		_, err := Launch(ctx, LocalOptions{HomeDir: home})
-		if !errors.Is(err, context.Canceled) {
+		result := make(chan error, 1)
+		go func() {
+			_, err := Launch(ctx, LocalOptions{HomeDir: home})
+			result <- err
+		}()
+		gate.await(t)
+		cancel()
+		if err := <-result; !errors.Is(err, context.Canceled) {
 			t.Fatalf("caller cancellation lost: %v", err)
 		}
 	})
 	t.Run("cancellation during the service check", func(t *testing.T) {
-		for delay := range 6 {
-			home := startupHelper(t, "stall")
-			ctx, cancel := context.WithCancel(t.Context())
-			timer := time.AfterFunc(time.Duration(delay)*time.Millisecond, cancel)
+		home, gate := startupHelperWithGate(t, "stall")
+		manager := filepath.Join(t.TempDir(), "blocked-manager")
+		testutil.WriteExecutable(t, manager, "#!/bin/sh\nALBEDO_STARTUP_TEST_HELPER=service-check exec \"$ALBEDO_DAEMON\"\n")
+		t.Setenv("ALBEDO_SYSTEMCTL", manager)
+		t.Setenv("ALBEDO_LAUNCHCTL", manager)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		result := make(chan error, 1)
+		go func() {
 			_, err := Launch(ctx, LocalOptions{HomeDir: home})
-			timer.Stop()
-			cancel()
-			if !errors.Is(err, context.Canceled) {
-				t.Fatalf("cancelled after %d ms, got %v", delay, err)
-			}
+			result <- err
+		}()
+		if gate.await(t).held {
+			t.Fatal("launch passed the blocked service check")
+		}
+		cancel()
+		if err := <-result; !errors.Is(err, context.Canceled) {
+			t.Fatalf("service check lost cancellation: %v", err)
 		}
 	})
 	t.Run("death", func(t *testing.T) {
@@ -343,4 +351,221 @@ func TestLaunchStartupCancellationAndDeath(t *testing.T) {
 			t.Fatalf("startup death lost its log: %v", err)
 		}
 	})
+}
+
+// A startup helper connects before touching its home. The parent closes the
+// listener and signals EOF before removing the home, then waits for the
+// helpers to exit. A helper that starts after cleanup cannot enter.
+type startupGate struct {
+	started chan startupNotice
+}
+
+type startupNotice struct {
+	peer *startupPeer
+	pid  int
+	held bool
+}
+
+type startupPeer struct {
+	conn *net.TCPConn
+	done chan struct{}
+}
+
+func openHelperGate(t *testing.T) *startupGate {
+	t.Helper()
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ALBEDO_STARTUP_TEST_GATE", listener.Addr().String())
+	gate := &startupGate{started: make(chan startupNotice, 16)}
+	stopping := make(chan struct{})
+	accepted := make(chan []*startupPeer, 1)
+	go func() {
+		var peers []*startupPeer
+		defer func() { accepted <- peers }()
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			peer := &startupPeer{conn: conn.(*net.TCPConn), done: make(chan struct{})}
+			peers = append(peers, peer)
+			go peer.watch(gate.started, stopping)
+		}
+	}()
+	t.Cleanup(func() {
+		_ = listener.Close()
+		close(stopping)
+		peers := <-accepted
+		for _, peer := range peers {
+			_ = peer.conn.CloseWrite()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		for _, peer := range peers {
+			select {
+			case <-peer.done:
+			case <-ctx.Done():
+				_ = peer.conn.Close()
+				t.Error("a startup helper outlived its test")
+			}
+		}
+	})
+	return gate
+}
+
+func (p *startupPeer) watch(started chan<- startupNotice, stopping <-chan struct{}) {
+	defer close(p.done)
+	defer func() { _ = p.conn.Close() }()
+	if _, err := p.conn.Write([]byte{1}); err != nil {
+		return
+	}
+	notice := startupNotice{peer: p}
+	if _, err := fmt.Fscan(p.conn, &notice.pid, &notice.held); err == nil {
+		select {
+		case started <- notice:
+		case <-stopping:
+		}
+		_, _ = io.Copy(io.Discard, p.conn)
+	}
+}
+
+func (g *startupGate) await(t *testing.T) startupNotice {
+	t.Helper()
+	select {
+	case notice := <-g.started:
+		return notice
+	case <-time.After(10 * time.Second):
+		t.Fatal("startup helper did not report entering")
+		return startupNotice{}
+	}
+}
+
+func (p *startupPeer) release(t *testing.T) {
+	t.Helper()
+	if _, err := p.conn.Write([]byte{1}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type startupChild struct {
+	conn     net.Conn
+	released chan struct{}
+}
+
+func enterHelperGate() *startupChild {
+	conn, err := (&net.Dialer{}).DialContext(context.Background(), "tcp4", os.Getenv("ALBEDO_STARTUP_TEST_GATE"))
+	if err != nil {
+		os.Exit(0)
+	}
+	var ready [1]byte
+	if _, err := io.ReadFull(conn, ready[:]); err != nil {
+		os.Exit(0)
+	}
+	child := &startupChild{conn: conn, released: make(chan struct{})}
+	go func() {
+		var command [1]byte
+		if _, err := io.ReadFull(conn, command[:]); err == nil {
+			close(child.released)
+			_, _ = io.Copy(io.Discard, conn)
+		}
+		os.Exit(0)
+	}()
+	return child
+}
+
+func (h *startupChild) report(held bool) {
+	if _, err := fmt.Fprintln(h.conn, os.Getpid(), held); err != nil {
+		os.Exit(0)
+	}
+}
+
+// TestStartupStallsOnlyAfterTheIdleBudget replays generated startup timelines
+// on a fake clock: steps of up to twenty seconds, some of which grow the daemon's
+// log. A launcher reports a stall only once the log has not grown for the idle
+// budget, so a slow migration that keeps logging is never cut off, and it
+// reports one at the first check a check interval and a step after the budget,
+// so a hung daemon is not waited on forever.
+func TestStartupStallsOnlyAfterTheIdleBudget(t *testing.T) {
+	property.Check(t, func(rt *rapid.T) {
+		file, err := os.CreateTemp(t.TempDir(), "albedo-stall-*.log")
+		if err != nil {
+			rt.Fatal(err)
+		}
+		defer func() { _ = file.Close() }()
+		log := file.Name()
+		_, _ = file.WriteString("boot\n")
+		now := time.Unix(1_000_000, 0)
+		progress := startupProgress{logPath: log, logSize: 5, lastProgress: now, now: func() time.Time { return now }}
+		lastGrowth, lastCheck := now, time.Time{}
+		const maxStep = 20 * time.Second
+		for range rapid.IntRange(1, 60).Draw(rt, "steps") {
+			now = now.Add(rapid.SampledFrom([]time.Duration{0, 100 * time.Millisecond, 249 * time.Millisecond, time.Second, 5 * time.Second, maxStep, maxStep}).Draw(rt, "step"))
+			if rapid.IntRange(0, 4).Draw(rt, "grow") == 0 {
+				if _, err := file.WriteString("startup: progress\n"); err != nil {
+					rt.Fatal(err)
+				}
+				lastGrowth = now
+			}
+			idle := now.Sub(lastGrowth)
+			// A call within 250ms of the last check answers false
+			// unchecked; callers stop at the first stall.
+			checks := now.Sub(lastCheck) >= 250*time.Millisecond
+			if checks {
+				lastCheck = now
+			}
+			stalled := progress.stalled()
+			if stalled && idle < startupIdleTimeout {
+				rt.Fatalf("stalled %v after the log last grew", idle)
+			}
+			if checks && !stalled && idle >= startupIdleTimeout+250*time.Millisecond+maxStep {
+				rt.Fatalf("not stalled %v after the log last grew", idle)
+			}
+		}
+	})
+}
+
+// A service manager reports only an exit status. A refusal is final, so the
+// CLI shows what the daemon logged for this start: not an earlier start's
+// lines, and not without the lines a fast refusal wrote before the start
+// command returned and the wait began.
+func TestServiceRefusalCarriesThisStartsLog(t *testing.T) {
+	home := t.TempDir()
+	log := filepath.Join(home, "daemon.log")
+	if err := os.WriteFile(log, []byte("an earlier start\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mark := MarkLogStart(home)
+	// The daemon refuses and exits while the start command is still running.
+	refusal := "This home was upgraded by a newer albedo (future); update albedo or restore a backup."
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := root.OpenFile("daemon.log", os.O_APPEND|os.O_WRONLY, 0o600)
+	_ = root.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = file.WriteString(refusal + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = file.Close()
+	// Only now does the wait begin.
+	progress := watchStartupFrom(home, mark)
+	// stalled() advances its own size; the refusal keeps the start's offset.
+	progress.stalled()
+
+	err = progress.refusal(loginservice.ExitNewerStorage, home)
+	var local *LocalError
+	if !errors.As(err, &local) || local.Kind != StartupFailed {
+		t.Fatalf("refusal: %v", err)
+	}
+	if !strings.Contains(err.Error(), refusal) || strings.Contains(err.Error(), "an earlier start") {
+		t.Fatalf("refusal does not carry exactly this start's log: %v", err)
+	}
+	if progress.refusal(1, home) != nil {
+		t.Fatal("an ordinary failure was reported as a refusal")
+	}
 }

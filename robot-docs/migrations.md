@@ -482,8 +482,8 @@ this checkout upgraded with the
 [`migration_test.gleam`](../apps/albedo/test/albedo/storage/migration_test.gleam)
 checks that a home recording an unknown breaking migration is found without
 writing to it, and
-[`refusal_test.go`](../cli/internal/localdaemon/refusal_test.go) checks the
-CLI's message.
+[the startup refusal test](../cli/internal/localdaemon/startup_test.go) checks
+the CLI's message.
 
 ## Foreign-key indexes
 

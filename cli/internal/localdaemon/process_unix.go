@@ -21,6 +21,183 @@ import (
 	"time"
 )
 
+// detach starts the daemon in its own session so closing the launching
+// terminal (SIGHUP to its process group) does not take the daemon down.
+func detach(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+}
+
+// passFileLimit gives the daemon the open-file limit this process runs with.
+// Go raises its own soft limit at startup but starts children with the
+// original one, 256 on macOS: too few for a daemon holding client
+// connections, kernels and databases. Setting the limit explicitly, even to
+// the value it already has, makes every later child inherit it.
+func passFileLimit() {
+	var limit syscall.Rlimit
+	if syscall.Getrlimit(syscall.RLIMIT_NOFILE, &limit) == nil {
+		_ = syscall.Setrlimit(syscall.RLIMIT_NOFILE, &limit)
+	}
+}
+
+// SQLite's unix VFS locks the 512 bytes at this offset of a database file.
+const sqliteLockOffset = 0x40000000
+
+// ownsHome reports whether pid holds the exclusive SQLite lock the daemon
+// keeps on home's daemon.lock. The OS drops that lock when its holder dies,
+// so a process that reuses the pid never holds it. A lock that cannot be
+// read, or whose holder is in another pid namespace (pid 0), counts as held.
+func ownsHome(home string, pid int) bool {
+	owner, held := homeLockOwner(home)
+	return held && (owner == 0 || owner == pid)
+}
+
+// recordedDaemonGone reports whether the daemon a record names has exited: no
+// process has its pid and nothing holds the home's lock. A live daemon in
+// another pid namespace still holds the lock.
+func recordedDaemonGone(home string, pid int) bool {
+	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) && !HomeHeld(home)
+}
+
+func HomeHeld(home string) bool {
+	_, held := homeLockOwner(home)
+	return held
+}
+
+// An unknown owner (0) counts as held when the lock cannot be inspected or
+// its holder lives in another PID namespace.
+func homeLockOwner(home string) (int, bool) {
+	file, err := os.OpenInRoot(home, "daemon.lock")
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, false
+	}
+	if err != nil {
+		return 0, true
+	}
+	defer func() { _ = file.Close() }()
+	lock := syscall.Flock_t{Type: syscall.F_WRLCK, Whence: io.SeekStart, Start: sqliteLockOffset, Len: 512}
+	if syscall.FcntlFlock(file.Fd(), syscall.F_GETLK, &lock) != nil {
+		return 0, true
+	}
+	return int(lock.Pid), lock.Type != syscall.F_UNLCK
+}
+
+func tryLauncherLock(file *os.File) (bool, error) {
+	err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// endpointGone reports whether the daemon refused the connection or closed it
+// under the probe, as a draining daemon does: mid-write (EPIPE), or a keep-alive
+// it closed under a retried probe, which net/http reports with its unexported
+// errServerClosedIdle, recognisable only by its text.
+func endpointGone(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE) || errors.Is(err, io.EOF) ||
+		err != nil && strings.Contains(err.Error(), "http: server closed idle connection")
+}
+
+// PrepareDaemonLog rotates service output before exec, preserving terminal output.
+func PrepareDaemonLog(home string) error {
+	root, err := os.OpenRoot(home)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	info, err := root.Stat("daemon.log")
+	_ = root.Close()
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var outputs []int
+	for _, stream := range []*os.File{os.Stdout, os.Stderr} {
+		inherited, statErr := stream.Stat()
+		if statErr == nil && os.SameFile(info, inherited) {
+			outputs = append(outputs, int(stream.Fd()))
+		}
+	}
+	if len(outputs) == 0 {
+		return nil
+	}
+	file, err := openDaemonLog(home)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	for _, fd := range outputs {
+		if err := redirect(int(file.Fd()), fd); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func lockDaemonLog(home string) (*os.File, error) {
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return nil, err
+	}
+	file, err := root.OpenFile("daemon-log.lock", os.O_CREATE|os.O_RDWR, 0o600)
+	_ = root.Close()
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
+func ValidateServiceLauncher(options LocalOptions) error {
+	selected := os.Getenv("ALBEDO_DAEMON")
+	if selected == "" {
+		return errors.New("daemon services require ALBEDO_DAEMON pointing to a packaged exec launcher")
+	}
+	if os.Getenv("ALBEDO_APPIMAGE_DAEMON") != "" || os.Getenv("APPIMAGE") != "" {
+		return errors.New("AppImage daemon services are not supported")
+	}
+	if options.ProjectRoot != "" {
+		candidate, _ := filepath.EvalSymlinks(selected)
+		checkout, _ := filepath.EvalSymlinks(filepath.Join(options.ProjectRoot, "apps/albedo/priv/bin/albedo-daemon"))
+		if candidate != "" && candidate == checkout {
+			return errors.New("checkout gleam launchers are not supported by daemon services")
+		}
+	}
+	return nil
+}
+
+func Serve(ctx context.Context, options LocalOptions) error {
+	if err := ValidateServiceLauncher(options); err != nil {
+		return err
+	}
+	cmd, err := LocalCommand(ctx, options)
+	if err != nil {
+		return err
+	}
+	environment := make([]string, 0, len(cmd.Env))
+	for _, entry := range cmd.Env {
+		key, _, _ := strings.Cut(entry, "=")
+		if key == "ALBEDO_PARENT_PID" || strings.HasPrefix(key, "ALBEDO_STANDBY") {
+			continue
+		}
+		environment = append(environment, entry)
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	passFileLimit()
+	//nolint:gosec // G204: execs validated daemon launcher executable
+	return syscall.Exec(cmd.Path, cmd.Args, environment)
+}
+
 // A standby answers within this long or the launch goes cold.
 const standbySilence = 50 * time.Millisecond
 
