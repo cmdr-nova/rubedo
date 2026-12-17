@@ -19,6 +19,9 @@ before applying job overrides and resolving the program. The
 [direnv extension](../direnv/README.md) uses this to refresh the environment.
 Internal jobs that call `start` directly skip these callbacks.
 
+[`run_process.py`](../../python/albedo_plugins/run_process.py) starts local
+subprocesses and feeds output from one job into another.
+
 The [Nix](../nix/README.md) and [mbx](../mbx/README.md) plugins call
 `run.register_shim` during setup. Each job resolves its
 [command shims](../../robot-docs/shims.md) on the resulting `PATH` after

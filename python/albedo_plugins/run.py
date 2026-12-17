@@ -22,13 +22,11 @@ import asyncio
 import base64
 import contextlib
 import contextvars
-import functools
 import json
 import os
 import re
 import secrets
 import shlex
-import sys
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Generator, Mapping, Sequence
@@ -57,10 +55,42 @@ from albedo_api import (
 )
 from albedo_output import JobOutput, plain, read_window
 from albedo_plugins import run_shell, run_shims
+from albedo_plugins.run_process import Command, Data, Feed, Outlet, spawn
+
+
+class _JobBook:
+    """Track unfinished process groups and keep a bounded set of finished handles."""
+
+    def __init__(self) -> None:
+        self.jobs: dict[str, Job] = {}
+        self.active: dict[str, Job] = {}
+        self.retained: OrderedDict[str, Job] = OrderedDict()
+
+    def register(self, job: Job) -> None:
+        self.active[job.id] = self.jobs[job.id] = job
+
+    def release(self, job: Job) -> None:
+        """Retire active work only when its group is gone."""
+        if (
+            job.termination is None
+            or not job.termination.gone
+            or self.active.pop(job.id, None) is None
+        ):
+            return
+        self.retained[job.id] = job
+        self.retained.move_to_end(job.id)
+        self.trim()
+
+    def trim(self) -> None:
+        while len(self.retained) > RETAINED_LIMIT:
+            _, evicted = self.retained.popitem(last=False)
+            if self.jobs.get(evicted.id) is evicted:
+                del self.jobs[evicted.id]
 
 
 @dataclass
 class _State:
+    book: _JobBook = field(default_factory=_JobBook)
     announcer: asyncio.Task[None] | None = None
     current_cell: Callable[[], str | None] | None = None
     environment_hooks: list[Callable[[], None]] = field(default_factory=list)
@@ -72,10 +102,31 @@ _STATE = _State()
 loop: asyncio.AbstractEventLoop
 capture_factory: Callable[[str], OutputCapture]
 preview_limit: int  # internal file searches use the kernel preview budget
-jobs: dict[str, Job] = {}  # every handle the session can address
-active: dict[str, Job] = {}  # unfinished work: the bounded resource
-retained: OrderedDict[str, Job] = OrderedDict()  # finished handles, completion order
-owed: dict[str, Job] = {}  # finished with results unread, not yet announced
+jobs = _STATE.book.jobs  # every handle the session can address
+active = _STATE.book.active  # unfinished work: the bounded resource
+retained = _STATE.book.retained  # finished handles, completion order
+
+
+@dataclass
+class _Completion:
+    id: str
+    unread: Callable[[], bool]
+    facts: Callable[[], _JobFacts]
+    capture: OutputCapture
+
+
+class _JobFacts(TypedDict):
+    id: str
+    command: str
+    where: str
+    summary: str
+    exit_code: int | None
+    timed_out: bool
+    duration: float | None
+    host: str | None
+
+
+owed: dict[str, _Completion] = {}  # finished with results unread, not yet announced
 notices = albedo_notices.Notices("jobs")
 send: Send
 host: Host | None = None
@@ -88,210 +139,8 @@ RETAINED_LIMIT = 64  # finished handles still addressable through `jobs`
 COMPLETION_GRACE = 0.1  # seconds to keep reading after the command exits
 SHUTDOWN_TERM = 0.25  # shared by every live group at shutdown
 SHUTDOWN_KILL = 1.0
-NICENESS = 10
 NOTICE_RETRY = 2.0  # seconds before announcing again to a host not ready yet
 NOTICE_COMMAND_CAP = 200  # command characters a wake notice carries
-
-
-@functools.cache
-def _taskpolicy() -> str | None:
-    # macOS runs utility-QoS work below the interface, so a busy swarm yields.
-    return shutil.which("taskpolicy") if sys.platform == "darwin" else None
-
-
-class Outlet:
-    """A job's output on its way to other jobs' stdin, besides its capture."""
-
-    def __init__(self) -> None:
-        self.feeds: list[Feed] = []
-        self.closed = False  # the program's output ended; feeds get EOF
-        self.reading: asyncio.ReadTransport | None = None
-        self.held: set[Feed] = set()  # readers whose stdin is full
-
-    def write(self, data: bytes) -> None:
-        for feed in self.feeds:
-            feed.write(data)
-
-    def close(self) -> None:
-        if not self.closed:
-            self.closed = True
-            for feed in self.feeds:
-                feed.end()
-
-    def cut(self) -> None:
-        """Stop reading the program's output once nothing wants it, so its
-        next write fails the way it would into a closed shell pipe."""
-        if self.reading is not None and not self.reading.is_closing():
-            self.reading.close()
-
-    def hold(self, feed: Feed) -> None:
-        self.held.add(feed)
-        if self.reading is not None:
-            self.reading.pause_reading()
-
-    def release(self, feed: Feed) -> None:
-        self.held.discard(feed)
-        if not self.held and self.reading is not None and not self.reading.is_closing():
-            self.reading.resume_reading()
-
-
-class Feed:
-    """One job's output into another's stdin, the way a shell pipe carries it:
-    bytes wait until the reader starts, a full reader pauses the writer, and
-    once every reader has stopped, the writer's next write fails (SIGPIPE)."""
-
-    def __init__(self, writer: Job, retained: bytes) -> None:
-        self.writer = writer
-        self.pending = bytearray(retained)
-        self.pipe: asyncio.WriteTransport | None = None
-        self.ended = False
-        self.broken = False
-
-    def write(self, data: bytes) -> None:
-        if self.broken:
-            return
-        if self.pipe is None:
-            self.pending.extend(data)
-        else:
-            self.pipe.write(data)
-
-    def end(self) -> None:
-        self.ended = True
-        if self.pipe is not None and not self.pipe.is_closing():
-            self.pipe.close()
-
-    def connect(self, pipe: asyncio.WriteTransport) -> None:
-        self.pipe = pipe
-        pipe.write(self.pending.take_bytes())
-        if self.ended:
-            pipe.close()
-
-    def lost(self) -> None:
-        """The reader's stdin closed before the writer's output ended."""
-        self.writer.outlet.release(self)
-        if self.ended or self.broken:
-            return
-        self.broken = True
-        if all(feed.broken for feed in self.writer.outlet.feeds):
-            self.writer.outlet.cut()
-
-
-class Command(asyncio.SubprocessProtocol):
-    """Separate command exit from pipe EOF, without a timer per running job."""
-
-    def __init__(
-        self, capture: OutputCapture, outlet: Outlet, feed: Feed | None
-    ) -> None:
-        self.capture = capture
-        self.outlet = outlet
-        self.feed = feed  # what fills this program's stdin, if a job does
-        self.exited: asyncio.Future[int] = loop.create_future()
-        self.drained: asyncio.Future[None] = loop.create_future()
-        self.transport: asyncio.SubprocessTransport
-        self.pid: int
-
-    @override
-    def connection_made(self, transport: asyncio.BaseTransport) -> None:
-        assert isinstance(transport, asyncio.SubprocessTransport)
-        self.transport = transport
-        self.pid = self.transport.get_pid()
-        pipe = self.transport.get_pipe_transport(1)
-        assert isinstance(pipe, asyncio.ReadTransport)
-        self.outlet.reading = pipe
-
-    @property
-    def returncode(self) -> int | None:
-        return self.transport.get_returncode()
-
-    @override
-    def pipe_data_received(self, fd: int, data: bytes) -> None:
-        # Capture is bounded and synchronous; no unbounded reader queue.
-        self.capture.write_bytes(data)
-        self.outlet.write(data)
-
-    @override
-    def pipe_connection_lost(self, fd: int, exc: Exception | None) -> None:
-        if fd == 0:
-            if self.feed is not None:
-                self.feed.lost()
-            return  # stdin written and closed; output is still coming
-        self.outlet.close()
-        if not self.drained.done():
-            self.drained.set_result(None)
-        if self.exited.done():
-            self.transport.close()
-
-    @override
-    def pause_writing(self) -> None:
-        if self.feed is not None:
-            self.feed.writer.outlet.hold(self.feed)
-
-    @override
-    def resume_writing(self) -> None:
-        if self.feed is not None:
-            self.feed.writer.outlet.release(self.feed)
-
-    @override
-    def process_exited(self) -> None:
-        code = self.returncode
-        assert code is not None
-        self.exited.set_result(code)
-        if self.drained.done():
-            self.transport.close()
-
-
-Data = str | bytes | os.PathLike[str]
-
-
-async def spawn(
-    argv: list[str],
-    capture: OutputCapture,
-    *,
-    cwd: str | None,
-    env: dict[str, str] | None,
-    stdin: Data | None,
-    outlet: Outlet,
-    feed: Feed | None,
-) -> Command:
-    """Start argv at a lower priority than the person at the machine, with
-    stdin fed from text, bytes, a file, or another job, and stdout and stderr
-    joined."""
-    if (policy := _taskpolicy()) is not None:
-        argv = [policy, "-c", "utility", *argv]
-    with contextlib.ExitStack() as stack:
-        file = (
-            stack.enter_context(await asyncio.to_thread(Path(stdin).open, "rb"))
-            if isinstance(stdin, os.PathLike)
-            else None
-        )
-        piped = stdin is not None or feed is not None
-        source = file or (
-            asyncio.subprocess.PIPE if piped else asyncio.subprocess.DEVNULL
-        )
-        _, process = await loop.subprocess_exec(
-            lambda: Command(capture, outlet, feed),
-            *argv,
-            stdin=source,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            cwd=cwd,
-            env=env,
-            start_new_session=True,
-            preexec_fn=_lower_priority,
-        )
-    pipe = process.transport.get_pipe_transport(0)
-    if isinstance(pipe, asyncio.WriteTransport):
-        if feed is not None:
-            feed.connect(pipe)
-        elif isinstance(stdin, (str, bytes)):
-            pipe.write(stdin.encode() if isinstance(stdin, str) else stdin)
-            pipe.close()
-    return process
-
-
-def _lower_priority() -> None:
-    with contextlib.suppress(OSError):
-        os.nice(NICENESS)
 
 
 WAIT_POLL = 0.1  # seconds between looks at a job's output in wait_for
@@ -467,8 +316,7 @@ class Job(JobOutput):
             self.spawning = supervising(self._launch(cwd, env, data, self.feed))
         self.task: asyncio.Future[Job] = supervising(self._run(timeout))
         self.task.add_done_callback(self._cancelled)
-        active[self.id] = self
-        jobs[self.id] = self
+        _STATE.book.register(self)
 
     async def _launch(
         self,
@@ -479,6 +327,7 @@ class Job(JobOutput):
     ) -> Command:
         self._starting = True
         return await spawn(
+            loop,
             self.argv,
             self.capture,
             cwd=cwd,
@@ -512,12 +361,8 @@ class Job(JobOutput):
                 f"{recovery} To stream from the start, attach the pipe in the same "
                 "expression: run(...).pipe(...)."
             )
-        feed = Feed(self, bytes(self.capture.data))
-        self.outlet.feeds.append(feed)
-        if self.outlet.closed:
-            feed.end()
         self._read = True
-        return feed
+        return self.outlet.reader(bytes(self.capture.data))
 
     def pipe(
         self,
@@ -618,7 +463,7 @@ class Job(JobOutput):
         if self.exit_code is None and self.process is not None:
             self.exit_code = await self._status(self.process)
         if self.process is not None and ending.gone:
-            self.process.transport.close()
+            self.process.close()
         self.duration = loop.time() - self.started
         if self.timed_out:
             self.capture.write(
@@ -644,7 +489,7 @@ class Job(JobOutput):
             }
         )
         self.capture.finish()
-        release(self)
+        _STATE.book.release(self)
         self._owe_unread()
 
     async def _run(self, timeout: float) -> Job:
@@ -797,21 +642,20 @@ class Job(JobOutput):
         if self.exit_code is not None:
             self._read = True
 
-    @property
-    def _unreported(self) -> bool:
+    def _result_unread(self) -> bool:
         """Finished, and its result has reached no one yet."""
         return not self._read and not self._awaited and not self._waiters
 
     def _owe_unread(self) -> None:
         """Queue the finished job's wake unless its result reached someone."""
-        if host is not None and self._unreported:
-            owe(self)
+        if host is not None and self._result_unread():
+            owe(_Completion(self.id, self._result_unread, self._facts, self.capture))
 
     @override
     def _satisfied(self) -> None:
         notices.poke()
 
-    def _facts(self) -> dict[str, object]:
+    def _facts(self) -> _JobFacts:
         """What a wake notice says about this job."""
         command = self.pipeline[:NOTICE_COMMAND_CAP] + (
             "..." if len(self.pipeline) > NOTICE_COMMAND_CAP else ""
@@ -880,7 +724,7 @@ class Job(JobOutput):
                 )
             )
         self.termination = ending
-        release(self)
+        _STATE.book.release(self)
         if self.task.done():
             send(
                 {
@@ -900,6 +744,25 @@ class Job(JobOutput):
             f"timed_out={self.timed_out!r}, duration={self.duration!r}, "
             f"bytes={self.capture.seen})"
         )
+
+    def _record(self) -> dict[str, object]:
+        """What the daemon lists of one job, with wall-clock times in milliseconds."""
+        begun = (time.time() - loop.time() + self.started) * 1000
+        return {
+            "id": self.id,
+            "command": self.command[:4096],
+            "state": "running" if self.duration is None else "exited",
+            "exit_code": self.exit_code,
+            "timed_out": self.timed_out,
+            "service": self.service,
+            "kind": "command",
+            "parent_id": self.cell,
+            "started_at": int(begun),
+            "ended_at": None
+            if self.duration is None
+            else int(begun + self.duration * 1000),
+            "bytes": self.capture.seen,
+        }
 
     def _saved(self) -> _SavedJob | None:
         """A finished job as a later kernel restores it, or None when its
@@ -970,6 +833,9 @@ class Job(JobOutput):
         )
 
 
+job_record = Job._record  # noqa: SLF001  # internal export for the daemon job book
+
+
 def _revive(
     id: str,
     command: str,
@@ -977,7 +843,7 @@ def _revive(
     timed_out: bool,  # noqa: FBT001  # pickle __reduce__ passes args positionally
     duration: float | None,
 ) -> Job | EndedJob:
-    job = jobs.get(id)
+    job = _STATE.book.jobs.get(id)
     return (
         job
         if job is not None
@@ -1035,26 +901,6 @@ def supervising[Result](
     context = contextvars.copy_context()
     context.run(albedo_proc.SUPERVISING.set, True)  # noqa: FBT003  # ContextVar.set is positional-only
     return loop.create_task(coroutine, context=context)
-
-
-def release(job: Job) -> None:
-    """Retire active work only when its group is gone."""
-    if (
-        job.termination is None
-        or not job.termination.gone
-        or active.pop(job.id, None) is None
-    ):
-        return
-    retained.pop(job.id, None)
-    retained[job.id] = job
-    trim_retained()
-
-
-def trim_retained() -> None:
-    while len(retained) > RETAINED_LIMIT:
-        _, evicted = retained.popitem(last=False)
-        if jobs.get(evicted.id) is evicted:
-            del jobs[evicted.id]
 
 
 def save_jobs(path: str) -> list[_SavedJob]:
@@ -1120,27 +966,9 @@ def restore_jobs(book: object, captures: Mapping[str, OutputCapture]) -> None:
             continue
         job = Job._restored(saved, capture)  # noqa: SLF001  # internal Job restore
         jobs[id] = retained[id] = job
-    trim_retained()
+    _STATE.book.trim()
     if missing:
         raise OSError(f"retained output missing for jobs {', '.join(missing)}")
-
-
-def job_record(job: Job) -> dict[str, object]:
-    """What the daemon lists of one job, with wall-clock times in milliseconds."""
-    begun = (time.time() - loop.time() + job.started) * 1000
-    return {
-        "id": job.id,
-        "command": job.command[:4096],
-        "state": "running" if job.duration is None else "exited",
-        "exit_code": job.exit_code,
-        "timed_out": job.timed_out,
-        "service": job.service,
-        "kind": "command",
-        "parent_id": job.cell,
-        "started_at": int(begun),
-        "ended_at": None if job.duration is None else int(begun + job.duration * 1000),
-        "bytes": job.capture.seen,
-    }
 
 
 def view_jobs(request: dict[str, object]) -> dict[str, object] | None:
@@ -1187,7 +1015,7 @@ def forget(job: Job) -> None:
         forget_output(job.id)
 
 
-def owe(job: Job) -> None:
+def owe(job: _Completion) -> None:
     """Queue a finished job's wake. One announcer carries every owed result,
     so jobs that finish during a turn wake the session once, not once each."""
     owed[job.id] = job
@@ -1196,17 +1024,13 @@ def owe(job: Job) -> None:
 
 
 def _prune_reported_owed() -> None:
-    reported = [
-        job
-        for job in owed.values()
-        if not job._unreported  # noqa: SLF001  # internal Job notice state
-    ]
+    reported = [job for job in owed.values() if not job.unread()]
     for job in reported:
         del owed[job.id]
 
 
 async def _deliver_notice_batch(
-    batch: list[Job], key: str
+    batch: list[_Completion], key: str
 ) -> tuple[Host | None, str | None]:
     while True:
         notify = host
@@ -1217,12 +1041,7 @@ async def _deliver_notice_batch(
                 "jobs.completed",
                 {
                     "key": key,
-                    **notice(
-                        [
-                            job._facts()  # noqa: SLF001  # internal Job notice
-                            for job in batch
-                        ]
-                    ),
+                    **notice([job.facts() for job in batch]),
                 },
             )
         except Exception as error:  # noqa: BLE001 -- notice delivery retries transient host errors and notes others
@@ -1259,12 +1078,7 @@ async def _announce() -> None:
         notices.watch(
             notify,
             posted,
-            lambda batch=batch: (
-                not any(
-                    job._unreported  # noqa: SLF001  # internal Job notice state
-                    for job in batch
-                )
-            ),
+            lambda batch=batch: not any(job.unread() for job in batch),
         )
 
 
@@ -1276,12 +1090,12 @@ REMOTE_READING = (
 )
 
 
-def _name(job: dict[str, object]) -> str:
+def _name(job: Mapping[str, object]) -> str:
     """How a notice names a job: its `jobs` entry here, or a remote job's id."""
     return repr(job["id"]) if job["host"] else f"jobs[{job['id']!r}]"
 
 
-def notice(facts: list[dict[str, object]]) -> dict[str, object]:
+def notice(facts: Sequence[Mapping[str, object]]) -> dict[str, object]:
     """The wake turn's display text, model text, and the facts behind both."""
     advice = f" {albedo_notices.IDLE}</system-note>"
     if len(facts) == 1:
@@ -1314,7 +1128,7 @@ def notice(facts: list[dict[str, object]]) -> dict[str, object]:
         f"job finished{job['where']} ({job['summary']}): {job['command']}"
         for job in facts
     )
-    return {"display": display, "text": text, "jobs": facts}
+    return {"display": display, "text": text, "jobs": list(facts)}
 
 
 def on_prepare_environment(refresh: Callable[[], None]) -> None:
@@ -1415,7 +1229,7 @@ def start(
     hooked: hook.Call | None = None,
 ) -> Job:
     """A job for argv as given, for run() and for plugins' own supervised work."""
-    if len(active) >= ACTIVE_LIMIT:
+    if len(_STATE.book.active) >= ACTIVE_LIMIT:
         raise RuntimeError(f"{ACTIVE_LIMIT} jobs are active; await or stop one first")
     return Job(
         argv,
@@ -1453,7 +1267,7 @@ async def close() -> None:
     )
     for (job, _), ending in zip(live, endings, strict=True):
         job.termination = ending
-        release(job)
+        _STATE.book.release(job)
     failures = [ending.report() for ending in endings if not ending.gone]
     if failures:
         send({"type": "cleanup", "module": "run", "failures": failures})
@@ -1500,7 +1314,8 @@ def setup(api: PythonApi) -> dict[str, object]:
         ending = await job.stop()
         return {"ok": True} if ending.gone else {"ok": False, "error": ending.report()}
 
-    jobs, active, retained = {}, {}, OrderedDict()
+    _STATE.book = _JobBook()
+    jobs, active, retained = _STATE.book.jobs, _STATE.book.active, _STATE.book.retained
     albedo_resources.local_job_groups = _local_job_groups
     api.background_handle(Job)
     if api.on_state is not None:
