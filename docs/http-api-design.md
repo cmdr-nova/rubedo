@@ -303,8 +303,9 @@ startup. Build labels and digests are update information, not proof of API
 compatibility.
 
 Capabilities map feature names to contract versions. Attachment checks the
-required versions in [`daemon/server.go`](../cli/internal/daemon/server.go), and
-optional operations check their advertised capability before invocation.
+required versions in
+[`daemon/connection.go`](../cli/internal/daemon/connection.go), and optional
+operations check their advertised capability before invocation.
 [Daemon attachment](daemon-lifecycle.md#client-development) explains the
 connection boundary.
 
@@ -411,7 +412,7 @@ those totals are kept.
 
 `GET /storage` reports database, session, shared-image, and daemon-file
 accounting. OpenAPI defines the report fields and section continuations.
-[Storage reads in the Go adapter](../cli/internal/daemon/storage.go) page those
+[Storage reads in the Go adapter](../cli/internal/daemon/history.go) page those
 sections without filesystem access.
 
 Session estimates count pinned context, transcript content, cell sources,

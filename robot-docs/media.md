@@ -491,9 +491,9 @@ which also keeps two uploads from both taking the last room under the budget.
 A message names an upload with `{"upload": id}` in `images`, beside inline
 `{mime_type, data}` entries that ACP clients still send. The web and terminal
 clients upload every picture and clip, and the terminal's
-[`daemon` client](../cli/internal/daemon/operations.go) keeps the upload IDs on
-the message's operation so a resend repeats the same uploads. The message reads
-and checks the bytes again at admission so the current model's gate applies.
+[`daemon` client](../cli/internal/daemon/actions.go) keeps the upload IDs on the
+message's operation so a resend repeats the same uploads. The message reads and
+checks the bytes again at admission so the current model's gate applies.
 
 An upload waits until a message accepted by the session takes it, which deletes
 the file. A resend of that message from a client that lost its answer and

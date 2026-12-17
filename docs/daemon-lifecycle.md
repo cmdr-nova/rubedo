@@ -11,9 +11,9 @@ client can attach to a supplied endpoint without reading local installation
 files, starting a process, or replacing one.
 
 The [localdaemon package](../cli/internal/localdaemon/lifecycle.go) owns
-discovery and launch. The [API adapter](../cli/internal/daemon/server.go) owns
-attachment and compatibility checks. [HTTP API behavior](http-api-design.md)
-defines the public operations.
+discovery and launch. The [API adapter](../cli/internal/daemon/connection.go)
+owns attachment and compatibility checks.
+[HTTP API behavior](http-api-design.md) defines the public operations.
 
 ## Connection flow
 
@@ -543,7 +543,7 @@ These sources define the behavior described above:
 | Boundary                                                                                                                      | Implementation and evidence                                                                                                                                                                                                                                                                 |
 | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Discovery, launcher lock, approved replacement                                                                                | [`localdaemon/lifecycle.go`](../cli/internal/localdaemon/lifecycle.go), [`lifecycle_test.go`](../cli/internal/localdaemon/lifecycle_test.go), and [`startup_test.go`](../cli/internal/localdaemon/startup_test.go).                                                                         |
-| Compatibility and attachment                                                                                                  | [`daemon/server.go`](../cli/internal/daemon/server.go) and [`server_test.go`](../cli/internal/daemon/server_test.go).                                                                                                                                                                       |
+| Compatibility and attachment                                                                                                  | [`daemon/server.go`](../cli/internal/daemon/connection.go) and [`server_test.go`](../cli/internal/daemon/server_test.go).                                                                                                                                                                   |
 | Native service classification and safe control                                                                                | [`localdaemon/service.go`](../cli/internal/localdaemon/service.go) and [`service_test.go`](../cli/internal/localdaemon/service_test.go).                                                                                                                                                    |
 | Declarative versus CLI-owned registrations                                                                                    | [`loginservice/daemon_selection.go`](../cli/internal/platform/loginservice/daemon_selection.go) and [`daemon_selection_test.go`](../cli/internal/platform/loginservice/daemon_selection_test.go).                                                                                           |
 | launchd parsing and mutation policy                                                                                           | [`daemon_launchd.go`](../cli/internal/platform/loginservice/daemon_launchd.go), its [parser tests](../cli/internal/platform/loginservice/daemon_launchd_test.go), and [launchd policy tests](../cli/internal/localdaemon/service_launchd_policy_test.go).                                   |

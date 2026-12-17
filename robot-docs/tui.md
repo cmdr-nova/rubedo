@@ -149,10 +149,10 @@ Chat headers and the model picker show model IDs by default. When the
 [terminal preferences](#terminal-preferences) ask for display names, they show
 the catalog's display names instead while keeping the session's API ID
 unchanged. The chat loads names through the
-[session-bound model catalog](../cli/internal/daemon/models.go) when it opens or
-when its model or provider changes. Late replies must match the chat generation,
-session, provider, and model before changing the displayed name, and missing
-names or failed reads fall back to the ID.
+[session-bound model catalog](../cli/internal/daemon/settings.go) when it opens
+or when its model or provider changes. Late replies must match the chat
+generation, session, provider, and model before changing the displayed name, and
+missing names or failed reads fall back to the ID.
 
 The same catalog read retains model and profile reasoning defaults so inherited
 chat headers show the effective level. Unknown levels display
@@ -240,12 +240,12 @@ result. A token typed in the search (`is:worktree`, `is:pinned`, `is:archived`,
 one for its field and is excluded from the words matched.
 
 When the query changes, the screen fetches a fresh list from the daemon through
-[`ListSessionsUnder`](../cli/internal/daemon/session_filter.go) and shows the
-active tokens as chips below the search box. Whitespace after a complete token
-promotes it to a chip, including Unicode spaces in pasted text. Press `ctrl+t`
-to open a floating filter menu, or press `Tab` while typing a token for
-completions. Only the start screen lists under `sessionFilter`. CLI output, ID
-resolution, and pickers that offer a session to act on list all sessions.
+[`ListSessionsUnder`](../cli/internal/daemon/sessions.go) and shows the active
+tokens as chips below the search box. Whitespace after a complete token promotes
+it to a chip, including Unicode spaces in pasted text. Press `ctrl+t` to open a
+floating filter menu, or press `Tab` while typing a token for completions. Only
+the start screen lists under `sessionFilter`. CLI output, ID resolution, and
+pickers that offer a session to act on list all sessions.
 
 ## Accounts
 
@@ -276,7 +276,7 @@ ETag from before the sign-in is refused, and so is every retry.
 
 Tab cycles the service's rotation mode, and Alt+Up or Alt+Down reorder its
 accounts. Both write through
-[`daemon.SaveServiceRotation`](../cli/internal/daemon/rotation.go), which owns
+[`daemon.SaveServiceRotation`](../cli/internal/daemon/settings.go), which owns
 the client mapping from one service order and mode to the profiles of that
 extension. Ctrl+R renames an account. Ctrl+X asks to sign out in the footer and
 names what keeps running or stops. Signing out the last account of a service
@@ -309,15 +309,15 @@ and the issuer once known. The editor owns these servers, so their rows answer
 no toggle, edit, delete or enable key. A server with `auth` answers ctrl+L,
 which signs in (or again) through
 `PUT /sessions/{id}/acp-mcp-sign-ins/{login_id}`
-([`daemon.StartEditorServerSignIn`](../cli/internal/daemon/auth.go)), and, while
-albedo keeps its sign-in record (`auth.stored`), ctrl+U, which asks naming the
-workspace and then signs out through
+([`daemon.StartEditorServerSignIn`](../cli/internal/daemon/settings.go)), and,
+while albedo keeps its sign-in record (`auth.stored`), ctrl+U, which asks naming
+the workspace and then signs out through
 `DELETE /sessions/{id}/acp-mcp-servers/{name}/sign-in`
-([`daemon.SignOutEditorServer`](../cli/internal/daemon/auth.go)). A server the
-editor gave an `Authorization` header has no `auth` and no sign-in key, and one
-whose `auth.state` is `unavailable`, which albedo does not sign in to here, has
-no sign-in key and says why. A sign-in that could not start, or any failure the
-page shows, reads as text: its escape sequences and control characters go.
+([`daemon.SignOutEditorServer`](../cli/internal/daemon/settings.go)). A server
+the editor gave an `Authorization` header has no `auth` and no sign-in key, and
+one whose `auth.state` is `unavailable`, which albedo does not sign in to here,
+has no sign-in key and says why. A sign-in that could not start, or any failure
+the page shows, reads as text: its escape sequences and control characters go.
 
 The page opens and follows a sign-in as it does a configured server's
 ([`mcp_sign_in.go`](../cli/internal/tui/mcp_sign_in.go)). While one is in flight

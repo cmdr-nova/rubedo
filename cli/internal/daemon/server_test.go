@@ -3,20 +3,28 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"albedo/cli/internal/daemon/protocol"
+	"albedo/cli/internal/testutil/property"
+	"albedo/cli/internal/testutil/testwire"
+
+	"github.com/klauspost/compress/zstd"
+	"pgregory.net/rapid"
 )
 
 const readyServer = `{"instance_id":"instance-a","protocol":5,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1},"build":"verified-build","digest":"verified-digest","extensions":[],"notices":[]}`
@@ -333,7 +341,7 @@ func TestRefreshGateCancellationAndSuccessfulAttachment(t *testing.T) {
 	if endpoint.Version != ProtocolVersion || endpoint.Build != "verified-build" || endpoint.Digest != "verified-digest" {
 		t.Fatalf("attachment trusted unverified discovery: %+v", endpoint)
 	}
-	if _, err := requestBytes(t.Context(), conn, operation{Name: "read", Method: http.MethodGet, Path: "/read", Policy: readRecovery}, responseLimits{bodyBytes: 50 * 1024 * 1024, errorBytes: 64 * 1024}); err != nil {
+	if _, err := conn.binding().requestBytes(t.Context(), operation{Name: "read", Method: http.MethodGet, Path: "/read", Policy: readRecovery}, responseLimits{bodyBytes: 50 * 1024 * 1024, errorBytes: 64 * 1024}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -360,7 +368,7 @@ func TestOperationSurfacesRefreshFailureWithoutReplaying(t *testing.T) {
 				}
 				return ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Token: "new"}, nil
 			})
-			_, err := requestBytes(t.Context(), conn, operation{Name: "change", Method: http.MethodPost, Path: "/sessions/s/inputs/i", Policy: authRecovery}, responseLimits{bodyBytes: 50 * 1024 * 1024, errorBytes: 64 * 1024})
+			_, err := conn.binding().requestBytes(t.Context(), operation{Name: "change", Method: http.MethodPost, Path: "/sessions/s/inputs/i", Policy: authRecovery}, responseLimits{bodyBytes: 50 * 1024 * 1024, errorBytes: 64 * 1024})
 			if malformed {
 				if _, ok := errors.AsType[*ProtocolError](err); !ok {
 					t.Fatalf("server failure hidden: %v", err)
@@ -447,4 +455,720 @@ func TestCheckAPIRefusesAnotherContractButNotAnUnreportedOne(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Controlled cancellation and malformed wire batches cannot be forced reliably
+// through a scripted provider; these tests exercise the public transport boundaries.
+
+func TestAgentEventsValidateNullableSendersAndBooleanFields(t *testing.T) {
+	event, ok, err := decodeAgentEvent(json.RawMessage(`{"type":"mail","data":{"mail_id":"m","sender_session_id":null,"sender_label":null,"receiver_session_id":"s","kind":"message","external":false,"answer":false,"notifies":true,"bytes":2}}`))
+	if err != nil || !ok || event == nil || event.To != "s" {
+		t.Fatalf("nullable bus sender rejected: %v", err)
+	}
+	if _, _, err := decodeAgentEvent(json.RawMessage(`{"type":"invalidate","data":{"urls":[],"session_ids":["s"],"scope_dirty":"false"}}`)); err == nil {
+		t.Fatal("malformed bus boolean accepted")
+	}
+}
+
+// Presence and null differ even when Go would decode both as the same zero.
+// A controlled peer can violate these contracts at every nested boundary.
+func TestSessionReadValidatesRequiredAndNullableMembers(t *testing.T) {
+	for _, scenario := range []struct {
+		name   string
+		change func(map[string]any)
+		valid  bool
+	}{
+		{"required nullable omitted", func(session map[string]any) { delete(session, "effort") }, false},
+		{"nullable retained", func(session map[string]any) { session["effort"] = nil }, true},
+		{"nested required omitted", func(session map[string]any) {
+			delete(session["kernel"].(map[string]any), "live_job_count")
+		}, false},
+		{"nested nullable retained", func(session map[string]any) {
+			session["kernel"].(map[string]any)["live_job_count"] = nil
+		}, true},
+		{"job list omitted", func(session map[string]any) {
+			delete(session["kernel"].(map[string]any), "running_jobs")
+		}, false},
+		{"unknown job list", func(session map[string]any) {
+			session["kernel"].(map[string]any)["running_jobs"] = nil
+		}, true},
+		{"job pid omitted", func(session map[string]any) {
+			session["kernel"].(map[string]any)["running_jobs"] = []any{map[string]any{"id": "j", "command": "sleep 10"}}
+		}, false},
+		{"nullable job pid", func(session map[string]any) {
+			session["kernel"].(map[string]any)["running_jobs"] = []any{map[string]any{"id": "j", "pid": nil, "command": "sleep 10", "kind": "command", "parent_id": nil, "started_at": 0}}
+		}, true},
+		{"job started_at omitted", func(session map[string]any) {
+			session["kernel"].(map[string]any)["running_jobs"] = []any{map[string]any{"id": "j", "pid": nil, "command": "sleep 10"}}
+		}, false},
+		{"null scalar", func(session map[string]any) {
+			session["status"].(map[string]any)["interrupt_requested"] = nil
+		}, false},
+		{"null array", func(session map[string]any) { session["glances"] = nil }, false},
+		{"null object", func(session map[string]any) { session["preferences"] = nil }, false},
+		{"optional progress preview omitted", func(session map[string]any) {
+			progress := canonicalProgress("call")
+			delete(progress, "preview")
+			session["current_progress"] = []any{progress}
+		}, true},
+		{"optional progress preview null", func(session map[string]any) {
+			progress := canonicalProgress("call")
+			progress["preview"] = nil
+			session["current_progress"] = []any{progress}
+		}, false},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			session := canonicalSession("s", generationA, 0)
+			scenario.change(session)
+			conn := uncheckedConnection(t, func(w http.ResponseWriter, request *http.Request) {
+				if request.URL.RequestURI() != "/sessions/s?tail=0" {
+					t.Errorf("unexpected session read %s", request.URL)
+				}
+				_ = json.NewEncoder(w).Encode(session)
+			})
+			captured, err := GetSession(t.Context(), conn, "s")
+			if scenario.valid {
+				if err != nil || captured.ID != "s" {
+					t.Fatalf("nullable native fact rejected: %+v, %v", captured, err)
+				}
+			} else if _, ok := errors.AsType[*ProtocolError](err); !ok {
+				t.Fatalf("malformed required member accepted: %v", err)
+			}
+		})
+	}
+}
+
+func TestSessionRejectsMissingNestedMembers(t *testing.T) {
+	for _, valid := range []bool{true, false} {
+		session := canonicalSession("s", generationA, 0)
+		if !valid {
+			delete(session["kernel"].(map[string]any), "live_job_count")
+		}
+		payload, err := json.Marshal(session)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded protocol.Session
+		err = decodeRequired(payload, &decoded)
+		if (err == nil) != valid {
+			t.Fatalf("nested session validation valid=%v: %v", valid, err)
+		}
+	}
+}
+
+func TestModelPagingRejectsRepeatedTokens(t *testing.T) {
+	calls := 0
+	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 && r.URL.Query().Get("next") != "" || calls == 2 && r.URL.Query().Get("next") != "same" {
+			t.Errorf("wrong cursor at page %d: %s", calls, r.URL)
+		}
+		_, _ = fmt.Fprint(w, `{"items":[],"next":"same"}`)
+	})
+	if _, err := ListModels(t.Context(), conn, "provider", ""); err == nil || calls != 2 {
+		t.Fatalf("repeated cursor accepted: calls=%d, error=%v", calls, err)
+	}
+}
+
+// The window a frame declares is what the client's decoder holds for as long
+// as the body is open, and a session stream keeps one open for the client's
+// life. The daemon compresses with a 64 KiB window; a daemon that predates it
+// declares level 1's 512 KiB one, and both must decode.
+func TestCodedResponseWindows(t *testing.T) {
+	payload := []byte(strings.Repeat("the client keeps one decoder for its session stream. ", 22000))
+	for _, window := range []uint32{64 << 10, 512 << 10} {
+		encoder, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(1), zstd.WithWindowSize(int(window)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded := encoder.EncodeAll(payload, nil)
+		_ = encoder.Close()
+		var header zstd.Header
+		if decodeErr := header.Decode(encoded); decodeErr != nil {
+			t.Fatal(decodeErr)
+		}
+		if header.WindowSize != uint64(window) {
+			t.Fatalf("frame declares window %d, want %d", header.WindowSize, window)
+		}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Encoding", "zstd")
+			_, _ = w.Write(encoded)
+		}))
+		client := &http.Client{Transport: codingTransport{base: http.DefaultTransport}}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		server.Close()
+		if err != nil || !bytes.Equal(got, payload) {
+			t.Fatalf("window %d: decoded %d of %d bytes: %v", window, len(got), len(payload), err)
+		}
+	}
+}
+
+// A fresh decoder allocates the frame header's tables and window for every
+// response; the pooled one reuses them, which is what this measures.
+func BenchmarkZstdResponse(b *testing.B) {
+	payload := []byte(`{"items":[` + strings.Repeat(`{"id":"0123456789abcdef","kind":"assistant","text":"`+strings.Repeat("durable history content ", 200)+`"},`, 16) + `{}]}`)
+	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		b.Fatal(err)
+	}
+	encoded := encoder.EncodeAll(payload, nil)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Encoding", "zstd")
+		_, _ = w.Write(encoded)
+	}))
+	defer server.Close()
+	client := &http.Client{Transport: codingTransport{base: http.DefaultTransport}}
+	b.SetBytes(int64(len(payload)))
+	b.ReportAllocs()
+	for b.Loop() {
+		req, err := http.NewRequestWithContext(b.Context(), http.MethodGet, server.URL, http.NoBody)
+		if err != nil {
+			b.Fatal(err)
+		}
+		response, err := client.Do(req)
+		if err != nil {
+			b.Fatal(err)
+		}
+		n, err := io.Copy(io.Discard, response.Body)
+		_ = response.Body.Close()
+		if err != nil || n != int64(len(payload)) {
+			b.Fatalf("decoded %d of %d bytes: %v", n, len(payload), err)
+		}
+	}
+}
+
+// A large request body crosses zstd-coded only to a daemon that advertises
+// zstd_requests, and decodes to the request it would have sent uncoded; a
+// small one, or one to a daemon without the capability, crosses as identity.
+func TestLargeRequestBodiesAreCodedOnlyWhenAdvertised(t *testing.T) {
+	type seen struct {
+		coding string
+		text   string
+	}
+	for _, advertised := range []bool{false, true} {
+		var mu sync.Mutex
+		var last seen
+		server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/server" {
+				var resource map[string]any
+				_ = json.Unmarshal([]byte(testwire.Server), &resource)
+				if advertised {
+					resource["capabilities"].(map[string]any)["zstd_requests"] = 1
+				}
+				_ = json.NewEncoder(w).Encode(resource)
+				return
+			}
+			var body io.Reader = r.Body
+			coding := r.Header.Get("Content-Encoding")
+			if coding == "zstd" {
+				decoder, err := zstd.NewReader(r.Body)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer decoder.Close()
+				body = decoder
+			}
+			var request struct {
+				Text string `json:"text"`
+			}
+			if err := json.NewDecoder(body).Decode(&request); err != nil {
+				t.Errorf("request body: %v", err)
+			}
+			mu.Lock()
+			last = seen{coding: coding, text: request.Text}
+			mu.Unlock()
+			id := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(canonicalInput("s", id, "message", "pending"))
+		}))
+		conn := attachFake(t, server)
+		property.Check(t, func(r *rapid.T) {
+			large := rapid.Bool().Draw(r, "large")
+			size := rapid.IntRange(1, 8<<10).Draw(r, "small size")
+			if large {
+				size = rapid.IntRange(24<<10, 64<<10).Draw(r, "large size")
+			}
+			unit := rapid.SampledFrom([]string{"a", "é", "line\n", "\"quoted\" "}).Draw(r, "unit")
+			prompt := strings.Repeat(unit, size/len(unit)+1)
+			if _, err := Submit(t.Context(), conn, "s", SubmissionRequest{Content: &prompt}); err != nil {
+				r.Fatal(err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if want := large && advertised; (last.coding == "zstd") != want || (!want && last.coding != "") {
+				r.Fatalf("advertised=%v large=%v crossed as %q", advertised, large, last.coding)
+			}
+			if last.text != prompt {
+				r.Fatal("the coded body did not decode to the prompt")
+			}
+		})
+	}
+}
+
+// Error decoding must preserve status and structured causes even for malformed
+// responses, which the real daemon E2E suite does not produce.
+
+func TestHTTPFailuresRetainIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, code string
+		status           int
+	}{
+		{"workspace", `{"type":"about:blank","title":"Workspace unavailable","status":503,"code":"workspace_unavailable","detail":"wording can change"}`, "workspace_unavailable", 503},
+		{"forbidden", `{"type":"about:blank","title":"Forbidden","status":403,"code":"forbidden","detail":"access denied"}`, "forbidden", 403},
+		{"unauthorized", `{"type":"about:blank","title":"Unauthorized","status":401,"code":"unauthorized","detail":"sign in again"}`, "unauthorized", 401},
+		{"code only", `{"code":"busy"}`, "busy", 503},
+		{"malformed", `<html>bad gateway</html>`, "", 502},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
+			// This fixed peer has no discovery directory; authentication errors stay local.
+			conn := NewConnection(ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port}, nil)
+			_, requestErr := conn.binding().requestBytes(context.Background(), operation{Name: "read failure", Method: http.MethodGet, Path: "/failure", Policy: readRecovery}, responseLimits{bodyBytes: 50 * 1024 * 1024, errorBytes: 64 * 1024})
+			client := NewChatClient(conn, "session")
+			_, _, chatErr := client.GetSessionStatus(context.Background())
+			for _, err := range []error{requestErr, chatErr} {
+				err = fmt.Errorf("request context: %w", err)
+				var apiErr *APIError
+				if !errors.As(err, &apiErr) || apiErr.StatusCode != tc.status || apiErr.Code != tc.code {
+					t.Fatalf("lost HTTP failure identity: %v", err)
+				}
+				if strings.Contains(err.Error(), "<html>") {
+					t.Fatalf("exposed unstructured response body: %v", err)
+				}
+			}
+		})
+	}
+}
+
+// Connection snapshot races, refresh wait cancellation, and pooled transport
+// retries need deterministic gates that a live daemon cannot reliably expose.
+
+type captureTransport struct {
+	entered chan *http.Request
+	release chan struct{}
+	body    string
+	status  int
+}
+
+func (transport captureTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	transport.entered <- request
+	<-transport.release
+	body, status := transport.body, transport.status
+	if body == "" {
+		body = `{"result":"accepted"}`
+	}
+	if status == 0 {
+		status = http.StatusOK
+	}
+	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+}
+
+func TestOperationUsesCapturedAddressAndToken(t *testing.T) {
+	conn := NewConnection(ConnectionSnapshot{Port: 34567, Token: "old"}, nil)
+	transport := captureTransport{entered: make(chan *http.Request), release: make(chan struct{})}
+	conn.HTTPClient().Transport = transport
+	finished := make(chan error, 1)
+	go func() {
+		_, err := conn.binding().requestBytes(context.Background(), operation{Name: "submit", Method: http.MethodPost, Path: "/sessions/s/inputs/i", Body: map[string]string{"text": "hello"}, Policy: authRecovery}, responseLimits{bodyBytes: 50 * 1024 * 1024, errorBytes: 64 * 1024})
+		finished <- err
+	}()
+	request := <-transport.entered
+	conn.Update(NewConnection(ConnectionSnapshot{Port: 45678, Token: "new"}, nil))
+	if request.URL.Host != "127.0.0.1:34567" || request.Header.Get("Authorization") != "Bearer old" {
+		t.Errorf("request mixed connection snapshots: %s, %s", request.URL.Host, request.Header.Get("Authorization"))
+	}
+	close(transport.release)
+	if err := <-finished; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPooledMutationAcknowledgementLossIsNotReplayed(t *testing.T) {
+	for _, test := range []struct {
+		body   any
+		name   string
+		method string
+	}{
+		{name: "submission", method: http.MethodPost, body: map[string]string{"text": "hello"}},
+		{name: "sign-in start", method: http.MethodPost},
+		{name: "delete", method: http.MethodDelete},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var calls atomic.Int32
+			var connections atomic.Int32
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				_, _ = io.Copy(io.Discard, request.Body)
+				if calls.Add(1) == 1 {
+					_, _ = writer.Write([]byte(`{"result":"accepted"}`))
+					return
+				}
+				connection, _, err := writer.(http.Hijacker).Hijack()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				_ = connection.Close()
+			}))
+			server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+				if state == http.StateNew {
+					connections.Add(1)
+				}
+			}
+			server.Start()
+			defer server.Close()
+			conn := NewConnection(ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port}, nil)
+			defer conn.HTTPClient().CloseIdleConnections()
+			op := operation{Name: "submit", Method: test.method, Path: "/sessions/s/inputs/i", Body: test.body, Policy: authRecovery}
+			if _, err := conn.binding().requestBytes(context.Background(), op, responseLimits{bodyBytes: 50 * 1024 * 1024, errorBytes: 64 * 1024}); err != nil {
+				t.Fatal(err)
+			}
+			_, err := conn.binding().requestBytes(context.Background(), op, responseLimits{bodyBytes: 50 * 1024 * 1024, errorBytes: 64 * 1024})
+			if _, ok := errors.AsType[*UncertainOutcomeError](err); !ok {
+				t.Fatalf("lost response returned %v", err)
+			}
+			if calls.Load() != 2 || connections.Load() != 1 {
+				t.Fatalf("mutation was replayed or fixture missed reuse: calls=%d connections=%d", calls.Load(), connections.Load())
+			}
+		})
+	}
+}
+
+func TestConcurrentOperationsNeverMixConnectionSnapshots(t *testing.T) {
+	var failures atomic.Int32
+	newServer := func(token string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if request.Header.Get("Authorization") != "Bearer "+token {
+				failures.Add(1)
+			}
+			_, _ = writer.Write([]byte(`{}`))
+		}))
+	}
+	first, second := newServer("first"), newServer("second")
+	defer first.Close()
+	defer second.Close()
+	firstConn := NewConnection(ConnectionSnapshot{Port: first.Listener.Addr().(*net.TCPAddr).Port, Token: "first"}, nil)
+	secondConn := NewConnection(ConnectionSnapshot{Port: second.Listener.Addr().(*net.TCPAddr).Port, Token: "second"}, nil)
+	conn := NewConnection(firstConn.Snapshot(), nil)
+	defer conn.HTTPClient().CloseIdleConnections()
+	var readers sync.WaitGroup
+	for range 4 {
+		readers.Go(func() {
+			for range 50 {
+				_, err := conn.binding().requestBytes(context.Background(), operation{Name: "read", Method: http.MethodGet, Path: "/server", Policy: readRecovery}, responseLimits{bodyBytes: 50 * 1024 * 1024, errorBytes: 64 * 1024})
+				if err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	for range 100 {
+		conn.Update(secondConn)
+		conn.Update(firstConn)
+	}
+	readers.Wait()
+	if failures.Load() != 0 {
+		t.Fatalf("%d requests paired address with another daemon's token", failures.Load())
+	}
+}
+
+// Auth refusal must prove non-admission before a mutation can be dispatched again.
+func TestMutationAuthRecoveryBudget(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		token      string
+		status     int
+		expected   int32
+		marker     bool
+		rediscover bool
+		repeated   bool
+	}{
+		{name: "changed credentials", marker: true, status: 401, token: "new", rediscover: true, expected: 2},
+		{name: "unchanged credentials", marker: true, status: 401, token: "old", rediscover: true, expected: 1},
+		{name: "unmarked refusal", status: 403, token: "new", rediscover: true, expected: 1},
+		{name: "unmarked unauthorized", status: 401, token: "new", rediscover: true, expected: 1},
+		{name: "marked unauthorized", marker: true, status: 401, token: "new", rediscover: true, expected: 2},
+		{name: "no discovery", marker: true, status: 401, token: "new", expected: 1},
+		{name: "repeated refusal", marker: true, status: 401, token: "new", rediscover: true, repeated: true, expected: 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if request.URL.Path == "/server" {
+					_, _ = writer.Write([]byte(readyServer))
+					return
+				}
+				count := calls.Add(1)
+				if count == 1 || test.repeated {
+					writer.WriteHeader(test.status)
+					if test.marker {
+						_, _ = writer.Write([]byte(`{"type":"about:blank","title":"Unauthorized","status":401,"code":"authentication_required","detail":"invalid bearer"}`))
+					} else {
+						_, _ = writer.Write([]byte(`{"detail":"forbidden"}`))
+					}
+					return
+				}
+				if request.Header.Get("Authorization") != "Bearer new" {
+					t.Errorf("recovery reused old credentials")
+				}
+				_, _ = writer.Write([]byte(`{"result":"accepted"}`))
+			}))
+			defer server.Close()
+			port := server.Listener.Addr().(*net.TCPAddr).Port
+			var rediscover Rediscovery
+			if test.rediscover {
+				rediscover = func(context.Context) (ConnectionSnapshot, error) {
+					return ConnectionSnapshot{Port: port, Token: test.token, Version: ProtocolVersion}, nil
+				}
+			}
+			conn := NewConnection(ConnectionSnapshot{Port: port, Token: "old", Version: ProtocolVersion}, rediscover)
+			defer conn.HTTPClient().CloseIdleConnections()
+			_, err := conn.binding().requestBytes(context.Background(), operation{Name: "mutate", Method: http.MethodPost, Path: "/sessions/s/inputs/i", Policy: authRecovery}, responseLimits{bodyBytes: 50 * 1024 * 1024, errorBytes: 64 * 1024})
+			if calls.Load() != test.expected {
+				t.Fatalf("got %d dispatches, expected %d", calls.Load(), test.expected)
+			}
+			success := test.expected == 2 && !test.repeated
+			if (err == nil) != success {
+				t.Fatalf("unexpected result %v", err)
+			}
+			if !success {
+				if _, uncertain := errors.AsType[*UncertainOutcomeError](err); uncertain {
+					t.Fatalf("pre-admission rejection reported uncertain: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestReadRecoveryIncludesTruncatedBody(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/server" {
+			_, _ = writer.Write([]byte(readyServer))
+			return
+		}
+		if calls.Add(1) == 1 {
+			writer.Header().Set("Content-Length", "100")
+			_, _ = writer.Write([]byte(`{"ok":`))
+			return
+		}
+		_, _ = writer.Write([]byte(`{"items":[],"next":null}`))
+	}))
+	defer server.Close()
+	snapshot := ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Token: "token", Version: ProtocolVersion}
+	conn := NewConnection(snapshot, func(context.Context) (ConnectionSnapshot, error) { return snapshot, nil })
+	defer conn.HTTPClient().CloseIdleConnections()
+	result, err := ListSessions(context.Background(), conn)
+	if err != nil || len(result) != 0 || calls.Load() != 2 {
+		t.Fatalf("truncated read did not recover once: %v, %v, %d", result, err, calls.Load())
+	}
+}
+
+func TestMalformedMutationAcknowledgementIsUncertain(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) { calls.Add(1); _, _ = writer.Write([]byte(`{"ok":`)) }))
+	defer server.Close()
+	conn := NewConnection(ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port}, nil)
+	defer conn.HTTPClient().CloseIdleConnections()
+	err := executeMutation(context.Background(), conn, operation{Name: "interrupt session", Method: http.MethodPost, Path: "/sessions/s/interrupt", Body: struct{}{}, Policy: noRecovery}, []int{200}, func(body []byte, _ int) error { var result protocol.Interruption; return json.Unmarshal(body, &result) })
+	if _, ok := errors.AsType[*UncertainOutcomeError](err); !ok {
+		t.Fatalf("invalid acknowledgement returned %v", err)
+	}
+	if _, ok := errors.AsType[*json.SyntaxError](err); !ok {
+		t.Fatalf("decode cause lost: %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("invalid acknowledgement replayed %d times", calls.Load())
+	}
+}
+
+func TestRecordOpenDoesNotRecoverAuthentication(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/server" {
+			_, _ = writer.Write([]byte(readyServer))
+			return
+		}
+		calls.Add(1)
+		writer.WriteHeader(http.StatusUnauthorized)
+		_, _ = writer.Write([]byte(`{"type":"about:blank","title":"Unauthorized","status":401,"code":"authentication_required","detail":"invalid bearer"}`))
+	}))
+	defer server.Close()
+	snapshot := ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Token: "new", Version: ProtocolVersion}
+	replacement := snapshot
+	snapshot.Token = "old"
+	conn := NewConnection(snapshot, func(context.Context) (ConnectionSnapshot, error) { return replacement, nil })
+	defer conn.HTTPClient().CloseIdleConnections()
+	_, err := RecordOpen(context.Background(), conn, "test")
+	if err == nil || calls.Load() != 1 || conn.Snapshot().Token != "old" {
+		t.Fatalf("open recovered authentication: %v, %d, %s", err, calls.Load(), conn.Snapshot().Token)
+	}
+}
+
+type trackedResponseBody struct {
+	io.Reader
+
+	closed bool
+}
+
+func (body *trackedResponseBody) Close() error { body.closed = true; return nil }
+
+type responseTransport struct{ response *http.Response }
+
+func (transport responseTransport) RoundTrip(_ *http.Request) (*http.Response, error) {
+	return transport.response, nil
+}
+
+func TestOperationClosesResponsesAndBoundsReads(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		content string
+		status  int
+		success bool
+	}{
+		{name: "success", status: 200, content: "ok", success: true},
+		{name: "oversized success", status: 200, content: "123456"},
+		{name: "rejection", status: 403, content: `{"detail":"no"}`},
+		{name: "server failure", status: 503, content: "bad"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body := &trackedResponseBody{Reader: strings.NewReader(test.content)}
+			conn := NewConnection(ConnectionSnapshot{Port: 12345}, nil)
+			conn.HTTPClient().Transport = responseTransport{response: &http.Response{StatusCode: test.status, Body: body, Header: make(http.Header)}}
+			_, err := conn.binding().requestBytes(context.Background(), operation{Name: "mutate", Method: http.MethodPost, Path: "/sessions/s/inputs/i", Policy: authRecovery}, responseLimits{bodyBytes: 4, errorBytes: 4})
+			if !body.closed {
+				t.Fatal("operation leaked response body")
+			}
+			if (err == nil) != test.success {
+				t.Fatalf("unexpected result %v", err)
+			}
+			if test.name == "oversized success" {
+				if _, uncertain := errors.AsType[*UncertainOutcomeError](err); !uncertain {
+					t.Fatalf("lost acknowledgement not uncertain: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestMutationRedirectIsNotFollowed(t *testing.T) {
+	var admissions atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		admissions.Add(1)
+		_, _ = writer.Write([]byte(`{}`))
+	}))
+	defer target.Close()
+	source := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		http.Redirect(writer, request, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer source.Close()
+	conn := NewConnection(ConnectionSnapshot{Port: source.Listener.Addr().(*net.TCPAddr).Port}, nil)
+	defer conn.HTTPClient().CloseIdleConnections()
+	_, err := conn.binding().requestBytes(context.Background(), operation{Name: "mutate", Method: http.MethodPost, Path: "/sessions/s/inputs/i", Body: map[string]string{"text": "hello"}, Policy: authRecovery}, responseLimits{bodyBytes: 50 * 1024 * 1024, errorBytes: 64 * 1024})
+	failure, ok := errors.AsType[*APIError](err)
+	if !ok || failure.StatusCode != http.StatusTemporaryRedirect || admissions.Load() != 0 {
+		t.Fatalf("redirect policy changed: %v admissions=%d", err, admissions.Load())
+	}
+}
+
+// A declared mutation with no body bindings still sends the empty object its
+// operation requires: /retitle reached the daemon with no body and was
+// refused. The fake checks the request against the contract.
+func TestDeclaredMutationWithoutBindingsSendsAnEmptyObject(t *testing.T) {
+	var body []byte
+	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"message":"Generating a session name."}`)
+	})
+	action := PageAction{Operation: protocol.ActionOperation{Method: http.MethodPost, PathTemplate: "/sessions/owner/title-generation", ResultSchema: json.RawMessage(`{}`)}}
+	if _, err := ExecutePageAction(t.Context(), conn, PageActionRequest{Action: action, Session: &Session{ID: "owner"}}); err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != "{}" {
+		t.Fatalf("sent body %q", body)
+	}
+}
+
+const (
+	generationA = testwire.GenerationA
+	generationB = testwire.GenerationB
+)
+
+var (
+	canonicalSession  = testwire.Session
+	canonicalConfig   = testwire.Configuration
+	canonicalInput    = testwire.Input
+	canonicalEvent    = testwire.Event
+	canonicalText     = testwire.Text
+	canonicalProgress = testwire.Progress
+)
+
+// controlledConnection attaches to a fake daemon whose exchanges are checked
+// against docs/openapi.yaml, so its fixtures cannot drift from the contract.
+func controlledConnection(t *testing.T, handler http.HandlerFunc) *Connection {
+	t.Helper()
+	return attachFake(t, testwire.NewDaemon(t, serverResource(handler)))
+}
+
+// controlledEventsConnection attaches to a checked fake daemon that serves
+// both HTTP routes and native WebSocket follows on GET /events.
+func controlledEventsConnection(t *testing.T, handler http.HandlerFunc, follow testwire.FollowHandler) *Connection {
+	t.Helper()
+	if handler == nil {
+		handler = http.NotFound
+	}
+	return attachFake(t, testwire.NewDaemonWithEvents(t, serverResource(handler), follow))
+}
+
+// uncheckedConnection attaches to a fake that answers what no daemon sends on
+// purpose: a broken batch, an unknown event or state, or an extension route the
+// contract leaves to its declaration.
+func uncheckedConnection(t *testing.T, handler http.HandlerFunc) *Connection {
+	t.Helper()
+	server := httptest.NewServer(testwire.Events(serverResource(handler), nil))
+	t.Cleanup(server.Close)
+	return attachFake(t, server)
+}
+
+// uncheckedEventsConnection attaches to an unchecked fake serving native
+// WebSocket follows on GET /events.
+func uncheckedEventsConnection(t *testing.T, follow testwire.FollowHandler) *Connection {
+	t.Helper()
+	server := httptest.NewServer(testwire.Events(serverResource(http.NotFound), follow))
+	t.Cleanup(server.Close)
+	return attachFake(t, server)
+}
+
+func serverResource(handler http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/server" {
+			_, _ = w.Write([]byte(testwire.Server))
+			return
+		}
+		handler(w, r)
+	})
+}
+
+func attachFake(t *testing.T, server *httptest.Server) *Connection {
+	t.Helper()
+	conn, err := Attach(t.Context(), ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Token: "token", Version: ProtocolVersion}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(conn.HTTPClient().CloseIdleConnections)
+	return conn
 }

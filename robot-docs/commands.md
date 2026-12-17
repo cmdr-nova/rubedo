@@ -11,9 +11,8 @@ presentation-only commands outside daemon declarations. See also
 
 [`command.catalog_json`](../packages/albedo_sdk/src/albedo_sdk/command.gleam)
 projects prepared commands read by the
-[CLI catalog client](../cli/internal/daemon/command_catalog.go). Resource
-commands bind HTTP operations instead of exposing an arbitrary execution
-endpoint.
+[CLI catalog client](../cli/internal/daemon/actions.go). Resource commands bind
+HTTP operations instead of exposing an arbitrary execution endpoint.
 [`command.resource(name, description)`](../packages/albedo_sdk/src/albedo_sdk/command.gleam)
 declares one with no arguments and no handler. Its client calls the extension's
 service, so give the service's routes the arguments instead.

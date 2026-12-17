@@ -583,7 +583,7 @@ The decoder processes one block at a time with bounded memory:
   field plus 128 KiB of sequence output).
 - **Window and per-read bound.** The decoder retains the frame window until the
   frame ends and rejects any frame declaring a window larger than 8 MiB, the
-  same cap used by the [CLI](../cli/internal/daemon/coding.go) (while daemon
+  same cap used by the [CLI](../cli/internal/daemon/connection.go) (while daemon
   frames declare at most 64 KiB). One read therefore holds at most the window,
   one input block, and one output block, roughly 9.3 MiB under the 8 MiB window
   cap.
@@ -741,9 +741,9 @@ One overall deadline covers an invitation from arrival. `iroh.invitation_ms`
 sums the web address check (5 s), measurement (8 s), save (1 s), and helper
 start (18 s). Each stage keeps its own limit in `iroh.Timing`. The daemon
 returns within 33 s and the CLI waits 35 s (`invitationTimeout` in
-[`iroh.go`](../cli/internal/daemon/iroh.go)), so raising a stage limit requires
-raising both. Only a candidate relay or the fallback `default_relay` is saved,
-and never on a timer or network change. Version 2 grants always write
+[`iroh.go`](../cli/internal/daemon/extensions.go)), so raising a stage limit
+requires raising both. Only a candidate relay or the fallback `default_relay` is
+saved, and never on a timer or network change. Version 2 grants always write
 `automatic_relay`.
 
 A reset from a paired browser uses the staged move with the measured relay,

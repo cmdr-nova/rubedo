@@ -156,7 +156,7 @@ events use the reset and failure schemas. Shell-command, side-question, kernel,
 and glance updates are part of the current contract alongside text, progress,
 and input outcomes.
 
-The [Go event decoder](../cli/internal/daemon/session_events.go) validates known
+The [Go event decoder](../cli/internal/daemon/session_stream.go) validates known
 variants. [Human shell commands](http-sessions.md#human-shell-commands) and
 [side questions](http-sessions.md#side-questions) explain their identities and
 reconciliation rules.

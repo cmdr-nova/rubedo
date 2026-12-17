@@ -9,7 +9,7 @@ use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
 /// history for the response. The daemon compresses with a 64 KiB window
 /// (`zstd_params` in `albedo_http_api.erl`), and a daemon from before that
 /// limit declared level 1's 512 KiB. This is the CLI's cap
-/// (`cli/internal/daemon/coding.go`), so both clients refuse the same frames.
+/// (`cli/internal/daemon/connection.go`), so both clients refuse the same frames.
 pub const MAX_WINDOW: u64 = 8 << 20;
 
 /// The largest block the format allows. A block header that claims more is

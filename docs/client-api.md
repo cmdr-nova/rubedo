@@ -57,14 +57,14 @@ overrides.
 
 ## Changes and recovery
 
-[`connection.go`](../cli/internal/daemon/connection.go) owns connection
-operations. [`session_stream.go`](../cli/internal/daemon/session_stream.go) and
-[`session_events.go`](../cli/internal/daemon/session_events.go) own session
-delivery and decoding.
-[`event_socket.go`](../cli/internal/daemon/event_socket.go) owns the live
-transport beneath them, and the
+[`connection.go`](../cli/internal/daemon/connection.go) owns endpoint binding,
+credentials, compatibility, rediscovery, and HTTP requests. It verifies a
+replacement endpoint before installing it in the connection. The event socket
+uses the same binding for endpoint selection and recovery.
+[`session_stream.go`](../cli/internal/daemon/session_stream.go) owns session
+event delivery and decoding, and the
 [`websocket`](../cli/internal/daemon/websocket/websocket.go) package holds the
-hand-written RFC 6455 framing it uses.
+hand-written RFC 6455 framing the event socket uses.
 
 ### Live follows
 
@@ -77,10 +77,9 @@ each call is one keyed follow, and a follow ends when the daemon sends `end`
 (the call returns nil), a `failure` (an `APIError` carrying its code), or the
 socket fails.
 
-A caller can cancel while
-[the event hub](../cli/internal/daemon/event_socket.go) is opening a socket for
-another follow. Cancellation before admission sends no subscription and leaves
-the other follows running.
+A caller can cancel while [the event hub](../cli/internal/daemon/connection.go)
+is opening a socket for another follow. Cancellation before admission sends no
+subscription and leaves the other follows running.
 
 One reader goroutine routes frames by key into a per-follow queue of at most 64
 batches and 4 MiB, and each caller decodes its own batches. A caller that falls
@@ -131,7 +130,7 @@ values. Full arguments, results, and recorded traces remain in durable history.
 ## Storage reports
 
 `albedo storage` reads the authenticated `/storage` resource through
-[`GetStorageReport`](../cli/internal/daemon/storage.go). The adapter traverses
+[`GetStorageReport`](../cli/internal/daemon/history.go). The adapter traverses
 report pages, while the daemon inspects its own files and database. Online
 clients need neither Python nor filesystem access.
 
