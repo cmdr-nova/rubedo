@@ -548,6 +548,148 @@ class LazyNamespace(dict[str, object]):
         for name in self.pending.keys() & dict.keys(self):
             self.pending.pop(name, None)
 
+    def collect_pending(
+        self,
+        injected: set[str],
+        payload: dict[str, bytes | _Slice],
+        modules: dict[str, str],
+        skipped: list[dict[str, str]],
+    ) -> None:
+        self.reconcile()
+        skipped.extend({"name": n, "reason": r} for n, r in self.failures.items())
+        for name, entry in self.pending.items():
+            if name.startswith("_") or name in injected:
+                continue
+            if isinstance(entry, str):
+                modules[name] = entry
+            else:
+                payload[name] = entry
+
+    def dump_value(
+        self,
+        serialiser: _Serialiser,
+        value: object,
+        shared: dict[int, str],
+    ) -> bytes:
+        if self.saving is not None:
+            self.saving.active = True
+        try:
+            return dumps_within(serialiser, value, STATE_MAX_VALUE, shared)
+        finally:
+            if self.saving is not None:
+                self.saving.active = False
+
+    def _load_pending(self, saved: dict[str, object]) -> None:
+        raw_names = saved.get("names", {})
+        if isinstance(raw_names, dict):
+            self.pending.update(
+                {
+                    name: entry
+                    for name, entry in raw_names.items()
+                    if isinstance(name, str) and isinstance(entry, (_Slice, bytes))
+                }
+            )
+        raw_modules = saved.get("modules", {})
+        if isinstance(raw_modules, dict):
+            self.pending.update(
+                {
+                    name: mod
+                    for name, mod in raw_modules.items()
+                    if isinstance(name, str) and isinstance(mod, str)
+                }
+            )
+
+    def _defer_import(self, statement: object) -> bool:
+        if not isinstance(statement, (ast.Import, ast.ImportFrom)):
+            return False
+        bound = {
+            alias.asname
+            or (
+                alias.name.split(".")[0]
+                if isinstance(statement, ast.Import)
+                else alias.name
+            )
+            for alias in statement.names
+        }
+        return all(isinstance(self.pending.get(n), str) for n in bound)
+
+    def _run_lazy_statement(
+        self,
+        tree: ast.Module,
+        pending_class: bytes | _Slice | str | None,
+        loaded_classes: dict[str, object],
+    ) -> None:
+        statement = tree.body[0] if len(tree.body) == 1 else None
+        if not self._defer_import(statement):
+            code = compile(tree, "<albedo:state>", "exec")
+            self.prepare_global_code(code)
+            exec(code, self)  # noqa: S102  # replays trusted kernel definition source
+        if pending_class is not None and isinstance(statement, ast.ClassDef):
+            self.replayed[statement.name] = self[statement.name]
+            dict.pop(self, statement.name)
+            self.pending[statement.name] = pending_class
+        dict.update(self, loaded_classes)
+
+    def _replay_lazy_definition(self, name: str, source: str) -> str | None:
+        loaded_classes: dict[str, object] = {
+            n: v for n, v in dict.items(self) if isinstance(v, type)
+        }
+        pending_class: bytes | _Slice | str | None = None
+        try:
+            tree = ast.parse(source)
+            statement = tree.body[0] if len(tree.body) == 1 else None
+            pending_class = (
+                self.pending.pop(statement.name, None)
+                if isinstance(statement, ast.ClassDef)
+                else None
+            )
+            self._run_lazy_statement(tree, pending_class, loaded_classes)
+        except BaseException as error:  # noqa: BLE001 -- restore pending entry and return error on lazy replay failure
+            if pending_class is not None:
+                self.pending[name] = pending_class
+            return f"{type(error).__name__}: {error}"[:200]
+        return None
+
+    def restore_lazy(
+        self,
+        saved: dict[str, object],
+        definitions: dict[str, str],
+        *,
+        serialiser: _Serialiser,
+        kind: str,
+        original: str | None,
+        output_lost: list[str] | None,
+    ) -> dict[str, object]:
+        self.reset_lazy(serialiser)
+        self._load_pending(saved)
+        available = set(self.pending)
+        failed: list[dict[str, str]] = []
+        defs: list[str] = []
+        for name, source in _saved_definitions(saved):
+            reason = self._replay_lazy_definition(name, source)
+            if reason is not None:
+                failed.append({"name": name, "reason": reason})
+                continue
+            _record_definition(definitions, name, source)
+            available.add(name)
+            defs.append(name)
+        self.reconcile()
+        _restore_cwd(saved)
+        result: dict[str, object] = {
+            "restored": sorted(available - self.failures.keys()),
+            "lazy": sorted(self.pending),
+            "defs": defs,
+            "failed": failed
+            + [{"name": n, "reason": r} for n, r in self.failures.items()],
+            "skipped": saved.get("skipped", []),
+            "engine": kind,
+        }
+        if original is not None:
+            result["original_sha256"] = original
+        if output_lost is not None:
+            result["output_lost"] = output_lost
+        return result
+
 
 def _codec_fallback(
     log: Callable[[str], None] | None, operation: str, error: BaseException
@@ -571,15 +713,7 @@ def _collect_lazy_pending(
     skipped: list[dict[str, str]],
 ) -> tuple[int, list[tuple[str, int]]]:
     if isinstance(namespace, LazyNamespace):
-        namespace.reconcile()
-        skipped.extend({"name": n, "reason": r} for n, r in namespace.failures.items())
-        for name, entry in namespace.pending.items():
-            if name.startswith("_") or name in injected:
-                continue
-            if isinstance(entry, str):
-                modules[name] = entry
-            else:
-                payload[name] = entry
+        namespace.collect_pending(injected, payload, modules, skipped)
     total = sum(v.size if isinstance(v, _Slice) else len(v) for v in payload.values())
     largest = [
         (n, v.size if isinstance(v, _Slice) else len(v))
@@ -595,13 +729,9 @@ def _dump_namespace_value(
     value: object,
     shared: dict[int, str],
 ) -> bytes:
-    if isinstance(namespace, LazyNamespace) and namespace.saving is not None:
-        namespace.saving.active = True
-    try:
-        return dumps_within(serialiser, value, STATE_MAX_VALUE, shared)
-    finally:
-        if isinstance(namespace, LazyNamespace) and namespace.saving is not None:
-            namespace.saving.active = False
+    if isinstance(namespace, LazyNamespace):
+        return namespace.dump_value(serialiser, value, shared)
+    return dumps_within(serialiser, value, STATE_MAX_VALUE, shared)
 
 
 def _serialise_namespace_entry(
@@ -1193,9 +1323,8 @@ def load_state(
         except BaseException as error:  # noqa: BLE001 -- record kernel state restore failure without aborting namespace restore
             output_lost = [f"<kernel> {type(error).__name__}: {error}"[:200]]
     if isinstance(namespace, LazyNamespace) and compatible:
-        return _restore_lazy(
+        return namespace.restore_lazy(
             saved,
-            namespace,
             definitions,
             serialiser=serialiser,
             kind=kind,
@@ -1238,126 +1367,6 @@ def load_state(
         "defs": defs,
         "failed": failed,
         # What the save could not keep is as lost as what fails to load.
-        "skipped": saved.get("skipped", []),
-        "engine": kind,
-    }
-    if original is not None:
-        result["original_sha256"] = original
-    if output_lost is not None:
-        result["output_lost"] = output_lost
-    return result
-
-
-def _load_pending(saved: dict[str, object], namespace: LazyNamespace) -> None:
-    raw_names = saved.get("names", {})
-    if isinstance(raw_names, dict):
-        namespace.pending.update(
-            {
-                name: entry
-                for name, entry in raw_names.items()
-                if isinstance(name, str) and isinstance(entry, (_Slice, bytes))
-            }
-        )
-    raw_modules = saved.get("modules", {})
-    if isinstance(raw_modules, dict):
-        namespace.pending.update(
-            {
-                name: mod
-                for name, mod in raw_modules.items()
-                if isinstance(name, str) and isinstance(mod, str)
-            }
-        )
-
-
-def _defer_import(statement: object, namespace: LazyNamespace) -> bool:
-    if not isinstance(statement, (ast.Import, ast.ImportFrom)):
-        return False
-    bound = {
-        alias.asname
-        or (
-            alias.name.split(".")[0]
-            if isinstance(statement, ast.Import)
-            else alias.name
-        )
-        for alias in statement.names
-    }
-    return all(isinstance(namespace.pending.get(n), str) for n in bound)
-
-
-def _run_lazy_statement(
-    namespace: LazyNamespace,
-    tree: ast.Module,
-    pending_class: bytes | _Slice | str | None,
-    loaded_classes: dict[str, object],
-) -> None:
-    statement = tree.body[0] if len(tree.body) == 1 else None
-    if not _defer_import(statement, namespace):
-        code = compile(tree, "<albedo:state>", "exec")
-        namespace.prepare_global_code(code)
-        exec(code, namespace)  # noqa: S102  # replays trusted kernel definition source
-    if pending_class is not None and isinstance(statement, ast.ClassDef):
-        namespace.replayed[statement.name] = namespace[statement.name]
-        dict.pop(namespace, statement.name)
-        namespace.pending[statement.name] = pending_class
-    dict.update(namespace, loaded_classes)
-
-
-def _replay_lazy_definition(
-    namespace: LazyNamespace,
-    name: str,
-    source: str,
-) -> str | None:
-    loaded_classes: dict[str, object] = {
-        n: v for n, v in dict.items(namespace) if isinstance(v, type)
-    }
-    pending_class: bytes | _Slice | str | None = None
-    try:
-        tree = ast.parse(source)
-        statement = tree.body[0] if len(tree.body) == 1 else None
-        pending_class = (
-            namespace.pending.pop(statement.name, None)
-            if isinstance(statement, ast.ClassDef)
-            else None
-        )
-        _run_lazy_statement(namespace, tree, pending_class, loaded_classes)
-    except BaseException as error:  # noqa: BLE001 -- restore pending entry and return error on lazy replay failure
-        if pending_class is not None:
-            namespace.pending[name] = pending_class
-        return f"{type(error).__name__}: {error}"[:200]
-    return None
-
-
-def _restore_lazy(
-    saved: dict[str, object],
-    namespace: LazyNamespace,
-    definitions: dict[str, str],
-    *,
-    serialiser: _Serialiser,
-    kind: str,
-    original: str | None,
-    output_lost: list[str] | None,
-) -> dict[str, object]:
-    namespace.reset_lazy(serialiser)
-    _load_pending(saved, namespace)
-    available = set(namespace.pending)
-    failed: list[dict[str, str]] = []
-    defs: list[str] = []
-    for name, source in _saved_definitions(saved):
-        reason = _replay_lazy_definition(namespace, name, source)
-        if reason is not None:
-            failed.append({"name": name, "reason": reason})
-            continue
-        _record_definition(definitions, name, source)
-        available.add(name)
-        defs.append(name)
-    namespace.reconcile()
-    _restore_cwd(saved)
-    result: dict[str, object] = {
-        "restored": sorted(available - namespace.failures.keys()),
-        "lazy": sorted(namespace.pending),
-        "defs": defs,
-        "failed": failed
-        + [{"name": n, "reason": r} for n, r in namespace.failures.items()],
         "skipped": saved.get("skipped", []),
         "engine": kind,
     }
