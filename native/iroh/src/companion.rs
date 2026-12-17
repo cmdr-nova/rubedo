@@ -268,11 +268,11 @@ pub async fn run() -> Result<()> {
     let mut primary = endpoint;
     let mut candidate: Option<Candidate> = None;
     if result.is_ok() {
-        tokio::spawn(accept(
-            primary.clone(),
-            options.relay.clone(),
-            shared.clone(),
-        ));
+        tokio::spawn(
+            shared
+                .clone()
+                .accept(primary.clone(), options.relay.clone()),
+        );
         loop {
             tokio::select! {
                 () = &mut stop => break,
@@ -391,7 +391,7 @@ async fn start_move(
             return;
         }
         report(&format!("online {tag}"));
-        accept(serving, relay, shared).await;
+        shared.accept(serving, relay).await;
     });
     Some(Candidate { tag, endpoint })
 }
@@ -520,6 +520,12 @@ impl Shared {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&stream);
     }
+
+    #[cfg(test)]
+    fn on_answer(mut self, answered: Arc<dyn Fn(u64) + Send + Sync>) -> Self {
+        self.answered = Some(answered);
+        self
+    }
 }
 
 /// A peer gets only the admission stream until it proves a grant, so an
@@ -533,68 +539,86 @@ fn transport() -> QuicTransportConfig {
         .build()
 }
 
-/// Admits and serves connections to `endpoint`, which reaches browsers
-/// through `relay`, until it closes. A retiring companion refuses them.
-async fn accept(endpoint: Endpoint, relay: RelayUrl, shared: Shared) {
-    let relay = relay.to_string();
-    while let Some(incoming) = endpoint.accept().await {
-        if shared.retiring().is_some() {
-            incoming.refuse();
-            continue;
-        }
-        let arrival = match shared.line.arrive() {
-            Arrival::Refused => {
+impl Shared {
+    /// Admits and serves connections to `endpoint`, which reaches browsers
+    /// through `relay`, until it closes. A retiring companion refuses them.
+    async fn accept(self, endpoint: Endpoint, relay: RelayUrl) {
+        let relay = relay.to_string();
+        while let Some(incoming) = endpoint.accept().await {
+            if self.retiring().is_some() {
                 incoming.refuse();
                 continue;
             }
-            arrival => arrival,
+            let arrival = match self.line.arrive() {
+                Arrival::Refused => {
+                    incoming.refuse();
+                    continue;
+                }
+                arrival => arrival,
+            };
+            // A slot granted here starts its time now, not when the task runs.
+            let granted = Instant::now();
+            let shared = self.clone();
+            let relay = relay.clone();
+            let daemon_id = endpoint.id();
+            tokio::spawn(async move {
+                shared
+                    .admit_and_serve(incoming, arrival, granted, daemon_id, relay)
+                    .await;
+            });
+        }
+    }
+
+    async fn admit_and_serve(
+        self,
+        incoming: iroh::endpoint::Incoming,
+        arrival: Arrival,
+        granted: Instant,
+        daemon_id: EndpointId,
+        relay: String,
+    ) {
+        let (pending, granted) = match arrival {
+            Arrival::Admitted(permit) => (permit, granted),
+            Arrival::Waiting(waiting) => {
+                if let Some(permit) = waiting.admitted().await {
+                    (permit, Instant::now())
+                } else {
+                    incoming.refuse();
+                    return;
+                }
+            }
+            Arrival::Refused => return,
         };
-        // A slot granted here starts its time now, not when the task runs.
-        let granted = Instant::now();
-        let shared = shared.clone();
-        let relay = relay.clone();
-        let daemon_id = endpoint.id();
-        tokio::spawn(async move {
-            let (pending, granted) = match arrival {
-                Arrival::Admitted(permit) => (permit, granted),
-                Arrival::Waiting(waiting) => {
-                    if let Some(permit) = waiting.admitted().await {
-                        (permit, Instant::now())
-                    } else {
-                        incoming.refuse();
-                        return;
-                    }
+        // The time to admit starts when the slot does, also for an
+        // arrival that waited for it. Every return below drops `pending`.
+        let deadline = granted + ADMISSION_TIMEOUT;
+        let Ok(Ok(connection)) = time::timeout_at(deadline, incoming).await else {
+            return;
+        };
+        let gate = Gate {
+            slots: &self.slots,
+            pace: &self.pace,
+            deadline,
+        };
+        let admission = admit(&self.daemon, daemon_id, &connection, gate).await;
+        drop(pending);
+        let code = match admission {
+            Ok(Admission::Accepted(signer, mut slot)) => {
+                match self
+                    .serve_peer(&relay, &signer, &connection, &mut slot)
+                    .await
+                {
+                    Ok(Ended::Replaced) => CLOSE_REPLACED,
+                    _ => CLOSE_NORMAL,
                 }
-                Arrival::Refused => return,
-            };
-            // The time to admit starts when the slot does, also for an
-            // arrival that waited for it. Every return below drops `pending`.
-            let deadline = granted + ADMISSION_TIMEOUT;
-            let Ok(Ok(connection)) = time::timeout_at(deadline, incoming).await else {
-                return;
-            };
-            let gate = Gate {
-                slots: &shared.slots,
-                pace: &shared.pace,
-                deadline,
-            };
-            let admission = admit(&shared.daemon, daemon_id, &connection, gate).await;
-            drop(pending);
-            let code = match admission {
-                Ok(Admission::Accepted(signer, mut slot)) => {
-                    match serve_peer(&shared, &relay, &signer, &connection, &mut slot).await {
-                        Ok(Ended::Replaced) => CLOSE_REPLACED,
-                        _ => CLOSE_NORMAL,
-                    }
-                }
-                Ok(Admission::Refused(send)) => {
-                    let _ = time::timeout(ACKNOWLEDGEMENT_GRACE, send.stopped()).await;
-                    CLOSE_NORMAL
-                }
-                Err(_) => CLOSE_NORMAL,
-            };
-            connection.close(code.into(), b"");
-        });
+            }
+            Ok(Admission::Refused(send)) => {
+                let _ = time::timeout(ACKNOWLEDGEMENT_GRACE, send.stopped()).await;
+                CLOSE_NORMAL
+            }
+            Err(_) => CLOSE_NORMAL,
+        };
+        connection.close(code.into(), b"");
     }
 }
 
@@ -678,98 +702,101 @@ enum Ended {
     Replaced,
 }
 
-async fn serve_peer(
-    shared: &Shared,
-    relay: &str,
-    signer: &str,
-    connection: &Connection,
-    slot: &mut Slot,
-) -> Result<Ended> {
-    connection.set_max_concurrent_bi_streams(VarInt::from_u32(
-        (MAX_STREAMS_PER_CONNECTION + MAX_LONG_STREAMS_PER_CONNECTION + WAITING_STREAMS) as u32,
-    ));
-    let id = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
-    let streams = Arc::new(Semaphore::new(MAX_STREAMS_PER_CONNECTION));
-    let long_streams = Arc::new(Semaphore::new(MAX_LONG_STREAMS_PER_CONNECTION));
-    let mut retire = shared.retire.clone();
-    let mut membership = Membership::default();
-    let daemon = &shared.daemon;
-    // One check is in flight at a time, and the next starts one interval after
-    // the previous answer, so a slow daemon is never polled back to back.
-    let next_check = || async move {
-        time::sleep(MEMBERSHIP_POLL).await;
-        daemon.check_membership(signer).await
-    };
-    let mut check = Box::pin(next_check());
-    while shared.retiring().is_none() {
-        tokio::select! {
-            // A replaced connection has already lost its slot, a retiring
-            // companion takes no more work, a busy signer must still receive
-            // its membership checks, and a closed transport must release its
-            // slot before new streams.
-            biased;
-            _ = &mut slot.evicted => return Ok(Ended::Replaced),
-            _ = retire.changed() => (),
-            grant = &mut check => {
-                if !membership.keep(grant) {
-                    return Ok(Ended::Finished);
-                }
-                check.set(next_check());
-            }
-            _ = connection.closed() => return Ok(Ended::Finished),
-            // A short handler is free before the next stream is taken, so a
-            // stream the transport could not yet credit back waits rather
-            // than being reset. Both waits drop cleanly when another branch
-            // wins. A long-lived stream trades it for a long handler once its
-            // request is read.
-            (permit, request) = async {
-                let permit = streams
-                    .clone()
-                    .acquire_owned()
-                    .await
-                    .expect("the stream semaphore is never closed");
-                (permit, connection.accept_bi().await)
-            } => {
-                let (mut send, recv) = request?;
-                let shared = shared.clone();
-                let relay = relay.to_owned();
-                let signer = signer.to_owned();
-                let stream = NEXT_STREAM.fetch_add(1, Ordering::Relaxed);
-                let handlers = Handlers {
-                    short: permit,
-                    long: long_streams.clone(),
-                };
-                shared.track(stream, id);
-                tokio::spawn(async move {
-                    let route = Route {
-                        signer: &signer,
-                        relay: &relay,
-                        stream,
-                    };
-                    if serve_stream(&shared, route, &mut send, recv, handlers)
-                        .await
-                        .is_err()
-                    {
-                        // A partial response needs to surface as a read error.
-                        let _ = send.reset(1u32.into());
+impl Shared {
+    async fn serve_peer(
+        &self,
+        relay: &str,
+        signer: &str,
+        connection: &Connection,
+        slot: &mut Slot,
+    ) -> Result<Ended> {
+        connection.set_max_concurrent_bi_streams(VarInt::from_u32(
+            (MAX_STREAMS_PER_CONNECTION + MAX_LONG_STREAMS_PER_CONNECTION + WAITING_STREAMS) as u32,
+        ));
+        let id = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
+        let streams = Arc::new(Semaphore::new(MAX_STREAMS_PER_CONNECTION));
+        let long_streams = Arc::new(Semaphore::new(MAX_LONG_STREAMS_PER_CONNECTION));
+        let mut retire = self.retire.clone();
+        let mut membership = Membership::default();
+        let daemon = &self.daemon;
+        // One check is in flight at a time, and the next starts one interval after
+        // the previous answer, so a slow daemon is never polled back to back.
+        let next_check = || async move {
+            time::sleep(MEMBERSHIP_POLL).await;
+            daemon.check_membership(signer).await
+        };
+        let mut check = Box::pin(next_check());
+        while self.retiring().is_none() {
+            tokio::select! {
+                // A replaced connection has already lost its slot, a retiring
+                // companion takes no more work, a busy signer must still receive
+                // its membership checks, and a closed transport must release its
+                // slot before new streams.
+                biased;
+                _ = &mut slot.evicted => return Ok(Ended::Replaced),
+                _ = retire.changed() => (),
+                grant = &mut check => {
+                    if !membership.keep(grant) {
+                        return Ok(Ended::Finished);
                     }
-                });
+                    check.set(next_check());
+                }
+                _ = connection.closed() => return Ok(Ended::Finished),
+                // A short handler is free before the next stream is taken, so a
+                // stream the transport could not yet credit back waits rather
+                // than being reset. Both waits drop cleanly when another branch
+                // wins. A long-lived stream trades it for a long handler once its
+                // request is read.
+                (permit, request) = async {
+                    let permit = streams
+                        .clone()
+                        .acquire_owned()
+                        .await
+                        .expect("the stream semaphore is never closed");
+                    (permit, connection.accept_bi().await)
+                } => {
+                    let (mut send, recv) = request?;
+                    let shared = self.clone();
+                    let relay = relay.to_owned();
+                    let signer = signer.to_owned();
+                    let stream = NEXT_STREAM.fetch_add(1, Ordering::Relaxed);
+                    let handlers = Handlers {
+                        short: permit,
+                        long: long_streams.clone(),
+                    };
+                    shared.track(stream, id);
+                    tokio::spawn(async move {
+                        let route = Route {
+                            signer: &signer,
+                            relay: &relay,
+                            stream,
+                        };
+                        if shared
+                            .serve_stream(route, &mut send, recv, handlers)
+                            .await
+                            .is_err()
+                        {
+                            // A partial response needs to surface as a read error.
+                            let _ = send.reset(1u32.into());
+                        }
+                    });
+                }
             }
         }
+        // Retiring. The connection that carries the answer to drain stays open
+        // until the daemon closes this companion, because closing it would
+        // discard that answer. It takes no more streams and needs no membership
+        // check: the daemon no longer accepts this companion's credential, so a
+        // check would fail and close the connection early. Every other
+        // connection closes now.
+        if self
+            .retiring()
+            .is_some_and(|stream| self.carries(id, stream))
+        {
+            connection.closed().await;
+        }
+        Ok(Ended::Finished)
     }
-    // Retiring. The connection that carries the answer to drain stays open
-    // until the daemon closes this companion, because closing it would
-    // discard that answer. It takes no more streams and needs no membership
-    // check: the daemon no longer accepts this companion's credential, so a
-    // check would fail and close the connection early. Every other
-    // connection closes now.
-    if shared
-        .retiring()
-        .is_some_and(|stream| shared.carries(id, stream))
-    {
-        connection.closed().await;
-    }
-    Ok(Ended::Finished)
 }
 
 /// What admission may spend: authenticated slots, daemon callbacks, and time.
@@ -1058,103 +1085,105 @@ struct Route<'a> {
     stream: u64,
 }
 
-async fn serve_stream(
-    shared: &Shared,
-    route: Route<'_>,
-    send: &mut SendStream,
-    mut recv: RecvStream,
-    handlers: Handlers,
-) -> Result<()> {
-    let daemon = &shared.daemon;
-    let mut retire = shared.retire.clone();
-    let stopped = send.stopped();
-    // Set once the daemon retires this companion to drain this stream: the
-    // whole answer, headers included, must be on its way by then.
-    let mut deadline: Option<Instant> = None;
-    let outcome = {
-        let exchange = async {
-            let request = time::timeout(PROTOCOL_TIMEOUT, read_json(&mut recv)).await??;
-            // Held until the exchange ends.
-            let _handler = if long_lived(&request) {
-                let Ok(long) = handlers.long.try_acquire_owned() else {
+impl Shared {
+    async fn serve_stream(
+        &self,
+        route: Route<'_>,
+        send: &mut SendStream,
+        mut recv: RecvStream,
+        handlers: Handlers,
+    ) -> Result<()> {
+        let daemon = &self.daemon;
+        let mut retire = self.retire.clone();
+        let stopped = send.stopped();
+        // Set once the daemon retires this companion to drain this stream: the
+        // whole answer, headers included, must be on its way by then.
+        let mut deadline: Option<Instant> = None;
+        let outcome = {
+            let exchange = async {
+                let request = time::timeout(PROTOCOL_TIMEOUT, read_json(&mut recv)).await??;
+                // Held until the exchange ends.
+                let _handler = if long_lived(&request) {
+                    let Ok(long) = handlers.long.try_acquire_owned() else {
+                        drop(handlers.short);
+                        upstream::write_problem(
+                            send,
+                            503,
+                            "iroh_streams_busy",
+                            "Too many sockets are open on this connection.",
+                        )
+                        .await?;
+                        send.finish()?;
+                        return Ok(());
+                    };
                     drop(handlers.short);
-                    upstream::write_problem(
-                        send,
-                        503,
-                        "iroh_streams_busy",
-                        "Too many sockets are open on this connection.",
-                    )
-                    .await?;
-                    send.finish()?;
-                    return Ok(());
+                    long
+                } else {
+                    handlers.short
                 };
-                drop(handlers.short);
-                long
-            } else {
-                handlers.short
+                match request {
+                    Request::Http(request) => {
+                        daemon
+                            .http(route.signer, route.relay, route.stream, request, send, recv)
+                            .await
+                    }
+                    Request::Socket { path } => daemon.socket(route.signer, path, send, recv).await,
+                }?;
+                send.finish()?;
+                #[cfg(test)]
+                if let Some(answered) = &self.answered {
+                    answered(route.stream);
+                }
+                Result::Ok(())
             };
-            match request {
-                Request::Http(request) => {
-                    daemon
-                        .http(route.signer, route.relay, route.stream, request, send, recv)
-                        .await
+            tokio::pin!(exchange);
+            tokio::pin!(stopped);
+            let expired = time::sleep(Duration::MAX / 4);
+            tokio::pin!(expired);
+            loop {
+                // A retirement that came first counts as a change.
+                let retiring = *retire.borrow_and_update();
+                match retiring {
+                    Some(drained) if drained != route.stream => {
+                        break Err("the companion is retiring".into());
+                    }
+                    Some(_) if deadline.is_none() => {
+                        let at = Instant::now() + DELIVERY_WAIT;
+                        deadline = Some(at);
+                        expired.as_mut().reset(at);
+                    }
+                    _ => (),
                 }
-                Request::Socket { path } => daemon.socket(route.signer, path, send, recv).await,
-            }?;
-            send.finish()?;
-            #[cfg(test)]
-            if let Some(answered) = &shared.answered {
-                answered(route.stream);
-            }
-            Result::Ok(())
-        };
-        tokio::pin!(exchange);
-        tokio::pin!(stopped);
-        let expired = time::sleep(Duration::MAX / 4);
-        tokio::pin!(expired);
-        loop {
-            // A retirement that came first counts as a change.
-            let retiring = *retire.borrow_and_update();
-            match retiring {
-                Some(drained) if drained != route.stream => {
-                    break Err("the companion is retiring".into());
-                }
-                Some(_) if deadline.is_none() => {
-                    let at = Instant::now() + DELIVERY_WAIT;
-                    deadline = Some(at);
-                    expired.as_mut().reset(at);
-                }
-                _ => (),
-            }
-            tokio::select! {
-                biased;
-                _ = &mut stopped => break Ok(()),
-                () = &mut expired => break Err("the answer missed its delivery deadline".into()),
-                outcome = &mut exchange => break outcome,
-                changed = retire.changed(), if deadline.is_none() => {
-                    if changed.is_err() {
-                        // The companion is shutting down.
-                        break Err("the companion stopped".into());
+                tokio::select! {
+                    biased;
+                    _ = &mut stopped => break Ok(()),
+                    () = &mut expired => break Err("the answer missed its delivery deadline".into()),
+                    outcome = &mut exchange => break outcome,
+                    changed = retire.changed(), if deadline.is_none() => {
+                        if changed.is_err() {
+                            // The companion is shutting down.
+                            break Err("the companion stopped".into());
+                        }
                     }
                 }
             }
+        };
+        // The retirement may have come after the last check, even as the
+        // exchange ended, and this stream must still confirm it.
+        if self.settle(route.stream) {
+            let deadline = deadline.unwrap_or_else(|| Instant::now() + DELIVERY_WAIT);
+            // The browser has every byte once its transport acknowledges them.
+            // When the answer failed, the browser is gone or stalled, so there
+            // is nothing to wait for. Either way the daemon may close this
+            // companion now.
+            if outcome.is_ok() {
+                let _ = time::timeout_at(deadline, send.stopped()).await;
+            }
+            daemon.delivered(route.stream).await;
+            self.forget(route.stream);
         }
-    };
-    // The retirement may have come after the last check, even as the
-    // exchange ended, and this stream must still confirm it.
-    if shared.settle(route.stream) {
-        let deadline = deadline.unwrap_or_else(|| Instant::now() + DELIVERY_WAIT);
-        // The browser has every byte once its transport acknowledges them.
-        // When the answer failed, the browser is gone or stalled, so there
-        // is nothing to wait for. Either way the daemon may close this
-        // companion now.
-        if outcome.is_ok() {
-            let _ = time::timeout_at(deadline, send.stopped()).await;
-        }
-        daemon.delivered(route.stream).await;
-        shared.forget(route.stream);
+        outcome
     }
-    outcome
 }
 
 #[derive(Serialize)]

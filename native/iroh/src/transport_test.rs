@@ -31,7 +31,7 @@ mod coding;
 
 use super::{
     Daemon, Gate, MAX_LONG_STREAMS_PER_CONNECTION, MAX_STREAMS_PER_CONNECTION, Pace, Shared, Slots,
-    admit, serve_peer, transport,
+    admit, transport,
 };
 
 pub const SIGNER: &str = "4f3c0a7b9e1d2c5f6a8b0c1d2e3f405162738495a6b7c8d9e0f1a2b3c4d5e6f7";
@@ -261,13 +261,15 @@ impl Companion {
         let address = server.addr();
         let (retire, retiring) = watch::channel(None);
         let retire = Arc::new(retire);
-        let mut shared = Shared::new(Arc::new(Daemon::new(daemon.port, TOKEN).unwrap()), retiring);
-        if retire_on_answer {
+        let shared = Shared::new(Arc::new(Daemon::new(daemon.port, TOKEN).unwrap()), retiring);
+        let shared = if retire_on_answer {
             let retire = retire.clone();
-            shared.answered = Some(Arc::new(move |stream| {
+            shared.on_answer(Arc::new(move |stream| {
                 retire.send_replace(Some(stream));
-            }));
-        }
+            }))
+        } else {
+            shared
+        };
         let close = Arc::new(Notify::new());
         let closing = close.clone();
         tokio::spawn(async move {
@@ -280,7 +282,7 @@ impl Companion {
                         let shared = shared.clone();
                         let mut slot = slots.reserve(SIGNER).unwrap();
                         tokio::spawn(async move {
-                            let _ = serve_peer(&shared, RELAY, SIGNER, &connection, &mut slot).await;
+                            let _ = shared.serve_peer(RELAY, SIGNER, &connection, &mut slot).await;
                             connection.close(0u32.into(), b"");
                         });
                     }

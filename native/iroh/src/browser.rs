@@ -363,6 +363,48 @@ impl Exchange {
         result
     }
 
+    async fn send(&self, write: impl AsyncFnOnce(&mut SendStream) -> Result<()>) -> JsResult<()> {
+        let mut outbound = self.outbound.lock().await;
+        let send = outbound
+            .as_mut()
+            .ok_or_else(|| transport_error("The Albedo socket is closed."))?;
+        let result = until_cancel(&self.cancel, write(send))
+            .await
+            .and_then(|value| {
+                value.map_err(|_| transport_error("The Albedo socket write failed."))
+            });
+        if result.is_err() {
+            outbound.take();
+        }
+        result
+    }
+
+    /// Reads the next decoded body chunk from `body`, or returns `Ok(None)`
+    /// before the response opens unless this exchange was canceled.
+    async fn read_body(&self, body: Option<&mut coding::Body>) -> JsResult<Option<Vec<u8>>> {
+        let Some(body) = body else {
+            // The response has not opened, so there is no body yet.
+            return if *self.cancel.borrow() {
+                Err(aborted())
+            } else {
+                Ok(None)
+            };
+        };
+        let mut source = self;
+        match body.read(&mut source).await {
+            Ok(bytes) => Ok(bytes),
+            Err(coding::Stop::Canceled) => Err(aborted()),
+            Err(coding::Stop::Invalid) => {
+                self.close();
+                Err(transport_error("The Albedo response could not be decoded."))
+            }
+            Err(coding::Stop::Source(error)) => Err(error),
+            Err(coding::Stop::Failed) => Err(transport_error(
+                "The Albedo response stream ended unexpectedly.",
+            )),
+        }
+    }
+
     fn close(&self) {
         self.cancel.send_replace(true);
         // A pending read or write clears its handle when it observes cancellation.
@@ -421,24 +463,8 @@ impl IrohRequest {
 
     pub async fn read(&self) -> JsResult<Option<Uint8Array>> {
         let mut body = self.body.lock().await;
-        let mut source = Received(&self.exchange);
-        let Some(body) = body.as_mut() else {
-            // The response has not opened, so there is no body yet.
-            return if *self.exchange.cancel.borrow() {
-                Err(aborted())
-            } else {
-                Ok(None)
-            };
-        };
-        match body.read(&mut source).await {
-            Ok(bytes) => Ok(bytes.map(|bytes| Uint8Array::from(&bytes[..]))),
-            Err(coding::Stop::Canceled) => Err(aborted()),
-            Err(coding::Stop::Invalid) => Err(self.undecodable()),
-            Err(coding::Stop::Source(error)) => Err(error),
-            Err(coding::Stop::Failed) => Err(transport_error(
-                "The Albedo response stream ended unexpectedly.",
-            )),
-        }
+        let bytes = self.exchange.read_body(body.as_mut()).await?;
+        Ok(bytes.map(|bytes| Uint8Array::from(&bytes[..])))
     }
 
     pub fn cancel(&self) {
@@ -450,14 +476,11 @@ impl IrohRequest {
     }
 }
 
-/// The body bytes of an exchange as they cross the connection.
-struct Received<'a>(&'a Exchange);
-
-impl coding::Source for Received<'_> {
+impl coding::Source for &Exchange {
     type Error = JsValue;
 
     async fn receive(&mut self) -> JsResult<Option<Vec<u8>>> {
-        self.0
+        (*self)
             .receive(async |recv| {
                 let mut chunk = vec![0; CHUNK_SIZE];
                 Ok(recv.read(&mut chunk).await?.map(|count| {
@@ -469,20 +492,12 @@ impl coding::Source for Received<'_> {
     }
 
     fn canceled(&self) -> bool {
-        *self.0.cancel.borrow()
+        *self.cancel.borrow()
     }
     /// A timer task, unlike a resolved promise, lets the browser handle
     /// input and paint before decoding goes on.
     async fn pause(&mut self) {
         time::sleep(Duration::ZERO).await;
-    }
-}
-
-impl IrohRequest {
-    /// Stops a response whose zstd body cannot be decoded.
-    fn undecodable(&self) -> JsValue {
-        self.exchange.close();
-        transport_error("The Albedo response could not be decoded.")
     }
 }
 
@@ -523,20 +538,9 @@ impl IrohSocket {
             return Err(transport_error("Albedo socket message is too large."));
         }
 
-        let mut outbound = self.exchange.outbound.lock().await;
-        let send = outbound
-            .as_mut()
-            .ok_or_else(|| transport_error("The Albedo socket is closed."))?;
-        let result = until_cancel(
-            &self.exchange.cancel,
-            write_socket_message(send, kind, &data),
-        )
-        .await
-        .and_then(|value| value.map_err(|_| transport_error("The Albedo socket write failed.")));
-        if result.is_err() {
-            outbound.take();
-        }
-        result
+        self.exchange
+            .send(async |send| write_socket_message(send, kind, &data).await)
+            .await
     }
 
     pub async fn read(&self) -> JsResult<JsValue> {
