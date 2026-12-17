@@ -2001,12 +2001,17 @@ class FallbackJob(JobOutput):
         """Post this command's notice to the session's inbox, withdrawn
         (`notices`) once its result is read."""
         call = host_call
+        posted = albedo_notices.key()
         while self._unreported and call is not None:
-            posted = albedo_notices.key()
             try:
                 await call("jobs.completed", {"key": posted, **self._notice()})
             except HostErrorType as error:
-                if getattr(error, "code", "") in ("not_found", "unknown"):
+                code = getattr(error, "code", "")
+                if code == "unknown":
+                    # The post may have committed. A read during backoff
+                    # must withdraw it even if we never retry.
+                    notices.watch(call, posted, lambda: not self._unreported)
+                if code in ("not_found", "unknown"):
                     await asyncio.sleep(NOTICE_RETRY)
                     continue
                 self.capture.write(f"\n[completion notice not delivered: {error}]\n")

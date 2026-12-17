@@ -660,6 +660,46 @@ def test_connect_boots_the_kernel_and_answers_every_tool() -> None:
         fx.run(_connect_boots_the_kernel_and_answers_every_tool(fx))
 
 
+@pytest.mark.parametrize("read_during_retry", [True, False])
+def test_fallback_retries_leave_no_notice_after_read(read_during_retry: bool) -> None:
+    async def exercise() -> None:
+        stored: set[str] = set()
+        attempts: list[str] = []
+        posted = asyncio.Event()
+
+        async def host(method: str, args: dict[str, Any]) -> None:
+            if method == "jobs.withdraw":
+                stored.difference_update(args["keys"])
+                return
+            assert method == "jobs.completed"
+            attempts.append(args["key"])
+            stored.add(args["key"])
+            if len(attempts) == 1:
+                posted.set()
+                raise FakeHostError("unknown", "reply lost after commit")
+
+        rem = remote.RemoteConnection({"host": "loopback"})
+        rem.degraded = remote.RemoteBootError("command mode")
+        with (
+            patch.object(remote, "host_call", host),
+            patch.object(remote, "NOTICE_RETRY", 0),
+        ):
+            job = rem.run("true")
+            async with asyncio.timeout(10):
+                await posted.wait()
+                if read_during_retry:
+                    job.tail()
+                assert job._announcer is not None
+                await job._announcer
+                await job
+                await remote.notices.withdraw()
+        assert len(attempts) == (1 if read_during_retry else 2)
+        assert not stored
+
+    with Kernel() as fx:
+        fx.run(exercise())
+
+
 async def _a_job_awaited_here_does_not_wake_the_session(fx: Kernel) -> None:
     rem = await fx.connect()
     fx.add_cleanup(rem.close)
