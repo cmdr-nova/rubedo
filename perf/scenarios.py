@@ -637,6 +637,56 @@ class _ScenarioRunner:
             for info, row in zip(self.recording.requests, provider_rows, strict=True)
         ]
 
+    def run(self, cleanup: ExitStack) -> dict[str, Any]:
+        started = time.monotonic()
+        with (
+            cleanup,
+            Albedo(
+                cast("harness.Provider", self.recording),
+                providers={
+                    "bonsai": {
+                        "extension": "openai",
+                        "baseUrl": self.recording.url,
+                        "apiKey": "recorded",
+                        "model": self.recording.model,
+                        "protocol": "chat_completions",
+                    }
+                },
+                prepare=self.prepare,
+                daemon=self.daemon,
+            ) as app,
+        ):
+            self.app = app
+            if sys.platform == "linux":
+                assert self.writes is not None
+                self.meter = Measurement(app, self.writes)
+                cleanup.callback(self.meter.close)
+            elif not self.record:
+                raise RuntimeError(
+                    "memory measurements require Linux /proc; macOS is recording-only"
+                )
+            self.api = TCPProxy("127.0.0.1", app.connection["port"])
+            cleanup.callback(self.api.close)
+            self.checkpoint("empty", 0)
+            if self.name == "long" and self.meter:
+                self.meter.load_code()
+            self.dispatch()
+            self.checkpoint("final", len(self.turns))
+            requests = self.finalize_requests()
+            return {
+                "recordings": {
+                    "recorded_at": self.recording.recorded_at,
+                    "model": self.recording.model,
+                    "stale_turns": self.recording.stale_turns,
+                },
+                "wall_ms": (time.monotonic() - started) * 1000,
+                "checkpoints": self.checkpoints,
+                "turns": self.turns,
+                "wire": self.wire,
+                "requests": requests,
+                "pool_sessions": self.pool_sessions,
+            }
+
 
 def run_scenario(
     name: str, upstream: str | None = None, *, recordings_dir: Path | None = None
@@ -654,53 +704,4 @@ def run_scenario(
         cleanup.callback(writes.close)
     cleanup.push(lambda failure, *_: recording.close(complete=failure is None))
     cleanup.callback(daemon.shutdown)
-    runner = _ScenarioRunner(name, recording, daemon, writes)
-    started = time.monotonic()
-
-    with (
-        cleanup,
-        Albedo(
-            cast("harness.Provider", recording),
-            providers={
-                "bonsai": {
-                    "extension": "openai",
-                    "baseUrl": recording.url,
-                    "apiKey": "recorded",
-                    "model": recording.model,
-                    "protocol": "chat_completions",
-                }
-            },
-            prepare=runner.prepare,
-            daemon=daemon,
-        ) as app,
-    ):
-        runner.app = app
-        if sys.platform == "linux":
-            assert writes is not None
-            runner.meter = Measurement(app, writes)
-            cleanup.callback(runner.meter.close)
-        elif not runner.record:
-            raise RuntimeError(
-                "memory measurements require Linux /proc; macOS is recording-only"
-            )
-        runner.api = TCPProxy("127.0.0.1", app.connection["port"])
-        cleanup.callback(runner.api.close)
-        runner.checkpoint("empty", 0)
-        if name == "long" and runner.meter:
-            runner.meter.load_code()
-        runner.dispatch()
-        runner.checkpoint("final", len(runner.turns))
-        requests = runner.finalize_requests()
-        return {
-            "recordings": {
-                "recorded_at": recording.recorded_at,
-                "model": recording.model,
-                "stale_turns": recording.stale_turns,
-            },
-            "wall_ms": (time.monotonic() - started) * 1000,
-            "checkpoints": runner.checkpoints,
-            "turns": runner.turns,
-            "wire": runner.wire,
-            "requests": requests,
-            "pool_sessions": runner.pool_sessions,
-        }
+    return _ScenarioRunner(name, recording, daemon, writes).run(cleanup)
