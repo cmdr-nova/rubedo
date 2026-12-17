@@ -109,6 +109,7 @@ _: {
               config.packages.albedo-lint
               config.packages.chrome-headless-shell
               config.packages.complexipy
+              config.packages.deslop-please
               config.packages.tg
               (pkgs.callPackage ./packages/wasm-bindgen-cli.nix {})
             ]
@@ -127,12 +128,14 @@ _: {
             golangci-lint
             gotools
             uv
+            ripgrep
             python315
             cocogitto
           ])
           ++ [
             config.packages.albedo-lint
             config.packages.complexipy
+            config.packages.deslop-please
             config.treefmt.build.wrapper
           ]
           ++ lib.attrValues config.treefmt.build.programs;

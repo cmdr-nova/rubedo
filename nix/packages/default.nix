@@ -104,6 +104,7 @@
     packages =
       {
         inherit chrome-headless-shell complexipy render usageCore albedo tg daemon;
+        deslop-please = pkgs.callPackage ./deslop-please.nix {};
         albedo-client = tui;
         albedo-server = mkServer daemon tui;
         albedo-web = web;

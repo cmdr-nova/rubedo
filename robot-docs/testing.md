@@ -320,6 +320,19 @@ commands. Run `test/quick.sh` for all checks, name a group (`hygiene` or
 Formatting runs first because it can rewrite files. The other checks run
 concurrently. See [Gleam lint](gleam-lint.md) for optional review profiles.
 
+Run `test/quick.sh deslop` to check module boundaries and test timing. The
+[hygiene group](../test/quick.sh) runs the same
+[pinned deslop-please](../nix/packages/deslop-please.nix) locally and in
+[CI](../.tangled/workflows/checks.yml). Any finding or scanner error fails the
+gate.
+
+The [runner](../test/checks/deslop.sh) checks the working tree. It scans Python
+from both the repository and kernel roots, each Go module and JS package
+separately, and both Rust crates. It also checks iroh for
+`wasm32-unknown-unknown`. Standalone JavaScript and TypeScript files share a
+temporary package that preserves their paths. When adding a project, include its
+root in the runner so imports resolve against its manifest.
+
 The [docs check](../test/checks/docs_drift.py) covers relative links in
 contributor and bundled skills as well as the guides. It checks wiki heading
 structure and [index](README.md) coverage. Generated model contributions have a
