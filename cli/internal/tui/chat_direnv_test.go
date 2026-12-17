@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/property"
+	"albedo/cli/internal/testutil/property"
 	"albedo/cli/internal/tui/localprompt"
 
 	"pgregory.net/rapid"

@@ -535,7 +535,7 @@ activation:
   earlier file merges in place.
 - [`check.nix`](../nix/home-manager/check.nix) runs those checks and compares
   rendered services with the fixtures used by the
-  [CLI registration tests](../cli/internal/loginservice/daemon_selection_test.go).
+  [CLI registration tests](../cli/internal/platform/loginservice/daemon_selection_test.go).
 - [`flake.lock`](../flake.lock) pins the home-manager input used for these
   checks. A consumer can select a different home-manager revision, whose
   activation behavior must be checked separately.

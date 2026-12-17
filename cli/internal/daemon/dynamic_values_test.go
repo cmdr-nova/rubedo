@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"testing"
 
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 func TestDynamicIntegerChoicesAndToolArgumentsRemainExact(t *testing.T) {

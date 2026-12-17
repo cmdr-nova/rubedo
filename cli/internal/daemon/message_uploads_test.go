@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 // A message's pictures and clips go up first as their own bytes under their

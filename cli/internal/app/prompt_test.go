@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 func promptTestConnection(server *httptest.Server) *daemon.Connection {

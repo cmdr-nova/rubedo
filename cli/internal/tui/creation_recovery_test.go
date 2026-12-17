@@ -15,7 +15,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 // creationReceiptFake admits session creations, drops the first

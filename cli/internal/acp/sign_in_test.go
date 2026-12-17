@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon/protocol"
-	"albedo/cli/internal/property"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/property"
+	"albedo/cli/internal/testutil/testwire"
 
 	"pgregory.net/rapid"
 )

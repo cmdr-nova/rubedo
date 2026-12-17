@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/presentation"
 	"albedo/cli/internal/terminalui"
+	"albedo/cli/internal/terminalui/presentation"
 
 	"albedo/cli/internal/tui/chrome"
 

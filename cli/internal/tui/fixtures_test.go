@@ -12,9 +12,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/platform/config"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 func commandTestConnection(t *testing.T, handler http.HandlerFunc) *daemon.Connection {

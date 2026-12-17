@@ -16,8 +16,8 @@ import (
 	"pgregory.net/rapid"
 
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/property"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/property"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 // TestSessionIDsResolveLikeALinearScan generates root listings from ids that

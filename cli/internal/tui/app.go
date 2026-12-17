@@ -8,8 +8,8 @@ import (
 	"slices"
 
 	"albedo/cli/internal/attach"
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/platform/config"
 	"albedo/cli/internal/terminalclient"
 
 	"albedo/cli/internal/tui/agents"

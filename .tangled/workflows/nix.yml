@@ -31,7 +31,7 @@ steps:
         ':(glob)**/gomod2nix.toml' ':(glob)**/uv.lock' \
         python/pyproject.toml tools/marmot/albedo-output.patch \
         apps/albedo/registry.awk apps/albedo/shipment-entrypoint.sh \
-        cli/internal/loginservice/testdata/home-manager/ \
+        cli/internal/platform/loginservice/testdata/home-manager/ \
         .tangled/workflows/nix.yml; then
         nix flake check --all-systems --no-build --option allow-import-from-derivation false
         nix-instantiate default.nix -A default --option allow-import-from-derivation false

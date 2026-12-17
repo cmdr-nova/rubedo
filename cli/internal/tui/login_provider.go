@@ -5,8 +5,8 @@ import (
 	"context"
 	"slices"
 
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/platform/config"
 
 	tea "charm.land/bubbletea/v2"
 )

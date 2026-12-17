@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/loginservice"
+	"albedo/cli/internal/platform/loginservice"
 )
 
 type ServiceClass string

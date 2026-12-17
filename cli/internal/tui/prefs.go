@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"slices"
 
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
+	"albedo/cli/internal/platform/config"
 )
 
 // kept in tui.json on this machine, not in the daemon's settings

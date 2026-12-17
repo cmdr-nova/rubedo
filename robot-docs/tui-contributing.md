@@ -10,7 +10,8 @@ Build list screens from
 [`terminalui.Page`](../cli/internal/terminalui/layout.go),
 [`listView`](../cli/internal/tui/list_view.go),
 [`chrome.Confirm`](../cli/internal/tui/chrome/confirm.go), and `Match` and
-`Words` from [`pickersearch`](../cli/internal/pickersearch/search.go). Embed
+`Words` from
+[`pickersearch`](../cli/internal/terminalui/pickersearch/search.go). Embed
 [`pageStatus`](../cli/internal/tui/page.go) for loading, saving, errors, and
 request generations.
 

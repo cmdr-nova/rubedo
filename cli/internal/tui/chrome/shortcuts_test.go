@@ -7,7 +7,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"pgregory.net/rapid"
 
-	"albedo/cli/internal/property"
+	"albedo/cli/internal/testutil/property"
 )
 
 // At every width the key under the pointer must be the one actually printed,

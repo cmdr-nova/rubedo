@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/property"
+	"albedo/cli/internal/testutil/property"
 
 	tea "charm.land/bubbletea/v2"
 	"pgregory.net/rapid"

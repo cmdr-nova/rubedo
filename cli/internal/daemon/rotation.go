@@ -6,8 +6,8 @@ import (
 	"maps"
 	"slices"
 
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon/protocol"
+	"albedo/cli/internal/platform/config"
 )
 
 // The rotation modes a service's accounts take. A profile stores one of

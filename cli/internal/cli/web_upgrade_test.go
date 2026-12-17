@@ -33,12 +33,12 @@ import (
 	"time"
 
 	"albedo/cli/internal/app"
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/loginservice"
-	"albedo/cli/internal/property"
+	"albedo/cli/internal/platform/config"
+	"albedo/cli/internal/platform/loginservice"
 	"albedo/cli/internal/terminal"
 	"albedo/cli/internal/testutil"
+	"albedo/cli/internal/testutil/property"
 	"albedo/cli/internal/webui"
 
 	"github.com/spf13/cobra"

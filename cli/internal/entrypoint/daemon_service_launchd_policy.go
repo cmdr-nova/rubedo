@@ -11,7 +11,7 @@ import (
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/localdaemon"
-	"albedo/cli/internal/loginservice"
+	"albedo/cli/internal/platform/loginservice"
 )
 
 func launchdStatus(view localdaemon.ServiceView) localdaemon.ServiceStatus {

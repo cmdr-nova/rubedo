@@ -67,7 +67,7 @@ renderer.
 
 The [gateway command](../cli/internal/cli/web.go) chooses the listen address
 using values resolved from flags, environment variables, and configuration files
-by the [CLI config package](../cli/internal/config/web.go):
+by the [CLI config package](../cli/internal/platform/config/web.go):
 
 - `--no-auth` overrides the automatic sign-in rule. Under the automatic rule, a
   loopback-only gateway skips sign-in unless `--public-url` or Tailscale HTTPS
@@ -1064,8 +1064,8 @@ reloads the plist. Stop a detached gateway before installing a service.
 On Linux, retrying an install that left the unit disabled enables and starts it,
 while an enabled unit that sits stopped stays stopped on a refresh. Before
 controlling an existing CLI registration,
-[Web service discovery](../cli/internal/loginservice/web.go) checks for systemd
-drop-ins and refuses any unsupported override.
+[Web service discovery](../cli/internal/platform/loginservice/web.go) checks for
+systemd drop-ins and refuses any unsupported override.
 
 It also verifies that the definition the manager loaded under the registration's
 name belongs to this Albedo home. On Linux, the loaded `FragmentPath` must match

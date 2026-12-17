@@ -10,7 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 func TestExtensionPickerReviewsAStaleSessionChangeWithoutReplayingIt(t *testing.T) {

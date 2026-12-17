@@ -8,7 +8,7 @@ import (
 
 	"pgregory.net/rapid"
 
-	"albedo/cli/internal/property"
+	"albedo/cli/internal/testutil/property"
 )
 
 // A valid prompt block of each kind ACP lets an editor send, with every

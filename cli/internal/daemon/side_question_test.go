@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 // A malformed side_question event or snapshot field is a protocol failure:

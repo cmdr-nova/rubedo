@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/loginservice"
+	"albedo/cli/internal/platform/loginservice"
 )
 
 func TestLaunchdHolderAndRetryPrecedence(t *testing.T) {

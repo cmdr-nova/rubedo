@@ -852,6 +852,10 @@ func validLaunchdLWCR(lines []string) bool {
 			return false
 		}
 	}
+	return p.accepts()
+}
+
+func (p *lwcrParser) accepts() bool {
 	return p.state == lwcrFields && p.closedRequirements && len(p.fields) == 3 &&
 		p.fields[`"vers"`] == "1" && p.fields[`"comp"`] == "1" && p.fields[`"ccat"`] == "0" &&
 		validLaunchdRequirements(p.requirements, p.closedCDHash)

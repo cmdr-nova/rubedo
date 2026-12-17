@@ -17,9 +17,9 @@ import (
 	"slices"
 	"time"
 
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/localdaemon"
+	"albedo/cli/internal/platform/config"
 )
 
 // capture is one session as the benchmarks replay it. The reset event a real

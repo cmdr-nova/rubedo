@@ -4,7 +4,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"albedo/cli/internal/config"
+	"albedo/cli/internal/platform/config"
 )
 
 // RequestLog replaces older request lines once proxy.log reaches 8 MiB.

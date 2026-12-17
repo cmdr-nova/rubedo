@@ -9,7 +9,7 @@ import (
 
 	"albedo/cli/internal/daemon"
 
-	"albedo/cli/internal/pickersearch"
+	"albedo/cli/internal/terminalui/pickersearch"
 	"albedo/cli/internal/tui/chrome"
 )
 

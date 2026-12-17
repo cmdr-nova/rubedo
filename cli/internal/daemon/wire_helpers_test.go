@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 const (

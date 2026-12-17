@@ -11,7 +11,7 @@ import (
 
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 func TestListedIDDistinguishesArchivedRoot(t *testing.T) {

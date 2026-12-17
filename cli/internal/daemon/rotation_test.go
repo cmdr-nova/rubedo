@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"testing"
 
-	"albedo/cli/internal/config"
+	"albedo/cli/internal/platform/config"
 )
 
 func TestServiceRotationReadsTheLeadProfile(t *testing.T) {

@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"testing"
 
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon/protocol"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/platform/config"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 // serveSettings answers GET /settings with two http servers, plain (no OAuth)

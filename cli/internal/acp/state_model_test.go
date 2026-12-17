@@ -11,8 +11,8 @@ import (
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
-	"albedo/cli/internal/property"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/property"
+	"albedo/cli/internal/testutil/testwire"
 
 	sdk "github.com/coder/acp-go-sdk"
 	"pgregory.net/rapid"

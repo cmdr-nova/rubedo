@@ -16,8 +16,8 @@ import (
 
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/qr"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/terminalui/qr"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 // pairingDaemon answers the pairing routes from a fake daemon whose current

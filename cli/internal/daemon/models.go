@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon/protocol"
+	"albedo/cli/internal/platform/config"
 )
 
 type Model struct {

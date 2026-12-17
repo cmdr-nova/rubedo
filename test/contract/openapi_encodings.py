@@ -3,7 +3,7 @@
 `albedo/contract/openapi_encodings.gleam` sends batches of values the
 daemon's wire encoders produced, each named with the docs/openapi.yaml
 component schema it claims to match. ``PYTHON_OPS`` hands each batch to one
-long-lived Go validator, `cli/internal/testwire/wirecheck`, which uses the
+long-lived Go validator, `cli/internal/testutil/testwire/wirecheck`, which uses the
 same schema resolution as the Go end-to-end contract, and answers each
 case's validation error, or "" when it matches.
 """
@@ -39,7 +39,7 @@ def _start() -> subprocess.Popen[str]:
                 "build",
                 "-o",
                 str(binary),
-                "./internal/testwire/wirecheck",
+                "./internal/testutil/testwire/wirecheck",
             ],
             cwd=ROOT / "cli",
             check=True,

@@ -4,7 +4,7 @@ import (
 	"io"
 	"os"
 
-	"albedo/cli/internal/qr"
+	"albedo/cli/internal/terminalui/qr"
 
 	"github.com/charmbracelet/x/term"
 )

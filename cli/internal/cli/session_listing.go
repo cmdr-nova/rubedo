@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/presentation"
+	"albedo/cli/internal/terminalui/presentation"
 )
 
 func sessionListing(sessions []daemon.Session, now time.Time) string {

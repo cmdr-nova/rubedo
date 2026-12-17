@@ -11,7 +11,7 @@ import (
 
 	"albedo/cli/internal/daemon"
 
-	"albedo/cli/internal/property"
+	"albedo/cli/internal/testutil/property"
 
 	"pgregory.net/rapid"
 )

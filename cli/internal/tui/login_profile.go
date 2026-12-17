@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/platform/config"
 
 	"albedo/cli/internal/tui/chrome"
 

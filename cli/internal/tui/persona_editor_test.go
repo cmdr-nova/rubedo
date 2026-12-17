@@ -11,8 +11,8 @@ import (
 
 	"pgregory.net/rapid"
 
-	"albedo/cli/internal/property"
 	"albedo/cli/internal/testutil"
+	"albedo/cli/internal/testutil/property"
 )
 
 // This subprocess is an editor that saves text, and may then fail. Running the

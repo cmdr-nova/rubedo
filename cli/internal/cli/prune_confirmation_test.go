@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/property"
 	"albedo/cli/internal/storage"
 	"albedo/cli/internal/terminal"
+	"albedo/cli/internal/testutil/property"
 
 	"pgregory.net/rapid"
 )

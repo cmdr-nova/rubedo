@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon/protocol"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 func quotaConnection(t *testing.T, handler http.HandlerFunc) *Connection {

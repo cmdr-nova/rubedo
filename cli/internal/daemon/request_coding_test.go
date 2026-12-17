@@ -8,8 +8,8 @@ import (
 	"sync"
 	"testing"
 
-	"albedo/cli/internal/property"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/property"
+	"albedo/cli/internal/testutil/testwire"
 
 	"github.com/klauspost/compress/zstd"
 	"pgregory.net/rapid"

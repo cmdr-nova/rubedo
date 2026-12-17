@@ -9,7 +9,7 @@
   nativeSystem = pkgs.stdenv.hostPlatform.system;
   native = evaluatePlatform nativeSystem;
   isLinux = pkgs.stdenv.hostPlatform.isLinux;
-  fixtures = ../../cli/internal/loginservice/testdata/home-manager;
+  fixtures = ../../cli/internal/platform/loginservice/testdata/home-manager;
   fixtureName =
     if isLinux
     then "daemon.service"

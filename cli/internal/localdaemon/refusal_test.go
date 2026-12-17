@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"albedo/cli/internal/loginservice"
+	"albedo/cli/internal/platform/loginservice"
 )
 
 // A service manager reports only an exit status. A refusal is final, so the

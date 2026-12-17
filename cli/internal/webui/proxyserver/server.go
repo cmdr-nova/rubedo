@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"albedo/cli/internal/config"
+	"albedo/cli/internal/platform/config"
 	"albedo/cli/internal/webui"
 )
 

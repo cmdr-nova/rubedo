@@ -6,7 +6,7 @@ import (
 
 	"pgregory.net/rapid"
 
-	"albedo/cli/internal/property"
+	"albedo/cli/internal/testutil/property"
 )
 
 func TestDeclaredBooleanSettingKeepsFalseDistinctFromUnset(t *testing.T) {

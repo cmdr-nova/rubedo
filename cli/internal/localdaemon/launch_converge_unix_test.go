@@ -27,7 +27,7 @@ import (
 	"testing"
 	"time"
 
-	"albedo/cli/internal/loginservice"
+	"albedo/cli/internal/platform/loginservice"
 )
 
 func init() {

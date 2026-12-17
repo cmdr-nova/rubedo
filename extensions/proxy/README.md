@@ -32,10 +32,10 @@ An oversized body on these relay routes is read and discarded, up to four times
 the limit within 30 seconds, before the daemon answers 413 and closes the
 connection, so a client that writes its whole body before reading sees the 413
 instead of a reset. `albedo proxy`'s front
-([`proxyserver`](../../cli/internal/proxyserver/server.go)) applies the same
-limit and drain itself, whether its request log is on or off, and accepts the
-proxy key as `Authorization: Bearer` or as `x-api-key`. Its own errors, and the
-daemon's relay errors, carry `type: "error"` and an `error` object that both
+([`proxyserver`](../../cli/internal/webui/proxyserver/server.go)) applies the
+same limit and drain itself, whether its request log is on or off, and accepts
+the proxy key as `Authorization: Bearer` or as `x-api-key`. Its own errors, and
+the daemon's relay errors, carry `type: "error"` and an `error` object that both
 OpenAI and Anthropic clients read.
 
 The limit stays at 32 MB rather than Anthropic's 128 MB: service routes receive

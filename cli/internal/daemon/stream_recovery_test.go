@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 type streamCaller struct {

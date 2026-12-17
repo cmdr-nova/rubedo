@@ -35,7 +35,7 @@ terminal image sequences and transcript selection coordinates. The
 outstanding sends, drawing the graph into a
 [viewport-sized buffer](../cli/internal/tui/agents/canvas.go). Screens share
 [palette and controls](../cli/internal/tui/chrome/theme.go) and the
-[picker search matcher](../cli/internal/pickersearch/search.go).
+[picker search matcher](../cli/internal/terminalui/pickersearch/search.go).
 
 Follow [Add or change a terminal screen](tui-contributing.md) for shared
 components, keyboard conventions, confirmation behavior, and stale-request

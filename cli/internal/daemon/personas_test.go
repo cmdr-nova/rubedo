@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"albedo/cli/internal/daemon/protocol"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 func TestPersonaRequestsUseScopedRoutesAndObservedETags(t *testing.T) {

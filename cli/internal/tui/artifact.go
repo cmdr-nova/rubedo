@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"albedo/cli/internal/component"
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/platform/component"
 	"albedo/cli/internal/tui/chrome"
 	"albedo/cli/internal/webui"
 

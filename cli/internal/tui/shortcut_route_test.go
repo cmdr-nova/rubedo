@@ -7,7 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"pgregory.net/rapid"
 
-	"albedo/cli/internal/property"
+	"albedo/cli/internal/testutil/property"
 )
 
 // A queued Enter must not run an unrelated command if the screen changed

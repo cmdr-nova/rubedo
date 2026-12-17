@@ -10,7 +10,7 @@ import (
 
 	"pgregory.net/rapid"
 
-	"albedo/cli/internal/property"
+	"albedo/cli/internal/testutil/property"
 )
 
 // TestManifestKeepsTheFlatWebJSONShape pins the on-disk contract: the TUI and a

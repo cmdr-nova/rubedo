@@ -13,7 +13,7 @@ import (
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/localdaemon"
-	"albedo/cli/internal/loginservice"
+	"albedo/cli/internal/platform/loginservice"
 )
 
 func (connector *connector) Serve(ctx context.Context) error {

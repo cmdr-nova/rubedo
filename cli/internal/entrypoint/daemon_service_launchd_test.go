@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"albedo/cli/internal/localdaemon"
-	"albedo/cli/internal/loginservice"
+	"albedo/cli/internal/platform/loginservice"
 	"albedo/cli/internal/testutil"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 // fakeLaunchdHome installs a fake launchd for a fresh default home.

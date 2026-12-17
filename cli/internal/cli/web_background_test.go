@@ -24,9 +24,9 @@ import (
 	"strings"
 	"testing"
 
-	"albedo/cli/internal/config"
-	"albedo/cli/internal/property"
+	"albedo/cli/internal/platform/config"
 	"albedo/cli/internal/terminal"
+	"albedo/cli/internal/testutil/property"
 	"albedo/cli/internal/webui"
 
 	"github.com/spf13/cobra"

@@ -49,7 +49,7 @@ ACCEPTED = {
         "proptest! {\n    #![proptest_config(crate::property::config(64))]\n"
         "    #[test]\n    fn x(a in 0u8..) {}\n}\n"
     ),
-    "cli/internal/property/property.go": "\trapid.Check(t, body)\n",
+    "cli/internal/testutil/property/property.go": "\trapid.Check(t, body)\n",
 }
 
 

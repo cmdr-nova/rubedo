@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"albedo/cli/internal/config"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/platform/config"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 func TestBedrockAPISettingsRoundTrip(t *testing.T) {

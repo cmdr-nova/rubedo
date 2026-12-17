@@ -17,7 +17,7 @@ import (
 
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 // fakeDaemon answers the HTTP calls the ACP adapter makes, through

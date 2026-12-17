@@ -7,7 +7,7 @@ import (
 
 	"pgregory.net/rapid"
 
-	"albedo/cli/internal/property"
+	"albedo/cli/internal/testutil/property"
 )
 
 // TestStartupStallsOnlyAfterTheIdleBudget replays generated startup timelines

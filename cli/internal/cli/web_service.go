@@ -10,9 +10,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/loginservice"
+	"albedo/cli/internal/platform/config"
+	"albedo/cli/internal/platform/loginservice"
 	"albedo/cli/internal/webui"
 )
 

@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 func TestSubmissionRecoversRejectedInputWithoutReplay(t *testing.T) {

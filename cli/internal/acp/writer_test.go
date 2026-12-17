@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"albedo/cli/internal/property"
+	"albedo/cli/internal/testutil/property"
 
 	"pgregory.net/rapid"
 )

@@ -15,7 +15,7 @@ import (
 
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 	"albedo/cli/internal/tui"
 )
 

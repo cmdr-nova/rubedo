@@ -814,10 +814,10 @@ These are examples of checked behavior, not an exhaustive coverage claim:
 
 Controlled [session stream tests](../cli/internal/daemon/session_stream_test.go)
 cover malformed batches and callback failure before cursor commit. The
-[OpenAPI exchange checker](../cli/internal/testwire/exchange.go) validates the
-requests and responses of Go end-to-end scenarios against the real daemon, and
-validates exchanges against the fake daemons used in Go unit tests. Neither
-check establishes coverage of operations that a scenario never invokes.
+[OpenAPI exchange checker](../cli/internal/testutil/testwire/exchange.go)
+validates the requests and responses of Go end-to-end scenarios against the real
+daemon, and validates exchanges against the fake daemons used in Go unit tests.
+Neither check establishes coverage of operations that a scenario never invokes.
 
 [Change the HTTP API](contributing-api.md#verify-the-change) states the checks
 required for a new change. A requirement to test a failure boundary is not a

@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/platform/config"
 )
 
 // providerModels is one configured provider and the model ids it offers.

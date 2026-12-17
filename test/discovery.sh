@@ -27,7 +27,7 @@ mapfile -t python_suites < <(
   rg -l '^(import hypothesis_profiles|from hypothesis_profiles import)([[:space:]]|$)' \
     -g '*_test.py' test/harness e2e/scenarios extensions/*/e2e perf
 )
-mapfile -t go_packages < <(grep -rl 'albedo/cli/internal/property"' cli --include='*_test.go' | xargs -r -n1 dirname | sort -u | sed 's|^cli/|./|')
+mapfile -t go_packages < <(grep -rl 'albedo/cli/internal/testutil/property"' cli --include='*_test.go' | xargs -r -n1 dirname | sort -u | sed 's|^cli/|./|')
 
 mapfile -t web_suites < <(grep -rFl --include='*.test.mjs' -e "/property.mjs'" -e '/property.mjs"' web/scripts 2>/dev/null | sort)
 

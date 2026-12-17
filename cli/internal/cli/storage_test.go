@@ -19,7 +19,7 @@ import (
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/storage"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 func TestStorageCommandKeepsOnlineFailuresWithoutLocalFallback(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"albedo/cli/internal/pickersearch"
+	"albedo/cli/internal/terminalui/pickersearch"
 	"albedo/cli/internal/tui/chrome"
 
 	"charm.land/bubbles/v2/textinput"

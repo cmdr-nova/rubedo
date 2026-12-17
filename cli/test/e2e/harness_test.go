@@ -26,11 +26,11 @@ import (
 	"testing"
 	"time"
 
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/localdaemon"
+	"albedo/cli/internal/platform/config"
 	"albedo/cli/internal/testutil"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 // suite is the process-wide fixture: one daemon, one provider server, one

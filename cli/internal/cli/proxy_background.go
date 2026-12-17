@@ -15,9 +15,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"albedo/cli/internal/app"
-	"albedo/cli/internal/config"
-	"albedo/cli/internal/proxyserver"
+	"albedo/cli/internal/platform/config"
 	"albedo/cli/internal/webui"
+	"albedo/cli/internal/webui/proxyserver"
 )
 
 type proxyManifest struct {

@@ -20,7 +20,7 @@ import (
 	"syscall"
 	"time"
 
-	"albedo/cli/internal/config"
+	"albedo/cli/internal/platform/config"
 )
 
 // Options is what a web listener serves and how it is published: the flags a

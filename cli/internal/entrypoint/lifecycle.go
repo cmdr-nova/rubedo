@@ -10,7 +10,7 @@ import (
 	"albedo/cli/internal/cli"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/localdaemon"
-	"albedo/cli/internal/loginservice"
+	"albedo/cli/internal/platform/loginservice"
 	"albedo/cli/internal/terminal"
 )
 

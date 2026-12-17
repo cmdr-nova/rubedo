@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"albedo/cli/internal/localdaemon"
-	"albedo/cli/internal/loginservice"
+	"albedo/cli/internal/platform/loginservice"
 	"albedo/cli/internal/terminal"
 	"albedo/cli/internal/testutil"
 )

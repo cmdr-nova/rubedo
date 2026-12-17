@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"albedo/cli/internal/config"
-	"albedo/cli/internal/loginservice"
+	"albedo/cli/internal/platform/config"
+	"albedo/cli/internal/platform/loginservice"
 	"albedo/cli/internal/webui"
 
 	"github.com/spf13/cobra"

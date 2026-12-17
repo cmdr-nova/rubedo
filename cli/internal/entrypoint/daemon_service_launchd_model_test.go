@@ -35,11 +35,11 @@ import (
 	"time"
 
 	"albedo/cli/internal/localdaemon"
-	"albedo/cli/internal/loginservice"
-	"albedo/cli/internal/property"
+	"albedo/cli/internal/platform/loginservice"
 	"albedo/cli/internal/terminal"
 	"albedo/cli/internal/testutil"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/property"
+	"albedo/cli/internal/testutil/testwire"
 
 	"pgregory.net/rapid"
 )
@@ -586,7 +586,7 @@ func xmlEscape(value string) string {
 // declaration renders the home-manager sample for this home.
 func (w *launchdWorld) declaration() []byte {
 	executable, _ := w.wanted()
-	sample, err := os.ReadFile("../loginservice/testdata/home-manager/daemon.plist")
+	sample, err := os.ReadFile("../platform/loginservice/testdata/home-manager/daemon.plist")
 	if err != nil {
 		w.t.Fatal(err)
 	}

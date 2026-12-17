@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/property"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/property"
+	"albedo/cli/internal/testutil/testwire"
 
 	tea "charm.land/bubbletea/v2"
 	"pgregory.net/rapid"

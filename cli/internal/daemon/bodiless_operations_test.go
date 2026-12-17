@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 // The contract defines stopping a shell command and deleting an extension row

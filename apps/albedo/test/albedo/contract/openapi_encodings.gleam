@@ -7,7 +7,7 @@
 //// their values' edges, sends each batch to `test/contract/openapi_encodings.py`
 //// with the component schema it claims, and requires every one to validate.
 //// The validation is the Go end-to-end contract's own
-//// (`cli/internal/testwire`), run once per batch in one process.
+//// (`cli/internal/testutil/testwire`), run once per batch in one process.
 
 import albedo/commands/shell_commands
 import albedo/contract/peer.{type Peer}

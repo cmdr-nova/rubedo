@@ -10,7 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"albedo/cli/internal/app"
-	"albedo/cli/internal/component"
+	"albedo/cli/internal/platform/component"
 )
 
 func newSessionCommand(deps Dependencies) *cobra.Command {

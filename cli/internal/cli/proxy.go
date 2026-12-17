@@ -18,8 +18,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/proxyserver"
 	"albedo/cli/internal/webui"
+	"albedo/cli/internal/webui/proxyserver"
 )
 
 type proxyRunOptions struct {

@@ -14,9 +14,9 @@ import (
 	"strings"
 	"testing"
 
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/platform/config"
+	"albedo/cli/internal/testutil/testwire"
 
 	"github.com/charmbracelet/x/ansi"
 

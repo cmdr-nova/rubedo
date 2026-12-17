@@ -5,8 +5,8 @@ import (
 	"os"
 	"syscall"
 
-	"albedo/cli/internal/config"
-	"albedo/cli/internal/loginservice"
+	"albedo/cli/internal/platform/config"
+	"albedo/cli/internal/platform/loginservice"
 )
 
 type loginService = loginservice.Service

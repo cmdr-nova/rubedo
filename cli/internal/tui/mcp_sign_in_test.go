@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
-	"albedo/cli/internal/property"
+	"albedo/cli/internal/platform/config"
+	"albedo/cli/internal/testutil/property"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"unicode"
 
-	"albedo/cli/internal/presentation"
+	"albedo/cli/internal/terminalui/presentation"
 
 	"github.com/charmbracelet/x/ansi"
 )

@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 
 	tea "charm.land/bubbletea/v2"
 )

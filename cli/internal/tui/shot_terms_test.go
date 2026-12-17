@@ -2,8 +2,8 @@
 package tui
 
 import (
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/platform/config"
 
 	"albedo/cli/internal/testutil/tuishots"
 

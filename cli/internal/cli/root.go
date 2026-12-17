@@ -19,9 +19,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"albedo/cli/internal/app"
-	"albedo/cli/internal/component"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/localdaemon"
+	"albedo/cli/internal/platform/component"
 	"albedo/cli/internal/storage"
 	"albedo/cli/internal/terminal"
 )

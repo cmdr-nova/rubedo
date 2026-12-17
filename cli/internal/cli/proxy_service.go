@@ -8,14 +8,14 @@ import (
 	"strconv"
 	"time"
 
-	"albedo/cli/internal/loginservice"
+	"albedo/cli/internal/platform/loginservice"
 
 	"github.com/spf13/cobra"
 
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/proxyserver"
+	"albedo/cli/internal/platform/config"
 	"albedo/cli/internal/webui"
+	"albedo/cli/internal/webui/proxyserver"
 )
 
 func managedProxy(cmd *cobra.Command, deps Dependencies, service loginService, options webui.Options, quiet, rotate, stop, save, installed bool) error {

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"albedo/cli/internal/presentation"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/terminalui/presentation"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 func TestMetadataDatesProduceCorrectAges(t *testing.T) {

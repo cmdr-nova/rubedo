@@ -13,7 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"albedo/cli/internal/app"
-	"albedo/cli/internal/component"
+	"albedo/cli/internal/platform/component"
 	"albedo/cli/internal/tui"
 )
 

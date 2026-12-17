@@ -13,7 +13,7 @@ import (
 	"fmt"
 	"os"
 
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 type check struct {

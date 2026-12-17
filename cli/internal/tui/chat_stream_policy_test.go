@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 // streamPolicyChat subscribes a chat on session "test" through conn and

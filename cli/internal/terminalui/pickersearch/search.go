@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 )
 
 // Key folds case and removes separators for exact comparisons.
@@ -41,15 +40,6 @@ func rangeHits(start, n int) []int {
 func matchWord(qw, rawField string) (rank Rank, hits []int, ok bool) {
 	q := []rune(qw)
 	field := []rune(strings.Map(unicode.ToLower, rawField))
-	var offsets []int
-	for offset := range rawField {
-		offsets = append(offsets, offset)
-	}
-	defer func() {
-		for i, hit := range hits {
-			hits[i] = offsets[hit]
-		}
-	}()
 	tokens, folded, foldedHits := tokenizeField(qw, field)
 	if len(tokens) == 0 {
 		return Rank{}, nil, false
@@ -178,11 +168,11 @@ func matchTokenChain(query []rune, rawField string, tokens []searchToken) (Rank,
 	return rank, hits, ok
 }
 
-func matchTokenSubstring(qw string, qLen int, tokens []searchToken) (Rank, []int, bool) {
-	for _, t := range tokens {
-		if before, _, found := strings.Cut(string(t.text), qw); found {
-			start := t.start + utf8.RuneCountInString(before)
-			return Rank{2, 0, 65 - min(start, 40)}, rangeHits(start, qLen), true
+func matchTokenSubstring(word string, width int, tokens []searchToken) (Rank, []int, bool) {
+	for _, token := range tokens {
+		if before, _, found := strings.Cut(string(token.text), word); found {
+			start := token.start + len([]rune(before))
+			return Rank{2, 0, 65 - min(start, 40)}, rangeHits(start, width), true
 		}
 	}
 	return Rank{}, nil, false
@@ -240,22 +230,7 @@ func Match(words []string, fields ...string) (rank Rank, hits []int, ok bool) {
 	}
 	seenHits := map[int]bool{}
 	for _, word := range words {
-		var best Rank
-		var bestHits []int
-		matchedAny := false
-		for i, f := range fields {
-			r, h, found := matchWord(word, f)
-			if !found {
-				continue
-			}
-			r[2] -= i * 2
-			if i != 0 {
-				h = nil
-			}
-			if !matchedAny || r.Compare(best) > 0 {
-				best, bestHits, matchedAny = r, h, true
-			}
-		}
+		best, bestHits, matchedAny := bestWordMatch(word, fields)
 		if !matchedAny {
 			return Rank{}, nil, false
 		}
@@ -265,5 +240,43 @@ func Match(words []string, fields ...string) (rank Rank, hits []int, ok bool) {
 			seenHits[hit] = true
 		}
 	}
-	return rank, slices.Sorted(maps.Keys(seenHits)), true
+	if len(seenHits) != 0 {
+		hits = labelOffsets(fields[0], slices.Sorted(maps.Keys(seenHits)))
+	}
+	return rank, hits, true
+}
+
+func bestWordMatch(word string, fields []string) (best Rank, hits []int, matched bool) {
+	for i, field := range fields {
+		rank, positions, found := matchWord(word, field)
+		if !found {
+			continue
+		}
+		rank[2] -= i * 2
+		if matched && rank.Compare(best) <= 0 {
+			continue
+		}
+		if i != 0 {
+			positions = nil
+		}
+		best, hits, matched = rank, positions, true
+	}
+	return best, hits, matched
+}
+
+// Convert only the winning label's sorted rune positions. Folding case can
+// change UTF-8 widths, so walk the original label once after ranking.
+func labelOffsets(label string, hits []int) []int {
+	next, position := 0, 0
+	for offset := range label {
+		if next == len(hits) {
+			break
+		}
+		if hits[next] == position {
+			hits[next] = offset
+			next++
+		}
+		position++
+	}
+	return hits
 }

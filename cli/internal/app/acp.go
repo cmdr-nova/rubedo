@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
+	"albedo/cli/internal/platform/config"
 )
 
 const EffortInherit = "inherit"

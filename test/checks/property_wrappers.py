@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # The wrappers themselves call the libraries.
 WRAPPERS = {
     "packages/albedo_property/src/albedo_property.gleam",
-    "cli/internal/property/property.go",
+    "cli/internal/testutil/property/property.go",
     "web/scripts/property.mjs",
     "test/hypothesis_profiles.py",
     "native/render/src/property.rs",

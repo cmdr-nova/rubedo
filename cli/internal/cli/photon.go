@@ -10,8 +10,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"albedo/cli/internal/app"
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/platform/config"
 )
 
 type photonPairing struct {

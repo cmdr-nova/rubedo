@@ -22,7 +22,7 @@ func TestSharedSearchCases(t *testing.T) {
 			Want []string `json:"want"`
 		} `json:"cases"`
 	}
-	data, err := os.ReadFile("../../../apps/albedo/test/fixtures/search/cases.json")
+	data, err := os.ReadFile("../../../../apps/albedo/test/fixtures/search/cases.json")
 	if err != nil {
 		t.Fatal(err)
 	}

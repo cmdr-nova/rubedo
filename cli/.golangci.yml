@@ -53,13 +53,10 @@ linters:
       rules:
         leaf-layer:
           files:
-            - '**/internal/component/**'
-            - '**/internal/config/**'
+            - '**/internal/platform/component/**'
+            - '**/internal/platform/config/**'
             - '**/internal/daemon/protocol/**'
-            - '**/internal/loginservice/**'
-            - '**/internal/pickersearch/**'
-            - '**/internal/presentation/**'
-            - '**/internal/qr/**'
+            - '**/internal/platform/loginservice/**'
             - '**/internal/terminalui/**'
           deny:
             - pkg: '^albedo/cli/internal/daemon$'
@@ -69,8 +66,6 @@ linters:
             - pkg: albedo/cli/internal/storage
               desc: 'leaf packages must not import higher internal layers'
             - pkg: albedo/cli/internal/webui
-              desc: 'leaf packages must not import higher internal layers'
-            - pkg: albedo/cli/internal/proxyserver
               desc: 'leaf packages must not import higher internal layers'
             - pkg: albedo/cli/internal/app
               desc: 'leaf packages must not import higher internal layers'
@@ -98,8 +93,6 @@ linters:
             - pkg: albedo/cli/internal/storage
               desc: 'daemon must not import higher internal layers'
             - pkg: albedo/cli/internal/webui
-              desc: 'daemon must not import higher internal layers'
-            - pkg: albedo/cli/internal/proxyserver
               desc: 'daemon must not import higher internal layers'
             - pkg: albedo/cli/internal/app
               desc: 'daemon must not import higher internal layers'
@@ -155,7 +148,7 @@ linters:
               desc: 'tui must not import app'
             - pkg: albedo/cli/internal/localdaemon
               desc: 'tui must not import localdaemon'
-            - pkg: albedo/cli/internal/proxyserver
+            - pkg: albedo/cli/internal/webui/proxyserver
               desc: 'tui must not import proxyserver'
             - pkg: albedo/cli/internal/storage
               desc: 'tui must not import storage'

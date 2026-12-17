@@ -27,11 +27,11 @@ import (
 	"time"
 
 	"albedo/cli/internal/localdaemon"
-	"albedo/cli/internal/loginservice"
-	"albedo/cli/internal/property"
+	"albedo/cli/internal/platform/loginservice"
 	"albedo/cli/internal/terminal"
 	"albedo/cli/internal/testutil"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/property"
+	"albedo/cli/internal/testutil/testwire"
 
 	"pgregory.net/rapid"
 )
@@ -450,7 +450,7 @@ func (w *serviceWorld) declaration() []byte {
 	quote := func(value string) string {
 		return strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%").Replace(value)
 	}
-	sample, err := os.ReadFile("../loginservice/testdata/home-manager/daemon.service")
+	sample, err := os.ReadFile("../platform/loginservice/testdata/home-manager/daemon.service")
 	if err != nil {
 		w.t.Fatal(err)
 	}

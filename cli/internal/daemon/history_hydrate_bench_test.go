@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 // referenceHistory serves the shape the audit measured: a history page whose

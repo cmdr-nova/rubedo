@@ -168,15 +168,7 @@ func FindWeb(home string) (WebUnit, error) {
 	if err != nil || home != filepath.Join(userHome, ".albedo") {
 		return unit, err
 	}
-	external := service
-	if runtime.GOOS == "darwin" {
-		external.name = "systems.albedo.web"
-		external.path = filepath.Join(filepath.Dir(service.path), external.name+".plist")
-	} else {
-		external.name = "albedo-web.service"
-		external.path = filepath.Join(filepath.Dir(service.path), external.name)
-	}
-	_, err = os.Lstat(external.path)
+	external, err := service.declaredWeb()
 	if errors.Is(err, os.ErrNotExist) {
 		return unit, nil
 	}
@@ -184,9 +176,22 @@ func FindWeb(home string) (WebUnit, error) {
 		return unit, err
 	}
 	if unit.Registered() {
-		return unit, fmt.Errorf("both %s and %s are registered; reconcile them before managing the web service", service.name, external.name)
+		return unit, fmt.Errorf("both %s and %s are registered; reconcile them before managing the web service", service.Name(), external.Name())
 	}
 	return WebUnit{Service: external, Declared: true}, nil
+}
+
+// declaredWeb finds the native declaration under the stable Home Manager name.
+func (s Service) declaredWeb() (Service, error) {
+	if runtime.GOOS == "darwin" {
+		s.name = "systems.albedo.web"
+		s.path = filepath.Join(filepath.Dir(s.path), s.name+".plist")
+	} else {
+		s.name = "albedo-web.service"
+		s.path = filepath.Join(filepath.Dir(s.path), s.name)
+	}
+	_, err := os.Lstat(s.path)
+	return s, err
 }
 
 // DeclaredPID checks the loaded declaration before controlling a stable name. The file may

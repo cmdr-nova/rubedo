@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 func TestStopDaemonDoesNotRecoverAuthenticationRefusal(t *testing.T) {

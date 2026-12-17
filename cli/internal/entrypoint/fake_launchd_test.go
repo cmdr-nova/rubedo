@@ -28,7 +28,7 @@ import (
 	"strings"
 	"sync"
 
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 // launchctlExitError is a nonzero launchctl exit status.
@@ -459,7 +459,7 @@ func (m *fakeLaunchd) advance(job *launchdJob) {
 // output.
 func (m *fakeLaunchd) print(label string, job *launchdJob) string {
 	m.advance(job)
-	template, err := os.ReadFile("../loginservice/testdata/launchd/idle.txt")
+	template, err := os.ReadFile("../platform/loginservice/testdata/launchd/idle.txt")
 	if err != nil {
 		m.violate("read launchd fixture: %v", err)
 		return ""

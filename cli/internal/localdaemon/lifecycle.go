@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"albedo/cli/internal/component"
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/loginservice"
+	"albedo/cli/internal/platform/component"
+	"albedo/cli/internal/platform/loginservice"
 )
 
 const (

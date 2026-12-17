@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"testing"
 
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 func TestCollectionReadyOverflowAndAtomicValidation(t *testing.T) {

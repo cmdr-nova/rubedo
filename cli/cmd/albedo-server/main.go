@@ -9,8 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/localdaemon"
+	"albedo/cli/internal/platform/config"
 )
 
 var buildRoot string

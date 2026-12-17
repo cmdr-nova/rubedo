@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"albedo/cli/internal/testwire"
+	"albedo/cli/internal/testutil/testwire"
 )
 
 // A long message reaches a session preview as a content reference. The

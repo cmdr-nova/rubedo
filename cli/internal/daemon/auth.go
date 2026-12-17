@@ -10,8 +10,8 @@ import (
 	"net/url"
 	"time"
 
-	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon/protocol"
+	"albedo/cli/internal/platform/config"
 )
 
 type SignIn struct {

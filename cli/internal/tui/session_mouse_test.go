@@ -10,7 +10,7 @@ import (
 	"pgregory.net/rapid"
 
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/property"
+	"albedo/cli/internal/testutil/property"
 )
 
 // A real double-click lands twice on the same terminal cell, even when

@@ -56,12 +56,12 @@ The script runs `systemctl --user try-restart` only on units whose program is
 one of this package's executables, so service gateways run the new `albedo-web`.
 Those executables are the `/usr/bin` launchers, `/usr/lib/albedo/bin/albedo`,
 and `albedo-web` from [nfpm.yaml](../release/packages/nfpm.yaml).
-[`LoadedStartsThisInstallation`](../cli/internal/loginservice/web.go) applies
-the same rule in the CLI by reading the loaded `ExecStart` through `busctl`.
-When `busctl` cannot respond for a loaded unit, the CLI does not restart it. The
-CLI skips the `busctl` read only when `systemctl show` reports `LoadState` as
-`not-found` or `stub`, because starting the unit then reads the unit file. Any
-other `LoadState`, or a missing state, blocks the restart.
+[`LoadedStartsThisInstallation`](../cli/internal/platform/loginservice/web.go)
+applies the same rule in the CLI by reading the loaded `ExecStart` through
+`busctl`. When `busctl` cannot respond for a loaded unit, the CLI does not
+restart it. The CLI skips the `busctl` read only when `systemctl show` reports
+`LoadState` as `not-found` or `stub`, because starting the unit then reads the
+unit file. Any other `LoadState`, or a missing state, blocks the restart.
 
 A Home Manager unit runs its own Nix store path, and Home Manager restarts it on
 a switch. The hook skips Home Manager units, units from another installation,

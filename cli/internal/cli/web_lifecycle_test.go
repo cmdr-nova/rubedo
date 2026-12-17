@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"testing"
 
-	"albedo/cli/internal/property"
+	"albedo/cli/internal/testutil/property"
 	"albedo/cli/internal/webui"
 
 	"pgregory.net/rapid"

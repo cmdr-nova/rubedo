@@ -6,7 +6,7 @@ import (
 	"unicode"
 
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/pickersearch"
+	"albedo/cli/internal/terminalui/pickersearch"
 )
 
 // mergeModels lists seeds first, then the rest of listed, each id once. A

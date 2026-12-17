@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon/websocket"
-	"albedo/cli/internal/property"
+	"albedo/cli/internal/testutil/property"
 
 	"pgregory.net/rapid"
 )

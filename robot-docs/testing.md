@@ -65,8 +65,8 @@ runs:
 
 ## Fake daemons in Go
 
-[`testwire.NewDaemon`](../cli/internal/testwire/exchange.go) starts the fake
-daemon for a Go unit test and checks every exchange against
+[`testwire.NewDaemon`](../cli/internal/testutil/testwire/exchange.go) starts the
+fake daemon for a Go unit test and checks every exchange against
 [`docs/openapi.yaml`](../docs/openapi.yaml). That validation checks the route,
 query and required header parameters, request body, status, and JSON, problem,
 or streamed response. Any drift fails the test at cleanup, so a client request
@@ -74,15 +74,16 @@ the daemon would refuse fails in the unit test and fixtures cannot drift from
 what the daemon sends.
 
 A fake that serves live streams uses
-[`testwire.NewDaemonWithEvents`](../cli/internal/testwire/exchange.go) with a
-[`FollowHandler`](../cli/internal/testwire/events.go). Each follow receives a
-[`FollowCommand`](../cli/internal/testwire/events.go) and writes WebSocket
-batches directly through [`FollowStream`](../cli/internal/testwire/events.go),
-while [`Checker.Events`](../cli/internal/testwire/events.go) validates every
+[`testwire.NewDaemonWithEvents`](../cli/internal/testutil/testwire/exchange.go)
+with a [`FollowHandler`](../cli/internal/testutil/testwire/events.go). Each
+follow receives a [`FollowCommand`](../cli/internal/testutil/testwire/events.go)
+and writes WebSocket batches directly through
+[`FollowStream`](../cli/internal/testutil/testwire/events.go), while
+[`Checker.Events`](../cli/internal/testutil/testwire/events.go) validates every
 written batch against `SessionBatch` or `CollectionBatch`. Use
-[`testwire.Events`](../cli/internal/testwire/events.go) on a plain `httptest`
-fake when a test needs to skip schema checks, and call `FollowStream.Abort` to
-drop the socket abruptly.
+[`testwire.Events`](../cli/internal/testutil/testwire/events.go) on a plain
+`httptest` fake when a test needs to skip schema checks, and call
+`FollowStream.Abort` to drop the socket abruptly.
 
 Return refusals with `testwire.WriteProblem`. The Go end-to-end suite checks its
 requests to the real daemon with the same validator through `Checker.Transport`.
@@ -106,7 +107,8 @@ through its language wrapper:
 - Checks that confirm a model's generator reached the target interactions are
   tuned to the gate's seed and budget. Enforce those counts only there, because
   another seed that misses an event has found no defect. In Go,
-  [`property.AtGate`](../cli/internal/property/property.go) reports that run.
+  [`property.AtGate`](../cli/internal/testutil/property/property.go) reports
+  that run.
 
 Use only the project-approved property libraries, and call them only through
 their wrappers.
@@ -138,11 +140,11 @@ states when a test must be a property:
   test-only dependency group of the [kernel project](../python/pyproject.toml),
   so the development shell's `python3` has it while the shipped kernel
   environment does not ([python/package.nix](../python/package.nix)).
-- **Go.** Call [`property.Check`](../cli/internal/property/property.go) in place
-  of `rapid.Check`, and import it only from `_test.go` files. It maps the
-  environment variables to rapid's `-rapid.seed` and `-rapid.checks`, letting
-  explicit CLI flags win when given, and turns off rapid's fail files. rapid
-  prints the seed and the shrunk value.
+- **Go.** Call [`property.Check`](../cli/internal/testutil/property/property.go)
+  in place of `rapid.Check`, and import it only from `_test.go` files. It maps
+  the environment variables to rapid's `-rapid.seed` and `-rapid.checks`,
+  letting explicit CLI flags win when given, and turns off rapid's fail files.
+  rapid prints the seed and the shrunk value.
 - **Web.** Call `check` from
   [web/scripts/property.mjs](../web/scripts/property.mjs) with a fast-check
   property and its gate budget in place of `fc.assert`. It maps the environment
@@ -222,8 +224,9 @@ The `openapi_encodings` contract checks the daemon's wire encoders against
 [`openapi_encodings.gleam`](../apps/albedo/test/albedo/contract/openapi_encodings.gleam),
 generates session events across their variants and sends each batch with the
 component schema it claims. The Python side hands each batch to one Go process,
-[`wirecheck`](../cli/internal/testwire/wirecheck/main.go), which validates with
-the same [`testwire.Contract`](../cli/internal/testwire/openapi.go) the Go
+[`wirecheck`](../cli/internal/testutil/testwire/wirecheck/main.go), which
+validates with the same
+[`testwire.Contract`](../cli/internal/testutil/testwire/openapi.go) the Go
 end-to-end suite uses for live responses. Extend the session event generators
 when a hand-written event encoder gains a variant or a field.
 
