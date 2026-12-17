@@ -31,7 +31,7 @@ mod layout;
 mod property;
 mod raster;
 
-use highlight::{Colors, Language};
+use highlight::Colors;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -282,12 +282,7 @@ fn run(request: &Request) -> Result<String, String> {
     }
     let pages = layout::pages(&rows[first_row..], request.max_rows);
 
-    let mut report = match &colors.language {
-        Language::Highlighted(name) => format!("language {name}\n"),
-        Language::Unsupported(name) => format!("language plain no grammar for {name}\n"),
-        Language::Failed(message) => format!("language plain {message}\n"),
-        Language::Unknown => "language plain unknown file type\n".to_string(),
-    };
+    let mut report = format!("language {}\n", colors.describe_language());
     let mut painter = raster::Painter::new();
     let gutter = match request.line_numbers {
         true => end.to_string().len(),

@@ -7,7 +7,7 @@ use arborium_theme::theme::{Color, Theme};
 use std::borrow::Cow;
 
 /// Which grammar colored the file, or why none did.
-pub enum Language {
+enum Language {
     Highlighted(String),
     /// Named after the file, but not one of the grammars compiled in.
     Unsupported(String),
@@ -20,7 +20,7 @@ pub struct Colors {
     tokens: Vec<(FlatToken, Color)>,
     pub foreground: Color,
     pub background: Color,
-    pub language: Language,
+    language: Language,
 }
 
 impl Colors {
@@ -75,6 +75,17 @@ impl Colors {
             index,
         }
     }
+
+    /// Describes which grammar colored the file, or `"plain <reason>"` when
+    /// none did.
+    pub fn describe_language(&self) -> String {
+        match &self.language {
+            Language::Highlighted(name) => name.clone(),
+            Language::Unsupported(name) => format!("plain no grammar for {name}"),
+            Language::Failed(message) => format!("plain {message}"),
+            Language::Unknown => "plain unknown file type".to_string(),
+        }
+    }
 }
 
 pub struct Cursor<'a> {
@@ -120,5 +131,22 @@ mod tests {
 
         let scalar = "k: |\n  ".len();
         assert_eq!(colors.cursor(scalar).at(scalar), string_color);
+    }
+
+    #[test]
+    fn describe_language_reports_highlighted_unsupported_and_unknown() {
+        let theme = arborium_theme::theme::builtin::github_light();
+        assert_eq!(
+            Colors::new("fn main() {}\n", Some("rust"), &theme).describe_language(),
+            "rust"
+        );
+        assert_eq!(
+            Colors::new("plain\n", Some("nonexistent-grammar"), &theme).describe_language(),
+            "plain no grammar for nonexistent-grammar"
+        );
+        assert_eq!(
+            Colors::new("plain\n", None, &theme).describe_language(),
+            "plain unknown file type"
+        );
     }
 }
