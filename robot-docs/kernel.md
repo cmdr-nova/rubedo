@@ -491,6 +491,12 @@ pending frames. The ledger distinguishes a fresh call, an answered call, and a
 call started by an earlier daemon whose effects are unknown. The latter is not
 evidence that the call had no effect.
 
+The [driver](../apps/albedo/src/albedo/kernel/driver.gleam) tracks received
+frames separately from the frames it can acknowledge. Until it answers a host
+call, even an unrelated reply or reattach can acknowledge only frames before
+that call. Otherwise a crash after the effect but before the reply would leave
+the kernel waiting for a call it can no longer resend.
+
 The kernel drops a daemon frame whose sequence number it has already seen, so a
 restarted daemon must number on from the last frame the kernel could have
 received. The record keeps that number for every frame sent, including the reply

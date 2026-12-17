@@ -676,3 +676,50 @@ pub fn a_replayable_reply_before_the_hello_waits_for_it_test() -> Nil {
     == [#(1, "reply")]
   assert store.close(ledger) == Ok(Nil)
 }
+
+/// The kernel must be able to replay a call if the daemon dies after the
+/// effect but before its worker's answer reaches the driver.
+pub fn ack_waits_for_the_host_reply_test() -> Nil {
+  list.each(["cells.started", "mcp.ping"], fn(method) {
+    let _ = written()
+    let state =
+      driver.State(
+        ..driver.detached(
+          process.self(),
+          failing_link(link.Fresh, Ok(Nil), Ok(Nil)),
+          fn(_, _) { "{\"ok\":true}" },
+          "k1",
+        ),
+        conn: Some(driver.Relay(process.self())),
+        greeted: True,
+        clock: clock_with_private_timers(),
+        in_seq: 1,
+      )
+    let call =
+      "{\"seq\":2,\"frame\":{\"type\":\"call\",\"id\":\"c1\",\"method\":\""
+      <> method
+      <> "\",\"args\":{\"id\":\"cell-1\"}}}"
+    let pending =
+      stepped(
+        state,
+        driver.FromKernel(native.Data(bit_array.from_string(call))),
+      )
+    let assert Ok(driver.HostReply("c1", answer)) =
+      process.receive(driver.ticks(process.self()), 2000)
+    let flushed = stepped(pending, driver.FromTimer(driver.FlushAck))
+    assert flushed.in_seq == 2
+    assert next_ack() == 1
+    let replied = driver.host_reply("c1", answer, flushed)
+    assert next_ack() == 2
+    assert replied.acked == 2
+  })
+}
+
+fn next_ack() -> Int {
+  let commands = launch.commands(process.self(), process.self())
+  let assert Ok(launch.Command(data)) = process.receive(commands, 0)
+  let assert Ok(text) = bit_array.to_string(bytes_tree.to_bit_array(data))
+  let assert Ok(ack) =
+    json.parse(text, decode.field("ack", decode.int, decode.success))
+  ack
+}

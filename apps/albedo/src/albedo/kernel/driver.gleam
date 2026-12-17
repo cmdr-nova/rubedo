@@ -275,6 +275,11 @@ pub fn real_clock() -> Clock {
   )
 }
 
+/// The sequence must remain replayable until the driver answers the call.
+pub type PendingCall {
+  PendingCall(seq: Int, replayable: Bool)
+}
+
 /// One driver's state. Test supports under test/harness build it with
 /// `detached` and drive the loop with `serve`.
 pub type State {
@@ -313,7 +318,8 @@ pub type State {
     /// and they go out then, renumbered past it if a lagging record numbered
     /// them below.
     unsent: Option(Int),
-    calls: Dict(String, Bool),
+    calls: Dict(String, PendingCall),
+    failed_ack_limit: Option(Int),
     stopping: Dict(String, List(StopWaiter)),
     asking: Dict(String, Asker),
     hook_scope_epoch: Option(Int),
@@ -396,6 +402,7 @@ pub fn detached(
     out: 0,
     unsent: None,
     calls: dict.new(),
+    failed_ack_limit: None,
     stopping: dict.new(),
     asking: dict.new(),
     hook_scope_epoch: None,
@@ -1069,6 +1076,7 @@ fn open_bridge(
   state: State,
   mode: driver_startup.Mode,
 ) -> Result(State, String) {
+  let ack = acknowledgeable(state)
   driver_startup.open_bridge(driver_startup.BridgeConfig(
     python: state.python,
     bridge: state.bridge,
@@ -1080,7 +1088,7 @@ fn open_bridge(
     kernel: state.kernel,
     token: state.token,
     grace: state.grace,
-    in_seq: state.in_seq,
+    in_seq: ack,
     current_bundle: state.bundle,
     mode:,
     on_launch_identity: remember_launch,
@@ -1090,7 +1098,7 @@ fn open_bridge(
       ..state,
       conn: Some(from_transport(opened.transport)),
       bundle: opened.bundle,
-      acked: state.in_seq,
+      acked: ack,
       greeted: False,
       hello_by: state.clock.now() + opened.hello_by_offset_ms,
     )
@@ -2084,13 +2092,24 @@ fn schedule_ack(state: State) -> State {
   State(..state, flush_armed: True)
 }
 
+/// Reading a frame prevents duplicate delivery on this driver. Acknowledging
+/// it also lets the kernel discard it across daemon restarts. A later frame
+/// must never acknowledge past an unanswered call.
+fn acknowledgeable(state: State) -> Int {
+  let limit = option.unwrap(state.failed_ack_limit, state.in_seq)
+  dict.fold(state.calls, limit, fn(ack, _, call) {
+    int.min(ack, int.max(0, call.seq - 1))
+  })
+}
+
 fn flush_ack(state: State) -> State {
+  let ack = acknowledgeable(state)
   use <- bool.guard(
-    when: state.in_seq <= state.acked,
+    when: ack <= state.acked,
     return: State(..state, flush_armed: False),
   )
-  write(state, string_tree.from_string(wire.ack_frame(state.in_seq)))
-  State(..state, acked: state.in_seq, flush_armed: False)
+  write(state, string_tree.from_string(wire.ack_frame(ack)))
+  State(..state, acked: ack, flush_armed: False)
 }
 
 /// A (re)attach answered: drop what the kernel already has, resend the
@@ -2126,7 +2145,9 @@ fn hello(greeting: Dynamic, state: State) -> Result(State, #(String, State)) {
       state.out,
       state.kack,
       link_handle(state),
-      fn(seq, frame) { write_envelope(state, seq, frame) },
+      fn(seq, frame) {
+        write_envelope(state, seq, acknowledgeable(state), frame)
+      },
     )
     |> result.map_error(fn(reason) { #(reason, state) }),
   )
@@ -2368,7 +2389,8 @@ fn receive_host_call(id: String, frame: Dynamic, state: State) -> State {
           HostReply(id, driver_codec.host_call(host, method, args)),
         )
       })
-      State(..state, calls: dict.insert(state.calls, id, replayable))
+      let call = PendingCall(state.in_seq, replayable)
+      State(..state, calls: dict.insert(state.calls, id, call))
     }
     driver_wire.FailHostCall(code, message) ->
       host_reply(id, wire.failed_reply(code, message), state)
@@ -2392,7 +2414,9 @@ fn receive_job_counts(received: kernel_frame.Frame, state: State) -> State {
 /// Answers a host call through the outbox. Test supports drive this
 /// directly.
 pub fn host_reply(id: String, reply: String, state: State) -> State {
-  let replayable = dict.get(state.calls, id) |> option.from_result
+  let call = dict.get(state.calls, id) |> option.from_result
+  let replayable = option.map(call, fn(pending) { pending.replayable })
+  let state = State(..state, calls: dict.delete(state.calls, id))
   case
     driver_wire.persist_host_reply(
       link_handle(state),
@@ -2404,16 +2428,19 @@ pub fn host_reply(id: String, reply: String, state: State) -> State {
     )
   {
     Ok(#(seq, frame)) -> {
+      // The reply and the acknowledgment that releases it travel together.
       let state = deliver(state, seq, frame)
-      State(
-        ..state,
-        calls: dict.delete(state.calls, id),
-        out: seq,
-        acked: state.in_seq,
-        kdropped: state.kack,
-      )
+      State(..state, out: seq, kdropped: state.kack)
     }
-    Error(_) -> State(..state, calls: dict.delete(state.calls, id))
+    Error(_) -> {
+      // Without a saved reply, a restarted daemon needs the original call.
+      let seq =
+        option.map(call, fn(pending) { pending.seq })
+        |> option.unwrap(state.in_seq)
+      let limit =
+        int.min(option.unwrap(state.failed_ack_limit, seq), int.max(0, seq - 1))
+      State(..state, failed_ack_limit: Some(limit))
+    }
   }
 }
 
@@ -2513,7 +2540,7 @@ fn send_encoded(
   case driver_wire.link_persist(link_handle(state), seq, frame, cell) {
     Ok(Nil) -> {
       let state = deliver(state, seq, frame)
-      Ok(State(..state, out: seq, acked: state.in_seq, kdropped: state.kack))
+      Ok(State(..state, out: seq, kdropped: state.kack))
     }
     Error(reason) -> Error(#(reason, state))
   }
@@ -2527,8 +2554,9 @@ fn deliver(state: State, seq: Int, frame: String) -> State {
   let #(write_now, unsent) =
     driver_wire.deliver_decision(state.greeted, state.unsent, seq)
   use <- bool.guard(when: !write_now, return: State(..state, unsent:))
-  write_envelope(state, seq, frame)
-  state
+  let ack = acknowledgeable(state)
+  write_envelope(state, seq, ack, frame)
+  State(..state, acked: ack)
 }
 
 fn send_best_effort(message: wire.Outgoing, state: State) -> State {
@@ -2538,8 +2566,8 @@ fn send_best_effort(message: wire.Outgoing, state: State) -> State {
   }
 }
 
-fn write_envelope(state: State, seq: Int, frame: String) -> Nil {
-  write(state, wire.envelope(seq, state.in_seq, frame))
+fn write_envelope(state: State, seq: Int, ack: Int, frame: String) -> Nil {
+  write(state, wire.envelope(seq, ack, frame))
 }
 
 fn write(state: State, data: StringTree) -> Nil {
@@ -2921,7 +2949,7 @@ fn shutdown_state(
         fn(s) { s.greeted },
         fn(s) { s.out },
         fn(s, out) { State(..s, out:) },
-        write_envelope,
+        fn(s, seq, frame) { write_envelope(s, seq, acknowledgeable(s), frame) },
       )
   }
   let jobs = asked.groups
