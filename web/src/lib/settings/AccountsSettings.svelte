@@ -7,6 +7,7 @@
     patchSettingsGroup,
     readAuth,
     readSettingsGroup,
+    clearAccountLimit,
     removeAccount,
     renameAccount,
     type Account,
@@ -259,6 +260,10 @@
     });
   }
 
+  function clearLimit(account: Account) {
+    accountAction(() => clearAccountLimit(account.id));
+  }
+
   function act(account: Account, run: () => void) {
     menus[account.id] = false;
     run();
@@ -413,6 +418,15 @@
         >
           {state.text}
         </span>
+        {#if state.kind === 'limited'}<button
+            class="small lift"
+            disabled={busy}
+            aria-label={`Clear the limit on ${account.label}`}
+            title="Try this account again now, if the provider lifted its limit early"
+            onclick={() => clearLimit(account)}
+          >
+            clear
+          </button>{/if}
         {#if !env}
           <MenuButton
             label={`Actions for ${account.label}`}
@@ -1222,8 +1236,17 @@
       justify-content: center;
       padding: 6px 4px;
     }
+    /* A long status and its clear button take a line of their own. */
     .line {
       gap: 8px;
+      flex-wrap: wrap;
+    }
+    .who {
+      flex-basis: 8em;
+    }
+    .state,
+    .lift {
+      margin-left: auto;
     }
     .state {
       white-space: normal;

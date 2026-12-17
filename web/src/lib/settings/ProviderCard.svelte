@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    clearAccountLimit,
     removeAccount,
     renameAccount,
     saveKeyAccount,
@@ -798,20 +799,28 @@
                     </span>{/if}{#if limited(account)}
                     <span class="tag warn">{limited(account)}</span>{/if}
                 </span>
-                {#if account.source !== 'env'}<span class="actions">
-                    <button
-                      onclick={() =>
-                        (accountRename = {
-                          id: account.id,
-                          value: account.label,
-                        })}
-                    >
-                      rename
-                    </button><button
-                      onclick={() => (accountRemove = account.id)}
-                    >
-                      remove
-                    </button>
+                {#if account.source !== 'env' || limited(account)}<span
+                    class="actions"
+                  >
+                    {#if limited(account)}<button
+                        disabled={busy}
+                        onclick={() =>
+                          accountAction(() => clearAccountLimit(account.id))}
+                      >
+                        clear limit
+                      </button>{/if}{#if account.source !== 'env'}<button
+                        onclick={() =>
+                          (accountRename = {
+                            id: account.id,
+                            value: account.label,
+                          })}
+                      >
+                        rename
+                      </button><button
+                        onclick={() => (accountRemove = account.id)}
+                      >
+                        remove
+                      </button>{/if}
                   </span>{/if}
               </div>
               <p class="faint small">

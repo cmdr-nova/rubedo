@@ -1836,6 +1836,11 @@ first, and its confirmation states what happens next.
 selected tool's service accounts (`kind: service`) alongside its settings, and a
 saved account stays accessible even if its extension stops offering sign-in.
 
+A limited account's row, and its row in a provider card, offers **clear** next
+to its limit, which calls `DELETE /auth/accounts/{account_id}/limit` for a
+provider that lifted the limit early ([limits](auth.md#rotation)). In a narrow
+settings pane the status and its buttons move to a line of their own.
+
 The [HTTP API behavior guide](../docs/http-api-design.md) defines the browser
 client's ordering and recovery obligations, while
 [OpenAPI](../docs/openapi.yaml) owns its wire shapes.

@@ -124,6 +124,15 @@ export async function renameAccount(
   );
 }
 
+/** Forgets the limit recorded against an account, for one the provider lifted early. */
+export async function clearAccountLimit(id: string): Promise<Account> {
+  return unwrap(
+    await apiClient.DELETE('/auth/accounts/{account_id}/limit', {
+      params: { path: { account_id: id } },
+    }),
+  );
+}
+
 export async function removeAccount(id: string): Promise<void> {
   unwrap(
     await apiClient.DELETE('/auth/accounts/{account_id}', {
