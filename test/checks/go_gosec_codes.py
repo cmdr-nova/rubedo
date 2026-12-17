@@ -5,7 +5,7 @@ Broad `//nolint:gosec` comments hide which security rule is suppressed and can
 silently mask new findings on the same line. Requiring the concrete `G###` code
 in the explanation keeps suppressions reviewable.
 
-Usage: test/go_gosec_codes.py [module_dir]
+Usage: test/checks/go_gosec_codes.py [module_dir]
 """
 
 import re
@@ -13,7 +13,7 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SKIP_DIRS = frozenset({"vendor", "third_party"})
 
 _GO_TOKEN = re.compile(

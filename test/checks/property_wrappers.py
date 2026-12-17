@@ -8,7 +8,7 @@ runs a random seed in the gate and ignores `ALBEDO_PROPERTY_SEED`, so a CI
 failure cannot be replayed. A second property library splits that convention.
 See robot-docs/testing.md#seeds-and-budgets.
 
-Usage: test/property_wrappers.py [path ...]. With no paths it checks every
+Usage: test/checks/property_wrappers.py [path ...]. With no paths it checks every
 tracked file. It prints each violation and exits 1 when there is one.
 """
 
@@ -18,9 +18,11 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 import subproc
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 # The wrappers themselves call the libraries.
 WRAPPERS = {

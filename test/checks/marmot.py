@@ -16,9 +16,11 @@ from contextlib import ExitStack, closing, contextmanager
 from functools import cache, partial
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 import subproc
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "apps/albedo"
 TOOL = ROOT / "tools/marmot"
 SqlSources = dict[Path, tuple[Path, str]]
@@ -465,7 +467,7 @@ def _prepare_database(
         if args.check and refreshed != initial_schema:
             raise ValueError(
                 "Marmot schema drift: run "
-                "nix develop -c python3 test/marmot.py --refresh-schema"
+                "nix develop -c python3 test/checks/marmot.py --refresh-schema"
             )
         return database, verify, refreshed
     if initial_schema is None:
@@ -559,7 +561,7 @@ def run(selected: list[Path], projects: list[Path], args: argparse.Namespace) ->
             for path in drift:
                 print(f"Marmot drift: {path.relative_to(ROOT)}", file=sys.stderr)
             print(
-                "Run nix develop -c python3 test/marmot.py to regenerate.",
+                "Run nix develop -c python3 test/checks/marmot.py to regenerate.",
                 file=sys.stderr,
             )
             return 1

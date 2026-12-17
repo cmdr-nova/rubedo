@@ -33,13 +33,13 @@ check_format() {
   fi
 }
 check_docs_links() {
-  python3 test/docs_drift.py
+  python3 test/checks/docs_drift.py
 }
 check_python_type_lint() {
-  python3 test/lint_types.py
+  python3 test/checks/lint_types.py
 }
 check_python_dead_code() {
-  python3 test/dead_code.py
+  python3 test/checks/dead_code.py
 }
 check_python_complexity() {
   complexipy --plain --cache-dir "$scratch/complexipy-cache"
@@ -48,34 +48,34 @@ check_uv_lock() {
   uv lock --check --offline --no-python-downloads --project python
 }
 check_gomod2nix_lock() {
-  python3 test/gomod2nix_lock.py cli
+  python3 test/checks/gomod2nix_lock.py cli
 }
 check_gleam_lint() {
-  test/gleam-lint.sh
+  test/checks/gleam-lint.sh
 }
 check_go_lint() {
   CGO_ENABLED=0 go -C cli vet ./...
-  python3 test/go_gosec_codes.py cli
+  python3 test/checks/go_gosec_codes.py cli
   (cd cli && golangci-lint run ./internal/... ./cmd/... ./test/...)
   (cd cli/tools/apigen && golangci-lint run --config ../../.golangci.yml ./...)
 }
 check_go_deadcode() {
   # Every supported platform, so a function only another platform calls stays.
-  python3 test/go_deadcode.py cli
+  python3 test/checks/go_deadcode.py cli
 }
 check_python_types() {
   # The dev shell names the interpreter that has every optional dependency.
   ty check ${ALBEDO_PHOTON_TEST_PYTHON:+--python "$ALBEDO_PHOTON_TEST_PYTHON"}
 }
 check_python_layers() {
-  test/python-layers.sh
+  test/checks/python-layers.sh
 }
 check_property_wrappers() {
-  test/property_wrappers.py
+  test/checks/property_wrappers.py
 }
 check_marmot() {
   # Marmot checks its bindings against fresh production storage.
-  python3 test/marmot.py --check
+  python3 test/checks/marmot.py --check
 }
 check_packages() {
   test/packages.sh check

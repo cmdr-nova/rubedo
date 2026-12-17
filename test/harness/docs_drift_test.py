@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-import docs_drift
+from checks import docs_drift
 
 
 def _write(root: Path, relative: str, content: str) -> Path:

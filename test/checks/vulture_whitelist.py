@@ -87,7 +87,7 @@ def _framework_and_api_symbols(
         # Protobuf field-type constants exercised by cua_spaces tests
         cua_spaces.UINT64,
         cua_spaces.UINT32,
-        # Model-facing kernel bindings (enforced by e2e/api_docs_test.py)
+        # Model-facing kernel bindings, checked by the API documentation scenario.
         albedo_cells.Output.read_shell,
         albedo_cells.Cells.last_id,
         # Model-facing plugin APIs and handles

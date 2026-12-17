@@ -8,8 +8,8 @@ clock, and text rules. Its entrypoints and test scripts are:
 - `--erlang-registrations` runs the
   [Erlang registration check](src/albedo_lint/erlang_registrations.gleam)
   instead of glinter.
-- [`test/gleam-lint.sh`](../../test/gleam-lint.sh) selects the default,
-  `--review`, or `--all` profile.
+- [`test/checks/gleam-lint.sh`](../../test/checks/gleam-lint.sh) selects the
+  default, `--review`, or `--all` profile.
 - [`tools/lint/test.sh`](test.sh) runs the rule suites from the repository root.
 
 See [the gleam lint reference](../../robot-docs/gleam-lint.md).

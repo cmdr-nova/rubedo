@@ -11,7 +11,7 @@ These scripts manage validation runs and test daemons:
   selects affected end-to-end scenarios, `--full` selects the full set, and
   named suites run alone.
 - [`quick.sh`](quick.sh) runs the static checks, by group (`hygiene` or
-  `compliance`) or by name.
+  `compliance`) or by name. The check tools live in [`checks/`](checks/).
 - [`packages.sh`](packages.sh) checks or tests workspace packages and
   synchronizes manifests with `sync`.
 - [`snapshot-daemon.sh`](snapshot-daemon.sh) creates a private launcher.

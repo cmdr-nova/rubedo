@@ -12,7 +12,7 @@ from vulture.utils import ExitCode
 # Count cross-module evidence only for the schema its consumer uses.
 PYTHON = Path("python").resolve()
 BROWSER = PYTHON / "albedo_plugins/browser"
-WHITELIST = Path("test/vulture_whitelist.py")
+WHITELIST = Path("test/checks/vulture_whitelist.py")
 SCHEMA_READERS = {
     PYTHON / "albedo_api.py": {"HostMedia": [PYTHON / "albedo_capture.py"]},
     BROWSER / "observation.py": {

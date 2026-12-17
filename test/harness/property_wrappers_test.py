@@ -7,7 +7,7 @@ bypass per language beside the wrapped form it must accept.
 
 import pytest
 
-from property_wrappers import violations
+from checks.property_wrappers import violations
 
 REFUSED = {
     "apps/albedo/test/a_test.gleam": "  use x <- qcheck.run(config, gen)\n",

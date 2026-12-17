@@ -1,5 +1,5 @@
 # Keeps albedo.sh/docs the same as main: checks docs/ against the tree
-# (test/docs_drift.py), builds the site, and deploys it to wisp.place. The
+# (test/checks/docs_drift.py), builds the site, and deploys it to wisp.place. The
 # deploy needs the repository secret WISPCTL_APP_PASSWORD, an app password of
 # the account that holds the site; without it the run checks and builds only.
 # Pull requests do not run this: a deploy publishes whatever was checked out.
@@ -31,11 +31,11 @@ steps:
     command: |
       if ! test/ci-paths-changed.sh \
         docs/ site/ ':(glob)extensions/*/guide.md' \
-        test/docs_drift.py .tangled/workflows/docs.yml; then
+        test/checks/docs_drift.py .tangled/workflows/docs.yml; then
         echo "no docs or site changes; skipping build and deploy"
         exit 0
       fi
-      nix shell --inputs-from . nixpkgs#python315 -c python3 test/docs_drift.py
+      nix shell --inputs-from . nixpkgs#python315 -c python3 test/checks/docs_drift.py
       nix shell --inputs-from . nixpkgs#nodejs -c sh -eu -c '
         npm --prefix site ci --no-audit --no-fund
         npm --prefix site run docs

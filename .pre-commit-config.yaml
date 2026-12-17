@@ -8,7 +8,7 @@ repos:
         files: ^(apps|packages|extensions|tools)/.*\.gleam$
       - id: gleam-lint
         name: Gleam lint
-        entry: test/gleam-lint.sh
+        entry: test/checks/gleam-lint.sh
         language: system
         pass_filenames: false
         files: ^((apps|packages|extensions|tools)/.*\.gleam$|tools/lint/.*|apps/albedo/gleam\.toml$|test/gleam-lint\.sh$|nix/.*\.nix$|flake\.(nix|lock)$)
@@ -37,10 +37,10 @@ repos:
         files: ^((python|test|e2e|perf)/.*\.py$|packages/albedo_file/priv/contained_read\.py$|scripts/api-reference\.py$|cli/test/e2e/login_service_stub\.py$|extensions/mcp/test/albedo_ext_mcp/channel_server\.py$|pyproject\.toml$)
       - id: python-type-lint
         name: Python type lint
-        entry: python3 test/lint_types.py
+        entry: python3 test/checks/lint_types.py
         language: system
         pass_filenames: false
-        files: ^(python/.*\.py$|packages/albedo_file/priv/contained_read\.py$|scripts/api-reference\.py$|test/(lint_types|type_lint_scopes)\.py$)
+        files: ^(python/.*\.py$|packages/albedo_file/priv/contained_read\.py$|scripts/api-reference\.py$|test/checks/(lint_types|type_lint_scopes)\.py$)
       - id: conventional-commits
         name: Conventional Commits
         entry: cog verify --file

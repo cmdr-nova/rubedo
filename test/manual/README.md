@@ -30,7 +30,8 @@ and `albedo_openai_rate_bench.erl` supports the stream rate benchmark.
 not independent suites.
 
 The `glinter-review.toml` and `glinter-all.toml` files configure advisory lint
-profiles. Run `test/gleam-lint.sh --review` or `test/gleam-lint.sh --all`. See
+profiles. Run `test/checks/gleam-lint.sh --review` or
+`test/checks/gleam-lint.sh --all`. See
 [the lint documentation](../../robot-docs/gleam-lint.md) for interpretation.
 
 Do not bulk-import these scripts as a smoke check. Some consume command-line

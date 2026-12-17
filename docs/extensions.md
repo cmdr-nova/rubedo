@@ -420,7 +420,7 @@ Compile, lint, and check the package:
 
 ```sh
 nix develop -c sh -c 'cd apps/albedo && gleam check'
-nix develop -c test/gleam-lint.sh
+nix develop -c test/checks/gleam-lint.sh
 nix develop -c test/packages.sh check albedo_ext_<name>
 ```
 

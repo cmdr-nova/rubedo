@@ -5,7 +5,7 @@ gomod2nix builds with GO_NO_VENDOR_CHECKS=1, which skips Go's vendor/modules.txt
 check. Without this check, a dependency version bump in go.mod would silently
 build against the old locked version in gomod2nix.toml.
 
-Usage: test/gomod2nix_lock.py [module_dir]
+Usage: test/checks/gomod2nix_lock.py [module_dir]
 """
 
 import json
@@ -16,9 +16,11 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 import subproc
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 @dataclass(frozen=True, slots=True)

@@ -193,7 +193,7 @@ max-complexity = 10
 ]
 "extensions/*/e2e/**" = ["ANN401", "PLC2701", "PLR0914", "PLR0915"]
 "perf/**" = ["ANN401"]
-"test/type_lint_scopes.py" = ["N815"]
+"test/checks/type_lint_scopes.py" = ["N815"]
 
 [tool.ruff.lint.flake8-builtins]
 builtins-ignorelist = ["id"]
@@ -275,7 +275,7 @@ missing-override-decorator = "error"
 
 [tool.vulture]
 min_confidence = 60
-paths = ["python", "test/vulture_whitelist.py"]
+paths = ["python", "test/checks/vulture_whitelist.py"]
 exclude = ["python/.venv"]
 ignore_decorators = ["@override", "@field_validator"]
 

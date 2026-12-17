@@ -7,8 +7,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import lint_types
-from lint_types import check, check_test_policy
+from checks import lint_types
+from checks.lint_types import check, check_test_policy
 
 
 @pytest.mark.parametrize(

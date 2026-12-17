@@ -117,19 +117,19 @@
       '';
       python-lint-types = pkgs.runCommand "albedo-python-lint-types" {} ''
         cd ${pythonSrc}
-        ${python}/bin/python3 test/lint_types.py
+        ${python}/bin/python3 test/checks/lint_types.py
         touch "$out"
       '';
       python-layers = pkgs.runCommand "albedo-python-layers" {} ''
         export HOME=$(mktemp -d)
         export PATH="${pkgs.ruff}/bin:${photonTestEnv}/bin:$PATH"
         cd ${pythonSrc}
-        bash ${../test/python-layers.sh}
+        bash ${../test/checks/python-layers.sh}
         touch "$out"
       '';
       python-dead-code = pkgs.runCommand "albedo-python-dead-code" {} ''
         cd ${pythonSrc}
-        ${photonTestEnv}/bin/python3 test/dead_code.py
+        ${photonTestEnv}/bin/python3 test/checks/dead_code.py
         touch "$out"
       '';
       python-complexity = pkgs.runCommand "albedo-python-complexity" {} ''

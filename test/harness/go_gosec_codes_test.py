@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from go_gosec_codes import check_tree, main, violations
+from checks.go_gosec_codes import check_tree, main, violations
 
 REFUSED = [
     ("bare-gosec", "x := f() //nolint:gosec\n"),

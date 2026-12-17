@@ -11,9 +11,11 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from type_lint_scopes import Scopes
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-ROOT = Path(__file__).resolve().parent.parent
+from checks.type_lint_scopes import Scopes
+
+ROOT = Path(__file__).resolve().parents[2]
 _NOQA_RE = re.compile(
     r"#\s*noqa\s*:\s*([A-Za-z0-9_]+(?:\s*,\s*[A-Za-z0-9_]+)*)",
     re.IGNORECASE,

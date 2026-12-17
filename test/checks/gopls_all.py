@@ -4,8 +4,8 @@
 with the settings AGENTS.md asks for. Run it inside `nix develop` so the
 pinned gopls matches the pinned Go:
 
-    python3 test/gopls_all.py                 # Go files changed against origin/main
-    python3 test/gopls_all.py internal/tui/cards.go ...   # paths under cli/
+    python3 test/checks/gopls_all.py  # Go files changed against origin/main
+    python3 test/checks/gopls_all.py internal/tui/cards.go ...  # paths under cli/
 
 It prints one line per diagnostic and exits 1 when there are any.
 """
@@ -16,9 +16,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 import subproc
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "cli"
 
 

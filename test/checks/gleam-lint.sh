@@ -2,7 +2,7 @@
 # The default profile is the commit check; review and audit are opt-in.
 # albedo-lint is glinter plus albedo's rules from tools/lint.
 set -euo pipefail
-root="$(cd "$(dirname "$0")/.." && pwd)"
+root="$(cd "$(dirname "$0")/../.." && pwd)"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 project="$scratch"

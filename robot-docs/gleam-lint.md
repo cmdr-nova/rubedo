@@ -1,15 +1,15 @@
 # Gleam lint
 
-[test/gleam-lint.sh](../test/gleam-lint.sh) runs `albedo-lint`, the project's
-glinter wrapper. The default profile in [gleam.toml](../apps/albedo/gleam.toml)
-includes `apps/albedo/src/`, `apps/albedo/test/`, the
-[workspace packages](workspace-packages.md) under `packages/` and `extensions/`,
-and the Gleam tooling under `tools/lint/src/`, `tools/lint/test/`, and
-`tools/marmot/src/`, excluding each package's `build/` and the modules that
-[cli/tools/apigen](../cli/tools/apigen/README.md) generates under
-`packages/albedo_wire/src/albedo_wire/`, and promotes warnings to errors. The
-manual profiles exclude those same workspace `build/` directories and generated
-modules too. Fix generated code in the generator.
+[test/checks/gleam-lint.sh](../test/checks/gleam-lint.sh) runs `albedo-lint`,
+the project's glinter wrapper. The default profile in
+[gleam.toml](../apps/albedo/gleam.toml) includes `apps/albedo/src/`,
+`apps/albedo/test/`, the [workspace packages](workspace-packages.md) under
+`packages/` and `extensions/`, and the Gleam tooling under `tools/lint/src/`,
+`tools/lint/test/`, and `tools/marmot/src/`, excluding each package's `build/`
+and the modules that [cli/tools/apigen](../cli/tools/apigen/README.md) generates
+under `packages/albedo_wire/src/albedo_wire/`, and promotes warnings to errors.
+The manual profiles exclude those same workspace `build/` directories and
+generated modules too. Fix generated code in the generator.
 [gleam.toml](../apps/albedo/gleam.toml) and the manual profiles
 ([glinter-review.toml](../test/manual/glinter-review.toml) and
 [glinter-all.toml](../test/manual/glinter-all.toml)) ignore the project's
@@ -29,16 +29,16 @@ tooling, and the workspace project rules below target source modules in albedo's
 
 ## Profiles
 
-Run `nix develop -c test/gleam-lint.sh` for the default profile in
+Run `nix develop -c test/checks/gleam-lint.sh` for the default profile in
 [apps/albedo/gleam.toml](../apps/albedo/gleam.toml). `--review` and `--all`
 select [glinter-review.toml](../test/manual/glinter-review.toml) and
 [glinter-all.toml](../test/manual/glinter-all.toml) in
-[test/manual](../test/manual). [test/gleam-lint.sh](../test/gleam-lint.sh)
-copies the chosen profile into a temporary scratch project as `gleam.toml` and
-symlinks `apps`, `packages`, `extensions`, `tools`, and `vendor` from the
-checkout. Those manual profiles are standalone files for inspection rather than
-the default gate, and they do not inherit settings from
-`apps/albedo/gleam.toml`:
+[test/manual](../test/manual).
+[test/checks/gleam-lint.sh](../test/checks/gleam-lint.sh) copies the chosen
+profile into a temporary scratch project as `gleam.toml` and symlinks `apps`,
+`packages`, `extensions`, `tools`, and `vendor` from the checkout. Those manual
+profiles are standalone files for inspection rather than the default gate, and
+they do not inherit settings from `apps/albedo/gleam.toml`:
 
 - `glinter-review.toml` focuses on boundary and ownership rules, sets several
   built-in diagnostic rules and `albedo_unused_exports` to warnings without
@@ -163,8 +163,8 @@ The index stores its facts in `persistent_term`, and a rule holds an `Index`
 handle that reads them in place. Build the index with `index.scoped`, which
 releases the facts when its body returns, and do not keep the handle past that
 body. glinter's own syntax-tree copies remain, so peak memory still grows with
-the source tree. Measure a change with `/usr/bin/time -v test/gleam-lint.sh`
-before and after modifying rules.
+the source tree. Measure a change with
+`/usr/bin/time -v test/checks/gleam-lint.sh` before and after modifying rules.
 
 ## Actor call rule
 
@@ -532,7 +532,7 @@ profile.
   `#(module, function, signature)` with a one-line reason, so an allow-listed
   module cannot add a second unreviewed cast or widen an allow-listed cast's
   type signature.
-- `test/gleam-lint.sh` runs `albedo-lint --check-allowlists`, which calls
+- `test/checks/gleam-lint.sh` runs `albedo-lint --check-allowlists`, which calls
   `unchecked_cast.stale_entries` and fails on any allow-list entry whose module
   is missing, cannot be parsed, or no longer declares that
   `gleam_stdlib:identity` binding with its reviewed signature. Delete or update
@@ -859,15 +859,15 @@ expression wherever it appears should use that module too.
 
 ## Extension boundary review
 
-Run `nix develop -c test/gleam-lint.sh --review` to inspect extension boundary
-diagnostics. [test/gleam-lint.sh](../test/gleam-lint.sh) copies the standalone
-review TOML file into a scratch project as `gleam.toml` and symlinks `apps`,
-`packages`, `extensions`, `tools`, and `vendor` to the checkout. The manual
-profiles do not inherit settings from `apps/albedo/gleam.toml`.
-`glinter-review.toml` omits `albedo_function_complexity` and
-`albedo_module_complexity` and reports several diagnostic checks as warnings,
-while `glinter-all.toml` enables both complexity rules and glinter's broader
-diagnostic rules as errors.
+Run `nix develop -c test/checks/gleam-lint.sh --review` to inspect extension
+boundary diagnostics. [test/checks/gleam-lint.sh](../test/checks/gleam-lint.sh)
+copies the standalone review TOML file into a scratch project as `gleam.toml`
+and symlinks `apps`, `packages`, `extensions`, `tools`, and `vendor` to the
+checkout. The manual profiles do not inherit settings from
+`apps/albedo/gleam.toml`. `glinter-review.toml` omits
+`albedo_function_complexity` and `albedo_module_complexity` and reports several
+diagnostic checks as warnings, while `glinter-all.toml` enables both complexity
+rules and glinter's broader diagnostic rules as errors.
 
 Two rules enforce boundaries that the compiler cannot check, namely
 `albedo_extension_external` and `albedo_core_extension_import`. Both are errors
@@ -1432,7 +1432,7 @@ The rule also flags `register`, `unregister`, `named`, and `named_subject` from
 except `new`, which only builds a handle. It resolves import aliases and
 unqualified imports, reading expressions through
 [`expressions.gleam`](../tools/lint/src/albedo_lint/expressions.gleam).
-[test/gleam-lint.sh](../test/gleam-lint.sh) also runs
+[test/checks/gleam-lint.sh](../test/checks/gleam-lint.sh) also runs
 `albedo-lint --check-allowlists`, which calls
 `process_registration.stale_entries` and fails on any `.gleam` allow-list entry
 whose file is missing, out of scope, unreadable, unparseable, or no longer
@@ -1451,10 +1451,10 @@ headers, enforcing the
 while keeping OTP `-include_lib(...)` headers such as
 `-include_lib("kernel/include/file.hrl")` allowed.
 `albedo-lint --erlang-registrations --project DIR` runs it, and
-[test/gleam-lint.sh](../test/gleam-lint.sh) runs it against the checkout before
-glinter in every profile. It tokenizes sources with OTP's `erl_scan`, so
-comments, strings, and character literals scan as non-atom tokens and quoted
-atoms such as `'global'` read as their atom names. It resolves
+[test/checks/gleam-lint.sh](../test/checks/gleam-lint.sh) runs it against the
+checkout before glinter in every profile. It tokenizes sources with OTP's
+`erl_scan`, so comments, strings, and character literals scan as non-atom tokens
+and quoted atoms such as `'global'` read as their atom names. It resolves
 `-import(Module, [Function/Arity, ...]).` declarations by function and arity,
 counting each unqualified call's top-level arguments, so an unqualified call
 resolves to the module that imports that exact `Function/Arity`. Only a call

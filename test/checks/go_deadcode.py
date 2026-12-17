@@ -6,7 +6,7 @@ built for another platform, such as a `//go:build linux` test, reads as dead on
 the host. This runs it for each platform in PLATFORMS and reports a function
 only when every platform that compiles its file finds it unreachable.
 
-Usage: test/go_deadcode.py [module_dir]
+Usage: test/checks/go_deadcode.py [module_dir]
 """
 
 import json
@@ -14,9 +14,11 @@ import os
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 import subproc
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 PLATFORMS = ("linux", "darwin")
 PATTERNS = ("./internal/...", "./cmd/...")
 FILE_LISTS = "{{.Dir}}\t" + "".join(

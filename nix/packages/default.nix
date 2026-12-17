@@ -35,7 +35,7 @@
       fileset = pkgs.lib.fileset.unions [
         ../../cli/go.mod
         ../../cli/gomod2nix.toml
-        ../../test/gomod2nix_lock.py
+        ../../test/checks/gomod2nix_lock.py
         ../../test/subproc.py
       ];
     };
@@ -43,7 +43,7 @@
       pkgs.runCommand "albedo-go-gomod2nix-lock" {
         nativeBuildInputs = [pkgs.go_1_27 pkgs.python315];
       } ''
-        python3 ${goModLockSrc}/test/gomod2nix_lock.py ${goModLockSrc}/cli
+        python3 ${goModLockSrc}/test/checks/gomod2nix_lock.py ${goModLockSrc}/cli
         touch "$out"
       '';
     goLintSrc = pkgs.lib.fileset.toSource {
@@ -56,7 +56,7 @@
         ../../cli/internal
         ../../cli/test
         ../../cli/third_party
-        ../../test/go_gosec_codes.py
+        ../../test/checks/go_gosec_codes.py
       ];
     };
     goLintCheck =
@@ -74,7 +74,7 @@
         chmod -R u+w src
         ln -s ${tui.vendorEnv} src/vendor
         cd src
-        python3 ${goLintSrc}/test/go_gosec_codes.py .
+        python3 ${goLintSrc}/test/checks/go_gosec_codes.py .
         golangci-lint run ./internal/... ./cmd/... ./test/...
         go vet ./...
         touch "$out"

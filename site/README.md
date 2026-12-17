@@ -23,7 +23,8 @@ system color scheme. The landing page uses Paper Mono under the
 [OFL](fonts/OFL.txt), and it shows static images when JavaScript is disabled.
 
 [The docs workflow](../.tangled/workflows/docs.yml) runs on pushes to `main`.
-The workflow runs [`test/docs_drift.py`](../test/docs_drift.py), builds the
-site, and deploys with `WISPCTL_APP_PASSWORD`. To deploy manually, run
-`wispctl deploy okami.mom --path site --site albedo --yes` from the repository
-root. [`.wispignore`](.wispignore) excludes sources and `node_modules`.
+The workflow runs [`test/checks/docs_drift.py`](../test/checks/docs_drift.py),
+builds the site, and deploys with `WISPCTL_APP_PASSWORD`. To deploy manually,
+run `wispctl deploy okami.mom --path site --site albedo --yes` from the
+repository root. [`.wispignore`](.wispignore) excludes sources and
+`node_modules`.

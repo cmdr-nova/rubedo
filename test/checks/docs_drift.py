@@ -2,7 +2,7 @@
 """Checks repository docs against the tree, so a renamed command, flag, file or heading
 fails here.
 
-    python3 test/docs_drift.py
+    python3 test/checks/docs_drift.py
 
 Check local Markdown links (including keeping bundled skill links inside
 apps/albedo/priv/skills/), wiki heading levels, wiki index coverage, and CLI
@@ -18,7 +18,7 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
 WIKI = ROOT / "robot-docs"
 WIKI_INDEX = WIKI / "README.md"

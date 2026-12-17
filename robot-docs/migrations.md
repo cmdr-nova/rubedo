@@ -16,15 +16,16 @@ joins and expressions. Check in the generated modules. An extension keeps its
 SQL, generated modules, schema, and migrations inside its own package and
 namespace.
 
-Run the [generator](../test/marmot.py) from the repository root. It selects the
-[pinned Marmot package](../tools/marmot/gleam.toml) for the current checkout:
+Run the [generator](../test/checks/marmot.py) from the repository root. It
+selects the [pinned Marmot package](../tools/marmot/gleam.toml) for the current
+checkout:
 
-| Change                       | Command                                                  |
-| ---------------------------- | -------------------------------------------------------- |
-| Edit queries in one package  | `nix develop -c python3 test/marmot.py extensions/mail`  |
-| Regenerate the workspace     | `nix develop -c python3 test/marmot.py`                  |
-| Change the production schema | `nix develop -c python3 test/marmot.py --refresh-schema` |
-| Check for drift              | `nix develop -c python3 test/marmot.py --check`          |
+| Change                       | Command                                                         |
+| ---------------------------- | --------------------------------------------------------------- |
+| Edit queries in one package  | `nix develop -c python3 test/checks/marmot.py extensions/mail`  |
+| Regenerate the workspace     | `nix develop -c python3 test/checks/marmot.py`                  |
+| Change the production schema | `nix develop -c python3 test/checks/marmot.py --refresh-schema` |
+| Check for drift              | `nix develop -c python3 test/checks/marmot.py --check`          |
 
 Normal generation uses the [schema snapshot](../tools/marmot/schema.sql), so it
 can rebuild missing bindings before the daemon compiles. For a historical

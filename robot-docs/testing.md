@@ -19,9 +19,9 @@ selecting suites directly. Use `nix fmt` to apply the
   plus `uv-lock` when changing Python manifests or locks.
 - For Go and OpenAPI codegen, keep Go and gopls from the same development shell.
   Run `test/quick.sh go-lint go-deadcode`, `./test.sh go` and
-  [`python3 test/gopls_all.py`](../test/gopls_all.py), plus `gomod2nix-lock`
-  when changing Go modules and `api-generated` with `./test.sh apigen` when
-  changing the OpenAPI specification or generator.
+  [`python3 test/checks/gopls_all.py`](../test/checks/gopls_all.py), plus
+  `gomod2nix-lock` when changing Go modules and `api-generated` with
+  `./test.sh apigen` when changing the OpenAPI specification or generator.
 - For the web client, run `test/quick.sh format web-generated` and
   `./test.sh web web-check`.
 - For the renderer and iroh helper, run `./test.sh rust`.
@@ -109,11 +109,11 @@ through its language wrapper:
   [`property.AtGate`](../cli/internal/property/property.go) reports that run.
 
 Use only the project-approved property libraries, and call them only through
-their wrappers. [test/property_wrappers.py](../test/property_wrappers.py), run
-by [test/quick.sh](../test/quick.sh), rejects direct library calls and
-unapproved libraries. The
-[test policy](writing-tests.md#use-the-property-frameworks) states when a test
-must be a property:
+their wrappers.
+[test/checks/property_wrappers.py](../test/checks/property_wrappers.py), run by
+[test/quick.sh](../test/quick.sh), rejects direct library calls and unapproved
+libraries. The [test policy](writing-tests.md#use-the-property-frameworks)
+states when a test must be a property:
 
 - **Gleam.**
   [`albedo_property.run`](../packages/albedo_property/src/albedo_property.gleam)
@@ -315,22 +315,22 @@ commands. Run `test/quick.sh` for all checks, name a group (`hygiene` or
 Formatting runs first because it can rewrite files. The other checks run
 concurrently. See [Gleam lint](gleam-lint.md) for optional review profiles.
 
-The [docs check](../test/docs_drift.py) covers relative links in contributor and
-bundled skills as well as the guides. It checks wiki heading structure and
-[index](README.md) coverage. Generated model contributions have a
+The [docs check](../test/checks/docs_drift.py) covers relative links in
+contributor and bundled skills as well as the guides. It checks wiki heading
+structure and [index](README.md) coverage. Generated model contributions have a
 [separate check](#model-tool-reference).
 
-The [Python dead-code check](../test/dead_code.py) runs Vulture on production
-modules. It counts literal dictionary keys in the declaring module as uses of
-`TypedDict` fields. For fields consumed elsewhere, it also checks the modules
-that read or write that schema. The [whitelist](../test/vulture_whitelist.py)
-names keys selected dynamically or read by external callers. These uses apply
-only to the field declaration.
+The [Python dead-code check](../test/checks/dead_code.py) runs Vulture on
+production modules. It counts literal dictionary keys in the declaring module as
+uses of `TypedDict` fields. For fields consumed elsewhere, it also checks the
+modules that read or write that schema. The
+[whitelist](../test/checks/vulture_whitelist.py) names keys selected dynamically
+or read by external callers. These uses apply only to the field declaration.
 
-The [Go dead-code check](../test/go_deadcode.py) runs `deadcode -test` for Linux
-and macOS. It reports a function only when every platform that builds its file
-finds it unreachable, so a helper called only from a `//go:build linux` test
-passes on a Mac.
+The [Go dead-code check](../test/checks/go_deadcode.py) runs `deadcode -test`
+for Linux and macOS. It reports a function only when every platform that builds
+its file finds it unreachable, so a helper called only from a `//go:build linux`
+test passes on a Mac.
 
 Each check runs the tools on `PATH`. Inside `nix develop` they are the pinned
 versions from the [development shell](../nix/devShells.nix). Without Nix,
