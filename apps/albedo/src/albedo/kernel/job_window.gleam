@@ -1,6 +1,6 @@
 //// Pages of a released kernel's saved job output, for the run routes while no
 //// kernel is attached. Mirrors `albedo_output.read_window` for a finished job.
-//// test/harness/saved_job_window_test.py pages one file through both.
+//// test/harness/jobs/saved_job_window_test.py pages one file through both.
 
 import albedo_file
 import gleam/bit_array

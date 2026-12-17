@@ -2,7 +2,7 @@
 
 The home lock is shared by three binaries: the daemon's startup, the storage
 maintenance helper and the CLI's cleanup. A helper outliving its CLI is caught
-by test/harness/storage_maintenance_test.py, the CLI's online and offline
+by test/harness/daemon/storage_maintenance_test.py, the CLI's online and offline
 report selection by the Go tests in cli/internal/cli and cli/internal/storage,
 and the reports themselves by
 apps/albedo/test/albedo/storage/storage_report_test.gleam.

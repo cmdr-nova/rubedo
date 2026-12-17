@@ -7,7 +7,7 @@
 //// kernel as `mcp_progress` frames, and `editor_mcp.cancel` cancels the call
 //// on the server. An editor's server that does not start is warned about
 //// and leaves the others callable. This is the daemon side of `mcp.call` without a kernel;
-//// the kernel's side is in test/harness/mcp_progress_test.py, and the
+//// the kernel's side is in test/harness/mcp/mcp_progress_test.py, and the
 //// client's own rules are in extensions/mcp/test and mcp_conformance_test.
 
 import albedo/composition/mcp_owner_support

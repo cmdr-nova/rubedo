@@ -2,7 +2,7 @@
 //// and the supervisor may restart the registry under the same name before
 //// the signal comes. The request must reach whichever process holds the
 //// name then. The handler's own once-only drain and backstop are checked in
-//// a disposable VM (test/harness/sigterm_test.py).
+//// a disposable VM (test/harness/daemon/sigterm_test.py).
 
 import albedo/lifecycle/server
 import albedo/session/registry

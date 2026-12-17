@@ -1,0 +1,141 @@
+"""Catch a lazily loaded plugin module that needs a top-level module the kernel
+never loaded.
+
+The kernel imports its plugins with its own directory first on sys.path, then
+replaces that entry with the workspace (`albedo_cells.main`). A plugin package
+that loads its submodules on first use, such as `albedo_plugins.browser`, runs
+those imports afterwards, so a top-level `albedo_*` module they import must
+already be in sys.modules. Only the cells that drive the browser notice
+otherwise.
+"""
+
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+import subproc
+
+ROOT = Path(__file__).resolve().parents[3]
+PYTHON = ROOT / "python"
+
+# Boot as a spare does, with every plugin module a session might load, leave
+# sys.path as albedo_cells.main does, then import every submodule of each
+# plugin package that booted.
+PROBE = """
+import importlib
+import pkgutil
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import albedo_plugins
+import albedo_spare
+
+albedo_spare.preimport(
+    [info.name for info in pkgutil.iter_modules(albedo_plugins.__path__)]
+)
+sys.path[0] = ""
+packages = [
+    module
+    for name, module in list(sys.modules.items())
+    if name.startswith("albedo_plugins.") and hasattr(module, "__path__")
+]
+failures = []
+for package in packages:
+    for info in pkgutil.iter_modules(package.__path__, package.__name__ + "."):
+        path = list(sys.path)
+        try:
+            importlib.import_module(info.name)
+        except ImportError as error:
+            failures.append(f"{info.name}: {error}")
+        finally:
+            sys.path[:] = path
+print("\\n".join(failures))
+"""
+
+
+def test_lazy_plugin_modules_import_after_the_workspace_enters_sys_path() -> None:
+    with tempfile.TemporaryDirectory() as workspace:
+        result = subproc.run(
+            [sys.executable, "-c", PROBE, str(PYTHON)],
+            cwd=workspace,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "", result.stdout
+
+
+# Heavy or lazy-only modules that default spare preloading must not pull into
+# every forked kernel's zygote. `colab` is opt-in (not in default preload) and
+# `cua_spaces` / `mcp_filters` / `hooks_runtime` are lazy helper submodules
+# rather than plugins.
+FORBIDDEN_AT_PRELOAD = (
+    "urllib.request",
+    "urllib.parse",
+    "ipaddress",
+    "http.client",
+    "albedo_proxy_http",
+    "albedo_plugins.cua_spaces",
+    "albedo_plugins.mcp_filters",
+    "albedo_plugins.hooks_runtime",
+    "albedo_plugins.browser.launch",
+    "albedo_plugins.browser.cdp",
+    "albedo_plugins.browser.page",
+    "bz2",
+    "compression.zstd",
+    "difflib",
+    "dill",
+    "lzma",
+    "pydantic",
+    "shutil",
+    "sqlite3",
+    "tempfile",
+    "uuid",
+)
+SKIP_PRELOAD = ("colab", "cua_spaces", "mcp_filters", "hooks_runtime")
+
+PRELOAD_PROBE = """
+import json
+import pkgutil
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import albedo_plugins
+import albedo_spare
+
+skip = set(json.loads(sys.argv[2]))
+forbidden = json.loads(sys.argv[3])
+plugins = [
+    info.name
+    for info in pkgutil.iter_modules(albedo_plugins.__path__)
+    if info.name not in skip
+]
+albedo_spare.preimport(plugins)
+print(json.dumps([name for name in forbidden if name in sys.modules]))
+"""
+
+
+def test_spare_preload_keeps_lazy_and_http_modules_unloaded() -> None:
+    """Catch an eager import in any preloaded plugin or kernel module that
+    would inflate every forked kernel's zygote."""
+    result = subproc.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            PRELOAD_PROBE,
+            str(PYTHON),
+            json.dumps(SKIP_PRELOAD),
+            json.dumps(FORBIDDEN_AT_PRELOAD),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    loaded = json.loads(result.stdout)
+    assert loaded == [], f"spare preload eagerly imported: {loaded}"

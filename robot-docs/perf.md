@@ -98,7 +98,7 @@ cohort and the default serializer environment.
 
 Structural regressions that do not require a full replay run in the unit suites
 on every pull request:
-[`kernel_lazy_imports_test.py`](../test/harness/kernel_lazy_imports_test.py)
+[`kernel_lazy_imports_test.py`](../test/harness/kernel/kernel_lazy_imports_test.py)
 verifies that default spare preloading keeps lazy and synchronous HTTP modules
 unloaded, and
 [`result_view_test.gleam`](../apps/albedo/test/albedo/kernel/result_view_test.gleam)

@@ -553,8 +553,8 @@ fingerprints, the selection digest, and memory import keys. The same three rules
 keep a saved hash stable. Port messages that `kernel/native` and `signal_helper`
 read, and the certificates `trust` reads, are not stored.
 
-[persisted_terms_test.py](../test/harness/persisted_terms_test.py) decodes each
-fixture under
+[persisted_terms_test.py](../test/harness/daemon/persisted_terms_test.py)
+decodes each fixture under
 [apps/albedo/test/fixtures/persisted-terms](../apps/albedo/test/fixtures/persisted-terms)
 as the first thing a fresh VM does, with no boot list and no daemon, and
 compares the result with what the same build decoded once every module was

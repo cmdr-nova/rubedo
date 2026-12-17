@@ -12,7 +12,7 @@ This is also the one scenario for a daemon restarted onto a new python bundle:
 the stale kernel is swapped for a current one with its variables restored.
 When a stale kernel is swapped and what holds it are checked in
 apps/albedo/test/albedo/kernel/kernel_policy_test.gleam, and what a snapshot
-keeps in test/harness/kernel_snapshot_test.py.
+keeps in test/harness/kernel/kernel_snapshot_test.py.
 """
 
 import json

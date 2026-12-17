@@ -21,7 +21,7 @@ pub const session_scope = transfer_sql.session_scope
 
 /// A table no transfer carries, and why. Every table the daemon creates is
 /// either some owner's `Table` or some owner's `Excluded`, which
-/// `test/harness/transfer_coverage_test.py` checks, so a new table cannot
+/// `test/harness/daemon/transfer_coverage_test.py` checks, so a new table cannot
 /// silently stay behind when its session moves.
 pub type Excluded {
   Excluded(name: String, reason: String)

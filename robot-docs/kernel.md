@@ -232,7 +232,7 @@ own, can import a top-level `albedo_*` module only if startup already loaded it.
 import those bindings through the browser package. Do not put the kernel's
 directory back on `sys.path` to fix a missing module, because a workspace file
 would then shadow it.
-[kernel_lazy_imports_test.py](../test/harness/kernel_lazy_imports_test.py)
+[kernel_lazy_imports_test.py](../test/harness/kernel/kernel_lazy_imports_test.py)
 imports every plugin module, then each plugin package's submodules after that
 switch.
 
@@ -333,8 +333,8 @@ Keep these limits when changing it:
 
 This code reads CPython internals: the `work_queue` and `executor_reference`
 locals of `concurrent.futures.thread._worker`, and `_sock` attributes. Run the
-[kernel memory tests](../test/harness/kernel_memory_test.py) before changing the
-supported Python version.
+[kernel memory tests](../test/harness/cells/kernel_memory_test.py) before
+changing the supported Python version.
 
 The kernel itself starts no thread per cell. Each cell's deadline and background
 timers run as alarms on the two threads that
@@ -663,8 +663,8 @@ runs from the managed environment.
 
 Strict validation checks `execute.snapshots` as a boolean rather than accepting
 any truthy value to enable trace snapshots. Invalid-frame cases are covered by
-[`protocol_test.py`](../test/harness/protocol_test.py), because E2E tests send
-only valid frames.
+[`protocol_test.py`](../test/harness/kernel/protocol_test.py), because E2E tests
+send only valid frames.
 
 ## Opening and replacing kernels
 
@@ -819,8 +819,8 @@ kernel process over stdio with no daemon and speaks the owner frames to it.
 `Kernel.execute` runs a cell, replies to its host calls, and returns the `done`
 frame. Test kernel-side behavior there, such as memory caps, spills, paged
 values, jobs, and the cell API, as
-[kernel_memory_test.py](../test/harness/kernel_memory_test.py) does. Keep an
-end-to-end scenario only for behavior that crosses the daemon, such as
+[kernel_memory_test.py](../test/harness/cells/kernel_memory_test.py) does. Keep
+an end-to-end scenario only for behavior that crosses the daemon, such as
 replacement, release, reattach, and where a detached kernel writes under
 `ALBEDO_HOME`.
 

@@ -140,11 +140,11 @@ the eight-browser limit. It is the regression for a registry whose subject the
 caller owned: every call then landed in the caller's mailbox and went
 unanswered.
 
-[`test/harness/browser_view_test.py`](../test/harness/browser_view_test.py) runs
-the helper against an installed headless Chrome. It checks the `ready` message,
-a frame's metadata and JPEG, that an `ack` releases the next frame, that a click
-and `Input.insertText` change an input on the page, that closing the browser
-reports it gone, and that closing the helper's stdin exits it. Its
+[`test/harness/browser/browser_view_test.py`](../test/harness/browser/browser_view_test.py)
+runs the helper against an installed headless Chrome. It checks the `ready`
+message, a frame's metadata and JPEG, that an `ack` releases the next frame,
+that a click and `Input.insertText` change an input on the page, that closing
+the browser reports it gone, and that closing the helper's stdin exits it. Its
 `FirstMessageTest` needs no Chrome. It runs the helper against a scripted CDP
 peer that sends the first frame in the same write as the reply that starts the
 screencast, and checks that `ready` still comes first and the frame follows.

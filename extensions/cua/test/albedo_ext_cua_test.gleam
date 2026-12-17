@@ -1,5 +1,5 @@
 //// The extension only declares the kernel's cua binding, which
-//// test/harness/cua_plugin_test.py drives against a fake cua-driver.
+//// test/harness/plugins/cua_plugin_test.py drives against a fake cua-driver.
 
 import gleeunit
 

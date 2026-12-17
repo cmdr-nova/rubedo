@@ -1,5 +1,5 @@
 //// The wait a run of a session's own hooks keeps on its kernel. The kernel
-//// side is test/harness/session_hooks_test.py, and the assembled path the
+//// side is test/harness/plugins/session_hooks_test.py, and the assembled path the
 //// e2e suite; here a fake kernel answers through the same route, so what is
 //// pinned is the rendezvous: the verdict reaches the run that posted it, a
 //// PreCompact question is put to the run's `ask` and answered, with the hook

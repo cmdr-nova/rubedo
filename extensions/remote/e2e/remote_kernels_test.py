@@ -7,7 +7,7 @@ through the real ssh process boundary: the bundle is staged on the host, the
 bridge starts a kernel there, and a cell runs in the remote folder.
 
 What the remote side does once started is checked without a daemon in
-test/harness/remote_kernel_test.py, remote_plugin_test.py, ssh_archive_test.py
+test/harness/remote/remote_kernel_test.py, remote_plugin_test.py, ssh_archive_test.py
 and ssh_login_shell_test.py; the remote extension's own rules in
 extensions/remote/test.
 """

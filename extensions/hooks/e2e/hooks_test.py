@@ -7,7 +7,7 @@ helper is a Python process the daemon starts per hook event and the gated
 calls run in the real kernel, so only the assembled system shows them. The
 loop's handling of verdicts is tested in
 apps/albedo/test/albedo/model_loop/hook_verdicts_test.gleam, the command
-runner in test/harness/hook_command_test.py, and verdict merging in
+runner in test/harness/plugins/hook_command_test.py, and verdict merging in
 packages/albedo_sdk/test/albedo_sdk/hook_test.gleam. Compaction hooks are
 here for the same reason: the helper is asked mid-fold, a session's own
 Python hook crosses the kernel, the extension's table and a kernel restart,
@@ -15,7 +15,7 @@ its question goes to the model over the session's request, and the answers
 must reach the summaries and notes rewrites and never the transcript. A
 session hook on a cell's own write runs while that cell holds the kernel,
 which only a real kernel and daemon show. How the kernel runs session hooks
-is tested in test/harness/session_hooks_test.py. The test owns the global
+is tested in test/harness/plugins/session_hooks_test.py. The test owns the global
 hooks.json."""
 
 import json

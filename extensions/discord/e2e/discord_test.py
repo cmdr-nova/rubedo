@@ -5,7 +5,7 @@ and after a daemon restart on the same home, against a fake Discord.
 Ingest rules, cards, refs, and the HTTP service are tested beside the
 extension in extensions/discord/test and apps/albedo/test (the in-process
 manager and ingest); the bot process's own wire is
-test/harness/discord_gateway_test.py. Only the assembled daemon spawns the
+test/harness/plugins/discord_gateway_test.py. Only the assembled daemon spawns the
 bot, routes its lines to the session, and brings it back after a restart."""
 
 import json

@@ -2,7 +2,7 @@
 
     CUA_ENV_TOKEN=<token> python3 test/manual/cua_spaces_schema.py 100.64.0.16:3211
 
-The oracle test (test/harness/cua_spaces_oracle_test.py) checks the binding's
+The oracle test (test/harness/plugins/cua_spaces_oracle_test.py) checks the binding's
 protobuf codec against the official cua SDK, and needs the messages of the RPCs
 the binding calls without a server to reflect. This reads them through the
 binding's own reflection client and keeps the closure of those RPCs' request

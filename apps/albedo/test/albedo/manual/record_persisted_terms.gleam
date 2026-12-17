@@ -5,7 +5,7 @@
 ////
 //// Current forms come from the production encoders. Legacy forms, which no
 //// encoder writes any more, are built as the decoders document them. Then
-//// `python3 test/harness/persisted_terms_test.py --record` writes what each
+//// `python3 test/harness/daemon/persisted_terms_test.py --record` writes what each
 //// fixture decodes to. Record both on a build from before any module rename
 //// (robot-docs/migrations.md, "Persisted terms"); the fixtures are not
 //// re-recorded after a rename, which is what lets them catch one.

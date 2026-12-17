@@ -3,7 +3,7 @@
 The release ends the kernel process and the restore boots another from the
 saved state, so only a real daemon with real kernels shows both. What a
 snapshot keeps is the kernel's own and is checked with no daemon in
-test/harness/kernel_snapshot_test.py; which saved files expire is
+test/harness/kernel/kernel_snapshot_test.py; which saved files expire is
 apps/albedo/test/albedo/lifecycle/expiry_test.gleam.
 
 A lossless restore must also leave the provider request as it was: every

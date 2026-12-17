@@ -1,6 +1,6 @@
 """The browser view through the assembled daemon: a kernel's browser registers
 with the daemon, and its WebSocket relay streams frames and carries input. The
-helper's own CDP mapping is checked in test/harness/browser_view_test.py."""
+helper's own CDP mapping is checked in test/harness/browser/browser_view_test.py."""
 
 import base64
 import contextlib

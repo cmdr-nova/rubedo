@@ -67,9 +67,9 @@ A Home Manager unit runs its own Nix store path, and Home Manager restarts it on
 a switch. The hook skips Home Manager units, units from another installation,
 and any unit whose program it cannot read. It ignores every failure so a package
 transaction never fails because of it.
-[`restart_web_test.py`](../test/harness/restart_web_test.py) tests the script
-against a fake `systemctl`. Detached gateways and the AppImage have no hook, so
-the next `albedo web` replaces a gateway from another build. See
+[`restart_web_test.py`](../test/harness/daemon/restart_web_test.py) tests the
+script against a fake `systemctl`. Detached gateways and the AppImage have no
+hook, so the next `albedo web` replaces a gateway from another build. See
 [web gateway](web.md#server-and-authentication).
 
 ## Nix packages

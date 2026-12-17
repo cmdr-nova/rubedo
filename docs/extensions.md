@@ -382,8 +382,8 @@ transfer.Adapter(
 
 List a table that should not move in `exclusions`, with the reason. The transfer
 code does not read exclusions, but
-[`transfer_coverage_test.py`](../test/harness/transfer_coverage_test.py) checks
-them. Every table the daemon creates must be some owner's `Table` or some
+[`transfer_coverage_test.py`](../test/harness/daemon/transfer_coverage_test.py)
+checks them. Every table the daemon creates must be some owner's `Table` or some
 owner's `Excluded`, exactly once, so a new table cannot silently stay behind
 when its session moves. See
 [moving a session](../robot-docs/workspaces.md#moving-a-session).
