@@ -55,7 +55,7 @@ from albedo_api import (
 )
 from albedo_output import JobOutput, plain, read_window
 from albedo_plugins import run_shell, run_shims
-from albedo_plugins.run_process import Command, Data, Feed, Outlet, spawn
+lazy from albedo_plugins.run_process import Command, Data, Feed, Outlet, spawn
 
 
 class _JobBook:

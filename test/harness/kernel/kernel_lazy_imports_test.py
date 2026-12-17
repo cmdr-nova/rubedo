@@ -1,13 +1,4 @@
-"""Catch a lazily loaded plugin module that needs a top-level module the kernel
-never loaded.
-
-The kernel imports its plugins with its own directory first on sys.path, then
-replaces that entry with the workspace (`albedo_cells.main`). A plugin package
-that loads its submodules on first use, such as `albedo_plugins.browser`, runs
-those imports afterwards, so a top-level `albedo_*` module they import must
-already be in sys.modules. Only the cells that drive the browser notice
-otherwise.
-"""
+"""Check the spare's import budget and lazy imports after workspace adoption."""
 
 import json
 import sys
@@ -34,7 +25,8 @@ import albedo_spare
 albedo_spare.preimport(
     [info.name for info in pkgutil.iter_modules(albedo_plugins.__path__)]
 )
-sys.path[0] = ""
+import albedo_layout
+albedo_layout.enter_workspace()
 packages = [
     module
     for name, module in list(sys.modules.items())
@@ -68,16 +60,18 @@ def test_lazy_plugin_modules_import_after_the_workspace_enters_sys_path() -> Non
     assert result.stdout.strip() == "", result.stdout
 
 
-# Heavy or lazy-only modules that default spare preloading must not pull into
-# every forked kernel's zygote. `colab` is opt-in (not in default preload) and
-# `cua_spaces` / `mcp_filters` / `hooks_runtime` are lazy helper submodules
-# rather than plugins.
+# Keep optional helpers out of the spare, including when a plugin imports
+# another plugin. Only preload actual bindings in place of their lazy helpers.
 FORBIDDEN_AT_PRELOAD = (
     "urllib.request",
     "urllib.parse",
     "ipaddress",
     "http.client",
     "albedo_proxy_http",
+    "albedo_cell_invoke",
+    "albedo_ws",
+    "albedo_plugins.run_process",
+    "albedo_plugins.remote_ref",
     "albedo_plugins.cua_spaces",
     "albedo_plugins.mcp_filters",
     "albedo_plugins.hooks_runtime",
@@ -95,7 +89,14 @@ FORBIDDEN_AT_PRELOAD = (
     "tempfile",
     "uuid",
 )
-SKIP_PRELOAD = ("colab", "cua_spaces", "mcp_filters", "hooks_runtime")
+SKIP_PRELOAD = (
+    "colab",
+    "cua_spaces",
+    "mcp_filters",
+    "hooks_runtime",
+    "remote_ref",
+    "run_process",
+)
 
 PRELOAD_PROBE = """
 import json
@@ -144,6 +145,9 @@ def test_spare_preload_keeps_lazy_and_http_modules_unloaded() -> None:
 def test_moved_bindings_keep_snapshot_names_and_ignore_workspace_shadows(
     tmp_path: Path,
 ) -> None:
+    (tmp_path / "albedo_cell_invoke.py").write_text(
+        "raise AssertionError('workspace shadow loaded')\n"
+    )
     workspace_package = tmp_path / "albedo_plugins"
     workspace_package.mkdir()
     (workspace_package / "run_shims.py").write_text(
@@ -158,6 +162,7 @@ sys.path.insert(0, sys.argv[1])
 import albedo_spare
 albedo_spare.preimport(["agents"])
 assert "albedo_plugins.run_shims" not in sys.modules
+assert "albedo_cell_invoke" not in sys.modules
 
 import albedo_layout
 import albedo_plugins
@@ -167,6 +172,7 @@ assert list(locations) == albedo_plugins.__path__
 agent = importlib.import_module("albedo_plugins.agents").Agent
 assert pickle.loads(b"calbedo_plugins.agents\\nAgent\\n.") is agent
 importlib.import_module("albedo_plugins.run_shims")
+importlib.import_module("albedo_cell_invoke")
 group = importlib.import_module("albedo_proc").Group
 assert pickle.loads(b"calbedo_proc\\nGroup\\n.") is group
 """

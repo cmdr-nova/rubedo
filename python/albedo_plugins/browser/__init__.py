@@ -11,10 +11,9 @@ errors load with the kernel; the rest loads on first use, so a kernel that
 never drives a browser does not hold it.
 """
 
-# Cache top-level modules before the kernel replaces its startup sys.path entry.
-# The browser package keeps its own search path for its lazy submodules.
+# The shipped runtime directories stay on sys.path after the kernel enters
+# the workspace. Load the WebSocket client only when opening a transport.
 import albedo_hook as albedo_hook
-import albedo_ws as albedo_ws
 from albedo_plugins.browser.api import (
     BrowserApi as BrowserApi,
 )
@@ -45,6 +44,7 @@ from albedo_plugins.browser.errors import (
     UnsupportedOperation,
     WaitTimeout,
 )
+lazy import albedo_ws as albedo_ws
 lazy from albedo_plugins.browser.launch import cleanup_all as cleanup_all
 lazy from albedo_plugins.browser.launch import spawn
 lazy from albedo_plugins.browser.observation import Node, Observation, find, one, render

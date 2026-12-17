@@ -21,11 +21,11 @@ import secrets
 import shlex
 import struct
 from collections.abc import Callable, Mapping
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import Protocol, override
+lazy from concurrent.futures import ThreadPoolExecutor
 
 import albedo_hook as hook
 import albedo_notices
@@ -54,16 +54,16 @@ from albedo_plugins.remote_errors import (
     RemoteLost,
     RemoteTimeout,
 )
-from albedo_plugins.remote_ref import (
+from albedo_plugins.run import NOTICE_RETRY, notice
+from albedo_protocol import RemoteCall as RemoteHostCall
+from albedo_protocol import RemoteMessage, parse_remote
+lazy from albedo_plugins.remote_ref import (
     RemoteCall,
     RemoteRef,
     _encode_arg,
     decode_result,
 )
-from albedo_plugins.remote_ref import _revive as _revive
-from albedo_plugins.run import NOTICE_RETRY, notice
-from albedo_protocol import RemoteCall as RemoteHostCall
-from albedo_protocol import RemoteMessage, parse_remote
+lazy from albedo_plugins.remote_ref import _revive as _revive
 
 CONNECT_TIMEOUT = 60  # seconds before an unreachable target gives up
 HANDSHAKE_TIMEOUT = 60  # seconds for the remote kernel to say ready

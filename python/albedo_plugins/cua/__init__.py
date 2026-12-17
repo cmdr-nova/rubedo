@@ -7,9 +7,6 @@ alive across cells and are reaped automatically when the kernel exits or calls
 `cua_spaces` and appear as `cua.spaces`.
 """
 
-# Cache top-level modules before the kernel replaces its startup sys.path entry;
-# cua_spaces loads on first use afterwards.
-import albedo_ws as albedo_ws
 from albedo_plugins.cua.api import (
     Cua as Cua,
 )
@@ -38,6 +35,7 @@ from albedo_plugins.cua.observation import (
 )
 from albedo_plugins.cua_context import STATE as _STATE
 from albedo_plugins.cua_context import CuaError as CuaError
+lazy import albedo_ws as albedo_ws
 
 __all__ = [
     "_STATE",

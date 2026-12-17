@@ -8,8 +8,11 @@ ROOT = Path(__file__).resolve().parent
 
 def import_roots(under: str, *, namespace: str = "") -> tuple[Path, ...]:
     """Return only installed roots, in deterministic search order."""
+    folder = ROOT / under
+    if not folder.is_dir():
+        return ()
     return tuple(
-        root for root in sorted((ROOT / under).glob("*")) if (root / namespace).is_dir()
+        root for root in sorted(folder.iterdir()) if (root / namespace).is_dir()
     )
 
 

@@ -937,6 +937,12 @@ and the
 before the zygote forks. Every adopted kernel uses these modules and can share
 the imported pages. Each session still gets its own builtins dictionary.
 
+Preloading the bindings leaves subprocess pipes, remote references, the SSH
+probe executor and the browser WebSocket client lazy. The kernel creates its
+remote invocation table on the first request that uses it. The shipped runtime
+directories stay ahead of the workspace so these imports still resolve after
+adoption.
+
 The list does not cover every shipped module. A zygote exits after a minute
 without forks, and from then on each kernel it forked keeps the modules it
 imported as private memory. Every plugin module together costs about 3.1 MB of

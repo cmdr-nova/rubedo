@@ -8,6 +8,7 @@ import contextlib
 import contextvars
 import dataclasses
 import faulthandler
+import functools
 import inspect
 import io
 import json
@@ -31,7 +32,6 @@ import albedo_api
 import albedo_bundle
 import albedo_capture
 import albedo_cell_compile
-import albedo_cell_invoke
 import albedo_cell_jobs
 import albedo_cell_memory
 import albedo_cell_tools
@@ -57,6 +57,7 @@ from albedo_cell_compile import (
 )
 from albedo_cell_tools import Cells, CellsRuntime, Output, Stream, parallel, show
 from albedo_protocol import parse_incoming
+lazy import albedo_cell_invoke
 
 CLEANUP_DEADLINE = (
     1.5  # seconds: plugins must finish cleanup inside the supervisor's patience
@@ -214,13 +215,16 @@ def _send_mirror(handle: str, state: dict[str, object]) -> None:
     send({"type": "mirror", "handle": handle, **state})
 
 
-INVOKER = albedo_cell_invoke.OwnerInvoker(
-    namespace=NAMESPACE,
-    handles=HANDLES,
-    spawn=_spawn_task,
-    send_invoked=_send_invoked,
-    send_mirror=_send_mirror,
-)
+@functools.cache
+def _invoker() -> albedo_cell_invoke.OwnerInvoker:
+    """Only kernels handling remote owner requests need a live reference table."""
+    return albedo_cell_invoke.OwnerInvoker(
+        namespace=NAMESPACE,
+        handles=HANDLES,
+        spawn=_spawn_task,
+        send_invoked=_send_invoked,
+        send_mirror=_send_mirror,
+    )
 
 
 async def cleanup() -> None:
@@ -444,7 +448,7 @@ def _deliver_introspect(message_id: str) -> None:
                 for name in NAMESPACE
                 if name.isidentifier() and not name.startswith("_")
             ),
-            "handles": INVOKER.handles(show),
+            "handles": _invoker().handles(show),
         }
     )
 
@@ -463,11 +467,11 @@ def deliver(message: albedo_api.Incoming) -> None:
     elif message["type"] == "reply":
         _deliver_reply(message)
     elif message["type"] == "invoke":
-        _spawn_task(INVOKER.serve(message))
+        _spawn_task(_invoker().serve(message))
     elif message["type"] == "introspect":
         _deliver_introspect(message["id"])
     elif message["type"] == "release":
-        INVOKER.release(message["handle"])
+        _invoker().release(message["handle"])
     elif message["type"] == "job_stop":
         _spawn_task(serve_job_stop(message["id"]))
     elif message["type"] in ("job_list", "job_read"):
@@ -484,7 +488,7 @@ def interrupt_queued(message: albedo_api.Interrupt) -> None:
     at an await, where cancelling reaches it."""
     reason = message.get("reason", "cancelled")
     cell_id = message["id"]
-    if INVOKER.cancel(cell_id):
+    if _invoker().cancel(cell_id):
         return
     if cell_id in CELL_CAPTURES:
         CELL_INTERRUPTIONS[cell_id] = reason
