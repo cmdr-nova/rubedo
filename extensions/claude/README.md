@@ -33,8 +33,8 @@ refuses the continuation with a thread error, the wire creates a new thread with
 that history. If Anthropic refuses the create with a thread error, the wire
 sends the full request once without a thread or its beta. Both retries happen
 before delivering any events. The completed turn's `thread` is the Anthropic
-message ID for the next continuation, and is empty when the reply came without
-a thread. Token counts always send the full request without the beta.
+message ID for the next continuation, and is empty when the reply came without a
+thread. Token counts always send the full request without the beta.
 
 ## Files API image uploads
 

@@ -28,7 +28,7 @@ func (u testUpstream) Snapshot() daemon.ConnectionSnapshot {
 }
 func (u testUpstream) Follow(context.Context) error { return nil }
 
-func proxyTestServer(t *testing.T, output io.Writer, handler http.Handler) *httptest.Server {
+func proxyTestServer(t *testing.T, output io.Writer, bodyLimit int64, handler http.Handler) *httptest.Server {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("ALBEDO_HOME", home)
@@ -46,13 +46,13 @@ func proxyTestServer(t *testing.T, output io.Writer, handler http.Handler) *http
 	if _, err := fmt.Sscan(portText, &port); err != nil {
 		t.Fatal(err)
 	}
-	server := New(testUpstream{port: port}, output)
+	server := New(testUpstream{port: port}, output, bodyLimit)
 	return httptest.NewServer(server)
 }
 
 func TestProxyAcceptsAndStripsAPIKey(t *testing.T) {
 	var gotAPIKey, gotAuthorization string
-	proxy := proxyTestServer(t, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	proxy := proxyTestServer(t, nil, 0, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAPIKey = r.Header.Get("X-Api-Key")
 		gotAuthorization = r.Header.Get("Authorization")
 		w.WriteHeader(http.StatusNoContent)
@@ -92,7 +92,7 @@ func TestProxyRoutesAndMethods(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.path+"/"+tc.method, func(t *testing.T) {
-			proxy := proxyTestServer(t, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+			proxy := proxyTestServer(t, nil, 0, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 			defer proxy.Close()
 			req, _ := http.NewRequestWithContext(t.Context(), tc.method, proxy.URL+tc.path, http.NoBody)
 			req.Header.Set("Authorization", "Bearer "+strings.Repeat("a", 48))
@@ -123,12 +123,11 @@ func TestProxyAnswersOversizedBodiesBeforeClosing(t *testing.T) {
 				if logger {
 					output = io.Discard
 				}
-				proxy := proxyTestServer(t, output, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				proxy := proxyTestServer(t, output, 1<<20, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					t.Errorf("the daemon received an oversized body")
 					w.WriteHeader(http.StatusNoContent)
 				}))
 				defer proxy.Close()
-				proxy.Config.Handler.(*Server).LimitBodies(1 << 20)
 				// Past the limit and past what the sockets buffer, within the drain.
 				response := writeThenRead(t, proxy.URL, 3<<20, chunked)
 				defer func() { _ = response.Body.Close() }()
@@ -150,7 +149,7 @@ func TestProxyForwardsAnyBodyWithoutALimit(t *testing.T) {
 					output = io.Discard
 				}
 				var received int64
-				proxy := proxyTestServer(t, output, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				proxy := proxyTestServer(t, output, 0, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					received, _ = io.Copy(io.Discard, r.Body)
 					w.WriteHeader(http.StatusNoContent)
 				}))

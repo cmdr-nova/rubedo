@@ -134,8 +134,7 @@ func serveProxyForeground(cmd *cobra.Command, deps Dependencies, opts proxyRunOp
 		return err
 	}
 	defer closeLogs()
-	server := proxyserver.New(prepared.Connection, logs)
-	server.LimitBodies(opts.maxBody)
+	server := proxyserver.New(prepared.Connection, logs, opts.maxBody)
 	bind, addresses, names, tailnet, err := bindProxyNetworks(cmd.Context(), server, allow, networks, opts.tailnetHTTPS)
 	if err != nil {
 		return err

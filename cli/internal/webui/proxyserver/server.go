@@ -104,8 +104,10 @@ type Server struct {
 	bodyLimit int64
 }
 
-func New(upstream webui.Upstream, output io.Writer) *Server {
-	s := &Server{Access: webui.NewAccess(), upstream: upstream}
+// New creates a proxy that responds with 413 to bodies larger than bodyLimit
+// bytes. A zero limit forwards a body of any size.
+func New(upstream webui.Upstream, output io.Writer, bodyLimit int64) *Server {
+	s := &Server{Access: webui.NewAccess(), upstream: upstream, bodyLimit: bodyLimit}
 	if output != nil {
 		s.logger = log.New(output, "", 0)
 	}
@@ -140,10 +142,6 @@ func New(upstream webui.Upstream, output io.Writer) *Server {
 	}
 	return s
 }
-
-// LimitBodies refuses request bodies over limit bytes with 413. Zero, the
-// default, forwards a body of any size.
-func (s *Server) LimitBodies(limit int64) { s.bodyLimit = limit }
 
 func (s *Server) refresh(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)

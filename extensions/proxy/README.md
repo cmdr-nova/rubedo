@@ -33,10 +33,10 @@ An oversized body on these relay routes is read and discarded, up to four times
 the limit within 30 seconds, before the daemon answers 413 and closes the
 connection, so a client that writes its whole body before reading sees the 413
 instead of a reset. `albedo proxy`'s front
-([`proxyserver`](../../cli/internal/webui/proxyserver/server.go)) forwards a body of
-any size unless `--max-request-bytes N` sets a limit (`--save` keeps it for the
-login service). With a limit it refuses a larger body with the same 413 and
-drain (at most 128 MB), whether its request log is on or off. It accepts the
+([`proxyserver`](../../cli/internal/webui/proxyserver/server.go)) forwards a
+body of any size unless `--max-request-bytes N` sets a limit (`--save` keeps it
+for the login service). With a limit it refuses a larger body with the same 413
+and drain (at most 128 MB), whether its request log is on or off. It accepts the
 proxy key as `Authorization: Bearer` or as `x-api-key`. Its own errors, and the
 daemon's relay errors, carry `type: "error"` and an `error` object that both
 OpenAI and Anthropic clients read.
@@ -134,17 +134,19 @@ still needs: the whole reply becomes a 500 `server_error`, and a stream ends
 with an `error` event and `response.failed` instead of `response.completed`. A
 request that names `previous_response_id` reads the chain back by those links,
 oldest first, and sends it upstream ahead of its own input, so the client sends
-only what is new.
-`instructions` are not carried, as the specification says: each request sends
-its own. The leading system and developer messages of a chain's first input are
-kept with it and read as instructions on every later turn, so the prompt a
-provider caches stays the same. An id no kept response answers (never stored,
-unused for 30 days, or its chain broken by an expired earlier response) is
-refused with 400, `code: "previous_response_not_found"` and
+only what is new. `instructions` are not carried, as the specification says:
+each request sends its own. The leading system and developer messages of a
+chain's first input are kept with it and read as instructions on every later
+turn, so the prompt a provider caches stays the same. An id no kept response
+answers (never stored, unused for 30 days, or its chain broken by an expired
+earlier response) is refused with 400, `code: "previous_response_not_found"` and
 `param: "previous_response_id"`; the client then sends the whole conversation
 without it. A response lasts 30 days from its last use, and continuing a chain
 uses every response in it (refreshed at most once a day); saving a response
-deletes the expired ones.
+deletes the expired ones. Response chains stay on the daemon that served the
+request when a session moves. The
+[transfer adapter](src/albedo_ext_proxy/transfer.gleam) records this alongside
+saved turns and files.
 
 The proxy still sends the upstream the whole conversation every turn, from its
 own copy, so only the peer's hop stops growing. Where the provider keeps
