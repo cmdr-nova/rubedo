@@ -8,15 +8,21 @@
     chrome-headless-shell = pkgs.callPackage ./chrome-headless-shell.nix {};
     complexipy = pkgs.callPackage ./complexipy.nix {};
     render = pkgs.callPackage ./render.nix {};
-    renderRemote =
-      if pkgs.stdenv.hostPlatform.system == "x86_64-linux"
+    renderRemote = let
+      linux =
+        if pkgs.stdenv.hostPlatform.system == "x86_64-linux"
+        then pkgs
+        else inputs.nixpkgs.legacyPackages.x86_64-linux;
+      static = set: set.pkgsStatic.callPackage ./render.nix {};
+    in
+      if pkgs.stdenv.hostPlatform.isDarwin
       then {
-        x86_64 = pkgs.pkgsStatic.callPackage ./render.nix {};
-        aarch64 = pkgs.pkgsCross.aarch64-multiplatform.pkgsMusl.callPackage ./render.nix {static = true;};
+        x86_64 = static pkgs.pkgsCross.musl64;
+        aarch64 = static pkgs.pkgsCross.aarch64-multiplatform-musl;
       }
       else {
-        x86_64 = inputs.nixpkgs.legacyPackages.x86_64-linux.pkgsStatic.callPackage ./render.nix {};
-        aarch64 = inputs.nixpkgs.legacyPackages.x86_64-linux.pkgsCross.aarch64-multiplatform.pkgsMusl.callPackage ./render.nix {static = true;};
+        x86_64 = static linux;
+        aarch64 = linux.pkgsCross.aarch64-multiplatform.pkgsMusl.callPackage ./render.nix {static = true;};
       };
     renderRemoteDir = pkgs.runCommand "albedo-render-remote" {} ''
       mkdir -p $out/linux-x86_64 $out/linux-aarch64

@@ -46,4 +46,5 @@ wraps advances to the first tab stop on the continuation row.
 
 [`install.sh`](install.sh) builds with Cargo and installs the binary in
 `apps/albedo/priv/bin`. `nix build .#render-remote` builds the static Linux
-x86-64 and ARM64 binaries staged on remote kernels.
+x86-64 and ARM64 binaries staged on remote kernels. On macOS, Nix
+cross-compiles both binaries locally without a Linux builder.
