@@ -6,6 +6,7 @@
 //// See README.md for snapshot transfer, receipts, and recovery.
 
 import albedo_bytes/digest
+import albedo_bytes/scalars
 import albedo_bytes/term_codec
 import albedo_clock
 import albedo_ext_memory/legacy
@@ -200,7 +201,7 @@ fn text(path: String) -> Result(String, String) {
 
 /// The content revision name of memory `text`.
 pub fn revision_of(text: String) -> String {
-  digest.sha256(<<text:utf8>>) |> digest.hex |> string.slice(0, revision_length)
+  digest.sha256(<<text:utf8>>) |> digest.hex |> scalars.take(revision_length)
 }
 
 pub fn read(workspace: String) -> Result(String, String) {
@@ -219,11 +220,7 @@ pub fn read_versioned(workspace: String) -> Result(#(String, String), String) {
 /// Replaces the curated memory atomically.
 pub fn save(workspace: String, text: String) -> Result(String, String) {
   save_checked(workspace, text, None)
-  |> result.map(fn(written) {
-    case written {
-      Written(path:, ..) -> path
-    }
-  })
+  |> result.map(fn(written) { written.path })
 }
 
 /// Replaces memory when `expected` matches the current revision, keeping both
@@ -324,11 +321,7 @@ pub fn restore(workspace: String, revision: String) -> Result(Written, String) {
 
 pub fn append(workspace: String, note: String) -> Result(String, String) {
   append_versioned(workspace, note)
-  |> result.map(fn(written) {
-    case written {
-      Written(path:, ..) -> path
-    }
-  })
+  |> result.map(fn(written) { written.path })
 }
 
 pub fn append_versioned(
@@ -397,7 +390,7 @@ fn history_text(workspace: String, revision: String) -> Result(String, String) {
 }
 
 fn revision_shaped(revision: String) -> Bool {
-  string.length(revision) == revision_length
+  scalars.length(revision) == revision_length
   && list.all(string.to_graphemes(revision), fn(char) {
     string.contains("0123456789abcdef", char)
   })
