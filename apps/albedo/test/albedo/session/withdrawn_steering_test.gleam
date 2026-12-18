@@ -110,7 +110,7 @@ pub fn commit_first_steering_withdrawal_delivers_row_and_returns_false_test() ->
   let answer = process.new_subject()
   process.send(
     harness.session,
-    session.DrainSteering(run, answer, process.new_subject()),
+    session.DrainSteering(run, True, answer, process.new_subject()),
   )
   assert writer_step.queued(gate, "-commit_drained_steering/") == "queued"
   let withdrawn = process.new_subject()
@@ -121,7 +121,7 @@ pub fn commit_first_steering_withdrawal_delivers_row_and_returns_false_test() ->
   assert writer_step.release(gate) == "released"
   let assert Ok(Ok(#(timestamp, inputs))) = process.receive(answer, 20_000)
   assert timestamp > 0
-  assert inputs == [types.User("steered before withdraw")]
+  assert inputs == [#(types.User("steered before withdraw"), True)]
   assert process.receive(withdrawn, 20_000) == Ok(Ok(False))
   assert mail.dropped(ledger, harness.id, [notice_id]) == Ok([])
   assert mail.queued(ledger, harness.id) == Ok([])
@@ -190,7 +190,7 @@ pub fn all_taken_steering_rows_withdrawn_returns_empty_without_failing_turn_test
   let answer = process.new_subject()
   process.send(
     harness.session,
-    session.DrainSteering(run, answer, process.new_subject()),
+    session.DrainSteering(run, True, answer, process.new_subject()),
   )
   assert writer_step.queued(gate, "-commit_drained_steering/") == "queued"
   assert writer_step.release(gate) == "released"
@@ -205,7 +205,7 @@ pub fn all_taken_steering_rows_withdrawn_returns_empty_without_failing_turn_test
   let fail_answer = process.new_subject()
   process.send(
     harness.session,
-    session.DrainSteering(run, fail_answer, process.new_subject()),
+    session.DrainSteering(run, True, fail_answer, process.new_subject()),
   )
   let assert Ok(Error(reason)) = process.receive(fail_answer, 20_000)
   assert string.contains(reason, "injected steering failure")
@@ -216,10 +216,10 @@ pub fn all_taken_steering_rows_withdrawn_returns_empty_without_failing_turn_test
   let retry_answer = process.new_subject()
   process.send(
     harness.session,
-    session.DrainSteering(run, retry_answer, process.new_subject()),
+    session.DrainSteering(run, True, retry_answer, process.new_subject()),
   )
   let assert Ok(Ok(#(_, inputs))) = process.receive(retry_answer, 20_000)
-  assert inputs == [types.User("surviving notice")]
+  assert inputs == [#(types.User("surviving notice"), True)]
   process.send(release, Nil)
   h.idle(harness, 20_000)
   let users =
