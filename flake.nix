@@ -58,7 +58,7 @@
     # its own development tooling into this lock for one Go binary. Pinned to a
     # release: tg's main can require a Go newer than this nixpkgs carries.
     tg = {
-      url = "git+https://tangled.org/aly.codes/tg?ref=refs/tags/v0.11.0";
+      url = "git+https://tangled.org/aly.codes/tg?ref=refs/tags/v0.13.0";
       flake = false;
     };
   };
