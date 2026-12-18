@@ -131,8 +131,8 @@ def setup(api: PythonApi) -> dict[str, object]:
         lines per image. The text names the lines each image shows and the
         call that continues. `start_row` is the 1-based display row within
         `start_line`. Await it: `await view_code(path, 40, 120)`. If
-        albedo-render is unavailable (for example on a remote kernel), read the
-        text with files.read instead."""
+        albedo-render is unavailable (Linux remote kernels get it; other remote
+        hosts may not), read the text with files.read."""
         _check_range(start_line, end_line, columns, start_row)
         return Search(
             "view_code",
@@ -163,8 +163,9 @@ def setup(api: PythonApi) -> dict[str, object]:
         with view_code. start_line counts lines of the diff, to continue where
         a call stopped. `start_row` is the 1-based display row within
         `start_line`. Await it: `await view_diff()`. If albedo-render is
-        unavailable (for example on a remote kernel), review the diff as text
-        with run('git', 'diff') or `jj diff`, or use files.read."""
+        unavailable (Remote Linux kernels get it; other remote hosts may not),
+        review the diff as text with run('git', 'diff') or `jj diff`, or use
+        files.read."""
         _check_range(start_line, None, columns, start_row)
         return Search(
             "view_diff",
@@ -260,8 +261,7 @@ def _renderer(
         )
         raise RuntimeError(
             "albedo-render is not built or not on PATH; "
-            f"{fallback}. Remote kernels carry only the Python bundle, "
-            "so install albedo-render on a local kernel or fall back to text"
+            f"{fallback}. Remote Linux kernels get it automatically."
         )
     return renderer
 

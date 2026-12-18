@@ -1,6 +1,7 @@
 {
   lib,
   rustPlatform,
+  static ? false,
 }: let
   renderSource = lib.fileset.toSource {
     root = ../../native/render;
@@ -13,15 +14,18 @@
     ];
   };
 in
-  rustPlatform.buildRustPackage {
-    pname = "albedo-render";
-    version = "0.1.0";
-    src = renderSource;
-    cargoLock.lockFile = ../../native/render/Cargo.lock;
-    meta = {
-      description = "renders a range of a source file as syntax-highlighted PNG pages";
-      license = with lib.licenses; [agpl3Only classpathException20];
-      mainProgram = "albedo-render";
-      platforms = lib.platforms.unix;
-    };
-  }
+  rustPlatform.buildRustPackage ({
+      pname = "albedo-render";
+      version = "0.1.0";
+      src = renderSource;
+      cargoLock.lockFile = ../../native/render/Cargo.lock;
+      meta = {
+        description = "renders a range of a source file as syntax-highlighted PNG pages";
+        license = with lib.licenses; [agpl3Only classpathException20];
+        mainProgram = "albedo-render";
+        platforms = lib.platforms.unix;
+      };
+    }
+    // lib.optionalAttrs static {
+      RUSTFLAGS = "-C target-feature=+crt-static";
+    })

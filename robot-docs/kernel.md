@@ -687,7 +687,8 @@ the bundle and interpreter that
 For older records without those paths, it looks for an already uploaded helper
 and an existing prepared interpreter or the host's Python 3.15 or newer. Remote
 turn admission lets the recorded kernel reconnect even if a probe cannot prepare
-a new environment.
+a new environment. On Linux hosts the SSH helper also stages a static
+`albedo-render` at `~/.albedo-remote/bin/albedo-render` for the view plugin.
 
 The driver compares the reattached kernel's build with the daemon's Python tree.
 Replacing an older build prepares the new remote environment before starting the

@@ -373,6 +373,55 @@ def test_uv_staging_when_ssh_loses_remote_exit_status() -> None:
             assert fetch.call_count == 2
 
 
+def test_static_remote_renderer_stages_where_view_looks() -> None:
+    with Kernel() as fx:
+        assets = Path(fx.home) / "assets" / "linux-x86_64"
+        assets.mkdir(parents=True)
+        binary = assets / "albedo-render"
+        binary.write_text("#!/bin/sh\necho staged-renderer\n")
+        binary.chmod(0o755)
+        with patch.dict(
+            os.environ, {"ALBEDO_RENDER_REMOTE": str(Path(fx.home) / "assets")}
+        ):
+            link = albedo_ssh.stage_renderer("loopback", "Linux", "x86_64", fx.home)
+            expected = f"{fx.home}/.albedo-remote/bin/albedo-render"
+            assert link == expected
+            assert Path(expected).is_symlink()
+            assert subproc.check_output([expected]) == b"staged-renderer\n"
+            digest = hashlib.sha256(binary.read_bytes()).hexdigest()[:16]
+            staged = (
+                Path(fx.home) / ".albedo-remote" / "render" / digest / "albedo-render"
+            )
+            assert Path(expected).resolve() == staged.resolve()
+            # A reconnect reuses the content-addressed copy.
+            assert (
+                albedo_ssh.stage_renderer("loopback", "Linux", "x86_64", fx.home)
+                == expected
+            )
+            assert albedo_ssh.renderer_asset("Darwin", "arm64") is None
+            arm = Path(fx.home) / "assets" / "linux-aarch64"
+            arm.mkdir()
+            (arm / "albedo-render").write_text("#!/bin/sh\nexit 0\n")
+            (arm / "albedo-render").chmod(0o755)
+            assert albedo_ssh.renderer_asset("Linux", "arm64") == arm / "albedo-render"
+            import gzip
+            from compression import zstd
+
+            sample = b"renderer-bytes" * 1000
+            assert (
+                gzip.decompress(albedo_ssh.compress_for(sample, "gzip -dc")) == sample
+            )
+            assert (
+                zstd.decompress(albedo_ssh.compress_for(sample, "zstd -dc")) == sample
+            )
+            assert albedo_ssh.compress_for(sample, "cat") == sample
+            assert albedo_ssh.remote_decompressor("loopback") in (
+                "zstd -dc",
+                "gzip -dc",
+                "cat",
+            )
+
+
 async def _cancellation_and_unexpected_reader_errors_fail_futures(fx: Kernel) -> None:
     connection, _, call = fx.reader_connection()
     await fx.assert_reader_lost(connection, call, cancel=True)

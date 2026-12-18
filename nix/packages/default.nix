@@ -8,6 +8,21 @@
     chrome-headless-shell = pkgs.callPackage ./chrome-headless-shell.nix {};
     complexipy = pkgs.callPackage ./complexipy.nix {};
     render = pkgs.callPackage ./render.nix {};
+    renderRemote =
+      if pkgs.stdenv.hostPlatform.system == "x86_64-linux"
+      then {
+        x86_64 = pkgs.pkgsStatic.callPackage ./render.nix {};
+        aarch64 = pkgs.pkgsCross.aarch64-multiplatform.pkgsMusl.callPackage ./render.nix {static = true;};
+      }
+      else {
+        x86_64 = inputs.nixpkgs.legacyPackages.x86_64-linux.pkgsStatic.callPackage ./render.nix {};
+        aarch64 = inputs.nixpkgs.legacyPackages.x86_64-linux.pkgsCross.aarch64-multiplatform.pkgsMusl.callPackage ./render.nix {static = true;};
+      };
+    renderRemoteDir = pkgs.runCommand "albedo-render-remote" {} ''
+      mkdir -p $out/linux-x86_64 $out/linux-aarch64
+      ln -s ${renderRemote.x86_64}/bin/albedo-render $out/linux-x86_64/albedo-render
+      ln -s ${renderRemote.aarch64}/bin/albedo-render $out/linux-aarch64/albedo-render
+    '';
     irohWeb = pkgs.callPackage ./iroh.nix {browser = true;};
     usageCore = pkgs.callPackage ./usage-core.nix {src = inputs.usage-core;};
     tg = pkgs.callPackage "${inputs.tg}/nix/tg.nix" {};
@@ -104,6 +119,7 @@
     packages =
       {
         inherit chrome-headless-shell complexipy render usageCore albedo tg daemon;
+        render-remote = renderRemoteDir;
         deslop-please = pkgs.callPackage ./deslop-please.nix {};
         albedo-client = tui;
         albedo-server = mkServer daemon tui;

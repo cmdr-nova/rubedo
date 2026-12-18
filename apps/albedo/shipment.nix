@@ -14,6 +14,7 @@
   openssh,
   makeWrapper,
   render,
+  renderRemote,
   usageCore,
   extensions,
   resources,
@@ -177,6 +178,7 @@ in
           $out/lib/albedo/albedo/priv/python
         mkdir -p $out/lib/albedo/albedo/priv/bin
         ln -s ${render}/bin/albedo-render $out/lib/albedo/albedo/priv/bin/albedo-render
+        ln -s ${renderRemote} $out/lib/albedo/albedo/priv/remote-render
         ln -s ${usageCore}/bin/usage $out/lib/albedo/albedo/priv/bin/usage
         mkdir -p $out/libexec/albedo
         install -m 755 ${iroh}/bin/albedo-iroh $out/libexec/albedo/albedo-iroh

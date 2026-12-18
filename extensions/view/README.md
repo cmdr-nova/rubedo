@@ -14,8 +14,10 @@ code review. This extension requires
 display rows per page) and `view_diff` (`git diff`), calling `albedo-render` and
 attaching rendered PNGs to the cell output.
 
-Remote kernels stage the Python bundle only and do not carry `albedo-render`.
-When it is missing, `view_code` and `view_diff` raise; review as text with
-`files.read` and `git diff` / `jj diff` through `run` instead.
+Remote Linux kernels get a static `albedo-render` staged at
+`~/.albedo-remote/bin/albedo-render` by
+[`albedo_ssh.py`](../../python/albedo_ssh.py). Other remote platforms may not
+have it. When it is missing, `view_code` and `view_diff` raise; review as text
+with `files.read` and `git diff` / `jj diff` through `run` instead.
 
 See [files](../files/README.md).

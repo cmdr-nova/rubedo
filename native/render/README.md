@@ -45,4 +45,5 @@ wraps advances to the first tab stop on the continuation row.
 ![Lines 86-104 of src/layout.rs, rendered with line 97 wrapped](example.png)
 
 [`install.sh`](install.sh) builds with Cargo and installs the binary in
-`apps/albedo/priv/bin`.
+`apps/albedo/priv/bin`. `nix build .#render-remote` builds the static Linux
+x86-64 and ARM64 binaries staged on remote kernels.

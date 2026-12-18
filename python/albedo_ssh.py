@@ -16,12 +16,14 @@ the bundle over, so a waiting client can say so, then one JSON object:
 the `commands` answer: `{argv, control, bundle, bridge, signal, remove,
 gather, relay, auth_sock}`, the complete remote commands the daemon runs there.
 state is ready, needs_auth, unreachable or unsupported. A ready probe has prepared
-Python and staged the content-hashed bundle under `~/.albedo-remote/<digest>`.
+Python, staged the content-hashed bundle under `~/.albedo-remote/<digest>`, and on
+Linux hosts linked a static `albedo-render` at `~/.albedo-remote/bin/albedo-render`.
 `commands` needs no network. It uses helpers already uploaded to the host,
 including bundles staged before managed environments. `hosts` lists the `Host`
 names of ~/.ssh/config and its includes, patterns left out.
 """
 
+import contextlib
 import hashlib
 import io
 import json
@@ -34,6 +36,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Literal
+lazy import compression.zstd as zstd
+lazy import gzip
 lazy import shutil
 lazy import tarfile  # staging a host is rare; not worth every kernel's boot
 lazy import tempfile
@@ -339,6 +343,124 @@ exit 1
 def staged_name(digest: str | None = None) -> str:
     """The bundle's directory under the remote home."""
     return f"{STAGED_DIR}/{(digest or albedo_bundle.digest())[:16]}"
+
+
+RENDERER = "albedo-render"
+
+
+def renderer_asset(system: str, arch: str) -> Path | None:
+    if system != "Linux":
+        return None
+    arch = {"amd64": "x86_64", "arm64": "aarch64"}.get(arch, arch)
+    roots: list[Path] = []
+    override = os.environ.get("ALBEDO_RENDER_REMOTE")
+    if override:
+        roots.append(Path(override))
+    roots.append(albedo_bundle.ROOT.parent / "remote-render")
+    roots.append(
+        Path(__file__).resolve().parent.parent / "apps/albedo/priv/remote-render"
+    )
+    for root in roots:
+        path = root / f"linux-{arch}" / RENDERER
+        if path.is_file() and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def remote_decompressor(target: str) -> str:
+    script = in_login_shell(
+        sh(
+            t"if command -v zstd >/dev/null 2>&1; then echo 'zstd -dc'; "
+            t"elif command -v gzip >/dev/null 2>&1; then echo 'gzip -dc'; "
+            t"else echo cat; fi"
+        )
+    )
+    probe = run(target, script, PROBE_TIMEOUT)
+    choice = (
+        probe.stdout.decode(errors="replace").strip() if probe.returncode == 0 else ""
+    )
+    return choice if choice in ("zstd -dc", "gzip -dc") else "cat"
+
+
+def compress_for(data: bytes, decompressor: str) -> bytes:
+    if decompressor == "zstd -dc":
+        return zstd.compress(data)
+    if decompressor == "gzip -dc":
+        return gzip.compress(data, compresslevel=6, mtime=0)
+    return data
+
+
+def _renderer_cached(target: str, binary: str) -> bool:
+    probe = run(
+        target,
+        in_login_shell(sh(t"test -x {binary} && echo ready")),
+        PROBE_TIMEOUT,
+    )
+    return probe.returncode == 0 and probe.stdout.strip() == b"ready"
+
+
+def _link_renderer(
+    target: str,
+    link_dir: PurePosixPath,
+    link: str,
+    relative: str,
+) -> str:
+    script = sh(
+        t"set -eu; mkdir -p {link_dir}; ln -sfn {relative} {link}; test -x {link}"
+    )
+    run(target, in_login_shell(script), PROBE_TIMEOUT)
+    return link
+
+
+def _install_renderer(
+    target: str,
+    directory: PurePosixPath,
+    binary: str,
+    *,
+    link_dir: PurePosixPath,
+    link: str,
+    relative: str,
+    payload: bytes,
+    decompressor: str,
+) -> bool:
+    template = f"{binary}.XXXXXX"
+    script = sh(
+        t"set -eu; umask 077; mkdir -p {directory}; "
+        t"p=$(mktemp {template}); trap 'rm -f \"$p\"' EXIT; "
+        t'{decompressor:raw} > "$p"; chmod 755 "$p"; mv -f "$p" {binary}; '
+        t"mkdir -p {link_dir}; ln -sfn {relative} {link}; test -x {link}"
+    )
+    install = run(target, in_login_shell(script), STAGE_TIMEOUT, payload)
+    return install.returncode == 0
+
+
+def stage_renderer(target: str, system: str, arch: str, home: str) -> str | None:
+    """`view.py` looks for `<home>/.albedo-remote/bin/albedo-render`."""
+    asset = renderer_asset(system, arch)
+    if asset is None:
+        return None
+    data = asset.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()[:16]
+    directory = PurePosixPath(home, STAGED_DIR, "render", digest)
+    binary = str(directory / RENDERER)
+    link_dir = PurePosixPath(home, STAGED_DIR, "bin")
+    link = str(link_dir / RENDERER)
+    relative = f"../render/{digest}/{RENDERER}"
+    if _renderer_cached(target, binary):
+        return _link_renderer(target, link_dir, link, relative)
+    decompressor = remote_decompressor(target)
+    if not _install_renderer(
+        target,
+        directory,
+        binary,
+        link_dir=link_dir,
+        link=link,
+        relative=relative,
+        payload=compress_for(data, decompressor),
+        decompressor=decompressor,
+    ):
+        return None
+    return link
 
 
 def _shipped(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
@@ -835,18 +957,22 @@ def probe(
         prepared = _prepare_remote_env(
             target, info, root, floor, step=step, remote_cwd=remote_cwd
         )
-        return _finish_probe_env(
-            prepared,
-            target,
-            info.home,
-            root,
-            answer,
-            python=info.python,
-            fallback=".".join(map(str, floor)),
-            supported=info.supported,
-        )
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         return {**answer, "state": "unsupported", "detail": str(error)}
+    finished = _finish_probe_env(
+        prepared,
+        target,
+        info.home,
+        root,
+        answer,
+        python=info.python,
+        fallback=".".join(map(str, floor)),
+        supported=info.supported,
+    )
+    if finished.get("state") == "ready":
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            stage_renderer(target, info.system, info.arch, info.home)
+    return finished
 
 
 def _read_lines(path: str) -> list[str]:

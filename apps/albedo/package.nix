@@ -23,6 +23,7 @@
         extensions = pkgs.lib.mapAttrsToList (_: project: project.package) bundled;
         resources = pkgs.lib.mapAttrs' (_: project: pkgs.lib.nameValuePair project.name project.runtime) bundled;
         inherit (config.packages) render usageCore;
+        renderRemote = config.packages.render-remote;
       };
     };
   };
