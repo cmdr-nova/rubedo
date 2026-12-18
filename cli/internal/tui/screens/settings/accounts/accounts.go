@@ -43,7 +43,7 @@ const keyBlurb = "OpenRouter, Mistral, Bedrock…"
 const (
 	antigravityRow   = "add-agy"
 	otherAgentRow    = "add-acp"
-	antigravityBlurb = "Gemini, Claude · via ACP"
+	antigravityBlurb = "Gemini and Claude models"
 	otherAgentBlurb  = "any CLI that speaks the Agent Client Protocol"
 	// geminiMark stands in for Gemini's four-pointed star.
 	geminiMark = "✦"

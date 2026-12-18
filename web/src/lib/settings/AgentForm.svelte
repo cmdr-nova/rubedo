@@ -76,8 +76,8 @@
   {#if compact}
     {#if presetCommand}
       <p class="lead">
-        Runs turns through <code>{draft.command.trim() || 'agy acp'}</code>
-        with its own sign-in and models. Next it is asked which models it has.
+        Runs turns through <code>{draft.command.trim() || 'agy acp'}</code>.
+        Next it is asked which models it has.
       </p>
     {:else}
       {@render command()}

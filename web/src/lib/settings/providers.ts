@@ -217,7 +217,7 @@ export const agentForms: ConnectOption[] = [
   {
     id: 'agy',
     label: 'Antigravity',
-    detail: 'Gemini, Claude · via ACP',
+    detail: 'Gemini and Claude models',
     extension: 'acp',
     name: 'agy',
     protocol: 'responses',

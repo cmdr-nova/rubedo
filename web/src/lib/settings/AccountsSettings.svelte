@@ -772,10 +772,7 @@
           <ProviderIcon name={agentMark} label="ACP agents" size={18} />
           <div class="title">
             <h3>ACP agents</h3>
-            <p class="blurb">
-              Coding agents such as Antigravity, with their own sign-in and
-              models
-            </p>
+            <p class="blurb">Antigravity and other agents that speak ACP</p>
           </div>
         </header>
         {#if agentSetups.length}
