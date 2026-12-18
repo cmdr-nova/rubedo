@@ -14,4 +14,8 @@ code review. This extension requires
 display rows per page) and `view_diff` (`git diff`), calling `albedo-render` and
 attaching rendered PNGs to the cell output.
 
+Remote kernels stage the Python bundle only and do not carry `albedo-render`.
+When it is missing, `view_code` and `view_diff` raise; review as text with
+`files.read` and `git diff` / `jj diff` through `run` instead.
+
 See [files](../files/README.md).

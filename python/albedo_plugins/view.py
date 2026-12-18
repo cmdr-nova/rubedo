@@ -56,7 +56,7 @@ async def _run_view_code(
     columns: int,
     start_row: int,
 ) -> Text:
-    renderer, target = _renderer(attach, require_images), _existing(path)
+    renderer, target = _renderer(attach, require_images, "view_code"), _existing(path)
     assert attach is not None
     if target.is_dir():
         raise IsADirectoryError(f"{path} is a directory; view_code shows one file")
@@ -84,7 +84,7 @@ async def _run_view_diff(
     columns: int,
     start_row: int,
 ) -> Text:
-    renderer, target = _renderer(attach, require_images), _existing(path)
+    renderer, target = _renderer(attach, require_images, "view_diff"), _existing(path)
     assert attach is not None
     with tempfile.TemporaryDirectory(prefix="albedo-diff-") as scratch:
         diff = Path(scratch) / "changes.diff"
@@ -130,7 +130,9 @@ def setup(api: PythonApi) -> dict[str, object]:
         wrapped line takes several rows, so wrap-heavy code fits fewer source
         lines per image. The text names the lines each image shows and the
         call that continues. `start_row` is the 1-based display row within
-        `start_line`. Await it: `await view_code(path, 40, 120)`."""
+        `start_line`. Await it: `await view_code(path, 40, 120)`. If
+        albedo-render is unavailable (for example on a remote kernel), read the
+        text with files.read instead."""
         _check_range(start_line, end_line, columns, start_row)
         return Search(
             "view_code",
@@ -160,7 +162,9 @@ def setup(api: PythonApi) -> dict[str, object]:
         its mark fit. Files git does not track yet are not included; view them
         with view_code. start_line counts lines of the diff, to continue where
         a call stopped. `start_row` is the 1-based display row within
-        `start_line`. Await it: `await view_diff()`."""
+        `start_line`. Await it: `await view_diff()`. If albedo-render is
+        unavailable (for example on a remote kernel), review the diff as text
+        with run('git', 'diff') or `jj diff`, or use files.read."""
         _check_range(start_line, None, columns, start_row)
         return Search(
             "view_diff",
@@ -237,6 +241,7 @@ def _check_range(
 def _renderer(
     attach: Callable[[bytes], str] | None,
     require_images: Callable[[], None] | None,
+    tool: str,
 ) -> str:
     """The renderer to run, checked before any work that needs it."""
     if attach is None:
@@ -247,9 +252,16 @@ def _renderer(
         str(RENDERER) if os.access(RENDERER, os.X_OK) else shutil.which("albedo-render")
     )
     if renderer is None:
+        fallback = (
+            "review the diff as text with run('git', 'diff') or jj diff, or "
+            "use files.read"
+            if tool == "view_diff"
+            else "use files.read for the text"
+        )
         raise RuntimeError(
-            "albedo-render is not built; run native/render/install.sh, "
-            "or use files.read for the text"
+            "albedo-render is not built or not on PATH; "
+            f"{fallback}. Remote kernels carry only the Python bundle, "
+            "so install albedo-render on a local kernel or fall back to text"
         )
     return renderer
 
