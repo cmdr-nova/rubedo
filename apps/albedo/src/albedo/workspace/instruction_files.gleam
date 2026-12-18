@@ -18,6 +18,7 @@ import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/set
 import gleam/string
 
 pub type Selection {
@@ -425,6 +426,26 @@ fn discover(
       )
   }
   list.append(project, global)
+  |> keep_one_of_each_path(global)
+}
+
+/// A workspace that is also the home directory finds every file in .agents and
+/// .albedo twice, once as a project file and once as a global one, and the
+/// model would read the same instructions twice. The global occurrence is the
+/// one kept: the file is in the home directory, and ~/.agents/rules.md is what
+/// it is called there, in the section a reader looks for it in.
+fn keep_one_of_each_path(
+  candidates: List(Candidate),
+  preferred: List(Candidate),
+) -> List(Candidate) {
+  let paths = set.from_list(list.map(preferred, fn(file) { file.path }))
+  candidates
+  |> list.filter(fn(candidate) {
+    case set.contains(paths, candidate.path) {
+      True -> list.contains(preferred, candidate)
+      False -> True
+    }
+  })
 }
 
 /// Instructions shipped with albedo live in priv/instructions and rank last.

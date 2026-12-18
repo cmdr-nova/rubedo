@@ -341,6 +341,34 @@ pub fn preferences_are_read_only_when_a_file_is_discovered_test() -> Nil {
     == Error("broken preferences")
 }
 
+/// A workspace that is also the home directory, as an agent with its own
+/// machine has: every file in .agents and .albedo is discovered twice, once
+/// as a project file and once as a global one, and the model would be given
+/// the same instructions twice.
+pub fn a_workspace_that_is_the_home_directory_reads_each_file_once_test() -> Nil {
+  let entries = [
+    Entry(1, "a.md", Text, True),
+    Entry(2, "z.md", Text, True),
+  ]
+  use _workspace, home <- with_tree(Layout(entries, True))
+  list.each(entries, fn(entry) {
+    let path = case entry.location {
+      1 -> home <> "/.agents"
+      _ -> home <> "/.albedo"
+    }
+    write(path <> "/" <> entry.name, <<marker(entry):utf8>>)
+  })
+  let assert Ok(#(text, _)) =
+    instruction_files.load_with(Ok(home), home, fn() {
+      Ok(capabilities.scoped(empty_config(), dict.new()))
+    })
+  list.each(entries, fn(entry) { assert count(text, marker(entry)) == 1 })
+  // Kept as the home-directory file it is, not as a project one.
+  assert string.contains(text, "~/.agents/a.md")
+  assert string.contains(text, "~/.albedo/z.md")
+  assert !string.contains(text, "### .agents/a.md")
+}
+
 // --- The documented rules ---
 
 /// The files the contract loads as instructions, in load order: the root
