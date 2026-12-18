@@ -210,20 +210,26 @@ func (m *Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m.handleAgentAsked(msg)
 	case providerSavedMsg:
 		return m.handleProviderSaved(msg)
-	case tea.KeyPressMsg:
-		if next, cmd, handled := m.handleKeyPress(msg); handled {
-			return next, cmd
-		}
-	case pickSelectMsg:
-		if next, cmd, handled := m.handlePickerSelect(msg); handled {
-			return next, cmd
-		}
-	case pickCancelMsg:
-		if next, cmd, handled := m.handlePickerCancel(); handled {
+	case tea.KeyPressMsg, pickSelectMsg, pickCancelMsg:
+		if next, cmd, handled := m.handleInput(msg); handled {
 			return next, cmd
 		}
 	}
 	return m.handleFallback(msg)
+}
+
+// handleInput routes a key press or a picker's answer; unhandled ones fall
+// back to the focused field.
+func (m *Model) handleInput(msg tea.Msg) (Model, tea.Cmd, bool) {
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		return m.handleKeyPress(msg)
+	case pickSelectMsg:
+		return m.handlePickerSelect(msg)
+	case pickCancelMsg:
+		return m.handlePickerCancel()
+	}
+	return *m, nil, false
 }
 
 func (m *Model) handleSignInPoll(msg signInPollMsg) (Model, tea.Cmd) {
