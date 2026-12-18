@@ -532,7 +532,7 @@ pub fn parent_message_after_result_does_not_owe_a_reply_test() -> Nil {
       [
         held(h.python("c1", "await mail.submit('parent', 'done')"), reached),
         h.python("c2", "await end_turn('ack received')"),
-        h.text("standing by"),
+        held(h.text("standing by"), reached),
       ],
       agents_extensions(),
     )
@@ -548,7 +548,7 @@ pub fn parent_message_after_result_does_not_owe_a_reply_test() -> Nil {
       mail_value.Message,
       "thanks, stand by",
     )
-  h.idle(harness, 20_000)
+  idle_after_first_reply(harness, reached)
   let seen =
     list.map(h.transcript(harness), h.describe)
     |> string.join("\n")
