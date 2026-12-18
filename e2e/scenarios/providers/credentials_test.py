@@ -9,7 +9,6 @@ moved key proving itself in the request the provider receives.
 
 import json
 import stat
-import time
 from pathlib import Path
 from typing import Any
 
@@ -82,15 +81,20 @@ def saved_key(app: Albedo) -> dict[str, Any]:
     return next(value for value in accounts if value["apiKey"] == "fixture-key")
 
 
+# A limit that ends in 2100, recorded a day before: like a 429 a moment ago, it
+# is not over and not yet due for a probe, without reading the clock.
+LIMITED_UNTIL = 4_102_444_800_000
+LIMITED_AT = LIMITED_UNTIL - 86_400_000
+
+
 def mark_limited(app: Albedo) -> None:
     """Record a limit on the fixture key as a 429 a moment ago would."""
     creds = json.loads((app.home / "creds.json").read_text())
     accounts = creds["accounts"]["openai"]
     accounts = accounts if isinstance(accounts, list) else [accounts]
-    now = int(time.time() * 1000)
     for value in accounts:
         if value["apiKey"] == "fixture-key":
-            value.update(limitedUntil=now + 86_400_000, limitedAt=now)
+            value.update(limitedUntil=LIMITED_UNTIL, limitedAt=LIMITED_AT)
     (app.home / "creds.json").write_text(json.dumps(creds))
 
 
