@@ -24,6 +24,7 @@ is unchanged.
 | searxng.svg     | Lobe Icons `searxng`                                                            |
 | discord.svg     | Simple Icons `discord` (CC0)                                                    |
 | compatible.svg  | drawn for albedo (a plug, for any OpenAI-compatible endpoint); not a brand mark |
+| acp.svg         | drawn for albedo (a terminal frame, for generic ACP agents); not a brand mark   |
 
 Simple Icons: https://simpleicons.org (`simple-icons`), CC0 1.0.
 

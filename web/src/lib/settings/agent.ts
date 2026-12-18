@@ -1,19 +1,19 @@
-import type { ProviderSettings, ProviderSettingsPatch } from '../api';
+import type { ProviderSettings, ProviderSettingsPatch } from "../api";
 
 // A setup whose turns an external agent runs (the `acp` extension): how its
 // form reads and writes the profile's `agent`. The daemon validates all of
 // it; this only turns what a person types into the patch and back. It
 // mirrors the TUI's form (cli/internal/tui/login_agent.go).
 
-export type Agent = NonNullable<ProviderSettings['profiles'][string]['agent']>;
+export type Agent = NonNullable<ProviderSettings["profiles"][string]["agent"]>;
 export type AgentChange = NonNullable<
-  NonNullable<NonNullable<ProviderSettingsPatch['profiles']>[string]>['agent']
+  NonNullable<NonNullable<ProviderSettingsPatch["profiles"]>[string]>["agent"]
 >;
 
 /** The form's fields, each as the text a person edits. */
 export type AgentDraft = {
   command: string;
-  flavor: '' | 'antigravity';
+  flavor: "" | "antigravity";
   /** One `KEY=value` or `KEY=$VAR` per line. */
   environment: string;
   fallback: string;
@@ -23,35 +23,39 @@ export type AgentDraft = {
 export const agentSignIn =
   "The agent keeps its own sign-in, and Albedo keeps no key or account for it. Continuing asks the agent which models it has. One that is not signed in opens its sign-in in a browser on the daemon's machine.";
 
+/** What saving a setup that already exists does: it asks the agent nothing. */
+export const agentEditing =
+  "The agent keeps its own sign-in. Saving changes how it starts and asks it nothing.";
+
 const variableName = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 const quote = (arg: string) =>
-  arg !== '' && !/[\s'"\\]/.test(arg)
+  arg !== "" && !/[\s'"\\]/.test(arg)
     ? arg
     : `'${arg.replaceAll("'", `'\\''`)}'`;
 
 /** A command line split on spaces, honouring quotes and backslashes, without a shell. */
 export function splitCommand(line: string): string[] | null {
   const args: string[] = [];
-  let current = '';
+  let current = "";
   let inArg = false;
-  let quoted = '';
+  let quoted = "";
   let escaped = false;
   for (const char of line) {
     if (escaped) {
       current += char;
       escaped = false;
-    } else if (char === '\\' && quoted !== "'") {
+    } else if (char === "\\" && quoted !== "'") {
       escaped = inArg = true;
     } else if (quoted) {
-      if (char === quoted) quoted = '';
+      if (char === quoted) quoted = "";
       else current += char;
     } else if (char === "'" || char === '"') {
       quoted = char;
       inArg = true;
     } else if (/\s/.test(char)) {
       if (inArg) args.push(current);
-      current = '';
+      current = "";
       inArg = false;
     } else {
       current += char;
@@ -66,17 +70,17 @@ export function splitCommand(line: string): string[] | null {
 /** The form for `agent`: a saved one, or what a new setup starts from. */
 export function agentDraft(agent?: Partial<Agent> | null): AgentDraft {
   return {
-    command: (agent?.command ?? []).map(quote).join(' '),
-    flavor: agent?.flavor ?? '',
+    command: (agent?.command ?? []).map(quote).join(" "),
+    flavor: agent?.flavor ?? "",
     environment: Object.entries(agent?.environment ?? {})
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([name, value]) =>
-        value.source === 'env'
+        value.source === "env"
           ? `${name}=$${value.value}`
           : `${name}=${value.value}`,
       )
-      .join('\n'),
-    fallback: agent?.fallback ?? '',
+      .join("\n"),
+    fallback: agent?.fallback ?? "",
   };
 }
 
@@ -93,22 +97,22 @@ export function agentChange(
 ): AgentChange | string {
   const command = splitCommand(draft.command);
   if (!command?.length || !command[0].trim())
-    return 'Enter the command that starts the agent, such as agy acp.';
-  const environment: NonNullable<AgentChange['environment']> = {};
+    return "Enter the command that starts the agent, such as agy acp.";
+  const environment: NonNullable<AgentChange["environment"]> = {};
   for (const name of Object.keys(saved?.environment ?? {}))
     environment[name] = null;
-  for (const line of draft.environment.split('\n')) {
+  for (const line of draft.environment.split("\n")) {
     const entry = line.trim();
     if (!entry) continue;
-    const at = entry.indexOf('=');
-    const name = at < 0 ? '' : entry.slice(0, at).trim();
+    const at = entry.indexOf("=");
+    const name = at < 0 ? "" : entry.slice(0, at).trim();
     if (!variableName.test(name))
-      return 'Write the environment as KEY=value or KEY=$VAR, one per line.';
+      return "Write the environment as KEY=value or KEY=$VAR, one per line.";
     const value = entry.slice(at + 1);
     environment[name] =
-      value.startsWith('$') && variableName.test(value.slice(1))
-        ? { source: 'env', value: value.slice(1) }
-        : { source: 'literal', value };
+      value.startsWith("$") && variableName.test(value.slice(1))
+        ? { source: "env", value: value.slice(1) }
+        : { source: "literal", value };
   }
   return {
     command,
@@ -120,7 +124,7 @@ export function agentChange(
 
 /** The setups an agent setup may fall back to: every other one no agent runs. */
 export const fallbacksFor = (
-  profiles: ProviderSettings['profiles'],
+  profiles: ProviderSettings["profiles"],
   name: string,
 ): string[] =>
   Object.keys(profiles)

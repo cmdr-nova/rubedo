@@ -1816,21 +1816,31 @@ boundary.
 [`AccountsSettings.svelte`](../web/src/lib/settings/AccountsSettings.svelte)
 displays provider accounts grouped by service (Claude, ChatGPT, and Gemini
 first, then other sign-in services, then one API keys group). On first run, the
-list offers every model sign-in the browser supports plus a separate option for
-an API key or endpoint. Service names and model blurbs live in `services` in
+list offers every model sign-in the browser supports and Antigravity, then
+smaller choices for another ACP agent, an API key or endpoint, and an MCP
+server. Service names and model blurbs live in `services` in
 [`providers.ts`](../web/src/lib/settings/providers.ts). Profiles, setups,
 endpoints, and protocols stay under **Advanced**, which reuses
 [`ProviderCard.svelte`](../web/src/lib/settings/ProviderCard.svelte) and
 [`ConnectProvider.svelte`](../web/src/lib/settings/ConnectProvider.svelte). Do
 not show profile or provider wording outside **Advanced**.
 
-**Coding agent**, beside the services not yet connected, opens the same wizard
-with only the [external agents](acp-client.md) a setup can start (`agentForms`
-in `providers.ts`). An agent option replaces the key step with
-[`AgentForm.svelte`](../web/src/lib/settings/AgentForm.svelte), which asks for
-the command, the kind of agent, the environment and the fallback. Under
-**Advanced** a setup with an agent shows the form in place of its accounts, key
-and endpoint.
+**ACP agents** is a group of its own beside the services. It lists each setup
+an [external agent](acp-client.md) runs, with its model and command, and edits
+or removes it in place. Antigravity (`agy acp`, shown with the Gemini mark) and
+**Other ACP agent** (`agentForms` in `providers.ts`) open the same wizard on
+that option directly (`startOption` on `ConnectProvider`). An agent option
+replaces the key step with
+[`AgentForm.svelte`](../web/src/lib/settings/AgentForm.svelte). In the wizard
+(`compact`) Antigravity shows its command and one button, and the command,
+kind of agent, environment and fallback wait behind a disclosure; another agent
+asks for its command first. Under **Advanced** a setup with an agent shows the
+form in place of its accounts, key and endpoint.
+
+**MCP servers** ([`McpServersSection.svelte`](../web/src/lib/settings/McpServersSection.svelte))
+lists the configured servers in the same page through the store the MCP page
+uses (`mcp.svelte.ts`), so both stay in step, and adds one with the same
+[`McpServerForm.svelte`](../web/src/lib/settings/McpServerForm.svelte).
 
 **continue** has the daemon [ask the agent](models.md#asking-the-agent) for its
 models (`ConnectFlow.toModel` in
@@ -1841,14 +1851,16 @@ model step's list with the agent's models under the agent's names. An agent that
 could not be asked puts the form back with the daemon's reason. **back**,
 choosing another provider and closing the wizard each start a new attempt, which
 gives a running enquiry up with `DELETE` and drops its late reply.
-[`connect.test.mjs`](../web/scripts/tests/settings/connect.test.mjs) verifies both.
+[`connect.test.mjs`](../web/scripts/tests/settings/connect.test.mjs) verifies
+both.
 
 [`agent.ts`](../web/src/lib/settings/agent.ts) turns the form into the
 [`agent` patch](settings.md#agent-launch-on-a-profile) and back: it splits the
 command without a shell, reads `KEY=$VAR` as a reference, and clears a saved
 variable the form no longer names. The patch names neither `mode` nor `models`,
 so a save keeps what a person wrote of them by hand.
-[`agent.test.mjs`](../web/scripts/tests/settings/agent.test.mjs) verifies those rules.
+[`agent.test.mjs`](../web/scripts/tests/settings/agent.test.mjs) verifies those
+rules.
 
 Rotation is configured per service in the UI, while the daemon stores it per
 profile. [`accounts.ts`](../web/src/lib/settings/accounts.ts) owns the mapping,

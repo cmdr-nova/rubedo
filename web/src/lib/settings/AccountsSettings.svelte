@@ -17,7 +17,16 @@
     type ProviderSettingsPatch,
   } from '../api';
   import MenuButton from '../MenuButton.svelte';
+  import { modelName } from '../ui/modelEffort';
+  import AgentForm from './AgentForm.svelte';
+  import {
+    agentChange,
+    agentDraft,
+    fallbacksFor,
+    type AgentDraft,
+  } from './agent';
   import ConnectProvider from './ConnectProvider.svelte';
+  import McpServersSection from './McpServersSection.svelte';
   import ProviderCard from './ProviderCard.svelte';
   import ProviderIcon, { iconFor } from './ProviderIcon.svelte';
   import SignInRow from './SignInRow.svelte';
@@ -34,16 +43,19 @@
     status,
     type Rotation,
   } from './accounts';
-  import { generic, providerLabel, services } from './providers';
+  import { agentForms, generic, providerLabel, services } from './providers';
 
-  // Accounts, grouped by the service they sign in to, then one group for API
-  // keys. Rotation is shown and set per service (accounts.ts maps it onto
+  // Accounts, grouped by the service they sign in to, then the ACP agents, API
+  // keys and MCP servers. Rotation is shown and set per service (accounts.ts maps it onto
   // the daemon's profiles); profiles themselves, endpoints and protocols stay
   // under Advanced as the per-provider cards. The page owns the providers
   // settings group and its validator: every change is one conditional patch,
   // applied in order, and a change made elsewhere (412) reloads instead of
   // overwriting.
-  let { active = true }: { active?: boolean } = $props();
+  let {
+    active = true,
+    onopen,
+  }: { active?: boolean; onopen?: (section: string) => void } = $props();
 
   let base = $state.raw<{ etag: string; value: ProviderSettings } | null>(null);
   let auth = $state.raw<Auth | null>(null);
@@ -59,12 +71,20 @@
   /** The key/endpoint wizard: in the API keys group, or under Advanced with sign-ins too. */
   let connecting = $state<{
     where: 'keys' | 'agents' | 'advanced';
+    option?: string | null;
     preset: {
       extension: string;
       account: string;
       endpoint?: string | null;
     } | null;
   } | null>(null);
+  let editingAgent = $state<{
+    name: string;
+    draft: AgentDraft;
+    model: string;
+  } | null>(null);
+  let removingAgent = $state<string | null>(null);
+  let addMcp = $state(false);
   let menus = $state<Record<string, boolean>>({});
   let confirming = $state<string | null>(null);
   let renaming = $state<{ id: string; value: string } | null>(null);
@@ -217,6 +237,24 @@
       )
       .sort(),
   );
+  const agentSetups = $derived(
+    Object.keys(profiles)
+      .filter((name) => !!profiles[name].agent)
+      .sort(),
+  );
+  const hasAntigravity = $derived(
+    agentSetups.some((name) => profiles[name].agent?.flavor === 'antigravity'),
+  );
+  // The group's mark is Gemini's while every agent in it is Antigravity.
+  const agentMark = $derived(
+    agentSetups.length &&
+      agentSetups.every((name) => profiles[name].agent?.flavor === 'antigravity')
+      ? 'antigravity'
+      : 'acp',
+  );
+  const showAgents = $derived(
+    !!agentSetups.length || connecting?.where === 'agents',
+  );
   const showKeys = $derived(
     !!keys.length || !!keyedSetups.length || connecting?.where === 'keys',
   );
@@ -226,8 +264,10 @@
       !accounts.some((account) => account.kind !== 'service') &&
       !Object.keys(profiles).length &&
       !adding &&
-      !connecting,
+      !connecting &&
+      !addMcp,
   );
+  const antigravity = agentForms.find((option) => option.id === 'agy')!;
   const blurb = (extension: string) =>
     services.find((service) => service.extension === extension)?.blurb ??
     loginFor(extension)?.detail ??
@@ -296,6 +336,8 @@
 
   function optionLabel(name: string): string {
     const profile = profiles[name];
+    if (profile.agent?.flavor === 'antigravity')
+      return `Antigravity · ${profile.model}`;
     const siblings = Object.values(profiles).filter(
       (other) => other.extension === profile.extension,
     ).length;
@@ -325,6 +367,52 @@
     const extension = profiles[name].extension;
     advancedOpen = true;
     if (!opened.get(extension)) toggle(extension);
+  }
+
+  function startEditAgent(name: string) {
+    const profile = profiles[name];
+    if (!profile?.agent) return;
+    removingAgent = null;
+    editingAgent = {
+      name,
+      draft: agentDraft(profile.agent),
+      model: profile.model,
+    };
+  }
+
+  async function saveAgentEdit() {
+    if (!editingAgent) return;
+    const { name, draft, model } = editingAgent;
+    const change = agentChange(draft);
+    if (typeof change === 'string') {
+      problem = change;
+      return;
+    }
+    if (!model.trim()) {
+      problem = 'enter a starting model';
+      return;
+    }
+    busy = true;
+    const ok = await save({
+      profiles: { [name]: { agent: change, model: model.trim() } },
+    });
+    busy = false;
+    if (ok) editingAgent = null;
+  }
+
+  async function removeAgentSetup(name: string) {
+    busy = true;
+    const ok = await save({
+      profiles: { [name]: null },
+      ...(base?.value.default_profile === name
+        ? { default_profile: null }
+        : {}),
+    });
+    busy = false;
+    if (ok) {
+      removingAgent = null;
+      if (editingAgent?.name === name) editingAgent = null;
+    }
   }
 </script>
 
@@ -543,26 +631,48 @@
   {:else if firstRun}
     <div class="first">
       <h3>connect a provider</h3>
-      {#if unconnected.length}
-        <div class="big">
-          {#each unconnected as extension (extension)}
-            {@const label = serviceLabel(extension)}
-            <button onclick={() => (adding = { extension })}>
-              <ProviderIcon name={iconFor({ extension })} {label} size={22} />
-              <span class="text">
-                <strong>{label}</strong>
-                {#if blurb(extension)}<span>{blurb(extension)}</span>{/if}
-              </span>
-            </button>
-          {/each}
-        </div>
-      {/if}
-      <button
-        class="link"
-        onclick={() => (connecting = { where: 'keys', preset: null })}
-      >
-        add an API key or endpoint
-      </button>
+      <div class="big">
+        {#each unconnected as extension (extension)}
+          {@const label = serviceLabel(extension)}
+          <button onclick={() => (adding = { extension })}>
+            <ProviderIcon name={iconFor({ extension })} {label} size={22} />
+            <span class="text">
+              <strong>{label}</strong>
+              {#if blurb(extension)}<span>{blurb(extension)}</span>{/if}
+            </span>
+          </button>
+        {/each}
+        <button
+          onclick={() =>
+            (connecting = { where: 'agents', option: 'agy', preset: null })}
+        >
+          <ProviderIcon
+            name="antigravity"
+            label={antigravity.label}
+            size={22}
+          />
+          <span class="text">
+            <strong>{antigravity.label}</strong>
+            <span>{antigravity.detail}</span>
+          </span>
+        </button>
+      </div>
+      <div class="first-more">
+        <button
+          onclick={() =>
+            (connecting = { where: 'agents', option: 'acp', preset: null })}
+        >
+          <ProviderIcon name="acp" label="Other ACP agent" size={14} bare />
+          other ACP agent
+        </button>
+        <button onclick={() => (connecting = { where: 'keys', preset: null })}>
+          {@render keyMark()} API key or endpoint
+        </button>
+        <button onclick={() => (addMcp = true)}>
+          <ProviderIcon name="mcp" label="MCP servers" size={14} bare />
+          add an MCP server
+        </button>
+      </div>
     </div>
   {:else}
     {#each groups as extension (extension)}
@@ -651,6 +761,179 @@
       </section>
     {/each}
 
+    {#if showAgents}
+      <section class="service" aria-label="ACP agents">
+        <header class="head">
+          <ProviderIcon name={agentMark} label="ACP agents" size={18} />
+          <div class="title">
+            <h3>ACP agents</h3>
+            <p class="blurb">
+              Coding agents such as Antigravity, with their own sign-in and
+              models
+            </p>
+          </div>
+        </header>
+        {#if agentSetups.length}
+          <ol class="accounts">
+            {#each agentSetups as name (name)}
+              {@const profile = profiles[name]}
+              {@const agent = profile.agent!}
+              {@const isAntigravity = agent.flavor === 'antigravity'}
+              {@const title =
+                isAntigravity && name === 'agy' ? 'Antigravity' : name}
+              {@const isDefault = base.value.default_profile === name}
+              <li class="account" aria-label={title}>
+                <div class="line">
+                  <ProviderIcon
+                    name={iconFor({ extension: 'acp', flavor: agent.flavor })}
+                    label={title}
+                    size={16}
+                    bare
+                  />
+                  <span class="who">
+                    <strong>{title}</strong>
+                    {#if isAntigravity && name !== 'agy'}<span class="tag">
+                        Antigravity
+                      </span>{/if}
+                    {#if isDefault}<span class="tag accent">default</span>{/if}
+                    <span class="tag">{modelName({ id: profile.model })}</span>
+                    {#if agent.command.length}<code>
+                        {agent.command.join(' ')}
+                      </code>{/if}
+                  </span>
+                  <span class="actions">
+                    <button
+                      class="small"
+                      disabled={busy}
+                      onclick={() =>
+                        editingAgent?.name === name
+                          ? (editingAgent = null)
+                          : startEditAgent(name)}
+                    >
+                      {editingAgent?.name === name ? 'close' : 'edit'}
+                    </button>
+                    <button
+                      class="small"
+                      disabled={busy}
+                      onclick={() => {
+                        editingAgent = null;
+                        removingAgent = removingAgent === name ? null : name;
+                      }}
+                    >
+                      remove
+                    </button>
+                  </span>
+                </div>
+                {#if editingAgent?.name === name}
+                  <form
+                    class="agent-edit"
+                    onsubmit={(event) => {
+                      event.preventDefault();
+                      saveAgentEdit();
+                    }}
+                  >
+                    <label>
+                      <span>starting model</span>
+                      <input
+                        bind:value={editingAgent.model}
+                        spellcheck="false"
+                        required
+                      />
+                    </label>
+                    <AgentForm
+                      bind:draft={editingAgent.draft}
+                      fallbacks={fallbacksFor(profiles, name)}
+                      editing
+                    />
+                    <div class="actions">
+                      <button class="primary" type="submit" disabled={busy}>
+                        save changes
+                      </button>
+                      <button
+                        type="button"
+                        onclick={() => (editingAgent = null)}
+                      >
+                        cancel
+                      </button>
+                    </div>
+                  </form>
+                {:else if removingAgent === name}
+                  <div
+                    class="confirm"
+                    role="group"
+                    aria-label="Confirm removing ACP agent"
+                  >
+                    <p>
+                      <strong>Remove {title}?</strong> Sessions keep their history.
+                    </p>
+                    <div class="actions">
+                      <button
+                        class="danger-fill"
+                        disabled={busy}
+                        onclick={() => removeAgentSetup(name)}
+                      >
+                        remove
+                      </button>
+                      <button onclick={() => (removingAgent = null)}>
+                        keep
+                      </button>
+                    </div>
+                  </div>
+                {/if}
+              </li>
+            {/each}
+          </ol>
+        {/if}
+        {#if connecting?.where === 'agents'}
+          {#key connecting.option ?? 'choose'}
+            <ConnectProvider
+              providers={auth.providers}
+              settings={base.value}
+              {save}
+              {reloadAuth}
+              agentsOnly
+              startOption={connecting.option ?? null}
+              preset={null}
+              onclose={() => (connecting = null)}
+            />
+          {/key}
+        {:else}
+          <div class="actions">
+            {#if !hasAntigravity}
+              <button
+                class="add"
+                onclick={() =>
+                  (connecting = {
+                    where: 'agents',
+                    option: 'agy',
+                    preset: null,
+                  })}
+              >
+                <ProviderIcon
+                  name="antigravity"
+                  label="Antigravity"
+                  size={14}
+                  bare
+                />
+                add Antigravity
+              </button>
+            {/if}
+            <button
+              class="add"
+              onclick={() =>
+                (connecting = {
+                  where: 'agents',
+                  option: hasAntigravity ? null : 'acp',
+                  preset: null,
+                })}
+            >
+              + add {agentSetups.length ? 'another' : 'an'} ACP agent
+            </button>
+          </div>
+        {/if}
+      </section>
+    {/if}
+
     {#if showKeys}
       <section class="service" aria-label="API keys">
         <header class="head">
@@ -711,8 +994,14 @@
       </section>
     {/if}
 
-    <!-- Always shown: a coding agent can be set up whatever is connected. -->
-    {#if base && auth}
+    <McpServersSection
+      {active}
+      startAdding={addMcp}
+      {onopen}
+      onaddclose={() => (addMcp = false)}
+    />
+
+    {#if unconnected.length || !showKeys || !showAgents}
       <section class="more" aria-label="Not connected">
         <h4>not connected</h4>
         <div class="actions">
@@ -729,28 +1018,33 @@
               />
               {serviceLabel(extension)}
             </button>{/each}
+          {#if !showAgents}
+            <button
+              onclick={() =>
+                (connecting = { where: 'agents', option: 'agy', preset: null })}
+            >
+              <ProviderIcon
+                name="antigravity"
+                label="Antigravity"
+                size={14}
+                bare
+              />
+              Antigravity
+            </button>
+            <button
+              onclick={() =>
+                (connecting = { where: 'agents', option: 'acp', preset: null })}
+            >
+              <ProviderIcon name="acp" label="Other ACP agent" size={14} bare />
+              other ACP agent
+            </button>
+          {/if}
           {#if !showKeys}<button
               onclick={() => (connecting = { where: 'keys', preset: null })}
             >
               {@render keyMark()} API key
             </button>{/if}
-          <button
-            onclick={() => (connecting = { where: 'agents', preset: null })}
-          >
-            Coding agent
-          </button>
         </div>
-        {#if connecting?.where === 'agents'}
-          <ConnectProvider
-            providers={auth.providers}
-            settings={base.value}
-            {save}
-            {reloadAuth}
-            agentsOnly
-            preset={null}
-            onclose={() => (connecting = null)}
-          />
-        {/if}
       </section>
     {/if}
 
@@ -1025,6 +1319,29 @@
     color: var(--muted);
     font-size: calc(var(--type-xs) * var(--ui-scale));
   }
+  .tag.accent {
+    background: var(--open-tint);
+    color: var(--accent);
+    font-weight: var(--weight-strong);
+  }
+  .agent-edit {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--selected);
+    border-radius: 8px;
+    background: color-mix(in oklab, var(--field) 45%, var(--surface));
+  }
+  .agent-edit > label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .agent-edit > label > span {
+    color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+  }
   .state {
     flex: none;
     color: var(--muted);
@@ -1067,6 +1384,7 @@
   }
   .add {
     align-self: flex-start;
+    gap: 6px;
     border-style: dashed;
     background: none;
     color: var(--muted);
@@ -1096,6 +1414,21 @@
   }
   .first h3 {
     font-size: calc(var(--type-lg) * var(--ui-scale));
+  }
+  .first-more {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-top: 4px;
+  }
+  .first-more button {
+    gap: 7px;
+    color: var(--muted);
+    background: none;
+  }
+  .first-more button:hover {
+    color: var(--text);
+    border-color: var(--accent);
   }
   .big {
     display: grid;

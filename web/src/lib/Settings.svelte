@@ -510,7 +510,7 @@
       {/if}
       {#if visited.includes('accounts')}
         <section hidden={selected !== 'accounts'} aria-label="providers">
-          <AccountsSettings active={selected === 'accounts'} />
+          <AccountsSettings active={selected === 'accounts'} onopen={choose} />
         </section>
       {/if}
       {#each contributed as pane (pane.id)}

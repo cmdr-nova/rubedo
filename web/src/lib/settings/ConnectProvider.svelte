@@ -25,6 +25,7 @@
     reloadAuth,
     onclose,
     preset,
+    startOption = null,
     keysOnly = false,
     agentsOnly = false,
   }: {
@@ -38,6 +39,8 @@
       account: string;
       endpoint?: string | null;
     } | null;
+    /** Option id to open directly on (e.g. 'agy' for Antigravity), skipping the chooser. */
+    startOption?: string | null;
     /** Only keys and endpoints: the accounts page signs in on its own rows. */
     keysOnly?: boolean;
     /** Only the external agents a setup can start. */
@@ -55,12 +58,24 @@
   );
   onDestroy(() => flow.close());
 
+  let directStarted = $state(false);
   $effect.pre(() => {
     if (preset && flow.step === 'choose' && !flow.option) {
       const found =
         options.find((item) => item.login === preset.extension) ??
         options.find((item) => item.extension === preset.extension);
       if (found) flow.preset(found, preset.account, preset.endpoint);
+    } else if (
+      startOption &&
+      !directStarted &&
+      flow.step === 'choose' &&
+      !flow.option
+    ) {
+      const found = options.find((item) => item.id === startOption);
+      if (found) {
+        directStarted = true;
+        flow.choose(found);
+      }
     }
   });
 
@@ -134,15 +149,28 @@
 
 <section class="connect" aria-label="Connect a provider">
   <div class="head">
-    <h3>
-      {flow.step === 'choose'
-        ? keysOnly
-          ? 'add an API key or endpoint'
-          : agentsOnly
-            ? 'set up a coding agent'
-            : 'connect a provider'
-        : `connect ${flow.option ? flow.option.label : ''}`}
-    </h3>
+    <div class="head-title">
+      {#if flow.option}
+        <ProviderIcon
+          name={iconFor({
+            option: flow.option.id,
+            extension: flow.option.extension,
+            flavor: flow.option.agent?.flavor,
+          })}
+          label={flow.option.label}
+          size={18}
+        />
+      {/if}
+      <h3>
+        {flow.step === 'choose'
+          ? keysOnly
+            ? 'add an API key or endpoint'
+            : agentsOnly
+              ? 'add an ACP agent'
+              : 'connect a provider'
+          : `connect ${flow.option ? flow.option.label : ''}`}
+      </h3>
+    </div>
     <button onclick={onclose}>cancel</button>
   </div>
   {#if flow.problem}<p class="bad" role="alert">{flow.problem}</p>{/if}
@@ -181,10 +209,18 @@
         <AgentForm
           bind:draft={flow.agent}
           fallbacks={fallbacksFor(settings.profiles, '')}
+          compact
+          presetCommand={!!flow.option.agent?.command.length}
         />
         <div class="actions">
-          <button class="primary" type="submit">continue</button>
-          <button type="button" onclick={() => flow.back()}>back</button>
+          <button class="primary" type="submit">
+            {flow.option.agent?.command.length
+              ? `connect ${flow.option.label}`
+              : 'continue'}
+          </button>
+          {#if !directStarted}<button type="button" onclick={() => flow.back()}>
+              back
+            </button>{/if}
         </div>
       </form>
     {:else}
@@ -378,6 +414,12 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+  }
+  .head-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
   }
   h3 {
     margin: 0;

@@ -22,12 +22,14 @@
     server,
     pinned,
     editing,
+    flat = false,
     onedit,
     oneditclose,
   }: {
     server: McpServer;
     pinned: boolean;
     editing: boolean;
+    flat?: boolean;
     onedit: () => void;
     oneditclose: () => void;
   } = $props();
@@ -124,6 +126,7 @@
 
 <li
   class="row"
+  class:flat
   class:attention={t === 'attention'}
   class:off={!server.enabled}
   class:open
@@ -397,6 +400,19 @@
   }
   .row.attention {
     border-color: color-mix(in oklab, var(--danger) 55%, var(--selected));
+  }
+  .row.flat {
+    border: 0;
+    border-top: 1px solid var(--selected);
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .row.flat:first-child {
+    border-top: 0;
+  }
+  .row.flat .head {
+    padding-left: 0;
+    padding-right: 0;
   }
   .head {
     display: flex;

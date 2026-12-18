@@ -45,6 +45,8 @@
     'opencode-zen': 'opencode',
     'mistral-key': 'mistral',
     openai: 'compatible',
+    agy: 'antigravity',
+    acp: 'acp',
   };
   const byHost: [RegExp, string][] = [
     [/openrouter\.ai$/, 'openrouter'],
@@ -64,7 +66,9 @@
     extension?: string;
     option?: string;
     endpoint?: string | null;
+    flavor?: string | null;
   }): string {
+    if (key.flavor === 'antigravity') return 'antigravity';
     if (key.option !== undefined && Object.hasOwn(byOption, key.option))
       return byOption[key.option];
     if (key.option?.startsWith('login:')) {

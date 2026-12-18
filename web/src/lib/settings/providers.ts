@@ -53,7 +53,7 @@ const labels: Record<string, string> = {
   vertex: 'Google Vertex AI',
   'github-copilot': 'GitHub Copilot',
   'google-ai-studio': 'Google AI Studio',
-  acp: 'Coding agent',
+  acp: 'ACP agent',
 };
 
 export const providerLabel = (extension: string, declared?: string) =>
@@ -208,11 +208,11 @@ const keyForms: ConnectOption[] = [
  * The external agents a setup can start. Each is asked for its own models
  * once its form is confirmed, so none are listed here.
  */
-const agentForms: ConnectOption[] = [
+export const agentForms: ConnectOption[] = [
   {
     id: 'agy',
-    label: 'Antigravity CLI',
-    detail: 'agy runs the turns · its own sign-in and models',
+    label: 'Antigravity',
+    detail: 'Gemini, Claude · via ACP',
     extension: 'acp',
     name: 'agy',
     protocol: 'responses',
@@ -220,8 +220,8 @@ const agentForms: ConnectOption[] = [
   },
   {
     id: 'acp',
-    label: 'ACP agent',
-    detail: 'any agent that speaks the Agent Client Protocol',
+    label: 'Other ACP agent',
+    detail: 'any CLI that speaks the Agent Client Protocol',
     extension: 'acp',
     name: 'agent',
     protocol: 'responses',

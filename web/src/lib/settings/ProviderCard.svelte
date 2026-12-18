@@ -558,6 +558,7 @@
                   <AgentForm
                     bind:draft={agents[name]}
                     fallbacks={fallbacksFor(settings.profiles, name)}
+                    editing
                   />
                   <div class="actions"><button type="submit">save</button></div>
                 </form>
