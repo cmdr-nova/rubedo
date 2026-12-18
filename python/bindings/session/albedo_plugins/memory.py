@@ -9,10 +9,36 @@ import re
 import time
 from collections.abc import Callable
 from contextlib import closing
+from typing import Self
 lazy import sqlite3  # only search needs it; not worth every kernel's boot
 
 from albedo_api import PythonApi, Text
 from albedo_file_values import Rows
+
+
+class MemoryText(Text):
+    """Memory text with the revision it was read at, and whether the read was
+    capped. A capped read has no revision to save back with; a write result is
+    a path whose .revision and .previous name the new and replaced versions."""
+
+    __slots__ = ("revision", "previous", "truncated")
+    revision: str | None
+    previous: str | None
+    truncated: bool
+
+    def __new__(
+        cls,
+        text: str,
+        *,
+        revision: str | None = None,
+        previous: str | None = None,
+        truncated: bool = False,
+    ) -> Self:
+        value = super().__new__(cls, text)
+        value.revision = revision
+        value.previous = previous
+        value.truncated = truncated
+        return value
 
 
 class Memory:
@@ -25,20 +51,60 @@ class Memory:
             raise TypeError(f"expected str from {method}, got {type(reply).__name__}")
         return reply
 
-    def read(self, max_chars: int = 16000) -> Text:
-        if not 0 < max_chars <= 200_000:
-            raise ValueError("0 < max_chars <= 200000")
-        content = self._host_str("memory.read", {})
-        suffix = (
-            "\n[truncated; raise max_chars to read more]"
-            if len(content) > max_chars
-            else ""
-        )
-        return Text(content[:max_chars] + suffix)
+    def _host_dict(self, method: str, args: dict[str, object]) -> dict[str, object]:
+        reply = self._host(method, args)
+        if not isinstance(reply, dict):
+            raise TypeError(f"expected dict from {method}, got {type(reply).__name__}")
+        return reply
 
-    def save(self, text: str) -> Text:
-        """Atomically replace curated memory."""
-        return Text(self._host_str("memory.save", {"text": text}))
+    def _written(self, method: str, args: dict[str, object]) -> MemoryText:
+        reply = self._host_dict(method, args)
+        path, revision, previous = (
+            reply.get("path"),
+            reply.get("revision"),
+            reply.get("previous"),
+        )
+        if not isinstance(path, str) or not isinstance(revision, str):
+            raise TypeError(f"malformed {method} reply")
+        if not isinstance(previous, str):
+            raise TypeError(f"malformed {method} reply")
+        return MemoryText(path, revision=revision, previous=previous)
+
+    def read(self, max_chars: int = 16000) -> MemoryText:
+        """Read curated memory. `.revision` names the version to pass to
+        save()/edit(); it is None when the text was truncated."""
+        if not 0 < max_chars <= 1_100_000:
+            raise ValueError("0 < max_chars <= 1100000")
+        reply = self._host_dict("memory.read_versioned", {})
+        content = reply.get("text")
+        revision = reply.get("revision")
+        if not isinstance(content, str) or not isinstance(revision, str):
+            raise TypeError("malformed memory.read_versioned reply")
+        truncated = len(content) > max_chars
+        suffix = "\n[truncated; raise max_chars to read more]" if truncated else ""
+        return MemoryText(
+            content[:max_chars] + suffix,
+            revision=None if truncated else revision,
+            truncated=truncated,
+        )
+
+    def save(self, text: str, revision: str | None = None) -> MemoryText:
+        """Atomically replace curated memory. With `revision`, refuse when
+        memory changed since that read; the result names the new .revision
+        and the .previous one."""
+        return self._written(
+            "memory.save_checked", {"text": text, "revision": revision}
+        )
+
+    def edit(self, old: str, new: str, revision: str | None = None) -> MemoryText:
+        """Replace one unique occurrence of `old` with `new` in place."""
+        return self._written(
+            "memory.edit", {"old": old, "new": new, "revision": revision}
+        )
+
+    def restore(self, revision: str) -> MemoryText:
+        """Restore a kept memory revision atomically."""
+        return self._written("memory.restore", {"revision": revision})
 
     def append(self, text: str) -> Text:
         return Text(self._host_str("memory.append", {"text": text}))

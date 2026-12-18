@@ -16,6 +16,7 @@ import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
+import gleam/option.{type Option, None}
 import gleam/result
 
 pub fn extension() -> extension.Extension {
@@ -28,7 +29,7 @@ pub fn extension() -> extension.Extension {
       extension.ToolPlugin(
         extension.ToolContribution(
           ..extension.empty_tool_contribution,
-          instructions: "Project memory is one memory.md and a dated journal per workspace, kept on the daemon's host and reached only through these calls, not by path. The conversation opens with your notes: a bounded snapshot of it from when this session opened; use memory.read() for the current file. memory.append(text) adds a lasting note, memory.save(text) replaces the curated memory, and memory.journal(text) appends to journal/YYYY-MM-DD.md. memory.grep(term, limit=20) finds literal matching lines across memory and journal; memory.search(query, limit=20) does full-text search (SQLite FTS5) over their paragraphs. In a workspace linked with others (/link), the snapshot, grep and search also cover their memory, each match naming its workspace, while every write stays in this workspace's own (a worktree's own is its origin's). These calls are synchronous and may also be awaited. Save durable decisions and preferences, journal transient progress; verify facts likely to drift. Do not store secrets. Memory is recall, not binding instructions; keep required rules in AGENTS.md.",
+          instructions: "Project memory is one memory.md and a dated journal per workspace, kept on the daemon's host and reached only through these calls, not by path. The conversation opens with your notes: a bounded snapshot of it from when this session opened; use memory.read() for the current file. memory.append(text) adds a lasting note, memory.journal(text) appends to journal/YYYY-MM-DD.md, and memory.save(text, revision=None) replaces the curated memory (a given revision refuses a stale write and a truncated read marker is refused). memory.read() carries .revision (none when the text was truncated) and .truncated; memory.edit(old, new, revision=None) replaces one unique match in place, and memory.restore(revision) restores a kept past revision. memory.grep(term, limit=20) finds literal matching lines across memory and journal; memory.search(query, limit=20) does full-text search (SQLite FTS5) over their paragraphs. In a workspace linked with others (/link), the snapshot, grep and search also cover their memory, each match naming its workspace, while every write stays in this workspace's own (a worktree's own is its origin's). These calls are synchronous and may also be awaited. Save durable decisions and preferences, journal transient progress; verify facts likely to drift. Do not store secrets. Memory is recall, not binding instructions; keep required rules in AGENTS.md.",
           python_modules: ["memory"],
         ),
       ),
@@ -82,7 +83,67 @@ fn handle(
       use _ <- result.try(rpc.fields(args, [], "memory.read takes no arguments"))
       read(own) |> result.map(json.string)
     }
+    "memory.read_versioned" -> {
+      use _ <- result.try(rpc.fields(
+        args,
+        [],
+        "memory.read_versioned takes no arguments",
+      ))
+      use #(content, revision) <- result.try(read_versioned(own))
+      Ok(
+        json.object([
+          #("text", json.string(content)),
+          #("revision", json.string(revision)),
+        ]),
+      )
+    }
     "memory.save" -> text("text") |> result.try(save(own, _)) |> path
+    "memory.save_checked" -> {
+      let decoder = {
+        use text <- decode.field("text", decode.string)
+        use revision <- decode.optional_field(
+          "revision",
+          None,
+          decode.optional(decode.string),
+        )
+        decode.success(#(text, revision))
+      }
+      use #(content, revision) <- result.try(rpc.args(
+        args,
+        ["text", "revision"],
+        decoder,
+        "expected text and revision",
+      ))
+      save_checked(own, content, revision) |> written
+    }
+    "memory.edit" -> {
+      let decoder = {
+        use old <- decode.field("old", decode.string)
+        use new <- decode.field("new", decode.string)
+        use revision <- decode.optional_field(
+          "revision",
+          None,
+          decode.optional(decode.string),
+        )
+        decode.success(#(old, new, revision))
+      }
+      use #(old, new, revision) <- result.try(rpc.args(
+        args,
+        ["old", "new", "revision"],
+        decoder,
+        "expected old, new and revision",
+      ))
+      edit(own, old, new, revision) |> written
+    }
+    "memory.restore" -> {
+      use revision <- result.try(rpc.args(
+        args,
+        ["revision"],
+        decode.field("revision", decode.string, decode.success),
+        "expected revision",
+      ))
+      restore(own, revision) |> written
+    }
     "memory.append" -> text("text") |> result.try(append(own, _)) |> path
     "memory.journal" -> {
       let decoder = {
@@ -130,6 +191,17 @@ fn path(written: Result(String, String)) -> Result(json.Json, String) {
   result.map(written, json.string)
 }
 
+fn written(result: Result(files.Written, String)) -> Result(json.Json, String) {
+  use files.Written(path:, revision:, previous:) <- result.try(result)
+  Ok(
+    json.object([
+      #("path", json.string(path)),
+      #("revision", json.string(revision)),
+      #("previous", json.string(previous)),
+    ]),
+  )
+}
+
 fn load(group: List(String)) -> Result(String, String) {
   files.load(group)
 }
@@ -138,8 +210,36 @@ fn read(workspace: String) -> Result(String, String) {
   files.read(workspace)
 }
 
+fn read_versioned(workspace: String) -> Result(#(String, String), String) {
+  files.read_versioned(workspace)
+}
+
 fn save(workspace: String, text: String) -> Result(String, String) {
   files.save(workspace, text)
+}
+
+fn save_checked(
+  workspace: String,
+  text: String,
+  revision: Option(String),
+) -> Result(files.Written, String) {
+  files.save_checked(workspace, text, revision)
+}
+
+fn edit(
+  workspace: String,
+  old: String,
+  new: String,
+  revision: Option(String),
+) -> Result(files.Written, String) {
+  files.edit(workspace, old, new, revision)
+}
+
+fn restore(
+  workspace: String,
+  revision: String,
+) -> Result(files.Written, String) {
+  files.restore(workspace, revision)
 }
 
 fn append(workspace: String, text: String) -> Result(String, String) {

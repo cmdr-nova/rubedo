@@ -12,9 +12,21 @@ current workspace's origin.
   `ManagedPlugin`
 
 [`memory.py`](../../python/bindings/session/albedo_plugins/memory.py) exposes
-`memory.read`, `save`, `append`, `journal`, `grep`, and `search` (FTS5 over
-paragraphs). [`files.gleam`](src/albedo_ext_memory/files.gleam) owns file
-storage and snapshots.
+`memory.read`, `save`, `append`, `edit`, `restore`, `journal`, `grep`, and
+`search` (FTS5 over paragraphs).
+[`files.gleam`](src/albedo_ext_memory/files.gleam) owns file storage and
+snapshots.
+
+## Revisions
+
+Each write to `memory.md` keeps the content before and after it under
+`memories/.v2/<slug>/revisions/<revision>.md`. A revision is the first 16 hex
+characters of the SHA-256 of the full text. `memory.read()` returns the text
+with `.revision` (None when `max_chars` truncated it) and `.truncated`;
+`memory.save(text, revision=)` refuses a stale revision,
+`memory.edit(old, new, revision=)` replaces one unique occurrence in place, and
+`memory.restore(rev)` restores a kept revision. A save or edit refuses the
+truncation marker, so a capped read can never be written back as the whole file.
 
 ## Snapshots, identity, and locks
 
