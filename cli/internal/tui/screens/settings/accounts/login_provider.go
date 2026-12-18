@@ -180,8 +180,8 @@ var customProviders = []customProvider{
 	},
 	{
 		ID:            "add-agy",
-		Label:         "Antigravity CLI",
-		Detail:        "agy runs the turns",
+		Label:         "Antigravity",
+		Detail:        antigravityBlurb,
 		Extension:     "acp",
 		DefaultName:   "agy",
 		FixedProtocol: "responses",
@@ -189,8 +189,8 @@ var customProviders = []customProvider{
 	},
 	{
 		ID:            "add-acp",
-		Label:         "ACP agent",
-		Detail:        "any agent that speaks the Agent Client Protocol",
+		Label:         "Other ACP agent",
+		Detail:        otherAgentBlurb,
 		Extension:     "acp",
 		DefaultName:   "agent",
 		FixedProtocol: "responses",

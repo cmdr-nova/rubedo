@@ -266,22 +266,27 @@ pickers that offer a session to act on list all sessions.
 ## Accounts
 
 [`/accounts`](../cli/internal/tui/screens/settings/accounts/accounts.go), with
-`/login` as an alias, lists sign-in accounts grouped by service, then API keys,
-tool sign-ins, services not yet signed in to, and an advanced row. Service names
+`/login` as an alias, lists sign-in accounts grouped by service, then the ACP
+agents, API keys, MCP servers, tool sign-ins, services not yet signed in to, and
+an advanced row. Service names
 and model lists live in `accountServices`, while other sign-in services keep the
 daemon's label and detail. Each service section ends with a row that adds an
 account, and a service with two or more accounts numbers them and shows its
 rotation mode on the section rule.
 
 With no accounts, keys, or setups, the screen shows first-run choices from the
-daemon's model sign-ins followed by **API key or endpoint** and **Coding
-agent**. In `/accounts`, **tool sign-ins** opens service accounts when a service
+daemon's model sign-ins followed by **Antigravity**, **API key or endpoint**,
+**Other ACP agent** and **MCP servers**. In `/accounts`, **tool sign-ins** opens service accounts when a service
 is available.
 
-**Coding agent** lists the [external agents](acp-client.md) a setup can start:
-**Antigravity CLI**, which starts from `agy acp`, and **ACP agent** for any
-other program. Both are `customProviders` rows with an `Agent`, so they ask for
-a name and then open [`agentForm`](../cli/internal/tui/screens/settings/accounts/login_agent.go)
+**ACP agents** lists each setup an [external agent](acp-client.md) runs, with
+the Gemini mark (`✦`) for Antigravity, its model and its command. Enter edits
+how it starts and ctrl+x removes it. The section ends with **add Antigravity**
+while none is saved, and **add another ACP agent**. With no agent setup,
+**Antigravity** and **Other ACP agent** wait under **sign in to more**. Both are
+`customProviders` rows with an `Agent` (`add-agy` starts from `agy acp`), so
+they ask for a name and then open
+[`agentForm`](../cli/internal/tui/screens/settings/accounts/login_agent.go)
 (`StepAgent`) instead of an endpoint and a key. The form holds the command, the
 kind of agent, the environment and the fallback of the profile's
 [`agent` object](settings.md#agent-launch-on-a-profile). It has no field for
@@ -304,8 +309,13 @@ Esc while the agent is asked goes back to the form and gives the enquiry up
 (`daemon.CancelAgentEnquiry`), and so does closing the screen. A reply for an
 enquiry that was left is dropped by its page generation. An edited setup is
 saved as the form stands and asks the agent nothing. The setups list shows the
-same two rows under **coding agents**, and editing a saved agent setup reopens
-the form.
+same two rows under **ACP agents**, and editing a saved agent setup reopens the
+form.
+
+**MCP servers** lists the configured servers with their address, read with the
+settings (`MCPServers`). Enter on any of its rows sends `OpenMCPMsg`, which
+opens the MCP servers page for the active session; without one the list says
+to open a session first.
 
 Press Enter to start sign-in or renew an account that needs it. The row stays in
 its section while sign-in runs. For a device grant, confirm the displayed code

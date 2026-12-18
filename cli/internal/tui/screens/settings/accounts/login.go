@@ -72,7 +72,9 @@ type removal struct {
 
 type Model struct {
 	// Agent is the form StepAgent shows.
-	Agent       *agentForm
+	Agent *agentForm
+	// MCPServers are the configured MCP servers the list shows.
+	MCPServers  map[string]config.MCPServer
 	destination Destination
 	toolOwner   string
 	termsLogin  daemon.SignIn
@@ -324,6 +326,9 @@ func (m *Model) applySignInsLoaded(msg signInsLoadedMsg) {
 	if msg.Profiles != nil {
 		m.Profiles = *msg.Profiles
 		m.profilesStale = false
+	}
+	if msg.MCP != nil {
+		m.MCPServers = msg.MCP
 	}
 }
 

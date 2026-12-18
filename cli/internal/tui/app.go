@@ -679,6 +679,12 @@ func (m *Workspace) handleLoginAndPickerMsgs(msg tea.Msg) (tea.Cmd, bool) {
 		return m.openLogin(msg.Name), true
 	case accounts.CancelMsg:
 		return m.handleLoginCancelMsg(), true
+	case accounts.OpenMCPMsg:
+		if m.ActiveSession == nil {
+			m.Login.Status = "Open a session to add or edit MCP servers. They apply to every session."
+			return nil, true
+		}
+		return func() tea.Msg { return extensions.OpenCapabilityMsg{Kind: "mcp"} }, true
 	case accounts.DoneMsg:
 		if m.State != AppStateLogin || !m.Login.MatchesGeneration(msg.Gen) {
 			return nil, true

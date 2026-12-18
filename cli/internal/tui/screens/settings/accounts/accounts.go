@@ -12,7 +12,9 @@ import (
 	"albedo/cli/internal/terminalclient/widgets"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/platform/config"
 	"albedo/cli/internal/terminalui"
+	"albedo/cli/internal/tui/screens/settings/forms"
 
 	"albedo/cli/internal/terminalclient/chrome"
 
@@ -36,8 +38,16 @@ var accountServices = []accountService{
 // keyBlurb is what the API key group can reach.
 const keyBlurb = "OpenRouter, Mistral, Bedrock…"
 
-// agentBlurb is what the coding agent row sets up.
-const agentBlurb = "Antigravity CLI, any ACP agent"
+// The agents a setup can start from the accounts list: Antigravity first,
+// with the Gemini mark, then any other program that speaks ACP.
+const (
+	antigravityRow   = "add-agy"
+	otherAgentRow    = "add-acp"
+	antigravityBlurb = "Gemini, Claude · via ACP"
+	otherAgentBlurb  = "any CLI that speaks the Agent Client Protocol"
+	// geminiMark stands in for Gemini's four-pointed star.
+	geminiMark = "✦"
+)
 
 // rotationModes are how a service's accounts take turns, in the order tab
 // cycles them.
@@ -65,6 +75,8 @@ func nextRotation(id string) string {
 // The sections and rows of /accounts that are not a service's own.
 const (
 	sectionKeys     = "API keys"
+	sectionACP      = "ACP agents"
+	sectionMCP      = "MCP servers"
 	sectionTools    = string(ToolSignIns)
 	sectionMore     = "sign in to more"
 	sectionAdvanced = "advanced"
@@ -74,7 +86,9 @@ const (
 	rowMore     = "more:"
 	rowTool     = "tool:"
 	rowKeys     = "keys"
-	rowAgents   = "agents"
+	rowAgent    = "agent:"
+	rowNewAgent = "new-agent:"
+	rowMCP      = "mcp"
 	rowAdvanced = "advanced"
 	rowPending  = "pending"
 )
@@ -446,13 +460,15 @@ func (m *Model) toolRows() []widgets.ListRow {
 
 func (m *Model) modelAccountRows(titles map[string]func(int) string) []widgets.ListRow {
 	rows, more := m.serviceGroupRows(titles)
+	agentRows, moreAgents := m.agentRows(titles)
+	rows = append(rows, agentRows...)
 	keyRows, moreKeys := m.keyAccountRows(titles)
 	rows = append(rows, keyRows...)
-	more = append(more, moreKeys...)
+	rows = append(rows, m.mcpRows(titles)...)
+	more = append(append(more, moreAgents...), moreKeys...)
 	if m.destination == "" {
 		rows = append(rows, m.toolRows()...)
 	}
-	more = append(more, m.moreRow(rowAgents, "Coding agent", agentBlurb, m.agentsPane()))
 	titles[sectionMore] = func(width int) string { return accountsRule(sectionMore, -1, "", width) }
 	rows = append(rows, more...)
 	titles[sectionAdvanced] = func(width int) string { return accountsRule(sectionAdvanced, -1, "", width) }
@@ -505,6 +521,144 @@ func (m *Model) keyAccountRows(titles map[string]func(int) string) ([]widgets.Li
 	}
 	rows = append(rows, m.addRow(rowKeys, sectionKeys, "add a key", m.keysPane()))
 	return rows, nil
+}
+
+// agentNames are the saved setups an external agent runs, by name.
+func (m *Model) agentNames() []string {
+	var names []string
+	for name, settings := range m.Profiles.Providers {
+		if settings.Agent != nil && len(settings.Agent.Command) > 0 {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// agentTitle is what the list calls an agent setup: Antigravity for the one
+// it suggests, else the setup's name.
+func agentTitle(name string, agent config.Agent) string {
+	if name == "agy" && agent.Flavor == config.AgentAntigravity {
+		return "Antigravity"
+	}
+	return name
+}
+
+// agentRows lists the agent setups and what adds one. With none saved, the
+// agents wait under "sign in to more" instead.
+func (m *Model) agentRows(titles map[string]func(int) string) ([]widgets.ListRow, []widgets.ListRow) {
+	names := m.agentNames()
+	if len(names) == 0 {
+		return nil, []widgets.ListRow{
+			m.moreRow(rowNewAgent+antigravityRow, "Antigravity", antigravityBlurb, m.newAgentPane(antigravityRow)),
+			m.moreRow(rowNewAgent+otherAgentRow, "Other ACP agent", otherAgentBlurb, m.newAgentPane(otherAgentRow)),
+		}
+	}
+	titles[sectionACP] = func(width int) string { return accountsRule(sectionACP, len(names), "", width) }
+	rows := make([]widgets.ListRow, 0, len(names)+2)
+	antigravity := false
+	for _, name := range names {
+		settings := m.Profiles.Providers[name]
+		antigravity = antigravity || settings.Agent.Flavor == config.AgentAntigravity
+		rows = append(rows, m.agentRow(name, settings))
+	}
+	if !antigravity {
+		rows = append(rows, m.addRow(rowNewAgent+antigravityRow, sectionACP, "add Antigravity", m.newAgentPane(antigravityRow)))
+	}
+	return append(rows, m.addRow(rowNewAgent+otherAgentRow, sectionACP, "add another ACP agent", m.newAgentPane(otherAgentRow))), nil
+}
+
+// agentRow is one agent setup: its mark, name, model and command.
+func (m *Model) agentRow(name string, settings config.Settings) widgets.ListRow {
+	agent := *settings.Agent
+	title := agentTitle(name, agent)
+	command := forms.JoinCommand(agent.Command[0], agent.Command[1:])
+	mark := chrome.DefaultStyles.Muted.Render("›")
+	if agent.Flavor == config.AgentAntigravity {
+		mark = chrome.DefaultStyles.Agent.Render(geminiMark)
+	}
+	return widgets.ListRow{
+		Key: rowAgent + name, Section: sectionACP, Name: title, Desc: settings.Model, Search: []string{name, command},
+		Draw: func(width int, hits []int) string {
+			lw, pw, _ := accountColumns(width)
+			line := mark + "  " + widgets.MarkedCell(title, hits, lw, lipgloss.NewStyle()) + " " +
+				chrome.DefaultStyles.Muted.Render(chrome.Cell(settings.Model, pw+8, false))
+			if room := width - lw - pw - 12; room > 3 {
+				line += " " + chrome.DefaultStyles.Faint.Render(ansi.Truncate(command, room, "…"))
+			}
+			if name == m.Profiles.Active {
+				line += " " + chrome.DefaultStyles.Faint.Render("· default")
+			}
+			return line
+		},
+		Detail: func(width int) []string {
+			lines := widgets.PaneTitle(title, "ACP agent", width)
+			lines = append(lines, widgets.FactRows("model", settings.Model, width)...)
+			for _, fact := range agentFacts(agent) {
+				lines = append(lines, widgets.FactRows(fact.label, fact.value, width)...)
+			}
+			lines = append(lines, "")
+			return append(lines, widgets.PaneNote("enter changes how it starts. Saving asks the agent nothing.", width)...)
+		},
+	}
+}
+
+// newAgentPane says what choosing an agent row sets up.
+func (m *Model) newAgentPane(id string) func(int) []string {
+	return func(width int) []string {
+		p, _ := customProviderByID(id)
+		lines := widgets.PaneTitle(p.Label, p.Detail, width)
+		note := "enter names the setup, then asks for the command that starts the agent."
+		if id == antigravityRow {
+			note = "enter names the setup and starts it from `agy acp`. Antigravity signs in by itself: run `agy login` once if it asks."
+		}
+		return append(lines, widgets.PaneNote(note, width)...)
+	}
+}
+
+// mcpRows lists the configured MCP servers and a row that opens their page.
+func (m *Model) mcpRows(titles map[string]func(int) string) []widgets.ListRow {
+	names := slices.Sorted(maps.Keys(m.MCPServers))
+	count, add := len(names), "add or edit MCP servers"
+	if count == 0 {
+		count, add = -1, "add an MCP server"
+	}
+	titles[sectionMCP] = func(width int) string { return accountsRule(sectionMCP, count, "", width) }
+	rows := make([]widgets.ListRow, 0, len(names)+1)
+	for _, name := range names {
+		server := m.MCPServers[name]
+		address := mcpAddress(server)
+		state := chrome.DefaultStyles.Success.Render("●")
+		if server.Enabled != nil && !*server.Enabled {
+			state = chrome.DefaultStyles.Faint.Render("○")
+		}
+		rows = append(rows, widgets.ListRow{
+			Key: rowMCP + ":" + name, Section: sectionMCP, Name: name, Desc: address, Search: []string{address},
+			Draw: func(width int, hits []int) string {
+				lw, _, _ := accountColumns(width)
+				return state + "  " + widgets.MarkedCell(name, hits, lw, lipgloss.NewStyle()) + " " +
+					chrome.DefaultStyles.Faint.Render(ansi.Truncate(server.Type+" · "+address, max(1, width-lw-4), "…"))
+			},
+			Detail: m.mcpPane,
+		})
+	}
+	return append(rows, m.addRow(rowMCP, sectionMCP, add, m.mcpPane))
+}
+
+// mcpAddress is where a server is reached: its URL, command or socket.
+func mcpAddress(server config.MCPServer) string {
+	switch server.Type {
+	case "stdio":
+		return forms.JoinCommand(server.Command, server.Args)
+	case "socket":
+		return server.Socket
+	}
+	return server.URL
+}
+
+func (m *Model) mcpPane(width int) []string {
+	lines := widgets.PaneTitle("MCP servers", "tool servers every session can reach", width)
+	return append(lines, widgets.PaneNote("enter opens the MCP servers page, where you add, edit, sign in to and turn off servers.", width)...)
 }
 
 func (m *Model) advancedSetupRow() widgets.ListRow {
@@ -712,18 +866,6 @@ func (m *Model) keysPane() func(int) []string {
 	}
 }
 
-// agentRowNote is what enter does with an agent row.
-const agentRowNote = "enter names the setup, then asks how to start the agent"
-
-func (m *Model) agentsPane() func(int) []string {
-	return func(width int) []string {
-		lines := widgets.PaneTitle("Coding agent", agentBlurb, width)
-		lines = append(lines, widgets.PaneNote("An external agent runs each turn of a session and reaches albedo's python tool. It signs in by itself: for agy, run `agy login` once.", width)...)
-		lines = append(lines, "")
-		return append(lines, widgets.PaneNote("Enter lists the agents a setup can start.", width)...)
-	}
-}
-
 func (m *Model) advancedPane(width int) []string {
 	lines := widgets.PaneTitle("Setups", "advanced", width)
 	return append(lines, widgets.PaneNote("Press enter to view your named setups. View starting models, endpoints, protocols, keys, and accounts pinned to a setup.", width)...)
@@ -785,11 +927,15 @@ func (m *Model) accountsHints() []chrome.Hint {
 	id, isAccount := strings.CutPrefix(row.Key, rowAccount)
 	if !isAccount {
 		verb := "sign in"
-		switch row.Key {
-		case rowKeys, rowAgents:
+		switch {
+		case row.Key == rowKeys:
 			verb = "choose"
-		case rowAdvanced:
+		case row.Key == rowAdvanced, strings.HasPrefix(row.Key, rowMCP):
 			verb = "open"
+		case strings.HasPrefix(row.Key, rowAgent):
+			return []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}, {Key: "enter", Does: "edit"}, {Key: "ctrl+x", Does: "remove"}, {Key: "esc", Does: "back"}}
+		case strings.HasPrefix(row.Key, rowNewAgent):
+			verb = "set up"
 		}
 		return []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}, {Key: "enter", Does: verb}, {Key: "esc", Does: "back"}}
 	}
@@ -909,6 +1055,12 @@ func (m *Model) accountsKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	default:
 		return false, nil
 	}
+	if name, isAgent := strings.CutPrefix(row.Key, rowAgent); isAgent {
+		if key == "ctrl+x" || key == "ctrl+d" {
+			return true, m.confirmRemoval(removal{Kind: "provider", ID: name, Label: name})
+		}
+		return true, nil
+	}
 	id, isAccount := strings.CutPrefix(row.Key, rowAccount)
 	account, known := m.accountByID(id)
 	if !isAccount || !known {
@@ -1014,8 +1166,14 @@ func (m *Model) chooseAccountsRow(id string) tea.Cmd {
 		return m.backToChoose()
 	case id == rowKeys:
 		return m.chooseKeyProvider()
-	case id == rowAgents:
-		return m.chooseAgentProvider()
+	case strings.HasPrefix(id, rowMCP):
+		return func() tea.Msg { return OpenMCPMsg{} }
+	case strings.HasPrefix(id, rowAgent):
+		return m.editCredential(strings.TrimPrefix(id, rowAgent))
+	case strings.HasPrefix(id, rowNewAgent):
+		if p, ok := customProviderByID(strings.TrimPrefix(id, rowNewAgent)); ok {
+			return m.startCustomProvider(p)
+		}
 	case strings.HasPrefix(id, rowAdd), strings.HasPrefix(id, rowMore), strings.HasPrefix(id, rowTool):
 		provider := id[strings.IndexByte(id, ':')+1:]
 		return m.signInInline(provider, "")
@@ -1098,20 +1256,6 @@ func (m *Model) chooseKeyProvider() tea.Cmd {
 	return m.ChoosePicker.Init()
 }
 
-// chooseAgentProvider lists the external agents a profile can be set up
-// for. Their rows are chosen like a key provider's.
-func (m *Model) chooseAgentProvider() tea.Cmd {
-	var items []loginItem
-	for _, p := range customProviders {
-		if p.Agent != nil {
-			items = append(items, loginItem{ID: p.ID, Label: p.Label, Detail: p.Detail, facts: p.facts(), note: agentRowNote})
-		}
-	}
-	m.Step = StepAddKey
-	m.ChoosePicker = newLoginPick("coding agent", items, "", m.Width, m.Height)
-	return m.ChoosePicker.Init()
-}
-
 // firstRunRows are the first run's choices: the sign-in services the daemon
 // offers, then everything else.
 func (m *Model) firstRunRows() []loginItem {
@@ -1119,7 +1263,12 @@ func (m *Model) firstRunRows() []loginItem {
 	for _, service := range m.offeredModelServices() {
 		rows = append(rows, loginItem{ID: rowMore + service.Extension, Label: service.Label, Detail: joinDetail(service.Plans, service.Blurb)})
 	}
-	rows = append(rows, loginItem{ID: rowKeys, Label: "API key or endpoint", Detail: keyBlurb}, loginItem{ID: rowAgents, Label: "Coding agent", Detail: agentBlurb})
+	rows = append(rows,
+		loginItem{ID: rowNewAgent + antigravityRow, Label: "Antigravity", Detail: antigravityBlurb},
+		loginItem{ID: rowKeys, Label: "API key or endpoint", Detail: keyBlurb},
+		loginItem{ID: rowNewAgent + otherAgentRow, Label: "Other ACP agent", Detail: otherAgentBlurb},
+		loginItem{ID: rowMCP, Label: "MCP servers", Detail: "tool servers every session can reach"},
+	)
 	if m.destination == "" && (slices.ContainsFunc(m.SignIns, func(s daemon.SignIn) bool { return s.Kind == "service" }) || slices.ContainsFunc(m.Accounts, func(a daemon.Account) bool { return a.Kind == "service" })) {
 		rows = append(rows, loginItem{ID: sectionTools, Label: sectionTools, Detail: "accounts used by extensions"})
 	}

@@ -1,6 +1,7 @@
 package extensions
 
 import (
+	"albedo/cli/internal/tui/screens/settings/forms"
 	"cmp"
 	"context"
 	"errors"
@@ -95,7 +96,6 @@ var capabilityNouns = map[string]string{"skills": "skill", "instructions": "inst
 
 var (
 	mcpHeaderName = regexp.MustCompile(`^[!#$%&'*+.^_` + "`" + `|~0-9A-Za-z-]+$`)
-	mcpEnvName    = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*$`)
 	mcpName       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 )
 
@@ -720,7 +720,7 @@ func (m *CapabilityPage) serverDetails(item capabilityItem, asked string, width 
 	lines = append(lines, widgets.FactRows("transport", server.Type, width)...)
 	switch server.Type {
 	case "stdio":
-		lines = append(lines, widgets.FactRows("command", joinCommand(server.Command, server.Args), width)...)
+		lines = append(lines, widgets.FactRows("command", forms.JoinCommand(server.Command, server.Args), width)...)
 		if server.CWD != "" {
 			lines = append(lines, widgets.FactRows("cwd", server.CWD, width)...)
 		}

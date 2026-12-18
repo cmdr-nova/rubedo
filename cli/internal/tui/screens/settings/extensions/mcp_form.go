@@ -66,7 +66,7 @@ func newMCPForm(editing string, server config.MCPServer, stored daemon.MCPSecret
 	f := &mcpForm{Editing: editing, Transport: transport, Channel: server.Channel, Base: server, Form: forms.New(keys, fieldToken, fieldValue, fieldEnv)}
 	f.Inputs[fieldURL].SetValue(server.URL)
 	f.Inputs[fieldSocket].SetValue(server.Socket)
-	f.Inputs[fieldCommand].SetValue(joinCommand(server.Command, server.Args))
+	f.Inputs[fieldCommand].SetValue(forms.JoinCommand(server.Command, server.Args))
 	f.Inputs[fieldName].SetValue(editing)
 	f.NameTouched = editing != ""
 	if stored.BearerToken {
@@ -108,7 +108,7 @@ func (f *mcpForm) update(msg tea.Msg) (submit bool, cmd tea.Cmd) {
 	}
 	switch f.current() {
 	case fieldTransport:
-		if f.Editing == "" && isMCPToggleKey(msg) {
+		if f.Editing == "" && forms.IsToggleKey(msg) {
 			f.cycleTransport()
 		}
 		return false, nil
@@ -117,25 +117,12 @@ func (f *mcpForm) update(msg tea.Msg) (submit bool, cmd tea.Cmd) {
 			return false, nil // renaming would orphan stored credentials
 		}
 	case fieldChannel:
-		if isMCPToggleKey(msg) {
+		if forms.IsToggleKey(msg) {
 			f.Channel = !f.Channel
 		}
 		return false, nil
 	}
 	return false, f.updateInput(msg)
-}
-
-func isMCPToggleKey(msg tea.Msg) bool {
-	key, ok := msg.(tea.KeyPressMsg)
-	if !ok {
-		return false
-	}
-	switch key.String() {
-	case "left", "right", "space":
-		return true
-	default:
-		return false
-	}
 }
 
 func (f *mcpForm) cycleTransport() {
@@ -177,7 +164,7 @@ func (f *mcpForm) suggestName() {
 		name = nameFromURL(f.Inputs[fieldURL].Value())
 	} else if f.Transport == "socket" {
 		name = cleanName(path.Base(f.Inputs[fieldSocket].Value()))
-	} else if argv, err := splitCommand(f.Inputs[fieldCommand].Value()); err == nil {
+	} else if argv, err := forms.SplitCommand(f.Inputs[fieldCommand].Value()); err == nil {
 		name = nameFromCommand(argv)
 	}
 	f.Inputs[fieldName].SetValue(name)
@@ -256,19 +243,19 @@ func (f *mcpForm) fillSocketSubmission(server *config.MCPServer) (daemon.MCPSecr
 }
 
 func (f *mcpForm) fillStdioSubmission(server *config.MCPServer) (daemon.MCPSecretsPatch, error) {
-	argv, err := splitCommand(f.Inputs[fieldCommand].Value())
+	argv, err := forms.SplitCommand(f.Inputs[fieldCommand].Value())
 	if err != nil || len(argv) == 0 {
 		return daemon.MCPSecretsPatch{}, errors.New("enter the command that starts the server")
 	}
 	server.Command, server.Args, server.Socket, server.URL = argv[0], argv[1:], "", ""
-	entries, err := splitCommand(f.Inputs[fieldEnv].Value())
+	entries, err := forms.SplitCommand(f.Inputs[fieldEnv].Value())
 	if err != nil {
 		return daemon.MCPSecretsPatch{}, fmt.Errorf("check environment variables: %w", err)
 	}
 	var env map[string]*string
 	for _, entry := range entries {
 		key, value, ok := strings.Cut(entry, "=")
-		if !ok || !mcpEnvName.MatchString(key) {
+		if !ok || !forms.EnvNamePattern.MatchString(key) {
 			return daemon.MCPSecretsPatch{}, errors.New("enter environment variables as KEY=value pairs separated by spaces")
 		}
 		if env == nil {
@@ -392,63 +379,4 @@ func cleanName(name string) string {
 		name = name[:64]
 	}
 	return name
-}
-
-// splitCommand splits a command line on spaces, honouring single and double
-// quotes and backslash escapes, without invoking a shell.
-func splitCommand(line string) ([]string, error) {
-	var args []string
-	var current strings.Builder
-	inArg, quote, escaped := false, rune(0), false
-	for _, r := range line {
-		switch {
-		case escaped:
-			current.WriteRune(r)
-			escaped = false
-		case r == '\\' && quote != '\'':
-			escaped, inArg = true, true
-		case quote != 0:
-			if r == quote {
-				quote = 0
-			} else {
-				current.WriteRune(r)
-			}
-		case r == '\'' || r == '"':
-			quote, inArg = r, true
-		case r == ' ' || r == '\t':
-			if inArg {
-				args = append(args, current.String())
-				current.Reset()
-				inArg = false
-			}
-		default:
-			current.WriteRune(r)
-			inArg = true
-		}
-	}
-	if quote != 0 || escaped {
-		return nil, errors.New("unterminated quote")
-	}
-	if inArg {
-		args = append(args, current.String())
-	}
-	return args, nil
-}
-
-func joinCommand(command string, args []string) string {
-	if command == "" {
-		return ""
-	}
-	parts := []string{quoteArg(command)}
-	for _, arg := range args {
-		parts = append(parts, quoteArg(arg))
-	}
-	return strings.Join(parts, " ")
-}
-
-func quoteArg(arg string) string {
-	if arg != "" && !strings.ContainsAny(arg, " \t'\"\\") {
-		return arg
-	}
-	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
 }

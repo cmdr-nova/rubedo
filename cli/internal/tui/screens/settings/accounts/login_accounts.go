@@ -59,7 +59,7 @@ const (
 	sectionProviders = "setups"
 	sectionAccounts  = "accounts"
 	sectionNew       = "new setup"
-	sectionAgents    = "coding agents"
+	sectionAgents    = "ACP agents"
 	sectionSignIn    = "sign in"
 )
 
@@ -692,7 +692,7 @@ func listSignIns(ctx context.Context, conn *daemon.Connection, gen int) signInsL
 	if err != nil {
 		return signInsLoadedMsg{Loaded: true, Listed: listed, Err: err, Gen: gen}
 	}
-	return signInsLoadedMsg{Loaded: true, Listed: listed, Profiles: &settings.Profiles, Gen: gen}
+	return signInsLoadedMsg{Loaded: true, Listed: listed, Profiles: &settings.Profiles, MCP: mcpServers(settings), Gen: gen}
 }
 
 // InitWithProfiles uses profiles from startup and loads the authentication choices.
@@ -701,8 +701,21 @@ func (m *Model) InitWithProfiles(profiles config.Profiles) tea.Cmd {
 	profiles.Providers = maps.Clone(profiles.Providers)
 	return func() tea.Msg {
 		listed, err := daemon.SignInList(ctx, conn)
-		return signInsLoadedMsg{Loaded: err == nil, Listed: listed, Profiles: &profiles, Err: err, Gen: gen}
+		msg := signInsLoadedMsg{Loaded: err == nil, Listed: listed, Profiles: &profiles, Err: err, Gen: gen}
+		// The MCP servers are only listed; a failed read leaves the section empty.
+		if settings, err := daemon.GetSettings(ctx, conn); err == nil {
+			msg.MCP = mcpServers(settings)
+		}
+		return msg
 	}
+}
+
+// mcpServers is the configured servers, never nil once read.
+func mcpServers(settings daemon.Settings) map[string]config.MCPServer {
+	if settings.MCP == nil {
+		return map[string]config.MCPServer{}
+	}
+	return settings.MCP
 }
 
 func accountLead(a daemon.Account, now time.Time) string {

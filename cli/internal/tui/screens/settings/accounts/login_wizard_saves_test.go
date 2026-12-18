@@ -433,8 +433,7 @@ func TestLoginWizardAgyRowSavesAnAgentProfile(t *testing.T) {
 		enquiry("answered", "", "gemini-4-neon", "Gemini 4 Neon", "gemini-4-hydrogen", "Gemini 4 Hydrogen"),
 	}}
 	run := newWizardRun(t, conn, "")
-	run.pick(StepChoose, rowAgents)
-	run.pick(StepAddKey, "add-agy")
+	run.pick(StepChoose, rowNewAgent+antigravityRow)
 	run.answer(StepName, "agy")
 	run.expect(StepAgent)
 	form := run.m.Agent
@@ -489,8 +488,7 @@ func TestLoginWizardAgentRowAsksForACommandAndAModel(t *testing.T) {
 		{enquiry("answered", "")},
 	}
 	run := newWizardRun(t, conn, "")
-	run.pick(StepChoose, rowAgents)
-	run.pick(StepAddKey, "add-acp")
+	run.pick(StepChoose, rowNewAgent+otherAgentRow)
 	// A profile of another provider is not turned into an agent's.
 	run.answer(StepName, "work")
 	run.expect(StepName)
@@ -521,8 +519,7 @@ func TestLoginWizardAgentRowAsksForACommandAndAModel(t *testing.T) {
 
 	// An agent with no model setting answers with no models: its model is typed.
 	run = newWizardRun(t, conn, "")
-	run.pick(StepChoose, rowAgents)
-	run.pick(StepAddKey, "add-acp")
+	run.pick(StepChoose, rowNewAgent+otherAgentRow)
 	run.answer(StepName, "plain")
 	run.m.Agent.Inputs[agentCommand].SetValue("/opt/plain")
 	run.step(saveForm)
@@ -539,8 +536,7 @@ func TestLoginWizardLeavingGivesAnAgentEnquiryUp(t *testing.T) {
 	fake, conn := newWizardDaemon(t)
 	fake.enquiries = [][]map[string]any{{enquiry("signing_in", "FINISH-zq")}}
 	run := newWizardRun(t, conn, "")
-	run.pick(StepChoose, rowAgents)
-	run.pick(StepAddKey, "add-agy")
+	run.pick(StepChoose, rowNewAgent+antigravityRow)
 	run.answer(StepName, "agy")
 	var begin tea.Cmd
 	run.m, begin = run.m.Update(saveForm)

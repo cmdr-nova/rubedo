@@ -15,6 +15,9 @@ type DoneMsg struct {
 
 type CancelMsg struct{}
 
+// OpenMCPMsg asks the app to open the MCP servers page.
+type OpenMCPMsg struct{}
+
 type loginModelsLoadedMsg struct {
 	Err    error
 	Note   string
@@ -30,8 +33,10 @@ type signInsLoadedMsg struct {
 	Loaded   bool
 	Err      error
 	Profiles *config.Profiles
-	Listed   daemon.SignIns
-	Gen      int
+	// MCP is the configured MCP servers, nil when they were not read.
+	MCP    map[string]config.MCPServer
+	Listed daemon.SignIns
+	Gen    int
 }
 
 type signInStartedMsg struct {

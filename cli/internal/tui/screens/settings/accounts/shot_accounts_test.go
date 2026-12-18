@@ -27,7 +27,7 @@ func init() {
 			m.Accounts = append(m.Accounts, accountsFixture()[2])
 			startInline(m, "claude", "")
 		})},
-		tuishots.State{Name: "signing-in-new-service", View: accountsShot(func(m *Model) { startInline(m, "antigravity", "") })},
+		tuishots.State{Name: "signing-in-new-service", View: accountsShot(func(m *Model) { startInline(m, "kimi", "") })},
 		tuishots.State{Name: "signing-in-url-typed", View: accountsShot(func(m *Model) { startInline(m, "claude", "") }, tuishots.TypedKeys("http://localhost:54545/callback?code=4/0AbCdEf&state=7f3c")...)},
 		tuishots.State{Name: "signing-in-failed", View: accountsShot(func(m *Model) {
 			startInline(m, "claude", "")
@@ -74,10 +74,18 @@ func init() {
 			focusLoginRow(m, "acct:env:OPENAI_API_KEY")
 		})},
 		tuishots.State{Name: "add-row", View: accountsShot(func(m *Model) { focusLoginRow(m, "add:claude") })},
-		tuishots.State{Name: "more-row", View: accountsShot(func(m *Model) { focusLoginRow(m, "more:antigravity") })},
+		tuishots.State{Name: "more-row", View: accountsShot(func(m *Model) { focusLoginRow(m, "more:kimi") })},
 		tuishots.State{Name: "key-providers", View: accountsShot(nil, pickSelectMsg{ID: rowKeys})},
-		tuishots.State{Name: "agent-row", View: accountsShot(func(m *Model) { focusLoginRow(m, rowAgents) })},
-		tuishots.State{Name: "agent-providers", View: accountsShot(nil, pickSelectMsg{ID: rowAgents})},
+		tuishots.State{Name: "agent-row", View: accountsShot(func(m *Model) { focusLoginRow(m, rowNewAgent+antigravityRow) })},
+		tuishots.State{Name: "agent-setups", View: accountsShot(func(m *Model) {
+			agentProfile(m)
+			m.MCPServers = map[string]config.MCPServer{
+				"github": {Type: "http", URL: "https://api.githubcopilot.com/mcp/"},
+				"files":  {Type: "stdio", Command: "npx", Args: []string{"-y", "@modelcontextprotocol/server-filesystem", "/srv"}},
+			}
+			m.buildChoosePicker()
+			focusLoginRow(m, rowAgent+"agy")
+		})},
 		tuishots.State{Name: "advanced-row", View: accountsShot(func(m *Model) { focusLoginRow(m, "advanced") })},
 		tuishots.State{Name: "advanced-open", View: accountsShot(func(m *Model) { *m, _ = m.Update(pickSelectMsg{ID: rowAdvanced}) })},
 		tuishots.State{Name: "tool-sign-ins", View: accountsShot(func(m *Model) {
@@ -124,7 +132,7 @@ func accountsSignIns() []daemon.SignIn {
 	return []daemon.SignIn{
 		{Provider: "claude", Label: "Claude", Detail: "console billing or your subscription", Flows: []string{"browser", "manual"}},
 		{Provider: "codex", Label: "ChatGPT", Detail: "ChatGPT Plus or Pro", Flows: []string{"browser"}},
-		{Provider: "antigravity", Label: "Antigravity", Detail: "Google account", Flows: []string{"browser"}},
+		{Provider: "kimi", Label: "Kimi", Detail: "Kimi Code subscription", Flows: []string{"browser"}},
 	}
 }
 

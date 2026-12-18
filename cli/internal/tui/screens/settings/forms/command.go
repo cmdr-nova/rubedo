@@ -8,10 +8,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// EnvNamePattern matches valid POSIX environment variable names.
+// EnvNamePattern matches an environment variable's name.
 var EnvNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*$`)
 
-// IsToggleKey reports whether msg flips a two-option toggle field.
+// IsToggleKey reports a key that flips a field with two choices.
 func IsToggleKey(msg tea.Msg) bool {
 	key, ok := msg.(tea.KeyPressMsg)
 	if !ok {
@@ -26,22 +26,18 @@ func IsToggleKey(msg tea.Msg) bool {
 }
 
 // SplitCommand splits a command line on spaces, honouring single and double
-// quotes and backslash escapes so paths with spaces survive intact.
+// quotes and backslash escapes, without invoking a shell.
 func SplitCommand(line string) ([]string, error) {
 	var args []string
 	var current strings.Builder
-	var quote rune
-	escaped := false
-	inArg := false
+	inArg, quote, escaped := false, rune(0), false
 	for _, r := range line {
 		switch {
 		case escaped:
 			current.WriteRune(r)
 			escaped = false
-			inArg = true
 		case r == '\\' && quote != '\'':
-			escaped = true
-			inArg = true
+			escaped, inArg = true, true
 		case quote != 0:
 			if r == quote {
 				quote = 0
@@ -49,8 +45,7 @@ func SplitCommand(line string) ([]string, error) {
 				current.WriteRune(r)
 			}
 		case r == '\'' || r == '"':
-			quote = r
-			inArg = true
+			quote, inArg = r, true
 		case r == ' ' || r == '\t':
 			if inArg {
 				args = append(args, current.String())
@@ -71,7 +66,8 @@ func SplitCommand(line string) ([]string, error) {
 	return args, nil
 }
 
-// JoinCommand formats a program and arguments as a single command line.
+// JoinCommand writes a program and its arguments the way SplitCommand reads
+// them.
 func JoinCommand(command string, args []string) string {
 	if command == "" {
 		return ""
@@ -83,7 +79,8 @@ func JoinCommand(command string, args []string) string {
 	return strings.Join(parts, " ")
 }
 
-// QuoteArg single-quotes an argument when it is empty or contains spaces or quotes.
+// QuoteArg single-quotes an argument that is empty or holds a space, quote
+// or backslash.
 func QuoteArg(arg string) string {
 	if arg != "" && !strings.ContainsAny(arg, " \t'\"\\") {
 		return arg

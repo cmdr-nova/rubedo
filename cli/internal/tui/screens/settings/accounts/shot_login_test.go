@@ -43,7 +43,7 @@ func init() {
 		tuishots.State{Name: "profile-hints", View: loginShot(func(m *Model) { focusLoginRow(m, "use:claude") })},
 		tuishots.State{Name: "rename", View: loginShot(func(m *Model) { focusLoginRow(m, "use:claude") }, tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})},
 		tuishots.State{Name: "rename-taken", View: loginShot(func(m *Model) { m.askRename("claude"); m.TextInput.SetValue("work") }, tea.KeyPressMsg{Code: tea.KeyEnter})},
-		tuishots.State{Name: "new-profile-row", View: loginShot(func(m *Model) { focusLoginRow(m, "signin:antigravity") })},
+		tuishots.State{Name: "new-profile-row", View: loginShot(func(m *Model) { focusLoginRow(m, "signin:kimi") })},
 		tuishots.State{Name: "account-service", View: loginShot(func(m *Model) {
 			m.Accounts = append(m.Accounts, daemon.Account{Provider: "colab", ID: "acc-colab", Label: "ana@valefar", Kind: "service"})
 			m.buildChoosePicker()
@@ -282,7 +282,7 @@ func loginModel(width, height int) Model {
 	listed := daemon.SignIns{
 		Logins: []daemon.SignIn{
 			{Provider: "claude", Label: "Claude", Detail: "console billing or your subscription", Protocol: "chat_completions", Flows: []string{"browser", "manual"}},
-			{Provider: "antigravity", Label: "Antigravity", Detail: "Google account", Flows: []string{"browser"}},
+			{Provider: "kimi", Label: "Kimi", Detail: "Kimi Code subscription", Flows: []string{"browser"}},
 		},
 		Accounts: []daemon.Account{{Provider: "claude", ID: "acc-1", Label: "mayer@chernobog", Detail: "Max plan"}},
 	}
