@@ -7,11 +7,16 @@
     ProviderSettingsPatch,
   } from '../api';
   import AgentForm from './AgentForm.svelte';
-  import { agentChange, fallbacksFor } from './agent';
+  import {
+    agentChange,
+    connectOptions,
+    fallbacksFor,
+    keyAccountExtensions,
+    validName,
+  } from './providers';
   import { ConnectFlow } from './connect.svelte';
   import SignIn from './SignIn.svelte';
   import ProviderIcon, { iconFor } from './ProviderIcon.svelte';
-  import { connectOptions, keyAccountExtensions, validName } from './providers';
 
   // Connecting a provider: choose it, sign in or give a key, choose the
   // model new sessions start with. That makes an account (sign-ins and

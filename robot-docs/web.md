@@ -1855,9 +1855,9 @@ gives a running enquiry up with `DELETE` and drops its late reply.
 [`connect.test.mjs`](../web/scripts/tests/settings/connect.test.mjs) verifies
 both.
 
-[`agent.ts`](../web/src/lib/settings/agent.ts) turns the form into the
-[`agent` patch](settings.md#agent-launch-on-a-profile) and back: it splits the
-command without a shell, reads `KEY=$VAR` as a reference, and clears a saved
+[`providers.ts`](../web/src/lib/settings/providers.ts) also turns the form into
+the [`agent` patch](settings.md#agent-launch-on-a-profile) and back: it splits
+the command without a shell, reads `KEY=$VAR` as a reference, and clears a saved
 variable the form no longer names. The patch names neither `mode` nor `models`,
 so a save keeps what a person wrote of them by hand.
 [`agent.test.mjs`](../web/scripts/tests/settings/agent.test.mjs) verifies those

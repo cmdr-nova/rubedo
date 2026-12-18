@@ -18,24 +18,22 @@
   } from '../ui/modelEffort';
   import AgentForm from './AgentForm.svelte';
   import {
-    agentChange,
-    agentDraft,
-    fallbacksFor,
-    type AgentDraft,
-  } from './agent';
-  import SignIn from './SignIn.svelte';
-  import ProviderIcon, { iconFor } from './ProviderIcon.svelte';
-  import {
     accountsFor,
     accountUse,
+    agentChange,
+    agentDraft,
+    type AgentDraft,
     automatic,
+    fallbacksFor,
     freeName,
     generic,
     keyAccountExtensions,
+    type Profile,
     providerLabel,
     validName,
-    type Profile,
   } from './providers';
+  import SignIn from './SignIn.svelte';
+  import ProviderIcon, { iconFor } from './ProviderIcon.svelte';
 
   // One provider: its setups (daemon profiles) and its accounts. A provider
   // with one setup shows no setup names; a second setup, or a generic

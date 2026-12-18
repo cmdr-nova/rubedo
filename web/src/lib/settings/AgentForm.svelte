@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { agentEditing, agentSignIn, type AgentDraft } from './agent';
+  import { agentEditing, agentSignIn, type AgentDraft } from './providers';
 
   // The fields of a setup an external agent runs: how to start the agent and
   // what it falls back to. The parent owns saving; this only edits `draft`.

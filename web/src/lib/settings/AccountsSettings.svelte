@@ -22,9 +22,13 @@
   import {
     agentChange,
     agentDraft,
-    fallbacksFor,
     type AgentDraft,
-  } from './agent';
+    agentForms,
+    fallbacksFor,
+    generic,
+    providerLabel,
+    services,
+  } from './providers';
   import ConnectProvider from './ConnectProvider.svelte';
   import McpServersSection from './McpServersSection.svelte';
   import ProviderCard from './ProviderCard.svelte';
@@ -43,7 +47,6 @@
     status,
     type Rotation,
   } from './accounts';
-  import { agentForms, generic, providerLabel, services } from './providers';
 
   // Accounts, grouped by the service they sign in to, then the ACP agents, API
   // keys and MCP servers. Rotation is shown and set per service (accounts.ts maps it onto

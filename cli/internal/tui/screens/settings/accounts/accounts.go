@@ -616,8 +616,12 @@ func (m *Model) newAgentPane(id string) func(int) []string {
 	}
 }
 
-// mcpRows lists the configured MCP servers and a row that opens their page.
+// mcpRows lists the configured MCP servers and a row that opens their page,
+// once the servers have been read.
 func (m *Model) mcpRows(titles map[string]func(int) string) []widgets.ListRow {
+	if m.MCPServers == nil {
+		return nil
+	}
 	names := slices.Sorted(maps.Keys(m.MCPServers))
 	count, add := len(names), "add or edit MCP servers"
 	if count == 0 {

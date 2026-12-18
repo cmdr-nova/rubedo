@@ -18,6 +18,10 @@ type CancelMsg struct{}
 // OpenMCPMsg asks the app to open the MCP servers page.
 type OpenMCPMsg struct{}
 
+// MCPNeedsSessionMsg is the app's answer when no session is open to edit
+// MCP servers in.
+type MCPNeedsSessionMsg struct{}
+
 type loginModelsLoadedMsg struct {
 	Err    error
 	Note   string

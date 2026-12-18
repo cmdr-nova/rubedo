@@ -10,7 +10,7 @@ import test from 'node:test';
 const source = stripTypeScriptTypes(
   (
     await readFile(
-      new URL('../../../src/lib/settings/agent.ts', import.meta.url),
+      new URL('../../../src/lib/settings/providers.ts', import.meta.url),
       'utf8',
     )
   ).replace(/^import type .*;\n/gm, ''),

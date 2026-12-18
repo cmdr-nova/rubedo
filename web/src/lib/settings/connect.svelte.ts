@@ -9,11 +9,13 @@ import {
   type Model,
   type ProviderSettings,
 } from '../api';
-import { agentChange, agentDraft, type AgentDraft } from './agent';
 import {
+  agentChange,
+  agentDraft,
+  type AgentDraft,
+  type ConnectOption,
   freeName,
   keyAccountExtensions,
-  type ConnectOption,
 } from './providers';
 
 const message = (error: unknown) =>

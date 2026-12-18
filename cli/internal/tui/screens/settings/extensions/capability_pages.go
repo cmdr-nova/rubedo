@@ -1,7 +1,6 @@
 package extensions
 
 import (
-	"albedo/cli/internal/tui/screens/settings/forms"
 	"cmp"
 	"context"
 	"errors"
@@ -9,6 +8,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/tui/screens/settings/forms"
 
 	"albedo/cli/internal/terminalclient/widgets"
 

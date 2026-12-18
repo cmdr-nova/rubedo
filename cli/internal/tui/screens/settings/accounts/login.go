@@ -193,6 +193,9 @@ func (m *Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case signInsLoadedMsg:
 		return m.handleSignInsLoaded(msg)
+	case MCPNeedsSessionMsg:
+		m.Error, m.Status = "", "Open a session to add or edit MCP servers. They apply to every session."
+		return *m, nil
 	case signInStartedMsg:
 		return m.handleSignInStarted(msg)
 	case signInPollMsg:

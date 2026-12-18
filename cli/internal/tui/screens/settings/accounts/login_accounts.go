@@ -701,12 +701,7 @@ func (m *Model) InitWithProfiles(profiles config.Profiles) tea.Cmd {
 	profiles.Providers = maps.Clone(profiles.Providers)
 	return func() tea.Msg {
 		listed, err := daemon.SignInList(ctx, conn)
-		msg := signInsLoadedMsg{Loaded: err == nil, Listed: listed, Profiles: &profiles, Err: err, Gen: gen}
-		// The MCP servers are only listed; a failed read leaves the section empty.
-		if settings, err := daemon.GetSettings(ctx, conn); err == nil {
-			msg.MCP = mcpServers(settings)
-		}
-		return msg
+		return signInsLoadedMsg{Loaded: err == nil, Listed: listed, Profiles: &profiles, Err: err, Gen: gen}
 	}
 }
 

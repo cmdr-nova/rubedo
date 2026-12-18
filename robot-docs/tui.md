@@ -285,7 +285,7 @@ while none is saved, and **add another ACP agent**. With no agent setup,
 **Antigravity** and **Other ACP agent** wait under **sign in to more**. Both are
 `customProviders` rows with an `Agent` (`add-agy` starts from `agy acp`), so
 they ask for a name and then open
-[`agentForm`](../cli/internal/tui/screens/settings/accounts/login_agent.go)
+[`agentForm`](../cli/internal/tui/screens/settings/accounts/login_provider.go)
 (`StepAgent`) instead of an endpoint and a key. The form holds the command, the
 kind of agent, the environment and the fallback of the profile's
 [`agent` object](settings.md#agent-launch-on-a-profile). It has no field for
