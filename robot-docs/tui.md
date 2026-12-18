@@ -281,7 +281,7 @@ is available.
 **Coding agent** lists the [external agents](acp-client.md) a setup can start:
 **Antigravity CLI**, which starts from `agy acp`, and **ACP agent** for any
 other program. Both are `customProviders` rows with an `Agent`, so they ask for
-a name and then open [`agentForm`](../cli/internal/tui/login_agent.go)
+a name and then open [`agentForm`](../cli/internal/tui/screens/settings/accounts/login_agent.go)
 (`StepAgent`) instead of an endpoint and a key. The form holds the command, the
 kind of agent, the environment and the fallback of the profile's
 [`agent` object](settings.md#agent-launch-on-a-profile). It has no field for

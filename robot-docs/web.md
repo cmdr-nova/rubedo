@@ -1841,14 +1841,14 @@ model step's list with the agent's models under the agent's names. An agent that
 could not be asked puts the form back with the daemon's reason. **back**,
 choosing another provider and closing the wizard each start a new attempt, which
 gives a running enquiry up with `DELETE` and drops its late reply.
-[`connect.test.mjs`](../web/scripts/connect.test.mjs) verifies both.
+[`connect.test.mjs`](../web/scripts/tests/settings/connect.test.mjs) verifies both.
 
 [`agent.ts`](../web/src/lib/settings/agent.ts) turns the form into the
 [`agent` patch](settings.md#agent-launch-on-a-profile) and back: it splits the
 command without a shell, reads `KEY=$VAR` as a reference, and clears a saved
 variable the form no longer names. The patch names neither `mode` nor `models`,
 so a save keeps what a person wrote of them by hand.
-[`agent.test.mjs`](../web/scripts/agent.test.mjs) verifies those rules.
+[`agent.test.mjs`](../web/scripts/tests/settings/agent.test.mjs) verifies those rules.
 
 Rotation is configured per service in the UI, while the daemon stores it per
 profile. [`accounts.ts`](../web/src/lib/settings/accounts.ts) owns the mapping,
