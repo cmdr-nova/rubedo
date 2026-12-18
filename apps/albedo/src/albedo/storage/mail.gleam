@@ -715,8 +715,8 @@ pub fn exists(
   |> result.map(fn(rows) { rows != [] })
 }
 
-/// Only confirmed drops may be omitted from a steering commit. Missing or
-/// delivered letters still have to fail `receive`.
+/// Of `ids`, the rows dropped from `recipient`'s queue without being
+/// delivered.
 pub fn dropped(
   ledger: store.Store,
   recipient: String,
@@ -728,6 +728,26 @@ pub fn dropped(
       case row.dropped_at, row.delivered_at {
         Some(_), None if row.recipient == recipient -> Ok(row.id)
         _, _ -> Error(Nil)
+      }
+    })
+  })
+}
+
+/// Of `ids`, the rows of `recipient` that stopped waiting: dropped, or
+/// delivered by another commit. A steering commit leaves them out, so a row
+/// reaches the transcript once and its turn goes on. A missing row is not
+/// settled and still fails `receive`.
+pub fn settled(
+  ledger: store.Store,
+  recipient: String,
+  ids: List(String),
+) -> Result(List(String), String) {
+  store.query(ledger, fn(db) {
+    use rows <- result.map(statuses(db, ids))
+    list.filter_map(rows, fn(row) {
+      case row.recipient == recipient, row.dropped_at, row.delivered_at {
+        True, Some(_), _ | True, _, Some(_) -> Ok(row.id)
+        _, _, _ -> Error(Nil)
       }
     })
   })
@@ -966,7 +986,7 @@ pub fn receive(
     |> result.try(fn(rows) {
       case rows {
         [_] -> Ok(Nil)
-        _ -> Error("mail " <> id <> " was already delivered")
+        _ -> Error("mail " <> id <> " no longer waits for this session")
       }
     })
   })

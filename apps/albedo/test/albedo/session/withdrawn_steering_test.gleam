@@ -11,6 +11,7 @@ import albedo/support/writer_step
 import albedo_model as types
 import albedo_sdk/input
 import albedo_sdk/letter
+import albedo_sdk/store
 import gleam/erlang/process
 import gleam/list
 import gleam/option.{None, Some}
@@ -229,4 +230,47 @@ pub fn all_taken_steering_rows_withdrawn_returns_empty_without_failing_turn_test
     })
   assert users == ["start", "surviving notice"]
   h.stop(harness)
+}
+
+/// Issue #438: a row another commit delivered between the step's read and its
+/// steering commit is in the transcript already. The step leaves it out and
+/// takes the rest, instead of failing the turn with "already delivered".
+pub fn steering_skips_a_row_delivered_before_its_commit_test() -> Nil {
+  let reached = process.new_subject()
+  let harness =
+    h.start([h.Reply([], h.Waits(reached, h.text_turn("finished")))], [])
+  let _ = h.say(harness, "start")
+  let assert Ok(release) = process.receive(reached, 20_000)
+  let assert Some(run) = h.session_summary(harness).status.run_id
+  let ledger = runtime.ledger(harness.host)
+  let post = fn(text) {
+    let id = mail.new_id()
+    let assert Ok(_) =
+      mail.post(ledger, id, harness.id, None, "jobs", letter.Job, text)
+    id
+  }
+  let delivered = post("delivered elsewhere")
+  let _ = post("still waiting")
+  let gate = writer_step.start(ledger)
+  process.spawn(fn() { deliver_elsewhere(ledger, harness.id, delivered) })
+  assert writer_step.queued(gate, "-deliver_elsewhere/") == "queued"
+  let answer = process.new_subject()
+  process.send(
+    harness.session,
+    session.DrainSteering(run, answer, process.new_subject()),
+  )
+  assert writer_step.queued(gate, "-commit_drained_steering/") == "queued"
+  assert writer_step.release(gate) == "released"
+  let assert Ok(Ok(#(_, inputs))) = process.receive(answer, 20_000)
+  assert inputs == [types.User("still waiting")]
+  assert mail.queued(ledger, harness.id) == Ok([])
+  process.send(release, Nil)
+  h.idle(harness, 20_000)
+  h.stop(harness)
+}
+
+/// Marks `id` delivered in a commit of its own, as another path would.
+fn deliver_elsewhere(ledger: store.Store, session: String, id: String) -> Nil {
+  let assert Ok(Nil) = store.query(ledger, mail.receive(_, session, [id]))
+  Nil
 }

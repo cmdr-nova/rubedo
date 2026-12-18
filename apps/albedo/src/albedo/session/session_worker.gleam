@@ -279,7 +279,7 @@ pub fn handle_drain_steering(
 type Steering {
   Steering(
     timestamp: Int,
-    dropped: List(String),
+    settled: List(String),
     inputs: List(types.Input),
     shells: List(#(Int, String)),
   )
@@ -306,11 +306,12 @@ fn commit_drained_steering(
   drained
   |> session_state.write_then(
     session_shared.with_boundary(drained, fn() {
-      // Both queries run inline on the writer. No withdrawal can land between
-      // this check and delivery, even if it raced the actor's inbox read.
-      use dropped <- result.try(mail.dropped(ledger, session, letters))
-      let kept = turn.without_letters(queued, dropped)
-      use <- bool.guard(kept == [], Ok(Steering(0, dropped, [], [])))
+      // Both queries run inline on the writer. No withdrawal or other
+      // delivery can land between this check and delivery, even if it raced
+      // the actor's inbox read.
+      use settled <- result.try(mail.settled(ledger, session, letters))
+      let kept = turn.without_letters(queued, settled)
+      use <- bool.guard(kept == [], Ok(Steering(0, settled, [], [])))
       let inputs = session_submission.inputs(kept)
       let shells = session_submission.shells(kept, 0)
       use timestamp <- result.map(
@@ -329,12 +330,12 @@ fn commit_drained_steering(
           [],
         ),
       )
-      Steering(timestamp, dropped, inputs, shells)
+      Steering(timestamp, settled, inputs, shells)
     }),
     fn(state, written) {
       let release = case written {
         Error(_) -> letters
-        Ok(#(steering, _)) -> steering.dropped
+        Ok(#(steering, _)) -> steering.settled
       }
       let state =
         session_state.State(
@@ -349,9 +350,9 @@ fn commit_drained_steering(
           process.send(answer, Error(error))
           state
         }
-        Ok(#(Steering(timestamp, dropped, inputs, shells), boundary)) -> {
+        Ok(#(Steering(timestamp, settled, inputs, shells), boundary)) -> {
           process.send(answer, Ok(#(timestamp, inputs)))
-          let kept = turn.without_letters(queued, dropped)
+          let kept = turn.without_letters(queued, settled)
           use <- bool.lazy_guard(kept == [], fn() {
             session_state.queue_changed(state)
           })

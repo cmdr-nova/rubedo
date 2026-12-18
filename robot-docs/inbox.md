@@ -182,6 +182,7 @@ stateDiagram-v2
     Taken --> Delivered : commit_operations and mail.receive succeed
     Taken --> Waiting : commit fails and surviving rows return
     Taken --> Dropped : producer withdraw before commit
+    Taken --> Delivered : another commit delivers it first; steering skips it
     Delivered --> [*]
     Dropped --> [*]
 ```
@@ -291,10 +292,12 @@ notes.
    the session then starts the turn again with the rows that still wait, without
    reporting a blocked inbox (`withdrawn_since_taken`). For a running turn, the
    [steering commit](../apps/albedo/src/albedo/session/session_worker.gleam)
-   checks the selected rows on the writer just before delivery. It skips rows
-   marked dropped and commits the rest in order. If none remain, the worker
-   receives no new input. Missing or already delivered rows still fail the
-   commit.
+   checks the selected rows on the writer just before delivery
+   (`mail.settled`). It skips rows that stopped waiting, dropped or delivered
+   by another commit, and commits the rest in order, so each row reaches the
+   transcript once and the turn goes on. If none remain, the worker receives no
+   new input. A missing row still fails the commit. `mail.receive` keeps
+   refusing a row that no longer waits, which is what stops a second delivery.
 
 Children that fail together land in one turn. A resting parent waits 400 ms
 after a child's failure letter arrives so failure letters from sibling children
