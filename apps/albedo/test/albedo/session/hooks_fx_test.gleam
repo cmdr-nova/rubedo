@@ -524,3 +524,39 @@ pub fn child_waiting_on_live_job_suppresses_reminders_and_defers_unreviewed_test
   })
   h.stop(harness)
 }
+
+pub fn parent_message_after_result_does_not_owe_a_reply_test() -> Nil {
+  let reached = process.new_subject()
+  let harness =
+    h.start(
+      [
+        held(h.python("c1", "await mail.submit('parent', 'done')"), reached),
+        h.python("c2", "await end_turn('ack received')"),
+        h.text("standing by"),
+      ],
+      agents_extensions(),
+    )
+  let ledger = attach_parent_task(harness)
+  idle_after_first_reply(harness, reached)
+  let assert Ok(_) =
+    mail.post(
+      ledger,
+      mail.new_id(),
+      harness.id,
+      Some("parent-session"),
+      "parent",
+      mail_value.Message,
+      "thanks, stand by",
+    )
+  h.idle(harness, 20_000)
+  let seen =
+    list.map(h.transcript(harness), h.describe)
+    |> string.join("\n")
+  assert string.contains(seen, "thanks, stand by")
+  assert !string.contains(seen, "You have not sent your parent a result")
+  let assert Ok(forwarded) = mail.queued(ledger, "parent-session")
+  assert !list.any(forwarded, fn(row) {
+    row.letter.kind == mail_value.Answer(unreviewed: True)
+  })
+  h.stop(harness)
+}

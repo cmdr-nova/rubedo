@@ -1045,8 +1045,8 @@ pub fn owed_requesters(
   )
 }
 
-/// Whether `recipient` has answered `sender`'s latest request. A parent's
-/// ordinary message also asks its child for a reply.
+/// Whether `recipient` has answered `sender`'s latest task or request.
+/// Ordinary messages carry no reply debt.
 pub fn owes_reply(
   db: store.Store,
   child: String,

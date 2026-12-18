@@ -4,16 +4,12 @@ WITH pairs AS (
   SELECT
     m.recipient AS session,
     m.sender AS sender,
-    MAX(CASE
-      WHEN m.kind IN ('task', 'request') OR f.session IS NOT NULL
-      THEN m.delivered_at
-    END) AS asked
+    MAX(m.delivered_at) AS asked
   FROM mail m
-  LEFT JOIN session_family f ON f.session = m.recipient AND f.parent = m.sender
   WHERE m.recipient IN (SELECT value FROM json_each(CAST(@ids AS TEXT)))
     AND m.sender IS NOT NULL
     AND m.delivered_at IS NOT NULL
-    AND m.kind IN ('task', 'request', 'message')
+    AND m.kind IN ('task', 'request')
   GROUP BY m.recipient, m.sender
 )
 SELECT
