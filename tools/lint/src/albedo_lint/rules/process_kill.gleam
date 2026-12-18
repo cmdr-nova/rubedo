@@ -29,10 +29,6 @@ const target_member = "kill"
 /// to call `gleam/erlang/process.kill`, by module path with reason.
 pub const edges = [
   #(
-    "albedo_http/buffered",
-    "albedo_http sits at tier 2 (same tier as albedo_process) and kills unlinked redirect-check workers on deadline",
-  ),
-  #(
     "albedo_http/connect",
     "albedo_http sits at tier 2 (same tier as albedo_process) and kills unlinked dial coordinator and attempt workers",
   ),

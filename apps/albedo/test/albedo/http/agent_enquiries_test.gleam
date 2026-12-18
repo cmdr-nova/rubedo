@@ -79,6 +79,7 @@ fn peer(home: String, name: String) -> String {
 fn answered(home: String, name: String, tries: Int) -> enquiry.Progress {
   case enquiry.progress(home, name), tries {
     Ok(enquiry.Asking), tries if tries > 0 -> {
+      // nolint: albedo_test_sleep -- Polling helper: enquiry progress is read from its registry, which sends no event.
       process.sleep(50)
       answered(home, name, tries - 1)
     }

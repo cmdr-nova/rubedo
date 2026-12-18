@@ -16,6 +16,7 @@ import albedo/acp_client/offers.{type Offers}
 import albedo/acp_client/sign_in.{type SignIn}
 import albedo_env/log
 import albedo_file
+import albedo_process
 import albedo_process/registry.{type Registry}
 import albedo_protect
 import albedo_sdk/extension
@@ -224,7 +225,7 @@ pub fn cancel(home: String, profile: String) -> Nil {
     | Ok(Enquiry(agent:, runner:, progress: SigningIn(_))) -> {
       // The runner owns the agent's keeper, which ends the agent with it.
       let down = process.monitor(runner)
-      process.kill(runner)
+      albedo_process.unlink_and_kill(runner)
       let _gone =
         process.new_selector()
         |> process.select_specific_monitor(down, fn(_) { Nil })

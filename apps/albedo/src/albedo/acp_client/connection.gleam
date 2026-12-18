@@ -5,6 +5,7 @@
 import albedo/acp_client/jsonrpc
 import albedo_ports
 import albedo_ports/subprocess
+import albedo_process
 import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree.{type BytesTree}
@@ -103,7 +104,7 @@ pub fn start(
     Ok(Ok(subject)) -> Ok(Connection(subject, pid))
     Ok(Error(reason)) -> Error(reason)
     Error(Nil) -> {
-      process.kill(pid)
+      albedo_process.unlink_and_kill(pid)
       Error("the agent did not start in time")
     }
   }

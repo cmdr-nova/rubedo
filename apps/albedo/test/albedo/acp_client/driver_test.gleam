@@ -565,6 +565,7 @@ fn served(tries: Int) -> String {
     bridge.Answered(bridge.Served(text, _)) -> text
     bridge.Failed(why) -> "failed: " <> why
     bridge.NoTurn if tries < 1000 -> {
+      // nolint: albedo_test_sleep -- Polling helper: the bridge reports no turn until the driver serves the token.
       process.sleep(5)
       served(tries + 1)
     }

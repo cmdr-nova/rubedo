@@ -209,6 +209,7 @@ fn rest(harness: Harness, tries: Int) -> Nil {
         0 -> io.println("waiting")
         _ -> Nil
       }
+      // nolint: albedo_test_sleep -- Polling helper: the session summary is read until the session rests.
       process.sleep(100)
       rest(harness, tries - 1)
     }
@@ -257,6 +258,7 @@ fn heard_more(peer: String, method: String, before: Int, tries: Int) -> Bool {
     True, _ -> True
     False, 0 -> False
     False, _ -> {
+      // nolint: albedo_test_sleep -- Polling helper: the peer's request log is read, which sends no event.
       process.sleep(20)
       heard_more(peer, method, before, tries - 1)
     }
@@ -541,6 +543,7 @@ pub fn isolated() -> Nil {
   // A note that arrives while a python call runs joins the turn. The agent
   // reads it with the call's result, and is sent no prompt for it.
   let _ = h.say(a, "python await asyncio.sleep(2); print(7)")
+  // nolint: albedo_test_sleep -- Timing fixture: the agent's 2 s cell sends nothing to wait on; this lands the note inside it.
   process.sleep(400)
   let _ = h.say_from(a, "NOTE-zq", queued.Note("daemon"))
   rest(a, 1200)
@@ -617,6 +620,7 @@ pub fn isolated() -> Nil {
   // call's result, and reads the session's note of the switch with it.
   let sets = count(peer, "session/set_config_option")
   let _ = h.say(a, "python await asyncio.sleep(2); print(8)")
+  // nolint: albedo_test_sleep -- Timing fixture: the agent's 2 s cell sends nothing to wait on; this lands the switch inside it.
   process.sleep(400)
   assert session.switch_model(a.session, "tester", "agent", "small") == Ok(True)
   rest(a, 1200)
@@ -681,6 +685,7 @@ pub fn isolated() -> Nil {
   // turn's end: the agent that began the turn finishes it, and the next
   // turn opens a conversation with the other agent from the transcript.
   let _ = h.say(a, "python await asyncio.sleep(2); print(5)")
+  // nolint: albedo_test_sleep -- Timing fixture: the agent's 2 s cell sends nothing to wait on; this lands the switch inside it.
   process.sleep(400)
   assert session.switch_model(a.session, "tester", "other", "small") == Ok(True)
   rest(a, 1200)
@@ -705,6 +710,7 @@ pub fn isolated() -> Nil {
   // model the session now runs on finishes the turn.
   calm(a)
   let _ = h.say(a, "python await asyncio.sleep(2); print(9)")
+  // nolint: albedo_test_sleep -- Timing fixture: the agent's 2 s cell sends nothing to wait on; this lands the switch inside it.
   process.sleep(400)
   assert session.switch_model(a.session, "tester", "plain", "plain-model")
     == Ok(True)
@@ -762,6 +768,7 @@ fn read_through(
       Some(through)
     _, 0 -> None
     _, _ -> {
+      // nolint: albedo_test_sleep -- Polling helper: the stored conversation row is read until it records how far it read.
       process.sleep(20)
       read_through(ledger, session, tries - 1)
     }

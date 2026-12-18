@@ -286,6 +286,7 @@ fn gone(directory: String, tries: Int) -> Bool {
     False, _ -> True
     True, 0 -> False
     True, _ -> {
+      // nolint: albedo_test_sleep -- Polling helper: the peer's process table is read, nothing announces its exit.
       process.sleep(50)
       gone(directory, tries - 1)
     }
@@ -350,6 +351,7 @@ fn reaches(
     True, _ -> True
     False, 0 -> False
     False, _ -> {
+      // nolint: albedo_test_sleep -- Polling helper: enquiry progress is read from its registry, which sends no event.
       process.sleep(50)
       reaches(scene, profile, wanted, tries - 1)
     }
@@ -364,6 +366,7 @@ fn offers_once_answered(
   case enquiry.progress(scene.home, profile), tries {
     Ok(enquiry.Answered(told)), _ -> Some(told)
     Ok(enquiry.Asking), tries if tries > 0 -> {
+      // nolint: albedo_test_sleep -- Polling helper: enquiry progress is read from its registry, which sends no event.
       process.sleep(50)
       offers_once_answered(scene, profile, tries - 1)
     }

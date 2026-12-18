@@ -289,6 +289,7 @@ fn running_size(harness: Harness, wanted: size.Total, tries: Int) -> Bool {
     session_activity.Idle, _, _ | _, False, 0 -> False
     _, True, _ -> True
     _, False, _ -> {
+      // nolint: albedo_test_sleep -- Polling helper: the prepared context is read until it shows the agent's size.
       process.sleep(50)
       running_size(harness, wanted, tries - 1)
     }
@@ -304,6 +305,7 @@ fn rest(harness: Harness, tries: Int) -> Nil {
         0 -> io.println("waiting")
         _ -> Nil
       }
+      // nolint: albedo_test_sleep -- Polling helper: the session summary is read until the session rests.
       process.sleep(100)
       rest(harness, tries - 1)
     }
@@ -363,6 +365,7 @@ fn saved(
   case settled(id), tries {
     True, _ | _, 0 -> id
     False, _ -> {
+      // nolint: albedo_test_sleep -- Polling helper: the stored conversation row is read until it settles.
       process.sleep(20)
       saved(ledger, session, settled, tries - 1)
     }

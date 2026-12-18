@@ -101,6 +101,7 @@ fn blocked(harness: Harness, tries: Int) -> String {
         0 -> io.println("waiting")
         _ -> Nil
       }
+      // nolint: albedo_test_sleep -- Polling helper: the session summary is read until it names why its input waits.
       process.sleep(100)
       blocked(harness, tries - 1)
     }
