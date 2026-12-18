@@ -5,8 +5,8 @@ import (
 	"io"
 	"net/http"
 
-	"albedo/cli/internal/platform/config"
 	"albedo/cli/internal/daemon/protocol"
+	"albedo/cli/internal/platform/config"
 )
 
 // AgentEnquiry is how far the daemon got asking a profile's agent what it

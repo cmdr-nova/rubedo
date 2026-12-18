@@ -13,8 +13,8 @@ import (
 	"albedo/cli/internal/platform/config"
 	"albedo/cli/internal/terminalclient/chrome"
 	"albedo/cli/internal/terminalclient/widgets"
-	"albedo/cli/internal/tui/screens/screenstate"
 	"albedo/cli/internal/terminalui"
+	"albedo/cli/internal/tui/screens/screenstate"
 	"albedo/cli/internal/tui/screens/settings/forms"
 
 	tea "charm.land/bubbletea/v2"
