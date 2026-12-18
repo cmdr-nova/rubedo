@@ -258,12 +258,12 @@ pub fn steering_skips_a_row_delivered_before_its_commit_test() -> Nil {
   let answer = process.new_subject()
   process.send(
     harness.session,
-    session.DrainSteering(run, answer, process.new_subject()),
+    session.DrainSteering(run, True, answer, process.new_subject()),
   )
   assert writer_step.queued(gate, "-commit_drained_steering/") == "queued"
   assert writer_step.release(gate) == "released"
   let assert Ok(Ok(#(_, inputs))) = process.receive(answer, 20_000)
-  assert inputs == [types.User("still waiting")]
+  assert inputs == [#(types.User("still waiting"), True)]
   assert mail.queued(ledger, harness.id) == Ok([])
   process.send(release, Nil)
   h.idle(harness, 20_000)
