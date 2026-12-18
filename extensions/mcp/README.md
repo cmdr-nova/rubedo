@@ -1042,10 +1042,14 @@ the configured binding shares word for word and so says once. A session whose
 editor supplies none, because it attached with none or only with names
 configured servers take, keeps the three routes alone, without instructions,
 while it holds subscriptions they serve: one read of six indexed `EXISTS` probes
-at preparation decides, so a session holding none carries nothing. One manager
-and one ledger of each kind serve both sources. A subscription is its session's,
-its source's and its server name's, and the table is the source: configured
-servers' rows stay in `mcp_event_subscriptions`, `mcp_channel_subscriptions` and
+at preparation decides, so a session holding none carries nothing. `"mcp"` does
+the same with `mcp_events`, `mcp_channels` and `mcp_resources`: with servers
+configured they join its binding, and with none the session keeps the routes
+alone under the same check, so the extension being on by default costs a session
+no binding, module or instructions until a server is added. One manager and one
+ledger of each kind serve both sources. A subscription is its session's, its
+source's and its server name's, and the table is the source: configured servers'
+rows stay in `mcp_event_subscriptions`, `mcp_channel_subscriptions` and
 `mcp_resource_subscriptions` exactly as builds without editor subscriptions
 create them, and editors' rows live in `mcp_editor_event_subscriptions`,
 `mcp_editor_channel_subscriptions` and `mcp_editor_resource_subscriptions`. Each

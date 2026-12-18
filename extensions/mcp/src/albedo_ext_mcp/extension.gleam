@@ -375,16 +375,23 @@ fn prepare_editor(
         subscriptions,
       )
       |> result.map(Some)
-    _ -> held(preparation.storage, preparation.session, subscriptions)
+    _ ->
+      held(
+        preparation.storage,
+        preparation.session,
+        origin.Editor,
+        subscriptions,
+      )
   }
 }
 
-/// The subscription routes alone, without instructions, while `session`
-/// holds rows they serve (`origin.served`). One read of six indexed EXISTS
-/// probes decides, so a session holding none pays nothing more.
+/// `source`'s subscription routes alone, without instructions, while
+/// `session` holds rows they serve (`origin.served`). One read of six indexed
+/// EXISTS probes decides, so a session holding none pays nothing more.
 fn held(
   scope: storage.Storage,
   session: String,
+  source: origin.Source,
   subscriptions: List(host.Route),
 ) -> Result(Option(extension.Owned), String) {
   use rows <- result.try(
@@ -392,8 +399,8 @@ fn held(
   )
   let holds = case rows {
     [extension_sql.HeldSubscriptionsRow(editor:, configured:)] ->
-      list.any(origin.served(scope, session, origin.Editor), fn(source) {
-        case source {
+      list.any(origin.served(scope, session, source), fn(each) {
+        case each {
           origin.Editor -> editor == 1
           origin.Configured -> configured == 1
         }
@@ -528,12 +535,20 @@ fn save_catalogue(
   Nil
 }
 
+/// The configured servers' binding and subscription routes. With no server
+/// configured a session gets the routes alone while it holds subscriptions
+/// they serve, as an editor session without servers does, so MCP being on
+/// costs a session nothing until a server is added.
 fn prepare(
   preparation: extension.Preparation,
   config: Config,
   events: kernel.Events,
+  subscriptions: List(host.Route),
 ) -> Result(Option(extension.Owned), String) {
   let extension.Preparation(owner:, storage: scope, session:, ..) = preparation
+  use <- bool.lazy_guard(dict.is_empty(config.servers), fn() {
+    held(scope, session, origin.Configured, subscriptions)
+  })
   use handle <- result.try(bundle.prepare(
     encode_config(config),
     preparation.preferences,
@@ -549,7 +564,7 @@ fn prepare(
     "mcp",
     bundle.notes(handle),
     progress_frames(events),
-    [],
+    subscriptions,
   )
   |> result.map(Some)
 }
@@ -987,18 +1002,12 @@ fn start_listeners(
     },
     fn(stop) { storage.stop_before_close(host.storage, stop) },
   ))
+  let subscriptions = subscription_routes(host, origin.Configured)
   [
     extension.StartedOwnedManaged(fn(preparation) {
       use config <- result.try(settings.load_section(config_section()))
-      prepare(preparation, config, host.kernel_events)
+      prepare(preparation, config, host.kernel_events, subscriptions)
     }),
-    extension.StartedTool(
-      extension.ToolContribution(
-        ..extension.empty_tool_contribution,
-        shared_python_modules: ["mcp"],
-        routes: subscription_routes(host, origin.Configured),
-      ),
-    ),
   ]
 }
 

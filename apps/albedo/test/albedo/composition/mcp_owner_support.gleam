@@ -174,8 +174,24 @@ pub fn prepare_editor_for(
   ).0
 }
 
-/// `defaults` replace the ones installing the editor extension alone
-/// publishes.
+/// What the configured extension prepares for `session` in `ledger` with
+/// the servers the daemon's settings hold and `defaults`, adopted: None when
+/// it prepares nothing.
+pub fn prepare_configured_for(
+  ledger: store.Store,
+  session: String,
+  defaults: List(String),
+) -> Option(extension.Managed) {
+  prepared(
+    albedo_ext_mcp.configured_extension(),
+    ledger,
+    session,
+    None,
+    kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    Some(defaults),
+  ).0
+}
+
 fn prepared_editor(
   ledger: store.Store,
   session: String,
@@ -183,16 +199,34 @@ fn prepared_editor(
   events: kernel.Events,
   defaults: Option(List(String)),
 ) -> #(Option(extension.Managed), storage.Storage) {
-  let editor = albedo_ext_mcp.editor_extension()
+  prepared(
+    albedo_ext_mcp.editor_extension(),
+    ledger,
+    session,
+    overlay,
+    events,
+    defaults,
+  )
+}
+
+/// `defaults` replace the ones installing `installing` alone publishes.
+fn prepared(
+  installing: extension.Extension,
+  ledger: store.Store,
+  session: String,
+  overlay: Option(editor_mcp.Overlay),
+  events: kernel.Events,
+  defaults: Option(List(String)),
+) -> #(Option(extension.Managed), storage.Storage) {
   let assert Ok(#([installed], [])) =
     extension.install(
-      [editor],
-      [editor.name],
+      [installing],
+      [installing.name],
       [],
       extension.Startup(
         inbox.extension_inbox(),
         fn(_, _, _) { Nil },
-        selection.capability([editor], [editor.name]),
+        selection.capability([installing], [installing.name]),
         peers.empty(),
         extension.unscoped(ledger),
         events,
