@@ -36,7 +36,7 @@ const providersURL = moduleURL(
 const imports = new Map([
   ['../api', apiURL],
   ['./providers', providersURL],
-  ['./agent', moduleURL(await typeless('../src/lib/settings/agent.ts'))],
+  ['./agent', moduleURL(await typeless('../../../src/lib/settings/agent.ts'))],
 ]);
 let code = compileModule(
   await typeless('../../../src/lib/settings/connect.svelte.ts'),
