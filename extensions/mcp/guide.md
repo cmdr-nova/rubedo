@@ -3,9 +3,10 @@
 Connect Model Context Protocol (`mcp`) servers over stdio, unix sockets, or HTTP
 so agents can search and call external tools from Python.
 
-The `mcp` extension provides configured servers and is off by default. Enable
-`mcp` in `/extensions` or configure a server in `/mcp`. For editor-supplied
-servers during `albedo acp`, the `editor-mcp` extension is enabled by default.
+The `mcp` extension provides configured servers and is enabled by default.
+Configure servers in `/accounts` (providers) or `/mcp`. For editor-supplied
+servers during `albedo acp`, the `editor-mcp` extension is also enabled by
+default.
 
 ## Configure servers
 

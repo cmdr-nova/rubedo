@@ -6,7 +6,7 @@ and ACP editor-supplied servers use separate host routes and share the
 [`mcp` Python binding](../../python/bindings/services/albedo_plugins/mcp.py).
 See also the [MCP user guide](guide.md).
 
-- `"mcp"` (`configured_extension`, off by default) has no extension dependencies
+- `"mcp"` (`configured_extension`, on by default) has no extension dependencies
   (`requires: []`) and declares
   `uses: [capability.EditorOverlay, capability.Inbox, capability.KernelEvents, capability.Providers, capability.Selection, capability.Sessions]`.
   It registers `peers.mcp_listeners()` for `editor-mcp`, and creates

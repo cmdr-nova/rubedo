@@ -161,7 +161,7 @@ pub fn declared() -> Config {
     "openai", "codex", "opencode-go", "opencode-zen", "bedrock", "claude",
     "vertex", "google-ai-studio", "rolling", "snapcompact-memory", "lcm-memory",
     "notes", "remote", "browser", "warm", "exa", "perplexity", "mistral",
-    "github-copilot", "web-search", "editor-mcp", "anthropic-api", "acp",
+    "github-copilot", "web-search", "mcp", "editor-mcp", "anthropic-api", "acp",
   ]
   let names = list.map(installed, fn(item) { item.name })
   Config(installed, list.filter(defaults, list.contains(names, _)))
