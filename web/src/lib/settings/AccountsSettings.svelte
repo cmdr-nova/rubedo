@@ -248,7 +248,9 @@
   // The group's mark is Gemini's while every agent in it is Antigravity.
   const agentMark = $derived(
     agentSetups.length &&
-      agentSetups.every((name) => profiles[name].agent?.flavor === 'antigravity')
+      agentSetups.every(
+        (name) => profiles[name].agent?.flavor === 'antigravity',
+      )
       ? 'antigravity'
       : 'acp',
   );

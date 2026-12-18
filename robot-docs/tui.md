@@ -268,16 +268,15 @@ pickers that offer a session to act on list all sessions.
 [`/accounts`](../cli/internal/tui/screens/settings/accounts/accounts.go), with
 `/login` as an alias, lists sign-in accounts grouped by service, then the ACP
 agents, API keys, MCP servers, tool sign-ins, services not yet signed in to, and
-an advanced row. Service names
-and model lists live in `accountServices`, while other sign-in services keep the
-daemon's label and detail. Each service section ends with a row that adds an
-account, and a service with two or more accounts numbers them and shows its
-rotation mode on the section rule.
+an advanced row. Service names and model lists live in `accountServices`, while
+other sign-in services keep the daemon's label and detail. Each service section
+ends with a row that adds an account, and a service with two or more accounts
+numbers them and shows its rotation mode on the section rule.
 
 With no accounts, keys, or setups, the screen shows first-run choices from the
 daemon's model sign-ins followed by **Antigravity**, **API key or endpoint**,
-**Other ACP agent** and **MCP servers**. In `/accounts`, **tool sign-ins** opens service accounts when a service
-is available.
+**Other ACP agent** and **MCP servers**. In `/accounts`, **tool sign-ins** opens
+service accounts when a service is available.
 
 **ACP agents** lists each setup an [external agent](acp-client.md) runs, with
 the Gemini mark (`✦`) for Antigravity, its model and its command. Enter edits
@@ -314,8 +313,8 @@ form.
 
 **MCP servers** lists the configured servers with their address, read with the
 settings (`MCPServers`). Enter on any of its rows sends `OpenMCPMsg`, which
-opens the MCP servers page for the active session; without one the list says
-to open a session first.
+opens the MCP servers page for the active session; without one the list says to
+open a session first.
 
 Press Enter to start sign-in or renew an account that needs it. The row stays in
 its section while sign-in runs. For a device grant, confirm the displayed code

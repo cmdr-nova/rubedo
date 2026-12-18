@@ -1825,19 +1825,20 @@ endpoints, and protocols stay under **Advanced**, which reuses
 [`ConnectProvider.svelte`](../web/src/lib/settings/ConnectProvider.svelte). Do
 not show profile or provider wording outside **Advanced**.
 
-**ACP agents** is a group of its own beside the services. It lists each setup
-an [external agent](acp-client.md) runs, with its model and command, and edits
-or removes it in place. Antigravity (`agy acp`, shown with the Gemini mark) and
+**ACP agents** is a group of its own beside the services. It lists each setup an
+[external agent](acp-client.md) runs, with its model and command, and edits or
+removes it in place. Antigravity (`agy acp`, shown with the Gemini mark) and
 **Other ACP agent** (`agentForms` in `providers.ts`) open the same wizard on
 that option directly (`startOption` on `ConnectProvider`). An agent option
 replaces the key step with
 [`AgentForm.svelte`](../web/src/lib/settings/AgentForm.svelte). In the wizard
-(`compact`) Antigravity shows its command and one button, and the command,
-kind of agent, environment and fallback wait behind a disclosure; another agent
-asks for its command first. Under **Advanced** a setup with an agent shows the
-form in place of its accounts, key and endpoint.
+(`compact`) Antigravity shows its command and one button, and the command, kind
+of agent, environment and fallback wait behind a disclosure; another agent asks
+for its command first. Under **Advanced** a setup with an agent shows the form
+in place of its accounts, key and endpoint.
 
-**MCP servers** ([`McpServersSection.svelte`](../web/src/lib/settings/McpServersSection.svelte))
+**MCP servers**
+([`McpServersSection.svelte`](../web/src/lib/settings/McpServersSection.svelte))
 lists the configured servers in the same page through the store the MCP page
 uses (`mcp.svelte.ts`), so both stay in step, and adds one with the same
 [`McpServerForm.svelte`](../web/src/lib/settings/McpServerForm.svelte).
