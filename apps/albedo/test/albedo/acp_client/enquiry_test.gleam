@@ -206,7 +206,8 @@ pub fn an_agent_that_wants_a_sign_in_is_asked_to_sign_in_once_test_() -> albedo_
       Nil
     }
   }
-  assert #(name, agent_peer.running(directory)) == #(name, False)
+  // The agent is stopped when the enquiry ends; its process exits after.
+  assert #(name, gone(directory, 100)) == #(name, True)
 }
 
 /// The agent is asked to sign in by the first way it advertises.
