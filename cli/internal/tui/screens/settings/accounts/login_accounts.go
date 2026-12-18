@@ -99,8 +99,8 @@ func (m *Model) buildAdvancedPicker() {
 			Label:   account.Label,
 			Detail:  accountDetail(account),
 			section: sectionAccounts,
-			lead:    accountLead(account),
-			tag:     accountTag(account),
+			lead:    accountLead(account, m.now()),
+			tag:     accountTag(account, m.now()),
 			facts:   m.accountFacts(account),
 			note:    note,
 		})
@@ -684,27 +684,23 @@ func (m *Model) InitWithProfiles(profiles config.Profiles) tea.Cmd {
 	}
 }
 
-func accountLimit(a daemon.Account) string {
-	until, err := time.Parse(time.RFC3339, a.LimitedUntil)
-	if err != nil || !until.After(time.Now()) {
-		return ""
-	}
-	return "limited until " + until.Local().Format("15:04")
-}
-
-func accountLead(a daemon.Account) string {
+func accountLead(a daemon.Account, now time.Time) string {
 	if a.NeedsSignIn {
 		return chrome.DefaultStyles.Error.Render("✕")
 	}
-	if accountLimit(a) != "" {
+	if _, limited := limitedUntil(a, now); limited {
 		return chrome.DefaultStyles.Warning.Render("!")
 	}
 	return chrome.DefaultStyles.Success.Render("●")
 }
 
-func accountTag(a daemon.Account) string {
+func accountTag(a daemon.Account, now time.Time) string {
 	if a.NeedsSignIn {
 		return chrome.DefaultStyles.Error.Render("needs sign-in")
 	}
-	return chrome.DefaultStyles.Warning.Render(accountLimit(a))
+	until, limited := limitedUntil(a, now)
+	if !limited {
+		return chrome.DefaultStyles.Warning.Render("")
+	}
+	return chrome.DefaultStyles.Warning.Render("limited until " + clock(until))
 }

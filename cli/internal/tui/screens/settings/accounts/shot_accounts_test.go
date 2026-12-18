@@ -102,7 +102,10 @@ func init() {
 	)
 }
 
-func soon(d time.Duration) string { return time.Unix(946684800, 0).Add(d).Format(time.RFC3339) }
+// shotNow is the clock fixtures read limits against.
+var shotNow = time.Unix(946684800, 0)
+
+func soon(d time.Duration) string { return shotNow.Add(d).Format(time.RFC3339) }
 
 // accountsFixture is two Claude accounts, the second limited, and one
 // ChatGPT account.
@@ -126,6 +129,7 @@ func accountsSignIns() []daemon.SignIn {
 // accountsModel is /accounts at a terminal size, listing the fixtures.
 func accountsModel(width, height int) Model {
 	m := New(&daemon.Connection{}, "", nil)
+	m.now = func() time.Time { return shotNow }
 	m.SetSize(width, height)
 	profiles := config.Profiles{Active: "claude", Providers: map[string]config.Settings{
 		"claude": {Extension: "claude", Model: "claude-opus-4-5", Protocol: "chat_completions", AccountIDs: []string{"me", "work"}, Rotation: "failover"},

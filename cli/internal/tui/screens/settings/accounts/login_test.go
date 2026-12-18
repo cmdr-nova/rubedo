@@ -140,7 +140,7 @@ func TestAccountsSignOutSaysWhatKeepsRunningAndAsksEvenWhenPinned(t *testing.T) 
 // A provider can lift a limit before the time it named; ctrl+l tells the
 // daemon to forget it, and the list shows what the daemon reads back.
 func TestAccountsCtrlLClearsALimitTheProviderLiftedEarly(t *testing.T) {
-	until := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
+	until := soon(2 * time.Hour)
 	var cleared []string
 	conn := testutil.AttachDaemon(t, func(w http.ResponseWriter, r *http.Request) {
 		account := func(id string) map[string]any {

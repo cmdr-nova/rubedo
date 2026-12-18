@@ -152,7 +152,7 @@ func (m *Model) chooseCredential() tea.Cmd {
 	for _, account := range m.credentialAccounts() {
 		item := loginItem{
 			ID: accountRowStart + account.ID, Label: account.Label,
-			Detail: accountDetail(account), lead: accountLead(account), tag: accountTag(account), facts: m.accountFacts(account),
+			Detail: accountDetail(account), lead: accountLead(account, m.now()), tag: accountTag(account, m.now()), facts: m.accountFacts(account),
 		}
 		if m.CredentialTicks[item.ID] {
 			item.lead = chrome.DefaultStyles.Success.Render("✓")

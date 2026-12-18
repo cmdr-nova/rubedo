@@ -168,7 +168,7 @@ func init() {
 		})},
 		tuishots.State{Name: "limited-key", View: loginShot(func(m *Model) {
 			loginKeyAccounts(m)
-			m.Accounts[1].LimitedUntil = time.Unix(946684800, 0).Add(time.Hour).Format(time.RFC3339)
+			m.Accounts[1].LimitedUntil = soon(time.Hour)
 			m.buildChoosePicker()
 			focusLoginRow(m, "account:1")
 		})},
@@ -243,6 +243,7 @@ func init() {
 // providers, accounts and sign-ins it would list from the daemon.
 func loginModel(width, height int) Model {
 	m := New(&daemon.Connection{}, "", nil)
+	m.now = func() time.Time { return shotNow }
 	m.SetSize(width, height)
 	profiles := config.Profiles{Active: "work", Providers: map[string]config.Settings{
 		"work":        {Extension: "openai", Model: "gpt-5", BaseURL: "https://api.openai.com/v1", Protocol: "responses", HasKey: true},

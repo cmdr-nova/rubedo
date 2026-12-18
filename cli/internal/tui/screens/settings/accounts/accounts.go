@@ -179,10 +179,10 @@ func (m *Model) accountByID(id string) (daemon.Account, bool) {
 	return m.Accounts[i], true
 }
 
-// limitedUntil is when an account's limit ends, if it is limited now.
-func limitedUntil(a daemon.Account) (time.Time, bool) {
+// limitedUntil is when an account's limit ends, if it is limited at now.
+func limitedUntil(a daemon.Account, now time.Time) (time.Time, bool) {
 	until, err := time.Parse(time.RFC3339, a.LimitedUntil)
-	if err != nil || !until.After(time.Now()) {
+	if err != nil || !until.After(now) {
 		return time.Time{}, false
 	}
 	return until, true
@@ -192,10 +192,10 @@ func clock(t time.Time) string { return t.Local().Format("15:04") }
 
 // allLimited reports a service none of whose accounts can run now, at least
 // one of them only until a limit ends, and when the first comes back.
-func (g serviceGroup) allLimited() (time.Time, bool) {
+func (g serviceGroup) allLimited(now time.Time) (time.Time, bool) {
 	var first time.Time
 	for _, a := range g.Accounts {
-		until, limited := limitedUntil(a)
+		until, limited := limitedUntil(a, now)
 		switch {
 		case a.NeedsSignIn, !limited:
 			return time.Time{}, false
@@ -541,7 +541,7 @@ func accountsRule(label string, count int, extra string, width int) string {
 // how they take turns, or when the first is back if every one is limited.
 func (m *Model) groupTitle(g serviceGroup) func(width int) string {
 	extra := ""
-	if back, all := g.allLimited(); all {
+	if back, all := g.allLimited(m.now()); all {
 		extra = chrome.DefaultStyles.Faint.Render("· ") + chrome.DefaultStyles.Warning.Render("all limited · back "+clock(back))
 	} else if g.rotates() {
 		label, _ := rotationMode(g.Mode)
@@ -552,11 +552,11 @@ func (m *Model) groupTitle(g serviceGroup) func(width int) string {
 
 // accountState is an account's dot, its short status for the row, and its
 // longer one for the pane, each in its colour.
-func accountState(a daemon.Account) (dot, short, long string) {
+func accountState(a daemon.Account, now time.Time) (dot, short, long string) {
 	if a.NeedsSignIn {
 		return chrome.DefaultStyles.Error.Render("✕"), chrome.DefaultStyles.Error.Render("sign in again"), chrome.DefaultStyles.Error.Render("needs sign-in")
 	}
-	if until, limited := limitedUntil(a); limited {
+	if until, limited := limitedUntil(a, now); limited {
 		return chrome.DefaultStyles.Warning.Render("◐"), chrome.DefaultStyles.Warning.Render("back " + clock(until)), chrome.DefaultStyles.Warning.Render("limited until " + clock(until))
 	}
 	if a.Source == "env" {
@@ -586,7 +586,7 @@ func (m *Model) accountRow(a daemon.Account, section string, g serviceGroup, ind
 		Key: rowAccount + a.ID, Section: section, Name: a.Label, Desc: plan, Search: []string{a.Email},
 		Draw: func(width int, hits []int) string {
 			lw, pw, sw := accountColumns(width)
-			dot, short, _ := accountState(a)
+			dot, short, _ := accountState(a, m.now())
 			status := short + strings.Repeat(" ", max(1, sw-ansi.StringWidth(short)))
 			return dot + "  " + widgets.MarkedCell(a.Label, hits, lw, lipgloss.NewStyle()) + " " +
 				chrome.DefaultStyles.Muted.Render(chrome.Cell(plan, pw-1, false)) + " " + status + chrome.DefaultStyles.Faint.Render(place)
@@ -629,7 +629,7 @@ func (m *Model) accountPane(a daemon.Account, width int) []string {
 		subtitle += " · " + plan
 	}
 	lines := widgets.PaneTitle(a.Label, subtitle, width)
-	_, _, long := accountState(a)
+	_, _, long := accountState(a, m.now())
 	lines = append(lines, widgets.FactRows("status", long, width)...)
 	if blurb != "" {
 		lines = append(lines, widgets.FactRows("models", blurb, width)...)
@@ -647,8 +647,8 @@ func (m *Model) accountPane(a daemon.Account, width int) []string {
 		lines = append(lines, widgets.FactRows("source", "the daemon's environment", width)...)
 	}
 	lines = append(lines, "")
-	lines = append(lines, limitNote(a, service, width)...)
-	back, all := g.allLimited()
+	lines = append(lines, limitNote(a, m.now(), service, width)...)
+	back, all := g.allLimited(m.now())
 	switch {
 	case a.Source == "env":
 		lines = append(lines, widgets.PaneNote("This account comes from the daemon's environment. Change or remove it there.", width)...)
@@ -668,8 +668,8 @@ func (m *Model) accountPane(a daemon.Account, width int) []string {
 
 // limitNote offers to clear a limited account's limit, which the provider
 // may have lifted before the time it named.
-func limitNote(a daemon.Account, service string, width int) []string {
-	if _, limited := limitedUntil(a); !limited || a.NeedsSignIn {
+func limitNote(a daemon.Account, now time.Time, service string, width int) []string {
+	if _, limited := limitedUntil(a, now); !limited || a.NeedsSignIn {
 		return nil
 	}
 	return widgets.PaneNote("ctrl+l clears the limit if "+service+" lifted it early.", width)
@@ -683,7 +683,7 @@ func (m *Model) readyServiceBesides(extension string) string {
 			continue
 		}
 		for _, a := range g.Accounts {
-			if _, limited := limitedUntil(a); !limited && !a.NeedsSignIn {
+			if _, limited := limitedUntil(a, m.now()); !limited && !a.NeedsSignIn {
 				return g.Label
 			}
 		}
@@ -799,7 +799,7 @@ func (m *Model) inlineSignInHints() []chrome.Hint {
 
 func (m *Model) accountRowHints(account daemon.Account) []chrome.Hint {
 	var lift []chrome.Hint
-	if _, limited := limitedUntil(account); limited {
+	if _, limited := limitedUntil(account, m.now()); limited {
 		lift = []chrome.Hint{{Key: "ctrl+l", Does: "clear limit"}}
 	}
 	if account.Source == "env" {
@@ -921,7 +921,7 @@ func (m *Model) accountsKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 // clearLimit forgets a limited account's limit, for when the provider
 // lifted it before the time it named, then re-reads the accounts.
 func (m *Model) clearLimit(account daemon.Account) tea.Cmd {
-	if _, limited := limitedUntil(account); !limited {
+	if _, limited := limitedUntil(account, m.now()); !limited {
 		return nil
 	}
 	m.Error = ""

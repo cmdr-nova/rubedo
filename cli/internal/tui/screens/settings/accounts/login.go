@@ -69,13 +69,15 @@ type removal struct {
 }
 
 type Model struct {
-	destination     Destination
-	toolOwner       string
-	termsLogin      daemon.SignIn
-	readCtx         context.Context
-	cancelReads     context.CancelFunc
-	Conn            *daemon.Connection
-	openBrowser     func(url string)
+	destination Destination
+	toolOwner   string
+	termsLogin  daemon.SignIn
+	readCtx     context.Context
+	cancelReads context.CancelFunc
+	Conn        *daemon.Connection
+	openBrowser func(url string)
+	// now is the clock account limits are read against.
+	now             func() time.Time
 	LoginValues     map[string]json.RawMessage
 	SelectedAccount *daemon.Account
 	CredentialTicks map[string]bool
@@ -162,6 +164,7 @@ func NewFor(conn *daemon.Connection, nameHint string, openBrowser func(string), 
 		openBrowser: openBrowser,
 		destination: destination,
 		toolOwner:   toolOwner,
+		now:         time.Now,
 	}
 	m.buildChoosePicker()
 	return m
