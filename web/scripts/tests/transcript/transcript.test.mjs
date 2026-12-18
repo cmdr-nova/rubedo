@@ -434,6 +434,43 @@ test('collapsed traces follow the daemon labels over position', () => {
   );
 });
 
+test('collapsed traces keep the last words of a turn that ended without a final row', () => {
+  const transcript = new Transcript('session', () => true);
+  const labelled = (position, text, phase) => ({
+    ...message('assistant', position, position, text),
+    phase,
+  });
+  const ran = {
+    ...entry('tool', 4, 4),
+    tool: { tool_call_id: 'call', name: 'python', status: 'completed' },
+  };
+  transcript.entries = [
+    message('user', 1, 1, 'hello'),
+    labelled(2, 'having a look', 'commentary'),
+    message('thinking', 3, 3, 'hmm'),
+    labelled(4, 'waiting on the build; it will wake me', 'commentary'),
+    ran,
+  ];
+  transcript.running = true;
+  assert.deepEqual(
+    transcript.groups.map((g) => g.kind),
+    ['user', 'work'],
+  );
+  transcript.running = false;
+  assert.deepEqual(
+    transcript.groups.map((g) => g.kind),
+    ['user', 'work', 'assistant', 'work', 'end'],
+  );
+  assert.equal(
+    transcript.groups[2].text,
+    'waiting on the build; it will wake me',
+  );
+  assert.deepEqual(
+    transcript.groups[1].steps.map((s) => s.text),
+    ['having a look', 'hmm'],
+  );
+});
+
 test('a turn signs off below its answer once the live text commits', () => {
   const transcript = new Transcript('session');
   const ran = {

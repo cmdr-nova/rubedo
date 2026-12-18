@@ -1390,6 +1390,18 @@ when the stream reports a queue change. A send held by the inbox leaves the
 transcript's pending rows and appears only in the queue until committed. The
 queue also shows why a turn cannot start.
 
+### Collapsed traces
+
+With the collapse traces setting on, `group` in
+[`transcript.svelte.ts`](../web/src/lib/transcript/transcript.svelte.ts) folds a
+turn's thinking, tool calls and commentary rows into one work line. A row the
+daemon labelled `final` stays out of the fold. An unlabelled row stays out while
+it is the newest prose, so a streaming answer is visible. A turn that ended
+without a `final` row, because its last prose went out beside its last tool
+call, keeps that prose out of the fold too.
+[`transcript.test.mjs`](../web/scripts/tests/transcript/transcript.test.mjs)
+covers these cases.
+
 ### Image thumbnails, clips, and lightbox
 
 [`WorkSteps.svelte`](../web/src/lib/chat/WorkSteps.svelte) renders images from

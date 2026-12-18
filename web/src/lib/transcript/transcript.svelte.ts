@@ -1911,13 +1911,27 @@ function group(blocks: Block[], collapse: boolean): Group[] {
     // A row the daemon labelled final stays out of its work stretch and one
     // labelled commentary folds. An unlabelled row (older, or still streaming)
     // stays out when it is a turn's last prose: its answer, or what a running
-    // turn is writing now, until thinking or a tool call follows it.
+    // turn is writing now, until thinking or a tool call follows it. A turn
+    // that ended with no final row wrote its last words beside its last call,
+    // so its last prose stays out whatever its label.
     let ended = true;
+    let closed = false;
+    let lastWords: string | null = null;
+    let answered = false;
+    const close = () => {
+      if (lastWords !== null && !answered) answers.add(lastWords);
+    };
     for (const block of blocks.toReversed()) {
-      if (block.kind === 'end') ended = true;
-      else if (block.kind === 'assistant') {
+      if (block.kind === 'end') {
+        close();
+        ended = closed = true;
+        lastWords = null;
+        answered = false;
+      } else if (block.kind === 'assistant') {
         if (block.phase === 'final' || (block.phase === null && ended))
           answers.add(block.key);
+        if (block.phase === 'final') answered = true;
+        if (closed && lastWords === null) lastWords = block.key;
         ended = false;
       } else if (
         block.kind === 'user' ||
@@ -1927,6 +1941,7 @@ function group(blocks: Block[], collapse: boolean): Group[] {
       )
         ended = false;
     }
+    close();
   }
   const groups: Group[] = [];
   for (const block of blocks) {
