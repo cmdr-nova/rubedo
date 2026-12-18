@@ -121,6 +121,7 @@
   import { traceLink } from '../transcript/tracelink.svelte';
   import { defaultRangeExtractor } from '@tanstack/virtual-core';
   import { VirtualList } from './virtual.svelte';
+  import { holdBy, placeOf, type Place } from './place';
   import { ScrollPin, type ScrollSample } from './scroll-pin';
   import Composer from './Composer.svelte';
   import QueuePanel from './QueuePanel.svelte';
@@ -635,11 +636,10 @@
         if (
           pinned ||
           !scroller ||
-          !reading?.block.isConnected ||
-          scroller.scrollTop !== reading.top
+          (!anchor && scroller.scrollTop !== reading?.top)
         )
           return;
-        holdAt(reading.block, reading.share);
+        hold();
       },
       rangeExtractor: (range) => {
         const drawn = defaultRangeExtractor(range);
@@ -694,6 +694,24 @@
     return () => view.removeEventListener('reveal', reveal);
   });
 
+  // A trace header about to open or close (WorkSteps): it stays where it is,
+  // even at the chat's end, where following the end would carry it away.
+  $effect(() => {
+    const view = scroller;
+    if (!view) return;
+    const held = (event: Event) => {
+      const element = event.target as Element;
+      anchor = { element, top: element.getBoundingClientRect().top };
+      if (!pinned) return;
+      pinned = false;
+      farFromBottom = false;
+      scrollPin.unpin();
+      leftAt ??= end;
+    };
+    view.addEventListener('hold', held);
+    return () => view.removeEventListener('hold', held);
+  });
+
   /** Scrolls row `index` into view and waits until it is drawn and the scroll has stopped moving. */
   async function settleOn(index: number) {
     // The list scrolls through `scrollTo`, which the chat takes for its own
@@ -701,6 +719,7 @@
     pinned = false;
     farFromBottom = false;
     scrollPin.unpin();
+    anchor = null;
     reading = null;
     readingKey = null;
     rows.virtualizer.scrollToIndex(index, { align: 'center' });
@@ -791,8 +810,13 @@
     if (!settled) return;
     places.delete(windowId);
     const block = reading?.block.getAttribute('data-key');
-    if (pinned || !reading || !block) return;
-    places.set(windowId, { block, share: reading.share });
+    if (pinned || !reading || !block || !scroller) return;
+    // Rows held by pixels since the place was read moved its share on.
+    const rect = reading.block.getBoundingClientRect();
+    const share = rect.height
+      ? placeOf(rect, scroller.getBoundingClientRect().top, zoom(), 0).share
+      : reading.share;
+    places.set(windowId, { block, share });
     if (places.size > 64) places.delete(places.keys().next().value!);
   }
 
@@ -821,8 +845,8 @@
       readingKey = null;
       return toBottom();
     }
-    reading = { block, share: place.share, top: scroller.scrollTop };
     holdAt(block, place.share);
+    mark();
     const sample = scrollSample(scroller);
     pinned = scrollPin.settle(sample);
     farFromBottom = !pinned && scrollPin.isFar(sample);
@@ -883,12 +907,18 @@
     if (pinned) toBottom();
   });
 
-  // A reflow resizes the thread and its text rewraps: a chat at its end stays
-  // there, and one read further up stays as far through the block at its top
-  // as it was (holding that block's top still, as scroll anchoring does, moves
-  // everything after it as the block rewraps). The block is the top row, which
-  // `places` finds again by its key. `top` is the scroll it was read at.
-  let reading: { block: Element; share: number; top: number } | null = null;
+  // A chat at its end stays there as rows resize. One read further up keeps
+  // the top edge as many pixels into the row at its top as it was, so a row
+  // that grows or shrinks moves only what follows it. A reflow is different:
+  // the thread's width changed and its text rewraps, so the edge stays as far
+  // through the row as it was (`share`), which `places` also keeps by the
+  // row's key. `width` is the thread's width when the place was read, `top`
+  // the scroll it was read at.
+  let reading: (Place & { block: Element; top: number }) | null = null;
+
+  // A trace header the reader just opened or closed stays where they clicked
+  // it until they scroll, however much the trace grows or shrinks under it.
+  let anchor: { element: Element; top: number } | null = null;
 
   function mark() {
     const blocks = list?.children;
@@ -906,11 +936,34 @@
     reading = rect.height
       ? {
           block,
-          share: (edge - rect.top) / rect.height,
+          ...placeOf(rect, edge, zoom(), thread?.offsetWidth ?? 0),
           top: scroller.scrollTop,
         }
       : null;
     readingKey = reading ? block.getAttribute('data-key') : null;
+  }
+
+  /** Keeps the reader's place as rows resize: the header they toggled, else the top row. */
+  function hold() {
+    if (!scroller) return;
+    if (anchor?.element.isConnected) {
+      const by =
+        (anchor.element.getBoundingClientRect().top - anchor.top) / zoom();
+      if (Math.abs(by) >= 0.5) scrollTo(scroller.scrollTop + by);
+      return mark();
+    }
+    if (!reading?.block.isConnected) return;
+    const width = thread?.offsetWidth ?? 0;
+    const by = holdBy(
+      reading,
+      reading.block.getBoundingClientRect(),
+      scroller.getBoundingClientRect().top,
+      zoom(),
+      width,
+    );
+    if (Math.abs(by) >= 0.5) scrollTo(scroller.scrollTop + by);
+    // Read again at the new width, so the next resize holds from here.
+    if (width !== reading.width) mark();
   }
 
   /** Scrolls the thread so its top edge is `share` of the way through `block`. */
@@ -954,8 +1007,7 @@
         }
         return scrollTo(view.scrollHeight);
       }
-      if (!reading?.block.isConnected) return;
-      holdAt(reading.block, reading.share);
+      hold();
     });
     observer.observe(view);
     observer.observe(thread);
@@ -1014,6 +1066,7 @@
     const was = pinned;
     const decision = scrollPin.onScroll(scrollSample(scroller));
     if (decision.automatic) return;
+    anchor = null;
     pinned = decision.pinned;
     farFromBottom = decision.farFromBottom;
     if (decision.snapToBottom) return toBottom();
@@ -1025,6 +1078,7 @@
   /** Back to the end at once. */
   function latest() {
     pinNow();
+    anchor = null;
     reading = null;
     readingKey = null;
     rows.virtualizer.scrollToEnd();

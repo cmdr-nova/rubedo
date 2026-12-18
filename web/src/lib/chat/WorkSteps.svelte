@@ -243,7 +243,11 @@
   <div class="head">
     <button
       class="summary"
-      onclick={() => (chosen = !open)}
+      onclick={(event) => {
+        // The chat keeps this header still while the stretch opens or closes.
+        event.currentTarget.dispatchEvent(new Event('hold', { bubbles: true }));
+        chosen = !open;
+      }}
       aria-expanded={open}
       title={live && !open ? current : summary.text}
     >

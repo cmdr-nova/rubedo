@@ -1363,9 +1363,16 @@ newest page's older cursor and clearing the load error.
 
 In [the chat list](../web/src/lib/chat/Chat.svelte), the reader's current row
 stays mounted while an older page changes the virtual range. When the reader
-scrolls up, the chat uses that row's measured position to hold their place. When
-a chat remounts, it loads pages until it finds the saved row, mounts that row,
-and returns to the saved fraction of its height.
+scrolls up, the chat uses that row's measured position to hold their place. A
+row that grows or shrinks keeps the top edge as many pixels into it, so only the
+rows after it move. When the thread's width changes and its text rewraps, the
+edge stays the same fraction of the way through the row instead.
+[`place.ts`](../web/src/lib/chat/place.ts) does that arithmetic and
+[`place.test.mjs`](../web/scripts/tests/chat/place.test.mjs) checks both rules.
+A trace header the reader opens or closes stays where it was clicked until they
+scroll, even at the chat's end, which stops following the end. When a chat
+remounts, it loads pages until it finds the saved row, mounts that row, and
+returns to the saved fraction of its height.
 [`ScrollPin`](../web/src/lib/chat/scroll-pin.ts) tracks bottom-following against
 the last pinned scroll position so small upward steps accumulate and unpin
 immediately instead of snapping back on layout or overscan measurement, while
