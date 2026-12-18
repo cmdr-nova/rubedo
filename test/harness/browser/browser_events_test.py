@@ -1,4 +1,5 @@
-"""Browser event delivery preserves shutdown and wire byte limits."""
+"""Browser event delivery preserves shutdown and wire byte limits, and a
+capture reports the sessions that detached under it."""
 
 import asyncio
 import contextlib
@@ -12,6 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "python"))
 
+from albedo_plugins.browser.capture import CaptureLimits, capture_frames
 from albedo_plugins.browser.errors import ConnectionLost, EventOverflow
 from albedo_plugins.browser.transport import Connection
 from albedo_ws import SimpleWebSocketClient
@@ -82,5 +84,25 @@ def test_message_limit_reports_the_websocket_close_code() -> None:
                 await subscription.next()
             assert error.value.details["close_code"] == 1009
             assert error.value.details["max_message_bytes"] == 8
+
+    asyncio.run(run())
+
+
+def test_a_capture_whose_sessions_detached_reports_what_went() -> None:
+    """A prerender activation can detach the page's session between reading
+    the frame list and capturing it; the poll retries on ConnectionLost. An
+    iframe's own session going only drops that frame."""
+    limits = CaptureLimits("s1", max_nodes=10, max_text=10, max_depth=5)
+    page = {"id": "main", "session_id": "gone", "out_of_process": False}
+    child = {"id": "child", "session_id": "gone-too", "out_of_process": True}
+
+    async def run() -> None:
+        with pytest.raises(ConnectionLost):
+            await capture_frames([page], {}, limits)
+        captured = await capture_frames([child], {}, limits)
+        assert captured.rows == []
+        assert captured.warnings == [
+            {"kind": "frame_detached_during_capture", "frame_id": "child"}
+        ]
 
     asyncio.run(run())

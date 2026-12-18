@@ -3,7 +3,7 @@ lifetime."""
 
 from dataclasses import dataclass
 
-from albedo_plugins.browser.errors import ProtocolError
+from albedo_plugins.browser.errors import ConnectionLost, ProtocolError
 from albedo_plugins.browser.observation import (
     AXNode,
     Node,
@@ -240,7 +240,20 @@ async def capture_frames(
             )
             continue
         sid = frame["session_id"]
-        state = sessions[sid]
+        state = sessions.get(sid)
+        if state is None:
+            # The session detached after the frame list was read. An iframe's
+            # own target going leaves the rest of the page; the page's going
+            # (a prerender activation swaps it) is the attachment lost.
+            if not frame.get("out_of_process"):
+                raise ConnectionLost(
+                    "The page's session detached during capture.",
+                    frame_id=frame["id"],
+                )
+            captured.warnings.append(
+                {"kind": "frame_detached_during_capture", "frame_id": frame["id"]}
+            )
+            continue
         generation = state.generation
         raw = await _fetch_frame_ax(
             frame, state, dom_by_session, limits, captured.warnings
