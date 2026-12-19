@@ -5,6 +5,7 @@
 //// of those steps, the socket, the descriptor ports, the relay process and
 //// the halts.
 
+import albedo/kernel/environment
 import albedo/lifecycle/boot_manifest
 import albedo/lifecycle/build_identity
 import albedo_bytes/term
@@ -225,13 +226,27 @@ fn max_fds() -> Dynamic {
 /// this standby with, and `current` what the launcher scripts made of
 /// `launched`. Each change the scripts made (a value left, prepended to,
 /// added, or removed) is carried over to `given`; a change it cannot carry,
-/// or an `ERL_` variable that differs, is an error naming the variable.
+/// or an `ERL_` variable that differs, is an error naming the variable. The
+/// launcher's values the bootstrap saved for the daemon's children are
+/// `given`'s.
 pub fn merge(
   given: Dict(String, String),
   current: Dict(String, String),
   launched: Dict(String, String),
 ) -> Result(List(#(String, String)), String) {
-  list.flatten([dict.keys(given), dict.keys(current), dict.keys(launched)])
+  let saved = case dict.has_key(current, "ALBEDO_CALLER_ENV") {
+    True ->
+      list.map(environment.launch_variables, fn(name) {
+        "ALBEDO_CALLER_" <> name
+      })
+    False -> []
+  }
+  list.flatten([
+    dict.keys(given),
+    dict.keys(current),
+    dict.keys(launched),
+    saved,
+  ])
   |> list.unique
   |> list.sort(string.compare)
   |> list.try_fold([], fn(kept, key) {
@@ -256,6 +271,15 @@ fn variable(
     "ALBEDO_STANDBY_SERVE" | "ALBEDO_STANDBY_ENV" -> Ok(None)
     "ERL_" <> _ -> erl_variable(key, given, current, launched)
     "BINDIR" | "ROOTDIR" | "EMU" | "PROGNAME" -> Ok(keep(key, current))
+    "ALBEDO_CALLER_" <> name ->
+      case list.contains(environment.launch_variables, name) {
+        True ->
+          dict.get(given, name)
+          |> option.from_result
+          |> option.map(fn(value) { #(key, value) })
+          |> Ok
+        False -> reconcile_variable(key, given, current, launched)
+      }
     _ -> reconcile_variable(key, given, current, launched)
   }
 }

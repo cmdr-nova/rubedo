@@ -375,3 +375,26 @@ pub fn remote_idle_limit_reaches_python_test() -> Nil {
 pub fn daemon_niceness_reaches_children_test() -> Nil {
   assert !environment.blocked("ALBEDO_DAEMON_NICE")
 }
+
+/// Regression: kernels inherited the daemon's VM flags (two schedulers, a
+/// 65536 process limit) and the `BINDIR` `erl` exports, so a user's Erlang
+/// program or `make install` ran with them. Children get the launcher's
+/// values back, and an unset one stays unset.
+pub fn children_get_the_launchers_vm_variables_test() -> Nil {
+  let saved =
+    dict.from_list([
+      #("ALBEDO_CALLER_ENV", "1"),
+      #("ALBEDO_CALLER_ERL_FLAGS", "-kernel shell_history enabled"),
+    ])
+  let lookup = fn(name) { dict.get(saved, name) |> option.from_result }
+  assert environment.launched(lookup)
+    == [
+      #("ERL_FLAGS", Some("-kernel shell_history enabled")),
+      #("BINDIR", None),
+      #("ROOTDIR", None),
+      #("EMU", None),
+      #("PROGNAME", None),
+    ]
+  // A VM the bootstrap did not start leaves its variables as they are.
+  assert environment.launched(fn(_) { None }) == []
+}

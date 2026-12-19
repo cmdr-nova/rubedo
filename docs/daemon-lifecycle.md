@@ -430,7 +430,12 @@ The shared
 bootstrap installs VM defaults before Erlang starts. Source, test snapshots, and
 packaged startup use that bootstrap. Deliberate `ALBEDO_HOME`, `ALBEDO_TOKEN`,
 `ALBEDO_BUILD`, and `ERL_FLAGS` overrides remain available, and operator VM
-flags follow the defaults and take precedence.
+flags follow the defaults and take precedence. Those flags and the variables
+`erl` exports (`BINDIR`, `ROOTDIR`, `EMU`, `PROGNAME`) are for the daemon's VM
+alone. The bootstrap saves the launcher's values as `ALBEDO_CALLER_<name>`, and
+[`kernel/environment`](../apps/albedo/src/albedo/kernel/environment.gleam) gives
+kernels and model tools those values back, so an Erlang program or a Makefile a
+job runs sees the user's environment, not two schedulers.
 
 The local launcher filters provider overrides so saved daemon configuration
 remains the source of provider settings. From a source checkout, the bootstrap

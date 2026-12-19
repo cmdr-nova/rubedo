@@ -161,6 +161,26 @@ pub fn a_handover_runs_what_a_cold_launch_would_or_refuses_test() -> Nil {
   })
 }
 
+/// The bootstrap saved the launcher's `BINDIR` for the daemon's children when
+/// the standby started; after a handover they get the one the CLI has now, and
+/// none once the CLI has none.
+pub fn a_handover_saves_the_clis_launch_variables_for_children_test() -> Nil {
+  let launched = dict.from_list([#("BINDIR", "/old")])
+  let current =
+    dict.from_list([
+      #("ALBEDO_CALLER_ENV", "1"),
+      #("ALBEDO_CALLER_BINDIR", "/old"),
+      #("BINDIR", "/otp/bin"),
+    ])
+  let assert Ok(merged) =
+    standby.merge(dict.from_list([#("BINDIR", "/new")]), current, launched)
+  assert list.contains(merged, #("ALBEDO_CALLER_BINDIR", "/new"))
+  assert list.contains(merged, #("ALBEDO_CALLER_ENV", "1"))
+  assert list.contains(merged, #("BINDIR", "/otp/bin"))
+  let assert Ok(merged) = standby.merge(dict.new(), current, launched)
+  assert !list.any(merged, fn(pair) { pair.0 == "ALBEDO_CALLER_BINDIR" })
+}
+
 /// A standby serves only the build it was started from: a handover asking
 /// for any other digest is refused as another build before its environment
 /// is read, even one that shares the 16-character prefix the CLI files

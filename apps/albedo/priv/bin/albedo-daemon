@@ -17,6 +17,18 @@ export ALBEDO_DAEMON_NICE
 # Application startup can log before Gleam main runs. Keep diagnostics off the
 # helpers' JSON stdout, including when a shipment starts dependencies first.
 vm_defaults='+P 65536 +Q 16384 +S 2:2 +SDcpu 2:2 +SDio 10 +sbwt none +sbwtdcpu none +sbwtdio none +MBsbct 16 +MHsbct 32 +MBlmbcs 256 +MHlmbcs 256 +MBsmbcs 32 +MHsmbcs 32 +MBas aobf +MHas aobf +MBacul 50 +MHacul 50 +MBacful 50 +MHacful 50 +MMmcs 0 -kernel logger [{handler,default,logger_std_h,#{config=>#{type=>standard_error}}}]'
+# These flags and what `erl` exports are for this VM alone. Save each as the
+# launcher had it, so the daemon's children get those values back
+# (src/albedo/kernel/environment.gleam).
+for name in ERL_FLAGS BINDIR ROOTDIR EMU PROGNAME; do
+    unset "ALBEDO_CALLER_$name"
+    if eval "[ -n \"\${$name+set}\" ]"; then
+        eval "ALBEDO_CALLER_$name=\$$name"
+        export "ALBEDO_CALLER_$name"
+    fi
+done
+ALBEDO_CALLER_ENV=1
+export ALBEDO_CALLER_ENV
 ERL_FLAGS="$vm_defaults ${ERL_FLAGS:-}"
 export ERL_FLAGS
 if [ "$#" -eq 0 ] || [ "$1" = storage ]; then
