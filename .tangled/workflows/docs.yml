@@ -29,14 +29,17 @@ cache:
 steps:
   - name: check, build, and deploy docs site
     command: |
+      # A failed check or build must not reach the deploy below.
+      set -eu
       if ! test/ci-paths-changed.sh \
-        docs/ site/ ':(glob)extensions/*/guide.md' \
+        docs/ site/ ':(glob)extensions/*/guide.md' scripts/api-reference.py \
         test/checks/docs_drift.py .tangled/workflows/docs.yml; then
         echo "no docs or site changes; skipping build and deploy"
         exit 0
       fi
       nix shell --inputs-from . nixpkgs#python315 -c python3 test/checks/docs_drift.py
-      nix shell --inputs-from . nixpkgs#nodejs -c sh -eu -c '
+      # The build runs scripts/api-reference.py, which needs Python 3.14 or later.
+      nix shell --inputs-from . nixpkgs#nodejs nixpkgs#python315 -c sh -eu -c '
         npm --prefix site ci --no-audit --no-fund
         npm --prefix site run build
       '
