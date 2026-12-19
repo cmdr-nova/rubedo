@@ -50,5 +50,10 @@ ruzstd = { version = "0.9", default-features = false, features = [
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
 
+# Backtraces keep file and line, without the variable info that makes up most of
+# target/debug.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.release]
 strip = true

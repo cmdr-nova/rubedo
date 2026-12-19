@@ -47,7 +47,8 @@ suite_command() {
   rust)
     cargo test --quiet --release --locked --manifest-path native/render/Cargo.toml &
     local render_pid=$!
-    cargo test --quiet --locked --manifest-path native/iroh/Cargo.toml &
+    # The incremental cache costs about 300 MB per checkout to save seconds on one crate.
+    CARGO_INCREMENTAL=0 cargo test --quiet --locked --manifest-path native/iroh/Cargo.toml &
     local iroh_pid=$!
     local rust_status=0
     wait "$render_pid" || rust_status=1
