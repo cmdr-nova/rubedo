@@ -39,8 +39,9 @@ scripts/prompts.txt
 /cli/**/*.test
 /cli/*.test
 
-# the docs site is built from docs/ by site/build-docs.mjs
-/site/docs/
+# the site is built into site/dist by astro
+/site/dist/
+/site/.astro/
 /site/node_modules/
 /e2e/fixtures/photon/node_modules/
 /.import_linter_cache/

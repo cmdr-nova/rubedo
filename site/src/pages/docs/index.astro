@@ -1,0 +1,6 @@
+---
+import { getEntry } from 'astro:content';
+import Docs from '../../docs/Docs.astro';
+---
+
+<Docs entry={await getEntry('docs', 'index.html')} />

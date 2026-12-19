@@ -7,7 +7,7 @@ fails here.
 Check local Markdown links (including keeping bundled skill links inside
 apps/albedo/priv/skills/), wiki heading levels, wiki index coverage, and CLI
 `--flag` invocations in AGENTS.md, robot-docs/*.md, and SKILL.md files.
-In the user guides (the pages build-docs.mjs lists under
+In the user guides (the pages site/src/docs/nav.mjs lists under
 "guide"), every `/command` must be declared somewhere in the daemon or a client,
 every `--flag` of an `albedo` command must be a flag the CLI defines, an extension
 called on or off by default must be so in the registry, and a repository path in
@@ -75,7 +75,7 @@ EXCLUDED_DIR_PARTS = {
 
 
 def slug(heading: str) -> str:
-    """The id site/build-docs.mjs gives a heading."""
+    """The id site/src/docs/render.mjs gives a heading."""
     text = re.sub(r"<[^>]+>", "", heading.lower().strip())
     text = re.sub(r"[^\w\s-]", "", text, flags=re.UNICODE)
     return re.sub(r"\s", "-", text)
@@ -106,7 +106,7 @@ def prose(page: Path) -> str:
 
 
 def guide_pages() -> list[Path]:
-    text = (ROOT / "site/build-docs.mjs").read_text(encoding="utf-8")
+    text = (ROOT / "site/src/docs/nav.mjs").read_text(encoding="utf-8")
     listed = [
         match.group(1)
         for match in re.finditer(

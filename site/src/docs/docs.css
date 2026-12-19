@@ -1,6 +1,6 @@
 @font-face {
   font-family: 'Paper Mono';
-  src: url('../fonts/PaperMono.woff2') format('woff2');
+  src: url('/fonts/PaperMono.woff2') format('woff2');
   font-weight: 100 900;
   font-display: swap;
 }
@@ -15,7 +15,7 @@
   --sakura: #ffc5da;
   --hi: color-mix(in oklab, var(--ink), #fff 55%);
   --mono: 'Paper Mono', ui-monospace, monospace;
-  --sans: 'Hanken Grotesk', system-ui, sans-serif;
+  --sans: var(--font-hanken);
 }
 @media (prefers-color-scheme: light) {
   :root {
@@ -338,7 +338,7 @@ pre.shell .line:not(:empty)::before {
   color: var(--faint);
   user-select: none;
 }
-article[data-page='model-tools.md'] pre code {
+article[data-page='docs/model-tools.md'] pre code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

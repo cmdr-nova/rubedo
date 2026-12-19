@@ -1,0 +1,122 @@
+---
+// One docs page in the albedo.sh style: sidebar, article, contents list and search.
+import { Font, getImage } from 'astro:assets';
+import { address, base, pages, reference } from './nav.mjs';
+import { escape } from './render.mjs';
+import './docs.css';
+
+const { entry } = Astro.props;
+const page = entry.data;
+
+// Screenshots sit beside the Markdown that shows them. Each is served as WebP in the widths a
+// screen needs, and links to its widest, so a wide screenshot can be read in full.
+const images = import.meta.glob(['../../../docs/*.png', '../../../extensions/*/*.png'], { import: 'default' });
+const sizes = '(min-width: 1100px) 700px, 100vw';
+async function variants(file) {
+  const src = await images[`../../../${file}`]();
+  const widths = [...new Set([720, 1440, src.width])].filter((width) => width <= src.width);
+  return getImage({ src, widths, sizes, format: 'webp' });
+}
+async function shot({ file, light, alt }) {
+  const dark = await variants(file);
+  const lit = light && (await variants(light));
+  const source = lit
+    ? `<source media="(prefers-color-scheme: light)" srcset="${lit.srcSet.attribute}" sizes="${sizes}">`
+    : '';
+  const { width, height } = dark.attributes;
+  return `<a class="shot" href="${dark.src}"><picture>${source}<img src="${dark.src}" srcset="${dark.srcSet.attribute}" sizes="${sizes}" alt="${escape(alt)}" width="${width}" height="${height}" loading="lazy" decoding="async"></picture></a>`;
+}
+const pictures = await Promise.all(page.shots.map(shot));
+
+const plain = (html) => html.replace(/<\/?a[^>]*>/g, '');
+const headings = page.headings.length < 2 ? [] : page.headings;
+const links = headings.map((h) => `<a href="#${h.id}">${plain(h.html)}</a>`);
+const sentence =
+  links.length === 2 ? links.join(' and ') : `${links.slice(0, -1).join(', ')}, and ${links.at(-1)}`;
+const tocline = links.length ? `<p class="tocline" data-pagefind-ignore>On this page: ${sentence}.</p>` : '';
+const article = entry.rendered.html
+  .replace(/<albedo-shot data-index="(\d+)"><\/albedo-shot>/g, (_, i) => pictures[i])
+  .replace(/(<\/h1>\n(?:<p>[\s\S]*?<\/p>\n)?)/, `$1${tocline}\n`);
+const [previous, next] = [pages[page.position - 1], pages[page.position + 1]];
+const current = (p) => (p.position === page.position ? 'page' : undefined);
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>{page.title} · albedo docs</title>
+    <meta name="theme-color" content="#1c1e2a" />
+    <link rel="icon" type="image/png" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preload" href="/fonts/PaperMono.woff2" as="font" type="font/woff2" crossorigin />
+    <Font cssVariable="--font-hanken" preload />
+    <script is:inline>
+      document.documentElement.classList.add('js');
+    </script>
+  </head>
+  <body>
+    <div class="page">
+      <header class="top">
+        <p class="mark"><a href="/">albedo</a> <a href={base}>docs</a></p>
+        <nav class="navline">
+          {pages.map((p) => <a href={address(p.out)} aria-current={current(p)}>{p.label}</a>)}
+          <a href={address(reference.out)}>{reference.label}</a>
+        </nav>
+        <label class="search">
+          <input type="search" placeholder="search" aria-label="search the docs" autocomplete="off" spellcheck="false" />
+          <kbd>/</kbd>
+        </label>
+      </header>
+      <nav class="site" aria-label="docs">
+        {
+          [...new Set(pages.map((p) => p.group))].map((group) => (
+            <>
+              <p class="grp">{group}</p>
+              {pages
+                .filter((p) => p.group === group)
+                .map((p) => (
+                  <a href={address(p.out)} aria-current={current(p)}>
+                    {p.label}
+                  </a>
+                ))}
+            </>
+          ))
+        }
+        <a href={address(reference.out)}>{reference.label} <i>↗</i></a>
+      </nav>
+      <article data-pagefind-body data-page={page.file}>
+        <div class="results" aria-live="polite" data-pagefind-ignore></div>
+        <Fragment set:html={article} />
+        {
+          (previous || next) && (
+            <p class="pager" data-pagefind-ignore>
+              {previous && (
+                <>
+                  <span>Previous</span> <a href={address(previous.out)}>{previous.label}</a>{' '}
+                </>
+              )}
+              {next && (
+                <>
+                  <span>Next</span> <a href={address(next.out)}>{next.label}</a>
+                </>
+              )}
+            </p>
+          )
+        }
+      </article>
+      {
+        headings.length > 0 && (
+          <aside class="toc">
+            <p class="grp">on this page</p>
+            {headings.map((h) => (
+              <a href={`#${h.id}`} set:html={plain(h.html)} />
+            ))}
+          </aside>
+        )
+      }
+    </div>
+    <script src="./client.js"></script>
+  </body>
+</html>

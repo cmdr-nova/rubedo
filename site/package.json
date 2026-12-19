@@ -3,13 +3,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "docs": "node build-docs.mjs",
-    "dev": "vite"
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview"
   },
   "devDependencies": {
-    "marked": "^18.4.0",
+    "@pierre/words": "0.3.0",
+    "astro": "^7.5.2",
     "pagefind": "^1.6.0",
-    "shiki": "^4.6.1",
-    "vite": "^8.4.1"
+    "shiki": "^4.6.1"
   }
 }

@@ -38,8 +38,8 @@ steps:
       nix shell --inputs-from . nixpkgs#python315 -c python3 test/checks/docs_drift.py
       nix shell --inputs-from . nixpkgs#nodejs -c sh -eu -c '
         npm --prefix site ci --no-audit --no-fund
-        npm --prefix site run docs
+        npm --prefix site run build
       '
       if [ "$TANGLED_REF_NAME" != main ]; then echo "not main: nothing deployed"; exit 0; fi
       if [ -z "${WISPCTL_APP_PASSWORD:-}" ]; then echo "no WISPCTL_APP_PASSWORD secret: nothing deployed"; exit 0; fi
-      nix shell --inputs-from . nixpkgs#nodejs -c npx --yes wispctl@2.1.2 deploy okami.mom --path site --site albedo --yes --password "$WISPCTL_APP_PASSWORD"
+      nix shell --inputs-from . nixpkgs#nodejs -c npx --yes wispctl@2.1.2 deploy okami.mom --path site/dist --site albedo --yes --password "$WISPCTL_APP_PASSWORD"
