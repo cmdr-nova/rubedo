@@ -2,7 +2,8 @@
 
 `"checklist"` ([`extension.gleam`](src/albedo_ext_checklist/extension.gleam),
 off by default) keeps a per-session checklist that outlives compaction and
-reminds the model about unfinished items before stopping.
+reminds the model once about unfinished items when it finishes what the person
+asked, not while a background job or cell will still wake it.
 [Write an extension](../../docs/extensions.md) uses this package as its worked
 example.
 
@@ -10,7 +11,8 @@ example.
 - **Uses**: `capability.Inbox`, `capability.SessionState`
 - **Tables**: `checklist_items`
 - **Plugins**: `AcpPlanPlugin`, `ToolPlugin` (`checklist`), `CommandPlugin`
-  (`/checklist`), `HookPlugin` (`remind`), `CleanPlugin`, `TransferPlugin`
+  (`/checklist`), `HookPlugin` (`remind`), `MigrationPlugin`, `CleanPlugin`,
+  `TransferPlugin`
 
 [`checklist.py`](../../python/bindings/session/albedo_plugins/checklist.py)
 exposes `checklist.add`, `items`, and `check` over the `checklist` host route.

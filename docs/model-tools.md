@@ -72,7 +72,7 @@ b = await browser.spawn() (or await browser.connect()) controls Chrome or Chromi
 ## checklist
 
 ```text
-This session has a checklist that outlives compaction. Use it for things you must not forget before you finish: a follow-up the person asked for, a check you postponed, a file to revisit. await checklist.add(text) adds an open item and returns it with its id; await checklist.items() lists the items, open ones first; await checklist.check(id) checks one off once it is done, and only the 50 most recently checked items are kept. Before you end a turn with items still open you are shown them once: check off what is done, and say why anything else stays open. The person can add an item with /checklist.
+This session has a checklist that outlives compaction. Use it for things you must not forget before you finish: a follow-up the person asked for, a check you postponed, a file to revisit. await checklist.add(text) adds an open item and returns it with its id; await checklist.items() lists the items, open ones first; await checklist.check(id) checks one off once it is done, and only the 50 most recently checked items are kept. When you finish what the person asked with items still open, you are shown them once, but not while a job or backgrounded cell will still wake you: check off what is done, and say why anything else stays open. The person can add an item with /checklist.
 ```
 
 ## claude

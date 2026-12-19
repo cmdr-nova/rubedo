@@ -99,6 +99,39 @@ pub fn open(
   |> result.map_error(Storage)
 }
 
+/// `session`'s open items, oldest first, when one of them has not been in a
+/// reminder since `forget_reminders`, and marks them all reminded; or no
+/// items when every open one has been.
+pub fn remind(
+  store: storage.Storage,
+  session: String,
+) -> Result(List(Item), Error) {
+  storage.query(store, fn(db) {
+    use <- storage.transaction_with(db, Storage)
+    use unreminded <- result.try(
+      ledger_sql.count_unreminded(db: db, session: session)
+      |> albedo_sqlite.first(missing: "count answered no row")
+      |> result.map_error(Storage),
+    )
+    use <- bool.guard(unreminded == 0, Ok([]))
+    use _ <- result.try(
+      ledger_sql.mark_reminded(db: db, session: session)
+      |> result.map_error(Storage),
+    )
+    open_in(db, session) |> result.map_error(Storage)
+  })
+}
+
+/// Lets `remind` list `session`'s open items again: the person wrote, so the
+/// work they asked for may end with them still open.
+pub fn forget_reminders(
+  store: storage.Storage,
+  session: String,
+) -> Result(Nil, Error) {
+  storage.query(store, ledger_sql.forget_reminders(db: _, session: session))
+  |> result.map_error(Storage)
+}
+
 /// `open`, read on `db`: an import's activation reads inside its own
 /// transaction.
 pub fn open_in(

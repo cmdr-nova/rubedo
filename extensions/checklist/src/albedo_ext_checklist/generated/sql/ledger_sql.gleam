@@ -39,6 +39,21 @@ pub fn add_completion_order(
   schema.add_columns(on: db, table:, additions:)
 }
 
+/// Generated from src/albedo_ext_checklist/ledger/sql/add_reminded.sql
+pub fn add_reminded(db db: sqlight.Connection) -> Result(List(String), String) {
+  let #(table, additions) =
+    marmot_script.additions(
+      "src/albedo_ext_checklist/ledger/sql/add_reminded.sql",
+      #("checklist_items", [
+        #(
+          "reminded",
+          "ALTER TABLE checklist_items ADD COLUMN reminded INTEGER NOT NULL DEFAULT 0 CHECK(reminded IN (0, 1));",
+        ),
+      ]),
+    )
+  schema.add_columns(on: db, table:, additions:)
+}
+
 /// Generated from src/albedo_ext_checklist/ledger/sql/count_open_items.sql
 pub fn count_open_items(
   db db: sqlight.Connection,
@@ -46,6 +61,19 @@ pub fn count_open_items(
 ) -> Result(List(Int), String) {
   albedo_sqlite.rows(
     "SELECT CAST(count(*) AS INTEGER) AS \"total!\" FROM checklist_items WHERE session=@session AND done=0",
+    on: db,
+    with: [sqlight.text(session)],
+    expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
+/// Generated from src/albedo_ext_checklist/ledger/sql/count_unreminded.sql
+pub fn count_unreminded(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "SELECT CAST(count(*) AS INTEGER) AS \"total!\" FROM checklist_items WHERE session=@session AND done=0 AND reminded=0",
     on: db,
     with: [sqlight.text(session)],
     expecting: decode.field(0, decode.int, decode.success),
@@ -64,12 +92,24 @@ pub fn delete_session(
   )
 }
 
+/// Generated from src/albedo_ext_checklist/ledger/sql/forget_reminders.sql
+pub fn forget_reminders(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "UPDATE checklist_items SET reminded=0 WHERE session=@session AND done=0 AND reminded=1",
+    on: db,
+    with: [sqlight.text(session)],
+  )
+}
+
 /// Generated from src/albedo_ext_checklist/ledger/sql/initialise_schema.sql
 pub fn initialise_schema(db db: sqlight.Connection) -> Result(Nil, String) {
   albedo_sqlite.exec(
     marmot_script.source(
       "src/albedo_ext_checklist/ledger/sql/initialise_schema.sql",
-      "CREATE TABLE IF NOT EXISTS checklist_items (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  session TEXT NOT NULL,\n  text TEXT NOT NULL CHECK(length(trim(text)) > 0),\n  done INTEGER NOT NULL DEFAULT 0 CHECK(done IN (0, 1)),\n  completion_order INTEGER,\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n);\nCREATE INDEX IF NOT EXISTS checklist_items_session\n  ON checklist_items(session, done, id);",
+      "CREATE TABLE IF NOT EXISTS checklist_items (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  session TEXT NOT NULL,\n  text TEXT NOT NULL CHECK(length(trim(text)) > 0),\n  done INTEGER NOT NULL DEFAULT 0 CHECK(done IN (0, 1)),\n  completion_order INTEGER,\n  reminded INTEGER NOT NULL DEFAULT 0 CHECK(reminded IN (0, 1)),\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n);\nCREATE INDEX IF NOT EXISTS checklist_items_session\n  ON checklist_items(session, done, id);",
     ),
     on: db,
   )
@@ -114,6 +154,18 @@ pub fn mark_item_done(
     on: db,
     with: [sqlight.text(session), sqlight.int(id)],
     expecting: item_row_decoder(),
+  )
+}
+
+/// Generated from src/albedo_ext_checklist/ledger/sql/mark_reminded.sql
+pub fn mark_reminded(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "UPDATE checklist_items SET reminded=1 WHERE session=@session AND done=0 AND reminded=0",
+    on: db,
+    with: [sqlight.text(session)],
   )
 }
 

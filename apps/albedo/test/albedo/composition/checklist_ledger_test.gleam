@@ -10,10 +10,12 @@
 //// cheapest place to see it.
 ////
 //// The extension's stop hook reads the same ledger: it keeps a turn going
-//// once, listing the session's open items, when the model stops with items
-//// open and no hook has held the turn yet. Its defects are a reminder that
-//// loops (holding a turn already held), one that never comes, and one that
-//// lists checked items or another session's.
+//// once, listing the session's open items, when the model stops with an
+//// open item it was not yet reminded of since the person last wrote, no
+//// background wake is pending, and no hook has held the turn yet. Its
+//// defects are a reminder that loops (holding a turn already held), one that
+//// never comes, one that repeats on every wake, one that interrupts a wait,
+//// and one that lists checked items or another session's.
 
 import albedo/storage/core_store
 import albedo/support/store_fixture
@@ -290,8 +292,8 @@ pub fn retention_follows_completion_order_test() -> Nil {
   assert store.close(opened) == Ok(Nil)
 }
 
-/// The stop hook blocks exactly the first stop of a turn with open items,
-/// and its reminder names this session's open items only.
+/// The stop hook blocks the first stop of a turn with open items and no
+/// pending wake, and its reminder names this session's open items only.
 pub fn the_stop_hook_holds_a_turn_once_while_items_are_open_test() -> Nil {
   let assert Ok(opened) = store_fixture.start(":memory:", core_store.tables())
   let scope = storage.new(opened, "checklist", ledger.tables)
@@ -303,14 +305,16 @@ pub fn the_stop_hook_holds_a_turn_once_while_items_are_open_test() -> Nil {
         _ -> Error(Nil)
       }
     })
-  use #(open, checked, held, quieted) <- albedo_property.run(
+  use #(#(open, checked), held, quieted, awaiting) <- albedo_property.run(
     40,
     qcheck.map4(
-      qcheck.bounded_int(0, 3),
-      qcheck.bounded_int(0, 2),
+      qcheck.map2(qcheck.bounded_int(0, 3), qcheck.bounded_int(0, 2), fn(a, b) {
+        #(a, b)
+      }),
       qcheck.bounded_int(0, 2),
       qcheck.bool(),
-      fn(open, checked, held, quieted) { #(open, checked, held, quieted) },
+      qcheck.bool(),
+      fn(counts, held, quieted, awaiting) { #(counts, held, quieted, awaiting) },
     ),
   )
   let session = "hook-" <> int.to_string(int.random(1_000_000_000))
@@ -331,8 +335,8 @@ pub fn the_stop_hook_holds_a_turn_once_while_items_are_open_test() -> Nil {
     })
   let context = hook.Context(session, "/tmp", scope)
   let verdict =
-    remind(context, hook.Stopping("done", held:, quieted:, awaiting: False))
-  case open > 0 && held == 0 {
+    remind(context, hook.Stopping("done", held:, quieted:, awaiting:))
+  case open > 0 && held == 0 && !awaiting {
     False -> {
       assert verdict == hook.proceed
     }
@@ -346,6 +350,51 @@ pub fn the_stop_hook_holds_a_turn_once_while_items_are_open_test() -> Nil {
   }
   // Only a stop is held.
   assert remind(context, hook.Prompted("hello", None)) == hook.proceed
+}
+
+/// A reminder comes once for what the person asked: wakes from jobs or
+/// letters do not repeat it, a new item or the person writing again brings
+/// it back, and a stop with a wake pending waits.
+pub fn the_stop_hook_reminds_once_until_the_person_writes_or_an_item_is_added_test() -> Nil {
+  let assert Ok(opened) = store_fixture.start(":memory:", core_store.tables())
+  let scope = storage.new(opened, "checklist", ledger.tables)
+  let assert Ok(Nil) = storage.query(scope, ledger_sql.initialise_schema)
+  let assert Ok(remind) =
+    list.find_map(checklist.extension().plugins, fn(plugin) {
+      case plugin {
+        extension.HookPlugin(hook:, ..) -> Ok(hook)
+        _ -> Error(Nil)
+      }
+    })
+  let context = hook.Context("s", "/tmp", scope)
+  let stop = fn(awaiting) {
+    remind(context, hook.Stopping("", held: 0, quieted: False, awaiting:))
+  }
+  let assert Ok(first) = ledger.add(scope, "s", "first")
+  // A job will wake the session: the work is not over yet.
+  assert stop(True) == hook.proceed
+  let assert Some(reminder) = stop(False).block
+  assert names(reminder, first.id)
+  // A wake from a job or a letter ends with the same item open.
+  assert stop(False) == hook.proceed
+  assert remind(context, hook.Prompted("job finished", None)) == hook.proceed
+  assert stop(False) == hook.proceed
+  // A new item brings the reminder back, listing every open item.
+  let assert Ok(second) = ledger.add(scope, "s", "second")
+  let assert Some(reminder) = stop(False).block
+  assert names(reminder, first.id) && names(reminder, second.id)
+  assert stop(False) == hook.proceed
+  // The person writes again, so the end of that work reminds once more.
+  assert remind(context, hook.Prompted("carry on", Some("carry on")))
+    == hook.proceed
+  let assert Some(_) = stop(False).block
+  // Nothing open, nothing to remind of.
+  let assert Ok(_) = ledger.check(scope, "s", first.id)
+  let assert Ok(_) = ledger.check(scope, "s", second.id)
+  assert remind(context, hook.Prompted("thanks", Some("thanks")))
+    == hook.proceed
+  assert stop(False) == hook.proceed
+  assert store.close(opened) == Ok(Nil)
 }
 
 /// Whether `reminder` lists item `id`, as `#<id>` at the start of a line.

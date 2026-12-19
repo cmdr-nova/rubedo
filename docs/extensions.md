@@ -297,10 +297,14 @@ hook, because the composition is copied between processes. Set `hook` on a
 managed contribution instead only when the hook needs something preparation
 supplies, as the agents extension's hook needs `Preparation.letters`.
 
-The checklist's `remind` matches `hook.Stopping(held: 0, ..)`, when the model is
-ending a turn that no hook has held yet. With items open, `remind` returns a
-`block` verdict that lists them, and the loop commits the reason as input the
-model reads and runs another step.
+The checklist's `remind` matches `hook.Stopping(held: 0, awaiting: False, ..)`,
+when the model is ending a turn that no hook has held yet and no background job
+or cell will wake the session again. When an open item was not yet in a
+reminder, `remind` returns a `block` verdict that lists every open item, marks
+them reminded, and the loop commits the reason as input the model reads and runs
+another step. A `hook.Prompted` with a `human` clears the marks, so each request
+from the person can end in one reminder, while wakes from jobs and letters
+cannot repeat it.
 
 Every other event, and any turn that hooks already held, gets `hook.proceed` so
 the reminder cannot loop. `held` is the loop's count of holds in this turn by

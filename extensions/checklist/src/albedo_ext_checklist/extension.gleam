@@ -1,8 +1,8 @@
 //// A per-session checklist the model keeps while it works. The model adds
 //// and checks off items from Python (`checklist.add`), the person adds one
-//// with `/checklist`, and before the model ends a turn with items still
-//// open it is reminded of them once. The items move with their session to
-//// another daemon and are deleted with it.
+//// with `/checklist`, and when the model finishes what the person asked with
+//// items still open it is reminded of them once. The items move with their
+//// session to another daemon and are deleted with it.
 ////
 //// This extension is the worked example of docs/extensions.md: it uses
 //// only the SDK, so read it beside that guide.
@@ -59,6 +59,11 @@ pub fn extension() -> extension.Extension {
         migration.Additive,
         ledger_sql.add_completion_order,
       )),
+      extension.MigrationPlugin(extension.column_migration(
+        "checklist_reminded",
+        migration.Additive,
+        ledger_sql.add_reminded,
+      )),
       extension.TransferPlugin(transfer.adapter()),
       extension.CleanPlugin(ledger_sql.delete_session),
     ],
@@ -72,7 +77,7 @@ pub fn extension() -> extension.Extension {
 const uses = [capability.Inbox, capability.SessionState]
 
 const instructions =
-  "This session has a checklist that outlives compaction. Use it for things you must not forget before you finish: a follow-up the person asked for, a check you postponed, a file to revisit. await checklist.add(text) adds an open item and returns it with its id; await checklist.items() lists the items, open ones first; await checklist.check(id) checks one off once it is done, and only the 50 most recently checked items are kept. Before you end a turn with items still open you are shown them once: check off what is done, and say why anything else stays open. The person can add an item with /checklist."
+  "This session has a checklist that outlives compaction. Use it for things you must not forget before you finish: a follow-up the person asked for, a check you postponed, a file to revisit. await checklist.add(text) adds an open item and returns it with its id; await checklist.items() lists the items, open ones first; await checklist.check(id) checks one off once it is done, and only the 50 most recently checked items are kept. When you finish what the person asked with items still open, you are shown them once, but not while a job or backgrounded cell will still wake you: check off what is done, and say why anything else stays open. The person can add an item with /checklist."
 
 /// The kernel's `checklist.*` calls, for the calling session only.
 fn route(
@@ -184,21 +189,30 @@ fn add_command() -> command.Command(command.Invocation) {
   )
 }
 
-/// Keeps a turn going once when the model stops with open items, listing
-/// them. A turn hooks already held is let go, so the reminder never loops.
+/// Keeps a turn going once when the model stops with an open item it has
+/// not been reminded of since the person last wrote, listing every open
+/// item. A stop with a job or backgrounded cell still to wake the session is
+/// not the end of the work, so it waits, and a turn hooks already held is let
+/// go, so the reminder never loops.
 fn remind(context: hook.Context, event: hook.Event) -> hook.Verdict {
   case event {
-    hook.Stopping(held: 0, ..) ->
-      case ledger.open(context.storage, context.session) {
+    hook.Prompted(human: Some(_), ..) ->
+      case ledger.forget_reminders(context.storage, context.session) {
+        Ok(Nil) -> hook.proceed
+        Error(_) -> note("checklist: reminders could not be reset")
+      }
+    hook.Stopping(held: 0, awaiting: False, ..) ->
+      case ledger.remind(context.storage, context.session) {
         Ok([]) -> hook.proceed
         Ok(open) -> hook.Verdict(..hook.proceed, block: Some(reminder(open)))
-        Error(_) ->
-          hook.Verdict(..hook.proceed, notes: [
-            "checklist: open items could not be read",
-          ])
+        Error(_) -> note("checklist: open items could not be read")
       }
     _ -> hook.proceed
   }
+}
+
+fn note(text: String) -> hook.Verdict {
+  hook.Verdict(..hook.proceed, notes: [text])
 }
 
 fn reminder(open: List(ledger.Item)) -> String {
