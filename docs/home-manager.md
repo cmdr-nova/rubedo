@@ -241,6 +241,13 @@ The option checks JSON types, not Albedo's schema, so Albedo can still reject a
 valid JSON value when it reads the file. All declared values enter the
 world-readable Nix store. Keep credentials in Albedo's credential store.
 
+An `openai` profile targeting a custom local or tailnet endpoint that needs no
+API key can omit `accountId` and `apiKey`. When no key or matching environment
+variable is configured for that endpoint, Albedo sends requests without an
+`Authorization` header and needs no entry in `creds.json`. Set
+`accountId = null;` if you previously saved a placeholder pin in `config.json`
+and want Home Manager's merge to clear it.
+
 Declared nested values win, undeclared keys survive, and arrays replace existing
 arrays. Removing a declared key keeps its last stored value. An empty document
 or a disabled service stops managing the file and leaves it in place. New files

@@ -150,9 +150,8 @@ pub fn isolated() -> Nil {
   assert list.sort(dict.keys(listed), string.compare) == ["gem", "work"]
   io.println("listed")
 
-  // Another profile reaches its own provider, which here only misses the
-  // key the fixture does not save.
-  let assert Error(keyless) =
+  // Another profile reaches its own provider and resolves its custom endpoint.
+  let assert Ok(work) =
     runtime.upstream(
       host,
       "",
@@ -165,9 +164,7 @@ pub fn isolated() -> Nil {
       False,
       None,
     )
-  let unkeyed = runtime.upstream_error_text(keyless)
-  assert string.contains(unkeyed, "API key")
-  assert !string.contains(unkeyed, "antigravity")
+  assert work.endpoint == "http://127.0.0.1:1/v1"
   // The old profile says what it names, that it is gone, and what to add.
   let assert Error(refused) =
     runtime.upstream(

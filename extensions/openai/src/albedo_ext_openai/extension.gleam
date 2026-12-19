@@ -150,7 +150,11 @@ fn resolve(
         fn() { lookup_session_name(context.storage, context.session) },
       )
     use connection <- result.map(pool.current())
-    let upstream = key_accounts.upstream(pool, connection, explain)
+    let upstream =
+      key_accounts.upstream(pool, connection, explain(
+        connection.client.api_key == "",
+        _,
+      ))
     extension.Upstream(
       ..upstream,
       images: types.ImageLimits(
@@ -334,17 +338,7 @@ fn pool_mode(
 ) -> rotation.Pool(key_accounts.Connection) {
   let account_profile = key_accounts.Profile(home, "openai", profile, keys)
   key_accounts.pool(
-    fn() {
-      use selected <- result.try(key_accounts.select_with(
-        account_profile,
-        session,
-        key_accounts.ProfileOnly,
-      ))
-      case selected {
-        Some(account) -> Ok(account)
-        None -> Error("No API key for this profile; add a key in /login")
-      }
-    },
+    fn() { accounts.select(account_profile, session) },
     fn(account) {
       let endpoint = key_accounts.endpoint(account)
       let key = key_accounts.key(account)
@@ -438,10 +432,13 @@ fn encoder(
   }
 }
 
-fn explain(error: types.Error) -> Option(String) {
+fn explain(keyless: Bool, error: types.Error) -> Option(String) {
   case error {
     types.Refused(types.CredentialRejected, ..) ->
-      Some("The provider rejected this API key; update it in /login")
+      Some(case keyless {
+        True -> "This endpoint requires an API key; add a key in /login"
+        False -> "The provider rejected this API key; update it in /login"
+      })
     types.Refused(types.RateLimited(_), _, detail) ->
       Some("Provider limit reached: " <> detail)
     _ -> None

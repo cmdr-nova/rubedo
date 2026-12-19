@@ -328,6 +328,10 @@ pub fn mark_limited(
   account: Account,
   limit: types.Limit,
 ) -> Result(rotation.Limited, String) {
+  use <- bool.guard(
+    when: text_or(account.native, "source", "saved") == Ok("anonymous"),
+    return: Error(unavailable),
+  )
   let lasting = limit == types.Lasting
   mark_selected(
     account.profile.home,
@@ -336,6 +340,25 @@ pub fn mark_limited(
     account.profile.keys,
     account.native,
     lasting,
+  )
+}
+
+/// An unauthenticated snapshot for a profile endpoint that needs no API key.
+/// It carries no secret or account label and is never persisted or marked in
+/// the credential store.
+pub fn anonymous(profile: Profile, endpoint: String) -> Account {
+  Account(
+    profile: profile,
+    native: dict.from_list([
+      #("type", dyn("key")),
+      #("apiKey", dyn("")),
+      #("endpoint", dyn(endpoint)),
+      #("source", dyn("anonymous")),
+    ]),
+    identity: "",
+    endpoint: endpoint,
+    key: "",
+    label: "",
   )
 }
 

@@ -11,9 +11,15 @@ Completions endpoints.
 
 `pool` constructs profile-bound key-account clients over
 [`albedo_openai`](../../packages/albedo_openai/README.md), and `QuotaPlugin`
-reads profile usage without adding OAuth login. Turn and title requests send
-`user-agent: albedo` and `session-id` (when the session ID contains only
-letters, digits, `-`, `.`, and `_`) without adding extra request-body fields.
+reads profile usage without adding OAuth login. Explicit bindings (`accountId`
+or `accountIds`), inline keys, and matching environment variables take
+precedence. An unbound profile whose `baseUrl` names a custom endpoint (any
+valid HTTP or HTTPS host other than `api.openai.com` and `chatgpt.com`) falls
+back to an anonymous connection without an `Authorization` header so local or
+tailnet OpenAI-compatible servers work without a dummy entry in `creds.json`.
+Turn and title requests send `user-agent: albedo` and `session-id` (when the
+session ID contains only letters, digits, `-`, `.`, and `_`) without adding
+extra request-body fields.
 
 ## Profile settings
 

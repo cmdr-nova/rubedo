@@ -211,10 +211,15 @@ environment discovery. `key_accounts.select_with` owns the choice between a
 profile binding, a provider's environment fallback, and saved keys for an
 unbound profile. For an unbound profile, the provider supplies its endpoint
 filter and environment candidates. A saved selection outranks other saved keys
-and available keys outrank limited ones. OpenCode Zen retains its public lane
-when it has no key. Exa accepts a saved key for its endpoint and still reads a
-legacy `exa.apiKey`. Session affinity is daemon-wide, as [rotation](#rotation)
-describes.
+and available keys outrank limited ones. `key_accounts.anonymous` constructs an
+unauthenticated snapshot with an empty key and label that is never written or
+marked in `creds.json`. OpenAI's
+[account selection](../extensions/openai/src/albedo_ext_openai/accounts.gleam)
+uses it when an unbound profile has no inline key or matching environment
+variable and targets a valid custom endpoint outside `api.openai.com` and
+`chatgpt.com`. OpenCode Zen retains its public lane when it has no key. Exa
+accepts a saved key for its endpoint and still reads a legacy `exa.apiKey`.
+Session affinity is daemon-wide, as [rotation](#rotation) describes.
 
 ### KeyEnvironment lookups
 
