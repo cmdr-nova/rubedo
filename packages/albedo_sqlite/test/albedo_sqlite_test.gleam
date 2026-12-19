@@ -2,7 +2,7 @@
 //// is complete when it returns, the read pool answers queued reads on
 //// read-only connections, and the checkpointer, which a writer's commits
 //// never wait on, leaves every committed frame in the database file when it
-//// closes. Each runs against a real database in a scratch directory the test
+//// closes and the WAL alone while nothing commits. Each runs against a real database in a scratch directory the test
 //// removes.
 
 import albedo_sqlite
@@ -261,6 +261,56 @@ pub fn closing_backfills_every_commit_test() -> Nil {
   let _ = albedo_sqlite.close(writer)
   Nil
 }
+
+/// Regression: every tick opened and searched the WAL file, a read a second
+/// for every idle daemon. With no commit since the last backfill a tick leaves
+/// the file alone, and a commit has the next tick measure it again.
+pub fn an_idle_checkpointer_leaves_the_wal_alone_test() -> Nil {
+  use path <- database
+  let assert Ok(writer) = sqlight.open(path)
+  let assert Ok(Nil) =
+    sqlight.exec(
+      "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE items (n INTEGER)",
+      writer,
+    )
+  let open = #(atom.create("file"), atom.create("open"), 2)
+  let wal = [dynamic.string(path <> "-wal"), atom.to_dynamic(atom.create("_"))]
+  let _ = trace_pattern(open, [#(wal, [], [])], [Global])
+  let _ = trace(All, True, [Call])
+  let assert Ok(worker) = checkpoint.start("file:" <> path <> "?mode=rw", path)
+  let opened =
+    process.new_selector()
+    |> process.select_record(atom.create("trace"), 3, fn(_) { Nil })
+  let idle = process.selector_receive(opened, 2500)
+  let assert Ok(Nil) = sqlight.exec("INSERT INTO items VALUES (1)", writer)
+  let measured = process.selector_receive(opened, 2500)
+  let _ = trace(All, False, [Call])
+  let _ = trace_pattern(open, False, [Global])
+  let assert Ok(Nil) = checkpoint.close(worker)
+  let _ = albedo_sqlite.close(writer)
+  assert idle == Error(Nil) as "an idle tick opened the WAL"
+  assert measured == Ok(Nil) as "the tick after a commit did not read the WAL"
+}
+
+type TraceTarget {
+  All
+}
+
+type TraceFlag {
+  Call
+  Global
+}
+
+@external(erlang, "erlang", "trace_pattern")
+fn trace_pattern(
+  function: #(Atom, Atom, Int),
+  match: a,
+  flags: List(TraceFlag),
+) -> Int
+
+/// With no `{tracer, _}` flag, the calling process receives the messages.
+@external(erlang, "erlang", "trace")
+fn trace(target: TraceTarget, enable: Bool, flags: List(TraceFlag)) -> Int
 
 fn count(db: sqlight.Connection) -> Result(Int, sqlight.Error) {
   case

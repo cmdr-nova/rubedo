@@ -230,20 +230,21 @@ fn tick(state: State) -> State {
     Error(Nil), True -> Error(Nil)
     Error(Nil), False -> Ok(at)
   }
-  let cycle = wal_frames(state.wal)
-  let over = cycle_over_size_bound(cycle, state.backfilled)
-  let due = case pending_since {
-    Error(Nil) -> False
-    Ok(since) -> at - since >= albedo_clock.delay_ms(backfill_age_ms) || over
+  let waiting = State(..state, version:, pending_since:)
+  case pending_since {
+    // No commit since the last backfill: an idle daemon leaves the WAL alone.
+    Error(Nil) -> waiting
+    Ok(since) -> {
+      let cycle = wal_frames(state.wal)
+      let over = cycle_over_size_bound(cycle, state.backfilled)
+      let due = at - since >= albedo_clock.delay_ms(backfill_age_ms) || over
+      use <- bool.guard(when: !due || !backfill(state.db), return: waiting)
+      State(..waiting, pending_since: Error(Nil), backfilled: case cycle {
+        Ok(#(salt, frames, _)) -> #(salt, frames)
+        Error(Nil) -> state.backfilled
+      })
+    }
   }
-  use <- bool.guard(
-    when: !due || !backfill(state.db),
-    return: State(..state, version:, pending_since:),
-  )
-  State(..state, version:, pending_since: Error(Nil), backfilled: case cycle {
-    Ok(#(salt, frames, _)) -> #(salt, frames)
-    Error(Nil) -> state.backfilled
-  })
 }
 
 // Over the size bound, a cycle keeps being backfilled while it gains
