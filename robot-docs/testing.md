@@ -459,7 +459,10 @@ Do not let a test start background work that it does not check. For example,
 [dev-proxy.test.mjs](../web/scripts/tests/tooling/dev-proxy.test.mjs) loads only
 the server options from `vite.config.ts`. Loading the config's plugins makes
 Vite pre-bundle the client's dependencies when its server starts, and CI's fresh
-`node_modules` has no cache for that work.
+`node_modules` has no cache for that work. A test's Vite server also keeps its
+cache in its own scratch directory (`cacheDir`): in the default
+`web/node_modules/.vite` it deletes a running dev server's pre-bundled
+dependencies, and that server's lazy imports then fail with 504.
 
 A test may signal only processes it can identify as its own, such as a PID it
 started or a command line that names its own scratch directory. Suites run side

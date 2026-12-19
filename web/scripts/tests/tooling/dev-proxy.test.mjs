@@ -38,9 +38,13 @@ before(async () => {
     { command: 'serve', mode: 'development' },
     join(web, 'vite.config.ts'),
   );
+  // Its own cache too: in the default node_modules/.vite it finds a running
+  // dev server's pre-bundled dependencies, judges them stale for its smaller
+  // config and deletes them, so that server's lazy imports start failing.
   vite = await createServer({
     configFile: false,
     root: web,
+    cacheDir: join(home, 'vite'),
     logLevel: 'silent',
     server: {
       ...config.server,
