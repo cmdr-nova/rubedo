@@ -55,17 +55,17 @@ projections.
 
 ## Collection reads
 
-`GET /sessions` accepts `scope=roots|all`, `sort=activity|frequent`, and
-optional `parent_id`, `family_id`, `workspace`, `search`, `archived`, `acp`,
-`worktree`, `pinned`, `children`, and `needs_reload` filters:
+`GET /sessions` accepts `sort=activity|frequent`, and optional `parent_id`,
+`family_id`, `workspace`, `search`, `archived`, `acp`, `worktree`, `pinned`,
+`children`, `empty`, and `needs_reload` filters:
 
 - `worktree=true` keeps only managed worktree sessions, while `worktree=false`
   excludes them, including sessions in
   [removed worktrees](../robot-docs/worktrees.md#filter-sessions-by-worktree).
 - `parent_id` and `family_id` are mutually exclusive. `family_id` selects the
   containing root and all descendants.
-- `children=true` requires `scope=all` and keeps only sessions with a parent,
-  while `children=false` keeps only roots.
+- `children=true` keeps only sessions with a parent, while `children=false`
+  keeps only roots; without it both are listed.
 - `search` matches display names, ID prefixes, and the last segment of the
   working directory so callers can find a session by its folder name.
 - `sort` defaults to `activity`. `frequent` sorts by opens, activity, and ID,
@@ -76,10 +76,9 @@ with `GET /sessions/{id}/configuration`, including child sessions. Only
 shortened IDs search the root-session collection and require an unambiguous
 match.
 
-Parent and family queries default to `scope=all`, and other queries default to
-`roots`. An explicitly supplied `scope=roots` with a parent or family filter, or
-with `children=true`, returns `400`. A missing requested family returns `404`,
-while an existing parent with no children returns an empty page.
+Parent and family filters are mutually exclusive; naming both returns `400`. A
+missing requested family returns `404`, while an existing parent with no
+children returns an empty page.
 
 The response is a page of `SessionSummary` objects. Each summary carries the
 configuration ETag from the same durable capture as its displayed settings, so

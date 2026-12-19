@@ -27,7 +27,6 @@ import sqlight
 
 pub type Filter {
   Filter(
-    roots: Bool,
     parent: Option(String),
     family: Option(String),
     workspace: Option(String),
@@ -414,10 +413,6 @@ fn filter_in(
       sqlight.text(group.root_id),
     ])
   }
-  let roots_clause = case filter.roots {
-    True -> #(session_collection_sql.roots_predicate, [])
-    False -> #("", [])
-  }
   let search = case filter.search {
     None -> #("", [])
     Some(text) -> #(session_collection_sql.search_predicate, [
@@ -446,7 +441,6 @@ fn filter_in(
     #(session_collection_sql.visible_stage_predicate, [
       sqlight.text(session_info.stage_name(session_info.Importing)),
     ]),
-    roots_clause,
     group_clause,
     value_clause(
       filter.parent,

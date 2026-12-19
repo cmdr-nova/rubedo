@@ -58,7 +58,6 @@ pub fn parse(text: String) -> Result(Command, sdk_http_api.Failure) {
       "type",
       "key",
       "session_id",
-      "scope",
       "tail",
       "after_generation",
       "after_seq",
@@ -77,10 +76,9 @@ fn command() -> decode.Decoder(Command) {
         decode.map(decode.field("key", follow_key(), decode.success), Stop),
       )
     "sessions" ->
-      sdk_http_api.object(["type", "key", "scope"], {
+      sdk_http_api.object(["type", "key"], {
         use key <- decode.field("key", follow_key())
-        use scope <- decode.optional_field("scope", "roots", decode.string)
-        decode.success(Subscribe(key, CollectionTarget, [#("scope", scope)]))
+        decode.success(Subscribe(key, CollectionTarget, []))
       })
     "session" ->
       sdk_http_api.object(

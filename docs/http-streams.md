@@ -223,13 +223,10 @@ or `replaces_live_ids` and read authoritative durable entries from
 subscribes through the bounded
 [bus](../apps/albedo/src/albedo/observation/bus.gleam).
 
-A `sessions` follow watches the session list. It takes `scope` as `roots` or
-`all` and defaults to `roots`. It checks the scope with the same filter as the
-JSON collection, so `all` includes child sessions and any other scope is refused
-with `invalid_request`. It sends invalidations, not transcripts or duplicate
-full argument payloads. Its first batch contains `ready` and `reset`, requiring
-an authoritative collection read. No cursor or replay promise applies to this
-follow.
+A `sessions` follow watches the session list, including child sessions. It sends
+invalidations, not transcripts or duplicate full argument payloads. Its first
+batch contains `ready` and `reset`, requiring an authoritative collection read.
+No cursor or replay promise applies to this follow.
 
 The web client and the [Go client](client-api.md#live-follows) both follow over
 the socket. A client that cannot keep up with one follow ends that follow and

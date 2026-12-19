@@ -41,7 +41,6 @@ fn filter(
   empty: option.Option(Bool),
 ) -> Filter {
   session_collection.Filter(
-    roots: False,
     parent: None,
     family: None,
     workspace: None,

@@ -180,14 +180,16 @@ class Sessions {
   /** The sessions under the default filter, and the pinned ones it would leave out. */
   async #read(signal: AbortSignal): Promise<Session[]> {
     const filter = this.defaults;
-    // Pins stay while the default only excludes worktrees or empty sessions.
+    // Pins stay while the default only excludes worktrees, children, or empty sessions.
     const keepsPins =
-      (filter.worktree === false || filter.empty === false) &&
+      (filter.worktree === false ||
+        filter.children === false ||
+        filter.empty === false) &&
       filter.worktree !== true &&
+      filter.children !== true &&
       filter.empty !== true &&
       filter.pinned === undefined &&
-      !filter.archived &&
-      filter.children !== true;
+      !filter.archived;
     const [page, pinned] = await Promise.all([
       listSessions(signal, { filter }),
       keepsPins

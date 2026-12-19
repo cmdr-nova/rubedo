@@ -1,4 +1,4 @@
-// A query's tokens become daemon filters; children is a filter, not text, and it needs scope all.
+// A query's tokens become daemon filters; children and empty are filters, not text.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
@@ -20,7 +20,6 @@ const {
   parseQuery,
   parseToken,
   sameFilter,
-  sessionListQuery,
 } = await import(
   `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
 );
@@ -72,21 +71,10 @@ test('children joins the defaults like every other field', () => {
   );
 });
 
-test('a children listing asks the daemon for every scope, others for roots', () => {
-  assert.deepEqual(sessionListQuery({ children: true, worktree: false }), {
-    children: true,
-    worktree: false,
-    scope: 'all',
-  });
-  assert.deepEqual(sessionListQuery({ children: false }), {
-    children: false,
-    scope: 'roots',
-  });
-  assert.deepEqual(sessionListQuery({ empty: false }), {
-    empty: false,
-    scope: 'roots',
-  });
-  assert.deepEqual(sessionListQuery({}), { scope: 'roots' });
+test('empty joins sameFilter like every other field', () => {
+  const defaults = { children: false, empty: false };
+  assert.equal(sameFilter({ ...defaults, empty: true }, defaults), false);
+  assert.equal(sameFilter(defaults, { ...defaults }), true);
 });
 
 test('a search drops the saved defaults and keeps only typed tokens', () => {

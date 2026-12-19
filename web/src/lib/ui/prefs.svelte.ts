@@ -140,7 +140,7 @@ interface Saved {
   focusOnHover: boolean;
   /** Whether the sessions sit on the right, and search and settings on the left. */
   sidebarRight: boolean;
-  /** The filter tokens a session list starts from while its search is empty, such as `-is:worktree -is:empty`. */
+  /** The filter tokens a session list starts from while its search is empty, such as `-is:children -is:empty`. */
   sessionFilter: string;
   /** Whether zen mode's desk sits left of its chat rather than right. */
   deskLeft: boolean;
@@ -242,7 +242,9 @@ export function readPalette(value: unknown, mode: Mode): Palette {
   };
 }
 
-const DEFAULT_SESSION_FILTER = '-is:worktree -is:empty';
+const DEFAULT_SESSION_FILTER = '-is:children -is:empty';
+// The default before children replaced worktrees; saved copies follow the new one.
+const LEGACY_SESSION_FILTER = '-is:worktree -is:empty';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -292,7 +294,8 @@ function load(): Saved {
         focusOnHover: saved.focusOnHover === true,
         sidebarRight: saved.sidebarRight === true,
         sessionFilter:
-          typeof saved.sessionFilter === 'string'
+          typeof saved.sessionFilter === 'string' &&
+          saved.sessionFilter !== LEGACY_SESSION_FILTER
             ? saved.sessionFilter
             : DEFAULT_SESSION_FILTER,
         deskLeft: saved.deskLeft === true,

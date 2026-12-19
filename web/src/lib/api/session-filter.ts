@@ -1,4 +1,4 @@
-/** What a session query can ask of the daemon besides text: `is:worktree`, `-is:pinned`, `-is:children`, `is:empty`, `wt` for worktree. */
+/** What a session query can ask of the daemon besides text: `is:worktree`, `-is:pinned`, `is:children`, `is:empty`, `wt` for worktree. */
 export type SessionFilter = {
   worktree?: boolean;
   pinned?: boolean;
@@ -141,12 +141,13 @@ export function sameFilter(a: SessionFilter, b: SessionFilter): boolean {
     a.worktree === b.worktree &&
     a.pinned === b.pinned &&
     a.archived === b.archived &&
-    a.children === b.children
+    a.children === b.children &&
+    a.empty === b.empty
   );
 }
 
 /** Whether the saved defaults still apply: only while the search box is empty and
- * the query does not ask for children, which mostly work in worktrees. */
+ * the query does not ask for children, which the default hides. */
 export function keepsDefaults(typed: SessionFilter, text: string): boolean {
   return text.trim() === '' && typed.children !== true;
 }
@@ -168,13 +169,6 @@ export function appliedFilter(
   text: string,
 ): SessionFilter {
   return overriding(appliedDefaults(defaults, typed, text), typed);
-}
-
-/** The daemon's session list query for a filter: children list under scope all. */
-export function sessionListQuery(
-  filter: SessionFilter,
-): SessionFilter & { scope: 'roots' | 'all' } {
-  return { ...filter, scope: filter.children === true ? 'all' : 'roots' };
 }
 
 /** Canonical cache key independent of token order. */

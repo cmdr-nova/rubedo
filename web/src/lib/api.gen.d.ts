@@ -428,7 +428,7 @@ export interface paths {
          *     sessions and the session collection here. A socket owns at most 64 keyed
          *     follows. Client text frames are JSON objects:
          *     {key,type:"session",session_id,tail?,after_generation?,after_seq?},
-         *     {key,type:"sessions",scope:"roots" or "all"}, {key,type:"stop"}, or
+         *     {key,type:"sessions"}, {key,type:"stop"}, or
          *     {type:"ping"}. Keys contain 1 to 128 UTF-8 bytes. tail and after_seq are
          *     JSON integers; tail defaults to 100 and is at most 200. A session follow
          *     sends after_generation and after_seq together, from the last fully
@@ -799,7 +799,7 @@ export interface paths {
         };
         /**
          * Browse sessions or watch collection changes
-         * @description JSON defaults to roots, or all with parent/family. Parent and family are exclusive. Explicit roots with either is invalid. `children` lists child sessions, which needs scope all. `search` matches a title, an id prefix, or the last segment of the working directory. A `sessions` follow on GET /events watches the list. Subscribe, wait for ready, then read pages. Closure or overflow repeats this flow.
+         * @description Parent and family are exclusive. `children=true` lists only child sessions and `children=false` only roots; omitted lists both. `search` matches a title, an id prefix, or the last segment of the working directory. A `sessions` follow on GET /events watches the list. Subscribe, wait for ready, then read pages. Closure or overflow repeats this flow.
          */
         get: operations["listSessions"];
         put?: never;
@@ -9599,7 +9599,6 @@ export interface operations {
     listSessions: {
         parameters: {
             query?: {
-                scope?: "roots" | "all";
                 parent_id?: components["schemas"]["ID"];
                 family_id?: components["schemas"]["ID"];
                 workspace?: components["schemas"]["Workspace"];
@@ -9612,7 +9611,7 @@ export interface operations {
                 worktree?: boolean;
                 /** @description true lists only pinned sessions, false only the others. */
                 pinned?: boolean;
-                /** @description true lists only sessions with a parent, false only roots. Requires scope all when true. */
+                /** @description true lists only sessions with a parent, false only roots. */
                 children?: boolean;
                 /** @description true lists only sessions with no transcript rows, false only sessions with transcript rows. */
                 empty?: boolean;

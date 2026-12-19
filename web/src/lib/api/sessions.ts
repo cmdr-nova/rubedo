@@ -8,7 +8,7 @@ import {
   uuidv7,
   type Page,
 } from './client';
-import { sessionListQuery, type SessionFilter } from './session-filter';
+import type { SessionFilter } from './session-filter';
 
 export type Phase = components['schemas']['SessionStatus']['phase'];
 export type CompactionProgress = components['schemas']['CompactionProgress'];
@@ -47,7 +47,7 @@ export async function listSessions(
     await apiClient.GET('/sessions', {
       params: {
         query: {
-          ...sessionListQuery(options.filter ?? {}),
+          ...(options.filter ?? {}),
           limit: options.limit ?? 200,
           ...(options.search ? { search: options.search.slice(0, 256) } : {}),
           ...(options.next ? { next: options.next } : {}),

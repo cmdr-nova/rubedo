@@ -24,7 +24,7 @@ func TestSessionFilterPreferenceKeepsTheOtherKeysAndTheDefault(t *testing.T) {
 	for _, step := range []struct{ saved, tokens, file string }{
 		{`"-is:archived"`, "-is:archived", `"sessionFilter": "-is:archived"`},
 		{`""`, "", `"sessionFilter": ""`},
-		{`null`, "-is:worktree -is:empty", ""},
+		{`null`, "-is:children -is:empty", ""},
 	} {
 		saved, err := saveTerminalPref(prefsSessionKey, json.RawMessage(step.saved))
 		if err != nil {

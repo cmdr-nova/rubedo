@@ -180,16 +180,16 @@ test('inactive-board children and older roots stay observed without mounted chat
   );
 
   const subscription = sent.find((message) => message.type === 'sessions');
+  assert.equal(
+    subscription.scope,
+    undefined,
+    'the list follow watches every session',
+  );
   const emit = (events) => {
-    const visible = events.filter(
-      (event) =>
-        subscription.scope === 'all' ||
-        !records.get(event.data?.session_id)?.parent_id,
-    );
     socket.onmessage({
       data: JSON.stringify({
         key: subscription.key,
-        batch: { events: visible },
+        batch: { events },
       }),
     });
   };

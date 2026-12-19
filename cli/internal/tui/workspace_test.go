@@ -73,13 +73,13 @@ func TestTypingAFilterTokenListsAgainOnlyWhenItChangesTheFilter(t *testing.T) {
 		search, tokens string
 		relist         bool
 	}{
-		{"", "-is:worktree -is:empty", false},
+		{"", "-is:children -is:empty", false},
 		{"auth", "", true},
 		{"auth is:", "", false},
 		{"auth is:worktree", "is:worktree", true},
 		{"auth is:worktree ", "is:worktree", false},
 		{"auth is:pinned", "is:pinned", true},
-		{"", "-is:worktree -is:empty", true},
+		{"", "-is:children -is:empty", true},
 	} {
 		app.SessionPicker.SearchInput.SetValue(step.search)
 		if got := app.relistForFilter() != nil; got != step.relist {

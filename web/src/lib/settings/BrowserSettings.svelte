@@ -1111,7 +1111,7 @@
       <div class="row-text">
         <Field
           label="default session filter"
-          help="the tokens a session list starts from while its search is empty. typing a search uses only the tokens you type, and is:children drops the default too, so it never hides what you look for. try -is:worktree -is:empty or -is:archived, or leave it empty."
+          help="the tokens a session list starts from while its search is empty. typing a search uses only the tokens you type, and is:children drops the default too, so it never hides what you look for. try -is:children -is:empty or -is:archived, or leave it empty."
         >
           {#snippet control({ id, describedby })}
             <Input
@@ -1119,7 +1119,7 @@
               aria-describedby={describedby}
               mono
               bind:value={prefs.sessionFilter}
-              placeholder="-is:worktree -is:empty"
+              placeholder="-is:children -is:empty"
               spellcheck="false"
             />
           {/snippet}

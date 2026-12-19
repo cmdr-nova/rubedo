@@ -116,7 +116,6 @@ pub fn membership_keeps_a_session_that_moves_above_a_page_cursor_test() -> Nil {
     })
   let filter =
     session_collection.Filter(
-      roots: False,
       parent: None,
       family: None,
       workspace: Some("/membership"),

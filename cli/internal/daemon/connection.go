@@ -1100,7 +1100,6 @@ type followCommand struct {
 	Tail            *int64  `json:"tail,omitempty"`
 	Type            string  `json:"type"`
 	SessionID       string  `json:"session_id,omitempty"`
-	Scope           string  `json:"scope,omitempty"`
 }
 
 type eventCommand struct {

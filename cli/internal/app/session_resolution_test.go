@@ -110,7 +110,7 @@ func TestSessionResolutionReadsFullIDsAndListsOnlyPrefixes(t *testing.T) {
 		{
 			name: "prefix", requested: id[:8],
 			ids: []string{id}, wantID: id,
-			paths: []string{"/sessions?scope=roots&limit=200"},
+			paths: []string{"/sessions?children=false&limit=200"},
 		},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
@@ -252,7 +252,7 @@ func TestPrepareOpenReusesBootstrapReads(t *testing.T) {
 					t.Fatal("child was not prepended to bootstrap sessions")
 				}
 			}
-			wantPaths := []string{"/sessions?scope=roots&limit=200"}
+			wantPaths := []string{"/sessions?children=false&limit=200"}
 			if scenario.status != 0 || scenario.cancel || scenario.selected != "" {
 				id := scenario.selected
 				if id == "" {

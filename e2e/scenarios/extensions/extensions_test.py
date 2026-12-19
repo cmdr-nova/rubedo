@@ -76,7 +76,7 @@ class Session:
         return self.snapshot()["effective_selection"]["extensions"]
 
     def needs_reload(self) -> bool:
-        rows = self.get("/sessions?scope=all&needs_reload=true")["items"]
+        rows = self.get("/sessions?needs_reload=true")["items"]
         return any(row["id"] == self.sid for row in rows)
 
     def probe(self, prompt: str) -> str:

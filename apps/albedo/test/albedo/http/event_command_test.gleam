@@ -17,7 +17,7 @@ import albedo_property
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/option.{type Option, Some}
 import gleam/string
 import qcheck.{type Generator}
 
@@ -69,23 +69,11 @@ fn valid() -> Generator(Valid) {
           Stop(key),
         )
       }),
-      qcheck.map2(key(), qcheck.option_from(qcheck.string()), fn(key, scope) {
-        let fields = [
-          #("type", json.string("sessions")),
-          #("key", json.string(key)),
-        ]
-        case scope {
-          Some(scope) ->
-            Valid(
-              [#("scope", json.string(scope)), ..fields],
-              Subscribe(key, CollectionTarget, [#("scope", scope)]),
-            )
-          None ->
-            Valid(
-              fields,
-              Subscribe(key, CollectionTarget, [#("scope", "roots")]),
-            )
-        }
+      qcheck.map(key(), fn(key) {
+        Valid(
+          [#("type", json.string("sessions")), #("key", json.string(key))],
+          Subscribe(key, CollectionTarget, []),
+        )
       }),
       qcheck.map5(
         key(),

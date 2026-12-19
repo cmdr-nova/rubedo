@@ -382,7 +382,7 @@ def test_multiplexes_sessions_and_list_and_ends_only_the_deleted_subscription() 
         sessions = {"left": app.session(), "right": app.session()}
         for key, session in sessions.items():
             connection.send(key=key, type="session", session_id=session, tail=0)
-        connection.send(key="roots", type="sessions", scope="roots")
+        connection.send(key="roots", type="sessions")
         initial = {}
         while len(initial) < 3:
             reply = connection.receive()

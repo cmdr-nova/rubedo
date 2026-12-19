@@ -48,7 +48,7 @@ async def check(ui: kit.Review) -> None:
             body,
         )
 
-    before = await api("GET", "/sessions?scope=roots&limit=200")
+    before = await api("GET", "/sessions?children=false&limit=200")
     original = await api("GET", "/settings/extensions")
     await ui.key(",", kit.CTRL)
     await click("extensions")
@@ -61,7 +61,7 @@ async def check(ui: kit.Review) -> None:
         "'[aria-label=\"Extension selection\"] .column'"
         ")].some(el => el.textContent.includes('this session'))"
     )
-    assert await api("GET", "/sessions?scope=roots&limit=200") == before
+    assert await api("GET", "/sessions?children=false&limit=200") == before
     print("PASS global inventory loads without session columns or sessions")
     view = await ui.js(
         "document.querySelector('.svelte-flow__viewport').style.transform"
@@ -108,7 +108,7 @@ async def check(ui: kit.Review) -> None:
         await click("confirm")
         await node("switch", "skills for all sessions")
         assert (await api("GET", "/settings/extensions"))["defaults"]["skills"] is False
-        assert await api("GET", "/sessions?scope=roots&limit=200") == before
+        assert await api("GET", "/sessions?children=false&limit=200") == before
         print("PASS toggles change only global defaults")
 
         await api("PATCH", "/settings/extensions", {"defaults": {"skills": True}})

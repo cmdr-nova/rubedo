@@ -1034,7 +1034,6 @@ type Visit struct {
 
 // ListSessionsParams defines parameters for ListSessions.
 type ListSessionsParams struct {
-	Scope       *string    `form:"scope,omitempty" json:"scope,omitempty"`
 	ParentID    *ID        `form:"parent_id,omitempty" json:"parent_id,omitempty"`
 	FamilyID    *ID        `form:"family_id,omitempty" json:"family_id,omitempty"`
 	Workspace   *Workspace `form:"workspace,omitempty" json:"workspace,omitempty"`
@@ -1051,7 +1050,7 @@ type ListSessionsParams struct {
 	// Pinned true lists only pinned sessions, false only the others.
 	Pinned *bool `form:"pinned,omitempty" json:"pinned,omitempty"`
 
-	// Children true lists only sessions with a parent, false only roots. Requires scope all when true.
+	// Children true lists only sessions with a parent, false only roots.
 	Children *bool `form:"children,omitempty" json:"children,omitempty"`
 
 	// Empty true lists only sessions with no transcript rows, false only sessions with transcript rows.
@@ -1143,11 +1142,6 @@ func NewListSessionsRequest(server string, params *ListSessionsParams) (*http.Re
 		// styled parameters, preserving literal commas as delimiters
 		// per the OpenAPI spec (e.g. "color=blue,black,brown").
 		var rawQueryFragments []string
-		if params.Scope != nil {
-			if err = appendStyledQuery(&rawQueryFragments, "form", true, "scope", *params.Scope, "string", ""); err != nil {
-				return nil, err
-			}
-		}
 		if params.ParentID != nil {
 			if err = appendStyledQuery(&rawQueryFragments, "form", true, "parent_id", *params.ParentID, "string", ""); err != nil {
 				return nil, err

@@ -149,9 +149,7 @@ def test_a_settings_save_reaches_sessions() -> None:
         def pending() -> set[str]:
             return {
                 row["id"]
-                for row in settings.read("/sessions?scope=all&needs_reload=true")[
-                    "items"
-                ]
+                for row in settings.read("/sessions?needs_reload=true")["items"]
             }
 
         def commands() -> set[str]:

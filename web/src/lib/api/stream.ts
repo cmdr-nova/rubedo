@@ -440,7 +440,7 @@ function sendFollow(follow: Follow) {
   const key = `tab-${++nextKey}`;
   const value =
     follow.kind === 'list'
-      ? { key, type: 'sessions', scope: 'all' }
+      ? { key, type: 'sessions' }
       : {
           key,
           type: 'session',

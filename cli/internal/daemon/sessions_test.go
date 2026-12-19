@@ -304,19 +304,20 @@ func TestListSessionsUnderAddsThePinnedSessionsAFilterWouldDrop(t *testing.T) {
 		asked    []string
 		listing  []string
 	}{
-		"nothing asked":                        {"", true, []string{"limit=200&scope=roots"}, []string{"plain"}},
-		"worktrees left out":                   {"-is:worktree", true, []string{"limit=200&scope=roots&worktree=false", "limit=200&pinned=true&scope=roots"}, []string{"plain", "pin"}},
-		"left out and typed":                   {"-is:worktree", false, []string{"limit=200&scope=roots&worktree=false"}, []string{"plain"}},
-		"only worktrees":                       {"is:wt", true, []string{"limit=200&scope=roots&worktree=true"}, []string{"plain"}},
-		"unarchived keeps pins unarchived":     {"-is:worktree -is:archived", true, []string{"archived=false&limit=200&scope=roots&worktree=false", "archived=false&limit=200&pinned=true&scope=roots"}, []string{"plain", "pin"}},
-		"an archive stays exact":               {"-is:worktree is:archived", true, []string{"archived=true&limit=200&scope=roots&worktree=false"}, []string{"plain"}},
-		"pinned stays asked":                   {"-is:worktree is:pinned", true, []string{"limit=200&pinned=true&scope=roots&worktree=false"}, []string{"plain", "pin"}},
-		"only an unpinned list":                {"-is:pinned", true, []string{"limit=200&pinned=false&scope=roots"}, []string{"plain"}},
-		"only empty":                           {"is:empty", true, []string{"empty=true&limit=200&scope=roots"}, []string{"plain"}},
-		"empty left out":                       {"-is:empty", true, []string{"empty=false&limit=200&scope=roots", "limit=200&pinned=true&scope=roots"}, []string{"plain", "pin"}},
-		"default exclusions keep pinned empty": {"-is:worktree -is:empty", true, []string{"empty=false&limit=200&scope=roots&worktree=false", "limit=200&pinned=true&scope=roots"}, []string{"plain", "pin"}},
-		"only children":                        {"is:children", true, []string{"children=true&limit=200&scope=all"}, []string{"plain"}},
-		"children left out":                    {"-is:children", true, []string{"children=false&limit=200&scope=roots"}, []string{"plain"}},
+		"nothing asked":                        {"", true, []string{"limit=200"}, []string{"plain"}},
+		"worktrees left out":                   {"-is:worktree", true, []string{"limit=200&worktree=false", "limit=200&pinned=true"}, []string{"plain", "pin"}},
+		"left out and typed":                   {"-is:worktree", false, []string{"limit=200&worktree=false"}, []string{"plain"}},
+		"only worktrees":                       {"is:wt", true, []string{"limit=200&worktree=true"}, []string{"plain"}},
+		"unarchived keeps pins unarchived":     {"-is:worktree -is:archived", true, []string{"archived=false&limit=200&worktree=false", "archived=false&limit=200&pinned=true"}, []string{"plain", "pin"}},
+		"an archive stays exact":               {"-is:worktree is:archived", true, []string{"archived=true&limit=200&worktree=false"}, []string{"plain"}},
+		"pinned stays asked":                   {"-is:worktree is:pinned", true, []string{"limit=200&pinned=true&worktree=false"}, []string{"plain", "pin"}},
+		"only an unpinned list":                {"-is:pinned", true, []string{"limit=200&pinned=false"}, []string{"plain"}},
+		"only empty":                           {"is:empty", true, []string{"empty=true&limit=200"}, []string{"plain"}},
+		"empty left out":                       {"-is:empty", true, []string{"empty=false&limit=200", "limit=200&pinned=true"}, []string{"plain", "pin"}},
+		"worktree and empty leave out pins":    {"-is:worktree -is:empty", true, []string{"empty=false&limit=200&worktree=false", "limit=200&pinned=true"}, []string{"plain", "pin"}},
+		"default exclusions keep pinned empty": {"-is:children -is:empty", true, []string{"children=false&empty=false&limit=200", "limit=200&pinned=true"}, []string{"plain", "pin"}},
+		"only children":                        {"is:children", true, []string{"children=true&limit=200"}, []string{"plain"}},
+		"children left out":                    {"-is:children", true, []string{"children=false&limit=200", "limit=200&pinned=true"}, []string{"plain", "pin"}},
 	} {
 		queries = nil
 		_, filter := ParseSessionQuery(test.query)

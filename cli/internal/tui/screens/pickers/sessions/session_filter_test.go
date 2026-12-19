@@ -179,7 +179,7 @@ func TestSessionViewerArchiveClearsQueryAndRestoresFilterChips(t *testing.T) {
 	}
 	m.Filter = nil
 	m.CloseArchive()
-	if got := strings.Join(chipTokens(m.Filter), " "); got != "-is:worktree is:pinned -is:empty" {
+	if got := strings.Join(chipTokens(m.Filter), " "); got != "is:pinned -is:children -is:empty" {
 		t.Fatalf("closing archive restored filter chips %q", got)
 	}
 }

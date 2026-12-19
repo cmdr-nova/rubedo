@@ -18,7 +18,6 @@ fn filter(
   children: Option(Bool),
 ) -> session_collection.Filter {
   session_collection.Filter(
-    roots: False,
     parent: None,
     family: None,
     workspace: None,

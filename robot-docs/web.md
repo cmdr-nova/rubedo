@@ -1103,10 +1103,8 @@ tokens (`is:worktree`, `is:pinned`, `is:archived`, `is:children`, or `is:empty`,
 each negated with a leading `-`, plus `wt` as shorthand for `worktree`).
 [`parseQuery`](../web/src/lib/api/session-filter.ts) extracts those tokens and
 passes the remaining text to the daemon, so results are not limited to sessions
-already in the list. Because `is:children` lists sessions with a parent,
-[`sessionListQuery`](../web/src/lib/api/session-filter.ts) adds the daemon's
-`scope=all` parameter for it. Search text matches a display name, an ID prefix,
-or the last segment of the working directory.
+already in the list. Search text matches a display name, an ID prefix, or the
+last segment of the working directory.
 
 [`FilterMenu`](../web/src/lib/FilterMenu.svelte) opens a dropdown from the
 funnel at the end of each search field, opening upward in the phone picker.
@@ -1118,14 +1116,15 @@ completions. The tokens map to the daemon's `worktree`, `pinned`, `archived`,
 [HTTP sessions](../docs/http-sessions.md)).
 
 The `sessionFilter` browser preference holds default tokens
-(`-is:worktree -is:empty` unless changed).
+(`-is:children -is:empty` unless changed, and the old `-is:worktree -is:empty`
+default reads as the new one).
 [The session store](../web/src/lib/sessions/sessions.svelte.ts) lists under them
-while the search box is empty, and when the default only excludes worktrees or
-empty sessions, it also adds the pinned sessions it would drop so a pin never
-disappears. Typing search text or `is:children` drops the saved defaults and
-filters only by the tokens in the box so a browse default never hides a search
-result. A typed token still replaces the default for its field when the box is
-empty, and chips show only what currently applies.
+while the search box is empty, and when the default only excludes worktrees,
+children, or empty sessions, it also adds the pinned sessions it would drop so a
+pin never disappears. Typing search text or `is:children` drops the saved
+defaults and filters only by the tokens in the box so a browse default never
+hides a search result. A typed token still replaces the default for its field
+when the box is empty, and chips show only what currently applies.
 
 When that filter differs from the default or the query contains text,
 [`SessionSearch`](../web/src/lib/sessions/session-search.svelte.ts) requests
@@ -1135,7 +1134,7 @@ shared list serves the query. Do not filter a list in the client by any field
 omitted from the summary, because the list holds only the newest sessions.
 
 [New session](../web/src/lib/NewSession.svelte) uses only the saved worktree
-filter when requesting [recent workspaces](workspaces.md#browsing), and does not
+token when requesting [recent workspaces](workspaces.md#browsing), and does not
 filter directories you browse or paths you enter.
 
 ## Phones, tablets and foldables

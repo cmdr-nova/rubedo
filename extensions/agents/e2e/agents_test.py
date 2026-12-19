@@ -118,7 +118,7 @@ def _wait_for_child_answers(
         answers = mail_senders(app, roots)
         timed = stopwatch()
         for root in roots:
-            with app.api(f"/sessions?scope=all&family_id={root}") as response:
+            with app.api(f"/sessions?family_id={root}") as response:
                 assert len(json.load(response)["items"]) == CHILDREN + 1
         for child in children[::6]:
             with app.api(f"/sessions/{child}?tail=0") as response:

@@ -159,7 +159,7 @@ func terminalSection() daemon.ExtensionSettingsSection {
 		}, {
 			Key:         prefsSessionKey,
 			Label:       "session filter",
-			Description: "Default search terms for the session list while its search is empty, such as -is:worktree -is:empty. Typing a search uses only the tokens you type, and is:children drops the default too, so it never hides a match. Clear the field to start without a filter. Press ctrl+x to restore -is:worktree -is:empty.",
+			Description: "Default search terms for the session list while its search is empty, such as -is:children -is:empty. Typing a search uses only the tokens you type, and is:children drops the default too, so it never hides a match. Clear the field to start without a filter. Press ctrl+x to restore -is:children -is:empty.",
 			Kind:        daemon.SettingText,
 			AllowEmpty:  true,
 			Default:     daemon.SettingValue{Text: new(defaultSessionFilter)},

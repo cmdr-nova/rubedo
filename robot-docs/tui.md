@@ -244,13 +244,13 @@ picker's search still matches both the name and the ID, and its details show
 whichever name the row leaves out.
 
 `sessionFilter` holds the tokens the start screen lists under
-(`-is:worktree -is:empty` unless changed), shown in `/config` as **session
+(`-is:children -is:empty` unless changed), shown in `/config` as **session
 filter**. The saved filter applies while the search box is empty, and while the
-saved filter alone leaves worktrees or empty sessions out, pinned sessions it
-would drop are listed too.
+saved filter alone leaves worktrees, children, or empty sessions out, pinned
+sessions it would drop are listed too.
 
 Typing search text or `is:children` ignores the saved defaults and filters only
-under the tokens in the box, so a saved worktree exclusion never hides a search
+under the tokens in the box, so a saved browse exclusion never hides a search
 result. A token typed in the search (`is:worktree`, `is:pinned`, `is:archived`,
 `is:children`, or `is:empty`, with an optional leading `-`) replaces the saved
 one for its field and is excluded from the words matched.
