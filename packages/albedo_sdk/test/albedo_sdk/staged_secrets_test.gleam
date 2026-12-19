@@ -68,7 +68,11 @@ type Model {
   Model(rows: Dict(String, #(SecretColumn, String)), next: Int)
 }
 
-pub fn staged_secrets_match_their_committed_references_test() -> Nil {
+pub fn staged_secrets_match_their_committed_references_test_() -> albedo_property.Timed {
+  albedo_property.within(120, staged_secrets_match_their_committed_references)
+}
+
+fn staged_secrets_match_their_committed_references() -> Nil {
   use ops <- albedo_property.run(
     40,
     qcheck.generic_list(op_gen(), qcheck.bounded_int(1, 12)),
