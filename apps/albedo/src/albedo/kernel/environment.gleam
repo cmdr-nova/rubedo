@@ -16,6 +16,7 @@ import gleam/string
 /// removed.
 const kept = [
   "ALBEDO_HOME",
+  "ALBEDO_DAEMON_NICE",
   "ALBEDO_SSH",
   "ALBEDO_CELL_BACKGROUND_SECONDS",
   "ALBEDO_REMOTE_IDLE_SECONDS",

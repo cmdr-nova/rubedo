@@ -369,3 +369,9 @@ pub fn live_jobs_hold_a_stale_kernel_unless_it_speaks_another_protocol_test() ->
 pub fn remote_idle_limit_reaches_python_test() -> Nil {
   assert !environment.blocked("ALBEDO_REMOTE_IDLE_SECONDS")
 }
+
+/// Regression: a daemon a kernel launched ran another 5 steps nicer, since
+/// its bootstrap did not see the 0 this daemon's set.
+pub fn daemon_niceness_reaches_children_test() -> Nil {
+  assert !environment.blocked("ALBEDO_DAEMON_NICE")
+}
