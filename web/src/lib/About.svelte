@@ -1,5 +1,6 @@
 <script lang="ts">
   import Keys from './Keys.svelte';
+  import Button from './ui/parts/Button.svelte';
   import { dismissal } from './ui/popover';
 
   // A pane under the (?) beside settings: what albedo is, who makes it (on
@@ -68,9 +69,9 @@
   >
     <header class="row">
       <h2>keys</h2>
-      <button class="link" onclick={() => (view = 'about')}>
+      <Button variant="ghost" size="sm" onclick={() => (view = 'about')}>
         about albedo
-      </button>
+      </Button>
     </header>
     <Keys />
   </div>
@@ -151,53 +152,45 @@
   /* Where it hangs is `.side-pane` (app.css); this is how its own cards stack. */
   .pane {
     display: grid;
-    gap: 20px;
+    gap: var(--space-6);
     width: 320px;
-    padding: 18px;
+    padding: var(--space-6);
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
+    scrollbar-color: var(--edge) transparent;
   }
   .pane.keys {
-    gap: 14px;
+    gap: var(--space-5);
     width: 600px;
     max-width: calc(100vw - 20px);
   }
   .row {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
   }
-  .link {
-    padding: 0;
-    color: var(--accent);
-    font: inherit;
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-    background: none;
-    border: 0;
-    cursor: pointer;
-  }
-  .link:hover {
-    text-decoration: underline;
-    text-underline-offset: 2px;
+  /* The quiet button at the end hangs into the padding by its own inset. */
+  .row > :global(.btn:last-child) {
+    margin-inline-end: calc(-1 * var(--inset));
   }
   h2 {
     margin: 0;
     font-size: calc(var(--type-xl) * var(--ui-scale));
     font-weight: var(--weight-strong);
-    letter-spacing: -0.01em;
   }
   .spark {
     color: var(--brand-from);
   }
   h3 {
-    margin: 0 0 10px;
-    font-size: calc(var(--type-md) * var(--ui-scale));
-    font-weight: var(--weight-strong);
+    margin: 0 0 var(--space-4);
+    color: var(--muted);
+    font-size: calc(var(--type-xs) * var(--ui-scale));
+    font-weight: var(--weight-medium);
     text-align: center;
   }
   .lead {
-    margin: 6px 0 0;
+    margin: var(--space-3) 0 0;
     color: var(--muted);
     font-size: calc(var(--type-md) * var(--ui-scale));
     line-height: 1.45;
@@ -211,16 +204,16 @@
   .people {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 6px;
+    gap: var(--space-3);
   }
   .people li {
     display: grid;
     justify-items: center;
-    gap: 1px;
-    padding: 9px 8px;
+    gap: var(--space-1);
+    padding: var(--space-4);
     font-size: calc(var(--type-md) * var(--ui-scale));
-    background: var(--well);
-    border-radius: 10px;
+    background: var(--field);
+    border-radius: var(--r-md);
   }
   .people li:last-child:nth-child(odd) {
     grid-column: 1 / -1;
@@ -231,39 +224,40 @@
     font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .name {
-    font-weight: var(--weight-strong);
+    font-weight: var(--weight-medium);
   }
   /* What it is built on, flowing into centred rows of pills. */
   .notices {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 6px;
+    gap: var(--space-3);
   }
   .notices li {
     display: flex;
     align-items: baseline;
-    gap: 6px;
-    padding: 4px 10px;
+    gap: var(--space-3);
+    padding: var(--space-2) 10px;
     font-size: calc(var(--type-md) * var(--ui-scale));
-    background: var(--well);
-    border-radius: 999px;
+    background: var(--field);
+    border-radius: var(--r-full);
   }
   .license {
-    color: var(--faint);
+    color: var(--muted);
     font-size: calc(var(--type-xs) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
   }
   .note {
-    margin: 12px 0 0;
+    margin: var(--space-5) 0 0;
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
     line-height: 1.45;
     text-align: center;
   }
   a {
-    color: var(--accent);
+    color: var(--accent-text);
     text-decoration: none;
+    border-radius: var(--r-xs);
   }
   a:hover {
     text-decoration: underline;

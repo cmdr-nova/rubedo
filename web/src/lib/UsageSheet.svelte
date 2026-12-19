@@ -1,5 +1,6 @@
 <script lang="ts">
   import UsageView from './views/UsageView.svelte';
+  import Button from './ui/parts/Button.svelte';
   let { onclose }: { onclose: () => void } = $props();
   let dialog: HTMLDialogElement;
   $effect(() => {
@@ -11,9 +12,13 @@
 <dialog bind:this={dialog} aria-labelledby="usage-sheet-title" {onclose}>
   <header>
     <h2 id="usage-sheet-title">usage &amp; limits</h2>
-    <button aria-label="close usage details" onclick={() => dialog.close()}>
-      ×
-    </button>
+    <Button
+      variant="ghost"
+      icon="x"
+      label="close usage details"
+      class="close"
+      onclick={() => dialog.close()}
+    />
   </header>
   <UsageView />
 </dialog>
@@ -31,46 +36,33 @@
     height: min(92dvh, 1000px);
     max-height: 100dvh;
     border: 0;
-    border-radius: 18px 18px 0 0;
+    border-radius: 20px 20px 0 0;
     color: var(--text);
-    background: var(--surface);
-    box-shadow: var(--shadow-lg);
+    background: var(--raised);
+    box-shadow: var(--overlay);
     overflow: hidden;
   }
   dialog[open] {
     display: flex;
     flex-direction: column;
   }
+  /* The artifact's drawer: raised, the overlay shadow, a blurred scrim. */
   dialog::backdrop {
-    background: rgb(0 0 0 / 0.35);
+    background: var(--scrim);
+    backdrop-filter: blur(2px);
   }
   header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 10px 12px 8px 18px;
-    background: var(--title-bar);
+    gap: var(--space-4);
+    /* The close button's cross (about 9px of ink) ends on the content's 16px edge. */
+    padding: var(--space-4) calc(16px - (var(--h-md) - 9px) / 2) var(--space-2)
+      var(--space-6);
   }
   h2 {
     margin: 0;
     font-size: calc(var(--type-xl) * var(--ui-scale));
     font-weight: var(--weight-strong);
-  }
-  button {
-    width: 44px;
-    height: 44px;
-    padding: 0;
-    border: 0;
-    border-radius: 8px;
-    color: var(--text);
-    background: none;
-    font: inherit;
-    font-size: calc(var(--type-3xl) * var(--ui-scale));
-    cursor: pointer;
-  }
-  button:hover,
-  button:focus-visible {
-    background: var(--hover);
   }
 </style>

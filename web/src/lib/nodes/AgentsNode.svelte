@@ -22,7 +22,7 @@
   const placed = $derived(board?.placedOf(id) ?? null);
 
   /** The title bar's height (WindowFrame's), and the most a window grows to however big the tree. */
-  const HEADER = 42;
+  const HEADER = 40;
   const MOST = { width: 1500, height: 960 };
   let content = $state<{ width: number; height: number } | null>(null);
 

@@ -3,6 +3,9 @@
   import type { Account, LoginProvider } from '../api';
   import { paired } from '../pairing/mode';
   import TermsDialog from '../TermsDialog.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Input from '../ui/parts/Input.svelte';
   import { providerLabel } from './providers';
   import { SignInFlow } from './sign-in-flow.svelte';
 
@@ -73,13 +76,12 @@
     aria-label={`Signing in to ${providerLabel(provider.id, provider.label)}`}
   >
     {#if signIn.problem}
-      <p class="bad" role="alert">{signIn.problem}</p>
+      <p class="bad" role="alert">
+        <Icon name="circle-alert" />{signIn.problem}
+      </p>
       <div class="actions">
-        <button onclick={() => signIn.start()}>try again</button><button
-          onclick={cancel}
-        >
-          cancel
-        </button>
+        <Button size="sm" onclick={() => signIn.start()}>try again</Button>
+        <Button variant="ghost" size="sm" onclick={cancel}>cancel</Button>
       </div>
     {:else}
       {#if signIn.instructions}<p class="instructions">
@@ -91,15 +93,17 @@
           {signIn.progress}
         </p>{/if}
       <div class="actions">
-        {#if signIn.url}<a
-            class="button"
+        {#if signIn.url}<Button
+            variant="primary"
+            size="sm"
+            icon="external-link"
             href={signIn.url}
             target="_blank"
             rel="noopener noreferrer"
           >
             open the sign-in page
-          </a>{/if}
-        <button onclick={cancel}>cancel</button>
+          </Button>{/if}
+        <Button variant="ghost" size="sm" onclick={cancel}>cancel</Button>
       </div>
       {#if signIn.id && provider.flows.includes('manual')}
         <form
@@ -114,8 +118,9 @@
               {paired
                 ? `After you sign in, paste ${asked}`
                 : `Signing in on another machine? Paste ${asked}`}
-            </span><input
+            </span><Input
               bind:value={code}
+              mono
               placeholder={signIn.codeAlone
                 ? 'code, or the full address'
                 : 'the full address'}
@@ -123,21 +128,21 @@
               autocomplete="off"
             />
           </label>
-          <button type="submit" disabled={!code.trim()}>send</button>
+          <Button type="submit" disabled={!code.trim()}>send</Button>
         </form>
       {/if}
     {/if}
   </div>{/if}
 
 <style>
+  /* a sign-in waiting on you: a tinted alert */
   .signin {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 12px 14px;
-    border: 1px solid var(--accent);
-    border-radius: 8px;
-    background: var(--surface);
+    gap: var(--space-5);
+    padding: 10px 12px;
+    background: var(--tint);
+    border-radius: var(--r-lg);
   }
   p {
     margin: 0;
@@ -150,18 +155,23 @@
     overflow-wrap: anywhere;
   }
   .bad {
+    display: flex;
+    gap: var(--space-4);
     color: var(--danger);
+  }
+  .bad > :global(.icon) {
+    margin-top: 2px;
   }
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: var(--space-3);
   }
   .inline {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-end;
-    gap: 8px;
+    gap: var(--space-4);
   }
   .grow {
     flex: 1 1 240px;
@@ -169,44 +179,11 @@
   label {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: var(--space-3);
     min-width: 0;
   }
   label > span {
-    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
-  }
-  button,
-  .button,
-  input {
-    font: inherit;
-    color: var(--text);
-    background: var(--field);
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-    padding: 5px 10px;
-    min-width: 0;
-  }
-  button,
-  .button {
-    cursor: pointer;
-    text-decoration: none;
-    display: inline-flex;
-    align-items: center;
-  }
-  button:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  button:focus-visible,
-  .button:focus-visible,
-  input:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  @media (max-width: 760px) {
-    input {
-      font-size: max(16px, calc(var(--type-md) * var(--ui-scale, 1)));
-    }
+    font-weight: var(--weight-medium);
   }
 </style>

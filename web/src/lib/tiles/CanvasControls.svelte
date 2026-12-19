@@ -2,7 +2,7 @@
   import type { Board } from '../board/board.svelte';
   import Gesture, { drawn } from '../Gesture.svelte';
   import { canvasKeys } from '../ui/keys';
-  import ExpandIcon from './ExpandIcon.svelte';
+  import Button from '../ui/parts/Button.svelte';
   import { canvasOf, type Canvas } from './tree';
 
   // A canvas's view bar: the keys it answers that nothing on screen shows,
@@ -75,146 +75,83 @@
     tabindex="-1"
     bind:offsetWidth={width}
   >
-    <button
+    <Button
+      variant="ghost"
       class="step"
-      aria-label="Zoom out"
+      icon="minus"
+      label="Zoom out"
       title="Zoom out (−)"
       onclick={() => board.stepZoom(-1, canvas.id)}
-    >
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-        <path
-          d="M4 8h8"
-          stroke="currentColor"
-          stroke-width="1.5"
-          stroke-linecap="round"
-        />
-      </svg>
-    </button>
-    <button
+    />
+    <Button
+      variant="ghost"
       class="level"
       title="Zoom to 100% (⇧0)"
       onclick={() => board.zoomTo(1, canvas.id)}
     >
       {zoom}%
-    </button>
-    <button
+    </Button>
+    <Button
+      variant="ghost"
       class="step"
-      aria-label="Zoom in"
+      icon="plus"
+      label="Zoom in"
       title="Zoom in (+)"
       onclick={() => board.stepZoom(1, canvas.id)}
-    >
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-        <path
-          d="M4 8h8M8 4v8"
-          stroke="currentColor"
-          stroke-width="1.5"
-          stroke-linecap="round"
-        />
-      </svg>
-    </button>
-    <button
+    />
+    <Button
+      variant="ghost"
       class="fit"
-      aria-label="Fit all windows"
+      icon="maximize-corners"
+      label="Fit all windows"
       title="Fit all windows (⇧1)"
       onclick={() => board.fit(canvas.id)}
-    >
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-        <path
-          d="M2.5 6V3.5a1 1 0 011-1H6M10 2.5h2.5a1 1 0 011 1V6M13.5 10v2.5a1 1 0 01-1 1H10M6 13.5H3.5a1 1 0 01-1-1V10"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-          stroke-linecap="round"
-        />
-      </svg>
-    </button>
-    <button
+    />
+    <Button
+      variant="ghost"
       class="map"
-      aria-label="Overview map"
-      aria-pressed={!!canvas.map}
+      icon="panels-top-left"
+      label="Overview map"
+      pressed={!!canvas.map}
       title="Overview map (M)"
-      class:on={canvas.map}
       onclick={() => board.toggleMap(canvas.id)}
-    >
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-        <rect
-          x="2"
-          y="3"
-          width="12"
-          height="10"
-          rx="2"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.3"
-        /><rect
-          x="4.5"
-          y="5.5"
-          width="4"
-          height="3"
-          rx="0.75"
-          fill="currentColor"
-        />
-      </svg>
-    </button>
+    />
     {#if nested}
       {@const expanded = board.expanded === canvas.id}
-      <button
-        aria-label={expanded ? 'Unfocus canvas' : 'Focus canvas'}
-        aria-pressed={expanded}
+      <Button
+        variant="ghost"
+        icon={expanded ? 'minimize-corners' : 'maximize-corners'}
+        label={expanded ? 'Unfocus canvas' : 'Focus canvas'}
+        pressed={expanded}
         title={expanded
           ? 'Back to the board (esc)'
           : 'Focus: fill the board with this canvas'}
         onclick={() => board.toggleExpanded(canvas.id)}
-      >
-        <ExpandIcon {expanded} size={14} />
-      </button>
+      />
     {/if}
     {#if tiled}
-      <button
+      <Button
+        variant="ghost"
         class="grip"
-        aria-label="Move canvas"
+        icon="grip"
+        label="Move canvas"
         title="Drag to move this canvas beside another tile"
         data-dock-tile={canvas.id}
-      >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-          {#each [4, 8, 12] as y (y)}<circle
-              cx="6"
-              cy={y}
-              r="1.1"
-              fill="currentColor"
-            /><circle cx="10" cy={y} r="1.1" fill="currentColor" />{/each}
-        </svg>
-      </button>
-      <button
-        aria-label="Ungroup"
+      />
+      <Button
+        variant="ghost"
+        icon="layers"
+        label="Ungroup"
         title="Ungroup: its windows are tiled in its place"
         onclick={() => board.ungroup(canvas.id)}
-      >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-          <path
-            d="M6.5 8H2m0 0 2-2M2 8l2 2M9.5 8H14m0 0-2-2m2 2-2 2"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.4"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
-      </button>
-      <button
-        aria-label="Close canvas"
+      />
+      <Button
+        variant="ghost"
+        icon="x"
+        label="Close canvas"
         title="Close canvas and the windows in it"
         onclick={() => board.closeTile(canvas.id)}
-      >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-          <path
-            d="M4.5 4.5l7 7M11.5 4.5l-7 7"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-          />
-        </svg>
-      </button>
+      />
     {/if}
   </div>
 </div>
@@ -243,7 +180,7 @@
     visibility: visible;
     opacity: 1;
     transition:
-      opacity 160ms ease,
+      opacity var(--dur-base) ease,
       visibility 0s;
   }
   @media (prefers-reduced-motion: reduce) {
@@ -251,47 +188,23 @@
       transition: none;
     }
   }
-  .view button {
-    display: grid;
-    place-items: center;
-    min-width: 30px;
-    height: 30px;
-    padding: 0 6px;
-    color: var(--muted);
-    font: inherit;
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-    background: none;
-    border: 0;
-    border-radius: 8px;
-    cursor: pointer;
-    transition:
-      background-color 120ms ease,
-      color 120ms ease;
-  }
-  .view button:hover {
-    color: var(--text);
-    background: var(--hover);
-  }
-  .view button:active {
-    transform: scale(0.95);
-  }
-  .view .grip {
+  .controls > :global(.grip) {
     cursor: grab;
     touch-action: none;
   }
-  .view .on {
-    color: var(--accent);
-  }
-  .view .level {
+  /* The zoom level is a reading, so it stays regular. */
+  .controls > :global(.level) {
     min-width: 52px;
+    padding: 0 var(--space-3);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-regular);
     font-variant-numeric: tabular-nums;
   }
   /* A small canvas tile, or one on a canvas zoomed out, keeps its grip,
      close and zoom level, the level still a reset to 100%: fit and the map
      go first, then the zoom steps. */
   @container canvas (max-width: 300px) or (max-height: 200px) {
-    .view .fit,
-    .view .map {
+    .controls > :global(:is(.fit, .map)) {
       display: none;
     }
   }
@@ -300,7 +213,7 @@
       right: 6px;
       left: 6px;
     }
-    .view .step {
+    .controls > :global(.step) {
       display: none;
     }
   }
@@ -308,13 +221,13 @@
     display: flex;
     flex: none;
     align-items: center;
-    gap: 2px;
+    gap: var(--space-1);
     margin-left: auto;
     pointer-events: auto;
-    padding: 4px;
-    background: var(--surface);
-    border-radius: 12px;
-    box-shadow: var(--shadow);
+    padding: var(--space-2);
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--float);
   }
   /* As the terminal's footer, the key standing out from what it does, each
      pair on a surface of its own beside the controls. One row of them: on a
@@ -350,11 +263,11 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    height: 30px;
+    height: var(--h-md);
     padding: 0 10px;
-    background: var(--surface);
-    border-radius: 9px;
-    box-shadow: var(--shadow);
+    background: var(--raised);
+    border-radius: var(--r-md);
+    box-shadow: var(--rise);
   }
   .hints kbd {
     display: inline-flex;
@@ -366,5 +279,6 @@
     color: var(--text);
     font: inherit;
     background: none;
+    box-shadow: none;
   }
 </style>

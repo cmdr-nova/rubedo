@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Input from '../ui/parts/Input.svelte';
+
   // A name typed in place: Enter or leaving it keeps what it says, Esc keeps
   // the old one, and an empty name clears it.
   let {
@@ -32,30 +34,28 @@
   }
 </script>
 
-<input
-  class="name-field nodrag"
-  {value}
-  {placeholder}
-  aria-label={label}
-  onkeydown={finish}
-  onblur={finish}
-  {@attach (field) => {
-    field.focus();
-    field.select();
-  }}
-/>
+<span class="name-field">
+  <Input
+    size="sm"
+    class="nodrag"
+    {value}
+    {placeholder}
+    aria-label={label}
+    onkeydown={finish}
+    onblur={finish}
+    {@attach (field: HTMLInputElement) => {
+      field.focus();
+      field.select();
+    }}
+  />
+</span>
 
 <style>
+  /* The words stay where the name's were: the field hangs out by its padding. */
   .name-field {
+    display: flex;
     flex: 1;
     min-width: 0;
-    padding: 2px 6px;
-    margin-left: -6px;
-    color: var(--text);
-    font: inherit;
-    background: var(--field);
-    border: 0;
-    border-radius: 6px;
-    outline: none;
+    margin-inline-start: -8px;
   }
 </style>

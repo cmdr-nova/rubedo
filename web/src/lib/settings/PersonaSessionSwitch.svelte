@@ -12,6 +12,10 @@
     type SessionConfigPatch,
   } from '../api';
   import { busy } from '../transcript/live.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Checkbox from '../ui/parts/Checkbox.svelte';
+  import Field from '../ui/parts/Field.svelte';
+  import Select from '../ui/parts/Select.svelte';
   import { sessions } from '../sessions/sessions.svelte';
 
   let {
@@ -170,25 +174,29 @@
     and reasoning stay as they are unless you opt in to available persona
     defaults.
   </p>
-  <label>
-    <span>Persona</span>
-    <select
-      bind:value
-      onchange={(event) =>
-        void choose((event.currentTarget as HTMLSelectElement).value)}
-      disabled={loading || saving || resolving || busy(session)}
-    >
-      <option value="">No persona</option>
-      {#if value && !choices.some((persona) => persona.id === value)}
-        <option {value}>{value} · unavailable in catalog</option>
-      {/if}
-      {#each choices as persona (`${persona.workspace}/${persona.id}`)}
-        <option value={persona.id}>
-          {persona.name} · {persona.workspace || 'global'} · r{persona.revision}
-        </option>
-      {/each}
-    </select>
-  </label>
+  <div class="persona">
+    <Field label="Persona">
+      {#snippet control({ id })}
+        <Select
+          {id}
+          bind:value
+          onchange={(event) =>
+            void choose((event.currentTarget as HTMLSelectElement).value)}
+          disabled={loading || saving || resolving || busy(session)}
+        >
+          <option value="">No persona</option>
+          {#if value && !choices.some((persona) => persona.id === value)}
+            <option {value}>{value} · unavailable in catalog</option>
+          {/if}
+          {#each choices as persona (`${persona.workspace}/${persona.id}`)}
+            <option value={persona.id}>
+              {persona.name} · {persona.workspace || 'global'} · r{persona.revision}
+            </option>
+          {/each}
+        </Select>
+      {/snippet}
+    </Field>
+  </div>
   <p class="pinned">
     {#if pinnedPersona}
       Currently pinned: {pinnedPersona.name} · r{pinnedPersona.revision}
@@ -198,28 +206,32 @@
         : 'Currently using standard instructions.'}
     {/if}
   </p>
-  <label class="check">
-    <input
-      type="checkbox"
-      bind:checked={applyDefaults}
-      disabled={saving || busy(session) || !value}
-    /> Apply available persona model and effort defaults
-  </label>
-  <button
-    class="primary"
-    onclick={() => void apply()}
-    disabled={loading ||
-      saving ||
-      busy(session) ||
-      resolving ||
-      (!value && !session.prompts && !session.assistant_name && !applyDefaults)}
+  <Checkbox
+    bind:checked={applyDefaults}
+    disabled={saving || busy(session) || !value}
   >
-    {saving
-      ? 'Switching…'
-      : value === (pinnedPersona?.id ?? '') && value
-        ? 'Refresh pinned persona'
-        : 'Switch persona'}
-  </button>
+    Apply available persona model and effort defaults
+  </Checkbox>
+  <div>
+    <Button
+      variant="primary"
+      onclick={() => void apply()}
+      disabled={loading ||
+        saving ||
+        busy(session) ||
+        resolving ||
+        (!value &&
+          !session.prompts &&
+          !session.assistant_name &&
+          !applyDefaults)}
+    >
+      {saving
+        ? 'Switching…'
+        : value === (pinnedPersona?.id ?? '') && value
+          ? 'Refresh pinned persona'
+          : 'Switch persona'}
+    </Button>
+  </div>
   {#if resolving}<p role="status">Loading persona…</p>{/if}
   {#if busy(session)}<p role="status">
       Wait until this session is idle to switch personas.
@@ -230,83 +242,23 @@
 <style>
   section {
     display: grid;
-    gap: 10px;
-    max-width: 620px;
+    gap: var(--space-6);
+    max-width: 520px;
     min-width: 0;
     color: var(--text);
-    font-size: calc(var(--type-md) * var(--ui-scale));
   }
   p {
     margin: 0;
     color: var(--muted);
     line-height: 1.5;
   }
+  .persona {
+    max-width: 320px;
+  }
   .pinned {
-    margin: 0;
     font-size: calc(var(--type-sm) * var(--ui-scale));
-  }
-  label {
-    min-width: 0;
-    display: grid;
-    gap: 4px;
-  }
-  label > span,
-  .check {
-    color: var(--muted);
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-  }
-  button,
-  select {
-    font: inherit;
-    padding: 5px 10px;
-    color: var(--text);
-    background: var(--field);
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-  }
-  select {
-    width: 100%;
-    min-width: 0;
-  }
-  .check {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .check input {
-    flex: none;
-    margin: 0;
-    accent-color: var(--accent);
-  }
-  button {
-    justify-self: start;
-    cursor: pointer;
-  }
-  button:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  select:disabled {
-    color: var(--muted);
-    background: var(--well);
-  }
-  button:focus-visible,
-  input:focus-visible,
-  select:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--surface);
   }
   .error {
     color: var(--danger);
-  }
-  @media (max-width: 760px) {
-    select {
-      font-size: max(16px, calc(var(--type-md) * var(--ui-scale)));
-    }
   }
 </style>

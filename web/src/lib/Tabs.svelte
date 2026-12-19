@@ -2,6 +2,8 @@
   import { boardJumpKey } from './ui/keys';
   import { boards } from './board/boards.svelte';
   import { notifications } from './sessions/notifications.svelte';
+  import Icon from './ui/foundation/Icon.svelte';
+  import Button from './ui/parts/Button.svelte';
 
   let dragging = $state<string | null>(null);
 
@@ -79,38 +81,27 @@
       {/if}
       {#if boards.tabs.length > 1}
         <button
+          type="button"
           class="close"
           aria-label="Close {tab.name}"
           title="Close tab (⇧W · the board is kept)"
           onclick={(event) => (event.stopPropagation(), boards.close(tab.id))}
         >
-          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-            <path
-              d="M4.5 4.5l7 7M11.5 4.5l-7 7"
-              stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linecap="round"
-            />
-          </svg>
+          <Icon name="x" size={12} />
         </button>
       {/if}
     </div>
   {/each}
-  <button
-    class="add"
-    aria-label="New board"
-    title="New board (B)"
-    onclick={() => boards.create()}
-  >
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-      <path
-        d="M8 3.5v9M3.5 8h9"
-        stroke="currentColor"
-        stroke-width="1.5"
-        stroke-linecap="round"
-      />
-    </svg>
-  </button>
+  <span class="add">
+    <Button
+      variant="ghost"
+      size="sm"
+      icon="plus"
+      label="New board"
+      title="New board (B)"
+      onclick={() => boards.create()}
+    />
+  </span>
 </div>
 
 <style>
@@ -120,7 +111,7 @@
     gap: 2px;
     min-width: 0;
     height: 100%;
-    padding-top: 6px;
+    padding-top: var(--space-3);
     overflow-x: auto;
     overscroll-behavior: contain;
     scrollbar-width: none;
@@ -130,29 +121,34 @@
     display: flex;
     flex: none;
     align-items: center;
-    gap: 7px;
+    gap: var(--space-3);
     max-width: 220px;
     height: 100%;
-    padding: 0 6px 0 12px;
+    padding: 0 var(--space-3) 0 var(--space-5);
     color: var(--muted);
     font-size: calc(var(--type-md) * var(--ui-scale));
-    border-radius: 8px 8px 0 0;
+    border-radius: var(--r-md) var(--r-md) 0 0;
     cursor: default;
     user-select: none;
     transition:
-      background-color 100ms ease,
-      color 100ms ease;
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
   }
   .tab:only-of-type {
-    padding-right: 12px;
+    padding-right: var(--space-5);
   }
-  .tab:hover {
-    color: var(--text);
-    background: var(--hover);
+  @media (hover: hover) {
+    .tab:hover {
+      color: var(--text);
+      background: var(--hover);
+    }
   }
   .tab.active {
     color: var(--text);
-    background: var(--bg);
+    background: var(--ground);
+  }
+  .tab:focus-visible {
+    outline-offset: -2px;
   }
   .tab.dragging {
     opacity: 0.5;
@@ -164,50 +160,49 @@
   }
   .rename {
     width: 14ch;
-    padding: 1px 4px;
     margin: 0 -5px;
+    padding: 1px 4px;
     color: var(--text);
     font: inherit;
-    background: var(--surface);
+    background: var(--raised);
     border: 0;
-    border-radius: 5px;
-    box-shadow: 0 0 0 2px var(--focus-ring);
-    outline: 0;
+    border-radius: var(--r-xs);
+    outline: var(--ring);
+    outline-offset: 0;
   }
-  .close,
-  .add {
+  /* a quiet icon button, a step smaller than the part's smallest to sit inside the tab */
+  .close {
     display: grid;
     flex: none;
     place-items: center;
+    width: var(--h-xs);
+    height: var(--h-xs);
     padding: 0;
     color: var(--muted);
     background: none;
     border: 0;
-    border-radius: 5px;
+    border-radius: var(--r-xs);
     cursor: pointer;
-    transition:
-      background-color 100ms ease,
-      color 100ms ease;
-  }
-  .close {
-    width: 20px;
-    height: 20px;
     opacity: 0;
+    transition:
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
   }
   .tab:hover .close,
   .tab.active .close,
   .close:focus-visible {
     opacity: 1;
   }
-  .add {
-    align-self: center;
-    width: 26px;
-    height: 26px;
-    margin: 3px 0 0 4px;
+  @media (hover: hover) {
+    .close:hover {
+      color: var(--text);
+      background: var(--hover);
+    }
   }
-  .close:hover,
-  .add:hover {
-    color: var(--text);
-    background: var(--hover);
+  .add {
+    display: inline-flex;
+    flex: none;
+    align-self: center;
+    margin: var(--space-2) 0 0 var(--space-2);
   }
 </style>

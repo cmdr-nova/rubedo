@@ -11,7 +11,7 @@ import { boards } from './boards.svelte';
 import { layout } from '../ui/layout.svelte';
 import { readModelNames, readPalette, prefs } from '../ui/prefs.svelte';
 import { leaf } from '../tiles/tree';
-import { readText } from '../ui/type';
+import { readText } from '../ui/foundation/type';
 import { paired } from '../pairing/mode';
 
 // A pane popped out of a board (a window, a section, a group, a canvas) is

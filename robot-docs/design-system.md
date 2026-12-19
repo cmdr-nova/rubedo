@@ -1,0 +1,189 @@
+# Design system
+
+The web client is built from one design system: colour roles that hold their
+contrast in every palette, one set of scales, and parts that already handle
+their states, keys and focus. Building with it keeps every screen feeling like
+one app, and most new UI is a composition of parts that exist. This page shows
+where it lives, how to build with it and how to grow it.
+
+## Open the reference
+
+[`web/design`](../web/design/index.html) is the reference: every part with its
+states, keys, accessibility notes and markup, the foundations behind them, and
+flows that show parts working together (a turn, settings, pairing a device).
+Serve it and open the address it prints:
+
+```sh
+python3 -m http.server -d web/design
+```
+
+The top bar switches light and dark and tries any palette. Its
+[`albedo.css`](../web/design/albedo.css) is the visual specification, and the
+parts in [`ui/parts`](../web/src/lib/ui/parts) implement it. Open the page for
+the part you are touching and keep it beside the screen you change.
+
+## Build with parts
+
+Compose screens from the parts in [`ui/parts`](../web/src/lib/ui/parts):
+
+- [`Button`](../web/src/lib/ui/parts/Button.svelte): primary, default, ghost and
+  danger, in three sizes, as a toggle with `pressed`, busy, or as a link with
+  `href`.
+- [`Field`](../web/src/lib/ui/parts/Field.svelte): a label, the control, help
+  and an error, wired with `aria-describedby`.
+- [`Input`](../web/src/lib/ui/parts/Input.svelte),
+  [`Textarea`](../web/src/lib/ui/parts/Textarea.svelte) (with a one-line
+  `compact` size), [`Select`](../web/src/lib/ui/parts/Select.svelte) and
+  [`InputGroup`](../web/src/lib/ui/parts/InputGroup.svelte) for a field with an
+  icon, an addon or a button inside.
+- [`Combobox`](../web/src/lib/ui/parts/Combobox.svelte): a field that suggests,
+  with labelled groups, rows drawn by a snippet and an optional preview pane.
+- [`Checkbox`](../web/src/lib/ui/parts/Checkbox.svelte) for a setting saved with
+  its form, [`Switch`](../web/src/lib/ui/parts/Switch.svelte) for one that
+  applies at once, and [`Segmented`](../web/src/lib/ui/parts/Segmented.svelte)
+  for a few choices on one track.
+- [`Dialog`](../web/src/lib/ui/parts/Dialog.svelte): a modal with a header, body
+  and footer, a sheet on a phone or `fullscreen`.
+- [`Sidebar`](../web/src/lib/ui/parts/Sidebar.svelte) and
+  [`SidebarToggle`](../web/src/lib/ui/parts/SidebarToggle.svelte): a side list
+  that folds to icons or away, remembers its state and floats over narrow
+  windows.
+- [`Badge`](../web/src/lib/ui/parts/Badge.svelte) for a count, a state or a tag,
+  and [`Icon`](../web/src/lib/ui/foundation/Icon.svelte) for the hand-drawn
+  icons.
+
+## Draw icons
+
+Each icon is one hand-drawn SVG in [`web/design/icons`](../web/design/icons), on
+a 24 grid with strokes only. [`web/scripts/icons.mjs`](../web/scripts/icons.mjs)
+generates the client's [`icons.ts`](../web/src/lib/ui/foundation/icons.ts) and
+the reference's `icons.js` from them. Add or change an icon there and
+regenerate:
+
+```sh
+npm --prefix web run generate
+```
+
+The gate runs `generate:check`, which names the command when either output is
+out of date.
+
+## Grow the system
+
+When a screen needs something the parts do not have yet, add it to the system
+first, then build the screen from it. The next person then finds it ready.
+
+1. Find the closest page in the reference and the closest part. A new size,
+   state or option on an existing part is often all a screen needs.
+2. For a new kind of control, design it in the reference: add its rules to
+   [`albedo.css`](../web/design/albedo.css) with the roles and scales, and give
+   it a page in the matching `p-*.js` file with its states, keys and
+   accessibility notes.
+3. Build it as a part in [`ui/parts`](../web/src/lib/ui/parts) from those rules.
+   Take its state from ARIA attributes and open the file with a short comment
+   saying what it is and the one rule that matters.
+4. Build the screen from the part.
+
+The font picker grew this way: the reference's combobox became the `Combobox`
+part, and the appearance settings compose it with a preview of each font.
+
+## Check the screen
+
+Open the changed screen beside its reference page, in light and dark, wide and
+at phone width. Then:
+
+- Paste [`audit.js`](../web/design/audit.js) into the page's console. It lists
+  controls still wearing the browser's look, component styles that reach the
+  whole app, outlined cards, text off the type scale and content spilling out of
+  its box.
+- Measure what the eye sees, the ink: peers sit one equal gap apart, a
+  container's content keeps an equal inset on every side, and each row, card or
+  toolbar carries at most one heavy thing.
+
+## Colour roles
+
+[`theme.ts`](../web/src/lib/ui/foundation/theme.ts) turns a palette's ground,
+ink and accent seeds and its contrast into every colour role. It solves text
+roles against the surfaces they sit on: `--text` to 7:1, `--muted` to 4.5:1, and
+`--faint`, `--edge` and `--focus` to 3:1. The speaker colours (`--agent`,
+`--you`, `--subagent`, `--peer`) and the semantic colours are held to 4.5:1.
+[`prefs.svelte.ts`](../web/src/lib/ui/prefs.svelte.ts) sets the roles on
+`<html>` whenever the palette or mode changes, and
+[`first-paint.ts`](../web/src/first-paint.ts) sets them from the saved palette
+before the first paint. [`app.css`](../web/src/app.css) holds the default
+palette's roles for a page with no saved palette.
+
+Read roles, never seeds or fixed colours, in new code:
+
+- Surfaces, back to front: `--ground`, `--rail`, `--surface` (windows and
+  panels), `--raised` (cards, menus, buttons, fields), `--field` (tracks and
+  fills inside raised things) and `--well` (code and output).
+- Ink: `--text`, `--muted` (second lines, placeholders, times), `--faint`
+  (icons, disabled things, decoration), `--edge` (the boundary of a control you
+  must find) and `--line` (separators).
+- Accent: `--accent` (words and fills), `--accent-soft` (selected rows and
+  chips), `--on-accent` (words on an accent fill), `--tint` (bubbles and
+  questions) and `--focus`.
+- State: `--success`, `--warning` and `--danger`, each with a `-soft` ground.
+
+The names from before the roles (`--bg`, `--bubble`, `--selected`,
+`--focus-ring`, `--added`, `--shadow`, `--shadow-raised` and `--shadow-lg`) stay
+in `app.css` as aliases for code that has not moved yet. New code reads the
+roles.
+
+## Scales
+
+`app.css` defines each scale once:
+
+- Space: `--space-1` to `--space-9` (2, 4, 6, 8, 12, 16, 24, 32 and 48px).
+- Corners: `--r-xs` 4, `--r-sm` 6, `--r-md` 8, `--r-lg` 12, `--r-xl` 16 and
+  `--r-full`. An inner corner is its outer corner less the padding between them.
+- Control heights: `--h-xs` 20, `--h-sm` 24, `--h-md` 32 and `--h-lg` 40. A
+  coarse pointer takes the next step up. Forms and panes use md; toolbars and
+  the composer use sm.
+- Motion: `--dur-quick` 100ms for feedback, `--dur-base` 160ms for what opens
+  and `--dur-slow` 240ms for what takes the screen, with `--ease-out`,
+  `--ease-in-out` and `--ease-drawer`.
+- Type: the eight sizes and three weights in
+  [Text sizes and weights](web.md#text-sizes-and-weights).
+
+## Elevation
+
+Raised things are lighter than what holds them and rest on a soft shadow. Sunk
+things are darker. Give each element one of shadow or tint, so its edge comes
+from light rather than a border. Use `--rise` for buttons and cards, `--float`
+for menus and popovers, `--overlay` for dialogs, `--window` for windows and
+`--sunk` for fields and wells. In the dark theme the floating shadows carry a
+faint light edge instead, because a dark shadow does not show there.
+
+## Habits for components
+
+- Draw states from ARIA attributes (`aria-pressed`, `aria-selected`,
+  `aria-current`, `aria-expanded`, `aria-invalid`, `aria-busy`), so a part looks
+  selected exactly when it says so.
+- Show focus with the one ring, `outline: var(--ring)`. A row inside a menu or
+  list draws it inset, `outline-offset: -2px`.
+- Keep a container's inset equal on both sides. A quiet control at its start or
+  end hangs into the padding by its own inset (`--inset` on a button), so its
+  ink lines up with the container's other content.
+- Use 16px icons beside words and 14px in small controls. Give an icon-only
+  control an accessible name.
+- Keep what the keyboard opens many times a day, such as the command palette,
+  instant. Enter with `--ease-out` and leave in about half the time. Under
+  `prefers-reduced-motion`, keep fades and drop movement.
+- Keep component styles inside the component: scope a `:global(.x)` rule under
+  the component's own element, `.mine :global(.x)`, so it reaches only its own
+  children.
+- Let the container decide text size: the chat thread sets the reading size and
+  a trace sets `--type-md`. Shared components such as
+  [`Markdown.svelte`](../web/src/lib/chat/Markdown.svelte) and the parts inherit
+  it.
+- Give an `<Icon>` its state through `class` or the parent's ARIA attribute, and
+  style it from the parent as `.parent :global(.icon)`, since Svelte's scoped
+  selectors stop at the component.
+- Lift cards with `--raised` and `--rise`, and draw every button and field with
+  a part or a scoped rule from the reference.
+
+## Related pages
+
+- [Web client](web.md)
+- [Change Albedo](contributing.md)

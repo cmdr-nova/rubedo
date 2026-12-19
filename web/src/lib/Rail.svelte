@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { Session } from './api';
   import { flash } from './board/board.svelte';
-  import ExpandIcon from './tiles/ExpandIcon.svelte';
+  import Button from './ui/parts/Button.svelte';
+  import InputGroup from './ui/parts/InputGroup.svelte';
+  import Icon from './ui/foundation/Icon.svelte';
   import { boards } from './board/boards.svelte';
   import { ago, homePath, sessionPlace } from './ui/format';
   import { layout } from './ui/layout.svelte';
@@ -205,52 +207,32 @@
   <div class="search-wrap">
     <div class="top">
       <form class="search" onsubmit={submit}>
-        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-          <circle
-            cx="7"
-            cy="7"
-            r="4.5"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.4"
-          /><path
-            d="M10.5 10.5L14 14"
-            stroke="currentColor"
-            stroke-width="1.4"
-            stroke-linecap="round"
+        <InputGroup>
+          <Icon name="search" />
+          <input
+            bind:this={search}
+            bind:value={query}
+            placeholder="filter sessions"
+            aria-label="filter sessions"
+            spellcheck="false"
+            oninput={filter.syncCursor}
+            onclick={filter.syncCursor}
+            onkeyup={filter.syncCursor}
+            onkeydown={handleSearchKey}
           />
-        </svg>
-        <input
-          bind:this={search}
-          bind:value={query}
-          placeholder="filter sessions"
-          aria-label="filter sessions"
-          spellcheck="false"
-          oninput={filter.syncCursor}
-          onclick={filter.syncCursor}
-          onkeyup={filter.syncCursor}
-          onkeydown={handleSearchKey}
-        />
-        <kbd>/</kbd>
-        <FilterMenu {filter} />
+          <kbd>/</kbd>
+          <FilterMenu {filter} />
+        </InputGroup>
       </form>
       {#if onnew}
-        <button
-          class="new"
-          aria-label="new session"
+        <Button
+          icon="plus"
+          label="new session"
           title="new session (S)"
           onclick={onnew}
         >
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-            <path
-              d="M8 3.5v9M3.5 8h9"
-              stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linecap="round"
-            />
-          </svg>
           <kbd>S</kbd>
-        </button>
+        </Button>
       {/if}
     </div>
     {#if filter.suggestions}
@@ -301,12 +283,9 @@
         aria-expanded={showArchived || !!query || !!filter.effective.archived}
         onclick={() => (showArchived = !showArchived)}
       >
-        <span
-          class="chev"
-          class:down={showArchived || !!query || !!filter.effective.archived}
-        >
-          ›
-        </span>archived<span class="count">{archived.length}</span>
+        <Icon name="chevron-right" size={14} />archived<span class="count">
+          {archived.length}
+        </span>
       </button>
       {#if showArchived || query || filter.effective.archived}
         <div class="rows">
@@ -353,6 +332,7 @@
   >
     <button
       class="main"
+      aria-current={current === session.id ? 'page' : undefined}
       onclick={() => open(session)}
       onkeydown={(event) => nudge(event, session)}
       title="{session.name}\n{session.moved
@@ -364,6 +344,9 @@
         : ''}"
     >
       <span class="name">
+        {#if session.acp}<span class="kind" aria-label="ACP agent">
+            <Icon name="bot" size={14} />
+          </span>{/if}
         {#if session.preferences.pinned}<span class="star" aria-label="pinned">
             ★
           </span>{/if}{session.name || 'untitled session'}
@@ -376,53 +359,51 @@
       <span class="where">{sessionPlace(session)}</span>
     </button>
     <span class="actions">
-      <button
-        aria-label="open full screen"
+      <Button
+        variant="ghost"
+        size="sm"
+        icon="maximize-corners"
+        label="open full screen"
         title="open full screen"
         onclick={() => focus(session)}
-      >
-        <ExpandIcon expanded={false} />
-      </button>
+      />
       {#if !session.preferences.archived}
-        <button
-          aria-label={session.preferences.pinned ? 'unpin' : 'pin'}
+        <Button
+          variant="ghost"
+          size="sm"
+          icon="pin"
+          label={session.preferences.pinned ? 'unpin' : 'pin'}
           title={session.preferences.pinned ? 'unpin' : 'pin'}
+          pressed={session.preferences.pinned}
           onclick={() =>
             sessions.mark(session.id, { pinned: !session.preferences.pinned })}
-        >
-          {session.preferences.pinned ? '★' : '☆'}
-        </button>
+        />
       {/if}
-      <button
-        aria-label={session.preferences.archived ? 'unarchive' : 'archive'}
+      <Button
+        variant="ghost"
+        size="sm"
+        icon="archive"
+        label={session.preferences.archived ? 'unarchive' : 'archive'}
         title={session.preferences.archived ? 'unarchive' : 'archive'}
         onclick={() =>
           sessions.mark(session.id, {
             archived: !session.preferences.archived,
           })}
-      >
-        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-          <path
-            d="M2.5 4.5h11v2h-11zM3.5 6.5v6h9v-6M6.5 9h3"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.3"
-            stroke-linejoin="round"
-            stroke-linecap="round"
-          />
-        </svg>
-      </button>
+      />
     </span>
   </div>
 {/snippet}
 
 <style>
+  /* The rail: sessions grouped by when they last moved, as the design
+     system's sidebar draws them. */
   aside {
     position: relative;
     display: flex;
     flex-direction: column;
+    gap: var(--space-2);
     min-height: 0;
-    padding-top: 10px;
+    padding: var(--space-4) var(--space-4) 0;
     background: var(--rail);
   }
   /* The filter, and beside it a new session. */
@@ -431,63 +412,22 @@
   }
   .top {
     display: flex;
-    gap: 6px;
-    margin: 0 10px 8px;
+    gap: var(--space-3);
+    margin-bottom: var(--space-2);
   }
   .search {
     display: flex;
     flex: 1;
-    align-items: center;
-    gap: 8px;
     min-width: 0;
-    height: 30px;
-    padding: 0 6px 0 9px;
-    color: var(--muted);
-    background: var(--field);
-    border-radius: 8px;
-    transition: box-shadow 120ms ease;
   }
-  .search:focus-within {
-    box-shadow: 0 0 0 2px var(--focus-ring);
-  }
-  .search input {
+  .search > :global(.input-group) {
     flex: 1;
-    min-width: 0;
-    padding: 0;
-    color: var(--text);
-    font: inherit;
-    font-size: calc(var(--type-md) * var(--ui-scale));
-    background: none;
-    border: 0;
-    outline: 0;
   }
   .search:focus-within kbd {
     visibility: hidden;
   }
-  .new {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 5px;
-    height: 30px;
-    padding: 0 5px 0 7px;
-    background: var(--field);
-    border: 0;
-    border-radius: 8px;
-    cursor: pointer;
-    transition: background-color 120ms ease;
-  }
-  .new:hover {
-    background: var(--selected);
-  }
-  .new svg {
-    color: var(--accent);
-  }
-  .new kbd {
-    background: color-mix(in oklab, var(--text) 12%, transparent);
-  }
   .chips-wrap {
-    margin: -2px 10px 8px;
+    margin-bottom: var(--space-2);
   }
   .more {
     height: 1px;
@@ -495,29 +435,33 @@
   nav {
     flex: 1;
     min-height: 0;
-    padding: 0 6px 12px;
+    padding-bottom: var(--space-5);
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
+    scrollbar-color: var(--edge) transparent;
   }
-  /* As the terminal's section rules: the label, its count, then a rule to the edge. */
-  h3 {
+  /* A group's heading: quiet and small, with its count. */
+  h3,
+  .fold {
     display: flex;
     align-items: center;
-    gap: 8px;
-    margin: 16px 10px 6px;
-    color: var(--text);
-    font-size: calc(var(--type-md) * var(--ui-scale));
-    font-weight: var(--weight-strong);
+    gap: var(--space-3);
+    margin: var(--space-5) 0 0;
+    padding: var(--space-4) var(--space-4) var(--space-2);
+    color: var(--muted);
+    font-size: calc(var(--type-xs) * var(--ui-scale));
+    font-weight: var(--weight-medium);
   }
-  h3::after {
-    flex: 1;
-    height: 1px;
-    background: color-mix(in oklab, var(--text) 28%, transparent);
-    content: '';
+  nav > h3:first-child {
+    margin-top: 0;
+  }
+  .rows {
+    display: grid;
+    gap: 1px;
   }
   .needs {
-    padding: 0 4px;
+    padding: 0 var(--space-2);
   }
   .count {
     color: var(--faint);
@@ -529,25 +473,32 @@
     font-size: calc(var(--type-xs) * var(--ui-scale));
   }
   .row {
+    --row: var(--rail);
     position: relative;
-    border-radius: 7px;
-    transition: background-color 100ms ease;
+    border-radius: var(--r-md);
+    background-color: var(--row);
+    transition: background-color var(--dur-quick) ease;
   }
   .main {
     display: grid;
     grid-template-columns: 1fr auto;
     grid-template-areas: 'name when' 'where where';
     align-items: baseline;
-    gap: 1px 10px;
+    gap: 0 var(--space-5);
     width: 100%;
-    padding: 7px 10px;
-    color: inherit;
+    min-height: 30px;
+    padding: var(--space-3) var(--space-4);
+    color: var(--text);
     font: inherit;
-    text-align: left;
+    text-align: start;
     background: none;
     border: 0;
     border-radius: inherit;
     cursor: pointer;
+  }
+  .main:focus-visible {
+    outline: var(--ring);
+    outline-offset: -2px;
   }
   .archived .main {
     opacity: 0.65;
@@ -562,96 +513,72 @@
   .row.after {
     box-shadow: 0 2px 0 var(--accent);
   }
-  /* Pin and archive sit over the time while the row is pointed at or has focus within. */
+  /* Open, pin and archive sit over the time while the row is pointed at or
+     has focus within, on the row's own tone. */
   .actions {
     position: absolute;
-    top: 4px;
-    right: 6px;
+    top: var(--space-1);
+    right: var(--space-1);
     display: none;
-    gap: 2px;
-    padding: 1px;
-    background: var(--rail);
-    border-radius: 6px;
+    gap: var(--space-1);
+    background-color: var(--row);
+    background-image: inherit;
+    border-radius: var(--r-sm);
   }
   .row:hover .actions,
   .row:focus-within .actions {
     display: flex;
   }
-  .actions button {
-    display: grid;
-    place-items: center;
-    width: 24px;
-    height: 22px;
-    padding: 0;
-    color: var(--muted);
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-    background: none;
-    border: 0;
-    border-radius: 5px;
-    cursor: pointer;
-  }
-  .actions button:hover {
-    color: var(--text);
-    background: var(--selected);
-  }
-  /* On a touch screen: rows, filter and buttons a finger hits, and with no
-     keyboard or trackpad (keyboard.ts), no keys to press. */
+  /* On a touch screen: rows a finger hits, and with no keyboard or trackpad
+     (keyboard.ts), no keys to press. */
   @media (pointer: coarse) {
-    .search,
-    .new {
-      height: 40px;
-    }
     .main {
-      padding: 11px 12px;
-    }
-    .actions button {
-      width: 36px;
-      height: 32px;
+      min-height: 44px;
+      padding: var(--space-4) var(--space-5);
     }
   }
   :global(html[data-touch]) .top kbd {
     display: none;
   }
-  :global(html[data-touch]) .new {
-    padding: 0 10px;
-  }
   .fold {
-    display: flex;
-    align-items: center;
-    gap: 6px;
     width: 100%;
-    margin: 16px 0 4px;
-    padding: 2px 10px;
-    color: var(--muted);
-    font: inherit;
-    font-size: calc(var(--type-md) * var(--ui-scale));
+    margin-bottom: var(--space-2);
+    font-family: inherit;
+    text-align: start;
     background: none;
     border: 0;
+    border-radius: var(--r-sm);
     cursor: pointer;
   }
-  .chev {
-    display: inline-block;
-    transition: transform 100ms ease;
+  .fold:hover {
+    color: var(--text);
   }
-  .chev.down {
+  .fold:focus-visible {
+    outline: var(--ring);
+    outline-offset: -2px;
+  }
+  .fold > :global(.icon) {
+    margin-inline-start: -2px;
+    transition: transform var(--dur-quick) ease;
+  }
+  .fold[aria-expanded='true'] > :global(.icon) {
     transform: rotate(90deg);
   }
-  /* Every other row a step down from the rail, as the phone's list steps
-     from its ground, starting again in each section. Hover lays a step over
-     a row's own tone, so it never reads as a stripe. */
   .row:hover {
-    background-image: linear-gradient(var(--selected), var(--selected));
+    background-image: linear-gradient(var(--hover), var(--hover));
   }
-  /* Open on the board: one flat tint of the accent, full for the selected
-     window's session and half for the rest, opaque so the stripes don't
-     show through it and a run of open rows reads as one block, its meeting
-     corners squared. Hover still lays its step over it. */
+  /* Open on the board: a half step of the selection's tint, the selected
+     window's session the full step in the accent's ink, opaque so a run of
+     open rows reads as one block, its meeting corners squared. Hover still
+     lays its step over it. */
   .rows > .row.open {
-    --tint: color-mix(in oklab, var(--rail), var(--open-tint) 50%);
-    background-color: var(--tint);
+    --row: color-mix(in oklab, var(--rail), var(--accent-soft) 60%);
   }
   .rows > .row.current {
-    --tint: var(--open-tint);
+    --row: var(--accent-soft);
+  }
+  .row.current .main {
+    color: var(--accent-text);
   }
   .row.open:has(+ .row.open) {
     border-bottom-right-radius: 0;
@@ -662,7 +589,17 @@
   .row.open + .row.open {
     border-top-left-radius: 0;
     border-top-right-radius: 0;
-    box-shadow: 0 -1px 0 var(--tint);
+    box-shadow: 0 -1px 0 var(--row);
+  }
+  /* An ACP agent's session carries a small mark before its name, like the pinned star. */
+  .kind {
+    display: inline-flex;
+    margin-inline-end: var(--space-2);
+    vertical-align: -2px;
+    color: var(--muted);
+  }
+  .row.current .kind {
+    color: var(--accent-text);
   }
   .name {
     grid-area: name;
@@ -676,6 +613,7 @@
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
   .where {
     grid-area: where;
@@ -686,14 +624,37 @@
     text-overflow: ellipsis;
   }
   .none {
-    margin: 16px 8px;
+    margin: var(--space-6) var(--space-4);
     color: var(--muted);
     font-size: calc(var(--type-md) * var(--ui-scale));
   }
+  /* While the list loads: rows' shapes, shimmering. */
   .ghost {
     height: 38px;
-    margin: 2px 8px 6px;
-    background: var(--hover);
-    border-radius: 7px;
+    margin: var(--space-1) 0 var(--space-3);
+    background: linear-gradient(
+        90deg,
+        var(--field) 30%,
+        color-mix(in oklab, var(--field), var(--surface) 60%) 50%,
+        var(--field) 70%
+      )
+      0 0 / 300% 100%;
+    border-radius: var(--r-md);
+    animation: shimmer 1.6s linear infinite;
+  }
+  @keyframes shimmer {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: 0 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ghost,
+    .fold > :global(.icon) {
+      animation: none;
+      transition: none;
+    }
   }
 </style>

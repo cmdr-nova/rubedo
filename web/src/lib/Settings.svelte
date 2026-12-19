@@ -28,6 +28,13 @@
   import PersonasSettings from './settings/PersonasSettings.svelte';
   import PersonaSessionSwitch from './settings/PersonaSessionSwitch.svelte';
   import { sessions } from './sessions/sessions.svelte';
+  import Badge from './ui/parts/Badge.svelte';
+  import Button from './ui/parts/Button.svelte';
+  import Field from './ui/parts/Field.svelte';
+  import InputGroup from './ui/parts/InputGroup.svelte';
+  import Select from './ui/parts/Select.svelte';
+  import Sidebar from './ui/parts/Sidebar.svelte';
+  import Icon from './ui/foundation/Icon.svelte';
 
   let {
     onclose,
@@ -287,15 +294,20 @@
 </script>
 
 {#snippet sessionPicker()}
-  <label class="session-pick">
-    <span>session</span>
-    <select bind:value={extensionsSession} disabled={extensionsSaving}>
-      <option value="">none</option>
-      {#each sessions.list as session (session.id)}<option value={session.id}>
-          {session.name || 'untitled session'}
-        </option>{/each}
-    </select>
-  </label>
+  <div class="session-pick">
+    <Field label="session">
+      {#snippet control({ id })}
+        <Select {id} bind:value={extensionsSession} disabled={extensionsSaving}>
+          <option value="">none</option>
+          {#each sessions.list as session (session.id)}<option
+              value={session.id}
+            >
+              {session.name || 'untitled session'}
+            </option>{/each}
+        </Select>
+      {/snippet}
+    </Field>
+  </div>
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (only prevents canvas shortcuts while editing) -->
@@ -309,39 +321,46 @@
         {#if saving}<span class="saving" role="status">
             saving settings…
           </span>{/if}
-        <button
-          class="close"
+        <Button
+          variant="ghost"
+          icon="x"
+          label="Close settings"
+          title="Close settings (Esc)"
           disabled={saving}
           onclick={requestClose}
-          aria-label="Close settings"
-          title="Close settings (Esc)"
-        >
-          ×
-        </button>
+        />
       </header>{/if}
-    <nav class="nowheel holds-wheel" aria-label="Settings sections">
-      {#each groups as group (group.label)}
-        <div class="nav-group" role="group" aria-label={group.label}>
-          {#each group.sections as section (section.id)}
-            <button
-              aria-current={navId === section.id ? 'page' : undefined}
-              onclick={() => choose(section.id)}
-            >
-              <span class="item">
-                <SettingsIcon name={section.id} />{section.label}
-              </span>
-              {#if section.id === 'extension-directory' && configurationDirty}<span
-                  class="draft"
-                  aria-label="unsaved changes"
-                >
-                  ●
-                </span>{/if}
-            </button>
-          {/each}
-        </div>
-      {/each}
-      <select
-        class="section-picker"
+    <div class="rail nowheel holds-wheel">
+      <Sidebar name="settings" label="Settings" width={200}>
+        {#snippet children({ folded })}
+          <nav aria-label="Settings sections">
+            {#each groups as group (group.label)}
+              <div class="nav-group" role="group" aria-label={group.label}>
+                {#each group.sections as section (section.id)}
+                  <button
+                    aria-current={navId === section.id ? 'page' : undefined}
+                    aria-label={folded ? section.label : undefined}
+                    title={folded ? section.label : undefined}
+                    onclick={() => choose(section.id)}
+                  >
+                    <SettingsIcon name={section.id} />
+                    <span class="fold-hide">{section.label}</span>
+                    {#if section.id === 'extension-directory' && configurationDirty}<span
+                        class="draft"
+                        aria-label="unsaved changes"
+                      >
+                        ●
+                      </span>{/if}
+                  </button>
+                {/each}
+              </div>
+            {/each}
+          </nav>
+        {/snippet}
+      </Sidebar>
+    </div>
+    <div class="picker">
+      <Select
         aria-label="settings section"
         value={navId}
         onchange={(event) => choose(event.currentTarget.value)}
@@ -358,27 +377,23 @@
             {/each}
           </optgroup>
         {/each}
-      </select>
-    </nav>
+      </Select>
+    </div>
     <div
       class="content nowheel"
       class:fill={selected === 'extensions'}
       bind:this={content}
     >
       {#if navId === 'extension-directory' && selected !== navId}
-        <button class="back" onclick={() => choose('extension-directory')}>
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-            <path
-              d="M10 3.5 5.5 8l4.5 4.5"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
+        <Button
+          class="back"
+          variant="ghost"
+          size="sm"
+          icon="chevron-left"
+          onclick={() => choose('extension-directory')}
+        >
           extensions
-        </button>
+        </Button>
       {/if}
       <SettingsHeading
         title={current.label}
@@ -391,21 +406,23 @@
           onchange={refreshPanes}
           onbusy={(value) => (switchSaving = value)}
         />{/if}
-      {#if inventoryError}<p role="status">
-          {inventoryError} <button onclick={refreshPanes}>retry</button>
+      {#if inventoryError}<p class="inventory-error" role="status">
+          {inventoryError}
+          <Button size="sm" onclick={refreshPanes}>retry</Button>
         </p>{/if}
       {#if confirming}
         <div class="confirmation" role="alert" bind:this={confirmation}>
+          <Icon name="triangle-alert" />
           <strong>leave unsaved changes behind?</strong>
           <p>
             Your unsaved edits will be lost. Browser preferences are already
             kept.
           </p>
           <div class="confirmation-actions">
-            <button onclick={() => (confirming = false)}>keep editing</button>
-            <button class="discard" onclick={onclose}>
+            <Button onclick={() => (confirming = false)}>keep editing</Button>
+            <Button variant="danger" solid onclick={onclose}>
               discard changes and close
-            </button>
+            </Button>
           </div>
         </div>
       {/if}
@@ -413,21 +430,27 @@
         <BrowserSettings section={selected} />
       {/if}
       {#if selected === 'connection'}
-        <p>
+        <p class="connection-note">
           Forgetting this pairing makes this browser delete its key, so it stops
           connecting. The computer running Albedo keeps this browser on its list
           until you remove it there, under
           <strong>pairing</strong>.
         </p>
-        {#if confirmDisconnect}
-          <button onclick={disconnectBrowser}>forget pairing</button>
-          <button onclick={() => (confirmDisconnect = false)}>cancel</button>
-        {:else}
-          <button onclick={() => (confirmDisconnect = true)}>
-            forget this pairing
-          </button>
-        {/if}
-        {#if disconnectError}<p role="alert">
+        <div class="connection-actions">
+          {#if confirmDisconnect}
+            <Button variant="danger" solid onclick={disconnectBrowser}>
+              forget pairing
+            </Button>
+            <Button variant="ghost" onclick={() => (confirmDisconnect = false)}>
+              cancel
+            </Button>
+          {:else}
+            <Button variant="danger" onclick={() => (confirmDisconnect = true)}>
+              forget this pairing
+            </Button>
+          {/if}
+        </div>
+        {#if disconnectError}<p class="error" role="alert">
             Couldn’t forget this browser’s pairing.
           </p>{/if}
       {/if}
@@ -436,17 +459,20 @@
       {/if}
       {#if selected === 'extension-directory'}
         <div class="directory">
-          {#if contributed.length}
-            <input
-              type="search"
-              aria-label="find an extension"
-              placeholder="find an extension"
-              bind:value={query}
-            />
-          {/if}
-          <div class="directory-tools">
+          <div class="toolbar">
+            {#if contributed.length}
+              <InputGroup class="find">
+                <Icon name="search" />
+                <input
+                  type="search"
+                  aria-label="find an extension"
+                  placeholder="find an extension"
+                  bind:value={query}
+                />
+              </InputGroup>
+            {/if}
             {#each extensionTools as action (action.id)}
-              <button onclick={() => choose(action.id)}>{action.label}</button>
+              <Button onclick={() => choose(action.id)}>{action.label}</Button>
             {/each}
           </div>
           <div class="destinations">
@@ -456,13 +482,13 @@
                   <ExtensionIcon owner={pane.owner ?? ''} label={pane.label} />
                 </span>
                 <span class="label">{pane.label}</span>
-                {#if pane.off}<span class="off-tag">off</span>{/if}
-                <span class="chevron" aria-hidden="true">›</span>
+                {#if pane.off}<Badge>off</Badge>{/if}
+                <Icon name="chevron-right" class="chevron" />
               </button>
             {:else}
-              {#if query}<p>
+              {#if query}<p class="quiet">
                   No matching extensions.
-                </p>{:else if !inventoryReady}<p>Loading…</p>{/if}
+                </p>{:else if !inventoryReady}<p class="quiet">Loading…</p>{/if}
             {/each}
           </div>
         </div>
@@ -483,21 +509,28 @@
         </section>
       {/if}
       {#if visited.includes('personas')}
-        <section hidden={selected !== 'personas'} aria-label="Personas">
+        <section
+          class="stack"
+          hidden={selected !== 'personas'}
+          aria-label="Personas"
+        >
           <PersonasSettings
             oncatalogchange={() => personaCatalogGeneration++}
           />
-          <label class="session-pick">
-            <span>switch persona in session</span>
-            <select bind:value={personaSession}>
-              <option value="">choose a session…</option>
-              {#each sessions.list as session (session.id)}
-                <option value={session.id}>
-                  {session.name || 'untitled session'}
-                </option>
-              {/each}
-            </select>
-          </label>
+          <div class="session-pick group">
+            <Field label="switch persona in session">
+              {#snippet control({ id })}
+                <Select {id} bind:value={personaSession}>
+                  <option value="">choose a session…</option>
+                  {#each sessions.list as session (session.id)}
+                    <option value={session.id}>
+                      {session.name || 'untitled session'}
+                    </option>
+                  {/each}
+                </Select>
+              {/snippet}
+            </Field>
+          </div>
           {#if personaPickedSession}
             {#key personaPickedSession.id}
               <PersonaSessionSwitch
@@ -545,353 +578,146 @@
     min-height: 0;
     container: settings / inline-size;
     color: var(--text);
+    font-size: calc(var(--type-md) * var(--ui-scale));
     background: var(--surface);
   }
   .page {
     display: grid;
-    grid-template: minmax(0, 1fr) / 200px minmax(0, 1fr);
+    grid-template: minmax(0, 1fr) / auto minmax(0, 1fr);
     height: 100%;
   }
   .page.with-header {
-    grid-template-rows: 66px minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
   }
   header {
     grid-column: 1 / -1;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    padding: 0 24px;
-    border-bottom: 1px solid var(--selected);
+    gap: var(--space-4);
+    padding: var(--space-5) var(--space-7);
+    border-bottom: 1px solid var(--line);
+  }
+  /* The close button hangs into the padding, so its x lines up with the content edge. */
+  header > :global(.btn:last-child) {
+    margin-inline-end: calc(-1 * var(--inset));
   }
   .identity {
     display: flex;
+    flex: 1;
     align-items: center;
-    gap: 10px;
+    gap: var(--space-4);
+    min-width: 0;
   }
   .spark {
     color: var(--accent);
-    font-size: var(--type-3xl);
-  }
-  h1 {
-    font-size: calc(var(--type-xl) * var(--ui-scale));
-    font-weight: var(--weight-strong);
-    margin: 0;
-    letter-spacing: -0.03em;
-  }
-  button {
-    color: inherit;
-    font: inherit;
-    font-size: calc(var(--type-md) * var(--ui-scale));
-    cursor: pointer;
-    border: 0;
-  }
-  button:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .close {
-    width: 34px;
-    height: 34px;
-    border-radius: 9px;
-    background: var(--field);
-    font-size: var(--type-3xl);
+    font-size: calc(var(--type-2xl) * var(--ui-scale));
     line-height: 1;
   }
+  h1 {
+    margin: 0;
+    font-size: calc(var(--type-2xl) * var(--ui-scale));
+    font-weight: var(--weight-strong);
+    letter-spacing: -0.01em;
+  }
   .saving {
-    margin-left: auto;
-    margin-right: 12px;
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
   }
-  .close:disabled {
-    opacity: 0.4;
-    cursor: default;
-  }
-  .close:hover {
-    background: var(--selected);
-  }
-  nav {
+  /* The rail's grid column follows the sidebar's own width as it folds. */
+  .rail {
     display: flex;
-    flex-direction: column;
-    padding: 22px 10px;
-    gap: 18px;
-    background: var(--rail);
-    overflow-y: auto;
+    min-height: 0;
   }
-  .back {
-    display: inline-flex;
-    align-items: center;
-    align-self: start;
-    justify-self: start;
-    gap: 4px;
-    margin: 0 0 12px -8px;
-    padding: 4px 10px 4px 6px;
-    border-radius: 8px;
-    color: var(--muted);
-    background: transparent;
-    transition:
-      color 140ms ease,
-      background-color 140ms ease;
-  }
-
-  .back svg {
-    transition: transform 140ms ease;
-  }
-
-  .back:hover,
-  .back:focus-visible {
-    color: var(--text);
-    background: var(--hover);
-  }
-
-  .back:hover svg,
-  .back:focus-visible svg {
-    transform: translateX(-2px);
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .back,
-    .back svg {
-      transition: none;
-    }
-    .back:hover svg,
-    .back:focus-visible svg {
-      transform: none;
-    }
-  }
-  .directory {
-    display: grid;
-    gap: 12px;
-  }
-  .directory input {
-    padding: 7px 10px;
-    min-width: 0;
-    font: inherit;
-    color: inherit;
-    border-radius: 6px;
-    border: 1px solid var(--selected);
-    background: var(--field);
-  }
-  .destinations button {
-    display: flex;
-    width: 100%;
-    gap: 8px;
-    align-items: center;
-    padding: 9px 8px;
-    border-bottom: 1px solid var(--selected);
-    border-radius: 0;
-    background: none;
-    text-align: left;
-    transition:
-      color 140ms ease,
-      background-color 140ms ease,
-      border-color 140ms ease,
-      border-radius 140ms ease;
-  }
-
-  .destinations .ext-icon {
-    display: inline-flex;
-    flex: none;
-    color: var(--muted);
-    transition:
-      color 140ms ease,
-      transform 140ms ease;
-  }
-
-  .destinations button:hover .ext-icon,
-  .destinations button:focus-visible .ext-icon {
-    color: var(--accent);
-  }
-
-  .destinations button.off .label {
-    color: var(--muted);
-  }
-  .destinations button.off .ext-icon {
-    opacity: 0.55;
-  }
-  .destinations button.off:hover .label,
-  .destinations button.off:focus-visible .label {
-    color: inherit;
-  }
-  .destinations .off-tag {
-    flex: none;
-    margin-block: -2px;
-    padding: 1px 7px;
-    border: 1px solid var(--selected);
-    border-radius: 999px;
-    color: var(--muted);
-    font-size: calc(var(--type-xs) * var(--ui-scale, 1));
-  }
-
-  .destinations .label {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    transition: transform 140ms ease;
-  }
-
-  .destinations .chevron {
-    color: var(--muted);
-    opacity: 0;
-    transform: translateX(-4px);
-    transition:
-      opacity 140ms ease,
-      transform 140ms ease,
-      color 140ms ease;
-  }
-
-  .destinations button:hover,
-  .destinations button:focus-visible {
-    color: var(--accent);
-    background: var(--hover);
-    border-bottom-color: transparent;
-    border-radius: 8px;
-  }
-
-  .destinations button:hover .ext-icon,
-  .destinations button:focus-visible .ext-icon,
-  .destinations button:hover .label,
-  .destinations button:focus-visible .label {
-    transform: translateX(2px);
-  }
-
-  .destinations button:hover .chevron,
-  .destinations button:focus-visible .chevron {
-    color: var(--accent);
-    opacity: 1;
-    transform: none;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .destinations button,
-    .destinations .ext-icon,
-    .destinations .label,
-    .destinations .chevron {
-      transition: none;
-    }
-    .destinations button:hover .ext-icon,
-    .destinations button:focus-visible .ext-icon,
-    .destinations button:hover .label,
-    .destinations button:focus-visible .label {
-      transform: none;
-    }
-  }
-  .directory-tools {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .directory-tools button {
-    padding: 5px 12px;
-    border: 1px solid var(--selected);
-    border-radius: 8px;
-    background: none;
-    color: var(--muted);
-    transition:
-      color 140ms ease,
-      border-color 140ms ease,
-      background-color 140ms ease,
-      transform 140ms ease;
-  }
-
-  .directory-tools button:hover {
-    color: var(--accent);
-    border-color: color-mix(in srgb, var(--accent) 55%, var(--selected));
-    background: color-mix(in srgb, var(--accent) 8%, transparent);
-    transform: translateY(-1px);
-  }
-
-  .directory-tools button:active {
-    transform: none;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .directory-tools button {
-      transition: none;
-    }
-    .directory-tools button:hover {
-      transform: none;
-    }
-  }
-  .section-picker {
+  .picker {
     display: none;
   }
+  nav {
+    display: grid;
+    gap: var(--space-5);
+  }
+  .nav-group {
+    display: grid;
+    gap: 1px;
+  }
+  /* The artifact's sidebar row: 30px, padded by the rail's row inset, so a
+     folded rail centres the icon. */
   nav button {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-5);
     width: 100%;
-    padding: 8px 10px;
-    text-align: left;
-    border-radius: 8px;
-    background: transparent;
-  }
-  nav button {
+    min-height: 30px;
+    padding: var(--space-2) var(--sidebar-row-px);
+    color: var(--text);
+    font: inherit;
+    text-align: start;
+    white-space: nowrap;
+    background: none;
+    border: 0;
+    border-radius: var(--r-md);
+    cursor: pointer;
     transition:
-      color 140ms ease,
-      background-color 140ms ease;
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
   }
-  nav .item {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-    transition: transform 140ms ease;
-  }
-  nav .item > :global(span) {
-    transition: opacity 140ms ease;
-  }
-  nav button:hover,
-  nav button:focus-visible {
+  nav button:hover {
     background: var(--hover);
   }
-  nav button:not([aria-current='page']):hover .item,
-  nav button:not([aria-current='page']):focus-visible .item {
-    transform: translateX(2px);
-  }
-  nav button:hover .item > :global(span),
-  nav button:focus-visible .item > :global(span),
-  nav button[aria-current='page'] .item > :global(span) {
-    opacity: 1;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    nav button,
-    nav .item,
-    nav .item > :global(span) {
-      transition: none;
-    }
-    nav button:not([aria-current='page']):hover .item,
-    nav button:not([aria-current='page']):focus-visible .item {
-      transform: none;
-    }
+  nav button:focus-visible {
+    background: var(--hover);
+    outline-offset: -2px;
   }
   nav button[aria-current='page'] {
     color: var(--accent);
-    background: var(--open-tint);
-    font-weight: var(--weight-strong);
+    background: var(--accent-soft);
+  }
+  nav button :global(.icon) {
+    color: var(--muted);
+  }
+  nav button[aria-current='page'] :global(.icon) {
+    color: var(--accent);
   }
   .draft {
-    margin-left: auto;
+    margin-inline-start: auto;
     color: var(--accent);
-    font-size: var(--type-2xs);
+    font-size: calc(var(--type-2xs) * var(--ui-scale));
   }
+  /* Folded, the unsaved mark rides on the icon's corner. */
+  nav button[title] .draft {
+    position: absolute;
+    top: 2px;
+    inset-inline-end: 4px;
+  }
+
   /* Sections' sticky footers (Save/Revert) span this padding, so they read it. */
   .content {
-    --content-pad-x: 40px;
-    --content-pad-bottom: 48px;
+    --content-pad-x: 28px;
+    --content-pad-bottom: var(--space-8);
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
     min-width: 0;
-    padding: 34px var(--content-pad-x) var(--content-pad-bottom);
+    padding: var(--space-7) var(--content-pad-x) var(--content-pad-bottom);
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
   }
+  /* A pane with nothing to show for this extension takes no gap. */
+  .content > [hidden],
+  .content > section:not(:has(*)) {
+    display: none;
+  }
+  /* A quiet button hangs into the padding by its own inset. */
+  /* The chevron's glyph sits 4px inside its box, so it hangs 4px further. */
+  .content > :global(.back) {
+    align-self: flex-start;
+    margin: 0 0 calc(-1 * var(--space-5))
+      calc(-1 * var(--inset) - var(--space-2));
+  }
   /* The extensions list scrolls inside itself (sticky shelf headings), so the
      page gives it the height left under the section heading. */
   .content.fill {
-    display: flex;
-    flex-direction: column;
     overflow: hidden;
     padding-bottom: 0;
   }
@@ -901,51 +727,146 @@
     min-height: 0;
     margin: 0 -18px;
   }
-  .session-pick {
+  .inventory-error {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    gap: var(--space-4);
+    margin: 0;
     color: var(--muted);
-    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
-  .session-pick select {
-    flex: 1;
-    min-width: 0;
-    font: inherit;
-    color: var(--text);
-    background: var(--field);
-    border: 0;
-    border-radius: 8px;
-    padding: 8px 10px;
-  }
-  .session-pick select:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-
   .confirmation {
-    margin-bottom: 24px;
-    padding: 16px;
-    border: 1px solid var(--danger);
-    border-radius: 10px;
-    font-size: calc(var(--type-md) * var(--ui-scale));
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 2px var(--space-5);
+    align-items: start;
+    padding: 10px 12px;
+    background: var(--danger-soft);
+    border-radius: var(--r-lg);
+  }
+  .confirmation > :global(.icon) {
+    grid-row: span 2;
+    margin-top: 1px;
+    color: var(--danger);
   }
   .confirmation p {
-    color: var(--muted);
-    line-height: 1.5;
+    grid-column: 2;
+    margin: 0;
+    color: color-mix(in oklab, var(--text) 88%, var(--surface));
   }
   .confirmation-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    grid-column: 2;
+    gap: var(--space-4);
+    margin-top: var(--space-4);
   }
-  .confirmation button {
-    padding: 8px 12px;
-    background: var(--field);
-    border-radius: 7px;
+  .connection-note {
+    max-width: 64ch;
+    margin: 0;
+    line-height: 1.5;
   }
-  .confirmation .discard {
+  .connection-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4);
+  }
+  .error {
+    margin: 0;
     color: var(--danger);
+  }
+  .quiet {
+    margin: 0;
+    padding: 6px 0;
+    color: var(--muted);
+  }
+  .directory {
+    display: grid;
+    gap: var(--space-6);
+  }
+  /* Search and the two tools are one toolbar of peers, 8px apart. */
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4);
+  }
+  .toolbar :global(.find) {
+    flex: 0 1 320px;
+  }
+  /* Rows hang into the padding by their own inset, so icons line up with the heading. */
+  .destinations {
+    display: grid;
+    gap: 1px;
+    margin-inline: calc(-1 * var(--space-4));
+  }
+  .destinations button {
+    display: flex;
+    align-items: center;
+    gap: var(--space-5);
+    width: 100%;
+    min-height: var(--h-md);
+    /* The chevron's glyph sits 5px inside its box, so the end padding is 5px
+       less: its ink then meets the content edge as the icon's does at the start. */
+    padding: 6px 3px 6px var(--space-4);
+    color: var(--text);
+    font: inherit;
+    text-align: start;
+    background: none;
+    border: 0;
+    border-radius: var(--r-md);
+    cursor: pointer;
+    transition:
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
+  }
+  .destinations button:hover,
+  .destinations button:focus-visible {
+    background: var(--hover);
+  }
+  .destinations button:focus-visible {
+    outline-offset: -2px;
+  }
+  .destinations .ext-icon {
+    display: inline-flex;
+    flex: none;
+    color: var(--muted);
+  }
+  .destinations .label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .destinations button.off .label {
+    color: var(--muted);
+  }
+  .destinations button.off .ext-icon {
+    opacity: 0.55;
+  }
+  .destinations button :global(.chevron) {
+    color: var(--faint);
+    transition: color var(--dur-quick) ease;
+  }
+  .destinations button:is(:hover, :focus-visible) :global(.chevron) {
+    color: var(--muted);
+  }
+  .session-pick {
+    max-width: 320px;
+  }
+  .stack {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+  /* A group after the first starts at a rule, as SettingsPanel draws it. */
+  .session-pick.group {
+    max-width: none;
+    padding-top: 22px;
+    border-top: 1px solid var(--line);
+  }
+  .session-pick.group > :global(*) {
+    max-width: 320px;
   }
   @container settings (max-width: 700px) {
     .page {
@@ -955,35 +876,29 @@
       grid-template-rows: auto auto minmax(0, 1fr);
     }
     header {
-      padding: max(14px, env(safe-area-inset-top)) 18px 14px;
+      padding: max(var(--space-5), env(safe-area-inset-top)) var(--space-7)
+        var(--space-5);
     }
-    nav {
-      display: block;
-      padding: 10px 16px;
-      border-bottom: 1px solid var(--selected);
-    }
-    .nav-group {
+    .rail {
       display: none;
     }
-    .section-picker {
+    .picker {
       display: block;
-      width: 100%;
-      min-height: 40px;
-      padding: 6px 10px;
-      color: var(--text);
-      background: var(--field);
-      border: 1px solid var(--selected);
-      border-radius: 8px;
-      font: inherit;
-    }
-    .section-picker:focus-visible {
-      outline: 2px solid var(--accent);
-      outline-offset: 2px;
+      padding: 10px var(--space-7);
+      background: var(--rail);
+      border-bottom: 1px solid var(--line);
     }
     .content {
-      --content-pad-x: 22px;
-      --content-pad-bottom: max(32px, env(safe-area-inset-bottom));
-      padding-top: 24px;
+      --content-pad-x: var(--space-7);
+      --content-pad-bottom: max(var(--space-8), env(safe-area-inset-bottom));
+      padding-top: var(--space-7);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    nav button,
+    .destinations button,
+    .destinations button :global(.chevron) {
+      transition: none;
     }
   }
 </style>

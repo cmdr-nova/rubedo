@@ -50,7 +50,8 @@ export function fit(pop: HTMLElement, up?: boolean) {
     72,
     (up ? rect.bottom - topEdge : bottomEdge - rect.top) / scale,
   );
-  style.maxWidth = `${Math.floor(width / scale)}px`;
+  // Rounded up: a pane exactly as wide as its widest row would otherwise clip that row by a subpixel.
+  style.maxWidth = `${Math.ceil(width / scale)}px`;
   style.maxHeight = style.overflowY = '';
   style.removeProperty('--selector-height');
   const computed = getComputedStyle(pop);

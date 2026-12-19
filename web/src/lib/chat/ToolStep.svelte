@@ -3,6 +3,8 @@
   import { highlightCode, type HighlightedToken } from '../ui/markdown';
   import { jsonField, type Transcript } from '../transcript/transcript.svelte';
   import { traceLink } from '../transcript/tracelink.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import { formatElapsed } from '../transcript/moods';
 
   // One tool call in a turn's steps: a line naming what ran, opening to the
   // code and what came back. Full content is fetched on opening.
@@ -63,6 +65,17 @@
   // A cell says it failed in its result; a tool of an external agent's own
   // says it in the call's status.
   const failed = $derived(entry.tool?.status === 'failed' || !!result?.failed);
+  const status = $derived(!done ? 'running' : failed ? 'failed' : 'done');
+  // How long a settled call ran, from when it was issued to when it was recorded.
+  const took = $derived.by(() => {
+    const from = entry.tool?.started_at;
+    if (!done || !from || !entry.created_at) return '';
+    const ms = Date.parse(entry.created_at) - Date.parse(from);
+    if (!(ms >= 0)) return '';
+    if (ms < 100) return '<0.1s';
+    if (ms < 10_000) return `${(ms / 1000).toFixed(1)}s`;
+    return formatElapsed(ms);
+  });
   const summary = $derived(
     describe(entry.tool?.title, args) ?? (entry.content_complete ? '' : '…'),
   );
@@ -127,11 +140,10 @@
 </script>
 
 <div
-  class="tool"
-  class:open
+  class="step"
+  data-status={status}
   class:asleep
   bind:this={root}
-  class:failed
   class:lit={traceLink.entry === entry.id}
   data-entry={entry.id}
   role="presentation"
@@ -140,36 +152,43 @@
     traceLink.entry === entry.id && (traceLink.entry = null)}
 >
   <button class="line" onclick={toggle} aria-expanded={open}>
-    {#if !done}<span class="spinner" aria-label="running"></span>{/if}
+    <span class="status">
+      {#if !done}<span class="spinner"></span>
+      {:else if failed}<Icon name="x" />
+      {:else}<Icon name="check" />{/if}
+    </span>
     <span class="name">{name}</span>
-    {#if failed}<span class="failed-label">failed</span>{/if}
+    {#if status !== 'done'}<span class="word">{status}</span>{/if}
     <span class="summary">{summary}</span>
+    {#if took}<span class="took">{took}</span>{/if}
   </button>
   {#if open}
     <div class="detail">
       {#if loading}
         <p class="muted">loading…</p>
       {:else}
-        {#if args}
-          {#if isPython && code !== null}
-            {#if highlighted !== null}
-              <pre class="code"><code
-                  >{#each highlighted as line, index}{#if index > 0}{'\n'}{/if}{#each line as token}{#if token.style}<span
-                          style={token.style}>{token.content}</span
-                        >{:else}{token.content}{/if}{/each}{/each}</code
-                ></pre>
+        <div class="well">
+          {#if args}
+            {#if isPython && code !== null}
+              {#if highlighted !== null}
+                <pre class="code"><code
+                    >{#each highlighted as line, index}{#if index > 0}{'\n'}{/if}{#each line as token}{#if token.style}<span
+                            style={token.style}>{token.content}</span
+                          >{:else}{token.content}{/if}{/each}{/each}</code
+                  ></pre>
+              {:else}
+                <pre class="code">{code}</pre>
+              {/if}
             {:else}
-              <pre class="code">{code}</pre>
+              <pre class="code">{JSON.stringify(args, null, 2)}</pre>
             {/if}
-          {:else}
-            <pre class="code">{JSON.stringify(args, null, 2)}</pre>
           {/if}
-        {/if}
-        {#if result?.text}
-          <pre class="output">{result.text}</pre>
-        {:else if done}
-          <p class="muted">no output</p>
-        {/if}
+          {#if result?.text}
+            <pre class="output">{result.text}</pre>
+          {:else if done}
+            <p class="muted">no output</p>
+          {/if}
+        </div>
       {/if}
     </div>
   {/if}
@@ -178,42 +197,73 @@
 <style>
   .line {
     display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
+    align-items: baseline;
+    gap: var(--space-4);
+    width: calc(100% + 12px);
     min-width: 0;
+    margin-inline: -6px;
     padding: 3px 6px;
-    margin: 0 -6px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(var(--type-md) * var(--canvas-scale));
-    text-align: left;
+    text-align: start;
     background: none;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-sm);
     cursor: pointer;
     transition:
-      background-color 100ms ease,
-      color 100ms ease;
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
   }
   .line:hover,
   .lit .line {
     color: var(--text);
     background: var(--hover);
   }
-  .failed-label {
+  /* Glyphs line up by their ink: each ends at the box's right edge, 8px
+     before the name, hanging over by the blank its drawing leaves there
+     (the tick's ink ends at 20.6 of 24, the cross's at 18.7). */
+  /* Centred on the name's x-height, which sits 1px below the row's middle. */
+  .status {
+    display: flex;
     flex: none;
+    align-self: center;
+    align-items: center;
+    translate: 0 0.075em;
+    justify-content: flex-end;
+    width: 13px;
+    height: 16px;
+  }
+  [data-status='done'] .status :global(.icon) {
+    margin-inline-end: -2.28px;
+  }
+  [data-status='failed'] .status :global(.icon) {
+    margin-inline-end: -3.55px;
+  }
+  [data-status='done'] .status {
+    color: var(--success);
+  }
+  [data-status='failed'] :is(.status, .name) {
     color: var(--danger);
   }
+  [data-status='running'] .status {
+    color: var(--accent);
+  }
+  /* The status in words, for a screen reader; the icon says it to the eye. */
+  .word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .spinner {
-    flex: none;
-    width: 9px;
-    height: 9px;
-    margin: 0 -2px;
-    border: 1.5px solid color-mix(in oklab, var(--accent) 25%, transparent);
-    border-top-color: var(--accent);
+    width: 10px;
+    height: 10px;
+    border: 1.5px solid color-mix(in oklab, currentColor 22%, transparent);
+    border-top-color: currentColor;
     border-radius: 50%;
-    animation: spin 0.8s linear infinite;
+    animation: spin 0.7s linear infinite;
   }
   .asleep .spinner {
     animation-play-state: paused;
@@ -225,40 +275,60 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .spinner {
-      animation: none;
+      animation-duration: 2.4s;
     }
   }
   .name {
     flex: none;
-    font-weight: var(--weight-strong);
+    color: var(--text);
+    font-weight: var(--weight-medium);
   }
   .summary {
     min-width: 0;
     overflow: hidden;
     font-family: var(--mono);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
-    color: var(--muted);
+    line-height: 1.25;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
+  .took {
+    margin-inline-start: auto;
+    padding-inline-start: var(--space-4);
+    font-family: var(--mono);
+    font-size: calc(var(--type-xs) * var(--canvas-scale));
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  /* What went in and what came out, in one sunk well under the name. */
   .detail {
-    display: grid;
-    gap: 6px;
-    margin: 4px 0 8px;
+    margin: var(--space-2) 0 var(--space-4);
+    margin-inline-start: 24px;
+  }
+  .well {
+    overflow: hidden;
+    color: var(--code-text);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    background: var(--well);
+    border-radius: var(--r-lg);
+    box-shadow: var(--sunk);
+  }
+  [data-status='failed'] .well {
+    background: color-mix(in oklab, var(--well), var(--danger) 6%);
   }
   pre {
     max-height: 320px;
     margin: 0;
-    padding: 8px 10px;
+    padding: var(--space-4) var(--space-5);
     overflow: auto;
-    font-family: var(--mono);
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
-    line-height: 1.5;
+    font: 1em / 1.6 var(--mono);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    background: var(--surface);
-    border-radius: 8px;
     scrollbar-width: thin;
+  }
+  pre + pre {
+    padding-top: 0;
   }
   .code code {
     font-family: inherit;
@@ -270,14 +340,17 @@
     color: var(--hls-dark);
   }
   .output {
-    color: var(--muted);
-  }
-  .failed .output {
-    color: var(--danger);
+    color: var(--code-comment);
   }
   .muted {
     margin: 0;
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
+  }
+  .well .muted {
+    padding: 0 var(--space-5) var(--space-4);
+  }
+  .well > .muted:first-child {
+    padding-top: var(--space-4);
   }
 </style>

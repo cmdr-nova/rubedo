@@ -101,28 +101,41 @@
     bare = false,
   }: { name: string; label: string; size?: number; bare?: boolean } = $props();
   const svg = $derived(icons.get(name));
+  // The initial stands in for a mark at about two thirds of its size, on the type scale.
+  const initialType = $derived(
+    size <= 14
+      ? '2xs'
+      : size <= 16
+        ? 'xs'
+        : size <= 18
+          ? 'sm'
+          : size <= 20
+            ? 'md'
+            : 'lg',
+  );
 </script>
 
-<span class="icon" class:bare style:--size={`${size}px`} aria-hidden="true">
+<span class="brand" class:bare style:--size={`${size}px`} aria-hidden="true">
   {#if svg}<span class="mark" use:mark={svg}></span>{:else}<span
       class="initial"
+      style:font-size={`calc(var(--type-${initialType}) * var(--ui-scale))`}
     >
       {label.trim().charAt(0).toUpperCase()}
     </span>{/if}
 </span>
 
 <style>
-  .icon {
-    flex: none;
+  .brand {
     display: inline-grid;
+    flex: none;
     place-items: center;
     width: calc(var(--size) + 10px);
     height: calc(var(--size) + 10px);
-    border-radius: 8px;
-    background: var(--field);
     color: var(--text);
+    background: var(--field);
+    border-radius: var(--r-md);
   }
-  .icon.bare {
+  .brand.bare {
     width: var(--size);
     height: var(--size);
     border-radius: 0;
@@ -132,14 +145,13 @@
   .mark {
     display: contents;
   }
-  .icon :global(svg) {
+  .brand :global(svg) {
     width: var(--size);
     height: var(--size);
     display: block;
   }
   .initial {
     font-weight: var(--weight-strong);
-    font-size: calc(var(--size) * 0.65);
     color: var(--muted);
   }
 </style>

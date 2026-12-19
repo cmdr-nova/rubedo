@@ -4,6 +4,8 @@
   import { windowBoard } from '../board/boards.svelte';
   import { sendable, sendNotes, windowName } from '../sessions/notes';
   import { tying } from '../runtime/tie.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Button from '../ui/parts/Button.svelte';
 
   // A note on the canvas. Drag its top edge to move it; drag the tie from
   // its corner onto a window, a message, a block or the selected text in a
@@ -121,23 +123,15 @@
   class:loose={!data.target}
 >
   <header class="note-handle">
-    <button
+    <Button
+      variant="ghost"
+      size="sm"
+      icon="link"
       class="grip nodrag"
+      label="tie this note to something"
       title="drag onto what this note is about"
-      aria-label="tie this note to something"
       onpointerdown={tie}
-    >
-      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-        <circle cx="4" cy="12" r="2" fill="currentColor" /><path
-          d="M5.5 10.5 12 4M8.5 4H12v3.5"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-      </svg>
-    </button>
+    />
     {#if data.target}
       <button
         class="about"
@@ -151,21 +145,15 @@
     {:else}
       <span class="about">{about}</span>
     {/if}
-    <button
-      class="dismiss nodrag"
+    <Button
+      variant="ghost"
+      size="sm"
+      icon="x"
+      class="nodrag"
+      label="dismiss note"
       title="dismiss"
-      aria-label="dismiss note"
       onclick={() => board?.remove(id)}
-    >
-      <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-        <path
-          d="M4.5 4.5l7 7M11.5 4.5l-7 7"
-          stroke="currentColor"
-          stroke-width="1.5"
-          stroke-linecap="round"
-        />
-      </svg>
-    </button>
+    />
   </header>
   <textarea
     bind:this={field}
@@ -181,12 +169,14 @@
       ? 'what about it?'
       : 'a note… tie it to something to send it'}></textarea>
   {#if data.sent}
-    <footer><span class="state">sent ✓</span></footer>
+    <footer><span class="state"><Icon name="check" />sent</span></footer>
   {:else if data.target}
     <footer>
       {#if problem}<span class="problem" title={problem}>not sent</span>
       {:else if ready}
-        <button
+        <Button
+          variant="ghost"
+          size="sm"
           class="state nodrag"
           title={data.alone
             ? 'only its own send button sends it; click to send it with your next message in the chat'
@@ -194,17 +184,20 @@
           onclick={() => board?.updateNote(id, { alone: !data.alone })}
         >
           {data.alone ? 'on its own' : 'with next message'}
-        </button>
+        </Button>
       {/if}
       <span class="spacer"></span>
-      <button
-        class="send nodrag"
-        disabled={!ready || sending}
+      <Button
+        variant="primary"
+        size="sm"
+        class="nodrag"
+        disabled={!ready}
+        busy={sending}
         onclick={send}
         title="send it to albedo now, on its own (⌘↵)"
       >
         send
-      </button>
+      </Button>
     </footer>
   {/if}
 </article>
@@ -215,78 +208,67 @@
     flex-direction: column;
     width: 100%;
     min-height: 0;
-    padding: 6px 10px 8px;
+    padding: var(--space-3) var(--space-5) var(--space-4);
     color: var(--text);
     font-size: calc(var(--type-md) * var(--canvas-scale));
-    background: var(--surface);
-    border-radius: 12px;
-    box-shadow: var(--shadow-raised);
-    transition: opacity 200ms ease;
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--float);
+    transition:
+      opacity var(--dur-base) ease,
+      box-shadow var(--dur-quick) ease;
   }
   .note.selected {
     box-shadow:
-      0 0 0 2px var(--focus-ring),
-      var(--shadow-raised);
+      inset 0 0 0 1.5px var(--accent),
+      var(--float);
   }
   .note.loose {
-    background: color-mix(in oklab, var(--surface), var(--accent) 6%);
+    background: color-mix(in oklab, var(--raised), var(--accent) 6%);
   }
   /* A sent note steps back but stays readable over whatever it sits on. */
   .note.sent {
     color: var(--muted);
-    background: var(--title-bar);
-    box-shadow: var(--shadow);
+    background: var(--surface);
+    box-shadow: var(--window);
   }
   header {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-3);
     min-width: 0;
-    margin: 0 -4px 2px;
+    margin-bottom: var(--space-1);
     cursor: grab;
   }
-  /* Over the header's button look: a line of text that lights up when pointed at. */
-  .note .about {
+  header > :global(.btn:first-child) {
+    margin-inline-start: calc(-1 * var(--inset));
+  }
+  header > :global(.btn:last-child) {
+    margin-inline-end: calc(-1 * var(--inset));
+  }
+  /* A line of text that lights up when pointed at. */
+  .about {
     display: block;
     flex: 1;
-    width: auto;
-    height: auto;
-    padding: 0;
-    font: inherit;
-    text-align: left;
-    background: none;
-    border: 0;
-    border-radius: 0;
-    cursor: inherit;
     min-width: 0;
+    padding: 0;
     overflow: hidden;
     color: var(--muted);
+    font: inherit;
     font-size: calc(var(--type-xs) * var(--canvas-scale));
+    text-align: start;
     white-space: nowrap;
     text-overflow: ellipsis;
-  }
-  .note .about:hover {
-    color: var(--text);
-  }
-  header button {
-    display: grid;
-    place-items: center;
-    width: 22px;
-    height: 22px;
-    padding: 0;
-    color: var(--muted);
     background: none;
     border: 0;
-    border-radius: 6px;
-    cursor: pointer;
+    cursor: inherit;
   }
-  header button:hover {
+  button.about:hover {
     color: var(--text);
-    background: var(--hover);
   }
-  .grip {
-    color: var(--accent) !important;
-    cursor: crosshair !important;
+  header :global(.grip) {
+    color: var(--accent);
+    cursor: crosshair;
   }
   textarea {
     width: 100%;
@@ -303,55 +285,38 @@
     field-sizing: content;
     cursor: text;
   }
+  textarea::placeholder {
+    color: var(--muted);
+  }
   footer {
     display: flex;
     align-items: center;
-    gap: 6px;
-    margin-top: 4px;
+    gap: var(--space-3);
+    margin-top: var(--space-2);
   }
   .spacer {
     flex: 1;
   }
   .state {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
-  button.state {
-    min-width: 0;
-    padding: 2px 4px;
-    margin-left: -4px;
-    overflow: hidden;
-    font: inherit;
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    background: none;
-    border: 0;
-    border-radius: 5px;
-    cursor: pointer;
+  .state :global(.icon) {
+    --icon: 14px;
+    color: var(--success);
   }
-  button.state:hover {
-    color: var(--text);
-    background: var(--hover);
+  /* The quiet toggle at the footer's start hangs into the padding by its inset. */
+  footer :global(.btn.state) {
+    min-width: 0;
+    margin-inline-start: calc(-1 * var(--inset));
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .problem {
     color: var(--danger);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
-  }
-  .send {
-    height: 24px;
-    padding: 0 10px;
-    color: var(--surface);
-    font: inherit;
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
-    font-weight: var(--weight-strong);
-    background: var(--accent);
-    border: 0;
-    border-radius: 7px;
-    cursor: pointer;
-  }
-  .send:disabled {
-    opacity: 0.35;
-    cursor: default;
   }
 </style>

@@ -7,6 +7,8 @@
     type Account,
   } from '../api';
   import SignIn from './SignIn.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Button from '../ui/parts/Button.svelte';
   import { providerLabel } from './providers';
 
   let {
@@ -41,12 +43,17 @@
 </script>
 
 <div class="service-account">
-  {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+  {#if problem}<p class="problem" role="alert">
+      <Icon name="circle-alert" />{problem}
+    </p>{/if}
   <SettingsPanel plain label="account">
     <div class="row">
       <span class="identity">account</span>
       {#if provider && !signingIn}
-        <button
+        <Button
+          variant={connected ? 'default' : 'primary'}
+          size="sm"
+          icon={connected ? 'plus' : undefined}
           disabled={removing}
           onclick={() => {
             confirming = null;
@@ -54,7 +61,7 @@
           }}
         >
           {connected ? 'add account' : 'sign in'}
-        </button>
+        </Button>
       {/if}
     </div>
     {#each accounts as account (account.id)}
@@ -72,25 +79,37 @@
           </p>
         </div>
         {#if account.source !== 'env' && confirming?.id !== account.id}
-          <button
+          <Button
+            size="sm"
             disabled={!!signingIn || removing}
             onclick={() => (confirming = account)}
           >
             sign out
-          </button>
+          </Button>
         {/if}
       </div>
       {#if confirming?.id === account.id}
         <div class="confirmation">
+          <Icon name="circle-alert" />
           <span>
             sign out of {providerLabel(owner, provider?.label)} as {account.label}?
           </span>
-          <button disabled={removing} onclick={() => signOut(account)}>
-            sign out
-          </button>
-          <button disabled={removing} onclick={() => (confirming = null)}>
+          <Button
+            size="sm"
+            disabled={removing}
+            onclick={() => (confirming = null)}
+          >
             cancel
-          </button>
+          </Button>
+          <Button
+            variant="danger"
+            size="sm"
+            solid
+            disabled={removing}
+            onclick={() => signOut(account)}
+          >
+            sign out
+          </Button>
         </div>
       {/if}
     {/each}
@@ -109,9 +128,9 @@
 
 <style>
   .service-account {
-    padding: 10px 0 16px;
-    border-bottom: 1px solid var(--selected);
-    margin-bottom: 4px;
+    margin-bottom: var(--space-2);
+    padding: var(--space-5) 0 var(--space-7);
+    border-bottom: 1px solid var(--line);
   }
   p {
     margin: 0;
@@ -121,56 +140,58 @@
   .row,
   .confirmation {
     display: flex;
-    align-items: center;
     flex-wrap: wrap;
-    gap: 8px 14px;
+    align-items: center;
+    gap: var(--space-4) var(--space-5);
+  }
+  .row {
+    min-height: 40px;
   }
   .identity {
-    min-width: 0;
     flex: 1 1 12ch;
+    min-width: 0;
     overflow-wrap: anywhere;
+  }
+  .row:first-child .identity {
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-medium);
   }
   .identity p {
     margin-top: 2px;
     font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .account {
-    margin-top: 10px;
+    padding-block: var(--space-3);
+    border-top: 1px solid var(--line);
   }
   .account strong {
     font-weight: var(--weight-medium);
   }
+  /* danger alerts: a failed sign-out, or asking before one */
   .problem,
   .confirmation {
-    padding: 10px;
-    border: 1px solid var(--danger);
-    border-radius: 7px;
-    margin: 8px 0;
+    margin: var(--space-4) 0;
+    padding: 10px 12px;
+    line-height: 1.5;
+    background: var(--danger-soft);
+    border-radius: var(--r-lg);
+  }
+  .problem {
+    display: flex;
+    gap: var(--space-4);
+    color: var(--danger);
+  }
+  :is(.problem, .confirmation) > :global(.icon) {
+    flex: none;
+    color: var(--danger);
+  }
+  .problem > :global(.icon) {
+    margin-top: 2px;
   }
   .confirmation span {
-    flex: 1 1 100%;
+    flex: 1 1 200px;
   }
   .row + :global(.signin) {
-    margin-top: 10px;
-  }
-  button {
-    color: var(--text);
-    background: var(--field);
-    font: inherit;
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-    padding: 5px 10px;
-    cursor: pointer;
-  }
-  button:hover {
-    background: var(--hover);
-  }
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-  button:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    margin-top: var(--space-5);
   }
 </style>

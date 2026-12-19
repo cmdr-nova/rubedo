@@ -125,27 +125,43 @@
   .reasoning.open {
     z-index: 35;
   }
+  /* One quiet word, like the artifact's model chip, that opens the level menu. */
   .word {
-    padding: 5px 4px;
-    color: var(--text);
+    height: var(--h-sm);
+    padding: 0 var(--space-4);
+    color: var(--muted);
     font: inherit;
     font-size: calc(var(--type-sm) * var(--ui-scale));
+    line-height: 1;
     white-space: nowrap;
     background: none;
     border: 0;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
     cursor: pointer;
+    transition:
+      color var(--dur-quick) ease,
+      background-color var(--dur-quick) ease;
   }
-  .word:hover,
   .word[aria-expanded='true'] {
-    color: var(--accent);
+    color: var(--text);
+    background: var(--hover);
+  }
+  @media (hover: hover) {
+    .word:hover {
+      color: var(--text);
+      background: var(--hover);
+    }
+  }
+  .word:focus-visible {
+    outline: var(--ring);
+    outline-offset: var(--ring-offset);
   }
   .word.problem {
     color: var(--danger);
   }
   .notice {
     margin: 0;
-    padding: 6px 10px;
+    padding: 6px var(--space-4);
     color: var(--muted);
     font-size: var(--type-sm);
   }

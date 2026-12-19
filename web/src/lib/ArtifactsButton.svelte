@@ -4,6 +4,7 @@
   import { listArtifacts, type Artifact } from './api';
   import { ago } from './ui/format';
   import MenuButton from './MenuButton.svelte';
+  import Icon from './ui/foundation/Icon.svelte';
   import ArtifactTab from './ArtifactTab.svelte';
 
   // The artifacts a session made: a page icon, with how many, that lists
@@ -51,20 +52,7 @@
     {inline}
     bind:open={listed}
   >
-    {#snippet icon()}
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-        <rect
-          x="2"
-          y="3"
-          width="12"
-          height="10"
-          rx="2"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-        /><path d="M2 6h12" stroke="currentColor" stroke-width="1.4" />
-      </svg>
-    {/snippet}
+    {#snippet icon()}<Icon name="trace-artifact" />{/snippet}
     {#each made as artifact (artifact.id)}
       <li data-chip-target="artifact:{artifact.id}">
         <button onclick={() => ((listed = false), onopen(artifact))}>

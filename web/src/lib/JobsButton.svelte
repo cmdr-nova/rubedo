@@ -5,6 +5,7 @@
   import { ago } from './ui/format';
   import { headline, outcome, watchJobs } from './runtime/jobs.svelte';
   import MenuButton from './MenuButton.svelte';
+  import Icon from './ui/foundation/Icon.svelte';
 
   // The session's background jobs: an activity pulse (not a prompt: that is a live terminal), with how many are
   // running, that lists them (finished ones too, while the kernel still has
@@ -78,18 +79,7 @@
     {inline}
     bind:open={listed}
   >
-    {#snippet icon()}
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-        <path
-          d="M1.5 8.5h2.8l1.9-4.5 3.2 8 1.9-4.5h3.2"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-      </svg>
-    {/snippet}
+    {#snippet icon()}<Icon name="activity" />{/snippet}
     {#each groups as { root, runningChildren, exitedChildren } (root.id)}
       {@render jobRow(root)}
       {#if runningChildren.length || exitedChildren.length}
@@ -108,7 +98,7 @@
                   onclick={() => (expanded[root.id] = !expanded[root.id])}
                 >
                   <span class="command">
-                    {isOpen ? '▾' : '▸'}
+                    <Icon name="chevron-right" size={12} />
                     {exitedChildren.length} finished command{exitedChildren.length ===
                     1
                       ? ''
@@ -178,7 +168,7 @@
     font-family: var(--sans);
   }
   .tree-branch {
-    --rail-line: color-mix(in oklab, var(--text) 20%, transparent);
+    --rail-line: var(--edge);
   }
   .children {
     margin: 0;
@@ -215,5 +205,12 @@
   }
   .collapse-toggle {
     color: var(--muted);
+  }
+  .collapse-toggle :global(.icon) {
+    vertical-align: -1px;
+    transition: transform var(--dur-base) var(--ease-out);
+  }
+  .collapse-toggle[aria-expanded='true'] :global(.icon) {
+    transform: rotate(90deg);
   }
 </style>

@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { copyText } from '../api';
   import { clock, motion } from '../transcript/live.svelte';
   import { frames } from '../transcript/moods';
   import { prefs } from '../ui/prefs.svelte';
   import { NOTE, QUESTION, type CdQuestion } from './cd.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Dialog from '../ui/parts/Dialog.svelte';
 
   // The /cd question for a folder on another host, centred over the page
   // like the terminal's box: ↑ ↓ move the highlight between yes, the
@@ -45,7 +46,6 @@
     return shown[(animated ? clock.tick : 0) % shown.length];
   });
 
-  onMount(() => dialog?.showModal());
   $effect(() => {
     if (animated) return clock.use();
   });
@@ -118,14 +118,18 @@
         )
         ?.focus();
     else if (q.phase === 'checklist' && !q.hidden)
-      dialog?.querySelector<HTMLElement>('footer .primary')?.focus();
+      dialog
+        ?.querySelector<HTMLElement>("footer [data-variant='primary']")
+        ?.focus();
   });
 </script>
 
-<dialog
-  bind:this={dialog}
+<Dialog
+  bind:element={dialog}
+  width="480px"
+  sheet
   aria-label="/cd"
-  oncancel={(event) => (event.preventDefault(), dismiss())}
+  oncancel={dismiss}
   onkeydown={keydown}
   onclick={(event) =>
     event.target === dialog &&
@@ -133,23 +137,24 @@
     q.phase !== 'finishing' &&
     dismiss()}
 >
-  <div class="box">
-    <header>
+  {#snippet header()}
+    <div class="where">
       <span class="title">/cd</span><span class="target" title={q.target}>
         {q.target}
       </span>
-    </header>
+    </div>
     {#if listing || q.phase === 'moved'}
-      <p class="question">{q.host} runs this session now</p>
+      <h2 class="question">{q.host} runs this session now</h2>
       {#if listing}<p class="note">
           This copy stays live until what still fires here is disarmed.
           Finishing disarms all of it and leaves a read-only record here.
         </p>{/if}
     {:else}
-      <p class="question">{QUESTION}</p>
+      <h2 class="question">{QUESTION}</h2>
       <p class="note">{NOTE}</p>
     {/if}
-
+  {/snippet}
+  <div class="box">
     {#if q.phase === 'asking'}
       <div class="choices" role="radiogroup" aria-label="move the agent">
         <button
@@ -282,13 +287,14 @@
                   <span class="url">
                     <span class="tag">re-point to</span><code>
                       {url}
-                    </code><button
-                      type="button"
+                    </code><Button
+                      variant="ghost"
+                      size="sm"
                       class="copy"
                       onclick={() => copy(url)}
                     >
                       {copied === url ? 'copied' : 'copy'}
-                    </button>
+                    </Button>
                   </span>
                 {/if}
                 {#if binding.error}<span class="detail reason">
@@ -339,64 +345,53 @@
         {#if q.words}<p class="faint words">{q.words}</p>{/if}
       </div>
     {/if}
-
-    <footer>
-      {#if q.phase === 'moving'}
-        <button type="button" class="quiet" onclick={dismiss}>
-          hide<span class="why">· the move goes on</span><kbd>esc</kbd>
-        </button>
-      {:else if listing}
-        <button type="button" class="quiet" onclick={dismiss}>
-          {q.phase === 'finishing' ? 'hide' : 'later'}<kbd>esc</kbd>
-        </button>
-        <button
-          type="button"
-          class="primary"
-          disabled={q.phase === 'finishing'}
-          onclick={act}
-        >
-          {verb}<kbd>↵</kbd>
-        </button>
-      {:else}
-        {#if q.phase !== 'moved'}
-          <button type="button" class="quiet" onclick={dismiss}>
-            {q.phase === 'failed' ? 'close' : 'cancel'}<kbd>esc</kbd>
-          </button>
-        {/if}
-        <button type="button" class="primary" onclick={act}>
-          {verb}<kbd>↵</kbd>
-        </button>
-      {/if}
-    </footer>
   </div>
-</dialog>
+  {#snippet footer()}
+    {#if q.phase === 'moving'}
+      <Button variant="ghost" onclick={dismiss}>
+        hide<span class="why">· the move goes on</span><kbd>esc</kbd>
+      </Button>
+    {:else if listing}
+      <Button variant="ghost" onclick={dismiss}>
+        {q.phase === 'finishing' ? 'hide' : 'later'}<kbd>esc</kbd>
+      </Button>
+      <Button
+        variant="primary"
+        disabled={q.phase === 'finishing'}
+        onclick={act}
+      >
+        {verb}<kbd>↵</kbd>
+      </Button>
+    {:else}
+      {#if q.phase !== 'moved'}
+        <Button variant="ghost" onclick={dismiss}>
+          {q.phase === 'failed' ? 'close' : 'cancel'}<kbd>esc</kbd>
+        </Button>
+      {/if}
+      <Button variant="primary" onclick={act}>
+        {verb}<kbd>↵</kbd>
+      </Button>
+    {/if}
+  {/snippet}
+</Dialog>
 
 <style>
-  dialog {
-    width: min(480px, calc(100vw - 24px));
-    padding: 0;
-    color: var(--text);
-    background: var(--surface);
-    border: 0;
-    border-radius: 14px;
-    box-shadow: var(--shadow-raised);
-  }
-  dialog::backdrop {
-    background: var(--scrim);
+  /* The box reads at the large size; the Dialog part draws the shell. */
+  .box,
+  .note {
+    font-size: calc(var(--type-lg) * var(--ui-scale));
+    line-height: 1.45;
   }
   .box {
     display: flex;
     flex-direction: column;
-    padding: 14px 18px 16px;
-    font-size: calc(var(--type-lg) * var(--ui-scale));
-    line-height: 1.45;
   }
-  header {
+  .where {
     display: flex;
     align-items: baseline;
     gap: 10px;
     min-width: 0;
-    margin-bottom: 10px;
+    margin-bottom: var(--space-2);
   }
   .title {
     flex: none;
@@ -415,44 +410,47 @@
     margin: 0;
   }
   .question {
-    font-size: calc(var(--type-xl) * var(--ui-scale));
     font-weight: var(--weight-strong);
+    line-height: 1.45;
     text-wrap: balance;
   }
   .note,
   .faint {
-    color: var(--faint);
+    color: var(--muted);
   }
   .note {
-    margin-top: 2px;
+    text-wrap: pretty;
   }
 
   .choices {
     display: grid;
-    gap: 2px;
-    margin: 14px -8px 0;
+    gap: var(--space-1);
+    margin: 0 calc(-1 * var(--space-4));
   }
   .choice {
     display: grid;
     grid-template-columns: 14px auto 1fr;
     column-gap: 4px;
     align-items: baseline;
-    padding: 7px 8px;
+    min-height: var(--h-md);
+    padding: 6px var(--space-4);
     color: var(--muted);
     font: inherit;
-    text-align: left;
+    text-align: start;
     background: none;
     border: 0;
-    border-radius: 9px;
+    border-radius: var(--r-md);
     cursor: pointer;
-    transition: background-color 120ms ease;
+    transition:
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
   }
   .choice:hover:not([aria-disabled='true']) {
     background: var(--hover);
   }
   .choice.on {
     color: var(--accent);
-    background: color-mix(in oklab, var(--accent) 14%, transparent);
+    background: var(--accent-soft);
   }
   .choice[aria-disabled='true'] {
     cursor: default;
@@ -461,14 +459,14 @@
     color: var(--faint);
   }
   .choice:focus-visible {
-    outline: 1px solid color-mix(in oklab, var(--accent) 45%, transparent);
-    outline-offset: -1px;
+    outline: var(--ring);
+    outline-offset: -2px;
   }
   .mark {
-    font-weight: var(--weight-strong);
+    font-weight: var(--weight-medium);
   }
   .label {
-    font-weight: var(--weight-strong);
+    font-weight: var(--weight-medium);
   }
   .aside {
     justify-self: start;
@@ -478,7 +476,7 @@
   }
   .detail {
     grid-column: 2 / -1;
-    color: var(--faint);
+    color: var(--muted);
     font-size: calc(var(--type-md) * var(--ui-scale));
   }
   .detail:empty {
@@ -531,14 +529,13 @@
 
   .state {
     display: grid;
-    gap: 6px;
-    margin-top: 14px;
+    gap: var(--space-3);
   }
   .lead {
     color: var(--muted);
   }
   .ok {
-    color: var(--added);
+    color: var(--success);
     font-weight: var(--weight-strong);
   }
   .error {
@@ -551,14 +548,14 @@
   .bar {
     height: 4px;
     overflow: hidden;
-    background: var(--well);
-    border-radius: 2px;
+    background: var(--field);
+    border-radius: var(--r-full);
   }
   .bar span {
     display: block;
     height: 100%;
     background: var(--accent);
-    border-radius: 2px;
+    border-radius: var(--r-full);
     transition: width 300ms ease;
   }
   .bar.unknown span {
@@ -580,9 +577,9 @@
 
   .bindings {
     display: grid;
-    gap: 2px;
+    gap: var(--space-1);
     max-height: min(46vh, 360px);
-    margin: 14px -8px 0;
+    margin: 0 calc(-1 * var(--space-4));
     padding: 0;
     overflow-y: auto;
     list-style: none;
@@ -592,14 +589,14 @@
     grid-template-columns: calc(64px * var(--ui-scale)) 1fr auto;
     column-gap: 8px;
     align-items: baseline;
-    padding: 7px 8px;
-    border-radius: 9px;
+    padding: 6px var(--space-4);
+    border-radius: var(--r-md);
   }
   .bindings li:nth-child(odd) {
-    background: color-mix(in oklab, var(--well) 60%, transparent);
+    background: var(--field);
   }
   .kind {
-    color: var(--faint);
+    color: var(--muted);
     font: calc(var(--type-sm) * var(--ui-scale)) var(--mono);
   }
   .bindings .label {
@@ -611,7 +608,7 @@
     white-space: nowrap;
   }
   .status.disarmed {
-    color: var(--added);
+    color: var(--success);
   }
   .status.failed {
     color: var(--danger);
@@ -625,7 +622,7 @@
     align-items: baseline;
     gap: 6px;
     min-width: 0;
-    color: var(--faint);
+    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .url code {
@@ -638,15 +635,8 @@
     flex: none;
     min-width: calc(64px * var(--ui-scale));
   }
-  .copy {
-    flex: none;
-    margin-left: auto;
-    padding: 0 2px;
-    color: var(--accent);
-    font: inherit;
-    background: none;
-    border: 0;
-    cursor: pointer;
+  .url :global(.copy) {
+    margin-inline-start: auto;
   }
   .bindings .reason {
     color: var(--danger);
@@ -665,51 +655,9 @@
     overflow-wrap: anywhere;
   }
 
-  footer {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 16px;
-  }
-  footer button {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    padding: 6px 8px 6px 12px;
-    color: var(--text);
-    font: inherit;
-    font-weight: var(--weight-strong);
-    background: var(--well);
-    border: 0;
-    border-radius: 9px;
-    cursor: pointer;
-  }
-  footer .primary {
-    color: var(--surface);
-    background: var(--accent);
-  }
-  footer .primary:disabled {
-    cursor: default;
-    opacity: 0.6;
-  }
   .why {
-    margin-left: 0.35em;
     color: var(--muted);
     font-weight: var(--weight-regular);
-  }
-  kbd {
-    display: inline-grid;
-    place-items: center;
-    min-width: 18px;
-    height: 18px;
-    margin-left: 6px;
-    padding: 0 4px;
-    color: inherit;
-    font: var(--weight-strong) calc(var(--type-xs) * var(--ui-scale))
-      var(--sans);
-    background: color-mix(in oklab, currentColor 14%, transparent);
-    border-radius: 5px;
-    opacity: 0.8;
   }
 
   @media (max-width: 760px) {
@@ -720,18 +668,6 @@
     .url code {
       flex-basis: 100%;
       order: 1;
-    }
-    dialog {
-      width: calc(100vw - 20px);
-      margin: auto auto 10px;
-    }
-    kbd {
-      display: none;
-    }
-    footer button {
-      flex: 1;
-      justify-content: center;
-      padding: 10px 12px;
     }
   }
 </style>

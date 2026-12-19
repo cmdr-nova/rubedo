@@ -1,9 +1,18 @@
+<script lang="ts" module>
+  // a menu opened from the keyboard appears without animating
+  let lastKeyed = false;
+  if (typeof window !== 'undefined') {
+    addEventListener('keydown', () => (lastKeyed = true), true);
+    addEventListener('pointerdown', () => (lastKeyed = false), true);
+  }
+</script>
+
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { dismissal, fitted, floating } from './ui/popover';
+  import { dismissal, fit, fitted, floating } from './ui/popover';
 
   // float puts the pane in the top layer, out of reach of a window's clipping.
-  // row styles are global, a list drawn without the pane gets them from `.menu-rows`
+  // the pane styles the rows its children draw: `.item`, or a button in an `li`
   let {
     open = $bindable(false),
     host,
@@ -34,6 +43,7 @@
     children: Snippet;
   } = $props();
   let pane = $state<HTMLElement>();
+  const openedByKey = $derived(open && lastKeyed);
 
   // only a keyboard close hands focus back, a click would leave a ring on the trigger
   let keyed = false;
@@ -69,6 +79,24 @@
 
   const ROWS = ':is([role^="menuitem"], .item, li > button):not(:disabled)';
 
+  // rows that load after the pane opens (tabs, jobs) resize it, so it fits
+  // again: fit() caps its width to what it measured
+  function refit(node: HTMLElement) {
+    const again = () => fit(node, up);
+    const resized = new ResizeObserver(again);
+    const changed = new MutationObserver(again);
+    resized.observe(node);
+    changed.observe(node, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    return () => {
+      resized.disconnect();
+      changed.disconnect();
+    };
+  }
+
   // focus the pane, not a row, which would show a ring after a click
   function focusPane(node: HTMLElement) {
     queueMicrotask(() => {
@@ -100,7 +128,8 @@
   <svelte:element
     this={as}
     bind:this={pane}
-    class="menu-pane menu-rows nodrag nowheel holds-wheel"
+    class="menu-pane nodrag nowheel holds-wheel"
+    class:instant={openedByKey}
     class:up
     class:start
     class:float
@@ -111,6 +140,7 @@
     aria-label={label}
     popover={float ? 'manual' : undefined}
     {@attach float ? floating(host) : fitted(up)}
+    {@attach float ? undefined : refit}
     {@attach focusPane}
     onkeydown={keys}
     {onclick}
@@ -128,30 +158,40 @@
     display: grid;
     gap: 1px;
     width: max-content;
-    min-width: 160px;
-    max-width: min(340px, 80vw);
-    max-height: 260px;
+    min-width: 180px;
+    max-width: min(360px, calc(100vw - 16px));
+    max-height: min(360px, calc(100dvh - 16px));
     margin: 0;
-    padding: 4px;
+    padding: var(--space-2);
     overflow-y: auto;
     overscroll-behavior: contain;
     color: var(--text);
     font-size: calc(var(--type-md) * var(--ui-scale));
     list-style: none;
-    background: var(--surface);
+    background: var(--raised);
     border: 0;
-    border-radius: 12px;
-    box-shadow: var(--shadow-raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--float);
     cursor: auto;
     pointer-events: auto;
+    transform-origin: top right;
+    animation: pane-in var(--dur-base) var(--ease-out);
+  }
+  .menu-pane.instant {
+    animation: none;
   }
   .menu-pane.start {
     right: auto;
     left: var(--menu-edge, 0);
+    transform-origin: top left;
   }
   .menu-pane.up {
     top: auto;
     bottom: calc(100% + 6px);
+    transform-origin: bottom right;
+  }
+  .menu-pane.up.start {
+    transform-origin: bottom left;
   }
   .menu-pane.grow {
     max-height: none;
@@ -171,60 +211,97 @@
   .menu-pane:focus {
     outline: none;
   }
-  :global(.menu-rows :is(.item, li > button)) {
+  /* `scale`, not `transform`: fit() moves the pane back inside its box with a transform */
+  @keyframes pane-in {
+    from {
+      opacity: 0;
+      scale: 0.96;
+    }
+  }
+  .menu-pane :global(:is(.item, li > button)) {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--space-5);
     width: 100%;
-    padding: 7px 10px;
+    min-height: var(--h-md);
+    padding: 6px var(--space-4);
     color: var(--text);
     font: inherit;
-    font-size: calc(var(--type-md) * var(--ui-scale));
-    text-align: left;
+    text-align: start;
     text-decoration: none;
     background: none;
     border: 0;
-    border-radius: 8px;
+    border-radius: var(--r-md);
     cursor: pointer;
+    transition:
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
   }
-  :global(
-    .menu-rows :is(.item, li > button):is(:hover, :focus-visible):not(:disabled)
-  ) {
+  @media (hover: hover) {
+    .menu-pane :global(:is(.item, li > button):hover:not(:disabled)) {
+      background: var(--hover);
+    }
+  }
+  .menu-pane :global(:is(.item, li > button):focus-visible) {
     background: var(--hover);
-    outline: none;
+    outline: var(--ring);
+    outline-offset: -2px;
   }
-  :global(.menu-rows :is(.item, li > button)[aria-checked='true']) {
+  .menu-pane :global(:is(.item, li > button)[aria-checked='true']) {
     color: var(--accent);
-    background: color-mix(in oklab, var(--accent) 15%, var(--surface));
+    background: var(--accent-soft);
   }
-  :global(.menu-rows :is(.item, li > button):disabled) {
+  .menu-pane :global(:is(.item, li > button):disabled) {
     opacity: 0.5;
     cursor: default;
   }
-  :global(.menu-rows :is(.item, li > button) svg) {
+  .menu-pane :global(:is(.item, li > button) > svg) {
     flex: none;
     color: var(--muted);
   }
-  :global(.menu-rows .item kbd) {
-    margin-left: auto;
+  .menu-pane :global(:is(.item, li > button)[aria-checked='true'] > svg) {
+    color: var(--accent);
   }
-  :global(.menu-rows .note) {
-    margin-left: auto;
+  .menu-pane :global(.item kbd) {
+    margin-inline-start: auto;
+  }
+  .menu-pane :global(.note) {
+    margin-inline-start: auto;
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+  }
+  .menu-pane > :global(hr) {
+    height: 1px;
+    margin: var(--space-2) var(--space-3);
+    background: var(--line);
+    border: 0;
+  }
+  .menu-pane :global(.heading) {
+    padding: var(--space-3) var(--space-4) var(--space-2);
+    color: var(--muted);
+    font-size: calc(var(--type-xs) * var(--ui-scale));
+    font-weight: var(--weight-medium);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    @keyframes pane-in {
+      from {
+        opacity: 0;
+      }
+    }
   }
   @media (max-width: 760px) {
     .menu-pane.float {
       inset: auto 12px 12px;
       width: auto;
       max-width: none;
-      padding: 12px;
-      border-radius: 18px;
+      padding: var(--space-5);
+      border-radius: var(--r-xl);
       z-index: 50;
+      transform-origin: bottom center;
     }
-    :global(.menu-pane.float :is(.item, li > button)) {
+    .menu-pane.float :global(:is(.item, li > button)) {
       min-height: 48px;
       font-size: var(--type-xl);
     }

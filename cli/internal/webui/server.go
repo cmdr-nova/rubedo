@@ -268,7 +268,9 @@ func appPolicy(page []byte) string {
 		"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:" +
 		// The composer previews an attached clip from a data: URL, as it does an image.
 		"; media-src 'self' data: blob:" +
-		"; connect-src 'self'; frame-src 'self'; worker-src 'self' blob:" +
+		// The font picker searches Bunny Fonts and fetches the files it adds,
+		// registering their bytes, so fonts themselves stay 'self' data:.
+		"; connect-src 'self' https://fonts.bunny.net; frame-src 'self'; worker-src 'self' blob:" +
 		"; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 }
 

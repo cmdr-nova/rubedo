@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import type { Artifact } from './api';
+  import Icon from './ui/foundation/Icon.svelte';
+  import Button from './ui/parts/Button.svelte';
+  import Dialog from './ui/parts/Dialog.svelte';
 
   let {
     artifact,
@@ -13,16 +15,11 @@
     refresh: () => Promise<void>;
     onclose: () => void;
   } = $props();
-  let dialog: HTMLDialogElement;
   let busy = $state(false);
   let problem = $state('');
 
-  onMount(() => dialog.showModal());
-
   function close() {
-    if (busy) return;
-    dialog.close();
-    onclose();
+    if (!busy) onclose();
   }
 
   async function submit() {
@@ -43,64 +40,42 @@
   }
 </script>
 
-<dialog
-  bind:this={dialog}
+<Dialog
+  role="alertdialog"
   aria-labelledby="delete-artifact-title"
   aria-describedby="delete-artifact-warning"
-  oncancel={(event) => (event.preventDefault(), close())}
+  oncancel={close}
 >
-  <h2 id="delete-artifact-title">delete "{artifact.title}"?</h2>
-  <p id="delete-artifact-warning">
-    this permanently deletes all versions of the artifact.
-  </p>
-  {#if problem}<p role="alert">{problem}</p>{/if}
-  <footer>
-    <button disabled={busy} onclick={close}>
+  {#snippet header()}
+    <h2 id="delete-artifact-title">
+      <Icon name="triangle-alert" />delete "{artifact.title}"?
+    </h2>
+    <p id="delete-artifact-warning">
+      this permanently deletes all versions of the artifact.
+    </p>
+    {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+  {/snippet}
+  {#snippet footer()}
+    <Button disabled={busy} autofocus onclick={close}>
       {problem ? 'close' : 'keep artifact'}
-    </button>
-    <button disabled={busy} class:danger={!problem} onclick={submit}>
+    </Button>
+    <Button
+      variant={problem ? 'default' : 'danger'}
+      solid={!problem}
+      {busy}
+      onclick={submit}
+    >
       {problem ? 'refresh artifact list' : 'delete artifact'}
-    </button>
-  </footer>
-</dialog>
+    </Button>
+  {/snippet}
+</Dialog>
 
 <style>
-  dialog {
-    width: min(420px, calc(100vw - 32px));
-    padding: 16px;
-    color: var(--text);
-    background: var(--surface);
-    border: 1px solid color-mix(in oklab, var(--text) 16%, transparent);
-    border-radius: 12px;
-    box-shadow: var(--shadow-raised);
-    overflow-wrap: anywhere;
+  h2 :global(.icon) {
+    color: var(--danger);
   }
-  dialog::backdrop {
-    background: var(--scrim);
-  }
-  h2 {
-    margin: 0;
-    font-size: var(--type-xl);
-  }
-  p {
-    color: var(--muted);
-  }
-  footer {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-  }
-  button {
-    padding: 6px 10px;
-    color: var(--text);
-    font: inherit;
-    background: var(--well);
-    border: 1px solid color-mix(in oklab, var(--text) 16%, transparent);
-    border-radius: 6px;
-    cursor: pointer;
-  }
-  button.danger,
-  [role='alert'] {
+  .problem {
+    margin-top: var(--space-3);
     color: var(--danger);
   }
 </style>

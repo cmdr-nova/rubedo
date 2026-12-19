@@ -13,6 +13,8 @@
   import { boards } from '../board/boards.svelte';
   import { prefs } from '../ui/prefs.svelte';
   import { tying } from '../runtime/tie.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Button from '../ui/parts/Button.svelte';
 
   // One version of an artifact's page, live: the body of an artifact window
   // on the canvas and of the artifact that opens inside a chat on a phone.
@@ -254,28 +256,32 @@
 
   {#if host.failures.length}
     <aside class="failures" aria-live="polite">
+      <Icon name="circle-alert" />
       <span class="what" title={host.failures.join('\n')}>
         {host.failures.at(-1)}{#if host.failures.length > 1}<span class="more">
             and {host.failures.length - 1} more
           </span>{/if}
       </span>
-      {#if session}<button onclick={askToFix} disabled={asked}>
+      {#if session}<Button size="sm" onclick={askToFix} disabled={asked}>
           {asked ? 'asked' : 'ask albedo to fix it'}
-        </button>{/if}
+        </Button>{/if}
     </aside>
   {/if}
 
   {#if host.held.length}
     <aside class="held" aria-live="polite">
+      <Icon name="message-square" />
       <span class="what" title={host.held.join('\n\n')}>
         this page wants to send {host.held.length === 1
           ? 'a message'
           : `${host.held.length} messages`} by itself
       </span>
-      <button class="quiet" onclick={() => host.discard()}>discard</button>
-      <button onclick={() => host.release()}>
+      <Button variant="ghost" size="sm" onclick={() => host.discard()}>
+        discard
+      </Button>
+      <Button variant="primary" size="sm" onclick={() => host.release()}>
         send {host.held.length === 1 ? 'it' : 'them'}
-      </button>
+      </Button>
     </aside>
   {/if}
 </div>
@@ -296,7 +302,7 @@
     border: 0;
     background: var(--surface);
     opacity: 0;
-    transition: opacity 160ms ease;
+    transition: opacity var(--dur-base) ease;
   }
   iframe.loaded {
     opacity: 1;
@@ -339,57 +345,40 @@
     font-size: calc(var(--type-md) * var(--canvas-scale));
     pointer-events: none;
   }
+  /* What the page did that needs a word, as an alert along the window's foot. */
   aside {
     display: flex;
     flex: none;
     align-items: center;
-    gap: 8px;
-    min-height: 40px;
-    padding: 4px 8px 4px 16px;
+    gap: var(--space-5);
+    margin: var(--space-4);
+    padding: var(--space-3) var(--space-5);
+    min-height: 44px;
+    color: var(--text);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
-    background: var(--title-bar);
+    background: var(--field);
+    border-radius: var(--r-lg);
+  }
+  aside > :global(.icon) {
+    color: var(--muted);
+  }
+  aside.failures {
+    background: var(--danger-soft);
+  }
+  aside.failures > :global(.icon) {
+    color: var(--danger);
   }
   .what {
     flex: 1;
     min-width: 0;
     overflow: hidden;
-    color: var(--muted);
     white-space: nowrap;
     text-overflow: ellipsis;
-  }
-  .failures .what {
-    color: var(--danger);
   }
   .more {
     color: var(--muted);
   }
-  aside button {
-    flex: none;
-    height: 26px;
-    padding: 0 12px;
-    color: var(--surface);
-    font: inherit;
-    background: var(--accent);
-    border: 0;
-    border-radius: 8px;
-    cursor: pointer;
-    transition:
-      transform 120ms ease-out,
-      opacity 120ms ease;
-  }
-  aside button:active {
-    transform: scale(0.97);
-  }
-  aside button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-  aside button.quiet {
-    color: var(--muted);
-    background: none;
-  }
-  aside button.quiet:hover {
-    color: var(--text);
-    background: var(--hover);
+  aside > :global(.btn[data-variant='ghost']) {
+    margin-inline-end: calc(-1 * var(--space-2));
   }
 </style>

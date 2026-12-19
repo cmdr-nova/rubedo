@@ -2,6 +2,7 @@
   import type { Session } from './api';
   import { ago } from './ui/format';
   import type { Need } from './sessions/triage';
+  import Button from './ui/parts/Button.svelte';
 
   // A chat that waits on you (triage.ts), as a card: its name, why it waits,
   // its own last words, and for a question a yes and a no to send straight
@@ -46,17 +47,28 @@
   </button>
   {#if need.kind === 'question'}
     <div class="answers">
-      <button
-        class="yes"
+      <Button
+        size={dense ? 'md' : 'lg'}
         aria-label="answer yes to {name}"
         onclick={() => onanswer('yes')}
       >
         yes
-      </button>
-      <button aria-label="answer no to {name}" onclick={() => onanswer('no')}>
+      </Button>
+      <Button
+        size={dense ? 'md' : 'lg'}
+        aria-label="answer no to {name}"
+        onclick={() => onanswer('no')}
+      >
         no
-      </button>
-      <button class="other" onclick={onopen}>reply…</button>
+      </Button>
+      <Button
+        variant="ghost"
+        size={dense ? 'md' : 'lg'}
+        class="other"
+        onclick={onopen}
+      >
+        reply…
+      </Button>
     </div>
   {/if}
 </article>
@@ -65,23 +77,22 @@
   /* A chat that waits on you: its own words, and the answer within reach of
      the thumb. The card is a step warmer than a tile, so it reads first. */
   .ask {
-    margin-bottom: 8px;
+    margin-bottom: var(--space-4);
     overflow: hidden;
-    background: color-mix(in oklab, var(--field), var(--accent) 6%);
-    border-radius: 16px;
+    background: var(--tint);
+    border-radius: var(--r-xl);
   }
   .ask.blocked {
-    background: color-mix(in oklab, var(--field), var(--danger) 6%);
+    background: var(--danger-soft);
   }
   .ask.current {
-    box-shadow: inset 0 0 0 1px
-      color-mix(in oklab, var(--accent) 35%, transparent);
+    box-shadow: inset 0 0 0 1.5px var(--accent);
   }
   .ask .open {
     display: grid;
-    gap: 6px;
+    gap: var(--space-3);
     width: 100%;
-    padding: 13px 14px 12px;
+    padding: 14px var(--space-6);
     color: var(--text);
     font: inherit;
     text-align: left;
@@ -90,12 +101,12 @@
     cursor: pointer;
   }
   .ask .open:active {
-    background: var(--selected);
+    background: var(--pressed);
   }
   .head {
     display: flex;
     align-items: baseline;
-    gap: 10px;
+    gap: var(--space-5);
   }
   .head .name {
     flex: 1;
@@ -110,7 +121,7 @@
     justify-self: start;
     color: var(--accent);
     font-size: calc(var(--type-sm) * var(--ui-scale));
-    font-weight: var(--weight-strong);
+    font-weight: var(--weight-medium);
   }
   .blocked .flag {
     color: var(--danger);
@@ -126,51 +137,35 @@
     line-clamp: 4;
     -webkit-box-orient: vertical;
   }
+  /* Yes and no are peers, so they share one weight; the card's ink keeps
+     its inset on every side, reply… hanging into it by its own. */
   .answers {
     display: flex;
-    gap: 8px;
-    padding: 0 10px 10px;
+    gap: var(--space-4);
+    padding: 0 var(--space-6) var(--space-6);
   }
-  .answers button {
+  /* Thumb-sized, and no wider than a thumb wants on a phone turned sideways. */
+  .answers > :global(.btn) {
     flex: 1;
-    /* Thumb-sized, and no wider than a thumb wants on a phone turned sideways. */
     max-width: 180px;
-    height: 44px;
-    padding: 0 16px;
-    color: var(--text);
-    font: inherit;
-    font-size: calc(var(--type-xl) * var(--ui-scale));
-    font-weight: var(--weight-medium);
-    background: var(--surface);
-    border: 0;
-    border-radius: 22px;
-    cursor: pointer;
   }
-  .answers .yes {
-    color: var(--surface);
-    background: var(--accent);
-  }
-  .answers .other {
+  .answers > :global(.other) {
     flex: none;
-    color: var(--muted);
-    background: none;
-  }
-  .answers button:active {
-    filter: brightness(0.94);
+    margin-inline-end: calc(-1 * var(--inset));
   }
   .when {
     flex: none;
-    color: var(--faint);
+    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   /* The rail's cut: a size down, three lines of words, buttons that still
      take a finger. */
   .dense {
-    border-radius: 12px;
+    border-radius: var(--r-lg);
   }
   .dense .open {
-    gap: 4px;
-    padding: 10px 12px;
+    gap: var(--space-2);
+    padding: 11px 12px 12px;
   }
   .dense .head .name {
     font-size: calc(var(--type-lg) * var(--ui-scale));
@@ -181,14 +176,8 @@
     line-clamp: 3;
   }
   .dense .answers {
-    gap: 6px;
-    padding: 0 8px 8px;
-  }
-  .dense .answers button {
-    height: 40px;
-    padding: 0 12px;
-    font-size: calc(var(--type-lg) * var(--ui-scale));
-    border-radius: 20px;
+    gap: var(--space-3);
+    padding: 0 var(--space-5) var(--space-5);
   }
   /* A phone on its side has about 390px of height: two lines of words keep
      more than one card in view. */

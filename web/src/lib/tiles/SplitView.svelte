@@ -161,32 +161,34 @@
     height: 6px;
     cursor: row-resize;
   }
+  /* The design system's resize grip: hidden until pointed at or focused. */
   .gutter::after {
     position: absolute;
+    inset: 0;
+    margin: auto;
     background: var(--accent);
-    border-radius: 1px;
+    border-radius: 2px;
     opacity: 0;
     content: '';
-    transition: opacity 120ms ease;
+    transition: opacity var(--dur-quick) ease;
   }
   .row > .gutter::after {
-    top: 30%;
-    bottom: 30%;
-    left: 2px;
-    width: 2px;
+    width: 4px;
+    height: 24px;
   }
   .column > .gutter::after {
-    left: 30%;
-    right: 30%;
-    top: 2px;
-    height: 2px;
+    width: 24px;
+    height: 4px;
   }
   .gutter:hover::after,
-  .gutter:focus-visible::after,
   .resizing > .gutter:active::after {
-    opacity: 0.55;
+    opacity: 1;
   }
   .gutter:focus-visible {
     outline: none;
+  }
+  .gutter:focus-visible::after {
+    background: var(--focus);
+    opacity: 1;
   }
 </style>

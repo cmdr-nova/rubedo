@@ -1,5 +1,12 @@
+<!--
+  A group of fields on a settings page. Groups are not cards: each one after
+  the first starts at a --line rule. With `summary` the group folds, as an
+  accordion row.
+-->
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+
   let {
     label,
     summary,
@@ -16,8 +23,8 @@
 </script>
 
 {#if summary}
-  <details {open}>
-    <summary>{summary}</summary>
+  <details class="fold" {open}>
+    <summary>{summary}<Icon name="chevron-right" class="chev" /></summary>
     <div class="body">{@render children()}</div>
   </details>
 {:else}
@@ -29,38 +36,54 @@
 <style>
   .body {
     display: grid;
-    gap: 10px;
+    gap: 22px;
     min-width: 0;
   }
-  section,
-  details {
-    padding: clamp(14px, 2.2cqi, 20px);
-    border: 1px solid var(--selected);
-    border-radius: 12px;
-    background: color-mix(in oklab, var(--well) 35%, var(--surface));
-  }
-  section.plain {
-    padding: 0;
-    border: 0;
-    background: none;
+  section:not(:first-child, .plain) {
+    padding-top: 22px;
+    border-top: 1px solid var(--line);
   }
   details {
-    padding: 0;
+    max-width: 520px;
+    border-top: 1px solid var(--line);
+  }
+  /* Folded groups in a row read as one accordion. */
+  details:first-child {
+    border-top: 0;
+  }
+  :global(details.fold) + details.fold {
+    margin-top: -22px;
   }
   summary {
-    padding: 12px clamp(14px, 2.2cqi, 20px);
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    min-height: 44px;
+    font-weight: var(--weight-medium);
+    list-style: none;
+    border-radius: var(--r-sm);
     cursor: pointer;
-    font-weight: var(--weight-strong);
   }
-  summary::marker {
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary :global(.chev) {
+    margin-inline-start: auto;
     color: var(--muted);
+    transition: transform var(--dur-base) var(--ease-out);
   }
-  summary:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: -2px;
-    border-radius: 12px;
+  details[open] > summary :global(.chev) {
+    transform: rotate(90deg);
+  }
+  summary:dir(rtl) :global(.chev) {
+    transform: scaleX(-1);
   }
   details .body {
-    padding: 0 clamp(14px, 2.2cqi, 20px) 16px;
+    padding: var(--space-2) 0 var(--space-7);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    summary :global(.chev) {
+      transition: none;
+    }
   }
 </style>

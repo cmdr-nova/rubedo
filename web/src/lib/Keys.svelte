@@ -119,14 +119,14 @@
 <style>
   .groups {
     columns: 2;
-    column-gap: 22px;
+    column-gap: var(--space-7);
   }
   section {
     break-inside: avoid;
-    margin-bottom: 16px;
+    margin-bottom: var(--space-6);
   }
   h3 {
-    margin: 0 0 6px;
+    margin: 0 0 var(--space-3);
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
     font-weight: var(--weight-strong);
@@ -135,12 +135,12 @@
     display: grid;
     grid-template-columns: 96px 1fr;
     align-items: center;
-    gap: 5px 10px;
+    gap: var(--space-3) var(--space-5);
     margin: 0;
   }
   dt {
     display: flex;
-    gap: 3px;
+    gap: 2px;
     justify-content: flex-end;
   }
   dd {

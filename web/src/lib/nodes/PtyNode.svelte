@@ -3,6 +3,7 @@
   import type { TerminalReady } from '../runtime/terminals.svelte';
   import { place } from '../ui/format';
   import { shells, windowTitle } from '../tiles/title';
+  import Badge from '../ui/parts/Badge.svelte';
   import PtyView from '../views/PtyView.svelte';
   import WindowFrame from './WindowFrame.svelte';
 
@@ -26,13 +27,12 @@
       </span>
     {/if}
     <span
-      class="status-badge"
-      class:running
-      class:exited={!running}
+      class="status"
       title={running ? `${shell} running` : `exited with code ${exitCode ?? 0}`}
     >
-      <span class="dot"></span>
-      <span class="label">{running ? shell : `exit ${exitCode ?? 0}`}</span>
+      <Badge tone={running ? 'success' : 'danger'} dot>
+        {running ? shell : `exit ${exitCode ?? 0}`}
+      </Badge>
     </span>
   {/snippet}
 
@@ -52,19 +52,20 @@
 </WindowFrame>
 
 <style>
+  /* Where the shell runs, drawn as a neutral badge that gives way to the title. */
   .place {
     display: inline-flex;
     flex: 0 1 auto;
+    align-items: center;
     min-width: 40px;
     max-width: 160px;
-    align-items: center;
-    height: 22px;
-    padding: 0 8px;
+    height: var(--h-xs);
+    padding: 0 7px;
     color: var(--muted);
     font-size: calc(var(--type-xs) * var(--ui-scale));
-    line-height: 1;
-    background: var(--well);
-    border-radius: 6px;
+    font-weight: var(--weight-medium);
+    background: var(--field);
+    border-radius: var(--r-full);
   }
 
   .place-text {
@@ -74,36 +75,8 @@
     text-overflow: ellipsis;
   }
 
-  .status-badge {
+  .status {
     display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    height: 22px;
-    padding: 0 7px;
-    font-family: var(--mono);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
-    color: var(--muted);
-    background: var(--well);
-    border-radius: 6px;
-  }
-
-  .status-badge .dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--muted);
-  }
-
-  .status-badge.running .dot {
-    background: var(--added);
-    box-shadow: 0 0 5px color-mix(in oklab, var(--added) 70%, transparent);
-  }
-
-  .status-badge.exited {
-    color: var(--danger);
-  }
-
-  .status-badge.exited .dot {
-    background: var(--danger);
+    flex: none;
   }
 </style>

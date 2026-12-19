@@ -6,6 +6,8 @@
   import { boards } from '../board/boards.svelte';
   import type { DisplayMode } from '../transcript/display';
   import { prefs } from '../ui/prefs.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Segmented from '../ui/parts/Segmented.svelte';
   import DisplayView from '../views/DisplayView.svelte';
   import WindowFrame from './WindowFrame.svelte';
 
@@ -56,41 +58,40 @@
   <WindowFrame {id} selected={!!selected} title={data.title || 'display'}>
     {#snippet meta()}
       <span class="controls nodrag">
-        <span class="seg" role="tablist" aria-label="display format">
-          <button
-            role="tab"
-            aria-selected={mode !== 'code'}
-            class:on={mode !== 'code'}
-            onclick={() => (chosen = 'rendered')}
-          >
-            {natural === 'diff' ? 'diff' : 'rendered'}
-          </button>
-          <button
-            role="tab"
-            aria-selected={mode === 'code'}
-            class:on={mode === 'code'}
-            onclick={() => (chosen = 'raw')}
-          >
-            {natural === 'code' ? 'code' : 'raw'}
-          </button>
-        </span>
+        <Segmented
+          label="display format"
+          size="sm"
+          options={[
+            {
+              value: 'rendered',
+              label: natural === 'diff' ? 'diff' : 'rendered',
+            },
+            { value: 'raw', label: natural === 'code' ? 'code' : 'raw' },
+          ]}
+          bind:value={
+            () => (mode === 'code' ? 'raw' : 'rendered'),
+            (next) => (chosen = next)
+          }
+        />
         {#if mode === 'code' || mode === 'diff'}
-          <button
-            class="chip"
-            aria-pressed={prefs.wrapCode}
+          <Button
+            variant="ghost"
+            size="sm"
+            icon="wrap-text"
+            label="wrap long lines"
             title="wrap long lines"
+            pressed={prefs.wrapCode}
             onclick={() => (prefs.wrapCode = !prefs.wrapCode)}
-          >
-            wrap
-          </button>
+          />
         {/if}
-        <button
-          class="chip"
-          onclick={copy}
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={copied ? 'check' : 'copy'}
+          label={copied ? 'copied' : 'copy content'}
           title={copied ? 'copied' : 'copy content'}
-        >
-          {copied ? 'copied' : 'copy'}
-        </button>
+          onclick={copy}
+        />
       </span>
     {/snippet}
 
@@ -116,53 +117,6 @@
   .controls {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-  }
-  .seg {
-    display: inline-flex;
-    gap: 2px;
-    padding: 2px;
-    background: var(--well);
-    border-radius: 8px;
-  }
-  .seg button {
-    height: 20px;
-    padding: 0 8px;
-    color: var(--muted);
-    font: inherit;
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
-    background: none;
-    border: 0;
-    border-radius: 6px;
-    cursor: pointer;
-    transition:
-      background-color 120ms ease,
-      color 120ms ease;
-  }
-  .seg button:hover {
-    color: var(--text);
-  }
-  .seg button.on {
-    color: var(--text);
-    background: var(--surface);
-  }
-  .chip {
-    height: 24px;
-    padding: 0 8px;
-    color: var(--muted);
-    font: inherit;
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
-    background: var(--well);
-    border: 0;
-    border-radius: 8px;
-    cursor: pointer;
-    transition:
-      background-color 120ms ease,
-      color 120ms ease;
-  }
-  .chip:hover,
-  .chip[aria-pressed='true'] {
-    color: var(--text);
-    background: var(--selected);
+    gap: var(--space-2);
   }
 </style>

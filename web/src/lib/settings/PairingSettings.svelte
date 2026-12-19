@@ -1,5 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import Badge from '../ui/parts/Badge.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Input from '../ui/parts/Input.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
   import { type PairedBrowser } from '../api';
   import { computerID } from '../pairing/invitation';
   import { paired } from '../pairing/mode';
@@ -193,71 +197,83 @@
 
 {#snippet confirmation(action: string)}
   <div class="actions">
-    <button disabled={settings.busy} onclick={() => (confirming = undefined)}>
+    <Button
+      variant="ghost"
+      disabled={settings.busy}
+      onclick={() => (confirming = undefined)}
+    >
       cancel
-    </button>
-    <button class="danger" disabled={settings.busy} onclick={confirm}>
+    </Button>
+    <Button variant="danger" solid disabled={settings.busy} onclick={confirm}>
       {action}
-    </button>
+    </Button>
   </div>
 {/snippet}
 
-{#if settings.error}
-  <p class="warn" role="alert">{settings.error}</p>
-{/if}
+<div class="pairing">
+  {#if settings.error}
+    <div class="alert" data-tone="danger" role="alert">
+      <Icon name="circle-alert" />
+      <p class="title">{settings.error}</p>
+    </div>
+  {/if}
 
-{#if settings.phase === 'paused'}
-  <div class="card notice" role="status" data-phase="paused">
-    <p class="state">
-      <span class="dot"></span>pairing is off
-    </p>
-    <p class="sub">
-      this browser disconnected with it. to turn pairing back on, run <code>
-        albedo pair
-      </code> on your computer, or create an invitation in its settings. this browser
-      then reconnects on its own.
-    </p>
-  </div>
-{:else if settings.phase === 'unknown'}
-  <div class="card notice" role="alert" data-phase="unknown">
-    <p class="state">
-      <span class="dot"></span>connection lost
-    </p>
-    <p class="sub">
-      {#if settings.move}
-        the connection closed before your computer confirmed the move, so the
-        relay may or may not have changed. this browser keeps both relays and
-        reconnects through the one that works. check here again then.
-      {:else}
-        the connection closed before your computer answered, so the change may
-        not have been saved. this browser reconnects when it can. check here
-        again then.
-      {/if}
-    </p>
-  </div>
-{:else if settings.listing}
-  {@const listing = settings.listing}
-  {@const move = settings.move}
-  {@const change = relayChange(
-    listing.relay,
-    shownRelay(listing),
-    relay,
-    listing.default_relay,
-  )}
-  <div class="panels">
+  {#if settings.phase === 'paused'}
+    <div class="alert" data-tone="neutral" role="status" data-phase="paused">
+      <Icon name="info" />
+      <p class="title">pairing is off</p>
+      <p class="body">
+        this browser disconnected with it. to turn pairing back on, run <code>
+          albedo pair
+        </code> on your computer, or create an invitation in its settings. this browser
+        then reconnects on its own.
+      </p>
+    </div>
+  {:else if settings.phase === 'unknown'}
+    <div class="alert" data-tone="warning" role="alert" data-phase="unknown">
+      <Icon name="triangle-alert" />
+      <p class="title">connection lost</p>
+      <p class="body">
+        {#if settings.move}
+          the connection closed before your computer confirmed the move, so the
+          relay may or may not have changed. this browser keeps both relays and
+          reconnects through the one that works. check here again then.
+        {:else}
+          the connection closed before your computer answered, so the change may
+          not have been saved. this browser reconnects when it can. check here
+          again then.
+        {/if}
+      </p>
+    </div>
+  {:else if settings.listing}
+    {@const listing = settings.listing}
+    {@const move = settings.move}
+    {@const change = relayChange(
+      listing.relay,
+      shownRelay(listing),
+      relay,
+      listing.default_relay,
+    )}
     {#if move}
       <div
-        class="card notice"
+        class="alert"
+        data-tone={move.step === 'moved'
+          ? 'success'
+          : move.step === 'unchanged'
+            ? 'warning'
+            : 'neutral'}
         role={move.step === 'unchanged' ? 'alert' : 'status'}
         data-move={move.step}
         data-why={move.step === 'unchanged' ? move.why : undefined}
       >
-        <p class="state">
-          <span
-            class="dot"
-            class:on={move.step === 'moved'}
-            class:off={move.step === 'unchanged'}
-          ></span>
+        <Icon
+          name={move.step === 'moved'
+            ? 'circle-check'
+            : move.step === 'unchanged'
+              ? 'triangle-alert'
+              : 'loader'}
+        />
+        <p class="title">
           {#if move.step === 'moved'}
             moved to the new relay
           {:else if move.step === 'unchanged'}
@@ -266,7 +282,7 @@
             moving to the new relay
           {/if}
         </p>
-        <p class="sub">
+        <p class="body">
           {#if move.step === 'preparing'}
             waiting for your computer to reach {@render where(move.relay)}. the
             old relay stays in use meanwhile.
@@ -297,21 +313,23 @@
     <SettingsPanel label="pairing">
       <div class="group-head">
         <p class="state" data-pairing={listing.enabled ? 'on' : 'off'}>
-          <span class="dot" class:on={listing.enabled}></span>
-          {listing.enabled ? 'pairing is on' : 'pairing is off'}
+          <Badge tone={listing.enabled ? 'success' : 'neutral'} dot>
+            {listing.enabled ? 'pairing is on' : 'pairing is off'}
+          </Badge>
           <span class="sub">
-            · {listing.enabled
+            {listing.enabled
               ? 'paired apps can connect to this computer'
               : 'paired apps can’t connect until you create an invitation'}
           </span>
         </p>
         {#if listing.enabled && confirming !== 'stop'}
-          <button
+          <Button
+            size="sm"
             disabled={settings.busy}
             onclick={() => (confirming = 'stop')}
           >
             disable
-          </button>
+          </Button>
         {/if}
       </div>
       {#if confirming === 'stop'}
@@ -329,23 +347,30 @@
           create();
         }}
       >
-        <h4>invite an app</h4>
-        <label>
-          <span>name <em>(optional)</em></span><input
+        <h3>invite an app</h3>
+        <div class="field">
+          <label class="label" for="invitation-name">
+            name <span class="opt">optional</span>
+          </label>
+          <Input
             id="invitation-name"
             bind:value={inviteName}
             disabled={settings.busy}
             maxlength={80}
             placeholder="work laptop"
             aria-invalid={!nameFits(inviteName)}
+            aria-describedby={nameFits(inviteName) ? undefined : 'name-error'}
           />
-        </label>
-        {#if !nameFits(inviteName)}
-          <p class="warn">name is too long</p>
-        {/if}
+          {#if !nameFits(inviteName)}
+            <p class="error" id="name-error">
+              <Icon name="circle-alert" size={14} />name is too long
+            </p>
+          {/if}
+        </div>
         <div class="addresses">
-          <label>
-            <span>web address</span><input
+          <div class="field">
+            <label class="label" for="pairing-web-url">web address</label>
+            <Input
               id="pairing-web-url"
               type="url"
               maxlength={512}
@@ -354,19 +379,26 @@
               disabled={settings.busy}
               oninput={(event) => edit('web', event.currentTarget.value)}
             />
-          </label>
-          <label>
-            <span>
-              relay {#if listing.measures_relay}<em>
-                  (chosen when you pair)
-                </em>{:else if listing.relay_source === 'automatic'}<em>
-                  (automatic)
-                </em>{:else if listing.relay_source === 'environment'}<em>
-                  (from ALBEDO_IROH_RELAY)
-                </em>{:else if listing.relay_source === 'unchosen'}<em>
-                  (built-in)
-                </em>{/if}
-            </span><input
+          </div>
+          <div class="field">
+            <label class="label" for="pairing-relay">
+              relay {#if listing.measures_relay}<span class="opt">
+                  chosen when you pair
+                </span>{:else if listing.relay_source === 'automatic'}<span
+                  class="opt"
+                >
+                  automatic
+                </span>{:else if listing.relay_source === 'environment'}<span
+                  class="opt"
+                >
+                  from ALBEDO_IROH_RELAY
+                </span>{:else if listing.relay_source === 'unchosen'}<span
+                  class="opt"
+                >
+                  built-in
+                </span>{/if}
+            </label>
+            <Input
               id="pairing-relay"
               type="url"
               maxlength={512}
@@ -377,7 +409,7 @@
               data-source={listing.relay_source}
               oninput={(event) => edit('relay', event.currentTarget.value)}
             />
-          </label>
+          </div>
         </div>
         {#if change === 'move'}
           <p class="warn" id="relay-note" data-change="move">
@@ -397,12 +429,13 @@
           </p>
         {/if}
         <div class="inline">
-          <button
-            class="primary"
+          <Button
+            type="submit"
+            variant="primary"
             disabled={settings.busy || !nameFits(inviteName)}
           >
             create invitation
-          </button>
+          </Button>
           <span class="sub">
             pairs one app · lasts five minutes · replaces the last invitation
           </span>
@@ -413,34 +446,35 @@
           <div class="head">
             <strong>invitation ready</strong>
             {#if settings.invitation.expires}
-              <span class="tag">
-                expires {time(settings.invitation.expires)}
-              </span>
+              <Badge>expires {time(settings.invitation.expires)}</Badge>
             {/if}
           </div>
           <div class="inline">
-            <input
-              class="grow"
-              id="invitation-link"
-              aria-label="invitation link"
-              readonly
-              value={settings.invitation.link}
-              onclick={(event) => event.currentTarget.select()}
-            />
-            <button
+            <div class="grow">
+              <Input
+                id="invitation-link"
+                aria-label="invitation link"
+                mono
+                readonly
+                value={settings.invitation.link}
+                onclick={(event) => event.currentTarget.select()}
+              />
+            </div>
+            <Button
+              icon="copy"
               onclick={() =>
                 settings.invitation && void copy(settings.invitation.link)}
             >
               {copied ? 'copied' : 'copy link'}
-            </button>
-            <a
-              class="button"
+            </Button>
+            <Button
+              icon="external-link"
               href={settings.invitation.link}
               target="_blank"
               rel="noopener noreferrer"
             >
               open link
-            </a>
+            </Button>
           </div>
           {#if qr}
             <svg
@@ -467,10 +501,16 @@
 
     <SettingsPanel label="paired apps">
       <div class="group-head">
-        <h4>paired apps</h4>
-        <button disabled={settings.busy} onclick={() => settings.apply()}>
+        <h3>paired apps</h3>
+        <Button
+          variant="ghost"
+          size="sm"
+          icon="refresh-cw"
+          disabled={settings.busy}
+          onclick={() => settings.apply()}
+        >
           refresh
-        </button>
+        </Button>
       </div>
       <ul class="cards">
         {#each listing.browsers as browser (browser.id)}
@@ -478,7 +518,8 @@
             <div class="head">
               <strong>{browser.name}</strong>
               <div class="actions end">
-                <button
+                <Button
+                  size="sm"
                   disabled={settings.busy}
                   onclick={() => {
                     editing = browser.id;
@@ -486,14 +527,15 @@
                   }}
                 >
                   rename
-                </button>
-                <button
-                  class="danger"
+                </Button>
+                <Button
+                  variant="danger"
+                  size="sm"
                   disabled={settings.busy}
                   onclick={() => (confirming = { browser })}
                 >
                   remove
-                </button>
+                </Button>
               </div>
             </div>
             <p class="sub">
@@ -521,25 +563,28 @@
                   rename(browser);
                 }}
               >
-                <input
-                  class="grow"
-                  id="rename-browser"
-                  aria-label="new name"
-                  bind:value={editedName}
-                  maxlength={80}
-                  required
-                  aria-invalid={!nameFits(editedName)}
-                />
-                <button
+                <div class="grow">
+                  <Input
+                    id="rename-browser"
+                    aria-label="new name"
+                    bind:value={editedName}
+                    maxlength={80}
+                    required
+                    aria-invalid={!nameFits(editedName)}
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  variant="primary"
                   disabled={settings.busy ||
                     !trimName(editedName) ||
                     !nameFits(editedName)}
                 >
                   save
-                </button>
-                <button type="button" onclick={() => (editing = '')}>
+                </Button>
+                <Button variant="ghost" onclick={() => (editing = '')}>
                   cancel
-                </button>
+                </Button>
               </form>
               {#if !nameFits(editedName)}
                 <p class="warn">name is too long</p>
@@ -551,29 +596,33 @@
         {/each}
       </ul>
     </SettingsPanel>
-  </div>
-{:else if !settings.error}
-  <p class="muted" role="status">loading pairings…</p>
-{:else}
-  <button
-    onclick={() => {
-      settings.error = '';
-      void settings.refresh();
-    }}
-  >
-    try again
-  </button>
-{/if}
+  {:else if !settings.error}
+    <p class="muted" role="status">loading pairings…</p>
+  {:else}
+    <div>
+      <Button
+        onclick={() => {
+          settings.error = '';
+          void settings.refresh();
+        }}
+      >
+        try again
+      </Button>
+    </div>
+  {/if}
+</div>
 
 <style>
   p,
-  h4 {
+  h3 {
     margin: 0;
   }
-  .panels {
-    display: grid;
-    gap: 12px;
+  .pairing {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
     min-width: 0;
+    font-size: calc(var(--type-md) * var(--ui-scale));
   }
   .muted,
   .sub {
@@ -588,16 +637,24 @@
   }
   .warn {
     color: var(--danger);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
-  h4 {
-    color: var(--muted);
-    font-size: calc(var(--type-2xs) * var(--ui-scale));
+  h3 {
+    font-size: calc(var(--type-lg) * var(--ui-scale));
     font-weight: var(--weight-strong);
   }
   .group {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 22px;
+  }
+  .group > h3 {
+    margin-bottom: calc(-1 * var(--space-4));
+  }
+  /* A group heading sits closer to its content than groups to each other:
+     ink 17px, as "invite an app" sits over its first field. */
+  .group-head:has(h3) {
+    margin-bottom: calc(-1 * (var(--space-4) + var(--space-1)));
   }
   .group-head,
   .head {
@@ -605,52 +662,94 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 6px 8px;
+    gap: var(--space-3) var(--space-4);
+  }
+  /* A quiet button at the end of a heading hangs into the padding by its inset. */
+  .group-head > :global(.btn[data-variant='ghost']:last-child) {
+    margin-inline-end: calc(-1 * var(--inset));
   }
   .state {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0 6px;
-    color: var(--text);
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+  }
+  /* A stacked field, as the Field part draws one, keeping the ids scripts rely on. */
+  .field {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+    max-width: 320px;
+  }
+  .label {
+    display: inline-flex;
+    gap: var(--space-2);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     font-weight: var(--weight-medium);
   }
-  .state .sub {
+  .opt {
+    color: var(--muted);
     font-weight: var(--weight-regular);
   }
-  .dot {
-    align-self: center;
-    width: 8px;
-    height: 8px;
-    background: var(--faint);
-    border-radius: 50%;
-  }
-  .dot.on {
-    background: var(--added);
-  }
-  .dot.off {
-    background: var(--danger);
-  }
-  label {
-    display: grid;
-    gap: 4px;
-    min-width: 0;
-    color: var(--muted);
+  .error {
+    display: flex;
+    gap: var(--space-2);
+    color: var(--danger);
     font-size: calc(var(--type-sm) * var(--ui-scale));
   }
-  em {
-    color: var(--faint);
-    font-style: normal;
+  .error :global(.icon) {
+    margin-top: 1px;
   }
   .addresses {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
-    gap: 10px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 320px));
+    gap: 22px var(--space-6);
+  }
+  .alert {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 2px var(--space-5);
+    align-items: start;
+    padding: 10px 12px;
+    color: var(--text);
+    background: var(--field);
+    border-radius: var(--r-lg);
+  }
+  .alert > :global(.icon) {
+    grid-row: span 2;
+    margin-top: 1px;
+    color: var(--muted);
+  }
+  .alert .title {
+    font-weight: var(--weight-strong);
+  }
+  .alert .body {
+    grid-column: 2;
+    color: color-mix(in oklab, var(--text) 88%, var(--surface));
+  }
+  .alert[data-tone='success'] {
+    background: var(--success-soft);
+  }
+  .alert[data-tone='success'] > :global(.icon) {
+    color: var(--success);
+  }
+  .alert[data-tone='danger'] {
+    background: var(--danger-soft);
+  }
+  .alert[data-tone='danger'] > :global(.icon) {
+    grid-row: auto;
+    color: var(--danger);
+  }
+  .alert[data-tone='warning'] {
+    background: var(--warning-soft);
+  }
+  .alert[data-tone='warning'] > :global(.icon) {
+    color: var(--warning);
   }
   .cards {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--space-4);
     margin: 0;
     padding: 0;
     list-style: none;
@@ -658,12 +757,12 @@
   .card {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--space-4);
     min-width: 0;
-    padding: 12px 14px;
-    background: var(--surface);
-    border: 1px solid var(--selected);
-    border-radius: 8px;
+    padding: var(--space-6);
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--rise);
     overflow-wrap: anywhere;
   }
   /* A phone reads the code from a laptop screen at this size, and it fits
@@ -673,19 +772,12 @@
     width: min(100%, 240px);
     height: auto;
   }
-  .tag {
-    padding: 1px 7px;
-    color: var(--muted);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
-    background: var(--field);
-    border-radius: 999px;
-  }
   code {
-    padding: 1px 5px;
+    padding: 0.1em 0.35em;
     font-family: var(--mono);
     font-size: calc(var(--type-xs) * var(--ui-scale));
     background: var(--field);
-    border-radius: 5px;
+    border-radius: var(--r-xs);
     overflow-wrap: anywhere;
   }
   .faint code {
@@ -698,61 +790,14 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px 8px;
+    gap: var(--space-4);
   }
   .actions.end {
-    margin-left: auto;
+    margin-inline-start: auto;
   }
   .grow {
     flex: 1 1 220px;
     min-width: 0;
-  }
-  button,
-  .button,
-  input {
-    padding: 6px 10px;
-    color: var(--text);
-    font: inherit;
-    background: var(--field);
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-  }
-  input {
-    width: 100%;
-    min-width: 0;
-    background: var(--well);
-    /* Below 16px, iOS zooms the page when the field takes focus. */
-    font-size: max(16px, calc(var(--type-md) * var(--ui-scale)));
-  }
-  input::placeholder {
-    color: var(--faint);
-  }
-  button,
-  .button {
-    cursor: pointer;
-    text-decoration: none;
-  }
-  /* A link sized as a button sits on the same line as the buttons beside it. */
-  .button {
-    display: inline-flex;
-    align-items: center;
-  }
-  button:hover:not(:disabled),
-  .button:hover {
-    background: var(--selected);
-  }
-  button:disabled {
-    opacity: 0.6;
-    cursor: default;
-  }
-  .primary {
-    color: var(--accent);
-    font-weight: var(--weight-medium);
-    background: var(--open-tint);
-    border-color: transparent;
-  }
-  .danger {
-    color: var(--danger);
   }
   .visually-hidden {
     position: absolute;
@@ -761,12 +806,5 @@
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
-  }
-  @media (pointer: coarse) {
-    button,
-    .button,
-    input {
-      min-height: 44px;
-    }
   }
 </style>

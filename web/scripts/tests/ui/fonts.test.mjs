@@ -14,11 +14,18 @@ const strip = async (file) =>
     await readFile(new URL(`../../../src/${file}`, import.meta.url), 'utf8'),
     { mode: 'transform' },
   );
-const fontsURL = moduleURL(await strip('lib/ui/fonts.ts'));
+const fontsURL = moduleURL(await strip('lib/ui/foundation/fonts.ts'));
 const { FONT_FALLBACK, fontStack } = await import(fontsURL);
 const startup = (await strip('first-paint.ts'))
-  .replace("'./lib/ui/fonts'", `'${fontsURL}'`)
-  .replace("'./lib/ui/type'", `'${moduleURL(await strip('lib/ui/type.ts'))}'`);
+  .replace("'./lib/ui/foundation/fonts'", `'${fontsURL}'`)
+  .replace(
+    "'./lib/ui/foundation/type'",
+    `'${moduleURL(await strip('lib/ui/foundation/type.ts'))}'`,
+  )
+  .replace(
+    "'./lib/ui/foundation/theme'",
+    `'${moduleURL(await strip('lib/ui/foundation/theme.ts'))}'`,
+  );
 
 // The custom properties the startup script sets for these saved preferences.
 let runs = 0;

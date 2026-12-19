@@ -17,6 +17,12 @@
   import { ConnectFlow } from './connect.svelte';
   import SignIn from './SignIn.svelte';
   import ProviderIcon, { iconFor } from './ProviderIcon.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Checkbox from '../ui/parts/Checkbox.svelte';
+  import Field from '../ui/parts/Field.svelte';
+  import Input from '../ui/parts/Input.svelte';
+  import Select from '../ui/parts/Select.svelte';
 
   // Connecting a provider: choose it, sign in or give a key, choose the
   // model new sessions start with. That makes an account (sign-ins and
@@ -176,9 +182,11 @@
           : `connect ${flow.option ? flow.option.label : ''}`}
       </h3>
     </div>
-    <button onclick={onclose}>cancel</button>
+    <Button variant="ghost" size="sm" onclick={onclose}>cancel</Button>
   </div>
-  {#if flow.problem}<p class="bad" role="alert">{flow.problem}</p>{/if}
+  {#if flow.problem}<p class="bad" role="alert">
+      <Icon name="circle-alert" />{flow.problem}
+    </p>{/if}
 
   {#if flow.step === 'choose'}
     <ul class="options">
@@ -218,14 +226,17 @@
           presetCommand={!!flow.option.agent?.command.length}
         />
         <div class="actions">
-          <button class="primary" type="submit">
+          <Button variant="primary" type="submit">
             {flow.option.agent?.command.length
               ? `connect ${flow.option.label}`
               : 'continue'}
-          </button>
-          {#if !directStarted}<button type="button" onclick={() => flow.back()}>
+          </Button>
+          {#if !directStarted}<Button
+              variant="ghost"
+              onclick={() => flow.back()}
+            >
               back
-            </button>{/if}
+            </Button>{/if}
         </div>
       </form>
     {:else}
@@ -236,55 +247,72 @@
           flow.credentials();
         }}
       >
-        {#if flow.option.endpoint !== undefined}<label>
-            <span>endpoint</span><input
-              bind:value={flow.form.endpoint}
-              spellcheck="false"
-              required
-            />
-          </label>{/if}
-        {#if !flow.option.protocol}<label>
-            <span>protocol</span><select bind:value={flow.form.protocol}>
-              <option value="chat_completions">Chat Completions</option><option
-                value="responses"
+        {#if flow.option.endpoint !== undefined}<Field
+            label="endpoint"
+            required
+          >
+            {#snippet control({ id, describedby })}<Input
+                {id}
+                aria-describedby={describedby}
+                mono
+                bind:value={flow.form.endpoint}
+                spellcheck="false"
+                required
+              />{/snippet}
+          </Field>{/if}
+        {#if !flow.option.protocol}<Field label="protocol">
+            {#snippet control({ id, describedby })}<Select
+                {id}
+                aria-describedby={describedby}
+                bind:value={flow.form.protocol}
               >
-                Responses
-              </option>
-            </select>
-          </label>{/if}
+                <option value="chat_completions">
+                  Chat Completions
+                </option><option value="responses"> Responses </option>
+              </Select>{/snippet}
+          </Field>{/if}
         {#if flow.option.scoped}
-          <label>
-            <span>Google Cloud project</span><input
-              bind:value={flow.form.project}
-              spellcheck="false"
-            />
-          </label>
-          <label>
-            <span>location</span><input
-              bind:value={flow.form.location}
-              spellcheck="false"
-              placeholder="e.g. us-central1"
-            />
-          </label>
+          <Field label="Google Cloud project">
+            {#snippet control({ id, describedby })}<Input
+                {id}
+                aria-describedby={describedby}
+                bind:value={flow.form.project}
+                spellcheck="false"
+              />{/snippet}
+          </Field>
+          <Field label="location">
+            {#snippet control({ id, describedby })}<Input
+                {id}
+                aria-describedby={describedby}
+                bind:value={flow.form.location}
+                spellcheck="false"
+                placeholder="e.g. us-central1"
+              />{/snippet}
+          </Field>
         {:else}
-          <label>
-            <span>
-              {flow.option.extension === 'anthropic-api'
-                ? 'Bearer token'
-                : 'API key'}{flow.option.optional
-                ? " (optional: the daemon host's environment can supply one)"
-                : ''}
-            </span><input
-              type="password"
-              bind:value={flow.form.key}
-              autocomplete="off"
-              spellcheck="false"
-            />
-          </label>
+          <Field
+            label={flow.option.extension === 'anthropic-api'
+              ? 'Bearer token'
+              : 'API key'}
+            help={flow.option.optional
+              ? "Optional: the daemon host's environment can supply one."
+              : ''}
+            required={keyNeeded}
+          >
+            {#snippet control({ id, describedby })}<Input
+                {id}
+                aria-describedby={describedby}
+                type="password"
+                mono
+                bind:value={flow.form.key}
+                autocomplete="off"
+                spellcheck="false"
+              />{/snippet}
+          </Field>
         {/if}
         <div class="actions">
-          <button
-            class="primary"
+          <Button
+            variant="primary"
             type="submit"
             disabled={flow.busy ||
               (keyNeeded && !flow.form.key.trim()) ||
@@ -292,8 +320,8 @@
                 !flow.form.endpoint.trim())}
           >
             {flow.busy ? 'saving…' : 'continue'}
-          </button>
-          <button type="button" onclick={() => flow.back()}>back</button>
+          </Button>
+          <Button variant="ghost" onclick={() => flow.back()}>back</Button>
         </div>
       </form>
     {/if}
@@ -302,7 +330,7 @@
       <p>Asking {flow.agent?.command} which models it has…</p>
       {#if flow.asking.message}<p class="waiting">{flow.asking.message}</p>{/if}
       <div class="actions">
-        <button type="button" onclick={() => flow.stopAsking()}>back</button>
+        <Button variant="ghost" onclick={() => flow.stopAsking()}>back</Button>
       </div>
     </div>
   {:else if flow.step === 'model' && flow.option}
@@ -314,78 +342,97 @@
       }}
     >
       <div class="row">
-        <label class="grow">
-          <span>model new sessions start with</span>
-          {#if flow.agentModels.length}
-            <select bind:value={flow.pick.model}>
-              {#each flow.agentModels as model (model.id)}<option
-                  value={model.id}
-                >
-                  {model.name === model.id
-                    ? model.id
-                    : `${model.name} (${model.id})`}
-                </option>{/each}
-            </select>
-          {:else if flow.list === undefined}<select disabled>
-              <option>Loading {flow.option.label}'s models…</option>
-            </select>
-          {:else if flow.list && flow.list.length}
-            <select
-              value={flow.pick.model}
-              onchange={(event) => flow.chooseModel(event.currentTarget.value)}
-            >
-              {#each flow.list as model (model.id)}<option value={model.id}>
-                  {modelName(model)}
-                </option>{/each}
-            </select>
-          {:else}<input
-              bind:value={flow.pick.model}
-              spellcheck="false"
-              placeholder="model id"
-            />{/if}
-        </label>
-        {#if !flow.agent}<label>
-            <span>reasoning</span>
-            <select
-              value={flow.pick.effort || modelDefault || 'inherit'}
-              onchange={(event) => {
-                const level = event.currentTarget.value;
-                flow.pick.effort =
-                  level === 'inherit' || level === modelDefault ? '' : level;
-              }}
-            >
-              {#each effortChoices(efforts, flow.pick.effort || 'default', modelDefault) as level (level)}
-                <option value={level}>
-                  {level === 'inherit'
-                    ? 'Provider default (level not reported)'
-                    : `${effortName(level)}${level === modelDefault ? ' · Default' : ''}`}
-                </option>
-              {/each}
-            </select>
-          </label>{/if}
+        <Field
+          label="model new sessions start with"
+          help={flow.agentModels.length
+            ? 'These are the models the agent says it has. Reasoning effort is chosen in a session, from the levels the agent lists for its model.'
+            : flow.agent
+              ? 'The agent named no models. Type the id of one it runs.'
+              : ''}
+        >
+          {#snippet control({ id, describedby })}
+            {#if flow.agentModels.length}
+              <Select
+                {id}
+                aria-describedby={describedby}
+                bind:value={flow.pick.model}
+              >
+                {#each flow.agentModels as model (model.id)}<option
+                    value={model.id}
+                  >
+                    {model.name === model.id
+                      ? model.id
+                      : `${model.name} (${model.id})`}
+                  </option>{/each}
+              </Select>
+            {:else if flow.list === undefined}<Select {id} disabled>
+                <option>Loading {flow.option!.label}'s models…</option>
+              </Select>
+            {:else if flow.list && flow.list.length}
+              <Select
+                {id}
+                aria-describedby={describedby}
+                value={flow.pick.model}
+                onchange={(event) =>
+                  flow.chooseModel(event.currentTarget.value)}
+              >
+                {#each flow.list as model (model.id)}<option value={model.id}>
+                    {modelName(model)}
+                  </option>{/each}
+              </Select>
+            {:else}<Input
+                {id}
+                aria-describedby={describedby}
+                mono
+                bind:value={flow.pick.model}
+                spellcheck="false"
+                placeholder="model id"
+              />{/if}
+          {/snippet}
+        </Field>
+        {#if !flow.agent}<Field label="reasoning">
+            {#snippet control({ id, describedby })}<Select
+                {id}
+                aria-describedby={describedby}
+                value={flow.pick.effort || modelDefault || 'inherit'}
+                onchange={(event) => {
+                  const level = event.currentTarget.value;
+                  flow.pick.effort =
+                    level === 'inherit' || level === modelDefault ? '' : level;
+                }}
+              >
+                {#each effortChoices(efforts, flow.pick.effort || 'default', modelDefault) as level (level)}
+                  <option value={level}>
+                    {level === 'inherit'
+                      ? 'Provider default (level not reported)'
+                      : `${effortName(level)}${level === modelDefault ? ' · Default' : ''}`}
+                  </option>
+                {/each}
+              </Select>{/snippet}
+          </Field>{/if}
       </div>
-      {#if flow.agentModels.length}<p class="small muted">
-          These are the models the agent says it has. Reasoning effort is chosen
-          in a session, from the levels the agent lists for its model.
-        </p>{:else if flow.agent}<p class="small muted">
-          The agent named no models. Type the id of one it runs.
-        </p>{/if}
-      <label>
-        <span>
-          name <em>(shown when a provider has more than one setup)</em>
-        </span><input
-          bind:value={flow.pick.name}
-          maxlength="64"
-          spellcheck="false"
-        />
-      </label>
-      <label class="check">
-        <input type="checkbox" bind:checked={flow.pick.start} /> start new sessions
-        with it
-      </label>
+      <Field
+        label="name"
+        help="Shown when a provider has more than one setup."
+        error={Object.hasOwn(settings.profiles, flow.pick.name)
+          ? `${flow.pick.name} is taken`
+          : ''}
+      >
+        {#snippet control({ id, describedby, invalid })}<Input
+            {id}
+            aria-describedby={describedby}
+            aria-invalid={invalid}
+            bind:value={flow.pick.name}
+            maxlength={64}
+            spellcheck="false"
+          />{/snippet}
+      </Field>
+      <Checkbox bind:checked={flow.pick.start}>
+        start new sessions with it
+      </Checkbox>
       <div class="actions">
-        <button
-          class="primary"
+        <Button
+          variant="primary"
           type="submit"
           disabled={flow.busy ||
             !flow.pick.model.trim() ||
@@ -393,166 +440,132 @@
             Object.hasOwn(settings.profiles, flow.pick.name)}
         >
           {flow.busy ? 'saving…' : `connect ${flow.option.label}`}
-        </button>
-        {#if Object.hasOwn(settings.profiles, flow.pick.name)}<span
-            class="bad small"
-          >
-            {flow.pick.name} is taken
-          </span>{/if}
+        </Button>
       </div>
     </form>
   {/if}
 </section>
 
 <style>
+  /* a step inside its group: under a --line rule, not a card in a card */
   .connect {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    padding: 14px;
-    border: 1px solid var(--accent);
-    border-radius: 10px;
-    background: var(--surface);
+    gap: var(--space-6);
+    padding-top: var(--space-6);
+    border-top: 1px solid var(--line);
   }
   .head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: var(--space-4);
+  }
+  .head > :global(.btn[data-variant='ghost']:last-child) {
+    margin-inline-end: calc(-1 * var(--inset));
   }
   .head-title {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-4);
     min-width: 0;
   }
   h3 {
     margin: 0;
     font-size: calc(var(--type-md) * var(--ui-scale));
+    font-weight: var(--weight-medium);
   }
+  /* items: each option a row that lights under the pointer */
   .options {
-    list-style: none;
-    margin: 0;
-    padding: 0;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-    gap: 8px;
+    gap: var(--space-1) var(--space-4);
+    margin: 0 calc(-1 * var(--space-4));
+    padding: 0;
+    list-style: none;
   }
   .option {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-5);
     width: 100%;
     height: 100%;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 10px 12px;
-    text-align: left;
-    border-radius: 8px;
+    padding: 6px var(--space-4);
+    color: var(--text);
+    font: inherit;
+    text-align: start;
+    background: none;
+    border: 0;
+    border-radius: var(--r-md);
+    cursor: pointer;
+    transition: background-color var(--dur-quick) ease;
+  }
+  @media (hover: hover) {
+    .option:hover {
+      background: var(--hover);
+    }
+  }
+  .option:focus-visible {
+    outline: var(--ring);
+    outline-offset: -2px;
   }
   .text {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 2px;
     min-width: 0;
+  }
+  .text strong {
+    font-weight: var(--weight-medium);
   }
   .text > span {
     color: var(--muted);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
-  }
-  .option:hover {
-    border-color: var(--accent);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
+    gap: 22px;
+  }
+  .grid :global(:is(.input, .select)) {
+    max-width: 320px;
   }
   .row {
     display: flex;
     flex-wrap: wrap;
-    gap: 10px;
+    align-items: flex-start;
+    gap: 22px var(--space-6);
   }
-  .grow {
+  .row > :global(.field) {
     flex: 1 1 220px;
-  }
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 0;
-  }
-  label > span {
-    color: var(--muted);
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-  }
-  label em {
-    color: var(--faint);
-    font-style: normal;
-  }
-  .check {
-    flex-direction: row;
-    align-items: center;
-    gap: 8px;
-  }
-  .check input {
-    padding: 0;
+    max-width: 320px;
   }
   .actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-4);
   }
   p {
     margin: 0;
   }
   .bad {
+    display: flex;
+    gap: var(--space-4);
     color: var(--danger);
   }
+  .bad > :global(.icon) {
+    flex: none;
+    margin-top: 2px;
+  }
   .waiting {
-    border-left: 2px solid var(--accent);
-    padding-left: 10px;
-  }
-  .small {
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-  }
-  .muted {
+    padding-inline-start: var(--space-5);
     color: var(--muted);
+    border-inline-start: 2px solid var(--line);
   }
-  button,
-  input,
-  select {
-    font: inherit;
-    color: var(--text);
-    background: var(--field);
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-    padding: 5px 10px;
-    min-width: 0;
-  }
-  button {
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-  }
-  button:disabled,
-  select:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  button:focus-visible,
-  input:focus-visible,
-  select:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .primary {
-    background: var(--accent);
-    color: var(--surface);
-    border-color: var(--accent);
-  }
-  @media (max-width: 760px) {
-    input,
-    select {
-      font-size: max(16px, calc(var(--type-md) * var(--ui-scale, 1)));
+  @media (prefers-reduced-motion: reduce) {
+    .option {
+      transition: none;
     }
   }
 </style>

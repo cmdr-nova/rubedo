@@ -75,21 +75,21 @@
         oncomment?.(range);
         setTimeout(() => created.setSelectedLines(null));
       },
-      // The canvas's own ground and diff colours, under Pierre's token colours.
+      // The code block's well and diff colours (the design system's), under Pierre's token colours.
       unsafeCSS: `:host {
         --diffs-light-bg: var(--well) !important;
         --diffs-dark-bg: var(--well) !important;
-        --diffs-addition-color-override: var(--added);
+        --diffs-addition-color-override: var(--success);
         --diffs-deletion-color-override: var(--danger);
         --diffs-selection-color-override: var(--accent);
-        --diffs-bg-addition-override: color-mix(in oklab, var(--added) 8%, var(--well));
-        --diffs-bg-addition-number-override: color-mix(in oklab, var(--added) 12%, var(--well));
-        --diffs-bg-addition-emphasis-override: color-mix(in oklab, var(--added) 20%, var(--well));
-        --diffs-bg-deletion-override: color-mix(in oklab, var(--danger) 8%, var(--well));
-        --diffs-bg-deletion-number-override: color-mix(in oklab, var(--danger) 12%, var(--well));
-        --diffs-bg-deletion-emphasis-override: color-mix(in oklab, var(--danger) 20%, var(--well));
+        --diffs-bg-addition-override: var(--diff-add);
+        --diffs-bg-addition-number-override: var(--diff-add);
+        --diffs-bg-addition-emphasis-override: var(--diff-add-strong);
+        --diffs-bg-deletion-override: var(--diff-del);
+        --diffs-bg-deletion-number-override: var(--diff-del);
+        --diffs-bg-deletion-emphasis-override: var(--diff-del-strong);
         --diffs-font-family: var(--mono);
-        --diffs-font-size: calc(12px * var(--canvas-scale));
+        --diffs-font-size: calc(var(--type-sm) * var(--canvas-scale));
         --diffs-line-height: 19px;
       }`,
     });
@@ -132,9 +132,9 @@
 ></div>
 
 <style>
+  /* Its code block (the card round it) gives it its corners and sink. */
   .diff {
     overflow: hidden;
-    border-radius: 10px;
   }
   .diff[data-waiting] {
     background: var(--well);

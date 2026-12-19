@@ -8,6 +8,9 @@
   import LiveFace from './LiveFace.svelte';
   import FilterChips from './FilterChips.svelte';
   import FilterMenu from './FilterMenu.svelte';
+  import Button from './ui/parts/Button.svelte';
+  import InputGroup from './ui/parts/InputGroup.svelte';
+  import Icon from './ui/foundation/Icon.svelte';
   import { FilterInput } from './sessions/filter-input.svelte';
   import FilterSuggest from './FilterSuggest.svelte';
   import { SessionSearch } from './sessions/session-search.svelte';
@@ -142,6 +145,7 @@
             <button
               class="row busy"
               class:current={session.id === layout.session}
+              aria-current={session.id === layout.session ? 'page' : undefined}
               onclick={() => select(session)}
             >
               <span class="stack">
@@ -162,6 +166,7 @@
             <button
               class="tile"
               class:current={session.id === layout.session}
+              aria-current={session.id === layout.session ? 'page' : undefined}
               onclick={() => select(session)}
             >
               <span class="name">{session.name || 'untitled session'}</span>
@@ -204,22 +209,8 @@
   {/if}
 
   <div class="bottom">
-    <div class="search">
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-        <circle
-          cx="7"
-          cy="7"
-          r="4.5"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-        /><path
-          d="M10.5 10.5L14 14"
-          stroke="currentColor"
-          stroke-width="1.4"
-          stroke-linecap="round"
-        />
-      </svg>
+    <InputGroup class="search">
+      <Icon name="search" />
       <input
         bind:this={input}
         bind:value={query}
@@ -240,18 +231,9 @@
         }}
       />
       <FilterMenu {filter} up />
-    </div>
+    </InputGroup>
     {#if onnew}
-      <button class="new" aria-label="new session" onclick={onnew}>
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-          <path
-            d="M8 3.5v9M3.5 8h9"
-            stroke="currentColor"
-            stroke-width="1.6"
-            stroke-linecap="round"
-          />
-        </svg>
-      </button>
+      <Button size="lg" icon="plus" label="new session" onclick={onnew} />
     {/if}
   </div>
 </div>
@@ -260,6 +242,7 @@
   <button
     class="row"
     class:current={session.id === layout.session}
+    aria-current={session.id === layout.session ? 'page' : undefined}
     onclick={() => select(session)}
   >
     <span class="name">{session.name || 'untitled session'}</span>
@@ -288,36 +271,43 @@
   .scroll {
     flex: 1;
     min-height: 0;
-    padding: 4px 12px 12px;
+    padding: var(--space-2) var(--space-5) var(--space-5);
     overflow-y: auto;
     overscroll-behavior: contain;
   }
   .tiles {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 8px;
-    margin-bottom: 14px;
+    gap: var(--space-4);
+    margin-bottom: var(--space-6);
   }
+  /* The latest few, as the design system's cards: lifted, never outlined. */
   .tile {
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    gap: 10px;
+    gap: var(--space-5);
     min-width: 0;
     min-height: 76px;
-    padding: 12px;
+    padding: var(--space-6);
     color: var(--text);
     font: inherit;
-    text-align: left;
-    background: var(--well);
+    text-align: start;
+    background: var(--raised);
     border: 0;
-    border-radius: 14px;
+    border-radius: var(--r-lg);
+    box-shadow: var(--rise);
     cursor: pointer;
   }
   /* Pressing lays a step over the tile or row's own tone, so it never reads as a stripe. */
   .tile:active,
   .row:active {
-    background-image: linear-gradient(var(--selected), var(--selected));
+    background-image: linear-gradient(var(--pressed), var(--pressed));
+  }
+  .tile:focus-visible,
+  .row:focus-visible {
+    outline: var(--ring);
+    outline-offset: -2px;
   }
   .tile .name {
     display: -webkit-box;
@@ -332,8 +322,8 @@
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 8px;
-    color: var(--faint);
+    gap: var(--space-4);
+    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .where {
@@ -344,45 +334,46 @@
   }
   .when {
     flex: none;
-    color: var(--faint);
+    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-variant-numeric: tabular-nums;
   }
+  /* The rest, as the design system's large rows. */
   .row {
     display: flex;
     align-items: baseline;
-    gap: 12px;
+    gap: var(--space-5);
     width: 100%;
-    padding: 11px 10px;
+    min-height: 44px;
+    padding: 10px var(--space-6);
     color: var(--text);
     font: inherit;
     font-size: calc(var(--type-xl) * var(--ui-scale));
-    text-align: left;
+    text-align: start;
     background: none;
     border: 0;
-    border-radius: 14px;
+    border-radius: var(--r-md);
     cursor: pointer;
   }
-  /* Every other row on a softer step of the tiles' tone, so stripes don't read
-     as tiles; three dots under the tiles. */
+  /* Every other row on a step of the field's tone, so stripes don't read as
+     tiles; three dots under the tiles. */
   .row:nth-of-type(odd) {
-    background-color: color-mix(in oklab, var(--well) 45%, transparent);
+    background-color: color-mix(in oklab, var(--field) 55%, transparent);
   }
-  /* The chat you are in: a calm tint of the accent over the tile's or row's own tone, as the rail marks its current row. */
+  /* The chat you are in, as the rail marks its current row. */
   .tile.current,
   .row.current {
-    background-color: color-mix(in oklab, var(--well), var(--accent) 11%);
+    color: var(--accent-text);
+    background-color: var(--accent-soft);
   }
   .dots {
     width: 36px;
     height: 6px;
-    margin: 0 auto 14px;
-    background: radial-gradient(
-        circle,
-        color-mix(in oklab, var(--text) 22%, transparent) 2.5px,
-        transparent 3px
-      )
-      0 0 / 12px 6px repeat-x;
+    margin: 0 auto var(--space-6);
+    background: radial-gradient(circle, var(--faint) 2.5px, transparent 3px) 0
+      0 / 12px 6px repeat-x;
     border: 0;
+    opacity: 0.6;
   }
   .row .name {
     flex: 1;
@@ -392,7 +383,7 @@
     text-overflow: ellipsis;
   }
   .none {
-    margin: 24px 0;
+    margin: var(--space-7) 0;
     color: var(--muted);
     font-size: calc(var(--type-lg) * var(--ui-scale));
     text-align: center;
@@ -401,75 +392,51 @@
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 6px 12px 2px;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-5) var(--space-1);
   }
   /* The search sits on its own step of tone, so it never reads as one more row. */
   .bottom {
     display: flex;
-    gap: 8px;
-    padding: 10px 12px
+    gap: var(--space-4);
+    padding: 10px var(--space-5)
       calc(10px + env(safe-area-inset-bottom) * (1 - var(--keyboard, 0)));
-    background: var(--bg);
-    border-radius: 18px 18px 0 0;
+    background: var(--ground);
+    border-radius: 20px 20px 0 0;
   }
-  .search {
-    display: flex;
+  /* The field's own width would push the new-session button off a cover
+     screen as narrow as a Galaxy Z Fold's. */
+  .bottom > :global(.search) {
     flex: 1;
-    /* The field's own width would push the new-session button off a cover
-       screen as narrow as a Galaxy Z Fold's. */
-    min-width: 0;
-    align-items: center;
-    gap: 8px;
-    height: 46px;
-    padding: 0 16px;
-    color: var(--muted);
-    background: var(--field);
-    border-radius: 23px;
+    height: var(--h-lg);
   }
-  .search input {
-    flex: 1;
-    min-width: 0;
-    color: var(--text);
-    font: inherit;
-    /* Below 16px, iOS zooms the page when the field takes focus. */
+  /* The filter's ink as far in from the field's end as the search icon's from its start. */
+  .bottom :global(.filter-menu) {
+    margin-inline-end: -6px;
+  }
+  /* Below 16px, iOS zooms the page when the field takes focus. */
+  .bottom input {
     font-size: max(16px, calc(var(--type-xl) * var(--ui-scale)));
-    background: none;
-    border: 0;
-    outline: 0;
-  }
-  .new {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 46px;
-    height: 46px;
-    padding: 0;
-    color: var(--accent);
-    background: var(--field);
-    border: 0;
-    border-radius: 23px;
-    cursor: pointer;
   }
   /* What waits on you and what is at work, each under a quiet label. */
   .group {
-    margin-bottom: 18px;
+    margin-bottom: var(--space-6);
   }
   h2 {
     display: flex;
     align-items: baseline;
-    gap: 6px;
-    margin: 10px 6px 8px;
+    gap: var(--space-3);
+    margin: var(--space-4) var(--space-6) var(--space-3);
     color: var(--muted);
-    font-size: calc(var(--type-md) * var(--ui-scale));
-    font-weight: var(--weight-strong);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-medium);
   }
   .count {
-    color: var(--faint);
+    color: var(--muted);
     font-weight: var(--weight-regular);
   }
   .calm {
-    margin: 10px 6px 16px;
+    margin: var(--space-4) var(--space-6) var(--space-6);
     color: var(--muted);
     font-size: calc(var(--type-md) * var(--ui-scale));
   }
@@ -484,7 +451,7 @@
     display: grid;
     flex: 1;
     min-width: 0;
-    gap: 2px;
+    gap: var(--space-1);
   }
   .stack .name {
     overflow: hidden;
@@ -493,12 +460,12 @@
   }
   .doing {
     overflow: hidden;
-    color: var(--faint);
+    color: var(--muted);
     font-size: calc(var(--type-md) * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
   .all {
-    margin-top: 4px;
+    margin-top: var(--space-2);
   }
 </style>

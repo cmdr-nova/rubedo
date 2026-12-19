@@ -124,6 +124,8 @@
   import { holdBy, placeOf, type Place } from './place';
   import { ScrollPin, type ScrollSample } from './scroll-pin';
   import Composer from './Composer.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Button from '../ui/parts/Button.svelte';
   import QueuePanel from './QueuePanel.svelte';
   import Clips from './Clips.svelte';
   import ImageGallery from './ImageGallery.svelte';
@@ -210,15 +212,18 @@
     onback?: () => void;
   } = $props();
 
-  let extensionsBack = $state<HTMLButtonElement>();
+  // Each page's header, whose back button takes focus when the page opens.
+  let extensionsHead = $state<HTMLElement>();
   let extensionsOpen = $state(false);
   $effect(() => {
-    if (extensionsOpen) extensionsBack?.focus({ preventScroll: true });
+    if (extensionsOpen)
+      extensionsHead?.querySelector('button')?.focus({ preventScroll: true });
   });
-  let agentsBack = $state<HTMLButtonElement>();
+  let agentsHead = $state<HTMLElement>();
   let agentsOpen = $state(false);
   $effect(() => {
-    if (agentsOpen) agentsBack?.focus({ preventScroll: true });
+    if (agentsOpen)
+      agentsHead?.querySelector('button')?.focus({ preventScroll: true });
   });
   let sessionMenu = $state(false);
   function openExtensions() {
@@ -1015,9 +1020,9 @@
   });
 
   /**
-   * Screen pixels over the thread's own: the chat's zoom, a window's, a
-   * canvas's. Read off the whole thread, whose rounded height is off by far
-   * less than the scroller's would be over a long jump.
+   * Screen pixels over the thread's own: a window's zoom and a canvas's.
+   * Read off the whole thread, whose rounded height is off by far less than
+   * the scroller's would be over a long jump.
    */
   function zoom() {
     return thread
@@ -1550,24 +1555,13 @@
 
 {#if agentsOpen}
   <div class="extensions-page agents-page">
-    <header class="bar">
-      <button
-        class="back"
-        bind:this={agentsBack}
+    <header class="bar" bind:this={agentsHead}>
+      <Button
+        variant="ghost"
+        icon="chevron-left"
+        label="back to chat"
         onclick={closeAgents}
-        aria-label="back to chat"
-      >
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-          <path
-            d="M10 3 5 8l5 5"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
-      </button>
+      />
       <h1>agents</h1>
     </header>
     {#await agentsView() then AgentsView}<AgentsView
@@ -1579,21 +1573,15 @@
 
 {#if extensionsOpen}
   <div class="extensions-page">
-    <header>
-      <button
-        bind:this={extensionsBack}
-        onclick={closeExtensions}
+    <header bind:this={extensionsHead}>
+      <Button
+        variant="ghost"
+        icon="chevron-left"
         aria-label="back to chat"
+        onclick={closeExtensions}
       >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-          <path
-            d="m10 3-5 5 5 5"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-          />
-        </svg>back
-      </button>
+        back
+      </Button>
       <h1>extensions</h1>
     </header>
     {#await extensionsView() then ExtensionsView}<ExtensionsView
@@ -1619,34 +1607,17 @@
   {#if inline && !full}
     <header class="bar">
       {#if onback}
-        <button class="back" aria-label="back to sessions" onclick={onback}>
-          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-            <path
-              d="M10 3 5 8l5 5"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-        </button>
+        <Button
+          variant="ghost"
+          icon="chevron-left"
+          label="back to sessions"
+          class="back"
+          onclick={onback}
+        />
       {/if}
       <h1>{session?.name || 'untitled session'}</h1>
       <MenuButton label="session menu" bind:open={sessionMenu}>
-        {#snippet icon()}<svg
-            viewBox="0 0 16 16"
-            width="15"
-            height="15"
-            aria-hidden="true"
-          >
-            <circle cx="3" cy="8" r="1" fill="currentColor" /><circle
-              cx="8"
-              cy="8"
-              r="1"
-              fill="currentColor"
-            /><circle cx="13" cy="8" r="1" fill="currentColor" />
-          </svg>{/snippet}
+        {#snippet icon()}<Icon name="ellipsis" />{/snippet}
         {#if session?.parent_id}
           <li><button onclick={openAgentsTree}>agent tree</button></li>
         {/if}
@@ -1779,32 +1750,11 @@
                       ? `${agentRole} · ${senderLabel}`
                       : undefined}
                   >
-                    {#if agentRole === 'subagent'}<svg
+                    {#if agentRole === 'subagent'}<Icon
+                        name="git-fork"
+                        size={12}
                         class="subagent"
-                        viewBox="0 0 16 16"
-                        width="12"
-                        height="12"
-                        aria-hidden="true"
-                      >
-                        <path
-                          d="M3.5 8h3m0 0c2 0 1-4 3.5-4H12.5M6.5 8c2 0 1 4 3.5 4h2.5"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.6"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                        /><circle
-                          cx="3"
-                          cy="8"
-                          r="1.4"
-                          fill="currentColor"
-                        /><circle
-                          cx="13"
-                          cy="4"
-                          r="1.4"
-                          fill="currentColor"
-                        /><circle cx="13" cy="12" r="1.4" fill="currentColor" />
-                      </svg>{/if}<span
+                      />{/if}<span
                       class:you={!senderLabel}
                       class:subagent={agentRole === 'subagent'}
                       class:other-agent={agentRole === 'agent'}
@@ -1871,25 +1821,16 @@
                     {#each group.files as file, index (index)}
                       {@const name = filenameParts(file.name)}
                       <li title={file.name}>
-                        <svg
-                          viewBox="0 0 16 16"
-                          width="14"
-                          height="14"
-                          aria-hidden="true"
-                        >
-                          <path
-                            d="M9 2H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6L9 2Zm0 0v4h4"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="1.2"
-                            stroke-linejoin="round"
-                          />
-                        </svg>
-                        <span class="attachment-name">
-                          <span>{name.stem}</span><span>{name.extension}</span>
-                        </span>
-                        <span class="attachment-size">
-                          {formatSize(file.size)}
+                        <span class="thumb"><Icon name="file-text" /></span>
+                        <span class="body">
+                          <span class="attachment-name">
+                            <span>{name.stem}</span><span>
+                              {name.extension}
+                            </span>
+                          </span>
+                          <span class="attachment-size">
+                            {formatSize(file.size)}
+                          </span>
                         </span>
                       </li>
                     {/each}
@@ -1928,19 +1869,23 @@
                 {/if}
                 {#if group.state === 'failed'}
                   <span class="problem">
+                    <Icon name="circle-alert" size={14} />
                     not sent: {group.error}
-                    <button
+                    <Button
+                      size="sm"
                       onclick={() =>
                         transcript.retry(group.key.slice('pending:'.length))}
                     >
                       retry
-                    </button>
-                    <button
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
                       onclick={() =>
                         transcript.discard(group.key.slice('pending:'.length))}
                     >
                       discard
-                    </button>
+                    </Button>
                   </span>
                 {/if}
               </div>
@@ -2019,6 +1964,7 @@
                     aria-expanded={inline ? shown?.at === group.key : undefined}
                     onclick={() => review(group.key, group.turnId!, group.from)}
                   >
+                    <Icon name="git-compare" size={14} />
                     review {group.changed.files}
                     {group.changed.files === 1 ? 'file' : 'files'}
                     {#if group.changed.added || group.changed.removed}<span
@@ -2040,91 +1986,54 @@
                       : stamp(group.seed)}
                   </time>
                 {/if}
-                {#if group.turnId && group.tools && !inline}
-                  <button
-                    class="act"
-                    title="trace this turn and its agents on a timeline"
-                    aria-label="trace this turn"
-                    onclick={() =>
-                      boards.board?.openTrace(sessionId, group.from, windowId)}
-                  >
-                    <svg
-                      viewBox="0 0 16 16"
-                      width="14"
-                      height="14"
-                      aria-hidden="true"
-                    >
-                      <path
-                        d="M2 4h6M5 8h8M3 12h5"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.6"
-                        stroke-linecap="round"
+                {#if (group.turnId && group.tools && !inline) || group.text}
+                  <span class="actions">
+                    {#if group.turnId && group.tools && !inline}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon="activity"
+                        title="trace this turn and its agents on a timeline"
+                        label="trace this turn"
+                        onclick={() =>
+                          boards.board?.openTrace(
+                            sessionId,
+                            group.from,
+                            windowId,
+                          )}
                       />
-                    </svg>
-                  </button>
-                {/if}
-                {#if group.text}
-                  <button
-                    class="act"
-                    title={copied === group.key ? 'copied' : 'copy this reply'}
-                    aria-label={copied === group.key ? 'copied' : 'copy'}
-                    onclick={() => copy(group.key, group.text)}
-                  >
-                    {#if copied === group.key}
-                      <svg
-                        viewBox="0 0 16 16"
-                        width="14"
-                        height="14"
-                        aria-hidden="true"
-                      >
-                        <path
-                          d="M3.5 8.5l3 3 6-7"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.7"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                        />
-                      </svg>
-                    {:else}
-                      <svg
-                        viewBox="0 0 16 16"
-                        width="14"
-                        height="14"
-                        aria-hidden="true"
-                      >
-                        <rect
-                          x="5.5"
-                          y="5.5"
-                          width="8"
-                          height="8"
-                          rx="2"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.5"
-                        /><path
-                          d="M10.5 3.5v-.2a1.8 1.8 0 0 0-1.8-1.8H3.8A1.8 1.8 0 0 0 2 3.3v4.9a1.8 1.8 0 0 0 1.8 1.8h.2"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.5"
-                          stroke-linecap="round"
-                        />
-                      </svg>
                     {/if}
-                  </button>
+                    {#if group.text}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon={copied === group.key ? 'check' : 'copy'}
+                        title={copied === group.key
+                          ? 'copied'
+                          : 'copy this reply'}
+                        label={copied === group.key ? 'copied' : 'copy'}
+                        onclick={() => copy(group.key, group.text)}
+                      />
+                    {/if}
+                  </span>
                 {/if}
               </p>
             {:else if group.kind === 'note'}
               {@const text = group.text.trim()}
               {#if group.jobSummary}
                 <details class="note job-note" data-block={group.key}>
-                  <summary>{group.jobSummary}</summary>
+                  <summary>
+                    <Icon name="chevron-right" size={14} class="chev" />
+                    <span>{group.jobSummary}</span>
+                  </summary>
                   <p>{text}</p>
                 </details>
               {:else if group.title || folds(text)}
                 <details class="note" data-block={group.key}>
-                  <summary>{group.title ?? firstSentence(text)}</summary>
+                  <summary>
+                    <Icon name="chevron-right" size={14} class="chev" />
+                    <span>{group.title ?? firstSentence(text)}</span>
+                  </summary>
                   <p>{text}</p>
                 </details>
               {:else}
@@ -2193,16 +2102,7 @@
   <div class="dock" bind:offsetHeight={dockHeight}>
     {#if settled && !pinned && (farFromBottom || unseen)}
       <button class="latest" onclick={latest}>
-        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-          <path
-            d="M8 3v10M3.5 8.5 8 13l4.5-4.5"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
+        <Icon name="arrow-down" />
         {unseen ? 'see new messages' : 'back to latest'}
       </button>
     {/if}
@@ -2210,12 +2110,13 @@
     {#if answer}
       <section class="answer" class:failed={answer.failed} aria-live="polite">
         <header>
-          <span>{answer.name}</span><button
-            aria-label="dismiss side question answer"
+          <span>{answer.name}</span><Button
+            variant="ghost"
+            size="sm"
+            icon="x"
+            label="dismiss side question answer"
             onclick={() => (answer = null)}
-          >
-            ×
-          </button>
+          />
         </header>
         <pre class="nowheel holds-wheel">{answer.text}</pre>
       </section>
@@ -2225,12 +2126,14 @@
         <section class="inline-artifact" aria-label="artifact">
           <header>
             <span title={artifact.title}>{artifact.title}</span>
-            <button
+            <Button
+              variant="ghost"
+              size="sm"
               onclick={() => (artifact = null)}
               aria-label="close the artifact"
             >
               close
-            </button>
+            </Button>
           </header>
           {#key artifact.id}
             {#await artifactView() then ArtifactView}<ArtifactView
@@ -2246,12 +2149,14 @@
         <section class="inline-terminal" aria-label="display">
           <header>
             <span title={displayed.title}>{displayed.title}</span>
-            <button
+            <Button
+              variant="ghost"
+              size="sm"
               onclick={() => (displayed = null)}
               aria-label="close the display"
             >
               close
-            </button>
+            </Button>
           </header>
           {#key `${displayed.entryId}:${displayed.index}`}
             {#await displayView() then DisplayView}<DisplayView
@@ -2269,12 +2174,14 @@
       {#if commandPanel}
         <section class="inline-terminal" aria-label="Shell command">
           <header>
-            <span>shell command output</span><button
+            <span>shell command output</span><Button
+              variant="ghost"
+              size="sm"
               onclick={() => (commandPanel = null)}
               aria-label="Close command output"
             >
               close
-            </button>
+            </Button>
           </header>
           {#key commandPanel}{#await shellCommandView() then ShellCommandView}<ShellCommandView
                 {sessionId}
@@ -2290,12 +2197,14 @@
                 ? headline(terminal.command, terminal.kind)
                 : 'terminal'}
             </span>
-            <button
+            <Button
+              variant="ghost"
+              size="sm"
               onclick={() => (terminal = null)}
               aria-label="close the terminal"
             >
               close
-            </button>
+            </Button>
           </header>
           {#key terminal.job}
             {#await terminalView() then TerminalView}<TerminalView
@@ -2329,14 +2238,20 @@
           moving to {pendingHost} · checklist pending
           <span class="faint">· this copy stays live here</span>
         </span>
-        <button onclick={reviewChecklist}>review</button>
+        <Button variant="ghost" size="sm" onclick={reviewChecklist}>
+          review
+        </Button>
       </section>
     {:else if question?.hidden}
       <section class="moving" role="status">
         <span>moving to {question.host} · {question.progress}</span>
-        <button onclick={() => question && (question.hidden = false)}>
+        <Button
+          variant="ghost"
+          size="sm"
+          onclick={() => question && (question.hidden = false)}
+        >
           show
-        </button>
+        </Button>
       </section>
     {/if}
     <SideQuestion questions={sideQuestions} onopen={openContinued} />
@@ -2402,9 +2317,14 @@
     <section class="review-sheet" aria-label="changes">
       <header>
         <span>changes</span>
-        <button onclick={closeSheet} aria-label="close the changes">
+        <Button
+          variant="ghost"
+          size="sm"
+          onclick={closeSheet}
+          aria-label="close the changes"
+        >
           close
-        </button>
+        </Button>
       </header>
       {#await diffClient() then DiffClient}
         <DiffClient
@@ -2478,24 +2398,14 @@
     up
   />
   <JobsButton {sessionId} up onopen={(job) => onopen?.({ kind: 'job', job })} />
-  <button
-    type="button"
-    class="shell"
-    aria-label="open a terminal"
+  <Button
+    variant="ghost"
+    size="sm"
+    icon="terminal"
+    label="open a terminal"
     title="open a terminal{session ? ` in ${session.workspace}` : ''}"
     onclick={() => onopen?.({ kind: 'terminal' })}
-  >
-    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-      <path
-        d="M3 4.5l3.5 3.5L3 11.5M8 12h5"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.5"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      />
-    </svg>
-  </button>
+  />
 {/snippet}
 
 <style>
@@ -2507,67 +2417,54 @@
     flex-direction: column;
     background: var(--surface);
   }
+  /* The back glyph's ink meets the page's 12px edge, its word stands 8px
+     from it and the title 16px on. */
   .extensions-page header {
     display: flex;
     align-items: center;
-    gap: 16px;
-    padding: 12px;
+    gap: var(--space-2);
+    padding: var(--space-5);
+  }
+  .extensions-page header > :global(.btn:first-child) {
+    margin-inline-start: calc(-1 * var(--inset) - 5.1px);
+  }
+  .extensions-page header > :global(.btn:first-child > .icon) {
+    margin-inline-end: -3.68px;
   }
   .extensions-page h1 {
     margin: 0;
     font-size: var(--type-xl);
     font-weight: var(--weight-strong);
   }
-  .extensions-page header button {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 8px;
-    border: 0;
-    border-radius: 7px;
-    background: var(--well);
-    color: var(--text);
-    font: inherit;
-    cursor: pointer;
-  }
   .agents-page {
     padding-top: env(safe-area-inset-top);
     padding-bottom: env(safe-area-inset-bottom);
   }
-  .agents-page .bar button.back {
-    display: grid;
-    place-items: center;
-    padding: 0;
-    background: none;
-    color: var(--muted);
-    border-radius: 10px;
-  }
 
-  /* The chat reads a size up from the rest of the canvas; everything in it,
-     text and the spacing around it, scales together. */
   .chat {
     position: relative;
     display: flex;
     flex: 1;
     flex-direction: column;
     min-height: 0;
-    zoom: 1.15;
   }
+  /* The drop zone: the chat veiled, ringed in the accent. */
   .file-drop {
     position: absolute;
     z-index: 30;
-    inset: 8px;
+    inset: var(--space-4);
     display: flex;
     align-items: center;
     justify-content: center;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--space-3);
     padding: 18px;
     color: var(--accent);
+    font-weight: var(--weight-medium);
     text-align: center;
-    background: color-mix(in oklab, var(--surface) 94%, transparent);
-    border: 2px dashed var(--accent);
-    border-radius: 16px;
+    background: color-mix(in oklab, var(--surface) 88%, transparent);
+    border-radius: var(--r-xl);
+    box-shadow: inset 0 0 0 2px var(--accent);
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
@@ -2577,24 +2474,19 @@
   }
   .file-drop small {
     color: var(--muted);
+    font-weight: var(--weight-regular);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .chat:global(.file-dragging) .file-drop {
     opacity: 1;
     visibility: visible;
   }
-  /* On a phone the chat is the whole screen: no scaling, the reading size
-     set outright, and the room at the sides given back to the text. */
-  .chat.inline {
-    position: relative;
-    zoom: 1;
-  }
-  /* The thread ends clear of the floating composer and handle. */
+  /* On a phone the chat is the whole screen, and the room at the sides is
+     given back to the text. The thread ends clear of the floating composer
+     and handle. */
   .inline .thread {
-    gap: 12px;
-    padding: 14px 16px calc(var(--dock, 0px) + 16px);
-    font-size: calc(var(--type-xl) * var(--canvas-scale));
-    line-height: 1.55;
+    gap: var(--space-5);
+    padding: 14px var(--space-6) calc(var(--dock, 0px) + 16px);
   }
   /* Nothing floats over the top of the full-screen chat; the thread starts near it. */
   .full .thread {
@@ -2603,26 +2495,6 @@
   .full.inline .latest {
     margin-bottom: 10px;
   }
-  /* As the menu icons beside it (MenuButton's .icon). */
-  .shell {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    height: 28px;
-    padding: 0 7px;
-    color: var(--muted);
-    background: none;
-    border: 0;
-    border-radius: 8px;
-    cursor: pointer;
-    transition:
-      background-color 120ms ease,
-      color 120ms ease;
-  }
-  .shell:hover {
-    color: var(--text);
-    background: var(--hover);
-  }
   /* The phone's chat says which session it is and leads back to the list. */
   .bar {
     position: relative;
@@ -2630,45 +2502,42 @@
     display: flex;
     flex: none;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-3);
     height: 46px;
-    padding: 0 10px 0 4px;
-    box-shadow: 0 1px 0 color-mix(in oklab, var(--text) 7%, transparent);
+    padding: 0 var(--space-6);
+    box-shadow: 0 1px 0 var(--line);
+  }
+  /* The bar's glyphs keep the thread's 16px inset by their ink: the back
+     chevron's ink starts 5.1px into its 16px icon, the menu's dots end 3px
+     before theirs, and each button pads its icon by half its spare height. */
+  .bar > :global(.back) {
+    margin-inline-start: calc(8px - var(--h-md) / 2 - 5.1px);
+  }
+  .bar:not(:has(.top-tools > *)) > :global(.menu) {
+    margin-inline-end: calc(8px - var(--h-sm) / 2 - 3px);
   }
   .bar h1 {
     flex: 1;
     min-width: 0;
-    margin: 0 0 0 6px;
+    margin: 0;
     overflow: hidden;
     font-size: calc(var(--type-xl) * var(--ui-scale));
     font-weight: var(--weight-strong);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  .back + h1 {
-    margin-left: 0;
-  }
-  .back {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    color: var(--muted);
-    background: none;
-    border: 0;
-    border-radius: 10px;
-    cursor: pointer;
-  }
-  .back:active {
-    background: var(--hover);
+  /* The title stands 16px from the back chevron's ink. */
+  .bar > h1:not(:first-child) {
+    margin-inline-start: calc(12.4px - var(--h-md) / 2);
   }
   .top-tools {
     display: flex;
     flex: none;
     align-items: center;
-    gap: 5px;
+    gap: var(--space-2);
+  }
+  .top-tools:not(:has(> *)) {
+    display: none;
   }
   .inline .dock {
     position: absolute;
@@ -2688,24 +2557,29 @@
   .quick {
     display: flex;
     justify-content: flex-end;
-    gap: 8px;
-    padding: 6px 2px 8px;
+    gap: var(--space-4);
+    padding: var(--space-3) var(--space-1) var(--space-4);
   }
   .quick button {
     min-width: 72px;
-    height: 40px;
+    height: var(--h-lg);
     padding: 0 20px;
     color: var(--text);
     font: inherit;
     font-size: calc(var(--type-xl) * var(--ui-scale));
-    background: var(--bubble);
+    background: var(--tint);
     border: 0;
-    border-radius: 20px;
-    box-shadow: 0 1px 2px color-mix(in oklab, var(--shade) 8%, transparent);
+    border-radius: var(--r-full);
+    box-shadow: var(--rise);
     cursor: pointer;
+    transition: transform var(--dur-quick) var(--ease-out);
   }
-  .quick button:active {
-    background: color-mix(in oklab, var(--bubble), var(--text) 8%);
+  .quick button:active:not(:disabled) {
+    transform: var(--press);
+  }
+  .quick button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
   .dock:has(:global(.composer:focus-within)) .quick {
     display: none;
@@ -2715,29 +2589,30 @@
   .latest {
     position: absolute;
     bottom: 100%;
-    margin-bottom: 8px;
+    margin-bottom: var(--space-4);
     left: 50%;
     z-index: 2;
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 6px 13px 6px 10px;
+    /* The arrow's ink sits 3.5px inside its icon: 12px of ink inset on
+       both ends, 8px from the arrow to the words. */
+    gap: 4.5px;
+    height: var(--h-md);
+    padding: 0 12px 0 8.5px;
     color: var(--text);
     font: inherit;
-    font-size: calc(var(--type-md) * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-medium);
     white-space: nowrap;
-    background: var(--field);
+    background: var(--raised);
     border: 0;
-    border-radius: 999px;
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.1);
+    border-radius: var(--r-full);
+    box-shadow: var(--float);
     cursor: pointer;
     transform: translateX(-50%);
   }
   .latest:hover {
-    background: color-mix(in oklab, var(--field), var(--text) 6%);
-  }
-  .latest svg {
-    color: var(--accent);
+    background: color-mix(in oklab, var(--raised), var(--text) 4%);
   }
   /* Until the first page is in and scrolled to its end, the thread stays
      unseen and the skeleton holds its place, so it never shows its top and
@@ -2761,20 +2636,20 @@
     display: flex;
     flex-direction: column;
     justify-content: flex-end;
-    gap: 12px;
+    gap: var(--space-5);
     max-width: 720px;
     margin: 0 auto;
-    padding: 18px 20px 24px;
+    padding: 20px var(--space-7) var(--space-7);
     overflow: hidden;
     pointer-events: none;
   }
   .inline .skeleton {
-    padding: 12px 16px calc(var(--dock, 0px) + 32px);
+    padding: 12px var(--space-6) calc(var(--dock, 0px) + 32px);
   }
   .skeleton > * {
     flex: none;
-    border-radius: 8px;
-    background: var(--well);
+    border-radius: var(--r-md);
+    background: var(--field);
     animation: pulse 1.6s ease-in-out infinite;
   }
   .skeleton .work {
@@ -2786,8 +2661,8 @@
     align-self: flex-end;
     width: 64%;
     height: 72px;
-    border-radius: 16px 16px 2px 16px;
-    background: var(--bubble);
+    border-radius: 18px 18px 6px 18px;
+    background: var(--tint);
   }
   .skeleton .line {
     height: 14px;
@@ -2827,14 +2702,15 @@
   .scroller.following {
     scrollbar-width: none;
   }
+  /* The chat's reading size; what the thread holds sizes from it. */
   .thread {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: var(--space-6);
     max-width: 720px;
     margin: 0 auto;
-    padding: 18px 20px 24px;
-    font-size: calc(var(--type-lg) * var(--canvas-scale));
+    padding: 20px var(--space-7) var(--space-7);
+    font-size: calc(var(--type-xl) * var(--canvas-scale));
     line-height: 1.6;
   }
   .quiet {
@@ -2850,19 +2726,16 @@
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    gap: 3px;
-    margin-top: 6px;
+    gap: var(--space-2);
+    margin-top: var(--space-3);
   }
   .plate {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--space-2);
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
     font-weight: var(--weight-strong);
-  }
-  .plate svg {
-    flex: none;
   }
   .plate .meta {
     font-weight: var(--weight-regular);
@@ -2870,7 +2743,7 @@
   .user-foot {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: var(--space-3);
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
@@ -2879,14 +2752,15 @@
     white-space: nowrap;
   }
   .stamp {
-    color: var(--faint);
+    color: var(--muted);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
   .you {
     color: var(--you);
   }
-  .plate .subagent {
+  .plate .subagent,
+  .plate :global(.icon.subagent) {
     color: var(--subagent);
   }
   .plate .other-agent {
@@ -2900,90 +2774,81 @@
     justify-content: flex-start;
   }
   .user.incoming .bubble {
-    border-radius: 16px 16px 16px 2px;
+    border-radius: 18px 18px 18px 6px;
   }
   .user.subagent {
     --bubble-accent: var(--subagent);
   }
   .user.subagent .bubble {
-    background: var(--bubble-subagent);
-    border: 1px solid color-mix(in oklab, var(--subagent) 34%, transparent);
+    background: color-mix(in oklab, var(--field), var(--subagent) 14%);
   }
   .user.other-agent {
     --bubble-accent: var(--peer);
   }
   .user.other-agent .bubble {
-    background: var(--bubble-agent);
-    border: 1px dashed color-mix(in oklab, var(--peer) 34%, transparent);
+    background: color-mix(in oklab, var(--field), var(--peer) 14%);
   }
   .agent {
     display: block;
     margin-bottom: 2px;
     color: var(--agent);
   }
+  /* The turn's foot: the face, what changed, when, and its actions. */
   .end {
     display: flex;
-    align-items: baseline;
-    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-4);
+    min-height: 24px;
     margin: -4px 0 4px;
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .end .face {
     color: var(--agent);
-    font-size: calc(var(--type-md) * var(--canvas-scale));
+    font-size: calc(var(--type-lg) * var(--canvas-scale));
   }
   .review {
-    padding: 1px 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    height: 22px;
+    padding: 0 var(--space-4);
     color: var(--text);
     font: inherit;
-    background: var(--well);
+    font-variant-numeric: tabular-nums;
+    background: var(--field);
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-sm);
     cursor: pointer;
-    transition: background-color 120ms ease;
+    transition: background-color var(--dur-quick) ease;
   }
-  .review:hover {
-    background: var(--selected);
+  .review:hover,
+  .review[aria-expanded='true'] {
+    background: color-mix(in oklab, var(--field), var(--text) 6%);
   }
   .review .added {
-    color: var(--added);
+    color: var(--success);
   }
   .review .removed {
     color: var(--danger);
   }
-  .act {
-    display: grid;
-    place-items: center;
+  /* The actions are one group: its buttons abut, so their glyphs stand
+     12px apart, and the group keeps 16px from the words. They show while the
+     foot is pointed at or focused. */
+  .end .actions {
+    display: inline-flex;
     align-self: center;
-    width: 22px;
-    height: 20px;
-    padding: 0;
-    color: var(--muted);
-    background: none;
-    border: 0;
-    border-radius: 5px;
-    cursor: pointer;
+    margin-inline-start: 2px;
     opacity: 0;
-    transition:
-      opacity 120ms ease,
-      color 120ms ease,
-      background-color 120ms ease;
+    transition: opacity var(--dur-quick) ease;
   }
-  .end.hot .act,
-  .end:hover .act,
-  .end:focus-within .act,
-  .act:focus-visible {
+  .end:is(.hot, :hover, :focus-within) .actions {
     opacity: 1;
   }
-  .act:hover {
-    color: var(--text);
-    background: var(--hover);
-  }
-  /* No pointer to hover with: the actions stay, quietly. */
   @media (hover: none) {
-    .act {
-      opacity: 0.6;
+    .end .actions {
+      opacity: 1;
     }
   }
   /* The phone's diff client covers the whole chat, its header and composer too. */
@@ -3013,24 +2878,16 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  .review-sheet header button {
-    padding: 6px 12px;
-    color: var(--text);
-    font: inherit;
-    background: var(--well);
-    border: 0;
-    border-radius: 8px;
-    cursor: pointer;
-  }
   .inline-terminal,
   .inline-artifact {
     display: flex;
     flex-direction: column;
     height: min(45vh, 360px);
-    margin: 0 0 8px;
+    margin: 0 0 var(--space-4);
     overflow: hidden;
     background: var(--well);
-    border-radius: 12px;
+    border-radius: var(--r-lg);
+    box-shadow: var(--sunk);
   }
   /* An artifact takes the height of its page, up to most of the screen. */
   .inline-artifact {
@@ -3043,11 +2900,12 @@
     flex: none;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    padding: 6px 8px 6px 12px;
+    gap: var(--space-4);
+    height: 34px;
+    padding: 0 var(--space-2) 0 var(--space-5);
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
-    background: var(--title-bar);
+    box-shadow: 0 1px 0 var(--line);
   }
   .inline-terminal header span,
   .inline-artifact header span {
@@ -3059,28 +2917,13 @@
   .inline-terminal header span {
     font-family: var(--mono);
   }
-  .inline-terminal header button,
-  .inline-artifact header button {
-    padding: 2px 8px;
-    color: var(--muted);
-    font: inherit;
-    background: none;
-    border: 0;
-    border-radius: 6px;
-    cursor: pointer;
-  }
-  .inline-terminal header button:hover,
-  .inline-artifact header button:hover {
-    color: var(--text);
-    background: var(--hover);
-  }
   .bubble {
-    max-width: 85%;
-    padding: 8px 13px;
+    max-width: min(80%, 60ch);
+    padding: 8px 14px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    background: var(--bubble);
-    border-radius: 16px 16px 2px 16px;
+    background: var(--tint);
+    border-radius: 18px 18px 6px 18px;
   }
   .bubble > * {
     margin: 0;
@@ -3097,7 +2940,7 @@
   .bubble pre {
     overflow-x: auto;
     font-family: var(--mono);
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    font-size: 0.85em;
     white-space: pre;
   }
   .bubble.unseen,
@@ -3110,31 +2953,48 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
-    gap: 6px;
+    gap: var(--space-3);
     max-width: 85%;
     margin: 0;
     padding: 0;
     list-style: none;
   }
+  /* Each file is an attachment: a lifted chip with its kind and size. */
   .attached-files li {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: var(--space-4);
     min-width: 0;
-    max-width: 100%;
-    padding: 7px 10px;
-    background: var(--surface);
-    border: 1px solid color-mix(in oklab, var(--muted) 15%, transparent);
-    border-radius: 9px;
+    max-width: 240px;
+    height: 44px;
+    padding: 4px var(--space-5) 4px 4px;
+    line-height: 1.3;
+    background: var(--raised);
+    border-radius: var(--r-md);
+    box-shadow: var(--rise);
   }
-  .attached-files svg {
+  .attached-files .thumb {
+    display: grid;
     flex: none;
-    color: var(--accent);
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    color: var(--muted);
+    background: var(--field);
+    border-radius: var(--r-sm);
+  }
+  .attached-files .thumb :global(.icon) {
+    --icon: 18px;
+  }
+  .attached-files .body {
+    display: grid;
+    min-width: 0;
   }
   .attachment-name {
     display: flex;
     min-width: 0;
     font-size: calc(var(--type-sm) * var(--canvas-scale));
+    font-weight: var(--weight-medium);
   }
   .attachment-name > :first-child {
     overflow: hidden;
@@ -3167,24 +3027,19 @@
     height: auto;
     max-height: 160px;
     object-fit: cover;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
   }
   .failed .bubble {
-    box-shadow: inset 0 0 0 1px
-      color-mix(in oklab, var(--danger) 50%, transparent);
+    box-shadow: inset 0 0 0 1.5px var(--danger);
   }
   .problem {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-3);
     color: var(--danger);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
-  }
-  .problem button {
-    padding: 0 2px;
-    color: var(--text);
-    font: inherit;
-    text-decoration: underline;
-    background: none;
-    border: 0;
-    cursor: pointer;
   }
   .note {
     margin: 0;
@@ -3197,20 +3052,59 @@
     white-space: normal;
   }
   details.job-note {
-    color: var(--faint);
+    color: var(--muted);
     font-size: calc(var(--type-xs) * var(--canvas-scale));
   }
+  /* A folded note is a folded line like a trace's: the same chevron, the
+     same 8px from its ink to the words, the same size and wash, so every
+     folded row's words start in one column. */
   details.note summary {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-4);
+    width: fit-content;
+    max-width: calc(100% + 12px);
+    margin-inline: -6px;
+    padding: 3px 6px;
+    font-size: calc(var(--type-md) * var(--canvas-scale));
+    line-height: 1.45;
+    list-style: none;
+    border-radius: var(--r-sm);
+    cursor: pointer;
+    transition:
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
+  }
+  details.note summary::-webkit-details-marker {
+    display: none;
+  }
+  details.note summary:hover {
+    color: var(--text);
+    background: var(--hover);
+  }
+  details.note summary > span {
+    min-width: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-    cursor: pointer;
+  }
+  details.note :global(.chev) {
+    align-self: center;
+    margin-inline-end: -4.27px;
+    translate: 0 0.075em;
+    transition:
+      transform var(--dur-base) var(--ease-out),
+      margin var(--dur-base) var(--ease-out);
+  }
+  details.note[open] > summary :global(.chev) {
+    margin-inline-end: -2.64px;
+    transform: rotate(90deg);
   }
   details.note p {
     max-height: 40vh;
-    margin: 4px 0 0;
+    margin: var(--space-2) 0 0 calc(14px - 2.64px + var(--space-4));
     overflow: auto;
-    color: var(--faint);
+    color: var(--muted);
     white-space: pre-wrap;
   }
   .failure {
@@ -3291,13 +3185,14 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
+  /* Notices above the composer, as a neutral alert. */
   .moved,
   .moving {
-    margin-bottom: 8px;
-    padding: 8px 12px;
+    margin-bottom: var(--space-4);
+    padding: 10px 12px;
     font-size: calc(var(--type-md) * var(--canvas-scale));
-    background: var(--well);
-    border-radius: 12px;
+    background: var(--field);
+    border-radius: var(--r-lg);
   }
   .moved p {
     margin: 0;
@@ -3317,8 +3212,9 @@
   }
   .moving {
     display: flex;
-    align-items: baseline;
-    gap: 10px;
+    align-items: center;
+    gap: var(--space-5);
+    padding-block: 4px;
     color: var(--muted);
   }
   .moving > span {
@@ -3331,19 +3227,11 @@
   .moving .faint {
     color: var(--faint);
   }
-  .moving button {
-    padding: 0;
-    color: var(--accent);
-    font: inherit;
-    background: none;
-    border: 0;
-    cursor: pointer;
-  }
   .answer {
-    margin-bottom: 8px;
-    padding: 8px 12px 10px;
-    background: var(--well);
-    border-radius: 12px;
+    margin-bottom: var(--space-4);
+    padding: 4px 4px 10px 12px;
+    background: var(--field);
+    border-radius: var(--r-lg);
   }
   .answer header {
     display: flex;
@@ -3353,17 +3241,9 @@
     font-family: var(--mono);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
-  .answer header button {
-    padding: 0 4px;
-    color: var(--faint);
-    font-size: calc(var(--type-xl) * var(--canvas-scale));
-    background: none;
-    border: 0;
-    cursor: pointer;
-  }
   .answer pre {
     max-height: 220px;
-    margin: 6px 0 0;
+    margin: 2px 8px 0 0;
     overflow: auto;
     overscroll-behavior: contain;
     font-family: var(--mono);
@@ -3382,6 +3262,6 @@
     width: 100%;
     max-width: 720px;
     margin: 0 auto;
-    padding: 0 14px 14px;
+    padding: 0 var(--space-5) var(--space-5);
   }
 </style>

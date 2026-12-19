@@ -406,13 +406,12 @@
   .group-head {
     display: flex;
     align-items: baseline;
-    gap: 6px;
-    padding: 7px 10px 3px;
-    color: color-mix(in oklab, var(--text) 65%, var(--muted));
+    gap: var(--space-3);
+    padding: var(--space-4) var(--space-4) var(--space-2);
+    color: var(--muted);
     font-size: calc(var(--type-xs) * var(--ui-scale));
-    font-weight: var(--weight-strong);
+    font-weight: var(--weight-medium);
     line-height: 1.2;
-    letter-spacing: -0.01em;
   }
   .group-head .count {
     color: var(--muted);
@@ -426,51 +425,50 @@
     flex: 1;
     align-self: center;
     height: 1px;
-    background: color-mix(in oklab, var(--text) 12%, transparent);
+    background: var(--line);
   }
   .row {
     position: relative;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    gap: 10px;
+    gap: var(--space-5);
     width: 100%;
-    padding: 9px 10px;
+    min-height: var(--h-md);
+    padding: 6px var(--space-4);
     color: var(--text);
     font: inherit;
-    text-align: left;
+    text-align: start;
     background: none;
     border: 0;
-    border-radius: 8px;
+    border-radius: var(--r-md);
     cursor: pointer;
+    transition:
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
   }
   .row:hover,
   .row.highlighted {
     background: var(--hover);
   }
-  .row.selected {
-    background: color-mix(in oklab, var(--accent) 15%, transparent);
+  .row:focus-visible {
+    outline: var(--ring);
+    outline-offset: -2px;
   }
-  .row.selected::before {
-    content: '';
-    position: absolute;
-    top: 6px;
-    bottom: 6px;
-    left: 2px;
-    width: 2.5px;
-    background: var(--accent);
-    border-radius: 2px;
+  .row.selected {
+    color: var(--accent);
+    background: var(--accent-soft);
   }
   .name {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: var(--space-3);
     min-width: 0;
     font-family: var(--sans);
     font-size: calc(var(--type-md) * var(--ui-scale));
   }
   .row.selected .id {
-    font-weight: var(--weight-strong);
+    font-weight: var(--weight-medium);
   }
   .id {
     overflow: hidden;
@@ -488,8 +486,8 @@
     padding: 1px 5px;
     font-family: var(--sans);
     font-size: calc(var(--type-2xs) * var(--ui-scale));
-    font-weight: var(--weight-strong);
-    border-radius: 4px;
+    font-weight: var(--weight-medium);
+    border-radius: var(--r-xs);
   }
   .tag.unknown {
     color: var(--muted);
@@ -503,7 +501,7 @@
   }
   .tag.blue {
     color: var(--accent);
-    background: color-mix(in oklab, var(--accent) 14%, transparent);
+    background: var(--accent-soft);
   }
   .tag.current {
     color: var(--muted);
@@ -530,8 +528,8 @@
   .spinner {
     width: 16px;
     height: 16px;
-    border: 1.8px solid color-mix(in oklab, var(--text) 16%, transparent);
-    border-top-color: var(--accent);
+    border: 1.75px solid color-mix(in oklab, currentColor 22%, transparent);
+    border-top-color: currentColor;
     border-radius: 50%;
     animation: spin 680ms linear infinite;
   }
@@ -547,8 +545,8 @@
   }
   .empty {
     margin: 0;
-    padding: 14px 10px;
-    color: var(--faint);
+    padding: var(--space-8);
+    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
     text-align: center;
   }

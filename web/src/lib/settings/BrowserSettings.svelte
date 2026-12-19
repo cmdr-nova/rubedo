@@ -1,6 +1,14 @@
 <script lang="ts">
+  import type { Attachment } from 'svelte/attachments';
   import SettingsPanel from './SettingsPanel.svelte';
   import SettingsPane from './SettingsPane.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Combobox from '../ui/parts/Combobox.svelte';
+  import Field from '../ui/parts/Field.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Input from '../ui/parts/Input.svelte';
+  import Segmented from '../ui/parts/Segmented.svelte';
+  import Switch from '../ui/parts/Switch.svelte';
   import { copyText } from '../api';
   import { notifications } from '../sessions/notifications.svelte';
   import {
@@ -19,8 +27,14 @@
     type Palette,
     type Theme,
   } from '../ui/prefs.svelte';
-  import { SIZE_MAX, SIZE_MIN, TEXT_DEFAULTS } from '../ui/type';
+  import { SIZE_MAX, SIZE_MIN, TEXT_DEFAULTS } from '../ui/foundation/type';
 
+  import {
+    fontLibrary,
+    type CatalogFamily,
+    type Family,
+    type FontCategory,
+  } from '../ui/foundation/font-library.svelte';
   import { chatName } from './chat-name.svelte';
   let draftName = $state<string | null>(null);
   let editETag = '';
@@ -52,8 +66,30 @@
   };
   const keptBoardCounts = Array.from(
     { length: KEPT_BOARDS_MAX - KEPT_BOARDS_MIN + 1 },
-    (_, i) => KEPT_BOARDS_MIN + i,
+    (_, i) => ({
+      value: String(KEPT_BOARDS_MIN + i),
+      label: String(KEPT_BOARDS_MIN + i),
+    }),
   );
+  const modelNameOptions = MODEL_NAMES.map((names) => ({
+    value: names,
+    label: namesExample[names],
+  }));
+  /** The switches that each flip one browser preference. */
+  type Flag =
+    | 'animateFaces'
+    | 'blinkCursor'
+    | 'dots'
+    | 'tiledBoards'
+    | 'focusOnHover'
+    | 'canvasOnPhone'
+    | 'sidebarRight'
+    | 'deskLeft'
+    | 'collapseTraces'
+    | 'showHonchoRecall'
+    | 'compactBars'
+    | 'compactComposer'
+    | 'closeNotes';
   type Colour =
     'accent' | 'background' | 'foreground' | 'added' | 'danger' | 'you';
   const fields: {
@@ -83,53 +119,372 @@
     if (/^#[0-9a-f]{6}$/i.test(hex)) set({ [key]: hex.toLowerCase() });
   }
 
-  const fontFields = [
+  type FontKey = 'ui' | 'code';
+  /** A row in a font list: a family to pick, one from the catalogue to add, or the row that asks the browser for installed families. */
+  type FontRow =
+    | { kind: 'font'; value: string; label: string; added?: boolean }
+    | { kind: 'catalog'; family: CatalogFamily }
+    | { kind: 'list' }
+    | { kind: 'more' };
+
+  const fontFields: {
+    key: FontKey;
+    label: string;
+    sample: string;
+    /** The catalogue category this field searches, if only one fits. */
+    category?: FontCategory;
+    /** Families that suit albedo but can't ship with it; `value` is what the field takes. */
+    suggested: { label: string; value: string }[];
+  }[] = [
     {
       key: 'ui',
       label: 'interface',
-      placeholder: 'system',
-      sample: 'albedo is thinking about your board',
+      sample: 'Rag Quiz 0123 · ffi &',
+      suggested: [
+        { label: 'Inter', value: 'Inter' },
+        { label: 'Hanken Grotesk', value: 'Hanken Grotesk' },
+        { label: 'IBM Plex Sans', value: 'IBM Plex Sans' },
+        {
+          label: 'Atkinson Hyperlegible Next',
+          value: 'Atkinson Hyperlegible Next',
+        },
+        { label: 'Geist', value: 'Geist' },
+        { label: 'system', value: 'system-ui' },
+      ],
     },
     {
       key: 'code',
       label: 'code',
-      placeholder: 'system monospace',
-      sample: 'const tie = pick(x, y) // 0O 1lI',
+      sample: '0O 1lI {}[] => != // ~/albedo',
+      category: 'monospace',
+      suggested: [
+        { label: 'JetBrains Mono', value: 'JetBrains Mono' },
+        { label: 'IBM Plex Mono', value: 'IBM Plex Mono' },
+        { label: 'Commit Mono', value: 'Commit Mono' },
+        { label: 'Iosevka', value: 'Iosevka' },
+        { label: 'Geist Mono', value: 'Geist Mono' },
+        { label: 'Paper Mono', value: 'Paper Mono' },
+        { label: 'JuliaMono', value: 'JuliaMono' },
+        { label: 'Berkeley Mono', value: 'Berkeley Mono' },
+        { label: 'SF Mono / Menlo', value: 'SF Mono, Menlo' },
+      ],
     },
-  ] as const;
-
-  // Suggestions for the font fields: a few common families, and, where the
-  // browser lets a page ask (Chromium, with permission), the families
-  // actually installed.
-  const COMMON_FONTS = [
-    'Inter',
-    'SF Pro Text',
-    'Helvetica Neue',
-    'Comic Sans MS',
-    'Iosevka',
-    'JetBrains Mono',
-    'Fira Code',
-    'SF Mono',
-    'Menlo',
-    'Berkeley Mono',
-    'Paper Mono',
   ];
-  let installed = $state<string[]>(COMMON_FONTS);
+  const canListFonts = 'queryLocalFonts' in window;
+  /** Families installed here, once the person has asked the browser for them. */
+  let installed = $state<string[] | null>(null);
+  let listing = $state(false);
+  let fontQuery = $state<Record<FontKey, string>>({ ui: '', code: '' });
+  /** Whether the person opened 'more fonts' for a field; nothing asks Bunny Fonts before that or a typed search. */
+  let browsing = $state<Record<FontKey, boolean>>({ ui: false, code: false });
+  /** The catalogue's answer for each field's query, or null while it is asked. */
+  let catalog = $state<Record<FontKey, CatalogFamily[] | null>>({
+    ui: [],
+    code: [],
+  });
+  /** Why the last catalogue search failed, per field. */
+  let catalogError = $state<Record<FontKey, string>>({ ui: '', code: '' });
+
+  // Ask the catalogue for what is typed, a moment after typing stops.
+  for (const field of fontFields)
+    $effect(() => {
+      const query = fontQuery[field.key].trim();
+      if (!query && !browsing[field.key]) {
+        catalog[field.key] = [];
+        return;
+      }
+      const request = new AbortController();
+      catalog[field.key] = null;
+      catalogError[field.key] = '';
+      const timer = setTimeout(async () => {
+        try {
+          const found = await fontLibrary.search(query, {
+            category: field.category,
+            signal: request.signal,
+          });
+          if (!request.signal.aborted) catalog[field.key] = found.slice(0, 30);
+        } catch (error) {
+          if (request.signal.aborted) return;
+          catalog[field.key] = [];
+          catalogError[field.key] =
+            error instanceof Error ? error.message : String(error);
+        }
+      }, 200);
+      return () => {
+        clearTimeout(timer);
+        request.abort();
+      };
+    });
 
   async function findFonts() {
+    listing = true;
     try {
       const fonts: { family: string }[] = await (
         window as unknown as {
           queryLocalFonts: () => Promise<{ family: string }[]>;
         }
       ).queryLocalFonts();
-      installed = [
-        ...new Set([...COMMON_FONTS, ...fonts.map((font) => font.family)]),
-      ].sort((a, b) => a.localeCompare(b));
-      say(`found ${installed.length} font families`);
+      installed = [...new Set(fonts.map((font) => font.family))].sort((a, b) =>
+        a.localeCompare(b),
+      );
     } catch {
+      installed = null;
       say("couldn't list fonts installed on this device");
+    } finally {
+      listing = false;
     }
+  }
+
+  // A family is here when text set in it measures differently from text set
+  // in each generic face; document.fonts.check says yes to unknown names.
+  const probe = document.createElement('canvas').getContext('2d');
+  const presence = new Map<string, boolean>();
+  function installedHere(value: string): boolean {
+    return value.split(',').some((part) => {
+      const name = part.trim().replace(/^["']|["']$/g, '');
+      if (!name || /^(system-ui|ui-|serif|sans-serif|monospace)/i.test(name))
+        return true;
+      if (presence.has(name)) return presence.get(name)!;
+      let found = true;
+      if (probe) {
+        const width = (font: string) => {
+          probe.font = font;
+          return probe.measureText('mmmmmmmmmmlli 0O1I {}').width;
+        };
+        found = ['monospace', 'serif', 'sans-serif'].some(
+          (generic) =>
+            width(`72px "${name}", ${generic}`) !== width(`72px ${generic}`),
+        );
+      }
+      presence.set(name, found);
+      return found;
+    });
+  }
+
+  function fontGroups(field: (typeof fontFields)[number]) {
+    const { key, category } = field;
+    const query = fontQuery[key].trim().toLowerCase();
+    const browse = browsing[key];
+    const matches = (label: string) =>
+      !query || label.toLowerCase().includes(query);
+    const fits = (family: Family) =>
+      category ? family.category === category : family.category !== 'monospace';
+    const font = (label: string, value: string, added = false): FontRow => ({
+      kind: 'font',
+      label,
+      value,
+      added,
+    });
+    const current = prefs.fonts[key];
+    const fallbackName = fontLibrary.defaults[key];
+    const ours = new Set(
+      [...fontLibrary.shipped, ...fontLibrary.added].map((family) =>
+        family.family.toLowerCase(),
+      ),
+    );
+    const found = catalog[key];
+    return [
+      {
+        id: 'current',
+        label: 'in use',
+        items: query
+          ? []
+          : [
+              font(
+                current ||
+                  (fallbackName ? `default · ${fallbackName}` : 'default'),
+                current,
+              ),
+            ],
+      },
+      {
+        id: 'shipped',
+        label: 'shipped with albedo',
+        items: fontLibrary.shipped
+          .filter((family) => fits(family) && matches(family.family))
+          .map((family) => font(family.family, family.family)),
+      },
+      {
+        id: 'added',
+        label: 'added to albedo',
+        items: fontLibrary.added
+          .filter((family) => fits(family) && matches(family.family))
+          .map((family) => font(family.family, family.family, true)),
+      },
+      {
+        id: 'suggested',
+        label: 'suggested',
+        items: field.suggested
+          .filter(
+            (family) =>
+              matches(family.label) && !ours.has(family.value.toLowerCase()),
+          )
+          .map((family) => font(family.label, family.value)),
+      },
+      ...(canListFonts
+        ? [
+            {
+              id: 'local',
+              label: 'on this computer',
+              items: installed
+                ? installed
+                    .filter(matches)
+                    .slice(0, 200)
+                    .map((family) => font(family, family))
+                : listing
+                  ? []
+                  : [{ kind: 'list' } as FontRow],
+              loading: listing ? 'asking the browser…' : undefined,
+              note:
+                installed && !installed.length
+                  ? 'the browser listed no fonts'
+                  : undefined,
+            },
+          ]
+        : []),
+      {
+        id: 'catalog',
+        label: 'more fonts',
+        items:
+          !query && !browse
+            ? [{ kind: 'more' } as FontRow]
+            : (found ?? [])
+                .filter((family) => !ours.has(family.family.toLowerCase()))
+                .map((family): FontRow => ({ kind: 'catalog', family })),
+        loading: found ? undefined : 'searching Bunny Fonts…',
+        note: !found
+          ? undefined
+          : catalogError[key] ||
+            (query && !found.length
+              ? 'nothing on Bunny Fonts by that name'
+              : undefined),
+      },
+    ];
+  }
+
+  /** Families albedo serves itself; their faces are declared, so they draw without a probe. */
+  function served(value: string): boolean {
+    const name = value.toLowerCase();
+    return [...fontLibrary.shipped, ...fontLibrary.added].some(
+      (family) => family.family.toLowerCase() === name,
+    );
+  }
+
+  // Bumps whenever the browser finishes loading faces, so rows redraw.
+  let faces = $state(0);
+  $effect(() => {
+    const loaded = () => faces++;
+    document.fonts.addEventListener('loadingdone', loaded);
+    return () => document.fonts.removeEventListener('loadingdone', loaded);
+  });
+  const asked = new Set<string>();
+
+  /** The family a row draws in, if it has one. */
+  function rowFamily(row: FontRow): string {
+    return row.kind === 'font'
+      ? row.value
+      : row.kind === 'catalog'
+        ? row.family.family
+        : '';
+  }
+
+  /** Whether a row can be drawn in its own face yet, and if not, why. */
+  function fontState(row: FontRow): { ready: boolean; note: string } {
+    void faces;
+    if (row.kind === 'catalog') {
+      const state = fontLibrary.previewing[row.family.family];
+      if (state === 'ready') return { ready: true, note: '' };
+      if (state === 'error')
+        return { ready: false, note: "couldn't load a preview" };
+      return { ready: false, note: 'loading…' };
+    }
+    if (row.kind !== 'font' || !row.value) return { ready: true, note: '' };
+    if (served(row.value)) {
+      const face = `16px "${row.value}"`;
+      if (document.fonts.check(face)) return { ready: true, note: '' };
+      if (!asked.has(face)) {
+        asked.add(face);
+        void document.fonts.load(face).then(() => faces++);
+      }
+      return { ready: false, note: 'loading…' };
+    }
+    return installedHere(row.value)
+      ? { ready: true, note: '' }
+      : { ready: false, note: 'not on this computer' };
+  }
+
+  function rowFace(key: FontKey, row: FontRow): string {
+    const fallback = FONT_FALLBACK[key];
+    const value = rowFamily(row);
+    if (!value || !fontState(row).ready) return fallback;
+    return fontStack(value, fallback) ?? fallback;
+  }
+
+  /** Where a row's family comes from, for the preview's heading. */
+  function rowSource(row: FontRow): string {
+    if (row.kind === 'catalog') return 'Bunny Fonts';
+    if (row.kind !== 'font') return '';
+    if (!row.value) return "albedo's default";
+    const name = row.value.toLowerCase();
+    const listed = (families: Family[]) =>
+      families.some((family) => family.family.toLowerCase() === name);
+    if (listed(fontLibrary.added)) return 'Bunny Fonts · added';
+    if (listed(fontLibrary.shipped)) return 'shipped with albedo';
+    return installedHere(row.value)
+      ? 'on this computer'
+      : 'not on this computer';
+  }
+
+  /** Previews a catalogue family once its row scrolls into view, so the rows you see differ at a glance. */
+  function previewWhenSeen(family: CatalogFamily): Attachment<HTMLElement> {
+    return (row) => {
+      const seen = new IntersectionObserver((entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        seen.disconnect();
+        if (!fontLibrary.previewing[family.family])
+          fontLibrary.preview($state.snapshot(family));
+      });
+      seen.observe(row);
+      return () => seen.disconnect();
+    };
+  }
+
+  function rowKey(row: FontRow): string {
+    if (row.kind === 'font') return `font:${row.label}:${row.value}`;
+    if (row.kind === 'catalog') return `catalog:${row.family.id}`;
+    return row.kind;
+  }
+
+  /** Picks a family, adds one from the catalogue first, or lists installed families. */
+  function pickFont(key: FontKey, row: FontRow): boolean | void {
+    if (row.kind === 'list') {
+      void findFonts();
+      return false;
+    }
+    if (row.kind === 'more') {
+      browsing[key] = true;
+      return false;
+    }
+    if (row.kind === 'catalog') {
+      const name = row.family.family;
+      void fontLibrary.add($state.snapshot(row.family)).then(
+        () => (prefs.fonts = { ...prefs.fonts, [key]: name }),
+        (error) =>
+          say(
+            `couldn't add ${name}: ${error instanceof Error ? error.message : error}`,
+          ),
+      );
+      return false;
+    }
+    prefs.fonts = { ...prefs.fonts, [key]: row.value };
+  }
+
+  /** A catalogue row's add state, at its end: a percentage, a failure, or nothing yet. */
+  function addNote(row: CatalogFamily): string {
+    const progress = fontLibrary.adding[row.family];
+    if (progress === 'error') return "couldn't add";
+    if (progress !== undefined) return `${Math.round(progress * 100)}%`;
+    return '';
   }
 
   function say(text: string) {
@@ -187,29 +542,71 @@
   }
 </script>
 
+{#snippet toggle(flag: Flag, label: string, help: string)}
+  <div class="row">
+    <Field inline {label} {help}>
+      {#snippet control({ id, describedby })}
+        <Switch
+          {id}
+          aria-describedby={describedby}
+          bind:checked={prefs[flag]}
+        />
+      {/snippet}
+    </Field>
+  </div>
+{/snippet}
+
+{#snippet slider(
+  label: string,
+  value: number,
+  min: number,
+  max: number,
+  unit: string,
+  onchange: (value: number) => void,
+)}
+  <div class="row slider-field">
+    <Field {label}>
+      {#snippet control({ id })}
+        <div class="slider-row">
+          <input
+            {id}
+            class="slider"
+            type="range"
+            {min}
+            {max}
+            {value}
+            style:--v="{((value - min) / (max - min)) * 100}%"
+            aria-label={unit === 'px' ? `${label} size, in pixels` : undefined}
+            oninput={(event) => onchange(Number(event.currentTarget.value))}
+          />
+          <output for={id}>{value}{unit}</output>
+        </div>
+      {/snippet}
+    </Field>
+  </div>
+{/snippet}
+
 <SettingsPane>
   {#if section === 'notifications'}
     <SettingsPanel>
-      <label class="toggle">
-        <span>
-          <span class="label">notify me when work finishes</span>
-          <span class="note" id="notification-help">
-            while this tab is hidden, get system notifications for work that
-            finishes in pinned sessions or sessions on open boards. agent mail
-            alerts its recipient.
-          </span>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label="notify me when work finishes"
-          aria-describedby="notification-help notification-status"
-          checked={notifications.enabled &&
-            notifications.permission === 'granted'}
-          disabled={!notifications.supported || notifications.requesting}
-          onchange={() => notifications.toggle()}
-        />
-      </label>
+      <div class="row">
+        <Field
+          inline
+          label="notify me when work finishes"
+          help="while this tab is hidden, get system notifications for work that finishes in pinned sessions or sessions on open boards. agent mail alerts its recipient."
+        >
+          {#snippet control({ id, describedby })}
+            <Switch
+              {id}
+              aria-describedby="{describedby} notification-status"
+              checked={notifications.enabled &&
+                notifications.permission === 'granted'}
+              disabled={!notifications.supported || notifications.requesting}
+              onchange={() => notifications.toggle()}
+            />
+          {/snippet}
+        </Field>
+      </div>
       <p class="note" id="notification-status" role="status">
         {#if !notifications.supported}system notifications are unavailable in
           this browser. tab counts still work.
@@ -224,611 +621,558 @@
   {/if}
   {#if section === 'appearance'}
     <SettingsPanel>
-      <h3 id="theme-label">theme</h3>
-      <div
-        class="themes"
-        role="radiogroup"
-        aria-labelledby="theme-label"
-        tabindex="-1"
-        onkeydown={(event) =>
-          arrows(
-            event,
-            themes.map((theme) => theme.id),
-            prefs.theme,
-            (id) => (prefs.theme = id),
-          )}
-      >
-        {#each themes as theme (theme.id)}
-          <button
-            role="radio"
-            aria-checked={prefs.theme === theme.id}
-            tabindex={prefs.theme === theme.id ? 0 : -1}
-            onclick={() => (prefs.theme = theme.id)}
-          >
-            <span class="preview" aria-hidden="true">
-              {#each theme.id === 'system' ? (['light', 'dark'] as const) : [theme.id as Mode] as mode (mode)}
-                <span
-                  class="half"
-                  style:--bg={prefs.palettes[mode].background}
-                  style:--ink={prefs.palettes[mode].foreground}
-                  style:--tint={prefs.palettes[mode].accent}
-                  data-mode={mode}
-                >
-                  <span class="window">
-                    <span class="line"></span><span class="line short"></span>
-                  </span>
-                </span>
-              {/each}
-            </span>
-            {theme.label}
-          </button>
-        {/each}
-      </div>
-      {#if prefs.theme === 'system'}<p class="note">
-          currently {prefs.resolved}
-        </p>{/if}
-    </SettingsPanel>
-
-    <SettingsPanel>
-      <div class="heading">
-        <h3 id="colors-label">colours</h3>
+      <div class="group">
+        <h3 id="theme-label">theme</h3>
         <div
-          class="modes"
+          class="themes"
           role="radiogroup"
-          aria-label="Mode to edit"
+          aria-labelledby="theme-label"
           tabindex="-1"
           onkeydown={(event) =>
             arrows(
               event,
-              ['light', 'dark'] as Mode[],
-              editing,
-              (mode) => (editing = mode),
+              themes.map((theme) => theme.id),
+              prefs.theme,
+              (id) => (prefs.theme = id),
             )}
         >
-          {#each ['light', 'dark'] as Mode[] as mode (mode)}
+          {#each themes as theme (theme.id)}
             <button
               role="radio"
-              aria-checked={editing === mode}
-              tabindex={editing === mode ? 0 : -1}
-              onclick={() => (editing = mode)}
+              aria-checked={prefs.theme === theme.id}
+              tabindex={prefs.theme === theme.id ? 0 : -1}
+              onclick={() => (prefs.theme = theme.id)}
             >
-              {mode}
+              <span class="preview" aria-hidden="true">
+                {#each theme.id === 'system' ? (['light', 'dark'] as const) : [theme.id as Mode] as mode (mode)}
+                  <span
+                    class="half"
+                    style:--bg={prefs.palettes[mode].background}
+                    style:--ink={prefs.palettes[mode].foreground}
+                    style:--tint={prefs.palettes[mode].accent}
+                    data-mode={mode}
+                  >
+                    <span class="window">
+                      <span class="line"></span><span class="line short"></span>
+                    </span>
+                  </span>
+                {/each}
+              </span>
+              {theme.label}
             </button>
+          {/each}
+        </div>
+        {#if prefs.theme === 'system'}<p class="note">
+            currently {prefs.resolved}
+          </p>{/if}
+      </div>
+    </SettingsPanel>
+
+    <SettingsPanel>
+      <div class="group">
+        <div class="heading">
+          <h3 id="colors-label">colours</h3>
+          <Segmented
+            size="sm"
+            label="Mode to edit"
+            options={[
+              { value: 'light', label: 'light' },
+              { value: 'dark', label: 'dark' },
+            ]}
+            bind:value={editing}
+          />
+        </div>
+
+        <div class="seasons" aria-label="Seasons">
+          {#each SEASONS as season (season.id)}
+            {@const on =
+              palette.background === season[editing].background &&
+              palette.foreground === season[editing].foreground}
+            <button
+              aria-pressed={on}
+              style:--bg={season[editing].background}
+              style:--ink={season[editing].foreground}
+              style:--tint={season[editing].accent}
+              title="madoromi {season.id}, {season.label}"
+              onclick={() => prefs.season(season.id)}
+            >
+              <span class="kanji">{season.kanji}</span>{season.id}
+            </button>
+          {/each}
+        </div>
+
+        <div class="presets" aria-label="Accent presets">
+          {#each ACCENTS as accent (accent.id)}
+            <button
+              class="preset"
+              aria-pressed={palette.accent === accent[editing]}
+              style:--swatch={accent[editing]}
+              title={accent.label}
+              aria-label="accent {accent.label}"
+              onclick={() => set({ accent: accent[editing] })}
+            ></button>
           {/each}
         </div>
       </div>
 
-      <div class="seasons" aria-label="Seasons">
-        {#each SEASONS as season (season.id)}
-          <button
-            class:on={palette.background === season[editing].background &&
-              palette.foreground === season[editing].foreground}
-            style:--bg={season[editing].background}
-            style:--ink={season[editing].foreground}
-            style:--tint={season[editing].accent}
-            title="madoromi {season.id}, {season.label}"
-            onclick={() => prefs.season(season.id)}
-          >
-            <span class="kanji">{season.kanji}</span>{season.id}
-          </button>
-        {/each}
-      </div>
-
-      <div class="presets" aria-label="Accent presets">
-        {#each ACCENTS as accent (accent.id)}
-          <button
-            class="preset"
-            class:on={palette.accent === accent[editing]}
-            style:--swatch={accent[editing]}
-            title={accent.label}
-            aria-label="accent {accent.label}"
-            onclick={() => set({ accent: accent[editing] })}
-          ></button>
-        {/each}
-      </div>
-
-      <details class="advanced">
-        <summary>custom colours</summary>
-        {#each fields as field (field.key)}
+      <SettingsPanel summary="custom colours">
+        <div class="colors">
+          {#each fields as field (field.key)}
+            <label class="color">
+              <span>{field.label}</span>
+              <span class="pick" style:--swatch={palette[field.key]}>
+                <input
+                  type="color"
+                  value={palette[field.key]}
+                  oninput={(event) =>
+                    set({ [field.key]: event.currentTarget.value })}
+                  aria-label="{field.label} colour"
+                />
+              </span>
+              <Input
+                size="sm"
+                mono
+                value={palette[field.key]}
+                spellcheck="false"
+                maxlength={7}
+                aria-label="{field.label} hex"
+                oninput={(event) => typed(field.key, event.currentTarget.value)}
+                onblur={(event) =>
+                  (event.currentTarget.value = palette[field.key])}
+              />
+            </label>
+          {/each}
           <label class="color">
-            <span>{field.label}</span>
-            <span class="pick" style:--swatch={palette[field.key]}>
+            <span>you / speaker</span>
+            <span class="pick" style:--swatch={palette.you ?? 'var(--you)'}>
               <input
                 type="color"
-                value={palette[field.key]}
-                oninput={(event) =>
-                  set({ [field.key]: event.currentTarget.value })}
-                aria-label="{field.label} colour"
+                value={palette.you ?? '#808080'}
+                oninput={(event) => set({ you: event.currentTarget.value })}
+                aria-label="you / speaker colour"
               />
             </span>
-            <input
-              class="hex"
-              value={palette[field.key]}
+            <Input
+              size="sm"
+              mono
+              value={palette.you ?? ''}
+              placeholder="auto"
               spellcheck="false"
-              maxlength="7"
-              aria-label="{field.label} hex"
-              oninput={(event) => typed(field.key, event.currentTarget.value)}
+              maxlength={7}
+              aria-label="you / speaker hex"
+              oninput={(event) => typed('you', event.currentTarget.value)}
               onblur={(event) =>
-                (event.currentTarget.value = palette[field.key])}
+                (event.currentTarget.value = palette.you ?? '')}
             />
           </label>
-        {/each}
-        <label class="color">
-          <span>you / speaker</span>
-          <span class="pick" style:--swatch={palette.you ?? 'var(--you)'}>
-            <input
-              type="color"
-              value={palette.you ?? '#808080'}
-              oninput={(event) => set({ you: event.currentTarget.value })}
-              aria-label="you / speaker colour"
-            />
-          </span>
-          <input
-            class="hex"
-            value={palette.you ?? ''}
-            placeholder="auto"
-            spellcheck="false"
-            maxlength="7"
-            aria-label="you / speaker hex"
-            oninput={(event) => typed('you', event.currentTarget.value)}
-            onblur={(event) => (event.currentTarget.value = palette.you ?? '')}
-          />
-        </label>
-        <p class="note">
-          leave the speaker colour empty to follow the accent. additions also
-          colour successful activity.
-        </p>
+          <p class="note">
+            leave the speaker colour empty to follow the accent. additions also
+            colour successful activity.
+          </p>
+        </div>
 
-        <label class="contrast">
-          <span>contrast</span>
-          <input
-            type="range"
-            min="0"
-            max="100"
-            value={palette.contrast}
-            oninput={(event) =>
-              set({ contrast: Number(event.currentTarget.value) })}
-          />
-          <span class="value">{palette.contrast}</span>
-        </label>
+        {@render slider('contrast', palette.contrast, 0, 100, '', (contrast) =>
+          set({ contrast }),
+        )}
 
         <div class="actions">
-          <button
+          <Button
             onclick={() => prefs.reset(editing)}
             disabled={JSON.stringify(palette) ===
               JSON.stringify(DEFAULTS[editing])}
           >
             reset {editing}
-          </button>
-          <button onclick={copyTheme}>copy theme</button>
-          <button onclick={pasteTheme}>paste theme</button>
+          </Button>
+          <Button onclick={copyTheme}>copy theme</Button>
+          <Button onclick={pasteTheme}>paste theme</Button>
         </div>
-      </details>
+      </SettingsPanel>
       {#if notice}<p class="note" role="status">{notice}</p>{/if}
     </SettingsPanel>
 
     <SettingsPanel>
       <h3>text</h3>
-      <label class="contrast size">
-        <span>chrome text</span>
-        <input
-          type="range"
-          min={SIZE_MIN}
-          max={SIZE_MAX}
-          value={prefs.text.ui}
-          aria-label="chrome text size, in pixels"
-          oninput={(event) =>
-            (prefs.text = {
-              ...prefs.text,
-              ui: Number(event.currentTarget.value),
-            })}
-        />
-        <span class="value">{prefs.text.ui}px</span>
-      </label>
-      <label class="toggle">
-        <span>
-          <span class="label">canvas text at its own size</span>
-          <span class="note">
-            set a separate size for text inside canvas windows.
-          </span>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label="canvas text at its own size"
-          bind:checked={prefs.text.own}
-        />
-      </label>
+      {@render slider(
+        'chrome text',
+        prefs.text.ui,
+        SIZE_MIN,
+        SIZE_MAX,
+        'px',
+        (ui) => (prefs.text = { ...prefs.text, ui }),
+      )}
+      <div class="row">
+        <Field
+          inline
+          label="canvas text at its own size"
+          help="set a separate size for text inside canvas windows."
+        >
+          {#snippet control({ id, describedby })}
+            <Switch
+              {id}
+              aria-describedby={describedby}
+              bind:checked={prefs.text.own}
+            />
+          {/snippet}
+        </Field>
+      </div>
       {#if prefs.text.own}
-        <label class="contrast size">
-          <span>canvas text</span>
-          <input
-            type="range"
-            min={SIZE_MIN}
-            max={SIZE_MAX}
-            value={prefs.text.canvas}
-            aria-label="canvas text size, in pixels"
-            oninput={(event) =>
-              (prefs.text = {
-                ...prefs.text,
-                canvas: Number(event.currentTarget.value),
-              })}
-          />
-          <span class="value">{prefs.text.canvas}px</span>
-        </label>
+        {@render slider(
+          'canvas text',
+          prefs.text.canvas,
+          SIZE_MIN,
+          SIZE_MAX,
+          'px',
+          (canvas) => (prefs.text = { ...prefs.text, canvas }),
+        )}
       {/if}
       <div class="actions">
-        <button
+        <Button
           onclick={() => (prefs.text = { ...TEXT_DEFAULTS })}
           disabled={JSON.stringify(prefs.text) ===
             JSON.stringify(TEXT_DEFAULTS)}
         >
           default sizes
-        </button>
+        </Button>
       </div>
-      <details class="advanced">
-        <summary>font families</summary>
+      <SettingsPanel summary="font families">
         {#each fontFields as field (field.key)}
-          <label class="font">
-            <span>{field.label}</span>
-            <input
-              list="installed-fonts"
-              value={prefs.fonts[field.key]}
-              placeholder={field.placeholder}
-              spellcheck="false"
-              maxlength="200"
-              aria-label="{field.label} font"
-              oninput={(event) =>
-                (prefs.fonts = {
-                  ...prefs.fonts,
-                  [field.key]: event.currentTarget.value,
-                })}
-            />
-          </label>
-          <p
-            class="sample"
-            style:font-family={fontStack(
-              prefs.fonts[field.key],
-              FONT_FALLBACK[field.key],
-            ) ?? FONT_FALLBACK[field.key]}
-          >
-            {field.sample}
-          </p>
-        {/each}
-        <datalist id="installed-fonts">
-          {#each installed as family (family)}<option value={family}
-            ></option>{/each}
-        </datalist>
-        <div class="actions">
-          {#if 'queryLocalFonts' in window}
-            <button
-              onclick={findFonts}
-              disabled={installed.length > COMMON_FONTS.length}
+          <div class="font">
+            <Field label={field.label}>
+              {#snippet control({ id })}
+                <Combobox
+                  {id}
+                  label="{field.label} font"
+                  placeholder="default"
+                  free
+                  none="no family by that name here; it still applies as typed"
+                  bind:value={
+                    () => prefs.fonts[field.key],
+                    (value) =>
+                      (prefs.fonts = { ...prefs.fonts, [field.key]: value })
+                  }
+                  bind:query={fontQuery[field.key]}
+                  groups={fontGroups(field)}
+                  key={rowKey}
+                  selected={(row) =>
+                    row.kind === 'font' && row.value === prefs.fonts[field.key]}
+                  onpick={(row) => pickFont(field.key, row)}
+                  removable={(row) => row.kind === 'font' && !!row.added}
+                  onremove={(row) =>
+                    row.kind === 'font' && void fontLibrary.remove(row.value)}
+                  onactive={(row) =>
+                    row?.kind === 'catalog' &&
+                    fontLibrary.preview($state.snapshot(row.family))}
+                  onopen={() => void fontLibrary.load()}
+                >
+                  {#snippet row(row)}
+                    {#if row.kind === 'more'}
+                      <Icon name="globe" />
+                      <span class="body">
+                        <span class="title">browse Bunny Fonts</span>
+                        <span class="desc">
+                          {field.category
+                            ? 'monospace families to add to albedo'
+                            : 'families to add to albedo'}
+                        </span>
+                      </span>
+                    {:else if row.kind === 'list'}
+                      <Icon name="search" />
+                      <span class="body">
+                        <span class="title">list fonts on this computer</span>
+                        <span class="desc">the browser asks first</span>
+                      </span>
+                    {:else if row.kind === 'catalog'}
+                      {@const state = fontState(row)}
+                      {@const adding = addNote(row.family)}
+                      <span
+                        class="body face"
+                        style:font-family={rowFace(field.key, row)}
+                        {@attach previewWhenSeen(row.family)}
+                      >
+                        <span class="title">{row.family.family}</span>
+                        <span class="desc" class:quiet={!state.ready}>
+                          {state.ready ? field.sample : state.note}
+                        </span>
+                      </span>
+                      {#if adding}<span class="meta">{adding}</span>{:else}<Icon
+                          name="plus"
+                          size={14}
+                        />{/if}
+                    {:else}
+                      {@const state = fontState(row)}
+                      <span
+                        class="body face"
+                        style:font-family={rowFace(field.key, row)}
+                      >
+                        <span class="title">{row.label}</span>
+                        <span class="desc" class:quiet={!state.ready}>
+                          {state.ready ? field.sample : state.note}
+                        </span>
+                      </span>
+                    {/if}
+                  {/snippet}
+                  {#snippet preview(row, beside)}
+                    {@const shown =
+                      row && (row.kind === 'font' || row.kind === 'catalog')
+                        ? row
+                        : {
+                            kind: 'font' as const,
+                            label:
+                              prefs.fonts[field.key] ||
+                              `default · ${fontLibrary.defaults[field.key]}`,
+                            value: prefs.fonts[field.key],
+                          }}
+                    {@const face = rowFace(field.key, shown)}
+                    {@const state = fontState(shown)}
+                    {#if shown.kind === 'font' || shown.kind === 'catalog'}
+                      <div class="specimen">
+                        <header>
+                          <span class="name" style:font-family={face}>
+                            {shown.kind === 'font'
+                              ? shown.label
+                              : shown.family.family}
+                          </span>
+                          <span class="source">
+                            {rowSource(shown)}{state.ready
+                              ? ''
+                              : ` · ${state.note}`}
+                          </span>
+                        </header>
+                        {#if !beside}
+                          <p class="glance" style:font-family={face}>
+                            {field.key === 'ui'
+                              ? 'The build passed on its second try.'
+                              : '0O 1lI => != >= "ok" // ~'}
+                          </p>
+                        {:else if field.key === 'ui'}
+                          <div class="prose" style:font-family={face}>
+                            <h4>what changed overnight</h4>
+                            <p>
+                              The <strong>build</strong> passed on its second
+                              try, and the
+                              <em>flaky</em> upload test now waits for its port.
+                              Run
+                              <code>nix flake check</code> before you merge.
+                            </p>
+                            <ul>
+                              <li>
+                                three files changed in <code>web/src/lib</code>
+                              </li>
+                            </ul>
+                          </div>
+                        {:else}
+                          <pre class="code" style:font-family={face}><code
+                              ><span class="c">// 0O 1lI: which is which?</span>
+<span class="k">const</span> <span class="f">ok</span> = (r) <span class="k"
+                                >=></span
+                              > r.id != <span class="n">0</span>;
+<span class="k">if</span> (n >= <span class="n">10</span> && s !== <span
+                                class="s">"albedo"</span
+                              >) {'{'}
+  <span class="k">return</span> {'{'} list: [<span class="n">1</span>, <span
+                                class="n">2</span
+                              >] {'}'};
+{'}'}
+<span class="k">let</span> p = <span class="s">'~/albedo'</span> <span class="c"
+                                >{'// -> <= |>'}</span
+                              ></code
+                            ></pre>
+                        {/if}
+                      </div>
+                    {/if}
+                  {/snippet}
+                </Combobox>
+              {/snippet}
+            </Field>
+            <p
+              class="sample"
+              style:font-family={fontStack(
+                prefs.fonts[field.key],
+                FONT_FALLBACK[field.key],
+              ) ?? FONT_FALLBACK[field.key]}
             >
-              suggest installed fonts
-            </button>
-          {/if}
-          <button
-            onclick={() => (prefs.fonts = { ui: '', code: '' })}
+              {field.sample}
+            </p>
+          </div>
+        {/each}
+        <div class="actions">
+          <Button
+            onclick={() => (prefs.fonts = { ...prefs.fonts, ui: '', code: '' })}
             disabled={!prefs.fonts.ui && !prefs.fonts.code}
           >
             default fonts
-          </button>
+          </Button>
         </div>
         <p class="note">
           any font installed on this computer, by name; a comma adds fallbacks.
-          the same fonts apply on every albedo web port in this browser.
+          the same fonts apply on every albedo web port in this browser. nothing
+          asks fonts.bunny.net until you search for a font or browse it.
         </p>
-      </details>
+      </SettingsPanel>
     </SettingsPanel>
 
     <SettingsPanel summary="motion">
-      <label class="toggle">
-        <span>
-          <span class="label">animate session faces</span>
-          <span class="note">let a session’s face move while it works.</span>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label="animate session faces"
-          bind:checked={prefs.animateFaces}
-        />
-      </label>
-      <label class="toggle">
-        <span>
-          <span class="label">blink terminal cursor</span>
-          <span class="note">applies to newly opened terminals.</span>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label="blink terminal cursor"
-          bind:checked={prefs.blinkCursor}
-        />
-      </label>
+      {@render toggle(
+        'animateFaces',
+        'animate session faces',
+        'let a session’s face move while it works.',
+      )}
+      {@render toggle(
+        'blinkCursor',
+        'blink terminal cursor',
+        'applies to newly opened terminals.',
+      )}
     </SettingsPanel>
     <SettingsPanel>
-      <label class="field-heading" for={assistantNameId}>assistant name</label>
-      <input
-        id={assistantNameId}
-        class="text-field"
-        value={draftName ?? chatName.name}
-        disabled={!chatName.etag || chatName.saving}
-        oninput={(event) => {
-          if (draftName === null) editETag = chatName.etag;
-          draftName = event.currentTarget.value;
-        }}
-        onchange={saveName}
-        onkeydown={(event) => {
-          if (event.key === 'Enter') event.currentTarget.blur();
-        }}
-        placeholder="albedo"
-        maxlength="80"
-      />
-      <small class="note">shared by all clients on this daemon</small>
-      {#if chatName.error}<p role="alert">
+      <div class="row-text">
+        <Field
+          label="assistant name"
+          help="shared by all clients on this daemon"
+        >
+          {#snippet control({ id, describedby })}
+            <Input
+              {id}
+              aria-describedby={describedby}
+              value={draftName ?? chatName.name}
+              disabled={!chatName.etag || chatName.saving}
+              oninput={(event) => {
+                if (draftName === null) editETag = chatName.etag;
+                draftName = event.currentTarget.value;
+              }}
+              onchange={saveName}
+              onkeydown={(event) => {
+                if (event.key === 'Enter') event.currentTarget.blur();
+              }}
+              placeholder="albedo"
+              maxlength={80}
+            />
+          {/snippet}
+        </Field>
+      </div>
+      {#if chatName.error}<p class="error" role="alert">
           {chatName.error}
-          <button
+          <Button
+            size="sm"
             onclick={draftName === null ? () => chatName.refresh() : saveName}
           >
             retry
-          </button>
+          </Button>
         </p>{/if}
     </SettingsPanel>
   {/if}
   {#if section === 'layout'}
     <SettingsPanel summary="canvas and boards" open>
-      <label class="toggle">
-        <span>
-          <span class="label">dots on the canvas</span>
-          <span class="note">show a dotted grid behind canvas windows.</span>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label="dots on the canvas"
-          bind:checked={prefs.dots}
-        />
-      </label>
-      <div class="toggle choice">
-        <span>
-          <span class="label" id="kept-boards-label">boards kept ready</span>
-          <span class="note">
-            boards kept ready open faster and use memory while you're on another
-            board.
-          </span>
-        </span>
-        <div
-          class="modes"
-          role="radiogroup"
-          aria-labelledby="kept-boards-label"
-          tabindex="-1"
-          onkeydown={(event) =>
-            arrows(
-              event,
-              keptBoardCounts,
-              prefs.keptBoards,
-              (count) => (prefs.keptBoards = count),
-            )}
+      {@render toggle(
+        'dots',
+        'dots on the canvas',
+        'show a dotted grid behind canvas windows.',
+      )}
+      <div class="row">
+        <Field
+          label="boards kept ready"
+          help="boards kept ready open faster and use memory while you're on another board."
         >
-          {#each keptBoardCounts as count (count)}
-            <button
-              role="radio"
-              aria-checked={prefs.keptBoards === count}
-              tabindex={prefs.keptBoards === count ? 0 : -1}
-              onclick={() => (prefs.keptBoards = count)}
-            >
-              {count}
-            </button>
-          {/each}
-        </div>
+          {#snippet control()}
+            <div class="fit">
+              <Segmented
+                label="boards kept ready"
+                options={keptBoardCounts}
+                bind:value={
+                  () => String(prefs.keptBoards),
+                  (count) => (prefs.keptBoards = Number(count))
+                }
+              />
+            </div>
+          {/snippet}
+        </Field>
       </div>
-      <label class="toggle">
-        <span>
-          <span class="label">new boards as tiles</span>
-          <span class="note">
-            open new boards tiled. change an existing board from the command
-            palette.
-          </span>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label="new boards as tiles"
-          bind:checked={prefs.tiledBoards}
-        />
-      </label>
-      <label class="toggle">
-        <span>
-          <span class="label">focus on hover</span>
-          <span class="note">
-            select a tiled window under the pointer. typing focus stays where it
-            is.
-          </span>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label="focus on hover"
-          bind:checked={prefs.focusOnHover}
-        />
-      </label>
-      <label class="toggle">
-        <span>
-          <span class="label">canvas on small screens</span>
-          <span class="note">
-            on a phone, albedo shows one chat at a time and opens changes inside
-            it. turn this on for the canvas instead.
-          </span>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label="canvas on small screens"
-          bind:checked={prefs.canvasOnPhone}
-        />
-      </label>
+      {@render toggle(
+        'tiledBoards',
+        'new boards as tiles',
+        'open new boards tiled. change an existing board from the command palette.',
+      )}
+      {@render toggle(
+        'focusOnHover',
+        'focus on hover',
+        'select a tiled window under the pointer. typing focus stays where it is.',
+      )}
+      {@render toggle(
+        'canvasOnPhone',
+        'canvas on small screens',
+        'on a phone, albedo shows one chat at a time and opens changes inside it. turn this on for the canvas instead.',
+      )}
     </SettingsPanel>
     <SettingsPanel summary="sidebar">
-      <label class="toggle">
-        <span>
-          <span class="label">sessions on the right</span>
-          <span class="note">
-            the sidebar sits on the right, and search and settings move to the
-            left of the top bar.
-          </span>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label="sessions on the right"
-          bind:checked={prefs.sidebarRight}
-        />
-      </label>
-      <div class="toggle choice">
-        <span>
-          <label class="label" for="session-filter">
-            default session filter
-          </label>
-          <span class="note">
-            the tokens a session list starts from while its search is empty.
-            typing a search uses only the tokens you type, and is:children drops
-            the default too, so it never hides what you look for. try
-            -is:worktree -is:empty or -is:archived, or leave it empty.
-          </span>
-        </span>
-        <input
-          id="session-filter"
-          class="text-field"
-          bind:value={prefs.sessionFilter}
-          placeholder="-is:worktree -is:empty"
-          spellcheck="false"
-        />
+      {@render toggle(
+        'sidebarRight',
+        'sessions on the right',
+        'the sidebar sits on the right, and search and settings move to the left of the top bar.',
+      )}
+      <div class="row-text">
+        <Field
+          label="default session filter"
+          help="the tokens a session list starts from while its search is empty. typing a search uses only the tokens you type, and is:children drops the default too, so it never hides what you look for. try -is:worktree -is:empty or -is:archived, or leave it empty."
+        >
+          {#snippet control({ id, describedby })}
+            <Input
+              {id}
+              aria-describedby={describedby}
+              mono
+              bind:value={prefs.sessionFilter}
+              placeholder="-is:worktree -is:empty"
+              spellcheck="false"
+            />
+          {/snippet}
+        </Field>
       </div>
     </SettingsPanel>
     <SettingsPanel summary="chat windows">
-      <label class="toggle">
-        <span>
-          <span class="label">zen desk on the left</span>
-          <span class="note">
-            a session full screen keeps the chat on the left and what it makes
-            on a desk to its right. turn this on to swap them.
-          </span>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label="zen desk on the left"
-          bind:checked={prefs.deskLeft}
-        />
-      </label>
-
-      <label class="toggle">
-        <span>
-          <span class="label">collapse traces</span>
-          <span class="note">
-            thinking, reads, edits and the progress of a running turn stay
-            folded into one line. click a line to open it.
-          </span>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          bind:checked={prefs.collapseTraces}
-        />
-      </label>
-      <label class="toggle">
-        <span>
-          <span class="label">Honcho observations</span>
-          <span class="note">
-            show the memories Honcho supplied for each reply.
-          </span>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          bind:checked={prefs.showHonchoRecall}
-        />
-      </label>
-      <label class="toggle">
-        <span>
-          <span class="label">compact title bars</span>
-          <span class="note">
-            windows and tabs get a thin bar. a chat's artifacts, jobs and the
-            rest move into its composer.
-          </span>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label="compact title bars"
-          bind:checked={prefs.compactBars}
-        />
-      </label>
-      <label class="toggle">
-        <span>
-          <span class="label">compact composer</span>
-          <span class="note">
-            a chat's model and context move up to its title bar. with compact
-            title bars too, the composer stays on one line until you click into
-            it.
-          </span>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label="compact composer"
-          bind:checked={prefs.compactComposer}
-        />
-      </label>
-      <div class="toggle choice">
-        <span>
-          <span class="label" id="model-names-label">model names</span>
-          <span class="note">
-            how models and reasoning levels read: by id, or by catalog name.
-          </span>
-        </span>
-        <div
-          class="modes"
-          role="radiogroup"
-          aria-labelledby="model-names-label"
-          tabindex="-1"
-          onkeydown={(event) =>
-            arrows(
-              event,
-              MODEL_NAMES,
-              prefs.modelNames,
-              (names) => (prefs.modelNames = names),
-            )}
+      {@render toggle(
+        'deskLeft',
+        'zen desk on the left',
+        'a session full screen keeps the chat on the left and what it makes on a desk to its right. turn this on to swap them.',
+      )}
+      {@render toggle(
+        'collapseTraces',
+        'collapse traces',
+        'thinking, reads, edits and the progress of a running turn stay folded into one line. click a line to open it.',
+      )}
+      {@render toggle(
+        'showHonchoRecall',
+        'Honcho observations',
+        'show the memories Honcho supplied for each reply.',
+      )}
+      {@render toggle(
+        'compactBars',
+        'compact title bars',
+        "windows and tabs get a thin bar. a chat's artifacts, jobs and the rest move into its composer.",
+      )}
+      {@render toggle(
+        'compactComposer',
+        'compact composer',
+        "a chat's model and context move up to its title bar. with compact title bars too, the composer stays on one line until you click into it.",
+      )}
+      <div class="row">
+        <Field
+          label="model names"
+          help="how models and reasoning levels read: by id, or by catalog name."
         >
-          {#each MODEL_NAMES as names (names)}
-            <button
-              role="radio"
-              aria-checked={prefs.modelNames === names}
-              tabindex={prefs.modelNames === names ? 0 : -1}
-              onclick={() => (prefs.modelNames = names)}
-            >
-              {namesExample[names]}
-            </button>
-          {/each}
-        </div>
+          {#snippet control()}
+            <div class="fit">
+              <Segmented
+                label="model names"
+                options={modelNameOptions}
+                bind:value={prefs.modelNames}
+              />
+            </div>
+          {/snippet}
+        </Field>
       </div>
-      <label class="toggle">
-        <span>
-          <span class="label">close notes on send</span>
-          <span class="note">
-            sent notes close right away instead of staying on the canvas until
-            dismissed.
-          </span>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label="close notes on send"
-          bind:checked={prefs.closeNotes}
-        />
-      </label>
+      {@render toggle(
+        'closeNotes',
+        'close notes on send',
+        'sent notes close right away instead of staying on the canvas until dismissed.',
+      )}
     </SettingsPanel>
   {/if}
 
@@ -854,98 +1198,174 @@
 </SettingsPane>
 
 <style>
-  h3,
-  .field-heading {
-    margin: 0 0 8px;
-    font-size: calc(var(--type-md) * var(--ui-scale));
+  h3 {
+    margin: 0;
+    font-size: calc(var(--type-lg) * var(--ui-scale));
     font-weight: var(--weight-strong);
+  }
+  .group {
+    display: grid;
+    gap: var(--space-5);
   }
   .heading {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 10px;
-  }
-  .heading h3 {
-    margin: 0;
+    gap: var(--space-5);
+    max-width: 520px;
   }
   .note {
-    display: block;
-    margin: 8px 0 0;
+    margin: 0;
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
-    line-height: 1.4;
   }
-  button {
-    color: var(--text);
-    font: inherit;
-    font-size: calc(var(--type-md) * var(--ui-scale));
-    background: var(--field);
-    border: 0;
-    border-radius: 10px;
-    cursor: pointer;
-    transition:
-      background-color 120ms ease,
-      box-shadow 120ms ease,
-      transform 100ms ease-out;
-  }
-  button:hover:not(:disabled) {
-    background: var(--selected);
-  }
-  button:active:not(:disabled) {
-    transform: scale(0.97);
-  }
-  button:disabled {
-    color: var(--faint);
-    cursor: default;
-  }
-  [aria-checked='true'] {
-    box-shadow: 0 0 0 2px var(--accent);
-  }
-  .font {
-    display: grid;
-    grid-template-columns: 78px 1fr;
+  .error {
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
-    margin-top: 8px;
-    font-size: calc(var(--type-md) * var(--ui-scale));
+    gap: var(--space-4);
+    margin: 0;
+    color: var(--danger);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
-  .font input,
-  .text-field {
-    width: 100%;
+  /* A switch row: label and help on the left, the switch at the end of a 520px line. */
+  .row {
+    max-width: 520px;
+  }
+  .row-text {
+    max-width: 520px;
+  }
+  .row-text :global(.input) {
+    max-width: 320px;
+  }
+  .slider-field {
+    max-width: 360px;
+  }
+  .fit {
+    display: flex;
     min-width: 0;
-    height: 30px;
-    padding: 0 10px;
-    color: var(--text);
-    font: inherit;
-    background: var(--field);
-    border: 0;
-    border-radius: 8px;
-    outline: 0;
+    overflow-x: auto;
   }
-  .font input:focus-visible,
-  .text-field:focus-visible {
-    box-shadow: 0 0 0 2px var(--focus-ring);
+  .slider-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: var(--space-5);
   }
-  .sample {
-    margin: 6px 0 0 88px;
-    overflow: hidden;
+  .slider-row output {
+    min-width: 4ch;
     color: var(--muted);
-    font-size: calc(var(--type-md) * var(--ui-scale));
-    white-space: nowrap;
-    text-overflow: ellipsis;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+  }
+  .slider {
+    --v: 50%;
+    width: 100%;
+    height: 20px;
+    margin: 0;
+    background: none;
+    cursor: pointer;
+    appearance: none;
+  }
+  .slider::-webkit-slider-runnable-track {
+    height: 4px;
+    background: linear-gradient(
+      to right,
+      var(--accent) var(--v),
+      var(--edge) var(--v)
+    );
+    border-radius: 2px;
+  }
+  .slider::-moz-range-track {
+    height: 4px;
+    background: var(--edge);
+    border-radius: 2px;
+  }
+  .slider::-moz-range-progress {
+    height: 4px;
+    background: var(--accent);
+    border-radius: 2px;
+  }
+  .slider::-webkit-slider-thumb {
+    width: 16px;
+    height: 16px;
+    margin-top: -6px;
+    background: #fff;
+    border-radius: 50%;
+    box-shadow:
+      0 0 0 0.5px rgb(0 0 0 / 0.2),
+      0 1px 3px rgb(0 0 0 / 0.3);
+    transition: transform var(--dur-quick) var(--ease-out);
+    appearance: none;
+  }
+  .slider::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    background: #fff;
+    border: 0;
+    border-radius: 50%;
+    box-shadow:
+      0 0 0 0.5px rgb(0 0 0 / 0.2),
+      0 1px 3px rgb(0 0 0 / 0.3);
+  }
+  .slider:active::-webkit-slider-thumb {
+    transform: scale(1.12);
+  }
+  .slider:focus-visible {
+    outline: none;
+  }
+  .slider:focus-visible::-webkit-slider-thumb {
+    outline: var(--ring);
+    outline-offset: 2px;
+  }
+  .slider:focus-visible::-moz-range-thumb {
+    outline: var(--ring);
+    outline-offset: 2px;
+  }
+  /* Theme and season choices are radio cards: raised, and ringed in the accent when chosen. */
+  .themes,
+  .seasons {
+    display: grid;
+    gap: var(--space-4);
+    max-width: 520px;
   }
   .themes {
-    display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 6px;
   }
-  .themes button {
+  .seasons {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .themes button,
+  .seasons button {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 6px;
-    padding: 8px 6px;
+    min-width: 0;
+    color: var(--text);
+    font: inherit;
+    background: var(--raised);
+    border: 0;
+    border-radius: var(--r-lg);
+    box-shadow: var(--rise);
+    cursor: pointer;
+    transition:
+      box-shadow var(--dur-quick) ease,
+      transform var(--dur-quick) var(--ease-out);
+  }
+  .themes button:active,
+  .seasons button:active,
+  .preset:active {
+    transform: var(--press);
+  }
+  /* The label's ink sits as far from the bottom as the preview from the other edges. */
+  .themes button {
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-3) var(--space-2);
+  }
+  .themes button[aria-checked='true'],
+  .seasons button[aria-pressed='true'] {
+    box-shadow: inset 0 0 0 1.5px var(--accent);
   }
   /* Small pictures of each theme, drawn in its own colours: a window on its ground. */
   .preview {
@@ -953,7 +1373,7 @@
     width: 100%;
     height: 38px;
     overflow: hidden;
-    border-radius: 6px;
+    border-radius: var(--r-sm);
   }
   .half {
     flex: 1;
@@ -970,7 +1390,7 @@
     height: 100%;
     padding: 6px;
     background: color-mix(in oklab, var(--bg), #fff 78%);
-    border-radius: 4px 0 0 0;
+    border-radius: var(--r-xs) 0 0 0;
   }
   .half[data-mode='dark'] .window {
     background: color-mix(in oklab, var(--bg), var(--ink) 7%);
@@ -989,109 +1409,58 @@
     background: var(--tint);
     opacity: 1;
   }
-  .modes {
-    display: flex;
-    gap: 2px;
-    padding: 2px;
-    background: var(--field);
-    border-radius: 8px;
-  }
-  .modes button {
-    height: 24px;
-    padding: 0 10px;
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-    background: none;
-    border-radius: 6px;
-  }
-  .modes [aria-checked='true'] {
-    background: var(--surface);
-    box-shadow: var(--shadow);
-  }
-  .seasons {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 6px;
-    margin-bottom: 12px;
-  }
+  /* A season is shown in its own ground, ink and accent. */
   .seasons button {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 1px;
-    height: 48px;
-    padding: 0;
+    justify-content: center;
+    gap: var(--space-1);
+    padding: 9px var(--space-3) 10px;
     color: var(--ink);
     font-size: calc(var(--type-sm) * var(--ui-scale));
+    line-height: 1.3;
     background: var(--bg);
-    box-shadow: inset 0 0 0 1px var(--hover);
-  }
-  .seasons button:hover:not(:disabled) {
-    background: var(--bg);
-  }
-  .seasons button.on {
-    box-shadow: 0 0 0 2px var(--accent);
   }
   .kanji {
-    padding-top: 7px;
     color: var(--tint);
     font-family: var(--face);
-    font-size: calc(var(--type-xl) * var(--ui-scale));
+    font-size: calc(var(--type-2xl) * var(--ui-scale));
     line-height: 1.2;
-  }
-  .credit {
-    margin: -6px 0 0;
-    color: var(--muted);
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-    line-height: 1.4;
-  }
-  .credit a {
-    color: var(--accent);
-    text-decoration: underline;
-    text-decoration-color: color-mix(in oklab, var(--accent) 40%, transparent);
-    text-underline-offset: 2px;
   }
   .presets {
     display: flex;
-    gap: 8px;
-    margin-bottom: 12px;
+    flex-wrap: wrap;
+    gap: var(--space-4);
   }
   .preset {
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     padding: 0;
     background: var(--swatch);
+    border: 0;
     border-radius: 50%;
+    box-shadow: inset 0 0 0 1px
+      color-mix(in oklab, var(--text) 12%, transparent);
+    cursor: pointer;
+    transition:
+      box-shadow var(--dur-quick) ease,
+      transform var(--dur-quick) var(--ease-out);
   }
-  .preset:hover:not(:disabled) {
-    background: var(--swatch);
-  }
-  .preset.on {
+  .preset[aria-pressed='true'] {
     box-shadow:
       0 0 0 2px var(--surface),
-      0 0 0 4px var(--swatch);
+      0 0 0 3.5px var(--accent);
   }
-  .advanced {
-    margin: 10px 0;
-  }
-  .advanced summary {
-    color: var(--muted);
-    font-size: calc(var(--type-md) * var(--ui-scale));
-    cursor: pointer;
-  }
-  .advanced[open] > summary {
-    margin-bottom: 10px;
-  }
-  .advanced .note {
-    margin-bottom: 8px;
-  }
-  .color,
-  .contrast {
+  .colors {
     display: grid;
-    grid-template-columns: 1fr auto 82px;
+    gap: var(--space-4);
+    max-width: 360px;
+  }
+  .color {
+    display: grid;
+    grid-template-columns: 1fr auto 96px;
     align-items: center;
-    gap: 8px;
-    min-height: 34px;
-    font-size: calc(var(--type-md) * var(--ui-scale));
+    gap: var(--space-4);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-medium);
   }
   .pick {
     position: relative;
@@ -1099,151 +1468,177 @@
     height: 24px;
     overflow: hidden;
     background: var(--swatch);
-    border-radius: 7px;
-    box-shadow: inset 0 0 0 1px var(--hover);
+    border-radius: var(--r-sm);
+    box-shadow: inset 0 0 0 1px
+      color-mix(in oklab, var(--text) 12%, transparent);
   }
+  /* The native colour well is invisible over the swatch; it only opens the picker. */
   .pick input {
     position: absolute;
     inset: -8px;
     width: 40px;
     height: 40px;
+    padding: 0;
+    background: none;
+    border: 0;
     opacity: 0;
     cursor: pointer;
+    appearance: none;
   }
-  .pick:focus-within {
-    box-shadow: 0 0 0 2px var(--focus-ring);
+  .pick:has(:focus-visible) {
+    outline: var(--ring);
+    outline-offset: var(--ring-offset);
   }
-  .hex {
-    height: 28px;
-    padding: 0 8px;
-    color: var(--text);
-    font-family: var(--mono);
+  .font {
+    display: grid;
+    gap: var(--space-3);
+    max-width: 320px;
+  }
+  /* A font row is drawn in its own face: the family, then a sample. */
+  .font .body {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+  }
+  .font .title,
+  .font .desc {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* The family's name and sample both in its own face and in --text, large
+     enough to tell faces apart; only a note about its state is quiet. */
+  .font .face .title {
+    font-size: calc(var(--type-xl) * var(--ui-scale));
+    line-height: 1.35;
+  }
+  .font .face .desc {
+    font-size: calc(var(--type-md) * var(--ui-scale));
+  }
+  .font .desc {
+    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
-    background: var(--field);
-    border: 0;
-    border-radius: 7px;
-    outline: 0;
   }
-  .hex:focus {
-    box-shadow: 0 0 0 2px var(--focus-ring);
+  .font .face .desc:not(.quiet) {
+    color: var(--text);
   }
-  /* The value column is in em so its number still fits as the text grows. */
-  .contrast {
-    grid-template-columns: auto 1fr 2.3em;
-    margin-top: 4px;
+  .font .face .desc.quiet {
+    font-family: var(--sans);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
-  .size {
-    grid-template-columns: auto 1fr 2.8em;
-  }
-  .size + .toggle,
-  .toggle + .size,
-  .toggle + .actions {
-    margin-top: 10px;
-  }
-  .contrast input {
-    width: 100%;
-    accent-color: var(--accent);
-  }
-  .value {
+  .font .meta {
+    margin-inline-start: auto;
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
-    text-align: right;
+  }
+  /* The preview beside the list: the family as albedo would draw prose or code. */
+  .specimen {
+    display: grid;
+    gap: var(--space-5);
+  }
+  .specimen header {
+    display: grid;
+    gap: var(--space-1);
+  }
+  .specimen .name {
+    font-size: calc(var(--type-2xl) * var(--ui-scale));
+    line-height: 1.25;
+  }
+  .specimen .source {
+    color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+  }
+  .glance {
+    margin: 0;
+    font-size: calc(var(--type-lg) * var(--canvas-scale));
+  }
+  .prose {
+    font-size: calc(var(--type-xl) * var(--canvas-scale));
+    line-height: 1.55;
+  }
+  .prose h4 {
+    margin: 0 0 var(--space-3);
+    font-size: 1em;
+    font-weight: var(--weight-strong);
+  }
+  .prose p,
+  .prose ul {
+    margin: 0 0 var(--space-3);
+  }
+  .prose ul {
+    padding-inline-start: 1.2em;
+  }
+  .prose code {
+    padding: 0.1em 0.35em;
+    font-family: var(--mono);
+    font-size: 0.85em;
+    background: var(--field);
+    border-radius: var(--r-xs);
+  }
+  .code {
+    margin: 0;
+    padding: var(--space-5) var(--space-6);
+    overflow: hidden;
+    color: var(--code-text);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    line-height: 1.6;
+    background: var(--well);
+    border-radius: var(--r-lg);
+    box-shadow: var(--sunk);
+  }
+  .code code {
+    font: inherit;
+  }
+  .code .c {
+    color: var(--code-comment);
+  }
+  .code .k {
+    color: var(--code-keyword);
+  }
+  .code .s {
+    color: var(--code-string);
+  }
+  .code .n {
+    color: var(--code-number);
+  }
+  .code .f {
+    color: var(--code-function);
+  }
+  .sample {
+    margin: 0;
+    overflow: hidden;
+    color: var(--muted);
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 12px;
+    gap: var(--space-4);
   }
-  .actions button {
-    height: 28px;
-    padding: 0 10px;
+  .credit {
+    margin: 0;
+    color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
-  .toggle {
-    display: flex;
-    align-items: flex-start;
-    gap: 14px;
-    cursor: pointer;
-  }
-  .toggle > span {
-    flex: 1;
-    min-width: 0;
-  }
-  .toggle .label {
-    font-size: calc(var(--type-md) * var(--ui-scale));
-    font-weight: var(--weight-strong);
-  }
-  .toggle .note {
-    margin-top: 2px;
-  }
-  .choice {
-    flex-direction: column;
-    gap: 8px;
-    cursor: auto;
-  }
-  .choice .modes button {
-    padding: 0 8px;
-    white-space: nowrap;
-  }
-  .toggle + .toggle {
-    border-top: 1px solid var(--selected);
-    padding-top: 10px;
-  }
-  /* The switch is the native checkbox, drawn as a track and a knob. */
-  input[role='switch'] {
-    flex: none;
-    position: relative;
-    width: 34px;
-    height: 20px;
-    margin: 1px 0 0;
-    background: var(--field);
-    border-radius: 10px;
-    box-shadow: inset 0 0 0 1px var(--hover);
-    cursor: pointer;
-    appearance: none;
-    transition: background-color 160ms cubic-bezier(0.23, 1, 0.32, 1);
-  }
-  input[role='switch']::after {
-    content: '';
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 16px;
-    height: 16px;
-    background: #fff;
-    border-radius: 50%;
-    box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
-    transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1);
-  }
-  input[role='switch']:checked {
-    background: var(--accent);
-  }
-  input[role='switch']:checked::after {
-    transform: translateX(14px);
-  }
-  input[role='switch']:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-  input[role='switch']:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: 2px;
-  }
-  @media (max-width: 760px) {
-    .text-field,
-    .font input,
-    .hex {
-      font-size: max(16px, calc(var(--type-md) * var(--ui-scale)));
-    }
-    .color {
-      grid-template-columns: 1fr auto 94px;
-    }
+  .credit a {
+    color: var(--accent);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in oklab, var(--accent) 40%, transparent);
+    text-underline-offset: 2px;
   }
   @media (prefers-reduced-motion: reduce) {
-    input[role='switch'],
-    input[role='switch']::after {
+    .themes button,
+    .seasons button,
+    .preset,
+    .slider::-webkit-slider-thumb {
       transition: none;
+    }
+    .themes button:active,
+    .seasons button:active,
+    .preset:active {
+      transform: none;
     }
   }
 </style>

@@ -3,6 +3,9 @@
   import { onMount } from 'svelte';
   import type { Account, LoginProvider } from '../api';
   import TermsDialog from '../TermsDialog.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Input from '../ui/parts/Input.svelte';
   import { SignInFlow } from './sign-in-flow.svelte';
 
   // A sign-in as one row of the accounts list, in the group it adds to:
@@ -89,9 +92,11 @@
 {:else}
   <div class="pending" role="group" aria-label={title}>
     <div class="line">
-      {#if signIn.problem}<span class="mark bad" aria-hidden="true">
-          !
-        </span>{:else}<span class="spinner" aria-hidden="true"></span>{/if}
+      {#if signIn.problem}<span class="mark bad">
+          <Icon name="circle-alert" />
+        </span>{:else}<span class="mark">
+          <span class="spinner" aria-hidden="true"></span>
+        </span>{/if}
       <div class="grow">
         {#if signIn.problem}
           <strong>sign-in didn't finish</strong>
@@ -116,17 +121,19 @@
         {/if}
       </div>
       <div class="actions">
-        {#if signIn.problem}<button onclick={() => signIn.start()}>
+        {#if signIn.problem}<Button size="sm" onclick={() => signIn.start()}>
             try again
-          </button>{:else if signIn.url}<a
-            class="button"
+          </Button>{:else if signIn.url}<Button
+            variant="primary"
+            size="sm"
+            icon="external-link"
             href={signIn.url}
             target="_blank"
             rel="noopener noreferrer"
           >
             open page
-          </a>{/if}
-        <button onclick={cancel}>cancel</button>
+          </Button>{/if}
+        <Button variant="ghost" size="sm" onclick={cancel}>cancel</Button>
       </div>
     </div>
     {#if pasting && manual && signIn.id && !signIn.problem}
@@ -140,8 +147,9 @@
         <label class="grow">
           <span>
             {paired ? `After you sign in, paste ${asked}` : `Paste ${asked}`}
-          </span><input
+          </span><Input
             bind:value={code}
+            mono
             placeholder={signIn.codeAlone
               ? 'code, or the full address'
               : 'the full address'}
@@ -150,36 +158,36 @@
             {@attach (node) => node.focus()}
           />
         </label>
-        <button class="primary" type="submit" disabled={!code.trim()}>
+        <Button variant="primary" type="submit" disabled={!code.trim()}>
           send
-        </button>
+        </Button>
       </form>
     {/if}
   </div>
 {/if}
 
 <style>
+  /* a sign-in waiting on you: a tinted alert inside the list */
   .pending {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: var(--space-5);
     padding: 10px 12px;
-    border: 1px solid color-mix(in oklab, var(--accent) 45%, var(--selected));
-    border-radius: 8px;
-    background: color-mix(in oklab, var(--surface), var(--accent) 6%);
+    background: var(--tint);
+    border-radius: var(--r-lg);
   }
   .line {
     display: flex;
-    align-items: center;
-    gap: 10px;
     flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--space-5);
   }
   .grow {
     flex: 1 1 220px;
     min-width: 0;
   }
   strong {
-    font-weight: var(--weight-strong);
+    font-weight: var(--weight-medium);
   }
   p {
     margin: 2px 0 0;
@@ -193,86 +201,68 @@
     color: var(--danger);
   }
   .mark {
-    flex: none;
     display: grid;
+    flex: none;
     place-items: center;
     width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    border: 1.5px solid currentColor;
-    font-size: var(--type-xs);
-    font-weight: var(--weight-strong);
+    height: 1lh;
+    color: var(--accent);
+  }
+  .mark.bad {
+    color: var(--danger);
   }
   .actions {
     display: flex;
-    gap: 6px;
-    margin-left: auto;
+    align-self: center;
+    gap: var(--space-3);
+    margin-inline-start: auto;
+  }
+  .actions > :global(.btn[data-variant='ghost']:last-child) {
+    margin-inline-end: calc(-1 * var(--inset));
   }
   .paste {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-end;
-    gap: 8px;
+    gap: var(--space-4);
   }
   label {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: var(--space-3);
   }
   label > span {
-    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-medium);
   }
-  button,
-  .button,
-  input {
-    font: inherit;
-    color: var(--text);
-    background: var(--field);
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-    padding: 5px 10px;
-    min-width: 0;
-  }
-  button,
-  .button {
-    cursor: pointer;
-    text-decoration: none;
-    display: inline-flex;
-    align-items: center;
-  }
-  button:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  button:focus-visible,
-  .button:focus-visible,
-  input:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .primary {
-    background: var(--accent);
-    color: var(--surface);
-    border-color: var(--accent);
-  }
+  /* an inline link, as in prose */
   .link {
     display: inline;
     padding: 0;
-    border: 0;
-    background: none;
     color: var(--accent);
+    font: inherit;
     text-decoration: underline;
+    text-decoration-color: color-mix(in oklab, var(--accent) 40%, transparent);
     text-underline-offset: 2px;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .link:hover {
+    text-decoration-color: currentColor;
+  }
+  .link:focus-visible {
+    outline: var(--ring);
+    outline-offset: 2px;
+    border-radius: var(--r-xs);
   }
   .spinner {
-    flex: none;
     width: 14px;
     height: 14px;
+    border: 1.75px solid color-mix(in oklab, currentColor 22%, transparent);
+    border-top-color: currentColor;
     border-radius: 50%;
-    border: 2px solid color-mix(in oklab, var(--accent) 25%, transparent);
-    border-top-color: var(--accent);
-    animation: spin 0.8s linear infinite;
+    animation: spin 0.7s linear infinite;
   }
   @keyframes spin {
     to {
@@ -281,12 +271,7 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .spinner {
-      animation: none;
-    }
-  }
-  @media (max-width: 760px) {
-    input {
-      font-size: max(16px, calc(var(--type-md) * var(--ui-scale, 1)));
+      animation-duration: 2.4s;
     }
   }
 </style>

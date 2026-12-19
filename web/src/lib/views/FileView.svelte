@@ -82,7 +82,7 @@
         --diffs-dark-bg: var(--well) !important;
         --diffs-selection-color-override: var(--accent);
         --diffs-font-family: var(--mono);
-        --diffs-font-size: calc(12px * var(--canvas-scale));
+        --diffs-font-size: calc(var(--type-sm) * var(--canvas-scale));
         --diffs-line-height: 19px;
       }`,
     });
@@ -123,14 +123,17 @@
 
 <style>
   .quiet {
-    margin: 24px 0;
+    margin: var(--space-7) 0;
     color: var(--muted);
     font-size: calc(var(--type-md) * var(--canvas-scale));
     text-align: center;
   }
+  /* A code block: the file sunk in its well. */
   .file {
     overflow: hidden;
-    border-radius: 10px;
+    background: var(--well);
+    border-radius: var(--r-lg);
+    box-shadow: var(--sunk);
   }
   .document {
     max-width: 74ch;
@@ -155,8 +158,8 @@
     position: relative;
     margin: 0 -12px 2px;
     padding: 2px 12px 1px;
-    background: color-mix(in oklab, var(--added) 7%, transparent);
-    border-radius: 8px;
+    background: color-mix(in oklab, var(--diff-add) 60%, transparent);
+    border-radius: var(--r-md);
   }
   .document :global(.block.changed)::before {
     position: absolute;
@@ -164,7 +167,7 @@
     bottom: 6px;
     left: 0;
     width: 3px;
-    background: var(--added);
+    background: var(--success);
     border-radius: 2px;
     content: '';
   }

@@ -1,5 +1,6 @@
 <script lang="ts">
   import LimitRows from './LimitRows.svelte';
+  import Button from './ui/parts/Button.svelte';
   import { dismissal, keepFocus } from './ui/popover';
   import {
     USAGE_COPY,
@@ -72,7 +73,14 @@
 >
   <header>
     <h2 id="usage-menu-title">usage &amp; limits</h2>
-    <button class="close" aria-label="close usage" onclick={onclose}>×</button>
+    <Button
+      variant="ghost"
+      size="sm"
+      icon="x"
+      label="close usage"
+      class="close"
+      onclick={onclose}
+    />
   </header>
   <div class="content">
     <section aria-label="today in albedo">
@@ -85,7 +93,9 @@
       {:else if reading.usage.state === 'error'}
         <p class="status bad" role="status">
           {USAGE_COPY.usageFailed}
-          <button onclick={pokeUsage}>{USAGE_COPY.retry}</button>
+          <Button variant="ghost" size="sm" onclick={pokeUsage}>
+            {USAGE_COPY.retry}
+          </Button>
         </p>
       {:else if !today}
         <p class="status">no calls today</p>
@@ -125,7 +135,9 @@
         {#if usageStale}
           <p class="stale">
             {asOf(reading.usage)}{USAGE_COPY.usageStale}
-            <button onclick={pokeUsage}>{USAGE_COPY.retry}</button>
+            <Button variant="ghost" size="sm" onclick={pokeUsage}>
+              {USAGE_COPY.retry}
+            </Button>
           </p>
         {/if}
       {/if}
@@ -138,13 +150,17 @@
       {:else if reading.limits.state === 'error'}
         <p class="status bad" role="status">
           {USAGE_COPY.limitsFailed}
-          <button onclick={pokeUsage}>{USAGE_COPY.retry}</button>
+          <Button variant="ghost" size="sm" onclick={pokeUsage}>
+            {USAGE_COPY.retry}
+          </Button>
         </p>
       {:else}
         {#if limitsStale}
           <p class="stale">
             {asOf(reading.limits)}{USAGE_COPY.limitsStale}
-            <button onclick={pokeUsage}>{USAGE_COPY.retry}</button>
+            <Button variant="ghost" size="sm" onclick={pokeUsage}>
+              {USAGE_COPY.retry}
+            </Button>
           </p>
         {/if}
         {#if groups.length}
@@ -160,11 +176,11 @@
     </section>
   </div>
   <footer>
-    <button class="details" onclick={details}>
+    <Button variant="ghost" size="sm" onclick={details}>
       {USAGE_COPY.details}
-    </button><button class="refresh" onclick={pokeUsage}>
+    </Button><Button variant="ghost" size="sm" onclick={pokeUsage}>
       {USAGE_COPY.refresh}
-    </button>
+    </Button>
   </footer>
 </div>
 
@@ -180,15 +196,20 @@
     overflow: hidden;
   }
   .pane:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: 2px;
+    outline: var(--ring);
+    outline-offset: var(--ring-offset);
   }
+  /* The artifact's sheet header: the title, and a quiet close hung into the padding. */
   header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 12px 14px 4px 18px;
-    gap: 8px;
+    gap: var(--space-4);
+    padding: var(--space-6) var(--space-6) var(--space-2);
+  }
+  /* Hung into the padding until the cross's ink lines up with the content's 16px edge. */
+  header :global(.close) {
+    margin-inline-end: calc(-1 * var(--space-4));
   }
   h2 {
     margin: 0;
@@ -196,7 +217,7 @@
     font-weight: var(--weight-strong);
   }
   h3 {
-    margin: 0 0 6px;
+    margin: 0 0 var(--space-3);
     font-size: calc(var(--type-md) * var(--ui-scale));
     font-weight: var(--weight-strong);
   }
@@ -207,19 +228,19 @@
     display: grid;
     gap: 22px;
     min-height: 0;
-    padding: 10px 18px 18px;
+    padding: var(--space-4) var(--space-6) var(--space-6);
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
   }
   .scope {
-    margin: 0 0 10px;
+    margin: 0 0 var(--space-4);
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
     line-height: 1.4;
   }
   .status {
-    margin: 12px 0;
+    margin: var(--space-5) 0;
     color: var(--muted);
     font-size: calc(var(--type-md) * var(--ui-scale));
     line-height: 1.5;
@@ -231,9 +252,9 @@
   .stale {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 8px;
-    align-items: baseline;
-    margin: 0 0 10px;
+    gap: var(--space-2) var(--space-4);
+    align-items: center;
+    margin: 0 0 var(--space-4);
     color: var(--danger);
     font-size: calc(var(--type-sm) * var(--ui-scale));
     line-height: 1.5;
@@ -241,17 +262,18 @@
   .tiles {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-    margin: 12px 0 8px;
+    gap: var(--space-4);
+    margin: var(--space-5) 0 var(--space-4);
   }
+  /* A figure on the pane's fill, not a card of its own. */
   .tile {
     display: grid;
     align-content: start;
-    gap: 2px;
+    gap: var(--space-1);
     min-width: 0;
-    padding: 8px 10px;
-    background: var(--well);
-    border-radius: 9px;
+    padding: var(--space-4) 10px;
+    background: var(--field);
+    border-radius: var(--r-md);
   }
   .tile b {
     font-size: calc(var(--type-2xl) * var(--ui-scale));
@@ -263,9 +285,6 @@
     font-size: calc(var(--type-sm) * var(--ui-scale));
     line-height: 1.35;
   }
-  .tile .sub {
-    color: var(--faint);
-  }
   .tile .sub.bad {
     color: var(--danger);
   }
@@ -273,34 +292,14 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    padding: 8px;
-    background: var(--title-bar);
+    gap: var(--space-4);
+    padding: var(--space-4) var(--space-6);
+    border-top: 1px solid var(--line);
   }
-  button {
-    padding: 7px 10px;
-    border: 0;
-    border-radius: 7px;
-    font: inherit;
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-    color: var(--text);
-    background: none;
-    cursor: pointer;
+  footer > :global(.btn:first-child) {
+    margin-inline-start: calc(-1 * var(--space-4));
   }
-  button:hover,
-  button:focus-visible {
-    background: var(--hover);
-  }
-  .refresh {
-    color: var(--muted);
-  }
-  .close {
-    font-size: calc(var(--type-2xl) * var(--ui-scale));
-    line-height: 1;
-  }
-  .status button,
-  .stale button {
-    padding: 2px 4px;
-    text-decoration: underline;
+  footer > :global(.btn:last-child) {
+    margin-inline-end: calc(-1 * var(--space-4));
   }
 </style>

@@ -1476,7 +1476,7 @@ the phone composer's session-drawer gesture.
 
 [`EffortBar.svelte`](../web/src/lib/EffortBar.svelte) opens a level menu
 directly above its button. The menu floats outside a canvas window's clipping
-and accounts for chat zoom, while on phones it renders as a bottom sheet. The
+and accounts for canvas zoom, while on phones it renders as a bottom sheet. The
 actual default level carries its source annotation, choosing that row returns to
 following the default, and unknown defaults stay unknown. Arrow keys move focus,
 Enter selects, and Escape closes without saving. Model details contain the
@@ -1794,11 +1794,11 @@ Vite build bundles `first-paint.ts` into the inline script in
 security policies allow that script by hash.
 
 `first-paint.ts` reads text sizes and font stacks using the workspace's pure
-rules in [`type.ts`](../web/src/lib/ui/type.ts) and
-[`fonts.ts`](../web/src/lib/ui/fonts.ts). Keep it limited to storage reads and
-pure formatting modules, never importing boards, the API client, or Svelte
-state. [`fonts.test.mjs`](../web/scripts/tests/ui/fonts.test.mjs) verifies that
-it writes the same stacks as the workspace.
+rules in [`type.ts`](../web/src/lib/ui/foundation/type.ts) and
+[`fonts.ts`](../web/src/lib/ui/foundation/fonts.ts). Keep it limited to storage
+reads and pure formatting modules, never importing boards, the API client, or
+Svelte state. [`fonts.test.mjs`](../web/scripts/tests/ui/fonts.test.mjs)
+verifies that it writes the same stacks as the workspace.
 
 In [all settings](../web/src/lib/settings/ConfigurationSettings.svelte), expand
 a category to edit its fields, or filter to view matching fields across
@@ -2137,8 +2137,8 @@ behind those codes.
 (`--weight-regular`, `--weight-medium`, and `--weight-strong`). Write every font
 size as one step multiplied by the region's scale,
 `calc(var(--type-sm) * var(--ui-scale))` for chrome or `* var(--canvas-scale)`
-inside canvas windows. [`type.ts`](../web/src/lib/ui/type.ts) sets both scales
-from the text size settings.
+inside canvas windows. [`type.ts`](../web/src/lib/ui/foundation/type.ts) sets
+both scales from the text size settings.
 
 Because the browser retains a font instance for each system font size and weight
 for the life of the page (about 1 MB each on macOS), do not add sizes between
@@ -2159,6 +2159,58 @@ declared strip colour matching the bar beneath it in each layout. Do not add
 the blur), and do not place a narrow fixed element over the top center of the
 page above `--z-top-edge`.
 
+## Font families
+
+The **interface** and **code** fields hold a family name, and
+[`fonts.ts`](../web/src/lib/ui/foundation/fonts.ts) turns it into the `--sans`
+or `--mono` stack with the default stack after it. An empty field is the
+default: the system face for the interface and Paper Mono, then the system
+monospace faces, for code. Paper Mono draws Latin, box drawing and block
+elements but almost no Greek, maths or braille, and the faces after it draw
+those characters.
+
+Ten open-licensed families ship in
+[`public/fonts`](../web/public/fonts/SOURCES.md), each from its upstream release
+with its licence beside it: Inter, Hanken Grotesk, IBM Plex Sans, Atkinson
+Hyperlegible Next and Geist for the interface, and Paper Mono, JetBrains Mono,
+IBM Plex Mono, Commit Mono and Geist Mono for code.
+[`fonts.css`](../web/src/lib/ui/foundation/fonts.css) declares their faces with
+`font-display: swap`, so the browser fetches a face only when something is set
+in it and never holds the first paint for one. Their files are latin and
+latin-ext subsets plus symbols, a variable face for each style. IBM Plex
+reserves its name, so its files ship as IBM split them. A file name carries the
+upstream version, because `albedo web` serves every release with the same
+modification time. `SOURCES.md` records where each came from and the subset
+command.
+
+More families come from [Bunny Fonts](https://fonts.bunny.net), an open mirror
+of Google Fonts. [`font-store.ts`](../web/src/lib/ui/foundation/font-store.ts)
+fetches its `/list` for a search and a family's stylesheet for the files it
+names, fetches those bytes and registers them as binary `FontFace`s, so
+`font-src` stays `'self' data:` and only `connect-src` names
+`https://fonts.bunny.net` in `albedo web`'s policy. The static site's policy
+already allows `https:`. Nothing reaches Bunny until the person searches or
+previews the catalogue, adds a family, or opens a page whose saved field uses a
+catalogue family this origin has not stored. An added family keeps its latin,
+latin-ext and symbol faces at the regular, medium and strong weights and a
+regular italic, in the `albedo-fonts` IndexedDB database. A preview fetches only
+the regular latin face of the row being shown.
+
+Each `albedo web` port is an origin of its own while the preferences cookie
+follows the person across ports, so the preferences record the Bunny id of each
+catalogue family a field uses (`fonts.sources`).
+[`prefs.svelte.ts`](../web/src/lib/ui/prefs.svelte.ts) starts the restore when
+it loads, without waiting: it registers the stored families the fields use and
+downloads any this origin lacks. Until then the field draws its fallback.
+[`font-library.svelte.ts`](../web/src/lib/ui/foundation/font-library.svelte.ts)
+is what the font picker reads: the shipped and added families, search, preview,
+add with progress, and remove, which deletes the bytes and returns a field that
+used the family to its default.
+[`font-catalog.ts`](../web/src/lib/ui/foundation/font-catalog.ts) holds the pure
+parsing and search, which
+[`font-catalog.test.mjs`](../web/scripts/tests/ui/font-catalog.test.mjs) tests
+with the shipped set's faces, files and licences.
+
 ## Manual web review
 
 Use the [UI review kit](../test/manual/ux/README.md) for seeded browser reviews,
@@ -2168,6 +2220,7 @@ checks are separate from the automated gate.
 ## Related pages
 
 - [All topics](README.md)
+- [Design system](design-system.md)
 - [Change guidance](contributing.md)
 - [Terminal client](tui.md)
 - [Questions](questions.md)

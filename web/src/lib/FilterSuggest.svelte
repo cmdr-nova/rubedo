@@ -53,11 +53,11 @@
     display: flex;
     flex-direction: column;
     gap: 1px;
-    padding: 4px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    box-shadow: var(--shadow-lg);
+    padding: var(--space-2);
+    color: var(--text);
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--float);
   }
   .suggest.up {
     top: auto;
@@ -69,29 +69,35 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: var(--space-5);
     width: 100%;
-    padding: 5px 8px;
+    min-height: var(--h-md);
+    padding: 6px var(--space-4);
     color: var(--text);
     font: inherit;
-    text-align: left;
+    text-align: start;
     background: none;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-md);
     cursor: pointer;
   }
-  .option.active,
-  .option:hover {
+  .option.active {
     background: var(--hover);
   }
+  @media (hover: hover) {
+    .option:hover {
+      background: var(--hover);
+    }
+  }
   .token {
+    flex: none;
     font-family: var(--mono);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .desc {
     overflow: hidden;
     color: var(--muted);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }

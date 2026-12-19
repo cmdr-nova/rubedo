@@ -27,6 +27,11 @@
   import { terms } from './runtime/terms.svelte';
   import { effortTone } from './transcript/context';
   import EffortBar from './EffortBar.svelte';
+  import Icon from './ui/foundation/Icon.svelte';
+  import InputGroup from './ui/parts/InputGroup.svelte';
+  import Select from './ui/parts/Select.svelte';
+  import Textarea from './ui/parts/Textarea.svelte';
+  import Dialog from './ui/parts/Dialog.svelte';
   import {
     bareHost,
     folderRequest,
@@ -84,6 +89,8 @@
 
   let dialog = $state<HTMLDialogElement>();
   let step = $state(0);
+  // The trail wraps on a narrow dialog; the steps below give up that height.
+  let headHeight = $state(24);
   let stepAtKey = 0;
 
   let recent = $state.raw<RecentWorkspace[]>([]);
@@ -134,7 +141,6 @@
   onDestroy(keepFocus());
 
   $effect(() => {
-    dialog?.showModal();
     knownHosts().then(
       (found) => {
         hosts = found.map((host) => host.target);
@@ -807,17 +813,19 @@
   const folderHost = $derived(folder ? splitHost(folder)[0] : null);
 </script>
 
-<dialog
-  bind:this={dialog}
+<Dialog
+  bind:element={dialog}
+  width="460px"
+  fullscreen
   {onclose}
-  oncancel={(event) => (event.preventDefault(), back())}
+  oncancel={back}
   onclick={(event) => event.target === dialog && onclose()}
   onkeydowncapture={() => (stepAtKey = step)}
   onkeydown={messageKey}
   aria-label="new session"
 >
-  <div class="sheet">
-    <div class="head">
+  {#snippet header()}
+    <div class="head" bind:clientHeight={headHeight}>
       <div class="trail">
         <span class="bit where">
           {#if folder}
@@ -842,20 +850,20 @@
           <span class="bit using">
             {#if picked}
               <span class="fixed">using</span>
+              {@const pickedName = `${modelName({
+                id: picked.model,
+                label: picked.label,
+              })}${picked.cyberAccess ? ' · Daybreak Blue' : ''}`}
               <button
                 type="button"
                 class="pick"
+                title={pickedName}
                 disabled={choiceLocked}
                 onclick={() => goto(1)}
               >
-                <span class="u">
-                  {modelName({
-                    id: picked.model,
-                    label: picked.label,
-                  })}{picked.cyberAccess ? ' · Daybreak Blue' : ''}
-                </span>
+                <span class="u">{pickedName}</span>
               </button>
-              <span inert={choiceLocked}>
+              <span class="level" inert={choiceLocked}>
                 <EffortBar
                   efforts={picked.efforts ?? []}
                   value={pickedEffort}
@@ -866,6 +874,7 @@
                   onpick={pickEffort}
                 />
               </span>
+              {#if step >= 2}<span class="comma">,</span>{/if}
             {:else}
               <span class="now">using …</span>
             {/if}
@@ -873,7 +882,7 @@
         {/if}
         {#if step >= 2}
           <span class="bit fixed end">
-            ,<button type="button" class="start" onclick={() => start()}>
+            <button type="button" class="start" onclick={() => start()}>
               <span class="u">start!</span><kbd>↵</kbd>
             </button>
           </span>
@@ -881,7 +890,8 @@
       </div>
       <span class="face" aria-hidden="true">{face}</span>
     </div>
-
+  {/snippet}
+  <div class="sheet" style:--head="{headHeight}px">
     {#snippet question(card: number)}
       <span class="q">{QUESTIONS[card]}</span>
     {/snippet}
@@ -907,20 +917,7 @@
               onpointerdown={(event) => event.preventDefault()}
               onclick={() => setQuery('~/')}
             >
-              <svg
-                viewBox="0 0 16 16"
-                width="13"
-                height="13"
-                aria-hidden="true"
-              >
-                <path
-                  d="M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.4"
-                  stroke-linejoin="round"
-                />
-              </svg>browse
+              <Icon name="folder" size={14} />browse
             </button>
           {:else if listing && !(listing instanceof Error) && listing.parent}
             <button
@@ -931,26 +928,7 @@
               aria-label="up a folder"
               title="up a folder (⌫)"
             >
-              <svg
-                viewBox="0 0 16 16"
-                width="15"
-                height="13"
-                aria-hidden="true"
-              >
-                <path
-                  d="M5.5 3.5h7.5a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H5.5L1.75 8z"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.4"
-                  stroke-linejoin="round"
-                /><path
-                  d="M7.5 6l4 4M11.5 6l-4 4"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.4"
-                  stroke-linecap="round"
-                />
-              </svg>up
+              <Icon name="arrow-up" size={14} />up
             </button>
           {/if}
         </span>
@@ -959,7 +937,7 @@
         <button
           type="button"
           class="chip"
-          class:active={!activeHost && !hostOpen}
+          aria-pressed={!activeHost && !hostOpen}
           onclick={() => pickHost(null)}
         >
           local
@@ -968,7 +946,7 @@
           <button
             type="button"
             class="chip"
-            class:active={activeHost !== null &&
+            aria-pressed={activeHost !== null &&
               bareKey(activeHost) === bareKey(host) &&
               !hostOpen}
             onclick={() => pickHost(host)}
@@ -982,7 +960,6 @@
           <button
             type="button"
             class="chip more"
-            class:active={hostOpen}
             aria-label="more hosts"
             aria-expanded={hostOpen}
             onclick={() => {
@@ -991,7 +968,7 @@
               hostHi = 0;
             }}
           >
-            …
+            <Icon name="ellipsis" size={14} />
           </button>
           {#if hostOpen}
             <div
@@ -1000,7 +977,8 @@
               aria-label="choose a host"
               {@attach fitted(false)}
             >
-              <label class="host-search">
+              <InputGroup size="sm" class="host-search">
+                <Icon name="search" size={14} />
                 <input
                   bind:value={hostQuery}
                   oninput={() => (hostHi = 0)}
@@ -1012,29 +990,7 @@
                   autocomplete="off"
                   {@attach focusOnMount}
                 />
-                <svg
-                  class="prompt"
-                  viewBox="0 0 16 16"
-                  width="13"
-                  height="13"
-                  aria-hidden="true"
-                >
-                  <circle
-                    cx="7"
-                    cy="7"
-                    r="4.5"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.5"
-                  />
-                  <path
-                    d="M10.5 10.5L14 14"
-                    stroke="currentColor"
-                    stroke-width="1.5"
-                    stroke-linecap="round"
-                  />
-                </svg>
-              </label>
+              </InputGroup>
               <div class="host-list">
                 {#each menuHosts as item, i (item)}
                   {@const adding = item.startsWith('+')}
@@ -1095,7 +1051,7 @@
                 aria-label="open {row.name}"
                 title="open (tab)"
               >
-                ›
+                <Icon name="chevron-right" size={14} />
               </button>
             {:else if row.inside === false}
               <span class="into"></span>
@@ -1121,7 +1077,8 @@
       {:else if personaRows.length}
         <label class="persona-choice">
           <span>persona</span>
-          <select
+          <Select
+            size="sm"
             value={personaId}
             onchange={(event) => choosePersona(event.currentTarget.value)}
             aria-label="Choose a persona"
@@ -1135,7 +1092,7 @@
                   : ''}
               </option>
             {/each}
-          </select>
+          </Select>
         </label>
       {/if}
       <label class="ask">
@@ -1217,10 +1174,12 @@
     {:else}
       <label class="ask grow">
         {@render question(2)}
-        <textarea
+        <Textarea
+          class="first-message"
           bind:value={text}
           placeholder="write a first message or leave this empty"
-          {@attach focusOnMount}></textarea>
+          {@attach focusOnMount}
+        />
       </label>
     {/if}
     {#if problem}<p class="problem" role="alert">
@@ -1237,7 +1196,7 @@
       </div>
     {/if}
   </div>
-</dialog>
+</Dialog>
 
 {#if warning}
   <TermsDialog
@@ -1252,42 +1211,31 @@
 {/if}
 
 <style>
-  dialog {
-    width: min(460px, calc(100vw - 24px));
-    height: min(480px, calc(100dvh - 48px));
-    padding: 0;
-    overflow: hidden;
-    color: var(--text);
-    background: var(--surface);
-    border: 0;
-    border-radius: 14px;
-    box-shadow: var(--shadow-raised);
-  }
-  dialog::backdrop {
-    background: var(--scrim);
-  }
+  /* The Dialog part draws the shell. The steps keep one height, so the box does not jump between
+     them: 480 in all, less the header (24 above the trail, and the trail) and the body's padding. */
   .sheet {
     position: relative;
     display: flex;
     flex-direction: column;
-    height: 100%;
-    padding: 0 16px 16px;
+    height: min(calc(424px - var(--head)), calc(100dvh - 104px - var(--head)));
     font-size: calc(var(--type-lg) * var(--ui-scale));
   }
+  /* One line of 24 on a wide dialog; on a narrow one the trail wraps and the face keeps the end of
+     its first line. */
   .head {
     display: flex;
-    flex: none;
-    align-items: center;
-    gap: 10px;
-    height: 42px;
-    margin-bottom: 6px;
+    align-items: flex-start;
+    gap: var(--space-5);
+    min-width: 0;
+    min-height: var(--h-sm);
+    padding-block: 2px;
   }
   .face {
     flex: none;
     margin-left: auto;
     padding: 0 2px 0 12px;
     color: var(--accent);
-    font: var(--weight-medium) calc(var(--type-lg) * var(--ui-scale))
+    font: var(--weight-medium) calc(var(--type-lg) * var(--ui-scale)) / 20px
       var(--face);
     white-space: nowrap;
   }
@@ -1295,9 +1243,11 @@
   .trail {
     display: flex;
     flex: 1;
+    flex-wrap: wrap;
     align-items: baseline;
+    column-gap: 0.28em;
     min-width: 0;
-    color: var(--faint);
+    color: var(--muted);
     font-size: calc(var(--type-md) * var(--ui-scale));
     line-height: 20px;
     white-space: nowrap;
@@ -1310,14 +1260,8 @@
     overflow: hidden;
     animation: arrive 0.3s ease;
   }
-  .bit + .bit {
-    margin-left: 0.28em;
-  }
   .fixed {
     flex: none;
-  }
-  .bit + .end {
-    margin-left: 0;
   }
   @keyframes arrive {
     from {
@@ -1337,6 +1281,13 @@
     border: 0;
     cursor: pointer;
   }
+  /* The reasoning word reads as one of the trail's words. */
+  .using :global(.word) {
+    height: auto;
+    min-height: 0;
+    padding: 0 var(--space-2);
+    color: var(--text);
+  }
   .pick {
     display: inline-flex;
     align-items: baseline;
@@ -1346,8 +1297,18 @@
     flex-shrink: 0;
     max-width: 40%;
   }
+  /* The model's name gives way first, as a whole word with its full name in the title; the level
+     word never clips. */
   .using {
-    flex-shrink: 4;
+    max-width: 100%;
+  }
+  .level {
+    flex: none;
+  }
+  /* Against the level word's ink: back over the bit's gap and the word's own inset. */
+  .comma {
+    flex: none;
+    margin-inline-start: calc(-0.28em - var(--space-2));
   }
   .u {
     min-width: 0;
@@ -1366,31 +1327,27 @@
       color-mix(in oklab, currentColor 60%, transparent)
     );
   }
+  /* Quiet until hovered, so it hangs by its padding: on a line of its own its ink starts with the
+     trail's, and after 'High,' the gap is the trail's .28em. */
   .trail .start {
     display: inline-flex;
+    margin-inline-start: -4px;
     padding: 1px 4px;
     color: var(--accent);
     font-weight: var(--weight-strong);
-    border-radius: 6px;
-    transition: background-color 120ms ease;
+    border-radius: var(--r-sm);
+    transition: background-color var(--dur-quick) ease;
   }
   .trail .start:hover {
-    background: color-mix(in oklab, var(--accent) 12%, transparent);
+    background: var(--accent-soft);
+  }
+  .trail button:focus-visible {
+    outline: var(--ring);
+    outline-offset: 1px;
   }
   kbd {
-    display: inline-grid;
-    place-items: center;
-    min-width: 18px;
-    height: 18px;
     align-self: center;
-    margin-left: 5px;
-    padding: 0 4px;
-    color: var(--muted);
-    font: var(--weight-strong) calc(var(--type-xs) * var(--ui-scale))
-      var(--sans);
-    background: var(--well);
-    border-radius: 5px;
-    box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--text) 12%, transparent);
+    margin-left: var(--space-3);
   }
 
   /* The question as a heading, and the field under it holding what you type. */
@@ -1417,34 +1374,38 @@
     gap: 8px;
     margin: -4px 0 8px;
     color: var(--muted);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-medium);
   }
-  .persona-choice select {
-    min-width: 0;
+  .persona-choice :global(.select) {
+    width: auto;
     max-width: 100%;
-    padding: 5px 8px;
-    color: var(--text);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 7px;
   }
+  /* The artifact's input at the large height: what you type here is the question's answer. */
   .field {
     position: relative;
     display: block;
-    height: calc(38px * var(--ui-scale));
-    background: var(--field);
-    border-radius: 12px;
-    transition: box-shadow 120ms ease;
+    height: var(--h-lg);
+    background: var(--raised);
+    border-radius: var(--r-md);
+    box-shadow: inset 0 0 0 1px var(--edge);
+    transition: box-shadow var(--dur-quick) ease;
   }
-  .field:focus-within,
-  textarea:focus {
-    box-shadow: 0 0 0 2px var(--focus-ring);
+  @media (hover: hover) {
+    .field:hover:not(:focus-within) {
+      box-shadow: inset 0 0 0 1px var(--muted);
+    }
+  }
+  .field:focus-within {
+    box-shadow: inset 0 0 0 1px var(--focus);
+    outline: var(--ring);
+    outline-offset: 1px;
   }
   .field input,
   .ghost {
     position: absolute;
     inset: 0;
-    padding: 0 12px;
+    padding: 0 10px;
     font: calc(var(--type-xl) * var(--ui-scale)) var(--sans);
   }
   .field input {
@@ -1467,21 +1428,13 @@
     color: var(--faint);
     font-style: normal;
   }
-  textarea {
+  .ask :global(.first-message) {
     flex: 1;
-    padding: 10px 12px;
-    color: inherit;
-    font: calc(var(--type-lg) * var(--ui-scale)) / 1.55 var(--sans);
-    background: var(--field);
-    border: 0;
-    border-radius: 12px;
-    outline: none;
+    max-height: none;
     resize: none;
-    transition: box-shadow 120ms ease;
   }
-  input::placeholder,
-  textarea::placeholder {
-    color: var(--faint);
+  .field input::placeholder {
+    color: var(--muted);
   }
 
   .hosts {
@@ -1490,35 +1443,46 @@
     flex: none;
     flex-wrap: wrap;
     align-items: center;
-    gap: 5px;
-    margin-bottom: 6px;
+    gap: var(--space-2);
+    margin: var(--space-3) 0;
   }
+  /* Hosts are the artifact's ghost toggles at sm: quiet, the pressed ground when chosen. */
   .chip {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    height: calc(24px * var(--ui-scale));
-    padding: 0 9px;
+    gap: var(--space-3);
+    min-width: var(--h-sm);
+    height: var(--h-sm);
+    padding: 0 var(--space-4);
     color: var(--muted);
-    font: var(--weight-medium) calc(var(--type-md) * var(--ui-scale))
+    font: var(--weight-medium) calc(var(--type-sm) * var(--ui-scale))
       var(--sans);
     background: none;
-    border: 1px solid color-mix(in oklab, var(--text) 10%, transparent);
-    border-radius: 999px;
+    border: 0;
+    border-radius: var(--r-sm);
     cursor: pointer;
     transition:
-      background-color 120ms ease,
-      color 120ms ease,
-      border-color 120ms ease;
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
   }
-  .chip:hover {
-    color: var(--text);
-    border-color: color-mix(in oklab, var(--text) 20%, transparent);
+  .chip.more {
+    padding: 0;
   }
-  .chip.active {
+  @media (hover: hover) {
+    .chip:hover {
+      color: var(--text);
+      background: var(--hover);
+    }
+  }
+  .chip:is([aria-pressed='true'], [aria-expanded='true']) {
     color: var(--text);
-    background: var(--field);
-    border-color: color-mix(in oklab, var(--text) 22%, transparent);
+    background: var(--pressed);
+  }
+  .chip:focus-visible,
+  .into:focus-visible,
+  .aside:focus-visible {
+    outline: var(--ring);
+    outline-offset: var(--ring-offset);
   }
   .chip .dot,
   .host-row .dot {
@@ -1545,40 +1509,23 @@
     z-index: 20;
     display: flex;
     flex-direction: column;
-    width: min(210px, calc(100vw - 32px));
-    max-height: 210px;
-    padding: 5px;
+    width: min(220px, calc(100vw - 32px));
+    max-height: 220px;
+    padding: var(--space-2);
     overflow: hidden;
-    background: var(--well);
-    border: 1px solid color-mix(in oklab, var(--text) 12%, transparent);
-    border-radius: 10px;
-    box-shadow: var(--shadow-raised);
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--float);
   }
-  .host-search {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-bottom: 4px;
-    padding: 5px 8px;
-    background: var(--surface);
-    border-radius: 7px;
+  .host-menu :global(.host-search) {
+    flex: none;
+    margin-bottom: var(--space-2);
   }
-  .host-search .prompt,
   .host-row .plus {
     flex: none;
     color: var(--accent);
     font: var(--weight-strong) calc(var(--type-sm) * var(--ui-scale))
       var(--sans);
-  }
-  .host-search input {
-    width: 100%;
-    min-width: 0;
-    padding: 0;
-    color: var(--text);
-    font: calc(var(--type-md) * var(--ui-scale)) var(--sans);
-    background: none;
-    border: 0;
-    outline: none;
   }
   .host-list {
     display: flex;
@@ -1593,24 +1540,29 @@
   .host-row {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: var(--space-4);
     width: 100%;
-    padding: 5px 8px;
+    min-height: var(--h-md);
+    padding: 6px var(--space-4);
     color: var(--text);
     font: calc(var(--type-md) * var(--ui-scale)) var(--sans);
-    text-align: left;
+    text-align: start;
     background: none;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-md);
     cursor: pointer;
+  }
+  .host-row:focus-visible {
+    outline: var(--ring);
+    outline-offset: -2px;
   }
   .host-row.hi {
     background: var(--hover);
   }
   .host-empty {
     margin: 0;
-    padding: 6px 8px;
-    color: var(--faint);
+    padding: 6px var(--space-4);
+    color: var(--muted);
     font: calc(var(--type-md) * var(--ui-scale)) var(--sans);
   }
 
@@ -1629,12 +1581,12 @@
   .row {
     display: flex;
     align-items: center;
-    height: calc(31px * var(--ui-scale));
-    border-radius: 10px;
+    height: var(--h-md);
+    border-radius: var(--r-md);
   }
   .row.reason {
     height: auto;
-    min-height: calc(31px * var(--ui-scale));
+    min-height: var(--h-md);
     flex-wrap: wrap;
     padding-block: 6px;
   }
@@ -1650,15 +1602,21 @@
   button.row {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--space-5);
     min-width: 0;
-    padding: 0 12px;
+    padding: 0 var(--space-4);
     color: var(--text);
     font: inherit;
-    text-align: left;
+    text-align: start;
     background: none;
     border: 0;
+    border-radius: var(--r-md);
     cursor: pointer;
+  }
+  .pickrow:focus-visible,
+  button.row:focus-visible {
+    outline: var(--ring);
+    outline-offset: -2px;
   }
 
   button.row {
@@ -1679,16 +1637,18 @@
     border: 0;
     cursor: pointer;
     transition:
-      background-color 120ms ease,
-      color 120ms ease;
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
   }
 
   .into {
-    width: 28px;
-    height: 24px;
-    margin-right: 4px;
-    font-size: calc(var(--type-xl) * var(--ui-scale));
-    border-radius: 7px;
+    display: grid;
+    place-items: center;
+    width: var(--h-sm);
+    height: var(--h-sm);
+    margin-right: var(--space-2);
+    padding: 0;
+    border-radius: var(--r-sm);
     visibility: hidden;
   }
 
@@ -1696,29 +1656,35 @@
     visibility: visible;
   }
 
-  .into:hover,
-  .aside:hover {
+  .into:hover {
     color: var(--text);
     background: var(--hover);
   }
 
+  /* The artifact's small default button, at the end of the field. */
   .aside {
     position: absolute;
     top: 50%;
-    right: 6px;
+    right: var(--space-3);
     display: flex;
     align-items: center;
-    gap: 5px;
-    padding: 3px 9px;
+    gap: var(--space-2);
+    height: var(--h-sm);
+    padding: 0 var(--space-4);
     color: var(--text);
-    font-size: calc(var(--type-md) * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     font-weight: var(--weight-medium);
-    background: color-mix(in oklab, var(--text) 7%, transparent);
-    border-radius: 8px;
+    background: var(--raised);
+    border-radius: var(--r-sm);
+    box-shadow: var(--rise);
     translate: 0 -50%;
   }
-
-  .aside svg {
+  @media (hover: hover) {
+    .aside:hover {
+      background: color-mix(in oklab, var(--raised), var(--text) 4%);
+    }
+  }
+  .aside :global(.icon) {
     color: var(--muted);
   }
   .row.hi {
@@ -1728,17 +1694,8 @@
     position: relative;
   }
   button.row.selected {
-    background: color-mix(in oklab, var(--accent) 15%, transparent);
-  }
-  button.row.selected::before {
-    content: '';
-    position: absolute;
-    top: 6px;
-    bottom: 6px;
-    left: 2px;
-    width: 2.5px;
-    background: var(--accent);
-    border-radius: 2px;
+    color: var(--accent);
+    background: var(--accent-soft);
   }
   .name {
     min-width: 0;
@@ -1751,18 +1708,23 @@
     max-width: 50%;
     margin-left: auto;
     overflow: hidden;
-    color: var(--faint);
-    font-size: calc(var(--type-md) * var(--ui-scale));
+    color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
+  /* The artifact's badge. */
   .here {
+    display: inline-flex;
     flex: none;
-    padding: 1px 8px;
-    color: color-mix(in oklab, var(--text) 75%, var(--muted));
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-    background: color-mix(in oklab, var(--text) 11%, transparent);
-    border-radius: 999px;
+    align-items: center;
+    height: var(--h-xs);
+    padding: 0 7px;
+    color: var(--muted);
+    font-size: calc(var(--type-xs) * var(--ui-scale));
+    font-weight: var(--weight-medium);
+    background: var(--field);
+    border-radius: var(--r-full);
   }
   .loading {
     display: flex;
@@ -1777,8 +1739,8 @@
   .spinner {
     width: 16px;
     height: 16px;
-    border: 1.8px solid color-mix(in oklab, var(--text) 16%, transparent);
-    border-top-color: var(--accent);
+    border: 1.75px solid color-mix(in oklab, currentColor 22%, transparent);
+    border-top-color: currentColor;
     border-radius: 50%;
     animation: spin 680ms linear infinite;
   }
@@ -1794,8 +1756,8 @@
   }
   .empty {
     margin: 0;
-    padding: 6px 12px;
-    color: var(--faint);
+    padding: 6px var(--space-4);
+    color: var(--muted);
   }
   .problem {
     margin: 0;
@@ -1804,9 +1766,9 @@
   }
   .sheet > .problem {
     position: absolute;
-    right: 28px;
-    bottom: 24px;
-    left: 28px;
+    right: var(--space-5);
+    bottom: var(--space-4);
+    left: var(--space-5);
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -1815,18 +1777,18 @@
   .effort {
     display: flex;
     flex: none;
-    margin-top: 6px;
-    padding: 2.5px;
+    margin-top: var(--space-3);
+    padding: var(--space-1);
     background: var(--field);
-    border-radius: 10px;
+    border-radius: var(--r-md);
   }
   .effort.bare {
     background: none;
   }
   .none {
     flex: 1;
-    padding: 3.5px;
-    color: var(--faint);
+    padding: var(--space-2);
+    color: var(--muted);
     font-size: calc(var(--type-xs) * var(--ui-scale));
     text-align: center;
   }
@@ -1839,7 +1801,7 @@
     align-content: center;
     gap: 6px;
     color: var(--muted);
-    background: var(--surface);
+    background: var(--raised);
     animation: arrive 0.3s ease;
   }
   .done b {
@@ -1848,17 +1810,10 @@
       var(--face);
   }
 
+  /* The phone's dialog is the whole screen. */
   @media (max-width: 760px) {
-    dialog {
-      width: 100vw;
-      max-width: 100vw;
-      height: 100dvh;
-      max-height: 100dvh;
-      margin: 0;
-      border-radius: 0;
-    }
     .sheet {
-      padding: 0 14px 14px;
+      height: calc(100dvh - 56px - var(--head));
     }
   }
 </style>

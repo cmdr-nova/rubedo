@@ -1,5 +1,7 @@
+<!-- An empty settings page: albedo's face, what this place is for, and the way in. -->
 <script lang="ts">
-  import SettingsPanel from './SettingsPanel.svelte';
+  import Button from '../ui/parts/Button.svelte';
+
   let {
     title,
     description,
@@ -15,61 +17,46 @@
   } = $props();
 </script>
 
-<SettingsPanel>
+<div class="empty">
+  <span class="face" aria-hidden="true">(・ω・)</span>
   <h3>{title}</h3>
   {#if description}<p>{description}</p>{/if}
   {#if action && onclick}<div class="actions">
-      <button type="button" {onclick}>{action}</button>
-      {#if secondary}<button
-          class="secondary"
-          type="button"
-          onclick={secondary.onclick}
-        >
+      <Button variant="primary" {onclick}>{action}</Button>
+      {#if secondary}<Button onclick={secondary.onclick}>
           {secondary.label}
-        </button>{/if}
+        </Button>{/if}
     </div>{/if}
-</SettingsPanel>
+</div>
 
 <style>
-  h3,
-  p {
-    margin: 0;
+  .empty {
+    display: grid;
+    justify-items: center;
+    gap: var(--space-3);
+    padding: var(--space-8) var(--space-6);
+    text-align: center;
+  }
+  .face {
+    margin-bottom: var(--space-3);
+    color: var(--accent);
+    font-size: 24px;
   }
   h3 {
-    color: var(--text);
-    font-size: calc(var(--type-lg) * var(--ui-scale));
+    margin: 0;
+    font-size: calc(var(--type-xl) * var(--ui-scale));
   }
   p {
-    max-width: 62ch;
+    max-width: 42ch;
+    margin: 0;
     color: var(--muted);
-    line-height: 1.5;
-  }
-  button {
-    justify-self: start;
-    margin-top: 2px;
-    padding: 7px 12px;
-    font: inherit;
-    font-weight: var(--weight-medium);
-    color: var(--accent);
-    background: var(--open-tint);
-    border: 1px solid transparent;
-    border-radius: 7px;
-    cursor: pointer;
+    text-wrap: pretty;
   }
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-  }
-  button.secondary {
-    color: var(--text);
-    background: var(--field);
-  }
-  button:hover {
-    border-color: var(--accent);
-  }
-  button:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    justify-content: center;
+    gap: var(--space-4);
+    margin-top: var(--space-5);
   }
 </style>

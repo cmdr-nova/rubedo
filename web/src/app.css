@@ -1,3 +1,5 @@
+@import './lib/ui/foundation/fonts.css';
+
 /*
  * Surfaces and text shades come from three seeds and a contrast, per mode, which the
  * settings pane edits (prefs.svelte.ts sets them on <html>): --seed-bg is the
@@ -39,61 +41,68 @@
   /* how far each step goes: half as far at no contrast, half again at full */
   --k: calc(0.5 + var(--contrast));
 
-  --bg: var(--seed-bg);
-  --rail: color-mix(
-    in oklab,
-    var(--seed-bg),
-    var(--seed-fg) calc(3% * var(--k))
-  );
-  --surface: color-mix(in oklab, var(--seed-bg), #fff 78%);
-  --title-bar: color-mix(
-    in oklab,
-    var(--surface),
-    var(--seed-fg) calc(2% * var(--k))
-  );
-  --well: color-mix(
-    in oklab,
-    var(--surface),
-    var(--seed-fg) calc(8% * var(--k))
-  );
-  --field: color-mix(
-    in oklab,
-    var(--surface),
-    var(--seed-fg) calc(11% * var(--k))
-  );
-  --bubble: color-mix(in oklab, var(--field), var(--seed-accent) 7%);
-  --text: var(--seed-fg);
-  --muted: color-mix(
-    in oklab,
-    var(--seed-fg),
-    var(--surface) calc(28% - 20% * var(--contrast))
-  );
-  --faint: color-mix(
-    in oklab,
-    var(--seed-fg),
-    var(--surface) calc(45% - 20% * var(--contrast))
-  );
+  /* Colour roles: theme.ts solves them from the seeds and prefs.svelte.ts sets
+     them on <html>. These are the default palette's, for the first paint. */
+  --ground: #f6eff8;
+  --rail: #f1eaf3;
+  --surface: #fdfbfd;
+  --raised: #fefdfe;
+  --field: #f3f0f3;
+  --well: #f5f2f5;
+  --title-bar: #faf7fa;
+  --text: #514455;
+  --muted: #6f6372;
+  --faint: #8a808e;
+  --edge: #928896;
+  --line: #e7e3e8;
+  --accent: #6928bd;
+  --accent-soft: #e9e3f7;
+  --on-accent: #ffffff;
+  --tint: #e8e3f0;
+  --focus: #6928bd;
+  --success: #4c761d;
+  --success-soft: #e9efe5;
+  --danger: #ce2700;
+  --danger-soft: #fbe7e2;
+  --warning: #9a5b00;
+  --warning-soft: #f1e9e2;
+  --agent: #6928bd;
+  --you: #006c49;
+  --subagent: #00638b;
+  --peer: #8f3739;
+  --brand-from: #6928bd;
+  --brand-to: #8c2978;
+  --diff-add: #dee2d9;
+  --diff-del: #f4dedc;
+  --diff-add-strong: #cad4c2;
+  --diff-del-strong: #f3cac4;
+  --code-text: #514455;
+  --code-comment: #625666;
+  --code-keyword: #6928bd;
+  --code-string: #3a6300;
+  --code-number: #864800;
+  --code-function: #005e86;
+  --code-type: #006745;
+
+  /* Names from before the roles, kept while components move over. */
+  --bg: var(--ground);
+  --accent-text: var(--accent);
+  --bubble: var(--tint);
+  --selected: var(--pressed);
+  --focus-ring: var(--focus);
+  --added: var(--success);
+  --shadow: var(--window);
+  --shadow-raised: var(--float);
+  --shadow-lg: var(--overlay);
+
   --hover: color-mix(in oklab, var(--seed-fg) calc(5% * var(--k)), transparent);
-  --selected: color-mix(
+  --pressed: color-mix(
     in oklab,
-    var(--seed-fg) calc(8% * var(--k)),
+    var(--seed-fg) calc(9% * var(--k)),
     transparent
   );
-  --accent: var(--seed-accent);
-  --focus-ring: color-mix(in oklab, var(--seed-accent) 45%, transparent);
-  /* Who is speaking, as in the terminal: albedo in the accent, you opposite it. */
-  --agent: var(--seed-accent);
-  --brand-from: var(--seed-accent);
-  --brand-to: oklch(from var(--seed-accent) l c calc(h + 40));
-  --you: oklch(from var(--seed-accent) 0.5 0.09 calc(h - 130));
-  /* Incoming mail bubbles: theme-derived angles kept consistent between light and dark. */
-  --subagent: oklch(from var(--seed-accent) 0.49 0.13 calc(h - 70));
   --bubble-subagent: color-mix(in oklab, var(--field), var(--subagent) 15%);
-  --peer: oklch(from var(--seed-accent) 0.49 0.13 calc(h + 85));
   --bubble-agent: color-mix(in oklab, var(--field), var(--peer) 15%);
-  /* madoromi's young leaves (wakaba) and crimson (beni) */
-  --added: #5e8933;
-  --danger: #ce2700;
   --scrim: color-mix(in oklab, var(--seed-bg) 60%, transparent);
   --dots: color-mix(in oklab, var(--seed-fg) calc(36% * var(--k)), transparent);
   /* The sidebar's stripes: the step the phone's stripes take from its ground, taken from the rail's. */
@@ -107,21 +116,65 @@
   --minimap-window: var(--field);
   --minimap-mask: color-mix(in oklab, var(--seed-bg) 65%, transparent);
   --shade: color-mix(in oklab, var(--seed-fg) 70%, #000);
-  --shadow:
-    0 1px 2px color-mix(in oklab, var(--shade) 7%, transparent),
-    0 10px 28px -8px color-mix(in oklab, var(--shade) 16%, transparent);
-  --shadow-raised:
-    0 2px 4px color-mix(in oklab, var(--shade) 8%, transparent),
-    0 22px 48px -12px color-mix(in oklab, var(--shade) 26%, transparent);
-  --shadow-lg:
-    0 4px 12px color-mix(in oklab, var(--shade) 9%, transparent),
-    0 32px 72px -16px color-mix(in oklab, var(--shade) 34%, transparent);
+
+  /* Elevation: how much light a surface gives back. Raised things are lighter
+     and rest on a soft contact shadow; fields and wells are darker and sit
+     below. One of shadow or tint per thing, never a border under a shadow. */
+  --rise:
+    0 1px 1px color-mix(in oklab, var(--shade) 7%, transparent),
+    0 1px 3px color-mix(in oklab, var(--shade) 7%, transparent);
+  --float:
+    0 2px 4px -1px color-mix(in oklab, var(--shade) 7%, transparent),
+    0 10px 28px -6px color-mix(in oklab, var(--shade) 18%, transparent);
+  --overlay:
+    0 4px 10px -2px color-mix(in oklab, var(--shade) 8%, transparent),
+    0 28px 64px -16px color-mix(in oklab, var(--shade) 30%, transparent);
+  --window:
+    0 1px 2px color-mix(in oklab, var(--shade) 5%, transparent),
+    0 8px 24px -10px color-mix(in oklab, var(--shade) 14%, transparent);
+  --sunk: inset 0 1px 2px color-mix(in oklab, var(--shade) 8%, transparent);
   /* A section's ground: sunk below the board, a tray its windows sit in, and a step toward `--section-lift` for each section round it (`--depth`). */
   --section-base: 9%;
   --section-lift: #000;
   --section-step: 5%;
   --section-sunk: inset 0 1px 3px
     color-mix(in oklab, var(--shade) 14%, transparent);
+
+  /* Space on a 4px rhythm, with two half steps for dense rows. */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 12px;
+  --space-6: 16px;
+  --space-7: 24px;
+  --space-8: 32px;
+  --space-9: 48px;
+  /* Corners: an inner corner is its outer corner less the padding between them. */
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+  --r-full: 999px;
+  /* Control heights; a coarse pointer takes the next step up. */
+  --h-xs: 20px;
+  --h-sm: 24px;
+  --h-md: 32px;
+  --h-lg: 40px;
+  /* Motion: quick for feedback, base for what opens, slow for what takes the screen. */
+  --dur-quick: 100ms;
+  --dur-base: 160ms;
+  --dur-slow: 240ms;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --press: scale(0.97);
+  /* One focus ring for everything the keyboard reaches. */
+  --ring: 2px solid var(--focus);
+  --ring-offset: 2px;
+  --icon: 16px;
+  --stroke: 1.75;
   /* Text size, as ratios of the 13px base: every font size reads through one.
      The canvas follows the chrome unless the settings give it its own size. */
   --ui-scale: 1;
@@ -141,61 +194,72 @@
   --weight-medium: 500;
   --weight-strong: 600;
   --sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --mono: 'Paper Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   /* Faces read softest in a rounded Japanese face where there is one. */
   --face:
     'Hiragino Maru Gothic ProN', 'Hiragino Sans', 'Yu Gothic UI', system-ui,
     sans-serif;
 }
 
-/* In the dark, windows lift toward the ink and chrome sinks below the ground. */
+/* In the dark, shadows vanish: raised things are lighter instead, and what floats has a faint light edge. */
 :root[data-theme='dark'] {
   color-scheme: dark;
   --seed-bg: #241c26;
   --seed-fg: #e1d1e7;
   --seed-accent: #ddb3ff;
   --contrast: 0.5;
-  --rail: color-mix(in oklab, var(--seed-bg), #000 calc(20% * var(--k)));
-  --surface: color-mix(
-    in oklab,
-    var(--seed-bg),
-    var(--seed-fg) calc(5% * var(--k))
-  );
-  --title-bar: color-mix(
-    in oklab,
-    var(--surface),
-    var(--seed-fg) calc(2.5% * var(--k))
-  );
-  --well: color-mix(in oklab, var(--surface), #000 calc(16% * var(--k)));
-  --field: color-mix(
-    in oklab,
-    var(--surface),
-    var(--seed-fg) calc(7% * var(--k))
-  );
-  --bubble: color-mix(in oklab, var(--field), var(--seed-accent) 9%);
-  --muted: color-mix(
-    in oklab,
-    var(--seed-fg),
-    var(--surface) calc(42% - 20% * var(--contrast))
-  );
-  --faint: color-mix(
-    in oklab,
-    var(--seed-fg),
-    var(--surface) calc(60% - 20% * var(--contrast))
-  );
-  --you: oklch(from var(--seed-accent) 0.82 0.08 calc(h - 130));
-  --subagent: oklch(from var(--seed-accent) 0.8 0.11 calc(h - 70));
-  --bubble-subagent: color-mix(in oklab, var(--field), var(--subagent) 17%);
-  --peer: oklch(from var(--seed-accent) 0.8 0.11 calc(h + 85));
-  --bubble-agent: color-mix(in oklab, var(--field), var(--peer) 17%);
-  --added: #c1dd4a;
+  --ground: #241c26;
+  --rail: #181219;
+  --surface: #2c232e;
+  --raised: #3f3541;
+  --field: #342a36;
+  --well: #211922;
+  --title-bar: #302732;
+  --text: #e1d1e7;
+  --muted: #b4a5b8;
+  --faint: #928596;
+  --edge: #776b7b;
+  --line: #453b48;
+  --accent: #ddb3ff;
+  --accent-soft: #483a4f;
+  --on-accent: #000000;
+  --tint: #3b3040;
+  --focus: #ddb3ff;
+  --success: #c1dd4a;
+  --success-soft: #3c4030;
   --danger: #ff8b79;
+  --danger-soft: #463633;
+  --warning: #f0b65a;
+  --warning-soft: #433b31;
+  --agent: #ddb3ff;
+  --you: #5ee1c9;
+  --subagent: #78d2ff;
+  --peer: #ffaa93;
+  --brand-from: #ddb3ff;
+  --brand-to: #ff99d7;
+  --diff-add: #37342d;
+  --diff-del: #3e292f;
+  --diff-add-strong: #4c4e35;
+  --diff-del-strong: #5c393c;
+  --code-text: #e1d1e7;
+  --code-comment: #c6b7cb;
+  --code-keyword: #ddb3ff;
+  --code-string: #c1dd4a;
+  --code-number: #f0b65a;
+  --code-function: #78d2ff;
+  --code-type: #5ee1c9;
+  --bubble-subagent: color-mix(in oklab, var(--field), var(--subagent) 17%);
+  --bubble-agent: color-mix(in oklab, var(--field), var(--peer) 17%);
+  --scrim: rgb(0 0 0 / 0.5);
   --dots: color-mix(in oklab, var(--seed-fg) calc(26% * var(--k)), transparent);
   --shade: #000;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px -8px rgb(0 0 0 / 0.6);
-  --shadow-raised:
-    0 2px 4px rgb(0 0 0 / 0.45), 0 24px 56px -12px rgb(0 0 0 / 0.75);
-  --shadow-lg: 0 4px 12px rgb(0 0 0 / 0.5), 0 32px 80px -16px rgb(0 0 0 / 0.8);
+  --rise: 0 1px 2px rgb(0 0 0 / 0.3);
+  --float: 0 0 0 1px rgb(255 255 255 / 0.06), 0 12px 32px -8px rgb(0 0 0 / 0.6);
+  --overlay:
+    0 0 0 1px rgb(255 255 255 / 0.07), 0 32px 72px -16px rgb(0 0 0 / 0.7);
+  --window:
+    0 0 0 1px rgb(255 255 255 / 0.045), 0 12px 32px -12px rgb(0 0 0 / 0.55);
+  --sunk: inset 0 1px 2px rgb(0 0 0 / 0.35);
   /* Near black every step darker looks the same, so in the dark a section in a section lifts. */
   --section-base: 38%;
   --section-lift: var(--text);
@@ -207,6 +271,24 @@
     var(--shade) calc(19% * var(--k))
   );
   --open-tint: color-mix(in oklab, var(--rail), var(--accent) 18%);
+}
+
+@media (pointer: coarse) {
+  :root {
+    --h-sm: 32px;
+    --h-md: 40px;
+    --h-lg: 44px;
+  }
+}
+
+/* More contrast asked for: edges take the muted ink and raised things get one. */
+@media (prefers-contrast: more) {
+  :root {
+    --edge: var(--muted);
+    --line: var(--faint);
+    --faint: var(--muted);
+    --rise: 0 0 0 1px var(--edge);
+  }
 }
 
 * {
@@ -260,21 +342,21 @@ h6 {
 kbd {
   display: inline-grid;
   place-items: center;
-  min-width: 20px;
-  height: 20px;
+  min-width: var(--h-xs);
+  height: var(--h-xs);
   padding: 0 5px;
   color: var(--muted);
-  font-family: var(--sans);
-  font-size: calc(var(--type-xs) * var(--ui-scale));
-  background: var(--hover);
-  border-radius: 5px;
+  font: var(--weight-medium) calc(var(--type-xs) * var(--ui-scale)) / 1
+    var(--sans);
+  white-space: nowrap;
+  background: var(--field);
+  border-radius: var(--r-xs);
+  box-shadow: inset 0 -1px 0 var(--line);
 }
 
-button:focus-visible,
-input:focus-visible,
-[role='tab']:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+:focus-visible {
+  outline: var(--ring);
+  outline-offset: var(--ring-offset);
 }
 
 /* A kaomoji: albedo's face for a turn, still or animated. */
@@ -456,9 +538,9 @@ input:focus-visible,
   right: 10px;
   z-index: var(--z-pane);
   max-height: calc(100dvh - 64px);
-  background: var(--surface);
-  border-radius: 14px;
-  box-shadow: var(--shadow-lg);
+  background: var(--raised);
+  border-radius: var(--r-lg);
+  box-shadow: var(--float);
 }
 [data-sidebar='right'] .side-pane {
   right: auto;

@@ -3,8 +3,9 @@
 // screens use them before the workspace loads. prefs.svelte.ts keeps them
 // after. vite.config.ts writes this inline into index.html, so it only reads
 // storage and imports nothing but pure rules.
-import { FONT_FALLBACK, fontStack } from './lib/ui/fonts';
-import { readText, textScales } from './lib/ui/type';
+import { FONT_FALLBACK, fontStack } from './lib/ui/foundation/fonts';
+import { themeVariables } from './lib/ui/foundation/theme';
+import { readText, textScales } from './lib/ui/foundation/type';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -47,18 +48,38 @@ for (const [name, key] of [
 const palettes = isRecord(prefs.palettes) ? prefs.palettes : undefined;
 const palette = isRecord(palettes?.[mode]) ? palettes[mode] : undefined;
 const hex = /^#[0-9a-f]{6}$/i;
+const colour = (value: unknown) =>
+  typeof value === 'string' && hex.test(value) ? value : undefined;
+// A saved palette is always whole; without one, app.css's defaults are the
+// default palette's roles already.
 if (palette) {
-  if (typeof palette.accent === 'string' && hex.test(palette.accent))
-    root.style.setProperty('--seed-accent', palette.accent);
-  if (typeof palette.background === 'string' && hex.test(palette.background))
-    root.style.setProperty('--seed-bg', palette.background);
-  if (typeof palette.foreground === 'string' && hex.test(palette.foreground))
-    root.style.setProperty('--seed-fg', palette.foreground);
-  for (const name of ['added', 'danger', 'you']) {
-    const color = palette[name];
-    if (typeof color === 'string' && hex.test(color))
-      root.style.setProperty(`--${name}`, color);
+  const background = colour(palette.background);
+  const foreground = colour(palette.foreground);
+  const accent = colour(palette.accent);
+  if (background && foreground && accent) {
+    const contrast =
+      typeof palette.contrast === 'number'
+        ? palette.contrast
+        : mode === 'dark'
+          ? 50
+          : 45;
+    root.style.setProperty('--seed-bg', background);
+    root.style.setProperty('--seed-fg', foreground);
+    root.style.setProperty('--seed-accent', accent);
+    root.style.setProperty('--contrast', String(contrast / 100));
+    const roles = themeVariables(
+      {
+        background,
+        foreground,
+        accent,
+        added: colour(palette.added),
+        danger: colour(palette.danger),
+        you: colour(palette.you),
+        contrast,
+      },
+      mode,
+    );
+    for (const [name, value] of Object.entries(roles))
+      root.style.setProperty(name, value);
   }
-  if (typeof palette.contrast === 'number')
-    root.style.setProperty('--contrast', String(palette.contrast / 100));
 }

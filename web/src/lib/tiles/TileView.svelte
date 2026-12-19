@@ -120,8 +120,8 @@
   /* Inside the layout a canvas is a tile like the others, so two side by side read as two. */
   .canvas-tile.nested {
     background: var(--rail);
-    border-radius: 14px;
-    box-shadow: 0 0 0 1px color-mix(in oklab, var(--text) 7%, transparent);
+    border-radius: var(--r-xl);
+    box-shadow: 0 0 0 1px var(--line);
   }
   .canvas-tile.nested :global(.svelte-flow) {
     background: transparent;
@@ -151,10 +151,10 @@
   }
   /* A tab's window keeps its tab's square corners only while it sits in the tabs. */
   .leaf.expanded > :global(.window-slot .window) {
-    border-radius: 14px;
-    box-shadow: var(--shadow);
+    border-radius: var(--r-xl);
+    box-shadow: var(--window);
   }
   .leaf.expanded > :global(.window-slot .window > header) {
-    border-radius: 14px 14px 0 0;
+    border-radius: var(--r-xl) var(--r-xl) 0 0;
   }
 </style>

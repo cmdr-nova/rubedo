@@ -1,5 +1,10 @@
 <script lang="ts">
   import type { SessionQuestions } from '../runtime/questions.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Badge from '../ui/parts/Badge.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Input from '../ui/parts/Input.svelte';
+  import Textarea from '../ui/parts/Textarea.svelte';
 
   let { questions }: { questions: SessionQuestions } = $props();
 
@@ -65,31 +70,25 @@
     <button
       type="button"
       class="q-collapsed"
-      class:blocking={set.blocking}
       aria-expanded="false"
       onclick={() => (questions.collapsed = false)}
     >
-      <span class="q-mark" aria-hidden="true">?</span>
+      <Icon name="message-circle-question" />
       <span class="q-collapsed-title">{heading}</span>
       <span class="q-collapsed-meta">{done}/{total}</span>
       {#if questions.sets.length > 1}
         <span class="q-collapsed-meta">+{questions.sets.length - 1}</span>
       {/if}
       {#if set.blocking}
-        <span class="q-mode">waiting</span>
+        <Badge tone="accent">waiting</Badge>
       {/if}
-      <span class="q-collapsed-cta" aria-hidden="true">▴</span>
+      <Icon name="chevron-down" size={14} class="expand" />
     </button>
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions (keyboard shortcuts scoped to the question dock) -->
-    <section
-      class="q-card"
-      class:blocking={set.blocking}
-      aria-label={heading}
-      onkeydown={keydown}
-    >
+    <section class="q-card" aria-label={heading} onkeydown={keydown}>
       <header class="q-head">
-        <span class="q-mark" aria-hidden="true">?</span>
+        <Icon name="message-circle-question" />
         <span class="q-title">{heading}</span>
         {#if questions.sets.length > 1}
           <div class="set-switch" role="group" aria-label="open question sets">
@@ -97,7 +96,7 @@
               <button
                 type="button"
                 class="set-pill"
-                class:active={item.id === set.id}
+                aria-pressed={item.id === set.id}
                 onclick={() => questions.selectSet(item.id)}
               >
                 {sIdx + 1}
@@ -107,18 +106,17 @@
         {/if}
         <span class="spacer"></span>
         {#if set.blocking}
-          <span class="q-mode">waiting</span>
+          <Badge tone="accent">waiting</Badge>
         {/if}
-        <button
-          type="button"
-          class="icon-btn"
-          aria-label="collapse questions"
-          aria-expanded="true"
+        <Button
+          variant="ghost"
+          size="sm"
+          icon="chevron-down"
+          label="collapse questions"
           title="Collapse (Esc)"
+          class="collapse"
           onclick={() => (questions.collapsed = true)}
-        >
-          ▾
-        </button>
+        />
       </header>
 
       {#if total > 1}
@@ -129,7 +127,6 @@
               role="tab"
               aria-selected={qIdx === idx}
               class="q-tab"
-              class:active={qIdx === idx}
               onclick={() => (questions.activeIdx = qIdx)}
             >
               <span
@@ -145,9 +142,9 @@
       <div class="q-body nowheel holds-wheel">
         <p class="q-prompt">{current.question}</p>
         {#if current.options.length === 0}
-          <textarea
-            class="free-textarea"
-            rows="2"
+          <Textarea
+            rows={2}
+            aria-label={current.question}
             placeholder={current.placeholder || 'Your answer…'}
             value={dr.custom}
             disabled={questions.submitting}
@@ -156,7 +153,8 @@
                 set.id,
                 current,
                 (e.currentTarget as HTMLTextAreaElement).value,
-              )}></textarea>
+              )}
+          />
         {:else}
           <div class="opt-list">
             {#each current.options as opt, oIdx (oIdx)}
@@ -170,30 +168,29 @@
                 disabled={questions.submitting}
                 onclick={() => questions.pickOption(set.id, current, oIdx)}
               >
-                <span class="opt-ctrl" class:multi={current.multi}>
-                  {#if chosen}{current.multi ? '✓' : '●'}{/if}
-                </span>
+                <span class="opt-ctrl" class:multi={current.multi}></span>
                 <span class="opt-main">
                   <span class="opt-top">
                     <span class="opt-label">{opt.label}</span>
                     {#if isRec}
-                      <span class="rec-pill">recommended</span>
+                      <Badge tone="accent">recommended</Badge>
                     {/if}
                   </span>
                   {#if opt.description}
                     <span class="opt-desc">{opt.description}</span>
                   {/if}
                 </span>
+                {#if oIdx < 9}<kbd class="key" aria-hidden="true">
+                    {oIdx + 1}
+                  </kbd>{/if}
               </button>
             {/each}
 
             <div class="custom-row" class:chosen={customChosen}>
-              <span class="opt-ctrl" class:multi={current.multi}>
-                {#if customChosen}{current.multi ? '+' : '●'}{/if}
-              </span>
-              <input
-                type="text"
+              <span class="opt-ctrl" class:multi={current.multi}></span>
+              <Input
                 data-custom={current.id}
+                aria-label="something else"
                 value={dr.custom}
                 disabled={questions.submitting}
                 placeholder={current.placeholder || 'Something else…'}
@@ -216,186 +213,163 @@
 
       <footer class="q-foot">
         {#if questions.isAnswered(set.id, current)}
-          <button
-            type="button"
-            class="btn subtle"
+          <Button
+            variant="ghost"
             disabled={questions.submitting}
             onclick={() => questions.clearQuestion(set.id, current.id)}
           >
             clear
-          </button>
+          </Button>
         {/if}
-        <button
-          type="button"
-          class="btn subtle"
+        <Button
+          variant="ghost"
           disabled={questions.submitting}
           onclick={() => void questions.dismiss(set)}
         >
           dismiss
-        </button>
+        </Button>
         <span class="spacer"></span>
         {#if !isLast}
-          <button
-            type="button"
-            class="btn"
+          <Button
             disabled={questions.submitting}
             onclick={() => (questions.activeIdx = idx + 1)}
           >
-            {questions.isAnswered(set.id, current) ? 'next →' : 'skip →'}
-          </button>
+            {questions.isAnswered(set.id, current) ? 'next' : 'skip'}
+            <Icon name="arrow-right" size={14} />
+          </Button>
         {/if}
-        <button
-          type="button"
-          class="btn primary"
+        <Button
+          variant="primary"
+          busy={questions.submitting}
           disabled={questions.submitting}
           onclick={() => void questions.submit(set)}
         >
-          {questions.submitting ? 'sending…' : 'send'}
-          <span class="kbd" aria-hidden="true">⌘↵</span>
-        </button>
+          send
+          <kbd class="send-key" aria-hidden="true">⌘↵</kbd>
+        </Button>
       </footer>
     </section>
   {/if}
 {/if}
 
 <style>
+  /* Folded, the question waits as one line in the questionnaire's tint. */
   .q-collapsed {
-    width: 100%;
-    margin-bottom: 8px;
-    padding: 8px 12px;
     display: flex;
     align-items: center;
-    gap: 8px;
-    text-align: left;
-    background: var(--well);
-    border: 1px solid color-mix(in oklab, var(--text) 12%, transparent);
-    border-radius: 11px;
-    color: var(--text);
+    gap: var(--space-4);
+    width: 100%;
+    height: var(--h-lg);
+    margin-bottom: var(--space-4);
+    padding: 0 10px;
+    color: var(--muted);
     font: inherit;
     font-size: calc(var(--type-sm) * var(--canvas-scale));
+    text-align: start;
+    background: var(--tint);
+    border: 0;
+    border-radius: var(--r-lg);
     cursor: pointer;
+    transition: background-color var(--dur-quick) ease;
   }
   .q-collapsed:hover {
-    background: var(--field);
-  }
-  .q-collapsed.blocking {
-    border-color: color-mix(in oklab, var(--accent) 34%, transparent);
+    background: color-mix(in oklab, var(--tint), var(--text) 4%);
   }
   .q-collapsed-title {
-    font-weight: var(--weight-strong);
-    white-space: nowrap;
+    min-width: 0;
     overflow: hidden;
+    color: var(--text);
+    font-weight: var(--weight-medium);
+    white-space: nowrap;
     text-overflow: ellipsis;
   }
   .q-collapsed-meta {
-    color: var(--faint);
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
-  .q-collapsed-cta {
-    margin-left: auto;
-    color: var(--faint);
+  /* Its ink keeps 10px from every edge, as the bar's height does. */
+  .q-collapsed > :global(.icon:first-child) {
+    margin-inline: -1.62px -1.55px;
   }
-  .q-collapsed .q-mode + .q-collapsed-cta {
-    margin-left: 0;
+  .q-collapsed :global(.expand) {
+    margin-inline: auto -2.64px;
+    transform: rotate(180deg);
   }
 
+  /* The questionnaire: albedo asking, in the tint, choices lifted on it. */
   .q-card {
-    width: 100%;
-    margin-bottom: 8px;
-    background: var(--well);
-    border: 1px solid color-mix(in oklab, var(--text) 12%, transparent);
-    border-radius: 12px;
-    overflow: hidden;
     display: flex;
     flex-direction: column;
+    gap: var(--space-5);
+    width: 100%;
+    margin-bottom: var(--space-4);
+    padding: var(--space-6);
+    font-size: calc(var(--type-md) * var(--canvas-scale));
+    background: var(--tint);
+    border-radius: var(--r-xl);
   }
-  .q-card.blocking {
-    border-color: color-mix(in oklab, var(--accent) 34%, transparent);
-  }
-
+  /* The header's ink keeps the card's 16px inset: the 24px collapse button
+     overhangs the 20px badge row, and the glyphs hang by their blank. */
   .q-head {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 9px 12px 7px;
-    border-bottom: 1px solid color-mix(in oklab, var(--text) 8%, transparent);
-  }
-  .q-mark {
-    width: 20px;
-    height: 20px;
-    border-radius: 6px;
-    background: color-mix(in oklab, var(--accent) 14%, transparent);
-    color: var(--accent);
-    display: grid;
-    place-items: center;
-    font-weight: 700;
+    gap: var(--space-4);
+    min-height: 20px;
+    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
-    flex-shrink: 0;
+  }
+  .q-head > :global(.icon) {
+    margin-inline: -1.62px -1.55px;
   }
   .q-title {
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
-    font-weight: var(--weight-strong);
-    color: var(--text);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
     min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .set-switch {
     display: inline-flex;
-    gap: 3px;
+    gap: var(--space-1);
   }
   .set-pill {
-    border: 1px solid color-mix(in oklab, var(--text) 14%, transparent);
-    background: transparent;
+    min-width: var(--h-xs);
+    height: var(--h-xs);
+    padding: 0 6px;
     color: var(--muted);
     font: inherit;
     font-size: calc(var(--type-xs) * var(--canvas-scale));
-    padding: 1px 6px;
-    border-radius: 999px;
-    cursor: pointer;
-  }
-  .set-pill.active {
-    background: var(--surface);
-    color: var(--text);
-    border-color: color-mix(in oklab, var(--accent) 45%, transparent);
-  }
-  .q-mode {
-    font-size: calc(var(--type-xs) * var(--canvas-scale));
-    font-weight: var(--weight-strong);
-    padding: 2px 8px;
-    border-radius: 999px;
-    white-space: nowrap;
-    flex-shrink: 0;
-    background: color-mix(in oklab, var(--accent) 13%, transparent);
-    color: var(--accent);
-  }
-  .q-collapsed .q-mode {
-    margin-left: auto;
-  }
-  .icon-btn {
-    border: 0;
+    font-variant-numeric: tabular-nums;
     background: transparent;
-    color: var(--faint);
+    border: 0;
+    border-radius: var(--r-full);
     cursor: pointer;
-    width: 24px;
-    height: 24px;
-    border-radius: 6px;
-    display: grid;
-    place-items: center;
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
-  .icon-btn:hover {
-    background: var(--hover);
+  .set-pill:hover {
     color: var(--text);
+    background: var(--hover);
+  }
+  .set-pill[aria-pressed='true'] {
+    color: var(--text);
+    background: var(--raised);
+    box-shadow: var(--rise);
+  }
+  .q-head :global(.collapse) {
+    margin-block: -2px;
+    margin-inline-end: calc(-1 * var(--inset) - 3.64px);
   }
 
+  /* The questions of a set, as a small segmented row. */
   .q-tabs {
     display: flex;
-    align-items: center;
-    gap: 4px;
-    padding: 6px 12px 3px;
+    align-self: flex-start;
+    gap: var(--space-1);
+    max-width: 100%;
+    height: var(--h-sm);
+    padding: 2px;
     overflow-x: auto;
+    background: var(--field);
+    border-radius: var(--r-md);
+    box-shadow: var(--sunk);
     scrollbar-width: none;
   }
   .q-tabs::-webkit-scrollbar {
@@ -404,231 +378,181 @@
   .q-tab {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    border: 1px solid transparent;
-    background: transparent;
+    gap: var(--space-3);
+    height: 100%;
+    padding: 0 var(--space-4);
     color: var(--muted);
     font: inherit;
-    font-size: calc(var(--type-xs) * var(--canvas-scale));
-    font-weight: 550;
-    padding: 4px 9px;
-    border-radius: 8px;
-    cursor: pointer;
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    font-weight: var(--weight-medium);
     white-space: nowrap;
+    background: none;
+    border: 0;
+    border-radius: var(--r-xs);
+    cursor: pointer;
+    transition:
+      color var(--dur-quick) ease,
+      background-color var(--dur-quick) ease;
   }
   .q-tab:hover {
-    background: var(--hover);
     color: var(--text);
   }
-  .q-tab.active {
-    background: var(--surface);
+  .q-tab[aria-selected='true'] {
     color: var(--text);
-    border-color: color-mix(in oklab, var(--text) 12%, transparent);
+    background: var(--raised);
+    box-shadow: var(--rise);
   }
   .state-dot {
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    border: 1.5px solid var(--faint);
+    box-shadow: inset 0 0 0 1.5px var(--faint);
   }
   .state-dot.answered {
-    background: var(--added);
-    border-color: var(--added);
+    background: var(--success);
+    box-shadow: none;
   }
 
   .q-body {
-    padding: 8px 12px 10px;
     display: flex;
     flex-direction: column;
-    gap: 7px;
+    gap: var(--space-3);
     max-height: 280px;
+    margin: -4px;
+    padding: 4px;
     overflow-y: auto;
   }
   .q-prompt {
-    margin: 0;
-    font-size: calc(var(--type-md) * var(--canvas-scale));
-    font-weight: 550;
+    margin: 0 0 var(--space-3);
     color: var(--text);
+    font-size: calc(var(--type-lg) * var(--canvas-scale));
+    font-weight: var(--weight-medium);
+    text-wrap: pretty;
   }
 
   .opt-list {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
+    display: grid;
+    gap: var(--space-3);
   }
-  .opt-row {
+  /* A choice: a lifted card, ringed in the accent once chosen. */
+  .opt-row,
+  .custom-row {
     display: flex;
     align-items: flex-start;
-    gap: 9px;
+    gap: var(--space-4);
     width: 100%;
-    text-align: left;
-    padding: 8px 10px;
-    border-radius: 9px;
-    border: 1px solid color-mix(in oklab, var(--text) 11%, transparent);
-    background: var(--surface);
+    padding: 10px 12px;
     color: var(--text);
     font: inherit;
+    text-align: start;
+    background: var(--raised);
+    border: 0;
+    border-radius: var(--r-lg);
+    box-shadow: var(--rise);
+    transition: box-shadow var(--dur-quick) ease;
+  }
+  .opt-row {
     cursor: pointer;
   }
-  .opt-row:hover {
-    border-color: color-mix(in oklab, var(--accent) 36%, transparent);
+  .opt-row:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
-  .opt-row.chosen {
-    background: color-mix(in oklab, var(--accent) 9%, var(--surface));
-    border-color: color-mix(in oklab, var(--accent) 52%, transparent);
+  .opt-row.chosen,
+  .custom-row.chosen {
+    box-shadow: inset 0 0 0 1.5px var(--accent);
   }
-  .opt-ctrl {
-    width: 16px;
-    height: 16px;
-    margin-top: 2px;
-    border-radius: 50%;
-    border: 1.5px solid var(--faint);
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
-    font-size: 10px;
-    color: var(--surface);
+  .custom-row {
+    align-items: center;
+    padding-block: 6px;
   }
-  .opt-ctrl.multi {
-    border-radius: 4px;
-  }
-  .opt-row.chosen .opt-ctrl,
-  .custom-row.chosen .opt-ctrl {
-    border-color: var(--accent);
-    background: var(--accent);
-  }
-  .opt-main {
+  .custom-row :global(.input) {
     flex: 1;
     min-width: 0;
+  }
+  /* A radio, or a box for a question that takes several answers. */
+  .opt-ctrl {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    margin-top: 1.5px;
+    background: var(--raised);
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1.5px var(--edge);
+    transition:
+      background-color var(--dur-quick) ease,
+      box-shadow var(--dur-quick) ease;
+  }
+  .custom-row .opt-ctrl {
+    margin-top: 0;
+  }
+  .opt-ctrl.multi {
+    border-radius: var(--r-xs);
+  }
+  .chosen .opt-ctrl {
+    background: var(--on-accent);
+    box-shadow: inset 0 0 0 5px var(--accent);
+  }
+  .chosen .opt-ctrl.multi {
+    background: var(--accent);
+    box-shadow: none;
+  }
+  .chosen .opt-ctrl.multi::before {
+    content: '';
+    width: 10px;
+    height: 10px;
+    background: var(--on-accent);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+  .opt-main {
     display: flex;
+    flex: 1;
     flex-direction: column;
-    gap: 1px;
+    min-width: 0;
   }
   .opt-top {
     display: flex;
-    align-items: center;
-    gap: 6px;
     flex-wrap: wrap;
-  }
-  .opt-label {
-    font-weight: var(--weight-strong);
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
-  }
-  .rec-pill {
-    font-size: calc(var(--type-xs) * var(--canvas-scale));
-    font-weight: var(--weight-strong);
-    padding: 1px 6px;
-    border-radius: 999px;
-    background: color-mix(in oklab, var(--accent) 13%, transparent);
-    color: var(--accent);
+    align-items: center;
+    gap: var(--space-3);
   }
   .opt-desc {
-    font-size: calc(var(--type-xs) * var(--canvas-scale));
     color: var(--muted);
-  }
-
-  .custom-row {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    padding: 7px 10px;
-    border-radius: 9px;
-    border: 1px solid color-mix(in oklab, var(--text) 11%, transparent);
-    background: var(--surface);
-  }
-  .custom-row.chosen {
-    background: color-mix(in oklab, var(--accent) 9%, var(--surface));
-    border-color: color-mix(in oklab, var(--accent) 52%, transparent);
-  }
-  .custom-row input,
-  .free-textarea {
-    flex: 1;
-    border: 0;
-    outline: none;
-    background: transparent;
-    color: var(--text);
-    font: inherit;
     font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
-  .custom-row input::placeholder,
-  .free-textarea::placeholder {
-    color: var(--faint);
-  }
-  .free-textarea {
-    width: 100%;
-    min-height: 58px;
-    resize: vertical;
-    padding: 8px 10px;
-    border-radius: 9px;
-    border: 1px solid color-mix(in oklab, var(--text) 12%, transparent);
-    background: var(--surface);
-  }
-  .free-textarea:focus {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 2px var(--focus-ring);
+  .key {
+    align-self: center;
+    margin-inline-start: auto;
   }
   .q-error {
     margin: 0;
     color: var(--danger);
-    font-size: calc(var(--type-xs) * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
 
   .q-foot {
     display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 12px;
-    border-top: 1px solid color-mix(in oklab, var(--text) 8%, transparent);
-    background: color-mix(in oklab, var(--well), var(--surface) 25%);
     flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-4);
+  }
+  .q-foot > :global(.btn:first-child) {
+    margin-inline-start: calc(-1 * var(--inset));
+  }
+  /* Text buttons side by side keep 16px between their words. */
+  .q-foot :global(.btn[data-variant='ghost'] + .btn[data-variant='ghost']) {
+    margin-inline-start: -16px;
   }
   .spacer {
     flex: 1;
   }
-  .btn {
-    border: 1px solid color-mix(in oklab, var(--text) 14%, transparent);
-    background: var(--surface);
-    color: var(--text);
-    font: inherit;
-    font-size: calc(var(--type-xs) * var(--canvas-scale));
-    font-weight: 550;
-    padding: 5px 10px;
-    border-radius: 8px;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-  }
-  .btn:hover:not(:disabled) {
-    background: var(--hover);
-  }
-  .btn:disabled {
-    opacity: 0.55;
-    cursor: default;
-  }
-  .btn.subtle {
-    border-color: transparent;
-    background: transparent;
-    color: var(--muted);
-    padding: 5px 7px;
-  }
-  .btn.subtle:hover:not(:disabled) {
-    color: var(--text);
-    background: var(--hover);
-  }
-  .btn.primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--surface);
-    font-weight: var(--weight-strong);
-  }
-  .btn.primary:hover:not(:disabled) {
-    filter: brightness(1.06);
-  }
-  .kbd {
-    font-family: var(--mono);
-    font-size: calc(var(--type-xs) * var(--canvas-scale));
-    opacity: 0.78;
+  .send-key {
+    color: var(--on-accent);
+    background: rgb(255 255 255 / 0.18);
+    box-shadow: none;
   }
 
   @media (max-width: 760px) {
@@ -636,11 +560,9 @@
     .custom-row {
       min-height: 44px;
     }
-    .kbd {
+    .key,
+    .send-key {
       display: none;
-    }
-    .q-tab {
-      min-height: 34px;
     }
   }
 </style>

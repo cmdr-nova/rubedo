@@ -176,7 +176,9 @@
 </script>
 
 {#snippet shortcutHelp()}
-  <span>type &gt; for commands or @ for sessions</span>
+  <span class="hint">
+    type <kbd>&gt;</kbd> for commands or <kbd>@</kbd> for sessions
+  </span>
 {/snippet}
 
 <dialog
@@ -250,11 +252,12 @@
 </dialog>
 
 <style>
+  /* the command part: opened from the keyboard many times a day, so it never animates */
   dialog {
-    width: min(560px, calc(100vw - 32px));
+    width: min(560px, calc(100vw - 24px));
     max-width: none;
     max-height: none;
-    margin: auto;
+    margin: 12vh auto auto;
     padding: 0;
     overflow: visible;
     color: var(--text);
@@ -267,17 +270,17 @@
   .item {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--space-5);
     width: 100%;
-    height: 34px;
-    padding: 0 10px;
+    min-height: var(--h-md);
+    padding: 6px var(--space-4);
     color: var(--text);
     font: inherit;
     font-size: calc(var(--type-md) * var(--ui-scale));
-    text-align: left;
+    text-align: start;
     background: none;
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--r-md);
     cursor: pointer;
   }
   .item.active {
@@ -299,19 +302,32 @@
     overflow: hidden;
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .item kbd {
+    flex: none;
   }
   .palette-filters {
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 4px 9px 2px;
+    gap: var(--space-3);
+    padding: var(--space-4) var(--space-5) 0;
   }
   .none {
-    margin: 10px;
+    margin: 0;
+    padding: var(--space-8);
     color: var(--muted);
     font-size: calc(var(--type-md) * var(--ui-scale));
+    text-align: center;
+  }
+  .hint {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--muted);
+    font-size: calc(var(--type-xs) * var(--ui-scale));
   }
 </style>

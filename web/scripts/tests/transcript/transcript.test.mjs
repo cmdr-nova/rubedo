@@ -138,6 +138,29 @@ const imports = new Map([
   ['../chat/attachments', attachmentsURL],
   ['./queueEdit', queueEditURL],
 ]);
+// Components the panels under test import, compiled the same way they are.
+const iconsURL = moduleURL(
+  stripTypeScriptTypes(
+    await readFile(
+      new URL('../../../src/lib/ui/foundation/icons.ts', import.meta.url),
+      'utf8',
+    ),
+    { mode: 'transform' },
+  ),
+);
+imports.set('./icons', iconsURL);
+const iconURL = moduleURL(
+  resolveImports(
+    compile(
+      await readFile(
+        new URL('../../../src/lib/ui/foundation/Icon.svelte', import.meta.url),
+        'utf8',
+      ),
+      { filename: 'Icon.svelte', generate: 'server' },
+    ).js.code,
+  ),
+);
+imports.set('../ui/foundation/Icon.svelte', iconURL);
 function resolveImports(code) {
   return code.replace(
     /from (['"])(.*?)\1/g,

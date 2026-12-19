@@ -29,6 +29,10 @@
     type Trace,
   } from '../transcript/trace';
   import { traceLink } from '../transcript/tracelink.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import type { IconName } from '../ui/foundation/icons';
+  import Button from '../ui/parts/Button.svelte';
+  import InputGroup from '../ui/parts/InputGroup.svelte';
 
   // A task as albedo ran it (robot-docs/web.md): one lane per agent, its
   // model and tool calls taking turns along it, and under each lane how full
@@ -74,6 +78,20 @@
   /** How long a replay takes, whatever the task's length. */
   const REPLAY_MS = 12_000;
   const POLL_MS = 3000;
+  /** The icon each kind of call is drawn with, in its chips and drawer. */
+  const GLYPH: Record<string, IconName> = {
+    web: 'trace-web',
+    mcp: 'trace-mcp',
+    search: 'search',
+    read: 'trace-read',
+    list: 'trace-read',
+    edit: 'trace-edit',
+    run: 'terminal',
+    artifact: 'trace-artifact',
+    skill: 'trace-skill',
+    display: 'eye',
+    cua: 'trace-cua',
+  };
   const RETRY_MS = 5000;
   const reduced =
     typeof matchMedia === 'function' &&
@@ -992,22 +1010,8 @@
           and every turn after
         </span>{/if}
     </div>
-    <label class="search">
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-        <circle
-          cx="7"
-          cy="7"
-          r="4.5"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-        /><path
-          d="M10.5 10.5 14 14"
-          stroke="currentColor"
-          stroke-width="1.5"
-          stroke-linecap="round"
-        />
-      </svg>
+    <InputGroup class="search">
+      <Icon name="search" />
       <input
         bind:value={query}
         placeholder="find a call"
@@ -1019,10 +1023,10 @@
           if (event.key === 'Escape') query = '';
         }}
       />
-      {#if needle}<span class="found">
+      {#if needle}<span class="addon found">
           {matches.length ? `${match + 1} of ${matches.length}` : 'none'}
         </span>{/if}
-    </label>
+    </InputGroup>
   </header>
 
   {#if trace && time}
@@ -1078,64 +1082,24 @@
     <div class="body nowheel zooms-itself" bind:this={body}>
       <div class="axis">
         <div class="tools">
-          <button
-            class="play"
-            onclick={() => (playing ? pause() : play())}
-            aria-label={playing ? 'pause the replay' : 'replay the task'}
+          <Button
+            size="sm"
+            icon={playing ? 'pause' : 'play'}
+            label={playing ? 'pause the replay' : 'replay the task'}
             title={playing ? 'pause' : 'replay'}
-          >
-            {#if playing}
-              <svg
-                viewBox="0 0 16 16"
-                width="12"
-                height="12"
-                aria-hidden="true"
-              >
-                <path
-                  d="M5 3.5v9M11 3.5v9"
-                  stroke="currentColor"
-                  stroke-width="2.2"
-                  stroke-linecap="round"
-                />
-              </svg>
-            {:else}
-              <svg
-                viewBox="0 0 16 16"
-                width="12"
-                height="12"
-                aria-hidden="true"
-              >
-                <path
-                  d="M5 3.2v9.6a.6.6 0 0 0 .9.5l7.6-4.8a.6.6 0 0 0 0-1L5.9 2.7a.6.6 0 0 0-.9.5Z"
-                  fill="currentColor"
-                />
-              </svg>
-            {/if}
-          </button>
+            onclick={() => (playing ? pause() : play())}
+          />
           {#if !oldest && onearlier}
-            <button
-              class="earlier"
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="chevron-left"
               disabled={loading}
               title="add the turn before this one"
               onclick={() => onearlier(earlier + 1)}
             >
-              <svg
-                viewBox="0 0 16 16"
-                width="11"
-                height="11"
-                aria-hidden="true"
-              >
-                <path
-                  d="M10 3.5 5.5 8l4.5 4.5"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.7"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
-              </svg>
               earlier turn
-            </button>
+            </Button>
           {/if}
         </div>
         <div
@@ -1182,14 +1146,16 @@
           {/each}
           <span class="knob" class:active={playhead !== null}></span>
           {#if zoom > 1.01}
-            <button
-              class="fit"
-              onpointerdown={(event) => event.stopPropagation()}
-              onclick={fit}
-              title="show the whole task"
-            >
-              fit
-            </button>
+            <span class="fit">
+              <Button
+                size="sm"
+                onpointerdown={(event) => event.stopPropagation()}
+                onclick={fit}
+                title="show the whole task"
+              >
+                fit
+              </Button>
+            </span>
           {/if}
         </div>
       </div>
@@ -1396,67 +1362,30 @@
                 </span>
                 <span class="spacer"></span>
                 <span class="nav">
-                  <button
-                    onclick={() => move(-1)}
-                    aria-label="previous call"
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon="chevron-left"
+                    label="previous call"
                     title="previous call (←)"
-                  >
-                    <svg
-                      viewBox="0 0 16 16"
-                      width="12"
-                      height="12"
-                      aria-hidden="true"
-                    >
-                      <path
-                        d="M10 3.5 5.5 8l4.5 4.5"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.7"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                      />
-                    </svg>
-                  </button>
-                  <button
-                    onclick={() => move(1)}
-                    aria-label="next call"
+                    onclick={() => move(-1)}
+                  />
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon="chevron-right"
+                    label="next call"
                     title="next call (→)"
-                  >
-                    <svg
-                      viewBox="0 0 16 16"
-                      width="12"
-                      height="12"
-                      aria-hidden="true"
-                    >
-                      <path
-                        d="M6 3.5 10.5 8 6 12.5"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.7"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                      />
-                    </svg>
-                  </button>
-                  <button
-                    onclick={() => choose(null)}
-                    aria-label="close"
+                    onclick={() => move(1)}
+                  />
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon="x"
+                    label="close"
                     title="close (esc)"
-                  >
-                    <svg
-                      viewBox="0 0 16 16"
-                      width="12"
-                      height="12"
-                      aria-hidden="true"
-                    >
-                      <path
-                        d="M4 4l8 8M12 4l-8 8"
-                        stroke="currentColor"
-                        stroke-width="1.6"
-                        stroke-linecap="round"
-                      />
-                    </svg>
-                  </button>
+                    onclick={() => choose(null)}
+                  />
                 </span>
               </div>
               {#if chosen.kind === 'model'}
@@ -1512,22 +1441,7 @@
                             {@render glyph(chip.kind)}
                             <span class="verb">{chip.verb}</span>
                             <span class="target">{chip.target}</span>
-                            <svg
-                              class="go"
-                              viewBox="0 0 16 16"
-                              width="11"
-                              height="11"
-                              aria-hidden="true"
-                            >
-                              <path
-                                d="M6 3.5 10.5 8 6 12.5"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="1.7"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                              />
-                            </svg>
+                            <Icon name="chevron-right" class="go" />
                           </button>
                         {:else if chip.display && chosen.result && ondisplay}
                           <button
@@ -1545,22 +1459,7 @@
                             {@render glyph(chip.kind)}
                             <span class="verb">{chip.verb}</span>
                             <span class="target">{chip.target}</span>
-                            <svg
-                              class="go"
-                              viewBox="0 0 16 16"
-                              width="11"
-                              height="11"
-                              aria-hidden="true"
-                            >
-                              <path
-                                d="M6 3.5 10.5 8 6 12.5"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="1.7"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                              />
-                            </svg>
+                            <Icon name="chevron-right" class="go" />
                           </button>
                         {:else}
                           {@render glyph(chip.kind)}
@@ -1674,45 +1573,7 @@
 </div>
 
 {#snippet glyph(kind: string)}
-  <svg
-    class="glyph"
-    viewBox="0 0 16 16"
-    width="11"
-    height="11"
-    aria-hidden="true"
-  >
-    {#if kind === 'web'}
-      <circle cx="8" cy="8" r="5.5" /><path
-        d="M2.5 8h11M8 2.5c-2 2.2-2 8.8 0 11M8 2.5c2 2.2 2 8.8 0 11"
-      />
-    {:else if kind === 'mcp'}
-      <path d="M6 2.5v3M10 2.5v3M4.5 5.5h7v2.5a3.5 3.5 0 0 1-7 0zM8 11.5v2" />
-    {:else if kind === 'search'}
-      <circle cx="7" cy="7" r="4" /><path d="M10 10l3.5 3.5" />
-    {:else if kind === 'read' || kind === 'list'}
-      <path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3" />
-    {:else if kind === 'edit'}
-      <path d="M3 13l1-3.5 6.5-6.5 2.5 2.5L6.5 12zM9.5 4l2.5 2.5" />
-    {:else if kind === 'run'}
-      <path d="M3 4.5l3.5 3.5L3 11.5M8 12h5" />
-    {:else if kind === 'artifact'}
-      <rect x="2.5" y="3.5" width="11" height="9" rx="1.5" /><path
-        d="M2.5 6.5h11"
-      />
-    {:else if kind === 'skill'}
-      <path
-        d="M3 3.5A1.5 1.5 0 0 1 4.5 2H13v10H4.5A1.5 1.5 0 0 0 3 13.5zM3 13.5A1.5 1.5 0 0 0 4.5 15H13v-3"
-      />
-    {:else if kind === 'display'}
-      <path
-        d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z"
-      /><circle cx="8" cy="8" r="1.8" />
-    {:else if kind === 'cua'}
-      <path d="M4 2.5l8 5-3.5 1 2 4-1.5.8-2-4L4 11.5z" />
-    {:else}
-      <path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5" />
-    {/if}
-  </svg>
+  <Icon name={GLYPH[kind] ?? 'code'} class="glyph" />
 {/snippet}
 
 <style>
@@ -1725,8 +1586,7 @@
     color: var(--text);
     font-size: calc(var(--type-md) * var(--canvas-scale));
     outline: none;
-    --ease: cubic-bezier(0.23, 1, 0.32, 1);
-    --line: color-mix(in oklab, var(--text) 8%, transparent);
+    --ease: var(--ease-out);
     --model: color-mix(in oklab, var(--text) 22%, transparent);
     --model-wait: color-mix(in oklab, var(--text) 9%, transparent);
   }
@@ -1745,14 +1605,14 @@
     display: flex;
     flex: none;
     align-items: center;
-    gap: 12px;
-    padding: 12px 14px 8px 16px;
+    gap: var(--space-5);
+    padding: var(--space-5) var(--space-6) var(--space-4);
   }
   .title {
     display: flex;
     flex: 1;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-4);
     min-width: 0;
   }
   .title .what {
@@ -1763,7 +1623,7 @@
   }
   .follows {
     flex: none;
-    color: var(--faint);
+    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .live {
@@ -1771,7 +1631,7 @@
     width: 7px;
     height: 7px;
     position: relative;
-    background: var(--added);
+    background: var(--success);
     border-radius: 50%;
   }
   /* Animations here move only transform and opacity, which the compositor
@@ -1779,7 +1639,7 @@
   .live::after {
     position: absolute;
     inset: 0;
-    background: var(--added);
+    background: var(--success);
     border-radius: inherit;
     content: '';
     animation: breathe 1.8s var(--ease) infinite;
@@ -1794,46 +1654,18 @@
       transform: scale(2.7);
     }
   }
-  .search {
-    display: flex;
+  .top :global(.search) {
     flex: none;
-    align-items: center;
-    gap: 6px;
     width: 210px;
-    height: 30px;
-    padding: 0 10px;
-    color: var(--faint);
-    background: var(--field);
-    border-radius: 9px;
-    transition: box-shadow 160ms var(--ease);
-  }
-  .search:focus-within {
-    box-shadow: 0 0 0 2px var(--focus-ring);
-  }
-  .search input {
-    flex: 1;
-    min-width: 0;
-    padding: 0;
-    color: var(--text);
-    font: inherit;
-    background: none;
-    border: 0;
-    outline: none;
-  }
-  .search input::placeholder {
-    color: var(--faint);
   }
   .found {
-    color: var(--faint);
-    font-size: calc(var(--type-xs) * var(--canvas-scale));
     font-variant-numeric: tabular-nums;
-    white-space: nowrap;
   }
 
   /* Where the time went. */
   .spent {
     flex: none;
-    padding: 4px 16px 14px;
+    padding: var(--space-2) var(--space-6) var(--space-6);
   }
   .bar {
     display: flex;
@@ -1876,8 +1708,8 @@
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 6px 16px;
-    margin-top: 9px;
+    gap: var(--space-3) var(--space-6);
+    margin-top: var(--space-4);
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
@@ -1887,8 +1719,9 @@
     gap: 5px;
     white-space: nowrap;
   }
+  /* The bar's own grey is too faint for words: the muted ink says it. */
   .item.thinking {
-    color: var(--model);
+    color: var(--muted);
   }
   .item.running {
     color: var(--accent);
@@ -1906,7 +1739,7 @@
   }
   .sums {
     margin-left: auto;
-    color: var(--faint);
+    color: var(--muted);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
@@ -1925,8 +1758,6 @@
     border-top: 1px solid var(--line);
     overscroll-behavior: contain;
     scrollbar-width: thin;
-    scrollbar-color: color-mix(in oklab, var(--text) 18%, transparent)
-      transparent;
   }
   .axis {
     position: sticky;
@@ -1941,57 +1772,8 @@
   .tools {
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 0 8px 0 12px;
-  }
-  .play {
-    display: grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    padding: 0;
-    color: var(--surface);
-    background: var(--text);
-    border: 0;
-    border-radius: 50%;
-    cursor: pointer;
-    transition: transform 120ms var(--ease);
-  }
-  .play:active {
-    transform: scale(0.92);
-  }
-  .earlier,
-  .fit {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    height: 22px;
-    padding: 0 7px 0 5px;
-    color: var(--muted);
-    font: inherit;
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
-    white-space: nowrap;
-    background: none;
-    border: 0;
-    border-radius: 6px;
-    cursor: pointer;
-    transition:
-      background-color 120ms ease,
-      color 120ms ease,
-      transform 120ms var(--ease);
-  }
-  .earlier:hover:not(:disabled),
-  .fit:hover {
-    color: var(--text);
-    background: var(--hover);
-  }
-  .earlier:active:not(:disabled),
-  .fit:active {
-    transform: scale(0.96);
-  }
-  .earlier:disabled {
-    opacity: 0.5;
-    cursor: progress;
+    gap: var(--space-2);
+    padding: 0 var(--space-4) 0 var(--space-6);
   }
   .track {
     position: relative;
@@ -2016,7 +1798,7 @@
      them in px, and pinching the trace is what makes them bigger. */
   .tick {
     top: 10px;
-    color: var(--faint);
+    color: var(--muted);
     font-size: var(--type-xs);
     font-variant-numeric: tabular-nums;
     translate: -50% 0;
@@ -2030,18 +1812,18 @@
     padding: 1px 6px;
     color: var(--accent);
     font-size: var(--type-xs);
-    font-weight: var(--weight-strong);
-    background: color-mix(in oklab, var(--accent) 13%, var(--surface));
-    border-radius: 999px;
+    font-weight: var(--weight-medium);
+    background: var(--accent-soft);
+    border-radius: var(--r-full);
     translate: -50% 0;
     opacity: clamp(0, calc((var(--t) - var(--x)) * 100000), 1);
-    transition: opacity 160ms ease;
+    transition: opacity var(--dur-base) ease;
   }
   .idle {
     top: 10px;
     z-index: 1;
     padding: 0 5px;
-    color: var(--faint);
+    color: var(--muted);
     font-size: var(--type-xs);
     font-variant-numeric: tabular-nums;
     background: var(--surface);
@@ -2057,21 +1839,19 @@
     background: var(--text);
     border: 2px solid var(--surface);
     border-radius: 50%;
-    box-shadow: var(--shadow-raised);
+    box-shadow: var(--float);
     opacity: 0;
     translate: -50% -50%;
-    transition: opacity 160ms ease;
+    transition: opacity var(--dur-base) ease;
   }
   .knob.active {
     opacity: 1;
   }
   .fit {
     position: absolute;
-    top: 6px;
-    right: 8px;
+    top: 5px;
+    right: var(--space-4);
     z-index: 3;
-    background: var(--surface);
-    box-shadow: 0 0 0 1px var(--line);
   }
 
   .lanes {
@@ -2088,14 +1868,15 @@
     justify-content: center;
     gap: 1px;
     min-width: 0;
-    padding: 8px 10px 8px calc(14px + var(--depth) * 12px);
+    padding: var(--space-4) 10px var(--space-4)
+      calc(var(--space-6) + var(--depth) * 12px);
   }
   .name {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: var(--space-3);
     min-width: 0;
-    font-weight: var(--weight-strong);
+    font-weight: var(--weight-medium);
   }
   .text {
     overflow: hidden;
@@ -2121,16 +1902,17 @@
   .model,
   .context {
     overflow: hidden;
-    color: var(--faint);
+    color: var(--muted);
     font-size: var(--type-xs);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
+  /* Under the name, past its dot. */
   .model {
-    padding-left: 15px;
+    padding-left: calc(8px + var(--space-3));
   }
   .context {
-    padding-left: 15px;
+    padding-left: calc(8px + var(--space-3));
     font-variant-numeric: tabular-nums;
   }
   .lane .track {
@@ -2161,8 +1943,8 @@
     opacity: clamp(0, calc((var(--t) - var(--x0)) * 100000), 1);
     pointer-events: none;
     transition:
-      opacity 140ms ease,
-      filter 160ms ease,
+      opacity var(--dur-quick) ease,
+      filter var(--dur-base) ease,
       box-shadow 160ms var(--ease),
       translate 160ms var(--ease);
   }
@@ -2274,10 +2056,10 @@
     cursor: pointer;
     opacity: clamp(0, calc((var(--t) - var(--x0)) * 100000), 1);
     transition:
-      opacity 140ms ease,
-      filter 160ms ease,
-      background-color 120ms ease,
-      color 120ms ease;
+      opacity var(--dur-quick) ease,
+      filter var(--dur-base) ease,
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
   }
   .chip:hover,
   .chip.chosen {
@@ -2322,17 +2104,12 @@
   }
   .more {
     flex: none;
-    color: var(--faint);
+    color: var(--muted);
     font-size: var(--type-2xs);
     font-variant-numeric: tabular-nums;
   }
-  .glyph {
-    flex: none;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.5;
-    stroke-linecap: round;
-    stroke-linejoin: round;
+  .trace :global(.glyph) {
+    --icon: 12px;
     opacity: 0.8;
   }
 
@@ -2381,7 +2158,7 @@
     height: calc(var(--tracks) * 17px + 5px);
     background: var(--surface);
     border-radius: 8px;
-    box-shadow: var(--shadow-raised, 0 6px 20px rgb(0 0 0 / 0.12));
+    box-shadow: var(--float);
     content: '';
     opacity: 0;
     transform: scaleY(calc(1 / var(--tracks)));
@@ -2410,9 +2187,9 @@
     font: inherit;
     font-family: var(--mono);
     font-size: var(--type-2xs);
-    background: color-mix(in oklab, var(--lane) 7%, transparent);
-    border: 1px solid color-mix(in oklab, var(--lane) 30%, transparent);
-    border-radius: 4px;
+    background: color-mix(in oklab, var(--lane) 12%, transparent);
+    border: 0;
+    border-radius: var(--r-xs);
     cursor: pointer;
     opacity: clamp(0, calc((var(--t) - var(--x0)) * 100000), 1);
     transition:
@@ -2429,12 +2206,17 @@
     color: var(--text);
     background: color-mix(in oklab, var(--lane) 16%, transparent);
   }
+  /* A service keeps running past its turn: striped, as a lane's waiting is. */
   .job.service {
-    border-style: dashed;
+    background: repeating-linear-gradient(
+      -45deg,
+      color-mix(in oklab, var(--lane) 16%, transparent) 0 3px,
+      color-mix(in oklab, var(--lane) 6%, transparent) 3px 6px
+    );
   }
   .job.failed {
     color: var(--danger);
-    border-color: color-mix(in oklab, var(--danger) 45%, transparent);
+    background: var(--danger-soft);
   }
   .job.running {
     --sheen: color-mix(in oklab, var(--lane) 22%, transparent);
@@ -2485,11 +2267,11 @@
     stroke-width: 1.5;
     stroke-dasharray: 1;
     opacity: clamp(0, calc((var(--t) - var(--at)) * 100000), 1);
-    transition: opacity 160ms ease;
+    transition: opacity var(--dur-base) ease;
     animation: trace-link 700ms var(--ease) 500ms both;
   }
   .link.reply {
-    stroke: color-mix(in oklab, var(--added) 75%, transparent);
+    stroke: color-mix(in oklab, var(--success) 75%, transparent);
   }
   @keyframes trace-link {
     from {
@@ -2505,7 +2287,8 @@
     top: 0;
     bottom: 0;
     left: calc(14px + var(--x) * var(--w) - var(--left));
-    border-left: 1.5px dashed color-mix(in oklab, var(--added) 60%, transparent);
+    border-left: 1.5px dashed
+      color-mix(in oklab, var(--success) 60%, transparent);
     transition: left 600ms var(--ease);
   }
   .playhead {
@@ -2525,7 +2308,8 @@
   .drawer {
     position: relative;
     z-index: 2;
-    padding: 10px 14px 14px calc(var(--gutter) - 2px);
+    padding: var(--space-5) var(--space-6) var(--space-6)
+      calc(var(--gutter) - 2px);
     background: color-mix(in oklab, var(--lane) 4%, var(--surface));
     border-bottom: 1px solid var(--line);
     box-shadow: inset 2px 0 0 var(--lane);
@@ -2533,13 +2317,13 @@
   .drawer-head {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-4);
     min-width: 0;
-    margin-bottom: 8px;
+    margin-bottom: var(--space-4);
   }
   .drawer-head strong {
     flex: none;
-    font-weight: var(--weight-strong);
+    font-weight: var(--weight-medium);
     color: var(--lane);
   }
   .drawer-head strong.kind-model {
@@ -2564,49 +2348,29 @@
   .nav {
     display: flex;
     flex: none;
-    gap: 2px;
+    gap: var(--space-1);
   }
-  .nav button {
-    display: grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    padding: 0;
-    color: var(--muted);
-    background: none;
-    border: 0;
-    border-radius: 6px;
-    cursor: pointer;
-    transition:
-      background-color 120ms ease,
-      color 120ms ease,
-      transform 120ms var(--ease);
-  }
-  .nav button:hover {
-    color: var(--text);
-    background: var(--hover);
-  }
-  .nav button:active {
-    transform: scale(0.92);
+  .nav > :global(.btn:last-child) {
+    margin-inline-end: calc(-1 * var(--inset));
   }
   .activity {
     display: grid;
-    gap: 3px;
-    margin: 0 0 8px;
+    gap: var(--space-1);
+    margin: 0 0 var(--space-4);
     padding: 0;
     list-style: none;
   }
   .activity li {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: var(--space-4);
     min-width: 0;
     color: var(--muted);
   }
   .activity .verb {
     flex: none;
     width: 52px;
-    color: var(--faint);
+    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .activity .target {
@@ -2621,28 +2385,29 @@
   }
   .activity .ms {
     flex: none;
-    color: var(--faint);
+    color: var(--muted);
     font-size: calc(var(--type-xs) * var(--canvas-scale));
     font-variant-numeric: tabular-nums;
   }
+  /* A line that opens what it did: the artifact's item, hung into the drawer's padding. */
   .activity .open {
     display: flex;
     flex: 1;
     align-items: center;
-    gap: 7px;
+    gap: var(--space-4);
     min-width: 0;
-    margin: -2px -6px;
-    padding: 2px 6px;
+    margin: -2px calc(-1 * var(--space-3));
+    padding: 2px var(--space-3);
     color: inherit;
     font: inherit;
-    text-align: left;
+    text-align: start;
     background: none;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-sm);
     cursor: pointer;
     transition:
-      background-color 120ms ease,
-      transform 120ms var(--ease);
+      background-color var(--dur-quick) ease,
+      transform var(--dur-quick) var(--ease);
   }
   .activity .open:hover {
     background: var(--hover);
@@ -2650,13 +2415,13 @@
   .activity .open:active {
     transform: scale(0.99);
   }
-  .activity .go {
-    flex: none;
-    color: var(--faint);
+  .activity :global(.go) {
+    --icon: 12px;
+    color: var(--muted);
     opacity: 0;
-    transition: opacity 120ms ease;
+    transition: opacity var(--dur-quick) ease;
   }
-  .activity .open:hover .go {
+  .activity .open:hover :global(.go) {
     opacity: 1;
   }
   .activity .failed,
@@ -2666,40 +2431,43 @@
   .facts-grid {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px 24px;
+    gap: var(--space-3) var(--space-7);
     margin: 0;
   }
   .facts-grid dt {
-    color: var(--faint);
+    color: var(--muted);
     font-size: calc(var(--type-xs) * var(--canvas-scale));
   }
   .facts-grid dd {
     margin: 1px 0 0;
     font-variant-numeric: tabular-nums;
   }
+  /* A call's code and output, each a code block. */
   pre {
     max-height: 200px;
-    margin: 0 0 6px;
-    padding: 8px 10px;
+    margin: 0 0 var(--space-3);
+    padding: var(--space-4) 12px;
     overflow: auto;
+    color: var(--code-text);
     font-family: var(--mono);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
-    line-height: 1.5;
+    line-height: 1.6;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     background: var(--well);
-    border-radius: 8px;
+    border-radius: var(--r-lg);
+    box-shadow: var(--sunk);
     scrollbar-width: thin;
   }
   .output {
-    color: var(--muted);
+    color: var(--code-comment);
   }
   .output.failed,
   .error {
     color: var(--danger);
   }
   .error {
-    margin: 8px 0 0;
+    margin: var(--space-4) 0 0;
   }
   .quiet {
     margin: 0;
@@ -2711,13 +2479,13 @@
     z-index: 10;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--space-1);
     max-width: 300px;
-    padding: 8px 10px;
+    padding: var(--space-4) var(--space-5);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
-    background: var(--surface);
-    border-radius: 9px;
-    box-shadow: var(--shadow-raised);
+    background: var(--raised);
+    border-radius: var(--r-md);
+    box-shadow: var(--float);
     translate: -50% calc(-100% - 8px);
     pointer-events: none;
     animation: rise 120ms var(--ease) both;
@@ -2756,16 +2524,17 @@
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: 22px;
-    padding: 28px 18px 28px calc(var(--gutter) + 14px);
+    gap: var(--space-7);
+    padding: var(--space-8) var(--space-6) var(--space-8)
+      calc(var(--gutter) + 14px);
   }
   .ghost {
     position: relative;
     overflow: hidden;
     width: calc(var(--size) * 100%);
     height: 14px;
-    background: var(--line);
-    border-radius: 4px;
+    background: var(--field);
+    border-radius: var(--r-sm);
   }
   .ghost::after {
     position: absolute;

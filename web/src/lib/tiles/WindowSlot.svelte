@@ -126,7 +126,7 @@
     z-index: var(--z-window);
     width: 100%;
     height: 100%;
-    border-radius: 14px;
+    border-radius: var(--r-xl);
   }
   .window-slot:has(:global([aria-haspopup][aria-expanded='true'])) {
     z-index: var(--z-window-menu);
@@ -143,7 +143,7 @@
     inset: 0;
     z-index: 1;
     border: 2px solid var(--accent);
-    border-radius: 14px;
+    border-radius: var(--r-xl);
     opacity: 0;
     content: '';
     pointer-events: none;

@@ -1,6 +1,13 @@
 <script lang="ts">
   import SettingsEmpty from './SettingsEmpty.svelte';
   import SettingsPane from './SettingsPane.svelte';
+  import Badge from '../ui/parts/Badge.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Field from '../ui/parts/Field.svelte';
+  import Input from '../ui/parts/Input.svelte';
+  import Select from '../ui/parts/Select.svelte';
+  import Switch from '../ui/parts/Switch.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
   import {
     ApiError,
     createHook,
@@ -238,24 +245,63 @@
   const validName = (name: string) => /^[A-Za-z0-9_-]{1,64}$/.test(name);
 </script>
 
+{#snippet text(
+  label: string,
+  help: string,
+  value: string,
+  set: (value: string) => void,
+  max: number,
+  placeholder = '',
+)}
+  <Field {label} {help}>
+    {#snippet control({ id, describedby })}
+      <Input
+        {id}
+        aria-describedby={describedby}
+        mono
+        {value}
+        oninput={(event) => set(event.currentTarget.value)}
+        maxlength={max}
+        spellcheck="false"
+        {placeholder}
+      />
+    {/snippet}
+  </Field>
+{/snippet}
+
 <SettingsPane>
-  {#if problem}<div class="banner bad" role="alert">{problem}</div>{/if}
+  {#if problem}<div class="alert" data-tone="danger" role="alert">
+      <Icon name="circle-alert" />
+      <p>{problem}</p>
+    </div>{/if}
   {#if secret}
-    <div class="banner secret" role="status">
-      <strong>
-        Secret for {hooks.find((hook) => config(hook).id === secret?.hook)
-          ? config(hooks.find((hook) => config(hook).id === secret?.hook)!).name
-          : 'the hook'}
-      </strong>
-      <p class="muted">
-        Shown once. Give it to the sender, which signs each event with it.
-      </p>
-      <div class="inline">
-        <code class="grow">{secret.value}</code><button
-          onclick={() => secret && copy(secret.value, 'secret')}
-        >
-          {copied === 'secret' ? 'copied' : 'copy'}
-        </button><button onclick={() => (secret = null)}>done</button>
+    <div class="alert secret" data-tone="success" role="status">
+      <Icon name="key-round" />
+      <div class="body">
+        <strong>
+          Secret for {hooks.find((hook) => config(hook).id === secret?.hook)
+            ? config(hooks.find((hook) => config(hook).id === secret?.hook)!)
+                .name
+            : 'the hook'}
+        </strong>
+        <p class="muted">
+          Shown once. Give it to the sender, which signs each event with it.
+        </p>
+        <div class="inline">
+          <code class="grow">{secret.value}</code><Button
+            size="sm"
+            icon="copy"
+            onclick={() => secret && copy(secret.value, 'secret')}
+          >
+            {copied === 'secret' ? 'copied' : 'copy'}
+          </Button><Button
+            variant="ghost"
+            size="sm"
+            onclick={() => (secret = null)}
+          >
+            done
+          </Button>
+        </div>
       </div>
     </div>
   {/if}
@@ -278,13 +324,13 @@
           <h4>wakes {sessionName(session)}</h4>
           {#if permissions[session]}
             <label class="switch">
-              <input
-                type="checkbox"
+              its agent may manage hooks
+              <Switch
                 checked={permissions[session].agent_manage}
                 disabled={busy === `permission:${session}`}
                 onchange={(event) =>
                   setPermission(session, event.currentTarget.checked)}
-              /> its agent may manage hooks
+              />
             </label>
           {/if}
         </div>
@@ -298,33 +344,37 @@
             >
               <div class="head">
                 <strong>{value.name}</strong>
-                {#if hook.pending_count}<span class="tag">
+                {#if hook.pending_count}<Badge tone="warning">
                     {hook.pending_count} waiting
-                  </span>{/if}
-                <button
-                  class="toggle"
-                  class:enabled={value.enabled}
-                  aria-pressed={value.enabled}
-                  aria-label={`${value.enabled ? 'Turn off' : 'Turn on'} ${value.name}`}
-                  disabled={busy === value.id}
-                  onclick={() => toggle(hook)}
-                >
-                  {value.enabled ? 'on' : 'off'}
-                </button>
+                  </Badge>{/if}
+                <span class="toggle">
+                  <Switch
+                    checked={value.enabled}
+                    aria-label={`${value.enabled ? 'Turn off' : 'Turn on'} ${value.name}`}
+                    disabled={busy === value.id}
+                    onclick={(event) => {
+                      event.preventDefault();
+                      toggle(hook);
+                    }}
+                  />
+                </span>
               </div>
               {#if hook.delivery_url}
                 <div class="inline">
-                  <code class="grow url">{hook.delivery_url}</code><button
+                  <code class="grow url">{hook.delivery_url}</code><Button
+                    size="sm"
+                    icon="copy"
                     onclick={() => copy(hook.delivery_url!, value.id)}
                   >
                     {copied === value.id ? 'copied' : 'copy URL'}
-                  </button>
+                  </Button>
                 </div>
               {/if}
               {#if hook.deferral_reason}<p class="sub warn">
                   {hook.deferral_reason.detail}
                 </p>{/if}
               {#if editing?.id === value.id}
+                {@const draft = editing}
                 <form
                   class="grid"
                   onsubmit={(event) => {
@@ -332,40 +382,40 @@
                     saveEdit(hook);
                   }}
                 >
-                  <label>
-                    <span>name</span><input
-                      bind:value={editing.name}
-                      maxlength="64"
-                      spellcheck="false"
-                    />
-                  </label>
-                  <label>
-                    <span>signature header</span><input
-                      bind:value={editing.header}
-                      maxlength="64"
-                      spellcheck="false"
-                    />
-                  </label>
-                  <label>
-                    <span>signature prefix</span><input
-                      bind:value={editing.prefix}
-                      maxlength="32"
-                      spellcheck="false"
-                    />
-                  </label>
+                  {@render text(
+                    'name',
+                    '',
+                    draft.name,
+                    (name) => (draft.name = name),
+                    64,
+                  )}
+                  {@render text(
+                    'signature header',
+                    '',
+                    draft.header,
+                    (header) => (draft.header = header),
+                    64,
+                  )}
+                  {@render text(
+                    'signature prefix',
+                    '',
+                    draft.prefix,
+                    (prefix) => (draft.prefix = prefix),
+                    32,
+                  )}
                   <div class="actions">
-                    <button
-                      class="primary"
+                    <Button
+                      variant="primary"
                       type="submit"
-                      disabled={busy === value.id || !validName(editing.name)}
+                      disabled={busy === value.id || !validName(draft.name)}
                     >
                       save
-                    </button><button
-                      type="button"
+                    </Button><Button
+                      variant="ghost"
                       onclick={() => (editing = null)}
                     >
                       cancel
-                    </button>
+                    </Button>
                   </div>
                 </form>
               {:else}
@@ -381,25 +431,33 @@
                 <div class="confirm" role="group" aria-label="Confirm deletion">
                   <span>
                     delete {value.name}? Events already accepted are kept.
-                  </span><button
-                    class="danger"
+                  </span><Button
+                    variant="danger"
+                    solid
+                    size="sm"
                     disabled={busy === value.id}
                     onclick={() => remove(hook)}
                   >
                     delete
-                  </button><button onclick={() => (removing = null)}>
+                  </Button><Button
+                    variant="ghost"
+                    size="sm"
+                    onclick={() => (removing = null)}
+                  >
                     keep
-                  </button>
+                  </Button>
                 </div>
               {:else if editing?.id !== value.id}
                 <div class="actions">
-                  <button
+                  <Button
+                    size="sm"
                     onclick={() => deliveries(hook)}
                     aria-expanded={!!opened[value.id]}
                   >
                     recent events
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    size="sm"
                     onclick={() => {
                       editing = {
                         id: value.id,
@@ -411,21 +469,24 @@
                     }}
                   >
                     edit
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    size="sm"
                     disabled={busy === value.id}
                     onclick={() => rotate(hook)}
                   >
                     new secret
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="sm"
                     onclick={() => {
                       removing = value.id;
                       editing = null;
                     }}
                   >
                     delete
-                  </button>
+                  </Button>
                 </div>
               {/if}
               {#if opened[value.id]}
@@ -462,80 +523,94 @@
     {/each}
 
     {#if creating}
+      {@const draft = creating}
       <form
-        class="card grid"
+        class="grid new"
         aria-label="New hook"
         onsubmit={(event) => {
           event.preventDefault();
           create();
         }}
       >
-        <label>
-          <span>name <em>(letters, digits, - and _)</em></span><input
-            bind:value={creating.name}
-            maxlength="64"
-            spellcheck="false"
-            placeholder="e.g. github"
-          />
-        </label>
-        <label>
-          <span>session it wakes</span>
-          <select bind:value={creating.session}>
-            {#each sessions as session (session.id)}<option value={session.id}>
-                {session.name || session.id.slice(0, 8)}
-              </option>{/each}
-          </select>
-        </label>
-        <label>
-          <span>secret <em>(leave empty to generate one)</em></span><input
-            type="password"
-            bind:value={creating.secret}
-            autocomplete="off"
-            spellcheck="false"
-            minlength="16"
-          />
-        </label>
-        {#if creating.advanced}
-          <label>
-            <span>signature header</span><input
-              bind:value={creating.header}
-              maxlength="64"
+        {@render text(
+          'name',
+          'letters, digits, - and _',
+          draft.name,
+          (name) => (draft.name = name),
+          64,
+          'e.g. github',
+        )}
+        <Field label="session it wakes">
+          {#snippet control({ id })}
+            <Select {id} bind:value={draft.session}>
+              {#each sessions as session (session.id)}<option
+                  value={session.id}
+                >
+                  {session.name || session.id.slice(0, 8)}
+                </option>{/each}
+            </Select>
+          {/snippet}
+        </Field>
+        <Field label="secret" help="leave empty to generate one">
+          {#snippet control({ id, describedby })}
+            <Input
+              {id}
+              aria-describedby={describedby}
+              type="password"
+              bind:value={draft.secret}
+              autocomplete="off"
               spellcheck="false"
-              placeholder="the extension's default"
+              minlength={16}
             />
-          </label>
-          <label>
-            <span>signature prefix</span><input
-              bind:value={creating.prefix}
-              maxlength="32"
-              spellcheck="false"
-              placeholder="e.g. sha256="
-            />
-          </label>
-        {:else}<button
-            type="button"
-            class="link"
-            onclick={() => creating && (creating.advanced = true)}
-          >
-            signature header and prefix…
-          </button>{/if}
+          {/snippet}
+        </Field>
+        {#if draft.advanced}
+          {@render text(
+            'signature header',
+            '',
+            draft.header,
+            (header) => (draft.header = header),
+            64,
+            "the extension's default",
+          )}
+          {@render text(
+            'signature prefix',
+            '',
+            draft.prefix,
+            (prefix) => (draft.prefix = prefix),
+            32,
+            'e.g. sha256=',
+          )}
+        {:else}<div>
+            <Button
+              class="more"
+              variant="ghost"
+              size="sm"
+              icon="chevron-right"
+              onclick={() => (draft.advanced = true)}
+            >
+              signature header and prefix
+            </Button>
+          </div>{/if}
         <div class="actions">
-          <button
-            class="primary"
+          <Button
+            variant="primary"
             type="submit"
+            busy={busy === 'new'}
             disabled={busy === 'new' ||
-              !validName(creating.name) ||
-              !creating.session}
+              !validName(draft.name) ||
+              !draft.session}
           >
-            {busy === 'new' ? 'creating…' : 'create hook'}
-          </button><button type="button" onclick={() => (creating = null)}>
+            create hook
+          </Button><Button variant="ghost" onclick={() => (creating = null)}>
             cancel
-          </button>
+          </Button>
         </div>
       </form>
     {:else}
       <div class="actions">
-        <button
+        <Button
+          icon="plus"
           onclick={() => {
             creating = {
               name: '',
@@ -550,7 +625,7 @@
           disabled={!sessions.length}
         >
           new hook
-        </button>
+        </Button>
       </div>
     {/if}
   {/if}
@@ -566,66 +641,53 @@
     line-height: 1.5;
   }
   h4 {
-    color: var(--muted);
-    font-size: calc(var(--type-2xs) * var(--ui-scale));
+    font-size: calc(var(--type-lg) * var(--ui-scale));
     font-weight: var(--weight-strong);
   }
   .group {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--space-5);
+    max-width: 520px;
   }
   .group-head {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: var(--space-4);
   }
   .cards {
-    list-style: none;
-    margin: 0;
-    padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--space-5);
+    margin: 0;
+    padding: 0;
+    list-style: none;
   }
   .card {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding: 12px 14px;
-    border: 1px solid var(--selected);
-    border-radius: 8px;
-    background: var(--surface);
+    gap: var(--space-4);
     min-width: 0;
+    padding: var(--space-6);
     overflow-wrap: anywhere;
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--rise);
   }
   .card.off strong {
     color: var(--muted);
   }
   .head {
     display: flex;
-    align-items: center;
     flex-wrap: wrap;
-    gap: 6px 8px;
+    align-items: center;
+    gap: var(--space-3) var(--space-4);
   }
   .toggle {
-    margin-left: auto;
-    min-width: 42px;
-    justify-content: center;
-  }
-  .toggle.enabled {
-    color: var(--accent);
-    background: var(--open-tint);
-    border-color: transparent;
-  }
-  .tag {
-    padding: 1px 7px;
-    border-radius: 999px;
-    background: var(--field);
-    color: var(--muted);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
+    display: inline-flex;
+    margin-inline-start: auto;
   }
   .sub {
     color: var(--muted);
@@ -638,27 +700,30 @@
     color: var(--danger);
   }
   code {
-    font-family: var(--mono, ui-monospace, monospace);
+    padding: 0.1em 0.35em;
+    font-family: var(--mono);
     font-size: calc(var(--type-xs) * var(--ui-scale));
     background: var(--field);
-    border-radius: 5px;
-    padding: 1px 5px;
+    border-radius: var(--r-xs);
   }
   .url,
   .secret code {
-    padding: 6px 8px;
+    padding: 4px 8px;
     overflow-wrap: anywhere;
+    background: var(--well);
+    border-radius: var(--r-sm);
   }
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    align-items: center;
+    gap: var(--space-3);
   }
   .inline {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-4);
   }
   .grow {
     flex: 1 1 220px;
@@ -666,115 +731,66 @@
   }
   .grid {
     display: grid;
-    gap: 10px;
+    gap: 22px;
+    max-width: 320px;
   }
-  button,
-  input,
-  select {
-    font: inherit;
-    color: var(--text);
-    background: var(--field);
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-    padding: 5px 10px;
-    min-width: 0;
+  .grid > .actions {
+    gap: var(--space-4);
   }
-  button {
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-  }
-  button:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  button:focus-visible,
-  input:focus-visible,
-  select:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .primary {
-    background: var(--accent);
-    color: var(--surface);
-    border-color: var(--accent);
-  }
-  .danger {
-    color: var(--danger);
-    border-color: var(--danger);
-  }
-  .link {
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--accent);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    justify-self: start;
-  }
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 0;
-  }
-  label > span {
-    color: var(--muted);
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-  }
-  label em {
-    color: var(--faint);
-    font-style: normal;
+  .grid :global(.more) {
+    margin-inline-start: calc(-1 * var(--inset));
   }
   .switch {
-    flex-direction: row;
+    display: inline-flex;
     align-items: center;
-    gap: 6px;
-    color: var(--muted);
+    gap: var(--space-4);
     font-size: calc(var(--type-sm) * var(--ui-scale));
-  }
-  .switch input {
-    padding: 0;
+    font-weight: var(--weight-medium);
+    cursor: pointer;
   }
   .confirm {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-3);
     color: var(--muted);
   }
   .events {
-    list-style: none;
-    margin: 0;
-    padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
     font-size: calc(var(--type-sm) * var(--ui-scale));
+    list-style: none;
   }
   .events li {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 12px;
+    gap: var(--space-2) var(--space-5);
   }
-  .banner {
+  .alert {
     display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 12px;
-    border: 1px solid var(--selected);
-    border-radius: 8px;
+    gap: var(--space-5);
+    padding: 10px 12px;
+    background: var(--danger-soft);
+    border-radius: var(--r-lg);
   }
-  .bad {
-    border-color: var(--danger);
+  .alert > :global(.icon) {
+    flex: none;
+    margin-top: 1px;
+    color: var(--danger);
   }
-  .secret {
-    border-color: var(--accent);
+  .alert[data-tone='success'] {
+    background: var(--success-soft);
   }
-  @media (max-width: 760px) {
-    input,
-    select {
-      font-size: max(16px, calc(var(--type-md) * var(--ui-scale, 1)));
-    }
+  .alert[data-tone='success'] > :global(.icon) {
+    color: var(--success);
+  }
+  .alert .body {
+    display: grid;
+    flex: 1;
+    gap: var(--space-3);
+    min-width: 0;
   }
 </style>

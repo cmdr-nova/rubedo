@@ -25,6 +25,7 @@
   } from './attachments';
   import type { Draft } from './drafts';
   import Fold from '../Fold.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
   import { dismissal, fitted } from '../ui/popover';
 
   // Enter sends, Shift-Enter starts a new line. A draft survives until it is
@@ -95,6 +96,7 @@
   const editing = $derived(!!onsaveedit);
   const readOnly = $derived(!!locked || (editing && editPending !== null));
   let stopping = $state(false);
+  let sendButton = $state<HTMLButtonElement>();
   let toolsWidth = $state(0);
   const narrow = new MediaQuery('(max-width: 760px)');
   let composing = $state(false);
@@ -217,6 +219,9 @@
         editing),
   );
   const notes = $derived(`${attached} ${attached === 1 ? 'note' : 'notes'}`);
+  // One filled button at a time: send when there is something to send, else stop while a turn runs.
+  const sendable = $derived(ready && reading === 0 && !held);
+  const stopFilled = $derived(!sendable);
 
   const MARKER_SPLIT = /(\[(?:Image|Audio|Video) #\d+\])/g;
   const MARKER_EXACT = /^\[(?:Image|Audio|Video) #(\d+)\]$/;
@@ -854,7 +859,12 @@
   class:resting={!expanded}
   onfocusout={leaveComposer}
   class:dragging
-  onsubmit={(event) => (event.preventDefault(), send())}
+  onsubmit={(event) => {
+    event.preventDefault();
+    // A session tool's button inside the form (agents, jobs, the agent's browser) must not send or stop.
+    if (event.submitter && event.submitter !== sendButton) return;
+    send();
+  }}
   use:fileDrops
 >
   {#if menu.length}
@@ -918,14 +928,7 @@
         title="remove"
         onclick={() => remove(hovered!.n)}
       >
-        <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true">
-          <path
-            d="M4.5 4.5l7 7M11.5 4.5l-7 7"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-          />
-        </svg>
+        <Icon name="x" size={12} />
       </button>
     </div>
   {/if}
@@ -962,14 +965,7 @@
             title="remove file"
             onclick={() => removeFile(n)}
           >
-            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-              <path
-                d="M4.5 4.5l7 7M11.5 4.5l-7 7"
-                stroke="currentColor"
-                stroke-width="1.6"
-                stroke-linecap="round"
-              />
-            </svg>
+            <Icon name="x" size={14} />
           </button>
         </li>
       {/each}
@@ -1054,24 +1050,7 @@
         : 'attach files (or paste, or drop into this chat)'}
       onclick={() => picker?.click()}
     >
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-        <rect
-          x="2"
-          y="3"
-          width="12"
-          height="10"
-          rx="2.5"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.3"
-        /><circle cx="6" cy="6.6" r="1.2" fill="currentColor" /><path
-          d="M2.6 11.6 6 8.6l2.4 2 2.2-1.8 2.8 2.6"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.3"
-          stroke-linejoin="round"
-        />
-      </svg>
+      <Icon name="paperclip" size={14} />
     </button>
     {#if onpopout}
       <button
@@ -1090,44 +1069,29 @@
           setText(moved.text, false, destination);
         }}
       >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-          <path
-            d="M9 3h4v4M13 3 8 8M11.5 9.5V12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1h2.5"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.3"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
+        <Icon name="external-link" size={14} />
       </button>
     {/if}
     {#if busy && onstop}
       <button
         type="button"
         class="stop"
+        class:filled={stopFilled}
         disabled={stopping || !!editPending || (editing && reading > 0)}
         aria-label="stop this turn"
         title="stop this turn (Esc)"
         onclick={stop}
       >
-        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-          <rect
-            x="3.5"
-            y="3.5"
-            width="9"
-            height="9"
-            rx="2"
-            fill="currentColor"
-          />
-        </svg>
+        <Icon name="square" size={stopFilled ? 16 : 14} />
       </button>
     {/if}
     <button
+      bind:this={sendButton}
       type="submit"
       class="send"
       class:notes={attached > 0}
-      disabled={!ready || reading > 0 || !!held}
+      class:filled={sendable}
+      disabled={!sendable}
       aria-label={editing
         ? 'Save edit'
         : attached
@@ -1139,42 +1103,24 @@
           ? `send with ${notes} (Enter)`
           : 'Send (Enter)'}
     >
-      {#if attached}<svg
-          viewBox="0 0 16 16"
-          width="12"
-          height="12"
-          aria-hidden="true"
-        >
-          <path
-            d="M3 3.5h10v7H7l-3 2.5v-2.5H3z"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.4"
-            stroke-linejoin="round"
-          />
-        </svg><span>{attached}</span>{/if}
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-        <path
-          d="M8 13V3.5M3.5 8 8 3.5 12.5 8"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.7"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-      </svg>
+      {#if attached}<Icon name="message-square" size={14} /><span>
+          {attached}
+        </span>{/if}
+      <Icon name="arrow-up" size={sendable ? 16 : 14} />
     </button>
   </div>
 </form>
 
 <style>
+  /* Toolbar text: the chips' size, weight and ink. */
   .attachment-summary {
     display: flex;
     justify-content: space-between;
-    gap: 8px;
-    margin: 2px 0 6px;
+    gap: var(--space-4);
+    margin: 0 0 var(--space-3);
     color: var(--muted);
-    font-size: calc(var(--type-xs) * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-regular);
     font-variant-numeric: tabular-nums;
   }
   .attachment-summary .over {
@@ -1183,36 +1129,48 @@
   .files {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
-    gap: 5px;
+    gap: var(--space-3);
     max-height: 170px;
-    margin: 0 0 7px;
-    padding: 0;
+    /* Room for the cards' shadow inside the scroller, taken back from the margin. */
+    margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) var(--space-3);
+    padding: var(--space-1);
     overflow-y: auto;
     list-style: none;
   }
   .file-card {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: var(--space-4);
     min-width: 0;
-    padding: 5px 4px 5px 8px;
-    background: var(--surface);
-    border: 1px solid color-mix(in oklab, var(--muted) 15%, transparent);
-    border-radius: 9px;
+    height: 44px;
+    padding: 4px var(--space-2) 4px 4px;
+    background: var(--raised);
+    border-radius: var(--r-md);
+    box-shadow: var(--rise);
   }
   .file-number {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 36px;
+    height: 36px;
     color: var(--accent);
-    font: calc(var(--type-2xs) * var(--canvas-scale)) var(--mono);
+    font: calc(var(--type-xs) * var(--ui-scale)) var(--mono);
+    background: var(--field);
+    border-radius: var(--r-sm);
   }
   .file-info {
+    display: grid;
     flex: 1;
     min-width: 0;
+    line-height: 1.3;
   }
   .file-name {
     display: flex;
     min-width: 0;
     color: var(--text);
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-medium);
   }
   .file-name > :first-child {
     overflow: hidden;
@@ -1224,27 +1182,32 @@
   }
   .file-size {
     color: var(--muted);
-    font-size: calc(var(--type-2xs) * var(--canvas-scale));
+    font-size: calc(var(--type-xs) * var(--ui-scale));
+    font-variant-numeric: tabular-nums;
   }
   .file-remove {
     display: grid;
     flex: none;
     place-items: center;
-    width: 28px;
-    height: 28px;
+    width: var(--h-sm);
+    height: var(--h-sm);
     padding: 0;
     color: var(--muted);
     background: none;
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--r-sm);
     cursor: pointer;
+    transition:
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
   }
   .file-remove:hover:not(:disabled) {
-    color: var(--danger);
+    color: var(--text);
     background: var(--hover);
   }
-  .file-remove:focus-visible {
-    outline: 2px solid var(--focus-ring);
+  .file-remove:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
   .commands {
     position: absolute;
@@ -1255,11 +1218,11 @@
     display: grid;
     gap: 1px;
     margin: 0;
-    padding: 6px;
+    padding: var(--space-2);
     list-style: none;
-    background: var(--surface);
-    border-radius: 14px;
-    box-shadow: var(--shadow-lg);
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--float);
   }
   .commands li {
     min-width: 0;
@@ -1268,16 +1231,17 @@
     display: flex;
     overflow: hidden;
     align-items: baseline;
-    gap: 10px;
+    gap: var(--space-5);
     width: 100%;
-    padding: 6px 10px;
+    min-height: var(--h-md);
+    padding: 6px var(--space-4);
     color: var(--text);
     font: inherit;
     font-size: calc(var(--type-md) * var(--canvas-scale));
-    text-align: left;
+    text-align: start;
     background: none;
     border: 0;
-    border-radius: 8px;
+    border-radius: var(--r-md);
     cursor: pointer;
   }
   [aria-selected='true'] button {
@@ -1311,16 +1275,24 @@
   .composer {
     position: relative;
     display: block;
-    padding: 7px 12px;
-    background: var(--bubble);
-    border-radius: 14px;
-    transition: box-shadow 120ms ease;
+    padding: 10px;
+    font-size: calc(var(--type-xl) * var(--canvas-scale));
+    background: var(--raised);
+    border-radius: var(--r-xl);
+    box-shadow:
+      inset 0 0 0 1px var(--edge),
+      0 1px 2px color-mix(in oklab, var(--shade) 5%, transparent);
+    transition: box-shadow var(--dur-quick) ease;
   }
   .composer:focus-within {
-    box-shadow: 0 0 0 2px var(--focus-ring);
+    box-shadow:
+      inset 0 0 0 1px var(--focus),
+      0 0 0 3px color-mix(in oklab, var(--focus) 18%, transparent);
   }
   .composer.dragging {
-    box-shadow: 0 0 0 2px var(--accent);
+    box-shadow:
+      inset 0 0 0 1px var(--accent),
+      0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent);
   }
 
   /* 100%-width text container: upper lines span the full width of the beam,
@@ -1336,7 +1308,6 @@
     overflow-y: auto;
     color: var(--text);
     font: inherit;
-    font-size: calc(var(--type-lg) * var(--canvas-scale));
     line-height: 24px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -1355,7 +1326,7 @@
   }
   .editor.empty::before {
     content: attr(data-placeholder);
-    color: var(--faint);
+    color: var(--muted);
     pointer-events: none;
   }
   /* Reserves space ONLY at the end of the last line for the bottom-right buttons. */
@@ -1447,9 +1418,9 @@
     position: absolute;
     z-index: 25;
     padding: 3px;
-    background: var(--surface);
-    border-radius: 10px;
-    box-shadow: var(--shadow-lg);
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--float);
     transform: translateX(-50%);
   }
   .tile-loupe img,
@@ -1458,7 +1429,7 @@
     width: 148px;
     height: 98px;
     object-fit: cover;
-    border-radius: 7px;
+    border-radius: 9px;
   }
   .tile-loupe audio {
     display: block;
@@ -1475,7 +1446,7 @@
     font-weight: var(--weight-strong);
     line-height: 16px;
     background: rgb(0 0 0 / 0.6);
-    border-radius: 4px;
+    border-radius: var(--r-xs);
     backdrop-filter: blur(4px);
     pointer-events: none;
   }
@@ -1502,96 +1473,148 @@
   /* Bottom-right action cluster */
   .actions {
     position: absolute;
-    right: 6px;
-    bottom: 5px;
+    right: 7px;
+    bottom: 7px;
     display: flex;
     align-items: center;
+    gap: var(--space-2);
   }
+  /* A quiet icon button: the artifact's ghost button at the composer's sm height. */
   .tool {
     display: grid;
+    flex: none;
     place-items: center;
-    width: 28px;
-    height: 28px;
+    width: var(--h-sm);
+    height: var(--h-sm);
     padding: 0;
     color: var(--muted);
+    font: inherit;
     background: none;
     border: 0;
-    border-radius: 8px;
+    border-radius: var(--r-sm);
     cursor: pointer;
     transition:
-      background-color 120ms ease,
-      color 120ms ease;
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
   }
-  .tool:hover {
-    color: var(--text);
-    background: var(--hover);
+  @media (hover: hover) {
+    .tool:hover:not(:disabled) {
+      color: var(--text);
+      background: var(--hover);
+    }
   }
+  /* Stop and send are quiet icon buttons, like the tools beside them, until one is the thing to
+     do now: then it is the round filled button (send in accent, stop in ink). Only one is filled. */
   .stop,
   .send {
     display: inline-flex;
+    flex: none;
     align-items: center;
     justify-content: center;
-    min-width: 28px;
-    height: 28px;
-    padding: 0 7px;
+    gap: var(--space-2);
+    min-width: var(--h-sm);
+    height: var(--h-sm);
+    margin-inline: var(--ms, 0px) var(--me, 0px);
+    padding: 0;
+    color: var(--muted);
+    font: inherit;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-variant-numeric: tabular-nums;
+    background: none;
     border: 0;
-    border-radius: 8px;
+    border-radius: var(--r-sm);
     cursor: pointer;
     transition:
-      opacity 120ms ease,
-      transform 100ms ease,
-      background-color 120ms ease;
+      transform var(--dur-quick) var(--ease-out),
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
   }
-  .stop {
-    color: var(--danger);
-    background: color-mix(in oklab, var(--danger) 16%, var(--well));
+  .stop.filled,
+  .send.filled {
+    /* Ink to ink, a filled circle sits as far from its neighbours as the quiet icons do from each other. */
+    --ms: var(--space-3);
+    min-width: 30px;
+    height: 30px;
+    border-radius: var(--r-full);
   }
-  .stop:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--danger) 24%, var(--well));
+  .stop.filled {
+    color: var(--surface);
+    background: var(--text);
   }
-  .send {
-    gap: 4px;
-    color: var(--accent);
-    font: inherit;
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
-    font-weight: var(--weight-strong);
-    font-variant-numeric: tabular-nums;
-    background: color-mix(in oklab, var(--accent) 18%, var(--well));
+  .send.filled {
+    color: var(--on-accent);
+    background: var(--accent);
+    box-shadow: 0 1px 2px color-mix(in oklab, var(--accent) 30%, transparent);
   }
-  .send:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--accent) 26%, var(--well));
+  .stop.filled + .send {
+    --ms: var(--space-2);
+  }
+  /* A quiet send at the end hangs into the padding until its arrow's ink (8px wide) lines up with
+     the text's inset. */
+  .send:not(.filled) {
+    --ms: calc(-1 * var(--space-1));
+    --me: calc((8px - var(--h-sm)) / 2);
+  }
+  @media (hover: hover) {
+    .stop:not(.filled):hover:not(:disabled),
+    .send:not(.filled):hover:not(:disabled) {
+      color: var(--text);
+      background: var(--hover);
+    }
+    .send.filled:hover:not(:disabled) {
+      background: color-mix(in oklab, var(--accent), var(--on-accent) 10%);
+    }
+    .stop.filled:hover:not(:disabled) {
+      background: color-mix(in oklab, var(--text), var(--surface) 12%);
+    }
+  }
+  /* A coarse pointer takes the toolbar's next step up, like the buttons beside it. */
+  @media (pointer: coarse) {
+    .stop.filled,
+    .send.filled {
+      min-width: var(--h-sm);
+      height: var(--h-sm);
+    }
   }
   .send.notes {
-    padding: 0 9px;
+    padding: 0 10px;
   }
   .stop:active:not(:disabled),
   .send:active:not(:disabled) {
-    transform: scale(0.95);
+    transform: var(--press);
   }
+  .tool:disabled,
   .stop:disabled,
   .send:disabled {
-    color: var(--faint);
-    background: transparent;
-    opacity: 0.45;
-    cursor: default;
+    opacity: 0.5;
+    cursor: not-allowed;
   }
+  .tool:focus-visible,
+  .stop:focus-visible,
+  .send:focus-visible,
+  .file-remove:focus-visible,
+  .editing button:focus-visible {
+    outline: var(--ring);
+    outline-offset: var(--ring-offset);
+  }
+
   /* With tools: the field takes the whole width and the buttons sit in a row
      under it, the chips at the start and the picture and Send at the end. */
-  .composer.stacked {
-    padding: 10px 8px 8px 14px;
-    border-radius: 14px;
-    box-shadow: none;
-  }
+  /* The bottom padding keeps an image tile's lower edge and number inside the scroller. */
   .stacked .editor {
-    min-height: 26px;
-    padding: 2px 6px 8px 0;
+    padding: 2px 0 5px;
   }
   .stacked .editor::after {
     display: none;
   }
+  /* The first quiet chip hangs into the padding so its ink lines up with the text. */
+  /* As tall as a filled button, so the composer keeps its height when send fills or empties. */
   .stacked .actions {
+    min-height: 30px;
     position: static;
-    margin-left: -6px;
+    margin-top: var(--space-1);
+    margin-inline-start: calc(-1 * var(--space-4));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .tools {
     --fold-gap: 0px;
@@ -1601,6 +1624,11 @@
     min-width: 0;
     opacity: 1;
     transition: opacity 260ms ease;
+  }
+  /* The chips' ink sits 8px inside them and a tool button's about 6px, so the tools stand 2px
+     apart on each side: every ink gap in the row is then 16px. */
+  .tools :global(.btn) {
+    margin-inline: var(--space-1);
   }
   @media (max-width: 760px) {
     .tools {
@@ -1617,9 +1645,11 @@
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto auto auto;
     grid-template-areas: 'glance editor tool stop send';
+    grid-auto-rows: minmax(30px, auto);
     align-items: center;
-    gap: 4px;
-    padding: 5px 6px;
+    /* Spaced by margins, not column gaps, so an empty glance or stop track adds no space. */
+    column-gap: 0;
+    padding: 10px;
   }
   /* The phone rests in the same row as a window, without a glance. */
   .composer.compact.resting {
@@ -1636,9 +1666,6 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  .compact.resting .editor {
-    padding-left: 6px;
-  }
   .resting .actions {
     display: contents;
   }
@@ -1648,6 +1675,11 @@
   }
   .resting .tool {
     grid-area: tool;
+  }
+  .resting .tool,
+  .resting .stop,
+  .resting .send {
+    margin-inline-start: calc(var(--space-2) + var(--ms, 0px));
   }
   .resting .stop {
     grid-area: stop;
@@ -1661,12 +1693,13 @@
   }
   .resting .glance {
     grid-area: glance;
+    margin-inline-end: var(--space-2);
   }
   .hint {
     display: block;
     margin: 2px 0 7px;
     color: var(--danger);
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     overflow-wrap: anywhere;
   }
   .hint.reading {
@@ -1679,19 +1712,28 @@
     gap: 8px;
     margin: 2px 0 6px;
     color: var(--accent);
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .editing button {
-    padding: 2px 6px;
+    height: var(--h-sm);
+    margin-inline-end: calc(-1 * var(--space-4));
+    padding: 0 var(--space-4);
     color: var(--muted);
     font: inherit;
+    font-weight: var(--weight-medium);
     background: transparent;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-sm);
     cursor: pointer;
   }
-  .editing button:hover {
-    color: var(--text);
-    background: var(--hover);
+  @media (hover: hover) {
+    .editing button:hover:not(:disabled) {
+      color: var(--text);
+      background: var(--hover);
+    }
+  }
+  .editing button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 </style>

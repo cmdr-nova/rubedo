@@ -106,6 +106,8 @@ follow [wiki authoring instructions](AGENTS.md) and
 - [Change a terminal screen](tui-contributing.md): shared components, keys,
   confirmations, and asynchronous requests.
 - [Web client](web.md): browser state and the local web server.
+- [Design system](design-system.md): the reference in `web/design`, the parts
+  the web client builds with, and how to add one.
 - [ACP](acp.md): editor attachment, prompts, output, and MCP overlays.
 - [ACP client](acp-client.md): turns run by an external agent, its process,
   conversation, prompt, and system prompt.

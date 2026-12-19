@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { browseFiles, type Directory } from '../api';
+  import Icon from '../ui/foundation/Icon.svelte';
 
   // The project as a tree, each folder read from the daemon the first time
   // it opens. Changed files carry their status letter, and a folder the
@@ -75,7 +76,7 @@
 {#snippet level(dir: string, depth: number)}
   {@const items = listings.get(dir)}
   {#if items && 'problem' in items}
-    <p class="quiet" style:padding-left="{10 + depth * 14}px">
+    <p class="quiet" style:padding-left="{12 + depth * 14}px">
       (｡•︿•｡) {items.problem}
     </p>
   {:else if items}
@@ -85,11 +86,14 @@
         <button
           class="row dir"
           class:dim={item.hidden || item.ignored}
-          style:padding-left="{6 + depth * 14}px"
+          style:padding-left="{12 + depth * 14}px"
           aria-expanded={opened.has(item.location)}
           onclick={() => toggle(item.location)}
         >
-          <span class="twisty" class:open={opened.has(item.location)}>▸</span>
+          <Icon
+            name="chevron-right"
+            class={opened.has(item.location) ? 'twisty open' : 'twisty'}
+          />
           <span class="name">{item.name}</span>
           {#if count}<span class="count">{count}</span>{/if}
         </button>
@@ -102,8 +106,8 @@
         <button
           class="row"
           class:dim={item.hidden || item.ignored}
-          class:active={active === item.location}
-          style:padding-left="{20 + depth * 14}px"
+          aria-current={active === item.location ? 'true' : undefined}
+          style:padding-left="{30 + depth * 14}px"
           onclick={() => onopen(item.location)}
           title={item.location}
         >
@@ -123,29 +127,36 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 1px;
   }
+  /* The artifact's item, dense as the rail's. */
   .row {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-3);
     min-width: 0;
-    padding: 3px 8px;
+    min-height: 28px;
+    padding: var(--space-1) var(--space-4);
     color: var(--text);
     font: inherit;
     font-size: calc(var(--type-md) * var(--canvas-scale));
-    text-align: left;
+    text-align: start;
     background: none;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-md);
     cursor: pointer;
+    transition: background-color var(--dur-quick) ease;
   }
   .row:hover {
     background: var(--hover);
   }
-  .row.active {
-    background: var(--selected);
+  .row:focus-visible {
+    outline-offset: -2px;
+  }
+  .row[aria-current='true'] {
+    color: var(--accent);
+    background: var(--accent-soft);
   }
   .dim .name {
-    color: var(--faint);
+    color: var(--muted);
   }
   .name {
     min-width: 0;
@@ -153,39 +164,37 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  .twisty {
-    flex: none;
-    width: 10px;
+  .row :global(.twisty) {
+    --icon: 12px;
     color: var(--muted);
-    font-size: var(--type-2xs);
-    line-height: 1;
-    transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
+    transition: transform var(--dur-base) var(--ease-out);
   }
-  .twisty.open {
+  .row :global(.twisty.open) {
     transform: rotate(90deg);
   }
   .count,
   .mark {
-    margin-left: auto;
     flex: none;
+    margin-inline-start: auto;
     color: var(--accent);
     font-size: calc(var(--type-xs) * var(--canvas-scale));
+    font-weight: var(--weight-medium);
     font-variant-numeric: tabular-nums;
   }
   .mark-A,
   .mark-U {
-    color: var(--added);
+    color: var(--success);
   }
   .mark-D {
     color: var(--danger);
   }
   .quiet {
-    margin: 4px 0;
+    margin: var(--space-2) 0;
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   @media (prefers-reduced-motion: reduce) {
-    .twisty {
+    .row :global(.twisty) {
       transition: none;
     }
   }

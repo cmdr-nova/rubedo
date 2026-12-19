@@ -32,6 +32,8 @@
   import { apiDigest } from './api-digest.gen';
   import { FRAME_MS } from './transcript/moods';
   import { reloadForProtocol } from './pairing/startup';
+  import Button from './ui/parts/Button.svelte';
+  import Input from './ui/parts/Input.svelte';
   import { installApiTransport, notifyApiConnected } from './api/transport';
   import {
     pairKey,
@@ -680,15 +682,15 @@
       {clientName} forgets its pairing and stops connecting. it stays on your computer’s
       list until you remove it there.
     </p>
-    <button
-      class="quiet"
+    <Button
+      variant="danger"
       onclick={() =>
         void forgetPairing(saved).catch(
           () => (problem = 'couldn’t forget this browser’s pairing.'),
         )}
     >
       forget pairing
-    </button>
+    </Button>
   </details>
 {/snippet}
 
@@ -703,7 +705,7 @@
     <label class="visually-hidden" for="pasted-invitation">
       invitation link
     </label>
-    <input
+    <Input
       id="pasted-invitation"
       bind:value={pasted}
       oninput={() => (pasteProblem = '')}
@@ -712,7 +714,7 @@
       autocapitalize="off"
       spellcheck="false"
     />
-    <button disabled={!pasteReady(pasted)}>continue</button>
+    <Button type="submit" disabled={!pasteReady(pasted)}>continue</Button>
   </form>
   {#if pasteProblem}<p class="problem" role="alert">{pasteProblem}</p>{/if}
 {/snippet}
@@ -729,9 +731,8 @@
         </p>
         <div class="command">
           <code>albedo pair</code>
-          <button
-            class="quiet"
-            type="button"
+          <Button
+            icon={copiedCommand ? 'check' : 'copy'}
             onclick={() =>
               void navigator.clipboard
                 ?.writeText('albedo pair')
@@ -739,7 +740,7 @@
                 .catch(() => {})}
           >
             {copiedCommand ? 'copied' : 'copy'}
-          </button>
+          </Button>
         </div>
         <p class="hint">
           or open <strong>settings → pairing</strong> in albedo there
@@ -786,10 +787,10 @@
         reload this page. if this stays, update albedo on your computer.
       </p>
       <div class="notice-actions">
-        <button class="quiet" type="button" onclick={dismissVersions}>
+        <Button variant="ghost" size="sm" onclick={dismissVersions}>
           dismiss
-        </button>
-        <button type="button" onclick={() => location.reload()}>reload</button>
+        </Button>
+        <Button size="sm" onclick={() => location.reload()}>reload</Button>
       </div>
     </aside>
   {/if}
@@ -854,10 +855,10 @@
           {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
         </section>
         <div class="actions">
-          <button class="quiet" onclick={resume}>cancel</button>
-          <button onclick={pair}>
+          <Button variant="ghost" size="lg" onclick={resume}>cancel</Button>
+          <Button variant="primary" size="lg" onclick={pair}>
             {problem ? 'try again' : `pair ${clientName}`}
-          </button>
+          </Button>
         </div>
         {#if target.expiresAt}
           <p class="fine">
@@ -874,7 +875,7 @@
           storage for this site in your browser settings, then try again.
         </p>
         <div class="actions">
-          <button onclick={start}>try again</button>
+          <Button variant="primary" size="lg" onclick={start}>try again</Button>
         </div>
       {:else if step === 'inspecting'}
         <p class="line" role="status">reading the invitation…</p>
@@ -883,10 +884,14 @@
           {clientName} couldn’t read the invitation. try again, or reload the page.
         </p>
         <div class="actions">
-          <button class="quiet" onclick={resume}>cancel</button>
-          <button onclick={() => invitation !== null && inspect(invitation)}>
+          <Button variant="ghost" size="lg" onclick={resume}>cancel</Button>
+          <Button
+            variant="primary"
+            size="lg"
+            onclick={() => invitation !== null && inspect(invitation)}
+          >
             try again
-          </button>
+          </Button>
         </div>
       {:else if step === 'pairing'}
         <p class="line" role="status">
@@ -897,11 +902,17 @@
           {clientName} can use albedo on {computer(completion)} and reconnects on
           its own next time.
         </p>
-        <section class="sheet slim">
+        <section class="sheet">
           {@render identity(completion, true)}
         </section>
         <div class="actions">
-          <button onclick={() => (completion = undefined)}>open albedo</button>
+          <Button
+            variant="primary"
+            size="lg"
+            onclick={() => (completion = undefined)}
+          >
+            open albedo
+          </Button>
         </div>
         <p class="fine">
           remove it any time in <strong>settings → pairing</strong> on that computer
@@ -921,9 +932,9 @@
         </p>
         <section class="sheet">{@render steps()}</section>
         <div class="actions">
-          <button class="quiet" onclick={resume}>
+          <Button variant="ghost" size="lg" onclick={resume}>
             {saved ? 'keep current pairing' : 'back'}
-          </button>
+          </Button>
         </div>
       {:else if step === 'revoked'}
         <p class="line">
@@ -959,12 +970,20 @@
         </p>
         {#if otherVersion && transport}
           <div class="actions">
-            <button class="quiet" onclick={transport.retry}>try now</button>
-            <button onclick={() => location.reload()}>reload</button>
+            <Button size="lg" onclick={transport.retry}>try now</Button>
+            <Button
+              variant="primary"
+              size="lg"
+              onclick={() => location.reload()}
+            >
+              reload
+            </Button>
           </div>
         {:else if offline && transport}
           <div class="actions">
-            <button onclick={transport.retry}>try now</button>
+            <Button variant="primary" size="lg" onclick={transport.retry}>
+              try now
+            </Button>
           </div>
           <p class="fine">
             if the relay changed on that computer, create a new invitation there
@@ -984,7 +1003,9 @@
         <section class="sheet">{@render steps()}</section>
         {#if saved}
           <div class="actions">
-            <button onclick={resume}>reconnect</button>
+            <Button variant="primary" size="lg" onclick={resume}>
+              reconnect
+            </Button>
           </div>
         {/if}
         {#if desktop}
@@ -997,7 +1018,7 @@
               data-local-gateway
               onsubmit={(event) => event.preventDefault()}
             >
-              <input
+              <Input
                 id="gateway-url"
                 name="address"
                 type="url"
@@ -1006,7 +1027,7 @@
                 autocomplete="off"
                 spellcheck="false"
               />
-              <button>open</button>
+              <Button type="submit">open</Button>
             </form>
           </section>
         {:else}
@@ -1054,7 +1075,7 @@
     padding-block: 28px;
     background: radial-gradient(
       ellipse closest-side,
-      var(--bg) 82%,
+      var(--ground) 82%,
       transparent
     );
   }
@@ -1093,19 +1114,17 @@
     max-width: 36ch;
     text-wrap: balance;
   }
+  /* As the design system's card: lifted, never outlined. */
   .sheet {
     width: 100%;
-    margin-top: 14px;
-    padding: 18px;
+    margin-top: var(--space-5);
+    padding: var(--space-6);
     display: grid;
-    gap: 12px;
+    gap: var(--space-5);
     text-align: start;
-    background: var(--surface);
-    border-radius: 14px;
-    box-shadow: var(--shadow);
-  }
-  .sheet.slim {
-    padding-block: 14px;
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--rise);
   }
   h2 {
     margin: 4px 0 -4px;
@@ -1134,10 +1153,10 @@
     place-items: center;
     width: 22px;
     height: 22px;
-    color: var(--accent);
+    color: var(--accent-text);
     font-size: calc(var(--type-sm) * var(--ui-scale));
-    font-weight: var(--weight-strong);
-    background: var(--open-tint);
+    font-weight: var(--weight-medium);
+    background: var(--accent-soft);
     border-radius: 50%;
   }
   .what {
@@ -1150,46 +1169,39 @@
   }
   .fine {
     max-width: 38ch;
-    margin-top: 8px;
-    color: var(--faint);
+    margin-top: var(--space-5);
+    color: var(--muted);
     text-wrap: balance;
   }
   .command,
   .paste {
     display: flex;
-    gap: 6px;
+    gap: var(--space-3);
     min-width: 0;
   }
-  .command code,
-  .paste input {
+  /* The command to run reads as a read-only field. */
+  .command code {
     flex: 1 1 0;
     min-width: 0;
-    min-height: 40px;
-    padding: 0 12px;
+    min-height: var(--h-md);
+    padding: 0 10px;
     display: flex;
     align-items: center;
     color: var(--text);
-    background: var(--well);
-    border: 1px solid transparent;
-    border-radius: 10px;
+    font-size: calc(var(--type-md) * var(--ui-scale));
+    background: var(--field);
+    border-radius: var(--r-md);
+    box-shadow: inset 0 0 0 1px var(--line);
   }
-  .paste input {
-    font: inherit;
+  .paste > :global(.input) {
+    flex: 1 1 0;
     /* Below 16px, iOS zooms the page when the field takes focus. */
     font-size: max(16px, 1em);
-  }
-  .paste input::placeholder {
-    color: var(--faint);
-  }
-  .paste input:focus-visible {
-    border-color: var(--accent);
-    outline: 2px solid var(--focus-ring);
-    outline-offset: 0;
   }
   code {
     color: var(--text);
     font-family: var(--mono);
-    font-size: 0.94em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     overflow-wrap: anywhere;
   }
   strong {
@@ -1222,10 +1234,10 @@
     color: var(--faint);
   }
   .note {
-    padding: 9px 12px;
+    padding: var(--space-4) var(--space-5);
     color: var(--text);
-    background: var(--well);
-    border-radius: 9px;
+    background: var(--field);
+    border-radius: var(--r-md);
   }
   .problem {
     color: var(--danger);
@@ -1237,73 +1249,32 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 8px;
-    margin-top: 14px;
-  }
-  button {
-    min-height: 40px;
-    padding: 0 16px;
-    color: var(--accent);
-    font: inherit;
-    font-weight: var(--weight-medium);
-    background: var(--surface);
-    border: 0;
-    border-radius: 10px;
-    box-shadow: var(--shadow);
-    cursor: pointer;
-    transition:
-      transform 120ms ease-out,
-      box-shadow 120ms ease-out;
-  }
-  button:hover:not(:disabled) {
-    box-shadow: var(--shadow-raised);
-  }
-  button:active:not(:disabled) {
-    transform: scale(0.97);
-  }
-  .sheet button:disabled {
-    color: var(--faint);
-    background: var(--hover);
-    cursor: default;
-  }
-  button.quiet {
-    color: var(--text);
-  }
-  /* The one action a screen is asking for. */
-  .actions button:not(.quiet) {
-    color: var(--surface);
-    background: var(--accent);
-  }
-  /* Inside a sheet a button sits on the surface, so it takes the tint the
-     settings panels use instead of a shadow. */
-  .sheet button,
-  .forget button {
-    background: var(--open-tint);
-    box-shadow: none;
-  }
-  .sheet button.quiet,
-  .forget button {
-    background: var(--hover);
+    gap: var(--space-4);
+    margin-top: var(--space-5);
   }
   .forget {
-    margin-top: 18px;
+    margin-top: var(--space-6);
     font-size: calc(var(--type-md) * var(--ui-scale));
   }
   .forget summary {
     padding-block: 10px;
-    color: var(--faint);
+    color: var(--muted);
+    border-radius: var(--r-sm);
     cursor: pointer;
     list-style: none;
+  }
+  .forget summary:focus-visible {
+    outline: var(--ring);
   }
   .forget summary::-webkit-details-marker {
     display: none;
   }
   .forget summary:hover {
-    color: var(--muted);
+    color: var(--text);
   }
   .forget p {
     max-width: 38ch;
-    margin: 8px auto 10px;
+    margin: var(--space-4) auto 10px;
   }
   .visually-hidden {
     position: absolute;
@@ -1318,12 +1289,12 @@
     z-index: 200;
     right: max(12px, env(safe-area-inset-right));
     bottom: max(12px, env(safe-area-inset-bottom));
-    padding: 8px 12px;
-    border-radius: 10px;
-    background: var(--surface);
+    padding: var(--space-4) var(--space-5);
+    border-radius: var(--r-lg);
+    background: var(--raised);
     color: var(--text);
     pointer-events: none;
-    box-shadow: var(--shadow);
+    box-shadow: var(--float);
   }
   /* Under the header: the board keeps its zoom controls, and the phone
      layout its search, along the bottom. */
@@ -1333,8 +1304,8 @@
     width: min(360px, calc(100vw - 24px));
     margin: 0;
     display: grid;
-    gap: 6px;
-    padding: 12px 14px;
+    gap: var(--space-3);
+    padding: var(--space-5);
     pointer-events: auto;
   }
   .notice p {
@@ -1346,33 +1317,16 @@
   .notice-actions {
     display: flex;
     justify-content: flex-end;
-    gap: 8px;
-  }
-  .notice button {
-    min-height: 32px;
-    padding: 0 12px;
-    background: var(--hover);
-    box-shadow: none;
-  }
-  .notice button:not(.quiet) {
-    color: var(--surface);
-    background: var(--accent);
-  }
-  @media (pointer: coarse) {
-    button,
-    .command code,
-    .paste input {
-      min-height: 44px;
-    }
+    gap: var(--space-4);
   }
   @media (max-width: 420px) {
     .paste {
       flex-wrap: wrap;
     }
-    .paste input {
+    .paste > :global(.input) {
       flex-basis: 100%;
     }
-    .paste button {
+    .paste > :global(.btn) {
       flex: 1;
     }
   }

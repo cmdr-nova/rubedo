@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { FilterChip } from './api/session-filter';
+  import Icon from './ui/foundation/Icon.svelte';
+  import Button from './ui/parts/Button.svelte';
 
   let {
     chips,
@@ -13,10 +15,11 @@
 {#if chips.length}
   <div class="chips" role="group" aria-label="session filters">
     {#each chips as chip (chip.key)}
-      <button
-        type="button"
+      <!-- a typed filter is a pressed toggle; a default one is raised -->
+      <Button
+        size="sm"
         class="chip"
-        class:typed={chip.typed}
+        pressed={chip.typed}
         title={chip.typed
           ? `${chip.description} · click to clear`
           : `default (${chip.description}) · click for ${chip.opposite}`}
@@ -24,8 +27,8 @@
         onclick={() => ontoggle(chip)}
       >
         <span class="token">{chip.token}</span>
-        {#if chip.typed}<span class="clear" aria-hidden="true">×</span>{/if}
-      </button>
+        {#if chip.typed}<Icon name="x" size={12} />{/if}
+      </Button>
     {/each}
   </div>
 {/if}
@@ -34,42 +37,14 @@
   .chips {
     display: flex;
     flex-wrap: wrap;
-    gap: 5px;
+    gap: var(--space-3);
   }
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    height: calc(22px * var(--ui-scale));
-    padding: 0 9px;
-    color: var(--muted);
+  .token {
     font-family: var(--mono);
     font-size: calc(var(--type-xs) * var(--ui-scale));
-    background: none;
-    border: 1px solid color-mix(in oklab, var(--text) 13%, transparent);
-    border-radius: 999px;
-    cursor: pointer;
-    transition:
-      background-color 120ms ease,
-      color 120ms ease,
-      border-color 120ms ease;
+    font-weight: var(--weight-regular);
   }
-  .chip:hover {
-    color: var(--text);
-    border-color: color-mix(in oklab, var(--text) 24%, transparent);
-  }
-  .chip.typed {
-    color: var(--text);
-    background: color-mix(in oklab, var(--accent) 12%, var(--field));
-    border-color: color-mix(in oklab, var(--accent) 34%, transparent);
-  }
-  .chip.typed:hover {
-    background: color-mix(in oklab, var(--accent) 18%, var(--field));
-    border-color: color-mix(in oklab, var(--accent) 48%, transparent);
-  }
-  .clear {
+  .chips :global(.chip[aria-pressed='false']) {
     color: var(--muted);
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-    line-height: 1;
   }
 </style>

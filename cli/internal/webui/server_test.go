@@ -684,14 +684,21 @@ func TestTheClientPageRunsOnlyItsOwnScripts(t *testing.T) {
 	server.ServeHTTP(response, request(http.MethodGet, "/", ""))
 	policy := response.Header().Get("Content-Security-Policy")
 	sum := sha256.Sum256([]byte(inline))
-	scripts := ""
+	directives := map[string]string{}
 	for directive := range strings.SplitSeq(policy, ";") {
-		if name, sources, _ := strings.Cut(strings.TrimSpace(directive), " "); name == "script-src" {
-			scripts = sources
-		}
+		name, sources, _ := strings.Cut(strings.TrimSpace(directive), " ")
+		directives[name] = sources
 	}
-	if scripts != "'self' 'wasm-unsafe-eval' 'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'" {
+	if scripts := directives["script-src"]; scripts != "'self' 'wasm-unsafe-eval' 'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'" {
 		t.Fatalf("script-src is %q in %q", scripts, policy)
+	}
+	// The font picker fetches Bunny Fonts' list and files and registers the
+	// bytes, so only connect-src names it and fonts load from nowhere else.
+	if connect := directives["connect-src"]; connect != "'self' https://fonts.bunny.net" {
+		t.Errorf("connect-src is %q in %q", connect, policy)
+	}
+	if fonts := directives["font-src"]; fonts != "'self' data:" {
+		t.Errorf("font-src is %q in %q", fonts, policy)
 	}
 	for _, want := range []string{"object-src 'none'", "base-uri 'none'", "frame-ancestors 'self'"} {
 		if !strings.Contains(policy, want) {

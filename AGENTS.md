@@ -33,6 +33,15 @@ command might open a browser.
 Stop the daemon with `albedo daemon --stop` in the same environment. Check for
 detached processes before reporting completion.
 
+## Build UI from the design system
+
+The web client has a design system: a reference you can open in
+[`web/design`](web/design/index.html) and the parts in
+[`web/src/lib/ui/parts`](web/src/lib/ui/parts) that implement it. Start each UI
+change there and compose screens from the parts. When a screen needs something
+new, add it to the system as a reusable part first, then build the screen from
+it. The [design system page](robot-docs/design-system.md) shows how.
+
 ## Inspect UI changes
 
 Render and inspect the changed states. For terminal screens follow the

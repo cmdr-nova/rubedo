@@ -34,6 +34,13 @@
   } from './providers';
   import SignIn from './SignIn.svelte';
   import ProviderIcon, { iconFor } from './ProviderIcon.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Badge from '../ui/parts/Badge.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Checkbox from '../ui/parts/Checkbox.svelte';
+  import Field from '../ui/parts/Field.svelte';
+  import Input from '../ui/parts/Input.svelte';
+  import Select from '../ui/parts/Select.svelte';
 
   // One provider: its setups (daemon profiles) and its accounts. A provider
   // with one setup shows no setup names; a second setup, or a generic
@@ -373,16 +380,13 @@
       {@const name = setups[0]}
       <span class="line">{accountText(name)}</span>
       <span class="chips">
-        <span class="chip">
+        <Badge>
           {profile(name).model}{profile(name).effort
             ? ` · ${profile(name).effort}`
             : ''}
-        </span>{#if settings.default_profile === name}<span
-            class="star"
-            title="New sessions start here"
-          >
-            ★ new sessions
-          </span>{/if}
+        </Badge>{#if settings.default_profile === name}<Badge tone="accent">
+            new sessions
+          </Badge>{/if}
       </span>
       {#if warning(name)}<span class="warn">{warning(name)}</span>{/if}
     {:else if setups.length}
@@ -396,7 +400,7 @@
     {:else}
       <span class="line">signed in, not used yet</span>
     {/if}
-    <span class="caret" aria-hidden="true">{open ? '▾' : '▸'}</span>
+    <Icon name="chevron-right" class="caret" />
   </button>
 
   {#if open}
@@ -404,12 +408,13 @@
       {#if !setups.length}
         <div class="actions">
           <p class="muted">Signed in, but nothing uses it yet.</p>
-          {#if own[0]}<button
-              class="primary"
+          {#if own[0]}<Button
+              variant="primary"
+              size="sm"
               onclick={() => onsetup(own[0].id, own[0].endpoint)}
             >
               choose a model for it
-            </button>{/if}
+            </Button>{/if}
         </div>
       {/if}
       {#each setups as name (name)}
@@ -430,23 +435,29 @@
                   }}
                 >
                   <label>
-                    <span class="sr">new name for {name}</span><input
+                    <span class="sr">new name for {name}</span><Input
+                      size="sm"
                       bind:value={renaming.value}
-                      maxlength="64"
+                      maxlength={64}
                       spellcheck="false"
                     />
                   </label>
-                  <button
-                    class="primary"
+                  <Button
+                    variant="primary"
+                    size="sm"
                     type="submit"
                     disabled={!validName(renaming.value) ||
                       Object.hasOwn(settings.profiles, renaming.value)}
                   >
                     rename
-                  </button>
-                  <button type="button" onclick={() => (renaming = null)}>
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onclick={() => (renaming = null)}
+                  >
                     cancel
-                  </button>
+                  </Button>
                 </form>
               {:else}
                 {#if generic(extension)}<ProviderIcon
@@ -458,81 +469,89 @@
                   >
                     {new URL(p.endpoint).host}
                   </span>{/if}
-                {#if settings.default_profile === name}<span class="star">
-                    ★ new sessions
-                  </span>{/if}
+                {#if settings.default_profile === name}<Badge tone="accent">
+                    new sessions
+                  </Badge>{/if}
               {/if}
             </div>
           {/if}
-          {#if warning(name)}<p class="warn">{warning(name)}</p>{/if}
+          {#if warning(name)}<p class="warn">
+              <Icon name="triangle-alert" />{warning(name)}
+            </p>{/if}
 
           <div class="row">
-            <label class="grow">
-              <span>default model</span>
-              {#if list && list.length}
-                <select
-                  value={p.model}
+            <Field
+              label="default model"
+              help="New sessions start with this model; sessions already open keep theirs."
+            >
+              {#snippet control({ id, describedby })}
+                {#if list && list.length}
+                  <Select
+                    {id}
+                    aria-describedby={describedby}
+                    value={p.model}
+                    onchange={(event) =>
+                      chooseModel(name, event.currentTarget.value)}
+                  >
+                    {#if !list.some((model) => model.id === p.model)}<option
+                        value={p.model}
+                      >
+                        {p.model}
+                      </option>{/if}
+                    {#each list as model (model.id)}<option value={model.id}>
+                        {modelName(model)}
+                      </option>{/each}
+                  </Select>
+                {:else if list === undefined}<Select {id} disabled>
+                    <option>{p.model} (loading the list…)</option>
+                  </Select>
+                {:else}<Input
+                    {id}
+                    aria-describedby={describedby}
+                    mono
+                    value={p.model}
+                    spellcheck="false"
+                    onchange={(event) =>
+                      event.currentTarget.value.trim() &&
+                      save({
+                        profiles: {
+                          [name]: { model: event.currentTarget.value.trim() },
+                        },
+                      })}
+                  />{/if}
+              {/snippet}
+            </Field>
+            <Field label="reasoning">
+              {#snippet control({ id, describedby })}<Select
+                  {id}
+                  aria-describedby={describedby}
+                  value={profileOverride(p.effort) ??
+                    modelDefaultFor(name, p.model) ??
+                    'inherit'}
                   onchange={(event) =>
-                    chooseModel(name, event.currentTarget.value)}
-                >
-                  {#if !list.some((model) => model.id === p.model)}<option
-                      value={p.model}
-                    >
-                      {p.model}
-                    </option>{/if}
-                  {#each list as model (model.id)}<option value={model.id}>
-                      {modelName(model)}
-                    </option>{/each}
-                </select>
-              {:else if list === undefined}<select disabled>
-                  <option>{p.model} (loading the list…)</option>
-                </select>
-              {:else}<input
-                  value={p.model}
-                  spellcheck="false"
-                  onchange={(event) =>
-                    event.currentTarget.value.trim() &&
                     save({
                       profiles: {
-                        [name]: { model: event.currentTarget.value.trim() },
+                        [name]: {
+                          effort:
+                            event.currentTarget.value === 'inherit' ||
+                            event.currentTarget.value ===
+                              modelDefaultFor(name, p.model)
+                              ? null
+                              : event.currentTarget.value,
+                        },
                       },
                     })}
-                />{/if}
-            </label>
-            <label>
-              <span>reasoning</span>
-              <select
-                value={profileOverride(p.effort) ??
-                  modelDefaultFor(name, p.model) ??
-                  'inherit'}
-                onchange={(event) =>
-                  save({
-                    profiles: {
-                      [name]: {
-                        effort:
-                          event.currentTarget.value === 'inherit' ||
-                          event.currentTarget.value ===
-                            modelDefaultFor(name, p.model)
-                            ? null
-                            : event.currentTarget.value,
-                      },
-                    },
-                  })}
-              >
-                {#each effortChoices(choices ?? [], profileOverride(p.effort) ?? 'default', modelDefaultFor(name, p.model)) as level (level)}
-                  <option value={level}>
-                    {level === 'inherit'
-                      ? 'Provider default (level not reported)'
-                      : `${effortName(level)}${level === modelDefaultFor(name, p.model) ? ' · Default' : ''}`}
-                  </option>
-                {/each}
-              </select>
-            </label>
+                >
+                  {#each effortChoices(choices ?? [], profileOverride(p.effort) ?? 'default', modelDefaultFor(name, p.model)) as level (level)}
+                    <option value={level}>
+                      {level === 'inherit'
+                        ? 'Provider default (level not reported)'
+                        : `${effortName(level)}${level === modelDefaultFor(name, p.model) ? ' · Default' : ''}`}
+                    </option>
+                  {/each}
+                </Select>{/snippet}
+            </Field>
           </div>
-          <p class="hint">
-            New sessions start with this model; sessions already open keep
-            theirs.
-          </p>
 
           {#if p.agent}
             <p class="hint">
@@ -544,7 +563,7 @@
                 if (event.currentTarget.open) openAgent(name);
               }}
             >
-              <summary>agent</summary>
+              <summary><Icon name="chevron-right" class="chev" />agent</summary>
               {#if Object.hasOwn(agents, name)}
                 <form
                   class="grid"
@@ -558,13 +577,15 @@
                     fallbacks={fallbacksFor(settings.profiles, name)}
                     editing
                   />
-                  <div class="actions"><button type="submit">save</button></div>
+                  <div class="actions">
+                    <Button variant="primary" type="submit">save</Button>
+                  </div>
                 </form>
               {/if}
             </details>
           {:else if use.kind === 'rotate'}
-            <div class="field">
-              <span class="field-label">
+            <div class="group">
+              <span class="group-label">
                 accounts, in the order they're used
               </span>
               <ul class="rotation">
@@ -573,74 +594,74 @@
                     .filter((id) => !use.ids.includes(id))] as id (id)}
                   {@const included = use.ids.includes(id)}
                   <li class:out={!included}>
-                    <label class="check">
-                      <input
-                        type="checkbox"
-                        checked={included}
-                        onchange={(event) =>
-                          rotate(
-                            name,
-                            event.currentTarget.checked
-                              ? [...use.ids, id]
-                              : use.ids.filter((other) => other !== id),
-                          )}
-                      />
+                    <Checkbox
+                      checked={included}
+                      onchange={(event) =>
+                        rotate(
+                          name,
+                          event.currentTarget.checked
+                            ? [...use.ids, id]
+                            : use.ids.filter((other) => other !== id),
+                        )}
+                    >
                       {accountLabel(id)}
-                    </label>
+                    </Checkbox>
                     {#if included}<span class="moves">
-                        <button
-                          aria-label={`Use ${accountLabel(id)} earlier`}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon="arrow-up"
+                          label={`Use ${accountLabel(id)} earlier`}
                           disabled={use.ids.indexOf(id) === 0}
                           onclick={() => rotate(name, move(use.ids, id, -1))}
-                        >
-                          ↑
-                        </button><button
-                          aria-label={`Use ${accountLabel(id)} later`}
+                        /><Button
+                          variant="ghost"
+                          size="sm"
+                          icon="arrow-down"
+                          label={`Use ${accountLabel(id)} later`}
                           disabled={use.ids.indexOf(id) === use.ids.length - 1}
                           onclick={() => rotate(name, move(use.ids, id, 1))}
-                        >
-                          ↓
-                        </button>
+                        />
                       </span>{/if}
                   </li>
                 {/each}
               </ul>
             </div>
           {:else}
-            <label class="field">
-              <span>account</span>
-              <select
-                value={use.kind === 'pin' ? use.id : 'auto'}
-                onchange={(event) =>
-                  chooseAccount(name, event.currentTarget.value)}
-              >
-                <option value="auto">
-                  Automatic ({automatic(p, accounts)})
-                </option>
-                {#if use.kind === 'pin' && !usable.some((account) => account.id === use.id)}<option
-                    value={use.id}
-                  >
-                    {accountLabel(use.id)}
-                  </option>{/if}
-                {#each usable as account (account.id)}<option
-                    value={account.id}
-                  >
-                    {account.label}{limited(account)
-                      ? ` — ${limited(account)}`
-                      : ''}
-                  </option>{/each}
-              </select>
-            </label>
+            <Field label="account">
+              {#snippet control({ id, describedby })}<Select
+                  {id}
+                  aria-describedby={describedby}
+                  value={use.kind === 'pin' ? use.id : 'auto'}
+                  onchange={(event) =>
+                    chooseAccount(name, event.currentTarget.value)}
+                >
+                  <option value="auto">
+                    Automatic ({automatic(p, accounts)})
+                  </option>
+                  {#if use.kind === 'pin' && !usable.some((account) => account.id === use.id)}<option
+                      value={use.id}
+                    >
+                      {accountLabel(use.id)}
+                    </option>{/if}
+                  {#each usable as account (account.id)}<option
+                      value={account.id}
+                    >
+                      {account.label}{limited(account)
+                        ? ` — ${limited(account)}`
+                        : ''}
+                    </option>{/each}
+                </Select>{/snippet}
+            </Field>
           {/if}
           {#if !p.agent && (usable.length > 1 || use.kind === 'rotate')}
-            <label class="check">
-              <input
-                type="checkbox"
-                checked={use.kind === 'rotate'}
-                onchange={(event) =>
-                  setRotation(name, event.currentTarget.checked)}
-              /> When an account hits its limit, switch to the next one
-            </label>
+            <Checkbox
+              checked={use.kind === 'rotate'}
+              onchange={(event) =>
+                setRotation(name, event.currentTarget.checked)}
+            >
+              When an account hits its limit, switch to the next one
+            </Checkbox>
           {/if}
 
           <details
@@ -649,7 +670,9 @@
               if (event.currentTarget.open) openAdvanced(name);
             }}
           >
-            <summary>advanced</summary>
+            <summary>
+              <Icon name="chevron-right" class="chev" />advanced
+            </summary>
             {#if Object.hasOwn(advanced, name)}
               <form
                 class="grid"
@@ -658,125 +681,153 @@
                   saveAdvanced(name);
                 }}
               >
-                {#if p.endpoint !== null || generic(extension)}<label>
-                    <span>endpoint</span><input
-                      bind:value={advanced[name].endpoint}
-                      spellcheck="false"
-                      placeholder="the extension's own"
-                    />
-                  </label>{/if}
-                {#if extension === 'openai'}<label>
-                    <span>protocol</span><select
-                      bind:value={advanced[name].protocol}
-                    >
-                      <option value="chat_completions">
-                        Chat Completions
-                      </option><option value="responses">Responses</option>
-                    </select>
-                  </label>{/if}
-                {#if extension === 'vertex'}<label>
-                    <span>project</span><input
-                      bind:value={advanced[name].project}
-                      spellcheck="false"
-                    />
-                  </label><label>
-                    <span>location</span><input
-                      bind:value={advanced[name].location}
-                      spellcheck="false"
-                    />
-                  </label>{/if}
-                {#if !keyAccountExtensions.has(extension) && extension !== 'vertex' && (p.has_key || !login)}<label>
-                    <span>
-                      {p.has_key
-                        ? 'replace the API key saved on this setup'
-                        : 'API key for this setup'}
-                    </span><input
-                      type="password"
-                      bind:value={advanced[name].key}
-                      autocomplete="off"
-                      spellcheck="false"
-                    />
-                  </label>{/if}
-                <div class="actions"><button type="submit">save</button></div>
+                {#if p.endpoint !== null || generic(extension)}<Field
+                    label="endpoint"
+                  >
+                    {#snippet control({ id, describedby })}<Input
+                        {id}
+                        aria-describedby={describedby}
+                        mono
+                        bind:value={advanced[name].endpoint}
+                        spellcheck="false"
+                        placeholder="the extension's own"
+                      />{/snippet}
+                  </Field>{/if}
+                {#if extension === 'openai'}<Field label="protocol">
+                    {#snippet control({ id, describedby })}<Select
+                        {id}
+                        aria-describedby={describedby}
+                        bind:value={advanced[name].protocol}
+                      >
+                        <option value="chat_completions">
+                          Chat Completions
+                        </option><option value="responses">Responses</option>
+                      </Select>{/snippet}
+                  </Field>{/if}
+                {#if extension === 'vertex'}<Field label="project">
+                    {#snippet control({ id, describedby })}<Input
+                        {id}
+                        aria-describedby={describedby}
+                        bind:value={advanced[name].project}
+                        spellcheck="false"
+                      />{/snippet}
+                  </Field><Field label="location">
+                    {#snippet control({ id, describedby })}<Input
+                        {id}
+                        aria-describedby={describedby}
+                        bind:value={advanced[name].location}
+                        spellcheck="false"
+                      />{/snippet}
+                  </Field>{/if}
+                {#if !keyAccountExtensions.has(extension) && extension !== 'vertex' && (p.has_key || !login)}<Field
+                    label={p.has_key
+                      ? 'replace the API key saved on this setup'
+                      : 'API key for this setup'}
+                  >
+                    {#snippet control({ id, describedby })}<Input
+                        {id}
+                        aria-describedby={describedby}
+                        type="password"
+                        mono
+                        bind:value={advanced[name].key}
+                        autocomplete="off"
+                        spellcheck="false"
+                      />{/snippet}
+                  </Field>{/if}
+                <div class="actions">
+                  <Button variant="primary" type="submit">save</Button>
+                </div>
               </form>
             {/if}
           </details>
 
           {#if removing?.name === name}
             <div class="confirm" role="group" aria-label="Confirm removal">
-              <p>
-                remove {named ? `the ${name} setup` : label}? sessions using it
-                will need another provider. its accounts stay.
-              </p>
-              {#if settings.default_profile === name}
-                <label>
-                  <span>new sessions will start with</span>
-                  <select bind:value={removing.next}>
-                    <option value={null}>
-                      nothing chosen
-                    </option>{#each others as other (other)}<option
-                        value={other}
+              <Icon name="circle-alert" />
+              <div class="confirm-body">
+                <p>
+                  remove {named ? `the ${name} setup` : label}? sessions using
+                  it will need another provider. its accounts stay.
+                </p>
+                {#if settings.default_profile === name}
+                  <Field label="new sessions will start with">
+                    {#snippet control({ id, describedby })}<Select
+                        {id}
+                        aria-describedby={describedby}
+                        bind:value={removing!.next}
                       >
-                        {other}
-                      </option>{/each}
-                  </select>
-                </label>
-              {/if}
-              <div class="actions">
-                <button class="danger" onclick={remove}>remove</button><button
-                  onclick={() => (removing = null)}
-                >
-                  keep
-                </button>
+                        <option value={null}>
+                          nothing chosen
+                        </option>{#each others as other (other)}<option
+                            value={other}
+                          >
+                            {other}
+                          </option>{/each}
+                      </Select>{/snippet}
+                  </Field>
+                {/if}
+                <div class="actions">
+                  <Button size="sm" onclick={() => (removing = null)}>
+                    keep
+                  </Button>
+                  <Button variant="danger" size="sm" solid onclick={remove}>
+                    remove
+                  </Button>
+                </div>
               </div>
             </div>
           {:else if copying?.from === name}
             <form
-              class="inline"
+              class="grid"
               onsubmit={(event) => {
                 event.preventDefault();
                 copy();
               }}
             >
-              <label class="grow">
-                <span>
-                  name the new {label} setup
-                  <em>(it starts as a copy of this one)</em>
-                </span><input
-                  bind:value={copying.value}
-                  maxlength="64"
-                  spellcheck="false"
-                />
-              </label>
-              <button
-                class="primary"
-                type="submit"
-                disabled={!validName(copying.value) ||
-                  Object.hasOwn(settings.profiles, copying.value)}
+              <Field
+                label={`name the new ${label} setup`}
+                help={`It starts as a copy of this one.${p.has_key && !p.account_id ? " The key saved on this setup isn't copied; give the new one its own under Advanced." : ''}`}
               >
-                add setup
-              </button>
-              <button type="button" onclick={() => (copying = null)}>
-                cancel
-              </button>
+                {#snippet control({ id, describedby })}<Input
+                    {id}
+                    aria-describedby={describedby}
+                    bind:value={copying!.value}
+                    maxlength={64}
+                    spellcheck="false"
+                  />{/snippet}
+              </Field>
+              <div class="actions">
+                <Button
+                  variant="primary"
+                  type="submit"
+                  disabled={!validName(copying.value) ||
+                    Object.hasOwn(settings.profiles, copying.value)}
+                >
+                  add setup
+                </Button>
+                <Button variant="ghost" onclick={() => (copying = null)}>
+                  cancel
+                </Button>
+              </div>
             </form>
-            {#if p.has_key && !p.account_id}<p class="hint">
-                The key saved on this setup isn't copied; give the new one its
-                own under Advanced.
-              </p>{/if}
           {:else}
             <div class="actions">
-              {#if settings.default_profile !== name}<button
+              {#if settings.default_profile !== name}<Button
+                  size="sm"
                   onclick={() => save({ default_profile: name })}
                 >
                   start new sessions here
-                </button>{/if}
-              {#if named}<button
+                </Button>{/if}
+              {#if named}<Button
+                  size="sm"
+                  icon="pencil"
                   onclick={() => (renaming = { name, value: name })}
                 >
                   rename
-                </button>{/if}
-              <button
+                </Button>{/if}
+              <Button
+                size="sm"
+                icon="copy"
                 onclick={() =>
                   (copying = {
                     from: name,
@@ -787,8 +838,10 @@
                   })}
               >
                 add another {label} setup…
-              </button>
-              <button
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
                 onclick={() =>
                   (removing = {
                     name,
@@ -796,7 +849,7 @@
                   })}
               >
                 remove
-              </button>
+              </Button>
             </div>
           {/if}
         </div>
@@ -820,46 +873,50 @@
                   }}
                 >
                   <label class="grow">
-                    <span class="sr">new name for {account.label}</span><input
+                    <span class="sr">new name for {account.label}</span><Input
+                      size="sm"
                       bind:value={accountRename.value}
-                      maxlength="120"
+                      maxlength={120}
                     />
                   </label>
-                  <button
-                    class="primary"
+                  <Button
+                    variant="primary"
+                    size="sm"
                     type="submit"
                     disabled={busy || !accountRename.value.trim()}
                   >
                     save
-                  </button><button
-                    type="button"
+                  </Button><Button
+                    variant="ghost"
+                    size="sm"
                     onclick={() => (accountRename = null)}
                   >
                     cancel
-                  </button>
+                  </Button>
                 </form>
               {:else}
                 <div class="account-line">
                   <span>
                     <strong>{account.label}</strong>
-                    <span class="tag">
+                    <Badge>
                       {account.kind === 'key' ? 'API key' : 'sign-in'}
-                    </span>{#if account.source === 'env'}
-                      <span class="tag">
-                        from environment
-                      </span>{/if}{#if limited(account)}
-                      <span class="tag warn">{limited(account)}</span>{/if}
+                    </Badge>{#if account.source === 'env'}
+                      <Badge>from environment</Badge>{/if}{#if limited(account)}
+                      <Badge tone="warning">{limited(account)}</Badge>{/if}
                   </span>
                   {#if account.source !== 'env' || limited(account)}<span
                       class="actions"
                     >
-                      {#if limited(account)}<button
+                      {#if limited(account)}<Button
+                          size="sm"
                           disabled={busy}
                           onclick={() =>
                             accountAction(() => clearAccountLimit(account.id))}
                         >
                           clear limit
-                        </button>{/if}{#if account.source !== 'env'}<button
+                        </Button>{/if}{#if account.source !== 'env'}<Button
+                          variant="ghost"
+                          size="sm"
                           onclick={() =>
                             (accountRename = {
                               id: account.id,
@@ -867,11 +924,13 @@
                             })}
                         >
                           rename
-                        </button><button
+                        </Button><Button
+                          variant="ghost"
+                          size="sm"
                           onclick={() => (accountRemove = account.id)}
                         >
                           remove
-                        </button>{/if}
+                        </Button>{/if}
                     </span>{/if}
                 </div>
                 <p class="faint small">
@@ -890,25 +949,34 @@
                     role="group"
                     aria-label="Confirm account removal"
                   >
-                    <p>
-                      Remove {account.label}?{usedBy(account).length
-                        ? ` ${usedBy(account).join(', ')} will go back to Automatic.`
-                        : ''}
-                    </p>
-                    <div class="actions">
-                      <button
-                        class="danger"
-                        disabled={busy}
-                        onclick={() =>
-                          accountAction(async () => {
-                            await removeAccount(account.id);
-                            accountRemove = null;
-                          })}
-                      >
-                        remove
-                      </button><button onclick={() => (accountRemove = null)}>
-                        keep
-                      </button>
+                    <Icon name="circle-alert" />
+                    <div class="confirm-body">
+                      <p>
+                        Remove {account.label}?{usedBy(account).length
+                          ? ` ${usedBy(account).join(', ')} will go back to Automatic.`
+                          : ''}
+                      </p>
+                      <div class="actions">
+                        <Button
+                          size="sm"
+                          onclick={() => (accountRemove = null)}
+                        >
+                          keep
+                        </Button>
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          solid
+                          disabled={busy}
+                          onclick={() =>
+                            accountAction(async () => {
+                              await removeAccount(account.id);
+                              accountRemove = null;
+                            })}
+                        >
+                          remove
+                        </Button>
+                      </div>
                     </div>
                   </div>
                 {/if}
@@ -938,58 +1006,74 @@
                 addKey();
               }}
             >
-              <label>
-                <span>endpoint</span><input
-                  bind:value={addingKey.endpoint}
-                  spellcheck="false"
-                />
-              </label>
-              <label>
-                <span>API key</span><input
-                  type="password"
-                  bind:value={addingKey.key}
-                  autocomplete="off"
-                  spellcheck="false"
-                />
-              </label>
-              <label>
-                <span>name <em>(optional)</em></span><input
-                  bind:value={addingKey.label}
-                  maxlength="120"
-                  placeholder="e.g. work key"
-                />
-              </label>
+              <Field label="endpoint" required>
+                {#snippet control({ id, describedby })}<Input
+                    {id}
+                    aria-describedby={describedby}
+                    mono
+                    bind:value={addingKey!.endpoint}
+                    spellcheck="false"
+                  />{/snippet}
+              </Field>
+              <Field label="API key" required>
+                {#snippet control({ id, describedby })}<Input
+                    {id}
+                    aria-describedby={describedby}
+                    type="password"
+                    mono
+                    bind:value={addingKey!.key}
+                    autocomplete="off"
+                    spellcheck="false"
+                  />{/snippet}
+              </Field>
+              <Field label="name" help="Optional.">
+                {#snippet control({ id, describedby })}<Input
+                    {id}
+                    aria-describedby={describedby}
+                    bind:value={addingKey!.label}
+                    maxlength={120}
+                    placeholder="e.g. work key"
+                  />{/snippet}
+              </Field>
               <div class="actions">
-                <button
-                  class="primary"
+                <Button
+                  variant="primary"
                   type="submit"
                   disabled={busy ||
                     !addingKey.key.trim() ||
                     !addingKey.endpoint.trim()}
                 >
                   save key
-                </button><button
-                  type="button"
+                </Button><Button
+                  variant="ghost"
                   onclick={() => (addingKey = null)}
                 >
                   cancel
-                </button>
+                </Button>
               </div>
             </form>
           {:else}
-            <div class="actions">
-              {#if login}<button onclick={() => (signingIn = true)}>
+            <div class="add">
+              {#if login}<Button
+                  variant="ghost"
+                  size="sm"
+                  icon="plus"
+                  onclick={() => (signingIn = true)}
+                >
                   sign in with {own.length ? 'another' : 'a'}
                   {label} account
-                </button>{/if}
-              {#if keyAccountExtensions.has(extension)}<button
+                </Button>{/if}
+              {#if keyAccountExtensions.has(extension)}<Button
+                  variant="ghost"
+                  size="sm"
+                  icon="plus"
                   onclick={() =>
                     (addingKey = { endpoint: keyEndpoint, key: '', label: '' })}
                 >
                   add {own.some((account) => account.kind === 'key')
                     ? 'another'
                     : 'an'} API key
-                </button>{/if}
+                </Button>{/if}
             </div>
           {/if}
         </div>{/if}
@@ -999,32 +1083,43 @@
 
 <style>
   .card {
-    border: 1px solid var(--selected);
-    border-radius: 10px;
-    background: var(--surface);
     min-width: 0;
     overflow-wrap: anywhere;
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--rise);
   }
-  .card.open {
-    border-color: color-mix(in oklab, var(--accent) 40%, var(--selected));
-  }
+  /* the whole header opens the card */
   .summary {
-    all: unset;
-    box-sizing: border-box;
-    width: 100%;
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto auto;
     grid-template-areas: 'logo title chips caret' 'logo line line line' 'logo warn warn warn';
+    gap: 0 var(--space-5);
     align-items: center;
-    gap: 2px 10px;
-    padding: 12px 14px;
+    box-sizing: border-box;
+    width: 100%;
+    padding: var(--space-6);
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    background: none;
+    border: 0;
+    border-radius: var(--r-lg);
     cursor: pointer;
-    border-radius: 10px;
+    transition: background-color var(--dur-quick) ease;
+  }
+  @media (hover: hover) {
+    .summary:hover {
+      background: var(--hover);
+    }
+  }
+  .summary:focus-visible {
+    outline: var(--ring);
+    outline-offset: -2px;
   }
   .logo {
     grid-area: logo;
     align-self: start;
-    padding-top: 1px;
   }
   /* Narrow windows: the model and default chips take their own line, so the name never breaks. */
   @container settings (max-width: 560px) {
@@ -1036,193 +1131,219 @@
       flex-wrap: wrap;
     }
   }
-  .summary:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
   .title {
     grid-area: title;
-    font-weight: var(--weight-strong);
+    font-weight: var(--weight-medium);
   }
   .chips {
-    grid-area: chips;
     display: flex;
-    gap: 6px;
+    grid-area: chips;
     align-items: center;
+    gap: var(--space-3);
   }
-  .caret {
+  /* the chevron's point ends 4px inside its 16px box */
+  .summary :global(.caret) {
     grid-area: caret;
+    margin-inline-end: -4px;
     color: var(--muted);
+    transition: transform var(--dur-base) var(--ease-out);
+  }
+  .open .summary :global(.caret) {
+    transform: rotate(90deg);
   }
   .line {
     grid-area: line;
+    margin-top: 2px;
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .summary .warn {
     grid-area: warn;
   }
-  .chip {
-    padding: 1px 8px;
-    border-radius: 999px;
-    background: var(--field);
-    color: var(--muted);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
-  }
-  .star {
-    color: var(--accent);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
-    white-space: nowrap;
-  }
   .body {
     display: flex;
     flex-direction: column;
-    gap: 14px;
-    padding: 4px 14px 14px;
+    gap: var(--space-6);
+    padding: 0 var(--space-6) var(--space-6);
   }
   .setup {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding-top: 12px;
-    border-top: 1px solid var(--selected);
+    gap: var(--space-6);
+    padding-top: var(--space-6);
+    border-top: 1px solid var(--line);
   }
   .setup-head {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-4);
+    font-weight: var(--weight-medium);
   }
   .setup-head .faint {
     font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-regular);
   }
   .row {
     display: flex;
     flex-wrap: wrap;
-    gap: 10px;
+    align-items: flex-start;
+    gap: var(--space-6);
+  }
+  .row > :global(.field) {
+    flex: 1 1 220px;
+    max-width: 320px;
+  }
+  .setup :global(:is(.input, .select)),
+  .accounts :global(.input) {
+    max-width: 320px;
   }
   .grow {
     flex: 1 1 220px;
   }
-  label,
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 0;
+  .group {
+    display: grid;
+    gap: var(--space-3);
   }
-  label > span,
-  .field-label {
-    color: var(--muted);
+  .group-label {
     font-size: calc(var(--type-sm) * var(--ui-scale));
-  }
-  label em {
-    color: var(--faint);
-    font-style: normal;
-  }
-  .check {
-    flex-direction: row;
-    align-items: center;
-    gap: 8px;
-    color: var(--text);
-    font-size: 1em;
-  }
-  .check input {
-    padding: 0;
+    font-weight: var(--weight-medium);
   }
   .rotation {
-    list-style: none;
-    margin: 0;
-    padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    max-width: 520px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
   }
   .rotation li {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    padding: 6px 10px;
-    border: 1px solid var(--selected);
-    border-radius: 6px;
+    gap: var(--space-4);
+    min-height: 40px;
+  }
+  .rotation li + li {
+    border-top: 1px solid var(--line);
   }
   .rotation li.out {
     color: var(--muted);
-    border-style: dashed;
   }
   .moves {
     display: flex;
-    gap: 4px;
+    gap: var(--space-1);
+    margin-inline-end: calc(-1 * var(--space-3));
   }
-  .moves button {
-    width: 28px;
-    padding: 3px 0;
-    justify-content: center;
-  }
+  /* a collapsible: what most people skip */
   details summary {
-    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    width: fit-content;
+    margin: 0 calc(-1 * var(--space-3));
+    padding: var(--space-2) var(--space-3);
     color: var(--muted);
-    font-size: calc(var(--type-sm) * var(--ui-scale));
+    list-style: none;
+    border-radius: var(--r-sm);
+    cursor: pointer;
+  }
+  details summary::-webkit-details-marker {
+    display: none;
+  }
+  details summary:hover {
+    color: var(--text);
+    background: var(--hover);
+  }
+  details summary :global(.chev) {
+    color: var(--muted);
+    transition: transform var(--dur-base) var(--ease-out);
+  }
+  details[open] > summary :global(.chev) {
+    transform: rotate(90deg);
   }
   details[open] summary {
-    margin-bottom: 8px;
+    margin-bottom: var(--space-5);
   }
   .grid {
     display: grid;
-    gap: 10px;
+    gap: 22px;
   }
   .inline {
     display: flex;
     flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 8px;
+    align-items: center;
+    gap: var(--space-4);
   }
   .accounts {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding-top: 12px;
-    border-top: 1px solid var(--selected);
+    gap: var(--space-4);
+    padding-top: var(--space-6);
+    border-top: 1px solid var(--line);
   }
   h4 {
     margin: 0;
-    color: var(--muted);
-    font-size: calc(var(--type-2xs) * var(--ui-scale));
-    font-weight: var(--weight-strong);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-medium);
   }
   .account {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: var(--space-2);
+    padding-block: var(--space-3);
+  }
+  .account + .account {
+    border-top: 1px solid var(--line);
+  }
+  .account strong {
+    font-weight: var(--weight-medium);
   }
   .account-line {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: var(--space-3);
+    min-height: var(--h-sm);
   }
-  .tag {
-    padding: 1px 7px;
-    border-radius: 999px;
-    background: var(--field);
-    color: var(--muted);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
+  .account-line > span:first-child {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
   }
-  .tag.warn {
-    color: var(--danger);
+  .account-line > .actions {
+    margin-inline-end: calc(-1 * var(--space-4));
+  }
+  /* last in the card: its buttons' line box sits (24px - 1lh) / 2 above their bottom */
+  .add {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-block-end: calc((1lh - var(--h-sm)) / 2);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+  }
+  /* the plus's strokes start 3px inside its 14px box */
+  .add > :global(.btn:first-child) {
+    margin-inline-start: calc(-1 * var(--inset) - 3px);
   }
   p {
     margin: 0;
   }
-  .muted,
-  .hint {
+  code {
+    padding: 1px 4px;
+    font-family: var(--mono);
+    font-size: calc(var(--type-xs) * var(--ui-scale));
+    background: var(--field);
+    border-radius: var(--r-xs);
+  }
+  .muted {
     color: var(--muted);
   }
   .hint {
-    font-size: calc(var(--type-xs) * var(--ui-scale));
-    color: var(--faint);
+    color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .faint {
     color: var(--faint);
@@ -1231,70 +1352,53 @@
     font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .warn {
-    color: var(--danger);
+    display: flex;
+    gap: var(--space-3);
+    color: var(--warning);
     font-size: calc(var(--type-sm) * var(--ui-scale));
+  }
+  .warn > :global(.icon) {
+    flex: none;
+    margin-top: 1px;
   }
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-  }
-  .confirm {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px 12px;
-    border: 1px solid var(--danger);
-    border-radius: 8px;
-    color: var(--muted);
-  }
-  button,
-  input,
-  select {
-    font: inherit;
-    color: var(--text);
-    background: var(--field);
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-    padding: 5px 10px;
-    min-width: 0;
-  }
-  button {
-    cursor: pointer;
-    display: inline-flex;
     align-items: center;
+    gap: var(--space-4);
   }
-  button:disabled,
-  select:disabled {
-    opacity: 0.45;
-    cursor: default;
+  /* a danger alert that asks before something goes */
+  .confirm {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-5);
+    align-items: start;
+    padding: 10px 12px;
+    line-height: 1.5;
+    background: var(--danger-soft);
+    border-radius: var(--r-lg);
   }
-  button:focus-visible,
-  input:focus-visible,
-  select:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .primary {
-    background: var(--accent);
-    color: var(--surface);
-    border-color: var(--accent);
-  }
-  .danger {
+  .confirm > :global(.icon) {
+    margin-top: 2px;
     color: var(--danger);
-    border-color: var(--danger);
+  }
+  .confirm-body {
+    display: grid;
+    gap: var(--space-5);
   }
   .sr {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
-    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
-  @media (max-width: 760px) {
-    input,
-    select {
-      font-size: max(16px, calc(var(--type-md) * var(--ui-scale, 1)));
+  @media (prefers-reduced-motion: reduce) {
+    .summary,
+    .summary :global(.caret),
+    details summary :global(.chev) {
+      transition: none;
     }
   }
 </style>

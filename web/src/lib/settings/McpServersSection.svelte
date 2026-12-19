@@ -3,6 +3,8 @@
   import ProviderIcon from './ProviderIcon.svelte';
   import { ADDING, mcp } from './mcp.svelte';
   import McpServerCard from './McpServerCard.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Button from '../ui/parts/Button.svelte';
   import McpServerForm from './McpServerForm.svelte';
 
   // MCP tool servers embedded directly in the general accounts/providers pane.
@@ -111,36 +113,41 @@
 
   {#if mcp.failure}
     <div class="banner bad" role="alert">
+      <Icon name="circle-alert" />
       <span>{mcp.failure}</span>
-      <button onclick={() => void mcp.refresh()}>try again</button>
+      <Button size="sm" onclick={() => void mcp.refresh()}>try again</Button>
     </div>
   {/if}
 
   {#if mcp.servers !== null}
     {#if extensionOn === false}
       <div class="banner">
+        <Icon name="info" />
         <span>
           <strong>the MCP extension is off.</strong> Servers stay saved; turn it back
           on in Extensions for sessions to connect.
         </span>
-        {#if onopen}<button onclick={() => onopen('extensions')}>
+        {#if onopen}<Button size="sm" onclick={() => onopen('extensions')}>
             open extensions
-          </button>{/if}
+          </Button>{/if}
       </div>
     {/if}
     {#if pageProblem}
-      <div class="banner bad" role="alert"><span>{pageProblem}</span></div>
+      <div class="banner bad" role="alert">
+        <Icon name="circle-alert" /><span>{pageProblem}</span>
+      </div>
     {/if}
     {#if mcp.notice}
       <div class="banner note" role="status">
+        <Icon name="info" />
         <span>{mcp.notice}</span>
-        <button
-          class="ghost"
-          aria-label="Dismiss"
+        <Button
+          variant="ghost"
+          size="sm"
+          icon="x"
+          label="Dismiss"
           onclick={() => mcp.dismiss()}
-        >
-          ✕
-        </button>
+        />
       </div>
     {/if}
 
@@ -169,27 +176,32 @@
         <McpServerForm mode="add" onclose={closeForms} />
       </div>
     {:else}
-      <button class="add" onclick={startAdd}>+ add an MCP server</button>
+      <div class="add">
+        <Button variant="ghost" size="sm" icon="plus" onclick={startAdd}>
+          add an MCP server
+        </Button>
+      </div>
     {/if}
   {/if}
 </section>
 
 <style>
+  /* the same card as a service on the providers page */
   .service {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 14px;
-    border: 1px solid var(--selected);
-    border-radius: 10px;
-    background: var(--surface);
+    gap: var(--space-4);
     min-width: 0;
+    padding: var(--space-6);
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--rise);
   }
   .head {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 10px 12px;
+    gap: var(--space-4) var(--space-5);
   }
   .title {
     flex: 1 1 160px;
@@ -204,9 +216,9 @@
     margin: 0;
   }
   .blurb {
+    margin-top: 2px;
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
-    margin-top: 2px;
   }
   .meta {
     color: var(--muted);
@@ -215,14 +227,17 @@
   }
   .warn-chip {
     color: var(--danger);
-    font-weight: var(--weight-strong);
+    font-weight: var(--weight-medium);
   }
   .rows {
-    list-style: none;
-    margin: 0;
-    padding: 0;
     display: flex;
     flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .rows > :global(li + li) {
+    border-top: 1px solid var(--line);
   }
   .empty {
     color: var(--muted);
@@ -230,73 +245,78 @@
     line-height: 1.5;
   }
   .adding {
-    padding-top: 2px;
+    padding-top: var(--space-2);
   }
+  /* an alert: icon, words, its action at the end */
   .banner {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
     flex-wrap: wrap;
-    gap: 8px 12px;
-    padding: 9px 12px;
-    border: 1px solid var(--selected);
-    border-radius: 8px;
-    line-height: 1.45;
+    align-items: flex-start;
+    gap: var(--space-4) var(--space-5);
+    padding: 10px 12px;
     font-size: calc(var(--type-sm) * var(--ui-scale));
+    line-height: 1.5;
+    background: var(--field);
+    border-radius: var(--r-lg);
+  }
+  .banner > span {
+    flex: 1 1 220px;
+  }
+  .banner > :global(.icon) {
+    margin-top: 2px;
+    color: var(--muted);
+  }
+  .banner > :global(.btn) {
+    align-self: center;
+  }
+  .banner > :global(.btn[data-variant='ghost']:last-child) {
+    margin-inline-end: calc(-1 * var(--inset));
   }
   .banner.bad {
-    border-color: var(--danger);
+    background: var(--danger-soft);
+  }
+  .banner.bad > :global(.icon) {
+    color: var(--danger);
   }
   .banner.note {
-    border-color: color-mix(in oklab, var(--accent) 45%, var(--selected));
+    background: var(--accent-soft);
   }
-  button {
-    font: inherit;
-    color: var(--text);
-    background: var(--field);
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-    padding: 5px 10px;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    transition:
-      background-color 100ms ease,
-      color 100ms ease,
-      border-color 100ms ease;
+  .banner.note > :global(.icon) {
+    color: var(--accent);
   }
-  button:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
+  /* as on the providers page: the plus's strokes start 3px inside its 14px
+     box, and the buttons' line box sits (24px - 1lh) / 2 above their bottom */
   .add {
-    align-self: flex-start;
-    border-style: dashed;
-    background: none;
-    color: var(--muted);
+    display: flex;
+    margin-block-end: calc((1lh - var(--h-sm)) / 2);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
-  .add:hover {
-    color: var(--text);
-    border-color: var(--accent);
-  }
-  .ghost {
-    border: 0;
-    background: none;
-    color: var(--muted);
-    padding: 2px 6px;
-  }
-  .ghost:hover {
-    color: var(--text);
+  .add > :global(.btn) {
+    margin-inline-start: calc(-1 * var(--inset) - 3px);
   }
   .loading {
-    padding: 4px 0;
+    padding: var(--space-2) 0;
   }
   .skeleton {
     display: block;
-    height: 36px;
-    border-radius: 6px;
-    background: var(--field);
-    opacity: 0.6;
+    height: 40px;
+    background: linear-gradient(
+        90deg,
+        var(--field) 30%,
+        color-mix(in oklab, var(--field), var(--surface) 60%) 50%,
+        var(--field) 70%
+      )
+      0 0 / 300% 100%;
+    border-radius: var(--r-sm);
+    animation: shimmer 1.6s linear infinite;
+  }
+  @keyframes shimmer {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: 0 0;
+    }
   }
   .sr {
     position: absolute;
@@ -306,14 +326,9 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  @container settings (max-width: 520px) {
-    .service {
-      padding: 12px;
-    }
-  }
   @media (prefers-reduced-motion: reduce) {
-    button {
-      transition: none;
+    .skeleton {
+      animation: none;
     }
   }
 </style>

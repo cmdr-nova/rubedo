@@ -1,10 +1,13 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import type { LoginTerms } from './api';
+  import Icon from './ui/foundation/Icon.svelte';
+  import Button from './ui/parts/Button.svelte';
+  import Dialog from './ui/parts/Dialog.svelte';
 
   // A provider's warning that its sign-in breaks its terms outside its own
   // apps, centred over the page like the terminal's box: Enter or the primary
-  // button goes on, Esc or the other button backs out.
+  // button goes on, Esc or the other button backs out. The focus goes back to
+  // the message's field when it goes away.
   let {
     terms,
     title,
@@ -24,20 +27,6 @@
     onproceed: () => void;
   } = $props();
 
-  let dialog = $state<HTMLDialogElement>();
-  let primary = $state<HTMLButtonElement>();
-
-  // Focus goes back to where it was, the message's field, when the dialog
-  // goes away.
-  onMount(() => {
-    const before = document.activeElement;
-    dialog?.showModal();
-    primary?.focus();
-    return () => {
-      if (before instanceof HTMLElement) before.focus();
-    };
-  });
-
   // Enter on a focused button is that button's; anywhere else it goes on.
   function keydown(event: KeyboardEvent) {
     const target = event.target as HTMLElement;
@@ -54,147 +43,70 @@
   }
 </script>
 
-<dialog
-  bind:this={dialog}
+<Dialog
+  role="alertdialog"
   aria-labelledby="terms-headline"
-  oncancel={(event) => (event.preventDefault(), onback())}
+  width="480px"
+  focus=".proceed"
+  sheet
+  oncancel={onback}
   onkeydown={keydown}
 >
-  <div class="box">
-    <header>
+  {#snippet header()}
+    <p class="source">
       <span class="title">{title}</span><span class="about">{terms.about}</span>
-    </header>
-    <p class="headline" id="terms-headline">{terms.headline}</p>
-    {#each terms.paragraphs as paragraph, index (index)}
-      <p class="note">{paragraph}</p>
-    {/each}
-    {#if once}<p class="once">albedo shows this once per provider.</p>{/if}
-    <footer>
-      <button type="button" class="quiet" onclick={onback}>
-        {back}<kbd>esc</kbd>
-      </button>
-      <button
-        type="button"
-        class="primary"
-        bind:this={primary}
-        onclick={onproceed}
-      >
-        {proceed}<kbd>↵</kbd>
-      </button>
-    </footer>
-  </div>
-</dialog>
+    </p>
+    <h2 id="terms-headline">
+      <Icon name="triangle-alert" />{terms.headline}
+    </h2>
+  {/snippet}
+  {#each terms.paragraphs as paragraph, index (index)}
+    <p>{paragraph}</p>
+  {/each}
+  {#if once}<p class="once">albedo shows this once per provider.</p>{/if}
+  {#snippet footer()}
+    <Button onclick={onback}>{back}<kbd>esc</kbd></Button>
+    <Button variant="primary" class="proceed" onclick={onproceed}>
+      {proceed}<kbd>↵</kbd>
+    </Button>
+  {/snippet}
+</Dialog>
 
 <style>
-  dialog {
-    width: min(480px, calc(100vw - 24px));
-    padding: 0;
-    color: var(--text);
-    background: var(--surface);
-    border: 0;
-    border-radius: 14px;
-    box-shadow: var(--shadow-raised);
+  p {
+    margin: 0;
+    color: var(--muted);
+    line-height: 1.5;
+    text-wrap: pretty;
   }
-  dialog::backdrop {
-    background: var(--scrim);
-  }
-  .box {
-    display: flex;
-    flex-direction: column;
-    padding: 14px 18px 16px;
-    font-size: calc(var(--type-lg) * var(--ui-scale));
-    line-height: 1.45;
-  }
-  header {
+  .source {
     display: flex;
     align-items: baseline;
-    gap: 10px;
+    gap: var(--space-4);
     min-width: 0;
-    margin-bottom: 10px;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .title {
     flex: none;
-    font: var(--weight-strong) calc(var(--type-md) * var(--ui-scale))
-      var(--mono);
+    color: var(--text);
+    font-family: var(--mono);
+    font-weight: var(--weight-medium);
   }
   .about {
     min-width: 0;
     overflow: hidden;
-    color: var(--muted);
-    font: calc(var(--type-md) * var(--ui-scale)) var(--mono);
+    font-family: var(--mono);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  p {
-    margin: 0;
+  h2 {
+    line-height: 1.35;
   }
-  .headline {
+  h2 :global(.icon) {
     color: var(--danger);
-    font-size: calc(var(--type-xl) * var(--ui-scale));
-    font-weight: var(--weight-strong);
-  }
-  .note {
-    margin-top: 8px;
-    color: var(--muted);
   }
   .once {
-    margin-top: 10px;
     color: var(--faint);
-    font-size: calc(var(--type-md) * var(--ui-scale));
-  }
-  footer {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 16px;
-  }
-  footer button {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    padding: 6px 8px 6px 12px;
-    color: var(--text);
-    font: inherit;
-    font-weight: var(--weight-strong);
-    background: var(--well);
-    border: 0;
-    border-radius: 9px;
-    cursor: pointer;
-  }
-  footer .primary {
-    color: var(--surface);
-    background: var(--accent);
-  }
-  footer button:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: 2px;
-  }
-  kbd {
-    display: inline-grid;
-    place-items: center;
-    min-width: 18px;
-    height: 18px;
-    margin-left: 6px;
-    padding: 0 4px;
-    color: inherit;
-    font: var(--weight-strong) calc(var(--type-xs) * var(--ui-scale))
-      var(--sans);
-    background: color-mix(in oklab, currentColor 14%, transparent);
-    border-radius: 5px;
-    opacity: 0.8;
-  }
-  @media (max-width: 760px) {
-    dialog {
-      width: calc(100vw - 20px);
-      margin: auto auto 10px;
-    }
-    kbd {
-      display: none;
-    }
-    footer button {
-      flex: 1;
-      justify-content: center;
-      padding: 10px 12px;
-    }
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
 </style>

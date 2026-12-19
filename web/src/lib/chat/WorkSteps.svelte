@@ -22,6 +22,8 @@
   import { prefs } from '../ui/prefs.svelte';
   import ToolStep from './ToolStep.svelte';
   import ArtifactTab from '../ArtifactTab.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import { formatElapsed } from '../transcript/moods';
   import { traceLink } from '../transcript/tracelink.svelte';
   import { scrollToShow } from '../sessions/anchors';
 
@@ -65,7 +67,7 @@
   let seenPictures = 0;
   let followPictures = true;
   let scrollPictures = false;
-  // Thoughts show their first lines; a click shows the rest, and keeps this
+  // A thought is one line until clicked, which shows it whole and keeps this
   // stretch open when a tool call or prose follows.
   let whole = $state(new Set<number>());
   const open = $derived(
@@ -218,6 +220,17 @@
     whole = next;
   }
 
+  // A thought's line: its first line, or while it streams its newest, with
+  // the markdown marks taken off.
+  function gist(text: string, streaming: boolean): string {
+    const lines = text.split('\n').filter((line) => line.trim());
+    const line = (streaming ? lines.at(-1) : lines[0]) ?? '';
+    return line
+      .replace(/^\s*(?:#+|[-*+>]|\d+\.)\s+/, '')
+      .replace(/\*\*|__|`/g, '')
+      .trim();
+  }
+
   function progressLabel(step: {
     name: string;
     title?: string | null;
@@ -242,7 +255,7 @@
 >
   <div class="head">
     <button
-      class="summary"
+      class="line"
       onclick={(event) => {
         // The chat keeps this header still while the stretch opens or closes.
         event.currentTarget.dispatchEvent(new Event('hold', { bubbles: true }));
@@ -251,26 +264,10 @@
       aria-expanded={open}
       title={live && !open ? current : summary.text}
     >
-      <svg
-        class="chevron"
-        class:open
-        viewBox="0 0 16 16"
-        width="12"
-        height="12"
-        aria-hidden="true"
-      >
-        <path
-          d="M6 4l4 4-4 4"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.6"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-      </svg>
+      <Icon name="chevron-right" size={14} class="chev" />
       {#if live && prefs.collapseTraces}<LiveFace {session} />{/if}
-      {#if live && !open}<span class="line">{current}</span>
-      {:else}<span class="line">{summary.text || 'worked'}</span>{/if}
+      {#if live && !open}<span class="text">{current}</span>
+      {:else}<span class="text">{summary.text || 'worked'}</span>{/if}
       {#if summary.failed}<span class="failed">
           {summary.failed} failed
         </span>{/if}
@@ -293,18 +290,7 @@
         onclick={() => onartifact(item)}
         title="open {item.title}"
       >
-        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-          <rect
-            x="2"
-            y="3"
-            width="12"
-            height="10"
-            rx="2"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.4"
-          /><path d="M2 6h12" stroke="currentColor" stroke-width="1.4" />
-        </svg>
+        <Icon name="trace-artifact" size={14} />
         <span class="verb">{item.version === 1 ? 'made' : 'updated'}</span>
         <span class="title">{item.title}</span>
         {#if item.version > 1}<span class="version">v{item.version}</span>{/if}
@@ -319,21 +305,7 @@
         onclick={() => ondisplay?.(item)}
         title="open {item.title}"
       >
-        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-          <path
-            d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.4"
-          /><circle
-            cx="8"
-            cy="8"
-            r="1.8"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.4"
-          />
-        </svg>
+        <Icon name="eye" size={14} />
         <span class="verb">displayed</span>
         <span class="title">{item.title}</span>
       </button>
@@ -343,19 +315,27 @@
     <div class="steps">
       {#each keyed as { step, key, thought } (key)}
         {#if step.kind === 'thinking'}
-          <button
-            class="thought"
-            data-entry={step.key}
-            class:whole={whole.has(thought)}
-            onclick={() => toggle(thought)}
-          >
-            <Markdown
-              text={step.text}
-              streaming={step.key.startsWith('live:')}
-            />
-          </button>
+          {@const streaming = step.key.startsWith('live:')}
+          <div class="step" data-kind="thought" data-entry={step.key}>
+            <button
+              class="line"
+              aria-expanded={whole.has(thought)}
+              onclick={() => toggle(thought)}
+            >
+              <span class="status"><Icon name="brain" /></span>
+              <span class="summary">{gist(step.text, streaming)}</span>
+              {#if step.ms}<span class="took">
+                  {formatElapsed(step.ms)}
+                </span>{/if}
+            </button>
+            {#if whole.has(thought)}
+              <div class="detail">
+                <Markdown text={step.text} {streaming} />
+              </div>
+            {/if}
+          </div>
         {:else if step.kind === 'assistant'}
-          <div data-entry={step.key}>
+          <div class="step" data-kind="note" data-entry={step.key}>
             <Markdown
               text={step.text}
               streaming={step.key.startsWith('live:')}
@@ -369,13 +349,15 @@
             {transcript}
           />
         {:else if step.kind === 'progress'}
-          <p class="running">
-            <span class="spinner" aria-label="running"></span><span
-              class="name"
-            >
-              {step.name}
-            </span><span class="preview">{progressLabel(step)}</span>
-          </p>
+          <div class="step" data-status="running">
+            <p class="line">
+              <span class="status">
+                <span class="spinner" role="status" aria-label="running"></span>
+              </span>
+              <span class="name">{step.name}</span>
+              <span class="summary">{progressLabel(step)}</span>
+            </p>
+          </div>
         {/if}
       {/each}
     </div>
@@ -419,26 +401,33 @@
 </div>
 
 <style>
+  /* The trace's own size; what it holds, thoughts and prose too, inherits it. */
+  .work {
+    display: grid;
+    gap: var(--space-1);
+    font-size: calc(var(--type-md) * var(--canvas-scale));
+    line-height: 1.45;
+  }
   .pictures {
     display: flex;
     flex-wrap: nowrap;
     align-items: flex-start;
-    gap: 8px;
-    margin-top: 8px;
+    gap: var(--space-4);
+    margin-top: var(--space-2);
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: thin;
-    padding-bottom: 2px;
+    padding-bottom: var(--space-1);
   }
   .pictures a {
     flex: none;
     display: block;
     height: 112px;
     line-height: 0;
-    border-radius: 10px;
+    border-radius: var(--r-md);
     overflow: hidden;
-    border: 1px solid color-mix(in oklab, var(--muted) 18%, transparent);
     background: var(--well);
+    box-shadow: var(--sunk);
   }
   .pictures img {
     display: block;
@@ -447,40 +436,48 @@
     max-width: 260px;
     object-fit: contain;
   }
-  .summary {
+  .line {
     display: flex;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
+    align-items: baseline;
+    gap: var(--space-4);
+    width: calc(100% + 12px);
     min-width: 0;
-    text-align: left;
-    padding: 2px 6px;
-    margin: 0 -6px;
+    margin: 0;
+    margin-inline: -6px;
+    padding: 3px 6px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(var(--type-md) * var(--canvas-scale));
+    text-align: start;
     background: none;
     border: 0;
-    border-radius: 6px;
-    cursor: pointer;
+    border-radius: var(--r-sm);
     transition:
-      background-color 100ms ease,
-      color 100ms ease;
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
   }
-  .summary:hover {
+  button.line {
+    cursor: pointer;
+  }
+  button.line:hover {
     color: var(--text);
     background: var(--hover);
   }
-  .chevron {
-    transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+  /* The chevron turns about its centre, over the rail. Its ink ends at 16.7
+     of 24 pointing right and at 19.5 pointing down, so the words keep 8px
+     from the ink in both: they move as it turns. */
+  .line :global(.chev) {
+    align-self: center;
+    margin-inline-end: -4.27px;
+    translate: 0 0.075em;
+    transition:
+      transform var(--dur-base) var(--ease-out),
+      margin var(--dur-base) var(--ease-out);
   }
-  .chevron.open {
+  .line[aria-expanded='true'] :global(.chev) {
+    margin-inline-end: -2.64px;
     transform: rotate(90deg);
   }
-  .chevron {
-    flex: none;
-  }
-  .line {
+  .text {
     min-width: 0;
     overflow: hidden;
     white-space: nowrap;
@@ -493,48 +490,114 @@
   .head {
     display: flex;
     align-items: center;
-    gap: 2px;
+    gap: var(--space-1);
     min-width: 0;
   }
-  .head .summary {
+  .head .line {
     flex: 1;
     width: auto;
   }
   .counts {
     flex: none;
-    padding: 2px 6px;
+    margin-inline-end: -6px;
+    padding: 3px 6px;
     font: inherit;
     font-variant-numeric: tabular-nums;
     background: none;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-sm);
     cursor: pointer;
-    transition: background-color 120ms ease;
+    transition: background-color var(--dur-quick) ease;
   }
   .counts:hover {
     background: var(--hover);
   }
   .added {
-    color: var(--added);
+    color: var(--success);
   }
   .removed {
     color: var(--danger);
   }
+  /* Steps hang on a rail under the chevron. */
   .steps {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 2px;
-    margin: 6px 0 0;
-    padding: 8px 12px;
-    background: var(--well);
-    border-radius: 10px;
+    gap: 1px;
+    margin-inline-start: 6px;
+    padding-inline-start: 14px;
+    border-inline-start: 1px solid var(--line);
+  }
+  .step {
+    min-width: 0;
+  }
+  .step .summary {
+    min-width: 0;
+    overflow: hidden;
+    font-family: var(--mono);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    line-height: 1.25;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .step .took {
+    margin-inline-start: auto;
+    padding-inline-start: var(--space-4);
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: calc(var(--type-xs) * var(--canvas-scale));
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .step .name {
+    flex: none;
+    color: var(--text);
+    font-weight: var(--weight-medium);
+  }
+  /* As ToolStep's status: the glyph's ink ends at the box's right edge,
+     8px before the words (the brain's ends at 21.6 of 24). */
+  .step .status {
+    display: flex;
+    flex: none;
+    align-self: center;
+    align-items: center;
+    translate: 0 0.075em;
+    justify-content: flex-end;
+    width: 13px;
+    height: 16px;
+    color: var(--accent);
+  }
+  [data-kind='thought'] .status {
+    color: inherit;
+  }
+  [data-kind='thought'] .status :global(.icon) {
+    margin-inline-end: -1.62px;
+  }
+  [data-kind='thought'] > .line {
+    font-style: italic;
+  }
+  [data-kind='thought'] .summary {
+    font-family: var(--sans);
+    font-size: inherit;
+    line-height: inherit;
+  }
+  .detail {
+    margin: var(--space-2) 0 var(--space-4);
+    margin-inline-start: 24px;
+    color: var(--muted);
+    font-style: italic;
+    line-height: 1.6;
+  }
+  [data-kind='note'] {
+    padding: 3px 0;
+    color: color-mix(in oklab, var(--text) 85%, var(--surface));
   }
   .artifact-row {
     display: flex;
     align-items: center;
     width: fit-content;
     max-width: 100%;
-    margin: 4px -6px 0;
+    margin-inline: -6px;
   }
   @media (hover: hover) and (pointer: fine) {
     .artifact-row:not(:hover):not(:focus-within) :global(.tab) {
@@ -544,34 +607,32 @@
   .artifact {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-3);
     min-width: 0;
-    padding: 4px 8px 4px 6px;
+    padding: 3px 8px 3px 6px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(var(--type-md) * var(--canvas-scale));
-    text-align: left;
+    text-align: start;
     background: none;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-sm);
     cursor: pointer;
     transition:
-      background-color 100ms ease,
-      color 100ms ease;
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
   }
   .artifact:hover {
     color: var(--text);
     background: var(--hover);
   }
-  .artifact svg {
-    flex: none;
+  .artifact :global(.icon) {
     color: var(--accent);
   }
   .artifact .title {
     min-width: 0;
     overflow: hidden;
     color: var(--accent);
-    font-weight: var(--weight-strong);
+    font-weight: var(--weight-medium);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -580,36 +641,13 @@
     color: var(--faint);
     font-variant-numeric: tabular-nums;
   }
-  .running {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-    margin: 0;
-    padding: 3px 0;
-    color: var(--muted);
-    font-size: calc(var(--type-md) * var(--canvas-scale));
-  }
-  .running .name {
-    flex: none;
-    font-weight: var(--weight-strong);
-  }
-  .running .preview {
-    min-width: 0;
-    overflow: hidden;
-    font-family: var(--mono);
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
   .spinner {
-    flex: none;
-    width: 9px;
-    height: 9px;
-    border: 1.5px solid color-mix(in oklab, var(--accent) 25%, transparent);
-    border-top-color: var(--accent);
+    width: 10px;
+    height: 10px;
+    border: 1.5px solid color-mix(in oklab, currentColor 22%, transparent);
+    border-top-color: currentColor;
     border-radius: 50%;
-    animation: spin 0.8s linear infinite;
+    animation: spin 0.7s linear infinite;
   }
   .asleep .spinner {
     animation-play-state: paused;
@@ -620,27 +658,11 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .spinner {
-      animation: none;
+    .line :global(.chev) {
+      transition: none;
     }
-  }
-  .thought {
-    display: -webkit-box;
-    margin: 2px 0 6px;
-    padding: 0;
-    overflow: hidden;
-    color: var(--muted);
-    font: inherit;
-    font-size: calc(var(--type-md) * var(--canvas-scale));
-    text-align: left;
-    background: none;
-    border: 0;
-    cursor: pointer;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-  }
-  .thought.whole {
-    display: block;
+    .spinner {
+      animation-duration: 2.4s;
+    }
   }
 </style>

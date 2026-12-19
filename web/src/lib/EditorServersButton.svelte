@@ -18,6 +18,8 @@
   } from './runtime/editor-servers';
   import { homePath } from './ui/format';
   import MenuButton from './MenuButton.svelte';
+  import Icon from './ui/foundation/Icon.svelte';
+  import Button from './ui/parts/Button.svelte';
   import { SignInFlow } from './settings/sign-in-flow.svelte';
 
   // The MCP servers an ACP session's editor supplied: a server icon, counting
@@ -140,32 +142,7 @@
     grow
     bind:open={listed}
   >
-    {#snippet icon()}
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-        <rect
-          x="2.5"
-          y="2.5"
-          width="11"
-          height="4.5"
-          rx="1.2"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-        />
-        <rect
-          x="2.5"
-          y="9"
-          width="11"
-          height="4.5"
-          rx="1.2"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-        />
-        <circle cx="5" cy="4.75" r=".8" fill="currentColor" />
-        <circle cx="5" cy="11.25" r=".8" fill="currentColor" />
-      </svg>
-    {/snippet}
+    {#snippet icon()}<Icon name="server" />{/snippet}
     <li class="state heading" aria-live="polite">
       {reading ? 'from the editor · reading…' : 'from the editor'}
     </li>
@@ -173,7 +150,7 @@
       <li class="state bad" role="alert">
         <span>Could not read the editor's servers: {failure}</span>
         <div class="act">
-          <button type="button" onclick={() => reads++}>try again</button>
+          <Button size="sm" onclick={() => reads++}>try again</Button>
         </div>
       </li>
     {/if}
@@ -202,35 +179,41 @@
           </span>
           <div class="act">
             {#if flow.problem}
-              <button type="button" onclick={() => signIn(server)}>
+              <Button size="sm" onclick={() => signIn(server)}>
                 try again
-              </button>
+              </Button>
             {:else if flow.url}
-              <a href={flow.url} target="_blank" rel="noopener noreferrer">
+              <Button
+                size="sm"
+                href={flow.url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
                 open the sign-in page
-              </a>
+              </Button>
             {/if}
-            <button type="button" onclick={() => cancel(server)}>
+            <Button size="sm" variant="ghost" onclick={() => cancel(server)}>
               cancel
-            </button>
+            </Button>
           </div>
         {:else if signInOffered(server)}
           {@const auth = server.auth}
           <div class="act">
-            <button
-              type="button"
-              class:primary={needsSignIn(server)}
+            <Button
+              size="sm"
+              variant={needsSignIn(server) ? 'primary' : 'default'}
               onclick={() => signIn(server)}
             >
               {auth?.state === 'signed_in' ? 'sign in again' : 'sign in'}
-            </button>
+            </Button>
             {#if auth?.stored}
-              <button
-                type="button"
+              <Button
+                size="sm"
+                variant="ghost"
                 onclick={() => signOut(server, auth.workspace)}
               >
                 sign out
-              </button>
+              </Button>
             {/if}
           </div>
         {/if}
@@ -243,17 +226,24 @@
   .server {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 2px 10px;
-    padding: 7px 10px;
+    gap: 2px var(--space-5);
+    padding: var(--space-4);
     color: var(--text);
-    font-size: calc(var(--type-md) * var(--ui-scale));
   }
-  .server + .server {
-    border-top: 1px solid var(--well);
+  .server {
+    position: relative;
+  }
+  .server + .server::before {
+    position: absolute;
+    top: 0;
+    inset-inline: var(--space-3);
+    height: 1px;
+    background: var(--line);
+    content: '';
   }
   .name {
     overflow: hidden;
-    font-weight: 600;
+    font-weight: var(--weight-medium);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -273,9 +263,6 @@
   .origin.local {
     font-family: inherit;
   }
-  .heading {
-    padding-bottom: 2px;
-  }
   .line {
     grid-column: 1 / -1;
     color: var(--muted);
@@ -284,45 +271,26 @@
   }
   .state {
     display: grid;
-    gap: 6px;
-    padding: 7px 10px;
+    gap: var(--space-3);
+    padding: 6px var(--space-4);
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .warn {
-    color: var(--accent);
+    color: var(--warning);
   }
   .bad {
     color: var(--danger);
   }
   .good {
-    color: color-mix(in oklab, var(--added) 75%, var(--text));
+    color: var(--success);
   }
   .act {
     grid-column: 1 / -1;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
-    margin-top: 4px;
-  }
-  .act button,
-  .act a {
-    padding: 4px 10px;
-    color: var(--text);
-    font: inherit;
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-    text-decoration: none;
-    background: var(--well);
-    border: 0;
-    border-radius: 8px;
-    cursor: pointer;
-  }
-  .act :is(button, a):hover {
-    background: var(--field);
-  }
-  .act button.primary {
-    color: var(--surface);
-    background: var(--accent);
+    gap: var(--space-3);
+    margin-top: var(--space-3);
   }
 </style>

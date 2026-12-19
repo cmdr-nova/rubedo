@@ -4,6 +4,7 @@
   import { descendants, ranksOf } from './transcript/agentTree';
   import { ago } from './ui/format';
   import MenuButton from './MenuButton.svelte';
+  import Icon from './ui/foundation/Icon.svelte';
 
   // The agents a session started, below the one the window shows: a branching
   // icon, with how many are working, that lists them (closed ones too) and
@@ -69,23 +70,7 @@
     {inline}
     bind:open={listed}
   >
-    {#snippet icon()}
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-        <path
-          d="M3.5 8h3m0 0c2 0 1-4 3.5-4H12.5M6.5 8c2 0 1 4 3.5 4h2.5"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        /><circle cx="3" cy="8" r="1.4" fill="currentColor" /><circle
-          cx="13"
-          cy="4"
-          r="1.4"
-          fill="currentColor"
-        /><circle cx="13" cy="12" r="1.4" fill="currentColor" />
-      </svg>
-    {/snippet}
+    {#snippet icon()}<Icon name="git-fork" />{/snippet}
     <li class="tree" data-chip-target="agents:{rootId}">
       <button class="open" onclick={() => ((listed = false), ontree())}>
         <span class="name">open tree</span>
@@ -119,7 +104,6 @@
 <style>
   .name {
     overflow: hidden;
-    font-size: calc(var(--type-md) * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -136,17 +120,22 @@
     position: sticky;
     top: 0;
     z-index: 1;
-    padding-bottom: 4px;
-    background: var(--surface);
+    padding-bottom: var(--space-2);
+    background: var(--rows-ground, var(--raised));
   }
   .tree > .open {
     color: var(--accent);
-    background: color-mix(in oklab, var(--accent) 10%, transparent);
+    background: var(--accent-soft);
   }
-  .tree > .open:hover {
-    background: color-mix(in oklab, var(--accent) 16%, transparent);
+  @media (hover: hover) {
+    .tree > .open:hover {
+      background: color-mix(in oklab, var(--accent-soft), var(--accent) 8%);
+    }
   }
+  /* the tree row has no time, so its count ends where the rows' times end */
   .tree .state {
+    grid-column: 2 / -1;
+    justify-self: end;
     color: inherit;
   }
 </style>

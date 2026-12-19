@@ -4,6 +4,7 @@
   import { listSkillLoads, type SkillLoadSummary } from './api';
   import { ago } from './ui/format';
   import MenuButton from './MenuButton.svelte';
+  import Icon from './ui/foundation/Icon.svelte';
 
   // The skills a session loaded, by its model or by a slash command: a book
   // icon, with how many, that lists them first loaded first with where each
@@ -49,17 +50,7 @@
     {inline}
     bind:open={listed}
   >
-    {#snippet icon()}
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-        <path
-          d="M3 3.5A1.5 1.5 0 0 1 4.5 2H13v10H4.5A1.5 1.5 0 0 0 3 13.5zM3 13.5A1.5 1.5 0 0 0 4.5 15H13v-3"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-          stroke-linejoin="round"
-        />
-      </svg>
-    {/snippet}
+    {#snippet icon()}<Icon name="book-open" />{/snippet}
     {#each loaded as skill (skill.name)}
       <li class="skill" title={skill.source}>
         <span class="name">{skill.name}</span>
@@ -77,10 +68,9 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: baseline;
-    gap: 10px;
-    padding: 7px 10px;
+    gap: var(--space-5);
+    padding: 6px var(--space-4);
     color: var(--text);
-    font-size: calc(var(--type-md) * var(--ui-scale));
   }
   .name {
     overflow: hidden;

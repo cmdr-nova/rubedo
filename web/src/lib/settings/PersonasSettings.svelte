@@ -14,6 +14,12 @@
     type PersonaDetail,
   } from '../api';
   import ModelChoice from '../ModelChoice.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Checkbox from '../ui/parts/Checkbox.svelte';
+  import Field from '../ui/parts/Field.svelte';
+  import Input from '../ui/parts/Input.svelte';
+  import Select from '../ui/parts/Select.svelte';
+  import Textarea from '../ui/parts/Textarea.svelte';
 
   let { oncatalogchange = () => {} }: { oncatalogchange?: () => void } =
     $props();
@@ -374,48 +380,68 @@
     Personas are saved in the catalog, not written back to source files. Project
     scope shadows global entries with the same ID.
   </p>
-  <label>
-    <span>Workspace scope</span>
-    <input
-      bind:value={workspace}
-      placeholder="/path/to/project (blank for global)"
-      onchange={(event) => {
-        workspace = event.currentTarget.value;
-        reloadReport = [];
-        void refresh(event.currentTarget.value.trim());
-      }}
-      disabled={busy || editing}
-    />
-  </label>
+  <div class="short">
+    <Field label="Workspace scope" help="blank for global">
+      {#snippet control({ id, describedby })}
+        <Input
+          {id}
+          aria-describedby={describedby}
+          mono
+          bind:value={workspace}
+          placeholder="/path/to/project"
+          onchange={(event) => {
+            workspace = event.currentTarget.value;
+            reloadReport = [];
+            void refresh(event.currentTarget.value.trim());
+          }}
+          disabled={busy || editing}
+        />
+      {/snippet}
+    </Field>
+  </div>
   <div class="actions">
-    <button
-      class="primary"
+    <Button
+      variant="primary"
+      icon="plus"
       onclick={() => beginNew()}
       disabled={busy || editing || loading}
     >
       New persona
-    </button>
-    <button onclick={() => reload()} disabled={busy || editing}>
+    </Button>
+    <Button
+      icon="refresh-cw"
+      onclick={() => reload()}
+      disabled={busy || editing}
+    >
       Reload files…
-    </button>
+    </Button>
   </div>
   <form
+    class="import"
     onsubmit={(event) => {
       event.preventDefault();
       void importFile();
     }}
   >
-    <label>
-      <span>Import a file path</span>
-      <input
-        bind:value={path}
-        placeholder="/home/you/.albedo/personas/researcher.md"
-        disabled={busy || loading || inspecting || editing}
-      />
-    </label>
-    <button disabled={busy || loading || inspecting || editing || !path.trim()}>
+    <div class="path">
+      <Field label="Import a file path">
+        {#snippet control({ id })}
+          <Input
+            {id}
+            mono
+            bind:value={path}
+            placeholder="/home/you/.albedo/personas/researcher.md"
+            disabled={busy || loading || inspecting || editing}
+          />
+        {/snippet}
+      </Field>
+    </div>
+    <Button
+      type="submit"
+      disabled={busy || loading || inspecting || editing || !path.trim()}
+    >
       Import
-    </button>
+    </Button>
   </form>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if reloadReport.length}<aside aria-label="Reload results">
@@ -429,121 +455,179 @@
     </p>{:else if !items.length}<p class="muted">
       No personas in this scope.
     </p>{/if}
-  <ul class="list">
-    {#each items as item (`${item.workspace}/${item.id}`)}
-      <li>
-        <button
-          class="name"
-          disabled={busy || editing}
-          onclick={() => void inspect(item)}
-        >
-          {item.name}
-        </button>
-        <span>{item.workspace || 'global'} · {item.id} · r{item.revision}</span>
-        <button onclick={() => void download(item)} disabled={busy}>
-          Export
-        </button>
-        <button
-          onclick={() => void duplicate(item)}
-          disabled={busy || editing}
-          title="Create a standalone copy of the saved instructions"
-        >
-          Duplicate
-        </button>
-        <button
-          class="danger"
-          onclick={() => void archive(item)}
-          disabled={busy ||
-            editing ||
-            selected?.id !== item.id ||
-            selected?.workspace !== item.workspace}
-        >
-          Archive
-        </button>
-      </li>
-    {/each}
-  </ul>
+  {#if items.length}
+    <ul class="list">
+      {#each items as item (`${item.workspace}/${item.id}`)}
+        <li>
+          <button
+            class="name"
+            disabled={busy || editing}
+            aria-current={selected?.id === item.id &&
+            selected?.workspace === item.workspace
+              ? 'true'
+              : undefined}
+            onclick={() => void inspect(item)}
+          >
+            <span class="title">{item.name}</span>
+            <span class="desc">
+              {item.workspace || 'global'} · {item.id} · r{item.revision}
+            </span>
+          </button>
+          <div class="row-actions">
+            <Button
+              variant="ghost"
+              size="sm"
+              onclick={() => void download(item)}
+              disabled={busy}
+            >
+              Export
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onclick={() => void duplicate(item)}
+              disabled={busy || editing}
+              title="Create a standalone copy of the saved instructions"
+            >
+              Duplicate
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onclick={() => void archive(item)}
+              disabled={busy ||
+                editing ||
+                selected?.id !== item.id ||
+                selected?.workspace !== item.workspace}
+            >
+              Archive
+            </Button>
+          </div>
+        </li>
+      {/each}
+    </ul>
+  {/if}
   {#if inspecting}<p class="muted" role="status">Loading persona…</p>{/if}
   {#if selected && !editing}
-    <article>
-      <h3>{selected.name}</h3>
-      <p>
-        {selected.description || 'No description'} · {selected.workspace ||
-          'global'} · revision {selected.revision}
-      </p>
+    <article class="card">
+      <header>
+        <div>
+          <h3>{selected.name}</h3>
+          <p>
+            {selected.description || 'No description'} · {selected.workspace ||
+              'global'} · revision {selected.revision}
+          </p>
+        </div>
+        <Button
+          icon="pencil"
+          onclick={async () => {
+            if (selected && (await inspect(selected))) editing = true;
+          }}
+        >
+          Edit
+        </Button>
+      </header>
       <pre>{selected.instructions}</pre>
-      <button
-        onclick={async () => {
-          if (selected && (await inspect(selected))) editing = true;
-        }}
-      >
-        Edit
-      </button>
     </article>
   {/if}
   {#if editing}
-    <article class="editor">
-      <h3>
-        {selectedEtag && selected
-          ? `Edit ${selected.name}`
-          : selected
-            ? `Duplicate ${selected.name}`
-            : 'New persona'}
-      </h3>
-      <p class="muted">Saving in {editorWorkspace || 'global'} scope</p>
-      <label>
-        <span>ID</span><input
-          bind:value={id}
-          disabled={busy || !!selectedEtag}
-          placeholder="researcher"
-        />
-      </label>
-      <label>
-        <span>Name</span><input bind:value={name} disabled={busy} />
-      </label>
-      <label>
-        <span>Description</span><input
-          bind:value={description}
-          disabled={busy}
-        />
-      </label>
-      <label>
-        <span>Main agent instructions</span><textarea
-          bind:value={body}
-          rows="9"
-          disabled={busy}></textarea>
-      </label>
-      <h4>Compaction policy</h4>
-      <p class="muted">
-        This is separate from the main agent instructions and only applies when
-        history is summarized or merged. Notes and rewind summaries are
-        unchanged; snapcompact still uses its normal frame path.
-      </p>
-      <label>
-        <span>Policy mode</span>
-        <select bind:value={compactionMode} disabled={busy}>
-          <option value="">Built-in</option>
-          <option value="augment">Additional instructions</option>
-          <option value="replace_system">Custom system prompt</option>
-        </select>
-      </label>
-      {#if compactionMode === 'augment'}
+    <div class="editor">
+      <div>
+        <h3>
+          {selectedEtag && selected
+            ? `Edit ${selected.name}`
+            : selected
+              ? `Duplicate ${selected.name}`
+              : 'New persona'}
+        </h3>
+        <p class="muted">Saving in {editorWorkspace || 'global'} scope</p>
+      </div>
+      <div class="short">
+        <Field label="ID">
+          {#snippet control({ id: fieldId })}
+            <Input
+              id={fieldId}
+              mono
+              bind:value={id}
+              disabled={busy || !!selectedEtag}
+              placeholder="researcher"
+            />
+          {/snippet}
+        </Field>
+      </div>
+      <div class="short">
+        <Field label="Name">
+          {#snippet control({ id: fieldId })}
+            <Input id={fieldId} bind:value={name} disabled={busy} />
+          {/snippet}
+        </Field>
+      </div>
+      <div class="short">
+        <Field label="Description">
+          {#snippet control({ id: fieldId })}
+            <Input id={fieldId} bind:value={description} disabled={busy} />
+          {/snippet}
+        </Field>
+      </div>
+      <Field label="Main agent instructions">
+        {#snippet control({ id: fieldId })}
+          <Textarea
+            id={fieldId}
+            mono
+            bind:value={body}
+            rows={9}
+            disabled={busy}
+          />
+        {/snippet}
+      </Field>
+      <hr />
+      <div>
+        <h4>Compaction policy</h4>
         <p class="muted">
-          These instructions are added to the compaction strategy's built-in
-          prompt.
+          This is separate from the main agent instructions and only applies
+          when history is summarized or merged. Notes and rewind summaries are
+          unchanged; snapcompact still uses its normal frame path.
         </p>
-      {/if}
+      </div>
+      <div class="short">
+        <Field
+          label="Policy mode"
+          help={compactionMode === 'augment'
+            ? "These instructions are added to the compaction strategy's built-in prompt."
+            : ''}
+        >
+          {#snippet control({ id: fieldId, describedby })}
+            <Select
+              id={fieldId}
+              aria-describedby={describedby}
+              bind:value={compactionMode}
+              disabled={busy}
+            >
+              <option value="">Built-in</option>
+              <option value="augment">Additional instructions</option>
+              <option value="replace_system">Custom system prompt</option>
+            </Select>
+          {/snippet}
+        </Field>
+      </div>
       {#if compactionMode}
-        <label>
-          <span>
-            {compactionMode === 'augment'
-              ? 'Additional instructions'
-              : 'Custom system prompt'}
-          </span>
-          <textarea bind:value={compactionInstructions} rows="6" disabled={busy}
-          ></textarea>
-          <span>{compactionBytes} / 32,768 UTF-8 bytes</span>
-        </label>
+        <Field
+          label={compactionMode === 'augment'
+            ? 'Additional instructions'
+            : 'Custom system prompt'}
+          help="{compactionBytes} / 32,768 UTF-8 bytes"
+        >
+          {#snippet control({ id: fieldId, describedby })}
+            <Textarea
+              id={fieldId}
+              aria-describedby={describedby}
+              mono
+              bind:value={compactionInstructions}
+              rows={6}
+              disabled={busy}
+            />
+          {/snippet}
+        </Field>
         {#if compactionMode === 'replace_system'}
           <p class="muted">
             This fully replaces the strategy's system prompt with a standalone
@@ -552,34 +636,40 @@
           </p>
         {/if}
       {/if}
-      <label>
-        <span>
-          Include files (relative Markdown paths, one per line)
-        </span><textarea bind:value={includes} rows="3" disabled={busy}
-        ></textarea>
-      </label>
+      <Field label="Include files" help="relative Markdown paths, one per line">
+        {#snippet control({ id: fieldId, describedby })}
+          <Textarea
+            id={fieldId}
+            aria-describedby={describedby}
+            mono
+            bind:value={includes}
+            rows={3}
+            disabled={busy}
+          />
+        {/snippet}
+      </Field>
+      <hr />
       <h4>Default model and reasoning</h4>
-      <label class="check">
-        <input type="checkbox" bind:checked={choosingModel} disabled={busy} />
-        Set a model default
-      </label>
-      <label class="check">
-        <input
-          type="checkbox"
-          bind:checked={hasEffortDefault}
-          disabled={busy}
-        />
-        Set a reasoning default
-      </label>
+      <div class="checks">
+        <Checkbox bind:checked={choosingModel} disabled={busy}>
+          Set a model default
+        </Checkbox>
+        <Checkbox bind:checked={hasEffortDefault} disabled={busy}>
+          Set a reasoning default
+        </Checkbox>
+      </div>
       {#if hasEffortDefault}
-        <label>
-          <span>Reasoning mode</span>
-          <select bind:value={effortMode} disabled={busy}>
-            <option value="inherit">Follow profile</option>
-            <option value="default">Model default</option>
-            <option value="specific">Specific supported level</option>
-          </select>
-        </label>
+        <div class="short">
+          <Field label="Reasoning mode">
+            {#snippet control({ id: fieldId })}
+              <Select id={fieldId} bind:value={effortMode} disabled={busy}>
+                <option value="inherit">Follow profile</option>
+                <option value="default">Model default</option>
+                <option value="specific">Specific supported level</option>
+              </Select>
+            {/snippet}
+          </Field>
+        </div>
       {/if}
       {#if choosingModel || (hasEffortDefault && effortMode === 'specific')}
         <ModelChoice
@@ -591,14 +681,17 @@
           allowBlue={false}
         />
       {/if}
+      <hr />
       <h4>Persona instructions preview</h4>
-      <button
-        type="button"
-        onclick={() => void preview()}
-        disabled={busy || previewLoading}
-      >
-        {previewLoading ? 'Composing…' : 'Preview composed instructions'}
-      </button>
+      <div>
+        <Button
+          busy={previewLoading}
+          onclick={() => void preview()}
+          disabled={busy || previewLoading}
+        >
+          Preview composed instructions
+        </Button>
+      </div>
       {#if previewText}<pre>{previewText}</pre>{:else}<p class="muted">
           Resolves included files into the main persona instructions. This is
           not the runtime-composed strategy prompt.
@@ -607,31 +700,32 @@
         Saving changes the catalog only. Source files are never edited.
       </p>
       <div class="actions">
-        <button class="primary" onclick={() => void save()} disabled={busy}>
+        <Button variant="primary" onclick={() => void save()} disabled={busy}>
           Save revision
-        </button>
-        <button
+        </Button>
+        <Button
+          variant="ghost"
           disabled={busy}
           onclick={() => {
             editing = false;
           }}
         >
           Cancel
-        </button>
+        </Button>
       </div>
-    </article>
+    </div>
   {/if}
 </section>
 
 <style>
-  .personas {
+  .personas,
+  .editor {
     display: flex;
     flex-direction: column;
-    gap: 14px;
-    max-width: 760px;
+    gap: 22px;
+    max-width: 640px;
     min-width: 0;
     color: var(--text);
-    font-size: calc(var(--type-md) * var(--ui-scale));
   }
   p {
     margin: 0;
@@ -641,158 +735,146 @@
   h3,
   h4 {
     margin: 0;
-    font-size: calc(var(--type-md) * var(--ui-scale));
-  }
-  h3 {
     font-size: calc(var(--type-lg) * var(--ui-scale));
-  }
-  form,
-  .actions,
-  li {
-    display: flex;
-    align-items: end;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  form > label {
-    flex: 1 1 240px;
-  }
-  label {
-    min-width: 0;
-    display: grid;
-    gap: 4px;
-  }
-  label > span,
-  .check {
-    color: var(--muted);
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-  }
-  button,
-  input,
-  textarea,
-  select {
-    min-width: 0;
-    padding: 5px 10px;
-    color: var(--text);
-    background: var(--field);
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-    font: inherit;
-  }
-  input:disabled,
-  textarea:disabled,
-  select:disabled {
-    color: var(--muted);
-    background: var(--well);
-  }
-  input::placeholder,
-  textarea::placeholder {
-    color: var(--faint);
-  }
-  textarea {
-    resize: vertical;
-  }
-  button {
-    cursor: pointer;
-  }
-  button:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  button:focus-visible,
-  input:focus-visible,
-  textarea:focus-visible,
-  select:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--surface);
-  }
-  .danger {
-    color: var(--danger);
-    border-color: var(--danger);
-  }
-  .list {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-  }
-  li {
-    align-items: center;
-    padding: 12px 0;
-    border-bottom: 1px solid var(--selected);
-  }
-  li .name {
     font-weight: var(--weight-strong);
   }
-  li span {
+  h4 {
+    font-size: calc(var(--type-md) * var(--ui-scale));
+  }
+  .editor > h4 {
+    margin-bottom: calc(-1 * var(--space-4));
+  }
+  h4 + p {
+    margin-top: var(--space-1);
+  }
+  hr {
+    width: 100%;
+    height: 1px;
+    margin: 0;
+    background: var(--line);
+    border: 0;
+  }
+  .short {
+    max-width: 320px;
+  }
+  .actions,
+  .checks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4);
+  }
+  .checks {
+    flex-direction: column;
+  }
+  .import {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-4);
+  }
+  .path {
+    flex: 0 1 320px;
     min-width: 0;
+  }
+  /* Personas are rows: the name and its facts, actions at the end. */
+  .list {
+    display: grid;
+    gap: 1px;
+    margin: 0 calc(-1 * var(--space-4));
+    padding: 0;
+    list-style: none;
+  }
+  .list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+    padding-inline-end: var(--space-2);
+    border-radius: var(--r-md);
+  }
+  .list li:hover {
+    background: var(--hover);
+  }
+  .name {
+    display: grid;
+    flex: 1 1 240px;
+    min-width: 0;
+    min-height: var(--h-md);
+    padding: 6px var(--space-4);
+    color: var(--text);
+    font: inherit;
+    text-align: start;
+    background: none;
+    border: 0;
+    border-radius: var(--r-md);
+    cursor: pointer;
+  }
+  .name:focus-visible {
+    outline-offset: -2px;
+  }
+  .name:disabled {
+    cursor: default;
+  }
+  .name[aria-current='true'] {
+    background: var(--accent-soft);
+  }
+  .name[aria-current='true'] .title {
+    color: var(--accent);
+  }
+  .title {
+    font-weight: var(--weight-medium);
+  }
+  .desc {
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
     overflow-wrap: anywhere;
-    flex: 1;
   }
-  article {
+  .row-actions {
     display: flex;
-    flex-direction: column;
-    gap: 12px;
-    min-width: 0;
-    padding: 16px;
-    border: 1px solid var(--selected);
-    border-radius: 10px;
+    gap: var(--space-2);
   }
-  article > button {
-    align-self: flex-start;
+  .card {
+    display: grid;
+    gap: var(--space-4);
+    min-width: 0;
+    padding: var(--space-6);
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--rise);
+  }
+  .card > header {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-5);
+  }
+  .card > header > div {
+    flex: 1;
+    min-width: 0;
+  }
+  .card > header p {
+    margin-top: 2px;
   }
   pre,
   aside {
-    margin: 0;
     max-height: 280px;
+    margin: 0;
+    padding: var(--space-5);
     overflow: auto;
-    padding: 12px;
-    background: var(--field);
-    border-radius: 8px;
     overflow-wrap: anywhere;
+    background: var(--well);
+    border-radius: var(--r-md);
+    box-shadow: var(--sunk);
   }
   pre {
-    white-space: pre-wrap;
     font-family: var(--mono);
     font-size: calc(var(--type-sm) * var(--ui-scale));
+    white-space: pre-wrap;
+  }
+  aside ul {
+    margin: var(--space-3) 0 0;
+    padding-inline-start: var(--space-7);
   }
   .error {
     color: var(--danger);
-  }
-  .muted {
-    color: var(--muted);
-  }
-  .check {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .check input {
-    flex: none;
-    margin: 0;
-    padding: 0;
-    accent-color: var(--accent);
-  }
-  @media (max-width: 760px) {
-    input,
-    textarea,
-    select {
-      font-size: max(16px, calc(var(--type-md) * var(--ui-scale)));
-    }
-  }
-  @media (max-width: 600px) {
-    li {
-      align-items: flex-start;
-    }
-    li span {
-      flex-basis: 100%;
-      order: 2;
-    }
   }
 </style>

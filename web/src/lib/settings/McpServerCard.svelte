@@ -14,6 +14,10 @@
   } from './mcp';
   import McpServerForm from './McpServerForm.svelte';
   import McpSignInPanel from './McpSignInPanel.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Badge from '../ui/parts/Badge.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Switch from '../ui/parts/Switch.svelte';
 
   // One server as a row: what it is and the one thing it needs from you at a
   // glance; everything else (details and the rarer actions) behind its
@@ -37,6 +41,12 @@
   let expanded = $state(false);
   let removing = $state(false);
   let signInButton = $state<HTMLButtonElement | null>(null);
+  const holdSignIn = (node: HTMLButtonElement) => {
+    signInButton = node;
+    return () => {
+      if (signInButton === node) signInButton = null;
+    };
+  };
 
   const id = $derived(`mcp-${server.name}`);
   const busy = $derived(mcp.isBusy(server.name));
@@ -143,86 +153,56 @@
       }}
     >
       <span class="glyph" data-tone={t} aria-hidden="true">
-        {#if server.transport === 'http'}
-          <svg viewBox="0 0 16 16" width="15" height="15">
-            <circle
-              cx="8"
-              cy="8"
-              r="6.2"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.3"
-            /><path
-              d="M1.8 8h12.4M8 1.8c1.9 1.8 2.8 3.9 2.8 6.2S9.9 12.4 8 14.2C6.1 12.4 5.2 10.3 5.2 8S6.1 3.6 8 1.8z"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.3"
-            />
-          </svg>
-        {:else}
-          <svg viewBox="0 0 16 16" width="15" height="15">
-            <path
-              d="M3 4.5 6.5 8 3 11.5M8.5 11.5H13"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-        {/if}
+        <Icon
+          name={server.transport === 'http'
+            ? 'globe'
+            : server.transport === 'socket'
+              ? 'plug'
+              : 'terminal'}
+        />
         <span class="dot"></span>
       </span>
       <span class="who">
         <span class="title">
           <strong>{server.name}</strong>
-          {#if status}<span class="chip" data-tone={signing ? 'busy' : t}>
+          {#if status}<Badge
+              tone={signing
+                ? 'accent'
+                : t === 'attention'
+                  ? 'danger'
+                  : t === 'ok'
+                    ? 'success'
+                    : 'neutral'}
+            >
               {status}
-            </span>{/if}
+            </Badge>{/if}
         </span>
         <span class="address" title={summary(server)}>{address(server)}</span>
       </span>
-      <svg
-        class="chevron"
-        viewBox="0 0 16 16"
-        width="14"
-        height="14"
-        aria-hidden="true"
-      >
-        <path
-          d="m4.5 6.5 3.5 3.5 3.5-3.5"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-      </svg>
+      <Icon name="chevron-down" class="chevron" />
       <span class="visually-hidden">details for {server.name}</span>
     </button>
     <div class="controls">
       {#if pinned && !signing}
-        <button
-          class="primary"
-          bind:this={signInButton}
+        <Button
+          variant="primary"
+          size="sm"
           disabled={busy || !!otherSigning}
           title={signInTitle}
           onclick={() => mcp.signIn(server.name)}
+          {@attach holdSignIn}
         >
           {server.auth.step_up ? 'grant access' : 'sign in'}
-        </button>
+        </Button>
       {/if}
-      <button
-        class="toggle"
-        class:enabled={server.enabled}
-        aria-pressed={server.enabled}
-        aria-label={toggleLabel}
+      <Switch
+        bind:checked={
+          () => server.enabled, (on) => mcp.setEnabled(server.name, on)
+        }
+        aria-label={`Turn ${server.name} on or off`}
         title={toggleLabel}
         disabled={busy}
-        onclick={() => mcp.setEnabled(server.name, !server.enabled)}
-      >
-        {server.enabled ? 'on' : 'off'}
-      </button>
+      />
     </div>
   </div>
 
@@ -240,12 +220,13 @@
         <p class="warn" role="alert">{problem}</p>
         {#if mcp.forceEnable === server.name}
           <div>
-            <button
+            <Button
+              size="sm"
               disabled={busy}
               onclick={() => mcp.setEnabled(server.name, true, true)}
             >
               turn on anyway
-            </button>
+            </Button>
           </div>
         {/if}
       {/if}
@@ -316,14 +297,17 @@
       </dl>
       {#if removing}
         <div class="bar confirm" role="group" aria-label="Remove {server.name}">
+          <Icon name="circle-alert" />
           <span>
             Remove <strong>{server.name}</strong>? Its saved credentials and
             sign-in go too.
           </span>
           <span class="spacer"></span>
-          <button class="ghost" onclick={() => (removing = false)}>keep</button>
-          <button
-            class="danger"
+          <Button size="sm" onclick={() => (removing = false)}>keep</Button>
+          <Button
+            variant="danger"
+            size="sm"
+            solid
             disabled={busy}
             onclick={() => {
               removing = false;
@@ -331,34 +315,41 @@
             }}
           >
             remove
-          </button>
+          </Button>
         </div>
       {:else}
         <div class="bar">
           {#if oauth && !pinned && server.auth.state === 'signed_in'}
-            <button
-              bind:this={signInButton}
+            <Button
+              size="sm"
               disabled={busy || !!otherSigning || signing}
               title={signInTitle}
               onclick={() => mcp.signIn(server.name)}
+              {@attach holdSignIn}
             >
               sign in again
-            </button>
-            <button disabled={busy} onclick={() => mcp.signOut(server.name)}>
+            </Button>
+            <Button
+              size="sm"
+              disabled={busy}
+              onclick={() => mcp.signOut(server.name)}
+            >
               sign out
-            </button>
+            </Button>
           {:else if oauth && !pinned}
-            <button
-              bind:this={signInButton}
+            <Button
+              size="sm"
               disabled={busy || !!otherSigning || signing}
               title={signInTitle}
               onclick={() => mcp.signIn(server.name)}
+              {@attach holdSignIn}
             >
               sign in
-            </button>
+            </Button>
           {/if}
           {#if server.enabled}
-            <button
+            <Button
+              size="sm"
               disabled={busy}
               title={server.transport === 'stdio'
                 ? "Starts the command once on the daemon's machine to check it"
@@ -366,17 +357,20 @@
               onclick={() => mcp.check(server.name)}
             >
               {checking ? 'checking…' : 'check connection'}
-            </button>
+            </Button>
           {/if}
-          <button disabled={busy} onclick={onedit}>edit</button>
+          <Button size="sm" icon="pencil" disabled={busy} onclick={onedit}>
+            edit
+          </Button>
           <span class="spacer"></span>
-          <button
-            class="ghost danger-text"
+          <Button
+            variant="danger"
+            size="sm"
             disabled={busy}
             onclick={() => (removing = true)}
           >
             remove…
-          </button>
+          </Button>
         </div>
       {/if}
     {/if}
@@ -384,82 +378,84 @@
 </li>
 
 <style>
+  /* --indent: the name's column, past the row's inset, the glyph and the gap */
   .row {
+    --indent: calc(var(--space-3) + 24px + var(--space-5));
     display: flex;
     flex-direction: column;
-    border: 1px solid var(--selected);
-    border-radius: 10px;
-    background: var(--surface);
     min-width: 0;
-    transition:
-      border-color 120ms,
-      box-shadow 120ms;
-  }
-  .row.open {
-    box-shadow: var(--shadow-raised, none);
-  }
-  .row.attention {
-    border-color: color-mix(in oklab, var(--danger) 55%, var(--selected));
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--rise);
   }
   .row.flat {
-    border: 0;
-    border-top: 1px solid var(--selected);
+    --indent: calc(24px + var(--space-5));
+    background: none;
     border-radius: 0;
     box-shadow: none;
-  }
-  .row.flat:first-child {
-    border-top: 0;
-  }
-  .row.flat .head {
-    padding-left: 0;
-    padding-right: 0;
   }
   .head {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 6px 10px 6px 6px;
+    gap: var(--space-5);
     min-width: 0;
+    padding: var(--space-3) var(--space-6) var(--space-3) var(--space-3);
   }
+  /* in a card the row's own inset hangs into the card's padding */
+  .row.flat .head {
+    padding: var(--space-2) 0;
+  }
+  .row.flat .disclose {
+    margin-inline-start: calc(-1 * var(--space-3));
+  }
+  /* an item: the whole name and address open the details */
   .disclose {
-    flex: 1;
     display: flex;
+    flex: 1;
     align-items: center;
-    gap: 12px;
+    gap: var(--space-5);
     min-width: 0;
-    padding: 6px 8px 6px 6px;
-    border: 0;
-    border-radius: 8px;
-    background: none;
+    padding: 6px var(--space-4) 6px var(--space-3);
     color: inherit;
     font: inherit;
-    text-align: left;
+    text-align: start;
+    background: none;
+    border: 0;
+    border-radius: var(--r-md);
     cursor: pointer;
+    transition: background-color var(--dur-quick) ease;
   }
-  .disclose:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--text) 6%, transparent);
+  @media (hover: hover) {
+    .disclose:hover:not(:disabled) {
+      background: var(--hover);
+    }
+    .disclose:hover:not(:disabled) :global(.chevron) {
+      color: var(--muted);
+    }
   }
   .disclose:disabled {
     cursor: default;
-    opacity: 1;
   }
   .disclose:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: var(--ring);
     outline-offset: -2px;
   }
+  /* the same neutral tile as a key's or an agent's mark; the switch says on */
   .glyph {
     position: relative;
-    flex: none;
     display: grid;
+    flex: none;
     place-items: center;
-    width: 32px;
-    height: 32px;
-    border-radius: 9px;
-    background: var(--open-tint);
-    color: var(--accent);
+    width: 24px;
+    height: 24px;
+    color: var(--text);
+    background: var(--field);
+    border-radius: var(--r-md);
+  }
+  .glyph > :global(.icon) {
+    --icon: 14px;
   }
   .off .glyph {
-    background: var(--well);
     color: var(--faint);
   }
   .dot {
@@ -468,12 +464,12 @@
     bottom: -2px;
     width: 9px;
     height: 9px;
-    border-radius: 50%;
-    border: 2px solid var(--surface);
     background: var(--faint);
+    border: 2px solid var(--raised);
+    border-radius: 50%;
   }
   .glyph[data-tone='ok'] .dot {
-    background: var(--added);
+    background: var(--success);
   }
   .glyph[data-tone='idle'] .dot {
     background: var(--accent);
@@ -482,14 +478,14 @@
     background: var(--danger);
   }
   .glyph[data-tone='off'] .dot {
-    background: var(--surface);
-    border-color: var(--faint);
     width: 8px;
     height: 8px;
+    background: var(--raised);
+    border-color: var(--faint);
   }
   .who {
-    flex: 1;
     display: flex;
+    flex: 1;
     flex-direction: column;
     gap: 2px;
     min-width: 0;
@@ -498,85 +494,71 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 2px 8px;
+    gap: 2px var(--space-4);
     min-width: 0;
   }
   .title strong {
-    font-weight: var(--weight-strong);
+    font-weight: var(--weight-medium);
     overflow-wrap: anywhere;
   }
   .off .title strong {
     color: var(--muted);
   }
   .address {
+    overflow: hidden;
     color: var(--muted);
     font-family: var(--mono);
     font-size: calc(var(--type-xs) * var(--ui-scale));
     white-space: nowrap;
-    overflow: hidden;
     text-overflow: ellipsis;
   }
-  .chip {
-    flex: none;
-    padding: 1px 8px;
-    border-radius: 999px;
-    font-size: calc(var(--type-2xs) * var(--ui-scale));
-    line-height: 1.5;
-    background: var(--well);
-    color: var(--muted);
-  }
-  .chip[data-tone='attention'] {
-    background: color-mix(in oklab, var(--danger) 14%, transparent);
-    color: var(--danger);
-  }
-  .chip[data-tone='ok'] {
-    background: color-mix(in oklab, var(--added) 16%, transparent);
-    color: color-mix(in oklab, var(--added) 75%, var(--text));
-  }
-  .chip[data-tone='busy'] {
-    background: var(--open-tint);
-    color: var(--accent);
-  }
-  .chevron {
-    flex: none;
+  .disclose :global(.chevron) {
     color: var(--faint);
-    transition: transform 140ms;
+    transition: transform var(--dur-base) var(--ease-out);
   }
-  .open .chevron {
+  .open .disclose :global(.chevron) {
     transform: rotate(180deg);
   }
   .controls {
-    flex: none;
     display: flex;
+    flex: none;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-5);
   }
   .notes {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    padding: 0 16px 10px 58px;
-    font-size: calc(var(--type-sm) * var(--ui-scale));
+    gap: var(--space-2);
+    padding: 0 var(--space-6) 10px var(--indent);
     color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+  }
+  .row.flat .notes {
+    padding-inline-end: 0;
   }
   .notes p {
     margin: 0;
     line-height: 1.45;
   }
+  .row:not(.flat) > :global(.signin) {
+    margin-inline-end: var(--space-6);
+  }
   .warn {
     color: var(--danger);
   }
   .good {
-    color: color-mix(in oklab, var(--added) 75%, var(--text));
+    color: var(--success);
   }
   .more {
-    border-top: 1px solid var(--selected);
-    border-radius: 0 0 10px 10px;
-    background: color-mix(in oklab, var(--well) 45%, var(--surface));
-    padding: 14px 16px 14px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: var(--space-6);
+    padding: var(--space-6);
+    border-top: 1px solid var(--line);
+  }
+  .row.flat .more {
+    padding: var(--space-2) 0 var(--space-6) var(--indent);
+    border-top: 0;
   }
   .more[hidden] {
     display: none;
@@ -584,12 +566,12 @@
   .facts {
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);
-    gap: 6px 18px;
+    gap: var(--space-3) var(--space-7);
     margin: 0;
     font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   dt {
-    color: var(--faint);
+    color: var(--muted);
   }
   dd {
     margin: 0;
@@ -604,63 +586,28 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-4);
   }
+  /* a danger alert that asks before the server goes */
   .confirm {
     padding: 10px 12px;
-    border-radius: 8px;
-    background: color-mix(in oklab, var(--danger) 8%, transparent);
-    color: var(--text);
+    line-height: 1.5;
+    background: var(--danger-soft);
+    border-radius: var(--r-lg);
+  }
+  .confirm > :global(.icon) {
+    align-self: flex-start;
+    margin-top: 2px;
+    color: var(--danger);
+  }
+  .confirm > span:not(.spacer) {
+    flex: 1 1 220px;
+  }
+  .confirm > .spacer {
+    display: none;
   }
   .spacer {
     flex: 1;
-  }
-  button {
-    font: inherit;
-    color: var(--text);
-    background: var(--field);
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-    padding: 5px 11px;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  button:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  button:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--surface);
-  }
-  .ghost {
-    background: none;
-    border-color: transparent;
-  }
-  .ghost:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--text) 10%, transparent);
-    border-color: transparent;
-  }
-  .danger {
-    background: var(--danger);
-    border-color: var(--danger);
-    color: var(--surface);
-  }
-  .danger-text {
-    color: var(--danger);
-  }
-  .toggle {
-    min-width: 44px;
-  }
-  .toggle.enabled {
-    color: var(--accent);
-    background: var(--open-tint);
-    border-color: transparent;
   }
   .visually-hidden {
     position: absolute;
@@ -680,73 +627,29 @@
     }
     .head.has-primary .controls {
       flex: 1;
-      padding: 0 0 6px 50px;
+      padding: 0 0 var(--space-3) var(--indent);
     }
-    .head.has-primary .controls .primary {
+    .head.has-primary .controls > :global(.btn) {
       flex: 1;
     }
     .notes {
-      padding-left: 16px;
+      padding-inline-start: var(--space-6);
+    }
+    .row.flat .notes {
+      padding-inline-start: 0;
     }
     .facts {
       grid-template-columns: 1fr;
       gap: 2px;
     }
     dd + dt {
-      margin-top: 8px;
+      margin-top: var(--space-4);
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .chevron,
-    .row {
+    .disclose,
+    .disclose :global(.chevron) {
       transition: none;
     }
-  }
-
-  /* hover: every button answers the pointer. --selected is a translucent overlay
-     that all but vanishes over --field in dark themes, so tint toward the text. */
-  button {
-    transition:
-      background-color 100ms ease,
-      border-color 100ms ease,
-      color 100ms ease;
-  }
-  button:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--field), var(--text) 12%);
-    border-color: color-mix(in oklab, var(--text) 28%, transparent);
-  }
-  .primary:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--accent), var(--text) 16%);
-    border-color: color-mix(in oklab, var(--accent), var(--text) 16%);
-  }
-  .ghost:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--text) 10%, transparent);
-    border-color: transparent;
-  }
-  button:active:not(:disabled) {
-    filter: brightness(0.96);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    button {
-      transition: none;
-    }
-  }
-
-  .disclose:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--text) 6%, transparent);
-  }
-  .disclose:hover:not(:disabled) .chevron {
-    color: var(--muted);
-  }
-  .danger:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--danger), #000 14%);
-    border-color: color-mix(in oklab, var(--danger), #000 14%);
-  }
-  .danger-text:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--danger) 10%, transparent);
-  }
-  .toggle.enabled:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--open-tint), var(--accent) 22%);
-    border-color: transparent;
   }
 </style>

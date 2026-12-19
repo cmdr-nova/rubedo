@@ -339,6 +339,8 @@ export default defineConfig(({ command, mode }) => {
     server: {
       host: true,
       allowedHosts: ownNames(),
+      // `npm run check` writes generated files here; reloading the page for them helps no one.
+      watch: { ignored: ['**/.svelte-check/**'] },
       proxy: daemon
         ? {
             '/api': {

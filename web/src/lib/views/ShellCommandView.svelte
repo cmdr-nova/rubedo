@@ -2,6 +2,8 @@
   import { tick } from 'svelte';
   import { copyText, stopShellCommand, type ShellCommand } from '../api';
   import { ShellOutput } from '../runtime/shell-commands.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Button from '../ui/parts/Button.svelte';
 
   let {
     sessionId,
@@ -107,11 +109,9 @@
   {#if command?.error}<p class="problem" role="alert">{command.error}</p>{/if}
   {#if output.problem || problem}
     <div class="failure" role="alert">
-      <span>{output.problem || problem}</span><button
-        onclick={() => output.refresh()}
-      >
-        Retry
-      </button>
+      <Icon name="circle-alert" />
+      <span class="body">{output.problem || problem}</span>
+      <Button size="sm" onclick={() => output.refresh()}>Retry</Button>
     </div>
   {/if}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (the output region must be keyboard-scrollable) -->
@@ -147,49 +147,63 @@
         command?.output_bytes ?? 0
       ).toLocaleString()} B
     </span>
-    {#if output.text}<button
+    {#if output.text}<Button
+        variant="ghost"
+        size="sm"
+        icon={copied ? 'check' : 'copy'}
         onclick={copy}
         title={partial ? 'Copy loaded output' : 'Copy output'}
       >
         {copied ? 'Copied' : partial ? 'Copy loaded' : 'Copy'}
-      </button>{/if}
-    {#if command?.status === 'running'}<button
-        class="stop"
-        disabled={stopping}
+      </Button>{/if}
+    {#if command?.status === 'running'}<Button
+        variant="danger"
+        size="sm"
+        busy={stopping}
         onclick={stop}
       >
-        {stopping ? 'Stopping…' : 'Stop'}
-      </button>{/if}
+        Stop
+      </Button>{/if}
   </footer>
   <nav aria-label="Command output pages">
-    <button
+    <Button
+      variant="ghost"
+      size="sm"
       disabled={output.loading || !command?.output_bytes}
       onclick={() => output.first()}
     >
       Read from start
-    </button>
+    </Button>
     {#if !output.following}
-      <button
+      <Button
+        variant="ghost"
+        size="sm"
+        icon="chevron-left"
         disabled={output.loading || output.start === 0}
         onclick={() => output.previous()}
       >
         Previous
-      </button>
-      <button
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
         disabled={output.loading || output.end >= (command?.output_bytes ?? 0)}
         onclick={() => output.next()}
       >
-        Next
-      </button>
+        Next<Icon name="chevron-right" />
+      </Button>
     {/if}
-    <button
-      class="follow"
-      aria-pressed={output.following}
+    <span class="grow"></span>
+    <Button
+      variant="ghost"
+      size="sm"
+      icon="list-end"
+      pressed={output.following}
       disabled={output.loading}
       onclick={latest}
     >
       {output.following ? 'Following latest' : 'Follow latest'}
-    </button>
+    </Button>
   </nav>
 </div>
 
@@ -205,10 +219,10 @@
   .intent {
     display: flex;
     flex: none;
-    gap: 9px;
+    gap: var(--space-4);
     max-height: 6em;
     overflow: auto;
-    padding: 12px 16px;
+    padding: var(--space-5) var(--space-6);
     font: calc(var(--type-sm) * var(--canvas-scale)) / 1.5 var(--mono);
   }
   .intent > span {
@@ -220,21 +234,28 @@
     overflow-wrap: anywhere;
     font: inherit;
   }
+  /* The output is a code block filling the window: the well, code type. */
   pre {
     flex: 1;
     min-height: 0;
     margin: 0;
-    padding: 12px 16px;
+    padding: var(--space-5) var(--space-6);
     overflow: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
+    color: var(--code-text);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     tab-size: 2;
     background: var(--well);
-    font: calc(var(--type-sm) * var(--canvas-scale)) / 1.5 var(--mono);
+    font: calc(var(--type-sm) * var(--canvas-scale)) / 1.6 var(--mono);
   }
-  .quiet,
+  pre:focus-visible {
+    outline-offset: -2px;
+  }
+  .quiet {
+    color: var(--code-comment);
+  }
   .range {
     color: var(--muted);
   }
@@ -244,63 +265,59 @@
     flex: none;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px 12px;
-    padding: 7px 12px;
-    font: calc(var(--type-xs) * var(--canvas-scale)) / 1.5 var(--sans);
+    gap: var(--space-2) var(--space-4);
+    min-height: 40px;
+    padding: var(--space-2) var(--space-6);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    border-top: 1px solid var(--line);
   }
-  footer {
-    background: var(--title-bar);
+  footer > :global(.btn:last-child),
+  nav > :global(.btn:last-child) {
+    margin-inline-end: calc(-1 * var(--inset));
+  }
+  nav > :global(.btn:first-child) {
+    margin-inline-start: calc(-1 * var(--inset));
   }
   .range {
     margin-right: auto;
     font-variant-numeric: tabular-nums;
   }
-  .follow {
-    margin-left: auto;
-  }
-  .follow[aria-pressed='true'] {
-    color: var(--accent);
-  }
-  button {
-    border: 0;
-    padding: 3px 0;
-    background: none;
-    color: var(--muted);
-    cursor: pointer;
-    font: inherit;
-  }
-  button:hover {
-    color: var(--text);
-  }
-  button:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 3px;
-  }
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
+  .grow {
+    flex: 1;
   }
   .failed,
-  .stop,
-  .problem,
-  .failure {
+  .problem {
     color: var(--danger);
   }
   .notice,
-  .problem,
-  .failure {
+  .problem {
     flex: none;
     margin: 0;
-    padding: 8px 16px;
+    padding: var(--space-4) var(--space-6);
     overflow-wrap: anywhere;
-    font: calc(var(--type-xs) * var(--canvas-scale)) / 1.5 var(--sans);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .notice {
     color: var(--muted);
   }
+  /* Reading the output failed: the artifact's danger alert, its retry at the end. */
   .failure {
     display: flex;
-    gap: 12px;
-    align-items: baseline;
+    flex: none;
+    align-items: center;
+    gap: var(--space-5);
+    margin: var(--space-4) var(--space-6);
+    padding: 10px 12px;
+    overflow-wrap: anywhere;
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    background: var(--danger-soft);
+    border-radius: var(--r-lg);
+  }
+  .failure > :global(.icon) {
+    color: var(--danger);
+  }
+  .failure .body {
+    flex: 1;
+    min-width: 0;
   }
 </style>

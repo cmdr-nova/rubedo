@@ -21,6 +21,8 @@
   import EditorServersButton from '../EditorServersButton.svelte';
   import { sessions } from '../sessions/sessions.svelte';
   import BrowsersButton from '../BrowsersButton.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Button from '../ui/parts/Button.svelte';
   import WindowFrame from './WindowFrame.svelte';
 
   let { id, data, selected }: WindowProps<SessionWindow> = $props();
@@ -167,31 +169,6 @@
       />
     </span>
   {/if}
-  {#if under === prefs.compactBars && session}
-    <button
-      class="terminal nodrag"
-      class:flat={under}
-      aria-label="Open a terminal in {place(session.workspace)}"
-      title="Open a terminal in {session.workspace}"
-      onclick={() =>
-        board?.openPty({
-          cwd: session.workspace,
-          sessionId: data.sessionId,
-          parent: id,
-        })}
-    >
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-        <path
-          d="M3 4.5l3.5 3.5L3 11.5M8 12h5"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-      </svg>
-    </button>
-  {/if}
 {/snippet}
 {#snippet context(under: boolean)}
   {#if session && docked('context')}
@@ -205,6 +182,24 @@
     </span>
   {/if}
 {/snippet}
+{#snippet terminal()}
+  {#if session}
+    <Button
+      variant="ghost"
+      size="sm"
+      icon="terminal"
+      class="nodrag"
+      label="Open a terminal in {place(session.workspace)}"
+      title="Open a terminal in {session.workspace}"
+      onclick={() =>
+        board?.openPty({
+          cwd: session.workspace,
+          sessionId: data.sessionId,
+          parent: id,
+        })}
+    />
+  {/if}
+{/snippet}
 {#snippet bar()}{@render chips(false)}{/snippet}
 {#snippet menu()}
   <button
@@ -212,13 +207,15 @@
     role="menuitem"
     onclick={() => board?.openExtensions(data.sessionId, id)}
   >
-    extensions
+    <Icon name="plug" />extensions
   </button>
   <button class="item" role="menuitem" onclick={() => copyText(data.sessionId)}>
-    copy session id
+    <Icon name="copy" />copy session id
   </button>
 {/snippet}
-{#snippet below()}{@render chips(true)}{/snippet}
+{#snippet below()}{@render chips(
+    true,
+  )}{#if prefs.compactBars}{@render terminal()}{/if}{/snippet}
 {#snippet resting()}{@render context(true)}{/snippet}
 
 <WindowFrame
@@ -230,6 +227,7 @@
   place={session ? place(session.workspace) : undefined}
   {menu}
   meta={prefs.compactBars ? undefined : bar}
+  tools={prefs.compactBars ? undefined : terminal}
 >
   {#if session || !missing}
     <Chat
@@ -255,35 +253,8 @@
     display: contents;
   }
 
-  /* As the menu icons beside it (MenuButton's .icon). */
-  .terminal {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    height: 26px;
-    padding: 0 7px;
-    color: var(--muted);
-    background: var(--well);
-    border: 0;
-    border-radius: 8px;
-    cursor: pointer;
-    transition:
-      background-color 120ms ease,
-      color 120ms ease;
-  }
-  .terminal:hover {
-    color: var(--text);
-    background: var(--field);
-  }
-  .terminal.flat {
-    height: 28px;
-    background: none;
-  }
-  .terminal.flat:hover {
-    background: var(--hover);
-  }
   .gone {
-    margin: 20px;
+    margin: var(--space-7);
     color: var(--muted);
   }
 </style>

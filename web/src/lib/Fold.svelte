@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { dismissal, fitted } from './ui/popover';
+  import Icon from './ui/foundation/Icon.svelte';
 
   // A row of controls that folds behind one button when it does not fit in
   // `room` with `keep` to spare. The row never shrinks, so its width is what
@@ -52,14 +53,7 @@
       title={label}
       onclick={() => (open = !open)}
     >
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-        <circle cx="3.5" cy="8" r="1.2" fill="currentColor" /><circle
-          cx="8"
-          cy="8"
-          r="1.2"
-          fill="currentColor"
-        /><circle cx="12.5" cy="8" r="1.2" fill="currentColor" />
-      </svg>
+      <Icon name="ellipsis" size={14} />
     </button>
     {#if open}<div class="fold-pane" class:up {@attach fitted(up)}>
         {@render children()}
@@ -74,7 +68,7 @@
     display: flex;
     flex: none;
     align-items: center;
-    gap: var(--fold-gap, 6px);
+    gap: var(--fold-gap, var(--space-3));
   }
   .more {
     display: inline-flex;
@@ -84,17 +78,17 @@
     display: grid;
     flex: none;
     place-items: center;
-    width: var(--fold-button, 28px);
-    height: var(--fold-button, 28px);
+    width: var(--fold-button, var(--h-sm));
+    height: var(--fold-button, var(--h-sm));
     padding: 0;
     color: var(--muted);
     background: none;
     border: 0;
-    border-radius: 8px;
+    border-radius: var(--r-sm);
     cursor: pointer;
     transition:
-      background-color 120ms ease,
-      color 120ms ease;
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
   }
   .more-button[aria-expanded='true'],
   .more-button:hover {
@@ -113,11 +107,12 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
-    gap: 6px;
-    padding: 8px;
-    background: var(--surface);
-    border-radius: 12px;
-    box-shadow: var(--shadow-raised);
+    gap: var(--space-3);
+    padding: var(--space-4);
+    color: var(--text);
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--float);
     cursor: auto;
   }
   .fold-pane.up {

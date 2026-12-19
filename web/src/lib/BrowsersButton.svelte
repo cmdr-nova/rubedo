@@ -12,6 +12,7 @@
   import { browserPresence, probeTabs } from './runtime/browsers.svelte';
   import { ago } from './ui/format';
   import MenuButton from './MenuButton.svelte';
+  import Icon from './ui/foundation/Icon.svelte';
 
   // The agent's browsers and their tabs, listed before a browser window opens,
   // as the jobs button lists jobs: a pick opens the window on that browser and
@@ -93,31 +94,7 @@
 
 {#if enabled && browserPresence.has(sessionId)}
   <MenuButton label="the agent's browser" {up} bind:open>
-    {#snippet icon()}
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-        <circle
-          cx="8"
-          cy="8"
-          r="6"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-        /><circle
-          cx="8"
-          cy="8"
-          r="2.4"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-        /><path
-          d="M8 5.6h5.4M10.08 9.2 7.4 13.9M5.92 9.2 3.2 4.55"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-          stroke-linecap="round"
-        />
-      </svg>
-    {/snippet}
+    {#snippet icon()}<Icon name="chrome" />{/snippet}
     {#if problem}
       <li class="note">{problem}</li>
     {:else if !rows}
@@ -167,7 +144,6 @@
 <style>
   .name {
     overflow: hidden;
-    font-size: calc(var(--type-sm) * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -176,7 +152,7 @@
     max-width: 18ch;
     color: var(--muted);
     font-family: var(--mono);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -184,12 +160,12 @@
     color: var(--accent);
   }
   .note {
-    padding: 6px 10px;
+    padding: 6px var(--space-4);
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .tree-branch {
-    --rail-line: color-mix(in oklab, var(--text) 20%, transparent);
+    --rail-line: var(--edge);
   }
   .children {
     margin: 0;

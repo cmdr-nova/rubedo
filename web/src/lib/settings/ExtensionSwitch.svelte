@@ -1,4 +1,7 @@
 <script lang="ts">
+  import Button from '../ui/parts/Button.svelte';
+  import Field from '../ui/parts/Field.svelte';
+  import Switch from '../ui/parts/Switch.svelte';
   import { ApiError, selectExtensions, type ExtensionChoices } from '../api';
   import {
     choiceQuestion,
@@ -85,33 +88,39 @@
 
 {#if item}
   <div class="extension-switch">
-    <div class="row">
-      <span class="label">
-        enabled{#if provider}<small>
-            this supplies the model provider
-          </small>{/if}
-      </span>
-      <button
-        class="switch"
-        class:on
-        role="switch"
-        aria-checked={on}
-        aria-label="enabled"
-        disabled={saving || locked || !!pending}
-        onclick={ask}
-      >
-        <span></span>
-      </button>
-    </div>
+    <Field
+      inline
+      label="enabled"
+      help={provider ? 'this supplies the model provider' : ''}
+    >
+      {#snippet control({ id, describedby })}
+        <Switch
+          {id}
+          aria-describedby={describedby}
+          checked={on}
+          disabled={saving || locked || !!pending}
+          onclick={(event) => {
+            event.preventDefault();
+            ask();
+          }}
+        />
+      {/snippet}
+    </Field>
     {#if pending}
       <div class="confirm" role="alertdialog" aria-label="confirm change">
         <p>{pending.question}</p>
         <div class="actions">
-          <button class="primary" disabled={saving} onclick={save}>
-            {saving ? 'saving…' : 'confirm'}
-          </button><button disabled={saving} onclick={() => (pending = null)}>
+          <Button variant="primary" size="sm" busy={saving} onclick={save}>
+            confirm
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={saving}
+            onclick={() => (pending = null)}
+          >
             cancel
-          </button>
+          </Button>
         </div>
       </div>
     {/if}
@@ -121,98 +130,26 @@
 
 <style>
   .extension-switch {
-    margin: -8px 0 18px;
-  }
-  .row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 10px 0;
-    border-bottom: 1px solid var(--selected);
-  }
-  .label {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    color: var(--text);
-  }
-  .label small {
-    color: var(--muted);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
-  }
-  button {
-    font: inherit;
-    color: var(--text);
-    border: 0;
-    cursor: pointer;
-  }
-  button:disabled {
-    cursor: default;
-  }
-  .switch {
-    flex: none;
-    width: 30px;
-    height: 18px;
-    padding: 3px;
-    background: var(--field);
-    border-radius: 10px;
-    transition: background-color 140ms ease;
-  }
-  .switch span {
-    display: block;
-    height: 12px;
-    width: 12px;
-    border-radius: 50%;
-    background: var(--muted);
-    transition:
-      transform 140ms ease,
-      background-color 140ms ease;
-  }
-  .switch.on {
-    background: var(--accent);
-  }
-  .switch.on span {
-    transform: translateX(12px);
-    background: var(--surface);
-  }
-  .switch:disabled {
-    opacity: 0.5;
+    display: grid;
+    gap: var(--space-5);
+    max-width: 520px;
   }
   .confirm {
-    padding-top: 12px;
+    display: grid;
+    gap: var(--space-4);
+    padding: 10px 12px;
+    background: var(--field);
+    border-radius: var(--r-lg);
   }
   .confirm p {
-    margin: 0 0 10px;
-    color: var(--text);
+    margin: 0;
   }
   .actions {
     display: flex;
-    gap: 6px;
-  }
-  .actions button {
-    padding: 6px 12px;
-    border-radius: 7px;
-    background: var(--well);
-  }
-  .actions button:hover:not(:disabled) {
-    background: var(--hover);
-  }
-  .actions .primary {
-    background: var(--accent);
-    color: var(--bg);
-  }
-  .actions .primary:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--accent) 88%, var(--text));
+    gap: var(--space-3);
   }
   .error {
-    margin: 10px 0 0;
+    margin: 0;
     color: var(--danger);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .switch,
-    .switch span {
-      transition: none;
-    }
   }
 </style>

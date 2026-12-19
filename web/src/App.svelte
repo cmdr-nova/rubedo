@@ -49,6 +49,8 @@
   import { settingsNav } from './lib/settings/settingsNav.svelte';
   import { slotOf, type Board } from './lib/board/board.svelte';
   import Tabs from './lib/Tabs.svelte';
+  import Button from './lib/ui/parts/Button.svelte';
+  import Icon from './lib/ui/foundation/Icon.svelte';
   import { lazy } from './lib/ui/lazy';
   // Opened only on request, so loaded then: zen mode, the usage pane, the
   // phone's settings and usage sheets, the new session dialog.
@@ -1340,26 +1342,15 @@
   >
     <header class="topbar">
       <div class="start">
-        <button
-          class="icon rail-toggle"
-          aria-label={railOpen ? 'Hide sessions' : 'Show sessions'}
+        <Button
+          variant="ghost"
+          icon={prefs.sidebarRight ? 'panel-right' : 'panel-left'}
+          label={railOpen ? 'Hide sessions' : 'Show sessions'}
           title="{railOpen ? 'Hide' : 'Show'} sessions ([)"
           onclick={() => setRailOpen(!railOpen)}
         >
-          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-            <rect
-              x="2"
-              y="3"
-              width="12"
-              height="10"
-              rx="2.5"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.3"
-            /><path d="M6.25 3v10" stroke="currentColor" stroke-width="1.3" />
-          </svg>
           <kbd>[</kbd>
-        </button>
+        </Button>
         <span class="brand">
           <span class="spark" aria-hidden="true">✦</span>
           <span class="brand-ink">albedo</span>
@@ -1370,87 +1361,49 @@
         <span class="link" role="status">{linkLabel[sessions.link]}</span>
       {/if}
       <div class="end">
-        <button
-          class="icon"
+        <Button
+          variant="ghost"
+          icon="bar-chart"
+          label="usage and limits"
           data-usage-toggle
-          aria-label="usage and limits"
           aria-expanded={usageOpen}
           aria-haspopup="dialog"
           title="Usage and limits"
           onclick={() => (usageOpen = !usageOpen)}
-        >
-          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-            <path
-              d="M3 13V8.5M8 13V3.5M13 13V6"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-            />
-          </svg>
-        </button>
+        />
         <button class="command" onclick={() => (paletteOpen = true)}>
+          <Icon name="search" />
           <span>search</span>
           <kbd>{shortcut('K')}</kbd>
         </button>
-        <button
-          class="icon about"
+        <Button
+          variant="ghost"
+          icon="circle-help"
+          label="about albedo"
           data-about-toggle
-          aria-label="about albedo"
           aria-expanded={help === 'about'}
           title="about albedo"
           onclick={() => (help = help === 'about' ? null : 'about')}
-        >
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-            <circle
-              cx="8"
-              cy="8"
-              r="6"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.3"
-            /><path
-              d="M6.4 6.3a1.7 1.7 0 0 1 3.3.5c0 1.1-1.7 1.4-1.7 2.5"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.3"
-              stroke-linecap="round"
-            /><circle cx="8" cy="11.4" r="0.8" fill="currentColor" />
-          </svg>
-        </button>
-        <button
-          class="icon"
-          class:on={!!boards.board?.windows.settings}
-          data-settings-toggle
-          aria-label={mcp.attention.length
-            ? `Settings · ${mcp.attention.length} MCP server${mcp.attention.length === 1 ? '' : 's'} need you to sign in`
-            : 'Settings'}
-          aria-pressed={boards.board?.selected === 'settings'}
-          title={mcp.attention.length
-            ? `Settings · ${mcp.attention.length} MCP server${mcp.attention.length === 1 ? '' : 's'} need you to sign in`
-            : `Settings (${shortcut(',')})`}
-          onclick={() => openSettings()}
-        >
-          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-            <path
-              d="M6.6 3.2L6.9 1.5A6.6 6.6 0 0 1 9.1 1.5L9.4 3.2A5 5 0 0 1 10.4 3.6L11.8 2.6A6.6 6.6 0 0 1 13.4 4.2L12.4 5.6A5 5 0 0 1 12.8 6.6L14.5 6.9A6.6 6.6 0 0 1 14.5 9.1L12.8 9.4A5 5 0 0 1 12.4 10.4L13.4 11.8A6.6 6.6 0 0 1 11.8 13.4L10.4 12.4A5 5 0 0 1 9.4 12.8L9.1 14.5A6.6 6.6 0 0 1 6.9 14.5L6.6 12.8A5 5 0 0 1 5.6 12.4L4.2 13.4A6.6 6.6 0 0 1 2.6 11.8L3.6 10.4A5 5 0 0 1 3.2 9.4L1.5 9.1A6.6 6.6 0 0 1 1.5 6.9L3.2 6.6A5 5 0 0 1 3.6 5.6L2.6 4.2A6.6 6.6 0 0 1 4.2 2.6L5.6 3.6A5 5 0 0 1 6.6 3.2Z"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.3"
-              stroke-linejoin="round"
-            /><circle
-              cx="8"
-              cy="8"
-              r="2"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.3"
-            />
-          </svg>
+        />
+        <span class="settings">
+          <Button
+            variant="ghost"
+            icon="settings"
+            class={boards.board?.windows.settings ? 'on' : ''}
+            label={mcp.attention.length
+              ? `Settings · ${mcp.attention.length} MCP server${mcp.attention.length === 1 ? '' : 's'} need you to sign in`
+              : 'Settings'}
+            data-settings-toggle
+            pressed={boards.board?.selected === 'settings'}
+            title={mcp.attention.length
+              ? `Settings · ${mcp.attention.length} MCP server${mcp.attention.length === 1 ? '' : 's'} need you to sign in`
+              : `Settings (${shortcut(',')})`}
+            onclick={() => openSettings()}
+          />
           {#if mcp.attention.length}
             <span class="attention" aria-hidden="true"></span>
           {/if}
-        </button>
+        </span>
       </div>
     </header>
 
@@ -1682,34 +1635,17 @@
   }
   .right .start {
     flex-direction: row-reverse;
-    padding: 0 10px 0 14px;
+    padding: 0 var(--space-4) 0 var(--space-6);
   }
   .right .end {
-    padding: 0 6px 0 8px;
-  }
-  .right .rail-toggle svg {
-    transform: scaleX(-1);
-  }
-  /* One control with its key, on the same surface as search. */
-  .icon.rail-toggle {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    width: auto;
-    padding: 0 5px 0 7px;
-    background: var(--field);
-  }
-  /* A step of ink on the button, so the key reads as its own little surface. */
-  .command kbd,
-  .rail-toggle kbd {
-    background: color-mix(in oklab, var(--text) 12%, transparent);
+    padding: 0 var(--space-3) 0 var(--space-5);
   }
   .start {
     display: flex;
     grid-area: start;
     align-items: center;
-    gap: 8px;
-    padding: 0 14px 0 10px;
+    gap: var(--space-3);
+    padding: 0 var(--space-6) 0 var(--space-4);
   }
   .brand {
     font-size: calc(var(--type-lg) * var(--ui-scale));
@@ -1721,90 +1657,79 @@
     color: var(--brand-from);
     font-size: calc(var(--type-sm) * var(--ui-scale));
   }
-  .icon,
+  /* Search opens the palette, so it is drawn as the field it becomes. */
   .command {
-    align-self: center;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-4);
+    width: 220px;
+    height: var(--h-md);
+    padding: 0 var(--space-3) 0 10px;
     color: var(--muted);
     font: inherit;
-    background: none;
+    font-size: calc(var(--type-md) * var(--ui-scale));
+    background: var(--raised);
     border: 0;
-    border-radius: 8px;
+    border-radius: var(--r-md);
+    box-shadow: inset 0 0 0 1px var(--edge);
     cursor: pointer;
-    transition:
-      color 120ms ease,
-      background-color 120ms ease;
+    transition: box-shadow var(--dur-quick) ease;
   }
-  .icon {
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    padding: 0;
-    position: relative;
+  /* Its ink sits as far from the icons beside it as they sit from each other. */
+  .end > .command {
+    margin-inline: var(--space-4);
   }
-  /* On a touch screen the bar's buttons are sized for a finger, and with no
-     keyboard or trackpad (keyboard.ts) the keys beside them go. A phone on
-     its side keeps the bar short, since it has little height to give. */
+  .command:hover {
+    box-shadow: inset 0 0 0 1px var(--muted);
+  }
+  .command:focus-visible {
+    outline: var(--ring);
+    outline-offset: 1px;
+  }
+  .command kbd {
+    margin-inline-start: auto;
+  }
+  @media (max-width: 900px) {
+    .command {
+      width: auto;
+    }
+  }
+  /* On a touch screen the bar is sized for a finger, and with no keyboard or
+     trackpad (keyboard.ts) the keys go. A phone on its side keeps the bar
+     short, since it has little height to give. */
   @media (pointer: coarse) and (min-height: 500px) {
     .shell {
       grid-template-rows: 52px 1fr;
     }
-    .icon {
-      width: 40px;
-      height: 40px;
-    }
-    .icon.rail-toggle {
-      padding: 0 12px;
-    }
-    .command {
-      height: 40px;
-    }
   }
-  :global(html[data-touch]) .command kbd,
-  :global(html[data-touch]) .rail-toggle kbd {
+  :global(html[data-touch]) .topbar kbd {
     display: none;
+  }
+  .settings {
+    position: relative;
+    display: flex;
   }
   .attention {
     position: absolute;
-    top: 2px;
-    right: 2px;
+    top: 3px;
+    right: 3px;
     width: 7px;
     height: 7px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--danger);
+    pointer-events: none;
   }
-  .about {
-    width: 24px;
-    height: 24px;
-    color: var(--faint);
-  }
+  /* The last icon's ink as far from the window's edge as the first one's. */
   .end {
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 0 8px 0 6px;
+    gap: var(--space-2);
+    padding: 0 var(--space-5) 0 var(--space-3);
   }
-  .icon.on {
+  /* Settings open on the board, selected or not. */
+  .settings > :global(.on) {
     color: var(--text);
-    background: var(--selected);
-  }
-  .command {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    height: 30px;
-    padding: 0 5px 0 12px;
-    font-size: calc(var(--type-md) * var(--ui-scale));
-    background: var(--field);
-  }
-  .icon:hover,
-  .command:hover {
-    color: var(--text);
-    background: var(--hover);
-  }
-  .command:hover,
-  .icon.rail-toggle:hover {
-    background: var(--selected);
+    background: var(--pressed);
   }
   .link {
     align-self: center;
@@ -1827,8 +1752,8 @@
     display: flex;
     width: 264px;
     overflow: hidden;
-    border-radius: 14px;
-    box-shadow: var(--shadow-lg);
+    border-radius: var(--r-xl);
+    box-shadow: var(--overlay);
   }
   .peek > :global(aside) {
     flex: 1;
@@ -1848,8 +1773,8 @@
     z-index: var(--z-peek);
     display: flex;
     width: min(320px, 85%);
-    box-shadow: var(--shadow-lg);
-    animation: slide-in 180ms ease-out;
+    box-shadow: var(--overlay);
+    animation: slide-in var(--dur-slow) var(--ease-drawer);
   }
   .drawer > :global(aside) {
     flex: 1;
@@ -1865,9 +1790,10 @@
     inset: 0;
     z-index: var(--z-peek);
     padding: 0;
-    background: color-mix(in oklab, var(--text) 18%, transparent);
+    background: var(--scrim);
     border: 0;
-    animation: fade-in 180ms ease-out;
+    backdrop-filter: blur(2px);
+    animation: fade-in var(--dur-slow) ease;
   }
   @media (prefers-reduced-motion: reduce) {
     .drawer,

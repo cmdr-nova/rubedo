@@ -23,6 +23,14 @@
   import { sessions } from '../sessions/sessions.svelte';
   import FileTree from './FileTree.svelte';
   import { lazy } from '../ui/lazy';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Badge from '../ui/parts/Badge.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Checkbox from '../ui/parts/Checkbox.svelte';
+  import Segmented from '../ui/parts/Segmented.svelte';
+  import Sidebar from '../ui/parts/Sidebar.svelte';
+  import SidebarToggle from '../ui/parts/SidebarToggle.svelte';
+  import { sidebarShown } from '../ui/parts/sidebar-state.svelte';
 
   // The highlighter is large; it loads with the first diff.
   const DiffView = import('./DiffView.svelte').then((module) => module.default);
@@ -82,6 +90,13 @@
     renamed: 'R',
     untracked: 'U',
   };
+  const TONE: Record<ChangedFile['status'], 'accent' | 'success' | 'danger'> = {
+    modified: 'accent',
+    added: 'success',
+    deleted: 'danger',
+    renamed: 'accent',
+    untracked: 'success',
+  };
   const POLL_MS = 2500;
 
   let files = $state.raw<ChangedFile[] | null>(null);
@@ -89,6 +104,12 @@
   let problem = $state('');
   let side = $state<'changes' | 'files'>('changes');
   let rail = $state(false);
+  // Narrow, the list floats over the changes instead of taking their width.
+  let across = $state(0);
+  const narrow = $derived(across > 0 && across <= 720);
+  const uid = $props.id();
+  const sideId = `${uid}-files`;
+  const listShown = $derived(sidebarShown('review', sideId));
   let tabs = $state<string[]>([]);
   let active = $state<string | null>(null);
   let inView = $state<string | null>(null);
@@ -393,122 +414,132 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (the client takes keys while focused) -->
 <div
   class="client"
-  class:rail-open={rail}
+  bind:clientWidth={across}
   tabindex="-1"
   role="region"
   aria-label="changes"
   onkeydown={keydown}
 >
-  <aside class="side" aria-label="files">
-    <div class="side-head">
-      <div class="seg" role="tablist">
-        <button
-          role="tab"
-          aria-selected={side === 'changes'}
-          class:on={side === 'changes'}
-          onclick={() => (side = 'changes')}
-        >
-          changes {#if files}<span class="num">{shown.length}</span>{/if}
-        </button>
-        <button
-          role="tab"
-          aria-selected={side === 'files'}
-          class:on={side === 'files'}
-          onclick={() => (side = 'files')}
-        >
-          files
-        </button>
-      </div>
-    </div>
-    <div class="side-list">
+  <Sidebar
+    name="review"
+    id={sideId}
+    label="files"
+    noun="files"
+    fold="away"
+    overlay={narrow}
+    bind:open={rail}
+  >
+    {#snippet header()}
+      <Segmented
+        label="list"
+        size="sm"
+        options={[
+          {
+            value: 'changes',
+            label: files ? `changes ${shown.length}` : 'changes',
+          },
+          { value: 'files', label: 'files' },
+        ]}
+        bind:value={side}
+      />
+    {/snippet}
+    {#snippet children()}
       {#if side === 'files'}
         <FileTree {root} {marks} {active} onopen={open} />
       {:else}
-        {#each shown as file (file.path)}
-          <button
-            class="row"
-            class:on={active === null && inView === file.path}
-            class:read={read.has(file.path)}
-            title={file.path}
-            onclick={() => goto(file.path)}
-          >
-            <span class="badge s-{file.status}">
-              {read.has(file.path) ? '✓' : LETTER[file.status]}
-            </span>
-            <span class="fname">{file.path.split('/').pop()}</span>
-            <span class="fdir">
-              {name(absolute(file.path)).split('/').slice(0, -1).join('/')}
-            </span>
-            {#if count(file.path)}<span class="said">
-                {count(file.path)} ✎
-              </span>{/if}
-            <span class="counts">
-              <span class="added">+{file.added}</span>
-              <span class="removed">−{file.removed}</span>
-            </span>
-          </button>
-        {/each}
+        <div class="list">
+          {#each shown as file (file.path)}
+            <button
+              class="row"
+              class:read={read.has(file.path)}
+              aria-current={active === null && inView === file.path
+                ? 'true'
+                : undefined}
+              title={file.path}
+              onclick={() => goto(file.path)}
+            >
+              <Badge tone={read.has(file.path) ? 'success' : TONE[file.status]}>
+                {#if read.has(file.path)}<Icon name="check" />{:else}{LETTER[
+                    file.status
+                  ]}{/if}
+              </Badge>
+              <span class="fname">{file.path.split('/').pop()}</span>
+              <span class="fdir">
+                {name(absolute(file.path)).split('/').slice(0, -1).join('/')}
+              </span>
+              {#if count(file.path)}<span class="said">
+                  {count(file.path)}<Icon name="pencil" />
+                </span>{/if}
+              <span class="counts">
+                <span class="added">+{file.added}</span>
+                <span class="removed">−{file.removed}</span>
+              </span>
+            </button>
+          {/each}
+        </div>
       {/if}
-    </div>
-  </aside>
+    {/snippet}
+  </Sidebar>
 
   <section class="main">
     <nav class="tabs" aria-label="open files">
-      <button
-        class="rail-toggle"
-        aria-label="files"
-        aria-expanded={rail}
-        onclick={() => (rail = !rail)}
-      >
-        ☰
-      </button>
-      <button
-        class="tab"
-        class:on={active === null}
-        onclick={() => (active = null)}
-      >
-        changes {#if files}<span class="num">{shown.length}</span>{/if}
-      </button>
-      {#each tabs as tab (tab)}
-        <div class="tab" class:on={active === tab}>
-          <button class="tab-name" title={tab} onclick={() => (active = tab)}>
-            {tab.split('/').pop()}
-          </button>
-          <button
-            class="tab-close"
-            aria-label="close {tab.split('/').pop()}"
-            onclick={() => close(tab)}
-          >
-            ×
-          </button>
-        </div>
-      {/each}
+      {#if !listShown}
+        <SidebarToggle name="review" controls={sideId} noun="files" />
+      {/if}
+      <div class="track" role="tablist" aria-label="open files">
+        <button
+          class="tab"
+          role="tab"
+          aria-selected={active === null}
+          onclick={() => (active = null)}
+        >
+          changes {#if files}<span class="num">{shown.length}</span>{/if}
+        </button>
+        {#each tabs as tab (tab)}
+          <div class="tab" class:on={active === tab}>
+            <button
+              class="tab-name"
+              role="tab"
+              aria-selected={active === tab}
+              title={tab}
+              onclick={() => (active = tab)}
+            >
+              {tab.split('/').pop()}
+            </button>
+            <button
+              class="tab-close"
+              aria-label="close {tab.split('/').pop()}"
+              onclick={() => close(tab)}
+            >
+              <Icon name="x" />
+            </button>
+          </div>
+        {/each}
+      </div>
       <span class="grow"></span>
-      <button
-        class="wrap"
-        aria-pressed={prefs.wrapCode}
+      <Button
+        variant="ghost"
+        size="sm"
+        icon="wrap-text"
+        pressed={prefs.wrapCode}
         title="wrap long lines (w)"
         onclick={() => (prefs.wrapCode = !prefs.wrapCode)}
       >
         wrap
-      </button>
+      </Button>
     </nav>
 
     {#if active === null}
       <div class="toolbar">
-        <div class="pills" role="radiogroup" aria-label="which changes">
-          {#each scopes as item (item.scope)}
-            <button
-              class="pill"
-              role="radio"
-              aria-checked={scope === item.scope}
-              class:on={scope === item.scope}
-              onclick={() => setScope(item.scope)}
-            >
-              {item.label}
-            </button>
-          {/each}
-        </div>
+        <Segmented
+          label="which changes"
+          size="sm"
+          options={scopes.map((item) => ({
+            value: item.scope,
+            label: item.label,
+          }))}
+          bind:value={() => scope, setScope}
+        />
         <span class="grow"></span>
         {#if checkout}<span class="quiet-label" title={checkout.checkout.root}>
             {checkout.checkout.branch ?? checkout.checkout.head ?? ''} · against
@@ -541,7 +572,7 @@
               data-file={file.path}
             >
               <header>
-                <span class="badge s-{file.status}">{LETTER[file.status]}</span>
+                <Badge tone={TONE[file.status]}>{LETTER[file.status]}</Badge>
                 <span class="fname" title={file.path}>
                   {file.path.split('/').pop()}
                 </span>
@@ -555,28 +586,31 @@
                 </span>
                 <span class="grow"></span>
                 {#if count(file.path)}<span class="said">
-                    {count(file.path)} ✎
+                    {count(file.path)}<Icon name="pencil" />
                   </span>{/if}
                 <span class="counts">
                   <span class="added">+{file.added}</span>
                   <span class="removed">−{file.removed}</span>
                 </span>
-                {#if file.status !== 'deleted'}<button
-                    class="small"
+                {#if file.status !== 'deleted'}<Button
+                    variant="ghost"
+                    size="sm"
+                    icon="external-link"
                     onclick={() => open(absolute(file.path))}
                   >
-                    open ↗
-                  </button>{/if}
-                <label class="check">
-                  <input
-                    type="checkbox"
+                    open
+                  </Button>{/if}
+                <span class="read-box">
+                  <Checkbox
                     checked={read.has(file.path)}
                     onchange={(event) =>
                       event.currentTarget.checked
                         ? read.add(file.path)
                         : read.delete(file.path)}
-                  />read
-                </label>
+                  >
+                    read
+                  </Checkbox>
+                </span>
               </header>
               {#if !read.has(file.path)}
                 {#each file.parts as part, index (index)}
@@ -616,24 +650,27 @@
         <span class="path" title={active}>{name(active)}</span>
         <span class="grow"></span>
         {#if active.endsWith('.md')}
-          <div class="seg">
-            <button
-              class:on={rendered.get(active)}
-              onclick={() => rendered.set(active!, true)}
-            >
-              rendered
-            </button>
-            <button
-              class:on={!rendered.get(active)}
-              onclick={() => rendered.set(active!, false)}
-            >
-              source
-            </button>
-          </div>
+          <Segmented
+            label="markdown view"
+            size="sm"
+            options={[
+              { value: 'rendered', label: 'rendered' },
+              { value: 'source', label: 'source' },
+            ]}
+            bind:value={
+              () => (rendered.get(active!) ? 'rendered' : 'source'),
+              (next) => rendered.set(active!, next === 'rendered')
+            }
+          />
         {/if}
-        {#if file}<button class="small" onclick={() => goto(file.path)}>
+        {#if file}<Button
+            variant="ghost"
+            size="sm"
+            icon="git-compare"
+            onclick={() => goto(file.path)}
+          >
             its diff
-          </button>{/if}
+          </Button>{/if}
       </div>
       <div class="stream nowheel">
         {#key active}
@@ -661,23 +698,9 @@
     min-height: 0;
     font-size: calc(var(--type-md) * var(--canvas-scale));
   }
-  .side {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    width: 250px;
-    min-height: 0;
-    background: var(--rail);
-  }
-  .side-head {
-    padding: 8px;
-  }
-  .side-list {
-    flex: 1;
-    min-height: 0;
-    padding: 0 6px 12px;
-    overflow-y: auto;
-    scrollbar-width: thin;
+  .list {
+    display: grid;
+    gap: 1px;
   }
   .main {
     display: flex;
@@ -686,48 +709,41 @@
     min-width: 0;
     min-height: 0;
   }
-  .seg {
-    display: inline-flex;
-    gap: 2px;
-    padding: 2px;
-    background: var(--well);
-    border-radius: 8px;
-  }
-  .seg button {
-    padding: 2px 9px;
-    color: var(--muted);
-    font: inherit;
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
-    background: none;
-    border: 0;
-    border-radius: 6px;
-    cursor: pointer;
-  }
-  .seg button.on {
-    color: var(--text);
-    background: var(--surface);
-  }
+  /* A file: the rail's row, as the artifact's item. */
   .row {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: var(--space-4);
     width: 100%;
     min-width: 0;
-    padding: 4px 8px;
+    min-height: 30px;
+    /* A 20px badge centres where the part's 16px icons do, under the toggle. */
+    padding: var(--space-2) var(--sidebar-row-px);
+    padding-inline-start: calc(var(--sidebar-row-px) - 2px);
     color: var(--text);
     font: inherit;
     font-size: calc(var(--type-md) * var(--canvas-scale));
-    text-align: left;
+    text-align: start;
     background: none;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-md);
     cursor: pointer;
+    transition: background-color var(--dur-quick) ease;
+  }
+  .row > :global(.badge) {
+    justify-content: center;
+    width: 20px;
+    padding: 0;
   }
   .row:hover {
     background: var(--hover);
   }
-  .row.on {
-    background: var(--selected);
+  .row:focus-visible {
+    outline-offset: -2px;
+  }
+  .row[aria-current='true'] {
+    color: var(--accent);
+    background: var(--accent-soft);
   }
   .row.read .fname {
     color: var(--muted);
@@ -743,29 +759,10 @@
     flex: 1 1 0;
     min-width: 0;
     overflow: hidden;
-    color: var(--faint);
+    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
-  }
-  .badge {
-    flex: none;
-    padding: 0 5px;
-    color: color-mix(in oklab, var(--text) 80%, var(--accent));
-    font-size: calc(var(--type-xs) * var(--canvas-scale));
-    font-weight: var(--weight-strong);
-    background: color-mix(in oklab, var(--accent) 12%, transparent);
-    border-radius: 999px;
-  }
-  .badge.s-added,
-  .badge.s-untracked,
-  .row.read .badge {
-    color: color-mix(in oklab, var(--added) 80%, var(--text));
-    background: color-mix(in oklab, var(--added) 16%, transparent);
-  }
-  .badge.s-deleted {
-    color: color-mix(in oklab, var(--danger) 80%, var(--text));
-    background: color-mix(in oklab, var(--danger) 14%, transparent);
   }
   .counts,
   .num {
@@ -773,47 +770,88 @@
   }
   .counts {
     flex: none;
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     white-space: nowrap;
   }
   .added {
-    color: var(--added);
+    color: var(--success);
   }
   .removed {
     color: var(--danger);
   }
   .said {
+    display: inline-flex;
     flex: none;
+    align-items: center;
+    gap: var(--space-1);
     color: var(--accent);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
+  .said :global(.icon) {
+    --icon: 12px;
+  }
+  /* The open files: a toolbar whose tabs share the segmented track. */
+  /* The tabs row's middle is the list header's (8 down, 36 high), so the
+     list's toggle sits at the same point whether the list is shown or not. */
   .tabs {
     display: flex;
-    gap: 2px;
-    padding: 6px 8px 0;
+    flex: none;
+    align-items: center;
+    gap: var(--space-3);
+    height: calc(var(--space-4) + 36px + 1px);
+    padding: var(--space-4) var(--space-6) 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .tabs > :global(.btn:last-child) {
+    margin-inline-end: calc(-1 * var(--inset));
+  }
+  .track {
+    display: flex;
+    flex: 0 1 auto;
+    gap: var(--space-1);
+    min-width: 0;
+    height: var(--h-sm);
+    padding: 2px;
     overflow-x: auto;
-    background: var(--title-bar);
+    background: var(--field);
+    border-radius: var(--r-md);
+    box-shadow: var(--sunk);
     scrollbar-width: none;
   }
   .tab {
     display: flex;
+    flex: none;
     align-items: center;
-    gap: 6px;
-    padding: 5px 10px 6px;
+    gap: var(--space-2);
+    height: 100%;
+    padding: 0 8px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(var(--type-md) * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    font-weight: var(--weight-medium);
     white-space: nowrap;
     background: none;
     border: 0;
-    border-radius: 8px 8px 0 0;
+    border-radius: var(--r-xs);
     cursor: pointer;
+    transition:
+      color var(--dur-quick) ease,
+      background-color var(--dur-quick) ease;
   }
-  .tab.on {
+  .tab:hover {
     color: var(--text);
-    background: var(--surface);
   }
-  .tab-name,
-  .tab-close {
+  .tab:is([aria-selected='true'], .on) {
+    color: var(--text);
+    background: var(--raised);
+    box-shadow: var(--rise);
+  }
+  .tab:focus-visible,
+  .tab-name:focus-visible,
+  .tab-close:focus-visible {
+    outline-offset: 0;
+  }
+  .tab-name {
     padding: 0;
     color: inherit;
     font: inherit;
@@ -822,70 +860,44 @@
     cursor: pointer;
   }
   .tab-close {
-    color: var(--faint);
-    opacity: 0;
-  }
-  .tab:hover .tab-close,
-  .tab.on .tab-close {
-    opacity: 1;
-  }
-  .wrap {
-    flex: none;
-    align-self: center;
-    margin-bottom: 4px;
-    padding: 2px 9px;
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    margin-inline-end: -4px;
+    padding: 0;
     color: var(--muted);
-    font: inherit;
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
     background: none;
     border: 0;
-    border-radius: 999px;
+    border-radius: var(--r-xs);
     cursor: pointer;
+    opacity: 0;
   }
-  .wrap:hover {
+  .tab-close:hover {
     color: var(--text);
     background: var(--hover);
   }
-  .wrap[aria-pressed='true'] {
-    color: var(--text);
-    background: var(--well);
+  .tab-close :global(.icon) {
+    --icon: 12px;
   }
-  .rail-toggle {
-    display: none;
-    padding: 2px 8px;
-    color: var(--muted);
-    font: inherit;
-    background: none;
-    border: 0;
-    cursor: pointer;
+  .tab:hover .tab-close,
+  .tab.on .tab-close,
+  .tab-close:focus-visible {
+    opacity: 1;
+  }
+  /* At the list header's toggle: its 8px rail padding plus 6px header inset. */
+  .tabs > :global(.toggle:first-child > .btn) {
+    margin-inline-start: calc(var(--space-4) + var(--space-3) - var(--space-6));
   }
   .toolbar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
-    padding: 8px 14px;
+    gap: var(--space-4);
+    padding: var(--space-4) var(--space-6);
   }
   .grow {
     flex: 1;
-  }
-  .pills {
-    display: flex;
-    gap: 4px;
-  }
-  .pill {
-    padding: 2px 11px;
-    color: var(--muted);
-    font: inherit;
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
-    background: var(--well);
-    border: 0;
-    border-radius: 999px;
-    cursor: pointer;
-  }
-  .pill.on {
-    color: var(--surface);
-    background: var(--text);
   }
   .quiet-label {
     color: var(--muted);
@@ -895,35 +907,33 @@
   .path {
     min-width: 0;
     overflow: hidden;
-    font-weight: var(--weight-strong);
+    font-family: var(--mono);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    font-weight: var(--weight-medium);
     white-space: nowrap;
     text-overflow: ellipsis;
-  }
-  .small {
-    padding: 2px 9px;
-    color: var(--text);
-    font: inherit;
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
-    background: var(--well);
-    border: 0;
-    border-radius: 7px;
-    cursor: pointer;
   }
   .stream {
     position: relative;
     flex: 1;
     min-height: 0;
-    padding: 0 14px 24px;
+    padding: 0 var(--space-6) var(--space-7);
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
   }
   .card + .card {
-    margin-top: 10px;
+    margin-top: var(--space-5);
   }
-  /* A card off screen skips layout and paint, so a diff mounting as it comes
-     near lays out its own card rather than the whole stream again. */
+  /* A changed file is a code block: its name in a header over the diff, in
+     one sunk well. A card off screen skips layout and paint, so a diff
+     mounting as it comes near lays out its own card rather than the whole
+     stream again. */
   .card {
+    overflow: clip;
+    background: var(--well);
+    border-radius: var(--r-lg);
+    box-shadow: var(--sunk);
     content-visibility: auto;
     contain-intrinsic-size: auto 400px;
   }
@@ -933,38 +943,36 @@
     z-index: 1;
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 9px 2px;
-    background: var(--surface);
+    gap: var(--space-4);
+    height: 34px;
+    padding: 0 12px;
+    color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    background: var(--well);
   }
   .card header .fname {
-    font-weight: var(--weight-strong);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    font-weight: var(--weight-medium);
   }
-  .card.read header {
+  .card.read header .fname {
     color: var(--muted);
   }
   .card :global(.diff + .diff) {
-    margin-top: 10px;
+    border-top: 1px solid var(--line);
   }
-  .check {
+  .read-box {
     display: inline-flex;
     flex: none;
-    align-items: center;
-    gap: 5px;
-    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
-    cursor: pointer;
-  }
-  .check input {
-    margin: 0;
-    accent-color: var(--accent);
   }
   .client:focus {
     outline: none;
   }
   .keys {
-    margin: 22px 0 0;
-    color: var(--faint);
+    margin: var(--space-7) 0 0;
+    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
     text-align: center;
   }
@@ -974,38 +982,22 @@
     }
   }
   .quiet {
-    margin: 18px 0;
+    margin: var(--space-6) 0;
     color: var(--muted);
     font-size: calc(var(--type-md) * var(--canvas-scale));
     text-align: center;
   }
+  .card .quiet {
+    margin: 0;
+    padding: var(--space-5) 12px;
+    text-align: start;
+  }
   .error {
     color: var(--danger);
   }
-  /* Narrow: the rail folds away behind a button and slides over the stream when asked for. */
   @container (max-width: 720px) {
-    .side {
-      position: absolute;
-      inset: 0 auto 0 0;
-      z-index: 3;
-      width: min(280px, 80%);
-      box-shadow: var(--shadow-raised);
-      transform: translateX(-104%);
-      transition: transform 220ms cubic-bezier(0.32, 0.72, 0, 1);
-    }
-    .rail-open .side {
-      transform: none;
-    }
-    .rail-toggle {
-      display: inline-block;
-    }
     .card header .fdir {
       display: none;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .side {
-      transition: none;
     }
   }
 </style>

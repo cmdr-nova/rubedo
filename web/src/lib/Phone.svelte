@@ -1,5 +1,6 @@
 <script lang="ts">
   import Chat from './chat/Chat.svelte';
+  import Button from './ui/parts/Button.svelte';
   import { layout } from './ui/layout.svelte';
   import SessionPicker from './SessionPicker.svelte';
   import { sessions } from './sessions/sessions.svelte';
@@ -316,52 +317,29 @@
         <span class="spark" aria-hidden="true">✦</span> albedo
       </span>
       <span class="spacer"></span>
-      <button
-        class="icon"
+      <Button
+        variant="ghost"
+        icon="bar-chart"
+        label="usage and limits"
         data-usage-toggle
-        aria-label="usage and limits"
         aria-haspopup="dialog"
         aria-expanded={usageOpen}
         onclick={onusage}
-      >
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-          <path
-            d="M3 13V8.5M8 13V3.5M13 13V6"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.6"
-            stroke-linecap="round"
-          />
-        </svg>
-      </button>
-      <button
-        class="icon"
-        data-settings-toggle
-        aria-label={mcp.attention.length
-          ? `settings · ${mcp.attention.length} MCP server${mcp.attention.length === 1 ? '' : 's'} need you to sign in`
-          : 'settings'}
-        onclick={onsettings}
-      >
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-          <path
-            d="M6.6 3.2L6.9 1.5A6.6 6.6 0 0 1 9.1 1.5L9.4 3.2A5 5 0 0 1 10.4 3.6L11.8 2.6A6.6 6.6 0 0 1 13.4 4.2L12.4 5.6A5 5 0 0 1 12.8 6.6L14.5 6.9A6.6 6.6 0 0 1 14.5 9.1L12.8 9.4A5 5 0 0 1 12.4 10.4L13.4 11.8A6.6 6.6 0 0 1 11.8 13.4L10.4 12.4A5 5 0 0 1 9.4 12.8L9.1 14.5A6.6 6.6 0 0 1 6.9 14.5L6.6 12.8A5 5 0 0 1 5.6 12.4L4.2 13.4A6.6 6.6 0 0 1 2.6 11.8L3.6 10.4A5 5 0 0 1 3.2 9.4L1.5 9.1A6.6 6.6 0 0 1 1.5 6.9L3.2 6.6A5 5 0 0 1 3.6 5.6L2.6 4.2A6.6 6.6 0 0 1 4.2 2.6L5.6 3.6A5 5 0 0 1 6.6 3.2Z"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.3"
-            stroke-linejoin="round"
-          /><circle
-            cx="8"
-            cy="8"
-            r="2"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.3"
-          />
-        </svg>
+      />
+      <span class="settings">
+        <Button
+          variant="ghost"
+          icon="settings"
+          label={mcp.attention.length
+            ? `settings · ${mcp.attention.length} MCP server${mcp.attention.length === 1 ? '' : 's'} need you to sign in`
+            : 'settings'}
+          data-settings-toggle
+          onclick={onsettings}
+        />
         {#if mcp.attention.length}
           <span class="attention" aria-hidden="true"></span>
         {/if}
-      </button>
+      </span>
     </header>
   {/if}
   <main bind:this={main}>
@@ -457,14 +435,17 @@
   header {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-2);
     min-height: 48px;
-    padding: 0 8px;
+    padding: 0 var(--space-5);
     padding-top: env(safe-area-inset-top);
     background: var(--surface);
   }
+  /* The brand and the last button's ink line up with the list's edges below. */
+  header > .settings:last-child > :global(.btn) {
+    margin-inline-end: calc(-1 * var(--inset));
+  }
   .brand {
-    padding-left: 6px;
     font-size: calc(var(--type-xl) * var(--ui-scale));
     font-weight: var(--weight-strong);
   }
@@ -474,18 +455,9 @@
   .spacer {
     flex: 1;
   }
-  .icon {
-    display: grid;
-    place-items: center;
-    width: 40px;
-    height: 40px;
-    padding: 0;
-    color: var(--muted);
-    background: none;
-    border: 0;
-    border-radius: 10px;
-    cursor: pointer;
+  .settings {
     position: relative;
+    display: flex;
   }
   .attention {
     position: absolute;
@@ -493,11 +465,9 @@
     right: 4px;
     width: 7px;
     height: 7px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--danger);
-  }
-  .icon:active {
-    background: var(--hover);
+    pointer-events: none;
   }
   main {
     position: relative;
@@ -523,26 +493,34 @@
     cursor: grab;
     touch-action: none;
   }
+  /* The design system's drawer grip. */
   .handle span {
-    width: 48px;
-    height: 8px;
-    background: color-mix(in oklab, var(--text) 32%, var(--surface));
-    border-radius: 4px;
+    width: 36px;
+    height: 4px;
+    background: var(--edge);
+    border-radius: 2px;
   }
-  /* Another chat waits on you: the handle carries the accent and a dot. */
+  .handle:focus-visible {
+    outline: none;
+  }
+  .handle:focus-visible span {
+    outline: var(--ring);
+    outline-offset: 2px;
+  }
+  /* Another chat waits on you: the grip carries the accent and a dot. */
   .handle.waiting span {
     position: relative;
-    background: color-mix(in oklab, var(--accent) 70%, var(--surface));
+    background: var(--accent);
   }
   .handle.waiting span::after {
     position: absolute;
-    top: -3px;
-    right: -6px;
+    top: -4px;
+    right: -8px;
     width: 9px;
     height: 9px;
     background: var(--accent);
     border: 2px solid var(--surface);
-    border-radius: 999px;
+    border-radius: var(--r-full);
     content: '';
   }
   .handle.grip {
@@ -577,10 +555,10 @@
     display: flex;
     flex-direction: column;
     height: calc(82% - var(--below, 0px));
-    padding-top: 6px;
+    padding-top: var(--space-3);
     background: var(--surface);
-    border-radius: 18px 18px 0 0;
-    box-shadow: var(--shadow-lg);
+    border-radius: 20px 20px 0 0;
+    box-shadow: var(--overlay);
     clip-path: inset(-120px 0 var(--hidden, 0px) 0);
   }
   .drawer > :global(.sessions) {
@@ -595,7 +573,7 @@
     background: color-mix(
       in oklab,
       var(--surface),
-      var(--bg) calc(var(--swap, 1) * 100%)
+      var(--ground) calc(var(--swap, 1) * 100%)
     );
     transform: translateY(calc(-1 * var(--hidden, 0px)));
   }

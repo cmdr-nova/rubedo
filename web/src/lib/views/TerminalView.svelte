@@ -4,6 +4,8 @@
   import { tick } from 'svelte';
   import { listJobs, stopJob, type Job } from '../api';
   import { Tail, headline, outcome, readable } from '../runtime/jobs.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Segmented from '../ui/parts/Segmented.svelte';
 
   // One job's output, following it while it runs: the body of the terminal
   // window on the canvas and of the terminal that opens inside a chat on a
@@ -179,28 +181,29 @@
       </span>{/if}
     <div class="actions">
       {#if hasSource && !autoCode}
-        <button
-          type="button"
-          class="toggle"
-          aria-pressed={showCode}
-          onclick={() => (showCode = !showCode)}
-        >
-          {showCode ? 'output' : 'code'}
-        </button>
+        <Segmented
+          label="show"
+          size="sm"
+          options={[
+            { value: 'output', label: 'output' },
+            { value: 'code', label: 'code' },
+          ]}
+          bind:value={
+            () => (showCode ? 'code' : 'output'),
+            (next) => (showCode = next === 'code')
+          }
+        />
       {/if}
       {#if tail.job?.state === 'running'}
-        <button
-          type="button"
-          class="stop"
-          disabled={stopping === 'stopping'}
+        <Button
+          variant="danger"
+          size="sm"
+          solid={stopping === 'asking'}
+          busy={stopping === 'stopping'}
           onclick={stop}
         >
-          {stopping === 'asking'
-            ? 'stop it?'
-            : stopping === 'stopping'
-              ? 'stopping…'
-              : 'stop'}
-        </button>
+          {stopping === 'asking' ? 'stop it?' : 'stop'}
+        </Button>
       {/if}
     </div>
   </footer>
@@ -213,38 +216,37 @@
     flex-direction: column;
     min-height: 0;
   }
+  /* The output is a code block filling the window: the well, code type. */
   .output {
     flex: 1;
     min-height: 0;
     margin: 0;
-    padding: 12px 16px;
+    padding: var(--space-5) var(--space-6);
     overflow: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
-    color: var(--text);
+    color: var(--code-text);
     font-family: var(--mono);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
-    line-height: 1.5;
+    line-height: 1.6;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     background: var(--well);
   }
-  .quiet {
-    color: var(--muted);
-  }
+  .quiet,
   .faded {
-    color: var(--muted);
-    opacity: 0.72;
+    color: var(--code-comment);
   }
   footer {
     display: flex;
     flex: none;
     align-items: center;
-    gap: 10px;
+    gap: var(--space-5);
     min-height: 40px;
-    padding: 0 12px 0 16px;
-    background: var(--title-bar);
+    padding: 0 var(--space-6);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
+    background: var(--surface);
+    border-top: 1px solid var(--line);
   }
   .status {
     color: var(--muted);
@@ -264,36 +266,7 @@
   .actions {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-4);
     margin-left: auto;
-  }
-  .toggle,
-  .stop {
-    height: 26px;
-    padding: 0 12px;
-    font: inherit;
-    background: none;
-    border-radius: 8px;
-    cursor: pointer;
-  }
-  .toggle {
-    color: var(--muted);
-    border: 1px solid color-mix(in oklab, var(--text) 14%, transparent);
-  }
-  .toggle:hover,
-  .toggle[aria-pressed='true'] {
-    color: var(--text);
-    border-color: color-mix(in oklab, var(--text) 28%, transparent);
-  }
-  .stop {
-    color: var(--danger);
-    border: 1px solid color-mix(in oklab, var(--danger) 45%, transparent);
-  }
-  .stop:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--danger) 10%, transparent);
-  }
-  .stop:disabled {
-    opacity: 0.5;
-    cursor: default;
   }
 </style>

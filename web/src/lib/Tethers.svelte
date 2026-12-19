@@ -36,6 +36,7 @@
   } from './board/board.svelte';
   import { selection, tying } from './runtime/tie.svelte';
   import ConnectorClip from './ConnectorClip.svelte';
+  import Icon from './ui/foundation/Icon.svelte';
   import { connectorOcclusion } from './board/connectorOcclusion';
 
   // The lines from notes to what they are about. Targets live inside windows
@@ -904,15 +905,7 @@
     title="leave a note on the selected text"
     onpointerdown={noteSelection}
   >
-    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-      <path
-        d="M3 3.5h10v7H7l-3 2.5v-2.5H3z"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.4"
-        stroke-linejoin="round"
-      />
-    </svg>
+    <Icon name="message-square" size={14} />
     note
   </button>
 {/if}
@@ -996,10 +989,10 @@
     fill: color-mix(in oklab, var(--accent) 24%, transparent);
   }
   :global(::highlight(albedo-note-normal)) {
-    background-color: color-mix(in oklab, var(--accent) 16%, transparent);
+    background-color: color-mix(in oklab, var(--accent) 14%, transparent);
   }
   :global(::highlight(albedo-note-lit)) {
-    background-color: color-mix(in oklab, var(--accent) 30%, transparent);
+    background-color: color-mix(in oklab, var(--accent) 26%, transparent);
   }
   :global(::highlight(albedo-note-sent)) {
     background-color: color-mix(in oklab, var(--accent) 7%, transparent);
@@ -1010,22 +1003,18 @@
     z-index: var(--z-board-controls);
     display: flex;
     align-items: center;
-    gap: 4px;
-    height: 24px;
-    padding: 0 9px 0 7px;
-    color: var(--surface);
+    gap: var(--space-2);
+    height: var(--h-sm);
+    padding: 0 10px 0 8px;
+    color: var(--on-accent);
     font: inherit;
     font-size: calc(var(--type-sm) * var(--ui-scale));
-    font-weight: var(--weight-strong);
+    font-weight: var(--weight-medium);
     background: var(--accent);
     border: 0;
-    border-radius: 999px;
-    box-shadow: var(--shadow-raised);
+    border-radius: var(--r-full);
+    box-shadow: var(--float);
     cursor: pointer;
-  }
-  .selection-note path {
-    stroke: currentColor;
-    stroke-width: 1.4;
   }
   .preview {
     stroke: var(--accent);

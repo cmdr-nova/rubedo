@@ -1,10 +1,10 @@
 <script lang="ts">
   import { type Snippet } from 'svelte';
+  import Icon from './ui/foundation/Icon.svelte';
 
   // Filterable picker card shared by the command palette (⌘K), the model
-  // selector, and the new-session folder picker: a solid `--well` card with a
-  // `--surface` search pill (search icon and inset focus ring) at the top, a
-  // scrollable list body, and an optional footer slot.
+  // selector, and the new-session folder picker: a raised card with a search
+  // row over a line, a scrollable list body, and an optional footer slot.
   let {
     query = $bindable(''),
     list = $bindable(),
@@ -31,7 +31,7 @@
     ariaControls?: string;
     ariaActivedescendant?: string;
     autofocus?: boolean;
-    /** Slightly taller header & 14px radius for the standalone command palette. */
+    /** The command palette's taller search row, larger text and overlay shadow. */
     large?: boolean;
     onkeydown?: (event: KeyboardEvent) => void;
     oncursor?: () => void;
@@ -58,7 +58,8 @@
     </div>
   {:else}
     <div class="head">
-      <label class="search-field" class:leadingIcon={headEnd}>
+      <label class="search-field">
+        <Icon name="search" />
         <input
           {@attach focusOnMount}
           bind:this={input}
@@ -75,28 +76,6 @@
           aria-controls={ariaControls}
           aria-activedescendant={ariaActivedescendant}
         />
-        <svg
-          class="prompt"
-          viewBox="0 0 16 16"
-          width="13.5"
-          height="13.5"
-          aria-hidden="true"
-        >
-          <circle
-            cx="7"
-            cy="7"
-            r="4.5"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-          />
-          <path
-            d="M10.5 10.5L14 14"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-          />
-        </svg>
       </label>
       {@render headEnd?.()}
     </div>
@@ -127,18 +106,17 @@
     display: flex;
     flex-direction: column;
     height: var(--selector-height, 320px);
-    padding-top: 6px;
     overflow: hidden;
-    background: var(--well);
-    border-radius: 12px;
+    color: var(--text);
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--rise);
   }
   .search-card.large {
     height: auto;
-    max-height: 420px;
-    padding-top: 7px;
     overflow: visible;
-    border-radius: 14px;
-    box-shadow: var(--shadow-lg);
+    border-radius: var(--r-xl);
+    box-shadow: var(--overlay);
   }
   .head {
     position: relative;
@@ -146,22 +124,21 @@
     display: flex;
     flex: none;
     align-items: center;
-    gap: 8px;
-    margin: 0 6px 2px;
-    padding: 7px 11px;
-    background: var(--surface);
-    border-radius: 8px;
-    transition: box-shadow 120ms ease;
+    gap: var(--space-5);
+    height: var(--h-lg);
+    padding: 0 var(--space-5);
+    color: var(--muted);
+    border-bottom: 1px solid var(--line);
   }
   .large .head {
     z-index: 7;
-    margin: 0 7px 3px;
-    padding: 9px 13px;
-    border-radius: 9px;
+    height: 48px;
+    padding: 0 var(--space-6);
   }
-  .head:focus-within {
-    box-shadow: inset 0 0 0 1.5px
-      color-mix(in oklab, var(--surface) 45%, var(--accent) 55%);
+  /* a quiet button ending the row hangs into the padding by its own inset,
+     so its ink sits as far from the edge as the search icon's */
+  .head > :global(:last-child .btn[data-variant='ghost']:last-child) {
+    margin-inline-end: calc(-1 * var(--inset));
   }
   .search-field {
     display: flex;
@@ -169,17 +146,12 @@
     align-items: center;
     gap: inherit;
     min-width: 0;
-  }
-  .leadingIcon .prompt {
-    order: -1;
-  }
-  .prompt {
-    flex: none;
-    color: var(--accent);
+    height: 100%;
   }
   .head input {
     flex: 1;
     min-width: 0;
+    height: 100%;
     padding: 0;
     color: var(--text);
     font: inherit;
@@ -192,7 +164,7 @@
     font-size: calc(var(--type-lg) * var(--ui-scale));
   }
   .head input::placeholder {
-    color: var(--faint);
+    color: var(--muted);
   }
   @media (max-width: 760px) {
     .head input {
@@ -202,18 +174,29 @@
   .list {
     flex: 1;
     min-height: 0;
-    padding: 5px 6px;
+    padding: var(--space-2);
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
+    scrollbar-color: var(--edge) transparent;
+  }
+  .large .list {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 1px;
+    max-height: 360px;
   }
   .foot {
     display: flex;
     flex: none;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    padding: 6px 10px 7px;
-    border-top: 1px solid color-mix(in oklab, var(--text) 6%, transparent);
+    gap: var(--space-6);
+    padding: var(--space-4) var(--space-5);
+    border-top: 1px solid var(--line);
+  }
+  .large .foot {
+    padding-inline: var(--space-6);
   }
 </style>

@@ -8,6 +8,7 @@
     type QueueItem,
   } from '../api';
   import type { Transcript } from '../transcript/transcript.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
   let { sessionId, transcript }: { sessionId: string; transcript: Transcript } =
     $props();
   const items = $derived(transcript.queue);
@@ -111,7 +112,8 @@
           aria-expanded={unfolded}
           onclick={() => (unfolded = !unfolded)}
         >
-          {unfolded ? 'show fewer ▾' : `${folded} more ▴`}
+          {unfolded ? 'show fewer' : `${folded} more`}
+          <Icon name="chevron-down" size={14} class={unfolded ? '' : 'up'} />
         </button>{/if}
       {#if total > 1}<button
           class="clear"
@@ -172,20 +174,7 @@
                     transcript.editPending !== null}
                   onclick={() => transcript.beginEdit(item.id)}
                 >
-                  <svg
-                    viewBox="0 0 16 16"
-                    width="12"
-                    height="12"
-                    aria-hidden="true"
-                  >
-                    <path
-                      d="M10.6 3.4a1.5 1.5 0 0 1 2.1 2.1l-6.9 6.9-2.8.7.7-2.8z"
-                      stroke="currentColor"
-                      stroke-width="1.5"
-                      fill="none"
-                      stroke-linejoin="round"
-                    />
-                  </svg>
+                  <Icon name="pencil" size={14} />
                 </button>{/if}
               <button
                 class:first={index === 0}
@@ -195,21 +184,7 @@
                 onclick={() =>
                   act(item.id, () => moveQueuedFirst(sessionId, item.id))}
               >
-                <svg
-                  viewBox="0 0 16 16"
-                  width="12"
-                  height="12"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M8 13V3.5M4 7l4-4 4 4"
-                    stroke="currentColor"
-                    stroke-width="1.6"
-                    fill="none"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
-                </svg>
+                <Icon name="arrow-up" size={14} />
               </button><button
                 class="drop"
                 aria-label={transcript.own(item.id)
@@ -226,19 +201,7 @@
                         item.id,
                       ])}
               >
-                <svg
-                  viewBox="0 0 16 16"
-                  width="11"
-                  height="11"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M4.5 4.5l7 7M11.5 4.5l-7 7"
-                    stroke="currentColor"
-                    stroke-width="1.7"
-                    stroke-linecap="round"
-                  />
-                </svg>
+                <Icon name="x" size={14} />
               </button>
             </span>
             {#if item.last_error}<span class="failure">
@@ -255,17 +218,19 @@
   .queue {
     flex: none;
     margin: 0 10px 6px;
-    padding: 6px 4px 4px;
+    padding: 6px 0 4px;
     color: var(--text);
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--line);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   header {
     display: flex;
-    align-items: baseline;
-    gap: 4px;
-    padding: 0 6px 3px;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--h-sm);
+    padding: 0 0 var(--space-1) var(--space-4);
     color: var(--muted);
+    font-weight: var(--weight-medium);
   }
   .title {
     margin-right: auto;
@@ -274,24 +239,43 @@
     margin-left: 3px;
     font-variant-numeric: tabular-nums;
   }
+  /* Quiet buttons at the composer's sm height: ghost words in the header, ghost icons on a row. */
   button {
-    display: inline-grid;
-    place-items: center;
-    padding: 3px 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    min-width: var(--h-sm);
+    height: var(--h-sm);
+    padding: 0 var(--space-4);
     color: var(--muted);
     font: inherit;
+    font-weight: var(--weight-medium);
     background: transparent;
     border: 0;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     cursor: pointer;
+    transition:
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
   }
   button:hover:not(:disabled) {
     color: var(--text);
     background: var(--hover);
   }
+  button:focus-visible {
+    outline: var(--ring);
+    outline-offset: -2px;
+  }
   button:disabled {
-    opacity: 0.45;
+    opacity: 0.5;
     cursor: wait;
+  }
+  .actions button {
+    padding: 0;
+  }
+  .fold :global(.icon.up) {
+    rotate: 180deg;
   }
   .clear:hover:not(:disabled),
   .drop:hover:not(:disabled) {
@@ -315,10 +299,11 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 2px 8px;
+    gap: var(--space-1) var(--space-4);
     min-width: 0;
-    padding: 3px 4px 3px 6px;
-    border-radius: 6px;
+    min-height: var(--h-md);
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+    border-radius: var(--r-md);
     cursor: grab;
   }
   li:hover {
@@ -332,7 +317,7 @@
     flex: none;
     max-width: 30%;
     overflow: hidden;
-    font-weight: var(--weight-strong);
+    font-weight: var(--weight-medium);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -345,8 +330,10 @@
   }
   .preview.own {
     display: block;
+    height: auto;
     padding: 0;
     color: inherit;
+    font-weight: inherit;
     text-align: left;
     cursor: text;
   }
@@ -381,10 +368,9 @@
   }
   .failure {
     flex-basis: 100%;
-    padding-left: 2px;
   }
   .error {
-    margin: 0 6px 4px;
+    margin: 0 var(--space-4) var(--space-2);
     overflow-wrap: anywhere;
   }
   @media (hover: hover) {
@@ -403,9 +389,6 @@
     }
     .delivery {
       display: none;
-    }
-    button {
-      padding: 6px 7px;
     }
   }
 </style>

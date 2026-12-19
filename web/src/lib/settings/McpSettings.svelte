@@ -6,6 +6,8 @@
   import { ADDING, mcp } from './mcp.svelte';
   import McpServerCard from './McpServerCard.svelte';
   import McpServerForm from './McpServerForm.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Button from '../ui/parts/Button.svelte';
 
   // The unified MCP page: every configured server, the ones that need the
   // user's sign-in pinned at the top, and the add form. The store keeps
@@ -96,34 +98,41 @@
   {/if}
   {#if mcp.failure}
     <div class="banner bad" role="alert">
+      <Icon name="circle-alert" />
       <span>{mcp.failure}</span>
-      <button onclick={() => void mcp.refresh()}>try again</button>
+      <Button size="sm" onclick={() => void mcp.refresh()}>try again</Button>
     </div>
   {/if}
 
   {#if mcp.servers !== null}
     {#if extensionOn === false && (servers.length || adding)}
       <div class="banner">
+        <Icon name="info" />
         <span>
           <strong>the MCP extension is off.</strong> your servers are still saved.
           turn on the extension to let sessions connect to them.
         </span>
-        <button onclick={() => onopen?.('extensions')}>open extensions</button>
+        <Button size="sm" onclick={() => onopen?.('extensions')}>
+          open extensions
+        </Button>
       </div>
     {/if}
     {#if pageProblem}
-      <div class="banner bad" role="alert"><span>{pageProblem}</span></div>
+      <div class="banner bad" role="alert">
+        <Icon name="circle-alert" /><span>{pageProblem}</span>
+      </div>
     {/if}
     {#if mcp.notice}
       <div class="banner note" role="status">
+        <Icon name="info" />
         <span>{mcp.notice}</span>
-        <button
-          class="ghost"
-          aria-label="Dismiss"
+        <Button
+          variant="ghost"
+          size="sm"
+          icon="x"
+          label="Dismiss"
           onclick={() => mcp.dismiss()}
-        >
-          ✕
-        </button>
+        />
       </div>
     {/if}
 
@@ -131,9 +140,9 @@
       <div class="toolbar">
         <span class="count">{servers.length ? summaryLine : 'new server'}</span>
         {#if !adding}
-          <button class="primary" onclick={startAdd}>
-            <span aria-hidden="true">+</span> add server
-          </button>
+          <Button variant="primary" size="sm" icon="plus" onclick={startAdd}>
+            add server
+          </Button>
         {/if}
       </div>
     {/if}
@@ -184,103 +193,91 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding-top: 2px;
+    gap: var(--space-5);
   }
   .count {
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .rows {
-    list-style: none;
-    margin: 0;
-    padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--space-5);
+    margin: 0;
+    padding: 0;
+    list-style: none;
   }
   .group {
-    margin: 10px 0 0 2px;
-    color: var(--faint);
-    font-size: calc(var(--type-2xs) * var(--ui-scale));
-    font-weight: var(--weight-strong);
+    margin: var(--space-5) 0 0;
+    color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-medium);
   }
   .group:first-child {
     margin-top: 0;
     color: var(--danger);
   }
+  /* an alert: icon, words, its action at the end */
   .banner {
     display: flex;
-    align-items: center;
     flex-wrap: wrap;
-    gap: 10px 14px;
-    padding: 10px 12px 10px 14px;
-    border: 1px solid var(--selected);
-    border-radius: 8px;
-    line-height: 1.45;
+    align-items: flex-start;
+    gap: var(--space-4) var(--space-5);
+    padding: 10px 12px;
+    line-height: 1.5;
+    background: var(--field);
+    border-radius: var(--r-lg);
   }
   .banner > span {
     flex: 1 1 260px;
   }
+  .banner > :global(.icon) {
+    margin-top: 2px;
+    color: var(--muted);
+  }
+  .banner > :global(.btn) {
+    align-self: center;
+  }
+  .banner > :global(.btn[data-variant='ghost']:last-child) {
+    margin-inline-end: calc(-1 * var(--inset));
+  }
   .banner.bad {
-    border-color: var(--danger);
-    background: color-mix(in oklab, var(--danger) 6%, transparent);
+    background: var(--danger-soft);
+  }
+  .banner.bad > :global(.icon) {
+    color: var(--danger);
   }
   .banner.note {
-    border-color: transparent;
-    background: var(--open-tint);
+    background: var(--accent-soft);
+  }
+  .banner.note > :global(.icon) {
+    color: var(--accent);
   }
   .loading {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--space-4);
   }
   .skeleton {
-    position: relative;
-    overflow: hidden;
+    display: block;
     height: 58px;
-    border-radius: 10px;
-    background: var(--well);
-  }
-  .skeleton::after {
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(90deg, transparent, var(--field), transparent);
-    content: '';
-    animation: shimmer 1.4s ease-in-out infinite;
+    background: linear-gradient(
+        90deg,
+        var(--field) 30%,
+        color-mix(in oklab, var(--field), var(--surface) 60%) 50%,
+        var(--field) 70%
+      )
+      0 0 / 300% 100%;
+    border-radius: var(--r-lg);
+    animation: shimmer 1.6s linear infinite;
   }
   @keyframes shimmer {
     from {
-      transform: translateX(-100%);
+      background-position: 100% 0;
     }
     to {
-      transform: translateX(100%);
+      background-position: 0 0;
     }
-  }
-  button {
-    font: inherit;
-    color: var(--text);
-    background: var(--field);
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-    padding: 5px 11px;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  button:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--surface);
-  }
-  .ghost {
-    background: none;
-    border-color: transparent;
-    color: var(--muted);
-    padding: 2px 8px;
   }
   .visually-hidden {
     position: absolute;
@@ -291,37 +288,8 @@
     white-space: nowrap;
   }
   @media (prefers-reduced-motion: reduce) {
-    .skeleton::after {
+    .skeleton {
       animation: none;
-    }
-  }
-
-  /* hover: every button answers the pointer. --selected is a translucent overlay
-     that all but vanishes over --field in dark themes, so tint toward the text. */
-  button {
-    transition:
-      background-color 100ms ease,
-      border-color 100ms ease,
-      color 100ms ease;
-  }
-  button:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--field), var(--text) 12%);
-    border-color: color-mix(in oklab, var(--text) 28%, transparent);
-  }
-  .primary:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--accent), var(--text) 16%);
-    border-color: color-mix(in oklab, var(--accent), var(--text) 16%);
-  }
-  .ghost:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--text) 10%, transparent);
-    border-color: transparent;
-  }
-  button:active:not(:disabled) {
-    filter: brightness(0.96);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    button {
-      transition: none;
     }
   }
 </style>

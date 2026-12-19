@@ -1,4 +1,9 @@
 <script lang="ts">
+  import Field from '../ui/parts/Field.svelte';
+  import Input from '../ui/parts/Input.svelte';
+  import Select from '../ui/parts/Select.svelte';
+  import Textarea from '../ui/parts/Textarea.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
   import { agentEditing, agentSignIn, type AgentDraft } from './providers';
 
   // The fields of a setup an external agent runs: how to start the agent and
@@ -24,52 +29,73 @@
 </script>
 
 {#snippet command()}
-  <label>
-    <span>command <em>(the program and its arguments)</em></span><input
-      bind:value={draft.command}
-      spellcheck="false"
-      placeholder={compact && !presetCommand ? 'e.g. opencode acp' : 'agy acp'}
-      required
-    />
-  </label>
+  <div class="short">
+    <Field label="command" help="the program and its arguments" required>
+      {#snippet control({ id, describedby })}
+        <Input
+          {id}
+          aria-describedby={describedby}
+          mono
+          bind:value={draft.command}
+          spellcheck="false"
+          placeholder={compact && !presetCommand
+            ? 'e.g. opencode acp'
+            : 'agy acp'}
+          required
+        />
+      {/snippet}
+    </Field>
+  </div>
 {/snippet}
 
 {#snippet rest()}
-  <label>
-    <span>agent</span><select bind:value={draft.flavor}>
-      <option value="antigravity">Antigravity (agy)</option><option value="">
-        Another ACP agent
-      </option>
-    </select>
-  </label>
-  <label>
-    <span>
-      environment <em>(optional, one per line)</em>
-    </span><textarea
-      bind:value={draft.environment}
-      rows="2"
-      spellcheck="false"
-      placeholder={'KEY=value\nKEY=$VAR'}></textarea>
-  </label>
+  <div class="short">
+    <Field label="agent">
+      {#snippet control({ id })}
+        <Select {id} bind:value={draft.flavor}>
+          <option value="antigravity">Antigravity (agy)</option><option
+            value=""
+          >
+            Another ACP agent
+          </option>
+        </Select>
+      {/snippet}
+    </Field>
+  </div>
+  <Field label="environment" help="optional, one per line">
+    {#snippet control({ id, describedby })}
+      <Textarea
+        {id}
+        aria-describedby={describedby}
+        mono
+        bind:value={draft.environment}
+        rows={2}
+        spellcheck="false"
+        placeholder={'KEY=value\nKEY=$VAR'}
+      />
+    {/snippet}
+  </Field>
   <p class="hint">
     <code>KEY=$VAR</code> reads VAR from the daemon's environment. Write a secret
     that way: a plain value is saved in config.json.
   </p>
-  <label>
-    <span>
-      fallback <em>(writes titles and answers side questions)</em>
-    </span><select bind:value={draft.fallback}>
-      <option value="">none</option>
-      {#if draft.fallback && !fallbacks.includes(draft.fallback)}<option
-          value={draft.fallback}
-        >
-          {draft.fallback} (not a usable setup)
-        </option>{/if}
-      {#each fallbacks as name (name)}<option value={name}>
-          {name}
-        </option>{/each}
-    </select>
-  </label>
+  <div class="short">
+    <Field label="fallback" help="writes titles and answers side questions">
+      {#snippet control({ id, describedby })}
+        <Select {id} aria-describedby={describedby} bind:value={draft.fallback}>
+          <option value="">none</option>
+          {#if draft.fallback && !fallbacks.includes(draft.fallback)}<option
+              value={draft.fallback}
+            >
+              {draft.fallback} (not a usable setup)
+            </option>{/if}
+          {#each fallbacks as name (name)}<option value={name}>
+              {name}
+            </option>{/each}
+        </Select>
+      {/snippet}
+    </Field>
+  </div>
 {/snippet}
 
 <div class="agent">
@@ -87,6 +113,7 @@
     {/if}
     <details class="tune">
       <summary>
+        <Icon name="chevron-right" size={14} class="chev" />
         {presetCommand
           ? 'command, environment and fallback'
           : 'environment and fallback'}
@@ -104,95 +131,68 @@
 </div>
 
 <style>
-  .agent {
+  .agent,
+  .tune-body {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
+    gap: var(--space-6);
+    max-width: 520px;
+  }
+  .short {
+    max-width: 320px;
+  }
+  p {
+    margin: 0;
   }
   .lead {
     color: var(--muted);
     line-height: 1.5;
   }
-  .tune {
-    border-top: 1px solid var(--selected);
-    padding-top: 8px;
-  }
-  .tune summary {
-    cursor: pointer;
-    color: var(--muted);
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-    width: fit-content;
-    padding: 2px 0;
-  }
-  .tune summary:hover {
-    color: var(--text);
-  }
-  .tune summary:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-    border-radius: 4px;
-  }
-  .tune-body {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-    padding-top: 10px;
-  }
-  code {
-    font-family: var(--mono, ui-monospace, monospace);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
-    padding: 1px 4px;
-    border-radius: 4px;
-    background: var(--field);
-  }
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 0;
-  }
-  label > span {
-    color: var(--muted);
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-  }
-  label em {
-    color: var(--faint);
-    font-style: normal;
-  }
-  p {
-    margin: 0;
-  }
   .hint {
+    margin-top: calc(-1 * var(--space-3));
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
     line-height: 1.45;
   }
-  input,
-  select,
-  textarea {
-    font: inherit;
-    color: var(--text);
+  code {
+    padding: 0.1em 0.35em;
+    font-family: var(--mono);
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     background: var(--field);
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-    padding: 5px 10px;
-    min-width: 0;
+    border-radius: var(--r-xs);
   }
-  textarea {
-    font-family: var(--mono, ui-monospace, monospace);
-    resize: vertical;
+  /* A collapsible: a quiet line that says what is folded. */
+  .tune summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    width: fit-content;
+    margin: 0 -6px;
+    padding: 4px 6px;
+    color: var(--muted);
+    list-style: none;
+    border-radius: var(--r-sm);
+    cursor: pointer;
   }
-  input:focus-visible,
-  select:focus-visible,
-  textarea:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+  .tune summary::-webkit-details-marker {
+    display: none;
   }
-  @media (max-width: 760px) {
-    input,
-    select,
-    textarea {
-      font-size: max(16px, calc(var(--type-md) * var(--ui-scale, 1)));
+  .tune summary:hover {
+    color: var(--text);
+    background: var(--hover);
+  }
+  .tune summary :global(.chev) {
+    transition: transform var(--dur-base) var(--ease-out);
+  }
+  .tune[open] > summary :global(.chev) {
+    transform: rotate(90deg);
+  }
+  .tune-body {
+    padding-top: var(--space-5);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tune summary :global(.chev) {
+      transition: none;
     }
   }
 </style>

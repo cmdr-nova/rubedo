@@ -35,8 +35,8 @@
   .pop {
     box-sizing: border-box;
     height: 100%;
-    padding: 8px;
-    background: var(--bg);
+    padding: var(--space-4);
+    background: var(--ground);
   }
   .pop.board {
     position: relative;

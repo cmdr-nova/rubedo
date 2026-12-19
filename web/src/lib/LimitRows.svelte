@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Quota } from './api';
   import UsageIcon from './UsageIcon.svelte';
+  import Icon from './ui/foundation/Icon.svelte';
   import {
     accountCap,
     fillPercent,
@@ -136,6 +137,7 @@
   {#if fold.folded.length}
     <details class="more" open={hotFolded}>
       <summary>
+        <Icon name="chevron-right" size={14} class="disclosure" />
         <span class="more-name">
           {fold.folded.length} more {fold.folded.length === 1
             ? 'account'
@@ -216,31 +218,24 @@
     min-width: 0;
     overflow-wrap: anywhere;
   }
+  /* The artifact's progress bar: a fill on the field, warning when warm and danger when hot. */
   .meter {
     display: block;
-    height: 7px;
+    height: 4px;
     overflow: hidden;
-    background: var(--well);
-    border-radius: 4px;
+    background: var(--field);
+    border-radius: 2px;
+    box-shadow: inset 0 0 0 1px
+      color-mix(in oklab, var(--edge) 40%, transparent);
   }
   .fill {
     display: block;
     height: 100%;
-    background: var(--brand-from);
-    border-radius: 4px;
+    background: var(--accent);
+    border-radius: inherit;
   }
-  /* The theme has one "something is wrong" colour, and a limit at 80% is not a failure yet: warm is
-     that same alarm mixed back toward the surface, so it reads as a warning beside a hot bar and
-     never as a cool one. Mixed from theme tokens rather than a new colour of its own. */
   .fill.warm {
-    background: color-mix(in oklab, var(--danger) 58%, var(--surface));
-  }
-  /* Mixed toward a dark surface the same alarm turns brown and reads as switched off, so in the dark warm
-     is the alarm turned toward amber instead: still the theme's own colour, as light, and plainly warm. */
-  :global(:root[data-theme='dark']) .fill.warm {
-    background: oklch(
-      from var(--danger) calc(l - 0.04) calc(c * 0.8) calc(h + 38)
-    );
+    background: var(--warning);
   }
   .fill.hot {
     background: var(--danger);
@@ -256,7 +251,7 @@
     white-space: nowrap;
   }
   .row.warm .state {
-    color: var(--danger);
+    color: var(--warning);
   }
   .row.hot .state {
     color: var(--danger);
@@ -264,7 +259,7 @@
   }
   .old .state,
   .unknown .state {
-    color: var(--faint);
+    color: var(--muted);
   }
   .state.wide {
     grid-column: 2 / 4;
@@ -290,14 +285,10 @@
     line-height: 1.4;
     overflow-wrap: anywhere;
   }
-  .old .note,
-  .unknown .note {
-    color: var(--faint);
-  }
   .more {
     min-width: 0;
     padding-top: 10px;
-    border-top: 1px solid color-mix(in oklab, var(--faint), transparent 65%);
+    border-top: 1px solid var(--line);
   }
   summary {
     display: flex;
@@ -313,21 +304,18 @@
   summary::-webkit-details-marker {
     display: none;
   }
-  /* Big enough to read as a disclosure triangle: at 10 px it drew as a dot, so nothing said it opened. */
-  summary::before {
-    content: '▸';
+  summary :global(.disclosure) {
+    align-self: center;
     color: var(--muted);
-    font-size: calc(var(--type-md) * var(--canvas-scale));
-    line-height: 1;
-    transition: transform 0.12s;
+    transition: rotate var(--dur-quick) ease;
   }
-  details[open] summary::before {
-    transform: rotate(90deg);
+  details[open] summary :global(.disclosure) {
+    rotate: 90deg;
   }
   summary:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: 2px;
-    border-radius: 4px;
+    outline: var(--ring);
+    outline-offset: var(--ring-offset);
+    border-radius: var(--r-xs);
   }
   .more-name {
     color: var(--text);
@@ -362,7 +350,6 @@
     .meter {
       grid-row: 2;
       grid-column: 1 / -1;
-      height: 8px;
     }
     .state {
       grid-row: 1;

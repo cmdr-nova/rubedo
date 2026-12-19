@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { SideQuestions } from '../runtime/side-questions.svelte';
   import Markdown from './Markdown.svelte';
+  import Button from '../ui/parts/Button.svelte';
 
   let {
     questions,
@@ -29,13 +30,14 @@
       <span class="status" class:failed={exchange.status === 'failed'}>
         {statusText}
       </span>
-      <button
+      <Button
+        variant="ghost"
+        size="sm"
+        icon="x"
+        label="dismiss side question"
         class="close"
-        aria-label="dismiss side question"
         onclick={() => void questions.dismiss()}
-      >
-        ×
-      </button>
+      />
     </header>
     <p class="question">{exchange.question}</p>
     {#if exchange.status === 'running'}
@@ -56,66 +58,56 @@
     {/if}
     {#if exchange.status === 'answered'}
       <footer>
-        <button
-          class="continue"
+        <Button
+          size="sm"
+          busy={questions.continuing}
           disabled={questions.continuing}
           onclick={() => void questions.continueInNewSession(onopen)}
         >
-          {questions.continuing
-            ? 'opening…'
-            : exchange.continuation_session_id
-              ? 'open continued session'
-              : 'continue in new session'}
-        </button>
+          {exchange.continuation_session_id
+            ? 'open continued session'
+            : 'continue in new session'}
+        </Button>
       </footer>
     {/if}
   </section>
 {/if}
 
 <style>
+  /* A question asked beside the task, in the tint questions take. */
   .side-question {
     width: 100%;
-    margin-bottom: 8px;
-    padding: 10px 12px;
-    background: var(--well);
-    border-radius: 12px;
+    margin-bottom: var(--space-4);
+    padding: 15px var(--space-6) 14px;
+    font-size: calc(var(--type-md) * var(--canvas-scale));
+    background: var(--tint);
+    border-radius: var(--r-xl);
   }
   header {
     display: flex;
     align-items: center;
-    gap: 8px;
-  }
-  .label {
+    gap: var(--space-4);
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
-    font-weight: var(--weight-strong);
   }
-  .status {
-    color: var(--faint);
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
+  .label {
+    font-weight: var(--weight-medium);
   }
   .status.failed {
     color: var(--danger);
   }
-  .close {
-    margin-left: auto;
-    padding: 0 4px;
-    color: var(--faint);
-    font-size: calc(var(--type-xl) * var(--canvas-scale));
-    background: none;
-    border: 0;
-    cursor: pointer;
-  }
-  .close:hover {
-    color: var(--text);
+  header :global(.close) {
+    margin-block: -4px;
+    margin-inline: auto calc(-1 * var(--inset) - 4.11px);
   }
   .question {
-    margin: 6px 0 0;
-    font-weight: var(--weight-strong);
+    margin: var(--space-3) 0 0;
+    font-size: calc(var(--type-lg) * var(--canvas-scale));
+    font-weight: var(--weight-medium);
     overflow-wrap: anywhere;
   }
   .body {
-    margin: 6px 0 0;
+    margin: var(--space-3) 0 0;
     font-size: calc(var(--type-lg) * var(--canvas-scale));
     line-height: 1.5;
     overflow-wrap: anywhere;
@@ -134,25 +126,7 @@
     scrollbar-width: thin;
   }
   footer {
-    margin-top: 8px;
-  }
-  .continue {
-    padding: 5px 11px;
-    color: var(--text);
-    font: inherit;
-    font-size: calc(var(--type-md) * var(--canvas-scale));
-    font-weight: var(--weight-strong);
-    background: var(--field);
-    border: 0;
-    border-radius: 8px;
-    cursor: pointer;
-  }
-  .continue:hover:not(:disabled) {
-    background: var(--hover);
-  }
-  .continue:disabled {
-    color: var(--faint);
-    cursor: default;
+    margin-top: var(--space-5);
   }
   @media (max-width: 760px) {
     .answer {

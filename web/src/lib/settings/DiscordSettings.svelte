@@ -1,6 +1,13 @@
 <script lang="ts">
   import SettingsEmpty from './SettingsEmpty.svelte';
   import SettingsPane from './SettingsPane.svelte';
+  import Badge from '../ui/parts/Badge.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Field from '../ui/parts/Field.svelte';
+  import Input from '../ui/parts/Input.svelte';
+  import Select from '../ui/parts/Select.svelte';
+  import Switch from '../ui/parts/Switch.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
   import {
     allowDiscordUser,
     ApiError,
@@ -311,7 +318,9 @@
 </script>
 
 <SettingsPane>
-  {#if problem}<div class="banner bad" role="alert">{problem}</div>{/if}
+  {#if problem}<div class="alert" role="alert">
+      <Icon name="circle-alert" />{problem}
+    </div>{/if}
 
   {#if !loaded}<p class="muted">Loading bots…</p>
   {:else if off}
@@ -329,18 +338,30 @@
             <strong>{bot.name}</strong>
             {#if bot.user}<span class="faint">@{bot.user.username}</span>{/if}
             <span class="state" data-state={bot.state}>
-              {stateLabel[bot.state]}
+              <Badge
+                dot
+                tone={bot.state === 'online'
+                  ? 'success'
+                  : bot.state === 'failed'
+                    ? 'danger'
+                    : bot.state === 'disabled'
+                      ? 'neutral'
+                      : 'warning'}
+              >
+                {stateLabel[bot.state]}
+              </Badge>
             </span>
-            <button
-              class="toggle"
-              class:enabled={bot.enabled}
-              aria-pressed={bot.enabled}
-              aria-label={`${bot.enabled ? 'Turn off' : 'Turn on'} ${bot.name}`}
-              disabled={writing(bot)}
-              onclick={() => toggle(bot)}
-            >
-              {bot.enabled ? 'on' : 'off'}
-            </button>
+            <span class="toggle">
+              <Switch
+                checked={bot.enabled}
+                aria-label={`${bot.enabled ? 'Turn off' : 'Turn on'} ${bot.name}`}
+                disabled={writing(bot)}
+                onclick={(event) => {
+                  event.preventDefault();
+                  toggle(bot);
+                }}
+              />
+            </span>
           </div>
           <p class="sub">
             in {sessionName(bot.session_id)} · {bot.channels} channel{bot.channels ===
@@ -354,11 +375,13 @@
               {bot.detail}
             </p>{/if}
           {#if bot.invite_url}<div class="inline">
-              <code class="grow url">{bot.invite_url}</code><button
+              <code class="grow url">{bot.invite_url}</code><Button
+                size="sm"
+                icon="copy"
                 onclick={() => copy(bot.invite_url!, bot.id)}
               >
                 {copied === bot.id ? 'copied' : 'copy invite'}
-              </button>
+              </Button>
             </div>{/if}
 
           {#if editing?.id === bot.id}
@@ -375,84 +398,118 @@
                 editing = null;
               }}
             >
-              <label>
-                <span>
-                  name{#if editing.conflicts.includes('name')}{' '}<em>
-                      (also changed elsewhere)
-                    </em>{/if}
-                </span><input bind:value={editing.name} maxlength="64" />
-              </label>
-              <label>
-                <span>
-                  your Discord user ID{#if editing.conflicts.includes('owner')}{' '}<em>
-                      (also changed elsewhere)
-                    </em>{/if}
-                </span><input
-                  bind:value={editing.owner}
-                  inputmode="numeric"
-                  spellcheck="false"
-                />
-              </label>
-              <label>
-                <span>
-                  new token <em>(leave empty to keep the current one)</em>
-                </span><input
-                  type="password"
-                  bind:value={editing.token}
-                  autocomplete="off"
-                  spellcheck="false"
-                />
-              </label>
+              <Field
+                label="name"
+                help={editing.conflicts.includes('name')
+                  ? 'also changed elsewhere'
+                  : ''}
+              >
+                {#snippet control({ id, describedby })}
+                  <Input
+                    {id}
+                    aria-describedby={describedby}
+                    bind:value={editing!.name}
+                    maxlength={64}
+                  />
+                {/snippet}
+              </Field>
+              <Field
+                label="your Discord user ID"
+                help={editing.conflicts.includes('owner')
+                  ? 'also changed elsewhere'
+                  : ''}
+              >
+                {#snippet control({ id, describedby })}
+                  <Input
+                    {id}
+                    aria-describedby={describedby}
+                    mono
+                    bind:value={editing!.owner}
+                    inputmode="numeric"
+                    spellcheck="false"
+                  />
+                {/snippet}
+              </Field>
+              <Field
+                label="new token"
+                help="leave empty to keep the current one"
+              >
+                {#snippet control({ id, describedby })}
+                  <Input
+                    {id}
+                    aria-describedby={describedby}
+                    type="password"
+                    bind:value={editing!.token}
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                {/snippet}
+              </Field>
               <div class="actions">
-                <button
-                  class="primary"
+                <Button
+                  variant="primary"
                   type="submit"
                   disabled={writing(bot) ||
                     !editing.name.trim() ||
                     !discordId(editing.owner)}
                 >
                   save
-                </button><button type="button" onclick={() => (editing = null)}>
+                </Button><Button
+                  variant="ghost"
+                  onclick={() => (editing = null)}
+                >
                   cancel
-                </button>
+                </Button>
               </div>
             </form>
           {:else if removing === bot.id}
             <div class="confirm" role="group" aria-label="Confirm deletion">
               <span>
                 delete {bot.name} and its channel and DM settings?
-              </span><button
-                class="danger"
+              </span><Button
+                variant="danger"
+                solid
+                size="sm"
                 disabled={writing(bot)}
                 onclick={() => remove(bot)}
               >
                 delete
-              </button><button onclick={() => (removing = null)}>keep</button>
+              </Button><Button
+                variant="ghost"
+                size="sm"
+                onclick={() => (removing = null)}
+              >
+                keep
+              </Button>
             </div>
           {:else}
             <div class="actions">
-              <button
+              <Button
+                size="sm"
                 onclick={() => expand(bot)}
                 aria-expanded={open === bot.id}
               >
                 {open === bot.id ? 'hide channels and DMs' : 'Channels and DMs'}
-              </button>
-              <button
+              </Button>
+              <Button
+                size="sm"
                 onclick={() => {
                   editing = openEdit(bot);
                   removing = null;
                 }}
               >
                 edit
-              </button>
-              <button
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
                 onclick={() => {
                   removing = bot.id;
                   editing = null;
                 }}
               >
                 delete
-              </button>
+              </Button>
             </div>
           {/if}
 
@@ -475,28 +532,30 @@
                         .sort((a, b) => a.position - b.position) as item (item.id)}
                         <li class:quiet={item.delivery === 'off'}>
                           <span class="channel">#{item.name}</span>
-                          <select
-                            aria-label={`How #${item.name} reaches the session`}
-                            value={item.delivery}
-                            disabled={busy === `channel:${bot.id}:${item.id}`}
-                            onchange={(event) =>
-                              channel(
-                                bot,
-                                guild,
-                                item,
-                                event.currentTarget.value as DiscordDelivery,
-                                item.mentions_only,
-                              )}
-                          >
-                            {#each deliveries as option (option.value)}<option
-                                value={option.value}
-                              >
-                                {option.label}
-                              </option>{/each}
-                          </select>
-                          <label class="switch">
-                            <input
-                              type="checkbox"
+                          <span class="delivery">
+                            <Select
+                              size="sm"
+                              aria-label={`How #${item.name} reaches the session`}
+                              value={item.delivery}
+                              disabled={busy === `channel:${bot.id}:${item.id}`}
+                              onchange={(event) =>
+                                channel(
+                                  bot,
+                                  guild,
+                                  item,
+                                  event.currentTarget.value as DiscordDelivery,
+                                  item.mentions_only,
+                                )}
+                            >
+                              {#each deliveries as option (option.value)}<option
+                                  value={option.value}
+                                >
+                                  {option.label}
+                                </option>{/each}
+                            </Select>
+                          </span>
+                          <label class="mentions">
+                            <Switch
                               checked={item.mentions_only}
                               disabled={item.delivery === 'off' ||
                                 busy === `channel:${bot.id}:${item.id}`}
@@ -538,7 +597,8 @@
                           <span class="faint">“{request.preview}”</span>
                         </span>
                         <span class="actions">
-                          <button
+                          <Button
+                            size="sm"
                             disabled={busy === `dm:${bot.id}`}
                             onclick={() =>
                               dm(bot, () =>
@@ -550,7 +610,9 @@
                               )}
                           >
                             allow
-                          </button><button
+                          </Button><Button
+                            variant="ghost"
+                            size="sm"
                             disabled={busy === `dm:${bot.id}`}
                             onclick={() =>
                               dm(bot, () =>
@@ -558,7 +620,7 @@
                               )}
                           >
                             dismiss
-                          </button>
+                          </Button>
                         </span>
                       </li>
                     {/each}
@@ -574,7 +636,9 @@
                             >
                               {` · ${person.user_id}`}
                             </span>{/if}
-                        </span><button
+                        </span><Button
+                          variant="ghost"
+                          size="sm"
                           disabled={busy === `dm:${bot.id}`}
                           onclick={() =>
                             dm(bot, () =>
@@ -582,7 +646,7 @@
                             )}
                         >
                           remove
-                        </button>
+                        </Button>
                       </li>
                     {/each}
                   </ul>
@@ -602,27 +666,34 @@
                     });
                   }}
                 >
-                  <label class="grow">
-                    <span>allow someone by user ID</span><input
-                      bind:value={adding.user}
-                      inputmode="numeric"
-                      spellcheck="false"
-                      placeholder="e.g. 123456789012345678"
-                    />
-                  </label>
-                  <label class="grow">
-                    <span>name <em>(optional)</em></span><input
-                      bind:value={adding.name}
-                      maxlength="64"
-                    />
-                  </label>
-                  <button
+                  <div class="grow">
+                    <Field label="allow someone by user ID">
+                      {#snippet control({ id })}
+                        <Input
+                          {id}
+                          mono
+                          bind:value={adding.user}
+                          inputmode="numeric"
+                          spellcheck="false"
+                          placeholder="e.g. 123456789012345678"
+                        />
+                      {/snippet}
+                    </Field>
+                  </div>
+                  <div class="grow">
+                    <Field label="name (optional)">
+                      {#snippet control({ id })}
+                        <Input {id} bind:value={adding.name} maxlength={64} />
+                      {/snippet}
+                    </Field>
+                  </div>
+                  <Button
                     type="submit"
                     disabled={!discordId(adding.user) ||
                       busy === `dm:${bot.id}`}
                   >
                     allow
-                  </button>
+                  </Button>
                 </form>
               {/if}
             </div>
@@ -635,66 +706,83 @@
 
     {#if creating}
       <form
-        class="card grid"
+        class="grid new"
         aria-label="New bot"
         onsubmit={(event) => {
           event.preventDefault();
           create();
         }}
       >
-        <label>
-          <span>name</span><input
-            bind:value={creating.name}
-            maxlength="64"
-            placeholder="e.g. albedo"
-          />
-        </label>
-        <label>
-          <span>session it belongs to <em>(one bot per session)</em></span>
-          <select bind:value={creating.session}>
-            {#each free as session (session.id)}<option value={session.id}>
-                {session.name || session.id.slice(0, 8)}
-              </option>{/each}
-          </select>
-        </label>
-        <label>
-          <span>bot token</span><input
-            type="password"
-            bind:value={creating.token}
-            autocomplete="off"
-            spellcheck="false"
-          />
-        </label>
-        <label>
-          <span>
-            your Discord user ID <em>
-              (Developer Mode, then right-click yourself → Copy User ID)
-            </em>
-          </span><input
-            bind:value={creating.owner}
-            inputmode="numeric"
-            spellcheck="false"
-          />
-        </label>
+        <Field label="name">
+          {#snippet control({ id })}
+            <Input
+              {id}
+              bind:value={creating!.name}
+              maxlength={64}
+              placeholder="e.g. albedo"
+            />
+          {/snippet}
+        </Field>
+        <Field label="session it belongs to" help="one bot per session">
+          {#snippet control({ id, describedby })}
+            <Select
+              {id}
+              aria-describedby={describedby}
+              bind:value={creating!.session}
+            >
+              {#each free as session (session.id)}<option value={session.id}>
+                  {session.name || session.id.slice(0, 8)}
+                </option>{/each}
+            </Select>
+          {/snippet}
+        </Field>
+        <Field label="bot token">
+          {#snippet control({ id })}
+            <Input
+              {id}
+              type="password"
+              bind:value={creating!.token}
+              autocomplete="off"
+              spellcheck="false"
+            />
+          {/snippet}
+        </Field>
+        <Field
+          label="your Discord user ID"
+          help="Developer Mode, then right-click yourself → Copy User ID"
+        >
+          {#snippet control({ id, describedby })}
+            <Input
+              {id}
+              aria-describedby={describedby}
+              mono
+              bind:value={creating!.owner}
+              inputmode="numeric"
+              spellcheck="false"
+            />
+          {/snippet}
+        </Field>
         <div class="actions">
-          <button
-            class="primary"
+          <Button
+            variant="primary"
             type="submit"
+            busy={busy === 'new'}
             disabled={busy === 'new' ||
               !creating.name.trim() ||
               !creating.session ||
               !creating.token.trim() ||
               !discordId(creating.owner)}
           >
-            {busy === 'new' ? 'adding…' : 'add bot'}
-          </button><button type="button" onclick={() => (creating = null)}>
+            add bot
+          </Button><Button variant="ghost" onclick={() => (creating = null)}>
             cancel
-          </button>
+          </Button>
         </div>
       </form>
     {:else}
       <div class="actions">
-        <button
+        <Button
+          icon="plus"
           onclick={() => {
             creating = {
               name: '',
@@ -707,7 +795,7 @@
           disabled={!free.length}
         >
           new bot
-        </button>{#if !free.length && sessions.length}<span class="sub">
+        </Button>{#if !free.length && sessions.length}<span class="sub">
             Every session already has a bot.
           </span>{/if}
       </div>
@@ -725,58 +813,38 @@
     line-height: 1.5;
   }
   h4 {
-    color: var(--muted);
-    font-size: calc(var(--type-2xs) * var(--ui-scale));
-    font-weight: var(--weight-strong);
-    margin-top: 4px;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-medium);
   }
   .cards {
-    list-style: none;
-    margin: 0;
-    padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--space-5);
+    max-width: 520px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
   }
   .card {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding: 12px 14px;
-    border: 1px solid var(--selected);
-    border-radius: 8px;
-    background: var(--surface);
+    gap: var(--space-4);
     min-width: 0;
+    padding: var(--space-6);
     overflow-wrap: anywhere;
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--rise);
   }
   .head {
     display: flex;
-    align-items: center;
     flex-wrap: wrap;
-    gap: 6px 8px;
+    align-items: center;
+    gap: var(--space-3) var(--space-4);
   }
   .toggle {
-    margin-left: auto;
-    min-width: 42px;
-    justify-content: center;
-  }
-  .toggle.enabled {
-    color: var(--accent);
-    background: var(--open-tint);
-    border-color: transparent;
-  }
-  .state {
-    padding: 1px 7px;
-    border-radius: 999px;
-    background: var(--field);
-    color: var(--muted);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
-  }
-  .state[data-state='online'] {
-    color: var(--added);
-  }
-  .state[data-state='failed'] {
-    color: var(--danger);
+    display: inline-flex;
+    margin-inline-start: auto;
   }
   .sub {
     color: var(--muted);
@@ -789,24 +857,24 @@
     color: var(--danger);
   }
   code {
-    font-family: var(--mono, ui-monospace, monospace);
+    padding: 4px 8px;
+    font-family: var(--mono);
     font-size: calc(var(--type-xs) * var(--ui-scale));
-    background: var(--field);
-    border-radius: 5px;
-    padding: 6px 8px;
     overflow-wrap: anywhere;
+    background: var(--well);
+    border-radius: var(--r-sm);
   }
   .actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-3);
   }
   .inline {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-end;
-    gap: 8px;
+    gap: var(--space-4);
   }
   .grow {
     flex: 1 1 200px;
@@ -814,42 +882,52 @@
   }
   .grid {
     display: grid;
-    gap: 10px;
+    gap: 22px;
+    max-width: 320px;
+  }
+  .grid > .actions {
+    gap: var(--space-4);
   }
   .detail {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding-top: 8px;
-    border-top: 1px solid var(--selected);
+    gap: var(--space-4);
+    padding-top: var(--space-5);
+    border-top: 1px solid var(--line);
+  }
+  .detail h4:not(:first-child) {
+    margin-top: var(--space-4);
   }
   .guild {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: var(--space-3);
   }
   .guild-name {
     font-weight: var(--weight-strong);
   }
   .channels,
   .people {
-    list-style: none;
-    margin: 0;
-    padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
   }
   .channels li,
   .people li {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px 10px;
+    gap: var(--space-3) var(--space-5);
   }
   .channel {
     flex: 1 1 140px;
     min-width: 0;
+  }
+  .delivery {
+    width: 11em;
   }
   .quiet .channel {
     color: var(--faint);
@@ -857,86 +935,31 @@
   .people li {
     justify-content: space-between;
   }
-  button,
-  input,
-  select {
-    font: inherit;
-    color: var(--text);
-    background: var(--field);
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-    padding: 5px 10px;
-    min-width: 0;
-  }
-  button {
-    cursor: pointer;
+  .mentions {
     display: inline-flex;
     align-items: center;
-  }
-  button:disabled,
-  input:disabled,
-  select:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  button:focus-visible,
-  input:focus-visible,
-  select:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .primary {
-    background: var(--accent);
-    color: var(--surface);
-    border-color: var(--accent);
-  }
-  .danger {
-    color: var(--danger);
-    border-color: var(--danger);
-  }
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 0;
-  }
-  label > span {
+    gap: var(--space-3);
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
-  }
-  label em {
-    color: var(--faint);
-    font-style: normal;
-  }
-  .switch {
-    flex-direction: row;
-    align-items: center;
-    gap: 6px;
-    color: var(--muted);
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-  }
-  .switch input {
-    padding: 0;
+    cursor: pointer;
   }
   .confirm {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-3);
     color: var(--muted);
   }
-  .banner {
-    padding: 12px;
-    border: 1px solid var(--selected);
-    border-radius: 8px;
+  .alert {
+    display: flex;
+    gap: var(--space-5);
+    padding: 10px 12px;
+    background: var(--danger-soft);
+    border-radius: var(--r-lg);
   }
-  .bad {
-    border-color: var(--danger);
-  }
-  @media (max-width: 760px) {
-    input,
-    select {
-      font-size: max(16px, calc(var(--type-md) * var(--ui-scale, 1)));
-    }
+  .alert > :global(.icon) {
+    flex: none;
+    margin-top: 1px;
+    color: var(--danger);
   }
 </style>

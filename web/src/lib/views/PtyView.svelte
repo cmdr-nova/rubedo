@@ -8,12 +8,15 @@
   import { windowBoard } from '../board/boards.svelte';
   import { PtyClient, type TerminalReady } from '../runtime/terminals.svelte';
   import { prefs } from '../ui/prefs.svelte';
+  import { fontStack } from '../ui/foundation/fonts';
   import { option } from '../ui/keys';
   import {
     MINIMUM_CONTRAST,
     terminalColors,
     toHex,
   } from '../runtime/terminal-theme';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Button from '../ui/parts/Button.svelte';
 
   let {
     terminalId,
@@ -33,6 +36,15 @@
   } = $props();
 
   const FONT_SIZE = 13;
+  // The system's monospace, not the app's Paper Mono: prompts draw powerline,
+  // nerd-font and braille glyphs that Paper Mono lacks.
+  const TERMINAL_FONTS =
+    'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+  /** How long the terminal waits for its font before opening without it. */
+  const FONT_WAIT = 1000;
+  const fontFamily = $derived(
+    fontStack(prefs.fonts.code, TERMINAL_FONTS) ?? TERMINAL_FONTS,
+  );
   /** How long the zoom holds still before the text is drawn at it. */
   const SETTLE = 150;
 
@@ -120,7 +132,7 @@
       '--well',
       '--text',
       '--accent',
-      '--added',
+      '--success',
       '--danger',
     ]);
     if (!background) return undefined;
@@ -138,7 +150,21 @@
     if (!term || !container) return;
     const theme = resolveTheme();
     if (theme) term.options.theme = theme;
-    if (prefs.fonts.code) term.options.fontFamily = prefs.fonts.code;
+  }
+
+  /** Loads the faces the terminal draws with, so xterm measures its cell with them and not a fallback. */
+  function loadFonts(): Promise<unknown> {
+    return document.fonts
+      .load(`${FONT_SIZE * drawn}px ${fontFamily}`)
+      .catch(() => undefined);
+  }
+
+  /** Measures the cell again with the faces loaded now; xterm measures only when the family changes. */
+  function remeasure() {
+    if (!term) return;
+    term.options.fontFamily = `${fontFamily}, monospace`;
+    term.options.fontFamily = fontFamily;
+    fitTerminal();
   }
 
   function fitTerminal() {
@@ -195,9 +221,7 @@
       cursorBlink: prefs.blinkCursor,
       cursorStyle: 'bar',
       cursorWidth: 2,
-      fontFamily:
-        prefs.fonts.code ||
-        'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+      fontFamily,
       fontSize: FONT_SIZE * drawn,
       lineHeight: 1.35,
       allowTransparency: true,
@@ -212,9 +236,20 @@
     terminal.loadAddon(fit);
     terminal.loadAddon(new WebLinksAddon());
 
-    terminal.open(container);
-    drawWithWebgl(terminal);
-    applyTheme();
+    // Opened once its font has loaded (or FONT_WAIT has passed), so the
+    // first cell measure is the font's own and nothing reflows after.
+    const host = container;
+    let gone = false;
+    const opened = Promise.race([
+      loadFonts(),
+      new Promise((done) => setTimeout(done, FONT_WAIT)),
+    ]).then(() => {
+      if (gone) return false;
+      terminal.open(host);
+      drawWithWebgl(terminal);
+      applyTheme();
+      return true;
+    });
 
     // The shell gets every key, Esc and Tab too, so the app's keys need one
     // way out: ⌥Esc leaves the focus to the board, the window still selected.
@@ -255,11 +290,17 @@
     });
 
     // After the first fit, so the shell starts at the size it is shown at.
-    requestAnimationFrame(() => {
-      fitTerminal();
-      client?.connect();
-      terminal.focus();
+    void opened.then((open) => {
+      if (!open) return;
+      requestAnimationFrame(() => {
+        fitTerminal();
+        client?.connect();
+        terminal.focus();
+      });
     });
+    // A face that loads later (a bold one, or one another view asked for)
+    // can change the cell: measure again.
+    document.fonts.addEventListener('loadingdone', remeasure);
 
     const observer = new ResizeObserver(() => {
       requestAnimationFrame(fitTerminal);
@@ -267,6 +308,8 @@
     observer.observe(container);
 
     return () => {
+      gone = true;
+      document.fonts.removeEventListener('loadingdone', remeasure);
       observer.disconnect();
       client?.dispose();
       terminal.dispose();
@@ -296,10 +339,19 @@
     fitTerminal();
   });
 
+  // A family added through the picker lands in sources once its faces are
+  // registered, already loaded, so no 'loadingdone' follows: measure then too.
+  $effect(() => {
+    const family = fontFamily;
+    void prefs.fonts.sources;
+    if (!term) return;
+    term.options.fontFamily = family;
+    void loadFonts().then(remeasure);
+  });
+
   // Follow theme changes
   $effect(() => {
     prefs.resolved;
-    prefs.fonts.code;
     JSON.stringify(prefs.palettes[prefs.resolved]);
     // After the client's own variables have changed, which applyTheme reads.
     const frame = requestAnimationFrame(applyTheme);
@@ -321,18 +373,20 @@
   </div>
 
   {#if error}
-    <div class="error-banner">
-      <span><span aria-hidden="true">(｡•︿•｡)</span> {error}</span>
-      <button class="retry-btn" onclick={reconnect}>retry</button>
+    <div class="banner error-banner" role="alert">
+      <Icon name="circle-alert" />
+      <span class="body">{error}</span>
+      <Button variant="primary" size="sm" onclick={reconnect}>retry</Button>
     </div>
   {/if}
 
   {#if !running && exitCode !== null}
-    <div class="exit-banner">
-      <span>
-        <span aria-hidden="true">(・_・ )</span> process exited (code {exitCode})
-      </span>
-      <button class="restart-btn" onclick={restart}>restart shell</button>
+    <div class="banner exit-banner" role="status">
+      <Icon name="info" />
+      <span class="body">process exited (code {exitCode})</span>
+      <Button variant="primary" size="sm" onclick={restart}>
+        restart shell
+      </Button>
     </div>
   {/if}
 
@@ -340,23 +394,32 @@
     <span class="dims">{cols} × {rows}</span>
     <div class="actions">
       <span class="leave">{option('esc')} leave</span>
-      <button
-        class="action-btn"
+      <Button
+        variant="ghost"
+        size="sm"
+        class="mono"
         title="Send Ctrl+C to running process"
         onclick={interrupt}
       >
         ^C
-      </button>
-      <button class="action-btn" title="Clear terminal screen" onclick={clear}>
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        title="Clear terminal screen"
+        onclick={clear}
+      >
         clear
-      </button>
-      <button
-        class="action-btn"
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        icon="refresh-cw"
         title="Restart shell session"
         onclick={restart}
       >
         restart
-      </button>
+      </Button>
     </div>
   </footer>
 </div>
@@ -372,7 +435,7 @@
     height: 100%;
     background: var(--well);
     overflow: hidden;
-    border-radius: 0 0 14px 14px;
+    border-radius: 0 0 var(--r-xl) var(--r-xl);
   }
 
   .terminal-container {
@@ -398,68 +461,53 @@
     image-rendering: pixelated;
   }
 
-  :global(.terminal-container .xterm) {
+  .terminal-container :global(.xterm) {
     position: absolute;
     inset: 0;
     padding: calc(8px * var(--zoom)) calc(12px * var(--zoom));
   }
 
-  :global(.pty-view .xterm .xterm-viewport) {
+  .pty-view :global(.xterm .xterm-viewport) {
     background-color: transparent !important;
     scrollbar-width: thin;
     overscroll-behavior: contain;
   }
 
-  :global(.pty-view .xterm .xterm-screen) {
+  .pty-view :global(.xterm .xterm-screen) {
     /* crisp text rendering */
     -webkit-font-smoothing: subpixel-antialiased;
   }
 
-  .error-banner,
-  .exit-banner {
+  /* What happened to the shell, floating over its screen as the artifact's toast. */
+  .banner {
     position: absolute;
-    top: 10px;
-    right: 14px;
+    top: var(--space-5);
+    right: var(--space-5);
     z-index: 20;
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 6px 12px;
+    gap: var(--space-5);
+    max-width: calc(100% - 2 * var(--space-5));
+    padding: var(--space-5);
+    color: var(--text);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    box-shadow: var(--shadow);
-    animation: fadeIn 150ms ease-out;
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--float);
+    animation: banner-in var(--dur-base) var(--ease-out);
   }
 
-  .error-banner {
-    color: var(--danger);
-    border-color: color-mix(in oklab, var(--danger) 30%, transparent);
-  }
-
-  .exit-banner {
+  .banner > :global(.icon) {
     color: var(--muted);
   }
 
-  .restart-btn,
-  .retry-btn {
-    height: 22px;
-    padding: 0 8px;
-    font: inherit;
-    font-size: calc(var(--type-xs) * var(--canvas-scale));
-    font-weight: var(--weight-strong);
-    color: var(--surface);
-    background: var(--accent);
-    border: 0;
-    border-radius: 5px;
-    cursor: pointer;
-    transition: opacity 120ms ease;
+  .error-banner > :global(.icon) {
+    color: var(--danger);
   }
 
-  .restart-btn:hover,
-  .retry-btn:hover {
-    opacity: 0.9;
+  .banner .body {
+    flex: 1;
+    min-width: 0;
   }
 
   .terminal-bar {
@@ -467,65 +515,54 @@
     flex: none;
     align-items: center;
     justify-content: space-between;
-    height: 28px;
-    padding: 0 12px;
-    background: var(--title-bar);
-    border-top: 1px solid color-mix(in oklab, var(--border) 40%, transparent);
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    height: var(--h-md);
+    padding: 0 var(--space-6);
     color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    background: var(--surface);
+    border-top: 1px solid var(--line);
     user-select: none;
   }
 
   .dims {
     font-variant-numeric: tabular-nums;
-    opacity: 0.75;
   }
 
   .actions {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-1);
+  }
+
+  .actions > :global(.btn:last-child) {
+    margin-inline-end: calc(-1 * var(--inset));
+  }
+
+  .actions :global(.mono) {
+    font-family: var(--mono);
   }
 
   .leave {
-    margin-right: 4px;
-    font-family: var(--mono);
+    margin-right: var(--space-4);
     font-size: calc(var(--type-xs) * var(--canvas-scale));
-    opacity: 0.75;
   }
 
-  .action-btn {
-    height: 20px;
-    padding: 0 6px;
-    font: inherit;
-    font-size: calc(var(--type-xs) * var(--canvas-scale));
-    font-family: var(--mono);
-    color: var(--muted);
-    background: none;
-    border: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
-    border-radius: 4px;
-    cursor: pointer;
-    transition: all 120ms ease;
-  }
-
-  .action-btn:hover {
-    color: var(--text);
-    background: var(--hover);
-    border-color: var(--border);
-  }
-
-  .action-btn:active {
-    transform: scale(0.96);
-  }
-
-  @keyframes fadeIn {
+  @keyframes banner-in {
     from {
       opacity: 0;
       transform: translateY(-4px);
     }
-    to {
-      opacity: 1;
-      transform: translateY(0);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .banner {
+      animation-name: fade-in;
+    }
+  }
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
     }
   }
 </style>

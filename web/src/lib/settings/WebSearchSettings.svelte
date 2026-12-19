@@ -1,6 +1,9 @@
 <script lang="ts">
   import SettingsEmpty from './SettingsEmpty.svelte';
   import SettingsPane from './SettingsPane.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Switch from '../ui/parts/Switch.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
   import { tick } from 'svelte';
   import { cubicOut } from 'svelte/easing';
   import {
@@ -145,7 +148,9 @@
 </script>
 
 <SettingsPane>
-  {#if problem}<div class="banner bad" role="alert">{problem}</div>{/if}
+  {#if problem}<div class="alert" role="alert">
+      <Icon name="circle-alert" />{problem}
+    </div>{/if}
   {#if !loaded}<p class="muted">Loading providers…</p>
   {:else if off}
     <SettingsEmpty
@@ -162,8 +167,9 @@
       onclick={onopen && (() => onopen('extensions'))}
     />
   {:else}
-    {#if !firstOn}<div class="banner bad" role="status">
-        Every provider is off, so web searches fail until one is turned on.
+    {#if !firstOn}<div class="alert" data-tone="warning" role="status">
+        <Icon name="triangle-alert" />Every provider is off, so web searches
+        fail until one is turned on.
       </div>{/if}
     <ol
       class="providers"
@@ -185,40 +191,42 @@
             <strong title={provider.name}>{provider.label}</strong>
           </div>
           <div class="moves">
-            <button
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="arrow-up"
               data-control="up"
-              aria-label={`Move ${provider.label} up`}
+              label={`Move ${provider.label} up`}
               title="Move up (Alt+↑)"
               disabled={index === 0}
               onclick={() => change(provider.name, 'up', 'up')}
-            >
-              ↑
-            </button>
-            <button
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="arrow-down"
               data-control="down"
-              aria-label={`Move ${provider.label} down`}
+              label={`Move ${provider.label} down`}
               title="Move down (Alt+↓)"
               disabled={index === providers.length - 1}
               onclick={() => change(provider.name, 'down', 'down')}
-            >
-              ↓
-            </button>
+            />
           </div>
-          <button
+          <Switch
             data-control="toggle"
-            class="toggle"
-            class:enabled={provider.enabled}
-            aria-pressed={provider.enabled}
+            checked={provider.enabled}
             aria-label={`${provider.enabled ? 'Turn off' : 'Turn on'} ${provider.label}`}
-            onclick={() => change(provider.name, 'toggle')}
-          >
-            {provider.enabled ? 'on' : 'off'}
-          </button>
+            onclick={(event) => {
+              event.preventDefault();
+              change(provider.name, 'toggle');
+            }}
+          />
         </li>
       {/each}
     </ol>
     <p class="hint">
-      Use Alt+↑ or Alt+↓ to reorder. Choose search models in {#if onopen}<button
+      Use <kbd>Alt</kbd>+<kbd>↑</kbd> or <kbd>Alt</kbd>+<kbd>↓</kbd> to reorder.
+      Choose search models in {#if onopen}<button
           class="link"
           onclick={() => onopen('configuration')}
         >
@@ -236,104 +244,101 @@
     color: var(--muted);
     line-height: 1.5;
   }
-  button {
-    font: inherit;
-    color: var(--text);
-    background: var(--field);
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-    padding: 6px 10px;
-    cursor: pointer;
+  .alert {
+    display: flex;
+    gap: var(--space-5);
+    padding: 10px 12px;
+    background: var(--danger-soft);
+    border-radius: var(--r-lg);
   }
-  button:disabled {
-    opacity: 0.35;
-    cursor: default;
+  .alert > :global(.icon) {
+    flex: none;
+    margin-top: 1px;
+    color: var(--danger);
   }
-  button:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+  .alert[data-tone='warning'] {
+    background: var(--warning-soft);
   }
-  .banner {
-    padding: 12px;
-    border: 1px solid var(--selected);
-    border-radius: 8px;
+  .alert[data-tone='warning'] > :global(.icon) {
+    color: var(--warning);
   }
-  .bad {
-    border-color: var(--danger);
-  }
+  /* The order is one lifted card of rows split by rules. */
   .providers {
-    list-style: none;
-    margin: 0;
-    padding: 0;
     display: flex;
     flex-direction: column;
-    border: 1px solid var(--selected);
-    border-radius: 10px;
+    max-width: 520px;
+    margin: 0;
+    padding: var(--space-3) var(--space-6);
+    list-style: none;
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--rise);
   }
   li {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 12px 14px;
+    gap: var(--space-5);
     min-width: 0;
+    padding: 10px 0;
   }
   li + li {
-    border-top: 1px solid var(--selected);
+    border-top: 1px solid var(--line);
   }
   .rank {
-    flex: none;
     display: grid;
+    flex: none;
     place-items: center;
-    width: 26px;
-    height: 26px;
+    width: var(--h-sm);
+    height: var(--h-sm);
     color: var(--muted);
-    font-weight: var(--weight-strong);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
+    background: var(--field);
+    border-radius: var(--r-full);
+  }
+  li.off .rank {
+    color: var(--faint);
+    background: none;
   }
   .who {
-    flex: 1;
     display: flex;
+    flex: 1;
     flex-direction: column;
     gap: 3px;
     min-width: 0;
+  }
+  strong {
+    font-weight: var(--weight-medium);
   }
   li.off strong {
     color: var(--muted);
   }
   .moves {
     display: flex;
-    gap: 4px;
-  }
-  .moves button {
-    width: 30px;
-    padding: 5px 0;
-    line-height: 1;
-  }
-  .toggle {
-    min-width: 42px;
-  }
-  .toggle.enabled {
-    color: var(--accent);
-    background: var(--open-tint);
-    border-color: transparent;
+    gap: var(--space-1);
   }
   .hint {
-    color: var(--faint);
+    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
     line-height: 1.5;
   }
   .link {
     padding: 0;
-    border: 0;
-    background: none;
     color: var(--accent);
+    font: inherit;
     text-decoration: underline;
+    text-decoration-color: color-mix(in oklab, var(--accent) 40%, transparent);
     text-underline-offset: 2px;
+    background: none;
+    border: 0;
+    cursor: pointer;
   }
   @container settings (max-width: 520px) {
+    .providers {
+      padding-inline: var(--space-5);
+    }
     li {
-      gap: 8px;
-      padding: 10px;
+      gap: var(--space-4);
     }
   }
 </style>

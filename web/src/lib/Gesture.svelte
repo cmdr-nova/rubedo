@@ -44,7 +44,7 @@
   svg {
     fill: none;
     stroke: currentColor;
-    stroke-width: 2;
+    stroke-width: var(--stroke);
     stroke-linecap: round;
     stroke-linejoin: round;
   }

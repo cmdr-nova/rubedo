@@ -3,6 +3,7 @@
   import { prefs } from '../ui/prefs.svelte';
   import { notifications } from '../sessions/notifications.svelte';
   import NameField from './NameField.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
   import TileView from './TileView.svelte';
   import { tileTitle } from './title';
   import { windows, type Tabs } from './tree';
@@ -106,14 +107,7 @@
             title="close"
             onclick={() => board.remove(window)}
           >
-            <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true">
-              <path
-                d="m4.5 4.5 7 7M11.5 4.5l-7 7"
-                stroke="currentColor"
-                stroke-width="1.7"
-                stroke-linecap="round"
-              />
-            </svg>
+            <Icon name="x" size={12} />
           </button>
         {/if}
       </span>
@@ -145,8 +139,8 @@
     min-height: 0;
     overflow: hidden;
     background: var(--well);
-    border-radius: 14px;
-    box-shadow: 0 0 0 1px color-mix(in oklab, var(--text) 7%, transparent);
+    border-radius: var(--r-xl);
+    box-shadow: 0 0 0 1px var(--line);
   }
   .strip {
     display: flex;
@@ -164,10 +158,10 @@
     min-width: 112px;
     max-width: 220px;
     color: var(--muted);
-    border-radius: 9px 9px 0 0;
+    border-radius: var(--r-md) var(--r-md) 0 0;
     transition:
-      color 120ms ease,
-      background-color 120ms ease;
+      color var(--dur-quick) ease,
+      background-color var(--dur-quick) ease;
   }
   .tab:hover {
     color: var(--text);
@@ -188,7 +182,13 @@
     font-size: calc(var(--type-sm) * var(--ui-scale));
     background: none;
     border: 0;
+    border-radius: inherit;
     cursor: pointer;
+  }
+  .tab > button[role='tab']:focus-visible,
+  .drop:focus-visible {
+    outline: var(--ring);
+    outline-offset: -2px;
   }
   .name {
     overflow: hidden;
@@ -201,15 +201,15 @@
     place-items: center;
     width: 20px;
     height: 20px;
-    margin-right: 6px;
+    margin-right: var(--space-2);
     padding: 0;
     color: var(--faint);
     background: none;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-xs);
     cursor: pointer;
     opacity: 0;
-    transition: opacity 120ms ease;
+    transition: opacity var(--dur-quick) ease;
   }
   .tab:hover .drop,
   .tab.active .drop,
@@ -226,7 +226,7 @@
   }
   .slim .tab {
     min-width: 88px;
-    border-radius: 7px 7px 0 0;
+    border-radius: var(--r-sm) var(--r-sm) 0 0;
   }
   .slim .tab > button[role='tab'] {
     height: 22px;

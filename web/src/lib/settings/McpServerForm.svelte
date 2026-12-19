@@ -12,6 +12,14 @@
     type SourceRow,
   } from './mcp';
   import type { McpServer } from './mcp';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Checkbox from '../ui/parts/Checkbox.svelte';
+  import Field from '../ui/parts/Field.svelte';
+  import Input from '../ui/parts/Input.svelte';
+  import InputGroup from '../ui/parts/InputGroup.svelte';
+  import Segmented from '../ui/parts/Segmented.svelte';
+  import Select from '../ui/parts/Select.svelte';
 
   // Add or edit one MCP server. The daemon probes a validated save, which
   // can take up to the startup timeout, so the button says so while it runs;
@@ -34,7 +42,7 @@
   // What the form opened with: unsaved typing is anything that differs.
   const initial = JSON.stringify(draft);
   let tried = $state(false);
-  let address = $state<HTMLInputElement | null>(null);
+  let address = $state<HTMLInputElement>();
 
   const owner = $derived(mode === 'add' ? ADDING : (server?.name ?? ''));
   const others = $derived(
@@ -146,9 +154,9 @@
 </script>
 
 {#snippet issue(key: keyof Draft)}
-  {#if shown(key)}<span class="error" id={at(`${key}-error`)}>
-      {shown(key)}
-    </span>{/if}
+  {#if shown(key)}<p class="error" id={at(`${key}-error`)}>
+      <Icon name="circle-alert" />{shown(key)}
+    </p>{/if}
 {/snippet}
 
 {#snippet sourceRows(rows: SourceRow[], kind: 'header' | 'variable')}
@@ -163,7 +171,8 @@
       </div>
       {#each rows as row, index (index)}
         <div class="tr">
-          <input
+          <Input
+            size="sm"
             bind:value={row.name}
             placeholder={kind === 'header' ? 'X-Api-Key' : 'API_TOKEN'}
             autocomplete="off"
@@ -183,7 +192,8 @@
               </button>
             </span>
           {:else if row.kept === 'secret'}
-            <input
+            <Input
+              size="sm"
               type="password"
               bind:value={row.value}
               placeholder="secret value"
@@ -191,8 +201,9 @@
               aria-label="{kind} secret value"
             />
           {:else if row.kept === 'env'}
-            <input
-              class="mono"
+            <Input
+              size="sm"
+              mono
               bind:value={row.value}
               placeholder="ENV_VAR_NAME"
               autocomplete="off"
@@ -200,14 +211,16 @@
               aria-label="{kind} value from environment variable"
             />
           {:else}
-            <input
+            <Input
+              size="sm"
               bind:value={row.value}
               placeholder="value"
               autocomplete="off"
               aria-label="{kind} value"
             />
           {/if}
-          <select
+          <Select
+            size="sm"
             bind:value={row.kept}
             onchange={() => rekept(row)}
             aria-label="{kind} kept as"
@@ -215,19 +228,18 @@
             <option value="secret">secret</option>
             <option value="env">env var</option>
             <option value="plain">plain</option>
-          </select>
-          <button
-            type="button"
-            class="icon"
-            aria-label="Remove {kind} {row.name || index + 1}"
+          </Select>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon="x"
+            label="Remove {kind} {row.name || index + 1}"
             onclick={() =>
               removeRow(
                 kind === 'header' ? draft.headers : draft.environment,
                 index,
               )}
-          >
-            ✕
-          </button>
+          />
         </div>
       {/each}
     </div>
@@ -252,229 +264,146 @@
 
   <div class="fields">
     {#if mode === 'add'}
-      <div class="field">
+      <div class="group">
         <span class="label" id={at('transport')}>connects by</span>
-        <div class="control">
-          <div
-            class="segmented"
-            role="radiogroup"
-            aria-labelledby={at('transport')}
-          >
-            <label>
-              <input
-                type="radio"
-                name="{uid}-transport"
-                value="http"
-                bind:group={draft.transport}
-              />
-              <span>http address</span>
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="{uid}-transport"
-                value="stdio"
-                bind:group={draft.transport}
-              />
-              <span>stdio command</span>
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="{uid}-transport"
-                value="socket"
-                bind:group={draft.transport}
-              />
-              <span>unix socket</span>
-            </label>
-          </div>
-        </div>
+        <Segmented
+          label="connects by"
+          options={[
+            { value: 'http', label: 'http address' },
+            { value: 'stdio', label: 'stdio command' },
+            { value: 'socket', label: 'unix socket' },
+          ]}
+          bind:value={draft.transport}
+        />
       </div>
     {/if}
 
     {#if draft.transport === 'http'}
-      <div class="field">
-        <label class="label" for={at('url')}>address</label>
-        <div class="control">
-          <input
-            id={at('url')}
-            bind:this={address}
+      <Field label="address" error={shown('url')}>
+        {#snippet control({ id, describedby, invalid })}<Input
+            {id}
+            aria-describedby={describedby}
+            aria-invalid={invalid}
+            bind:element={address}
             bind:value={draft.url}
             placeholder="https://mcp.example.com/mcp"
             autocomplete="off"
             spellcheck="false"
-            aria-invalid={!!shown('url')}
-            aria-describedby={shown('url') ? at('url-error') : undefined}
-          />
-          {@render issue('url')}
-        </div>
-      </div>
+          />{/snippet}
+      </Field>
     {:else if draft.transport === 'stdio'}
-      <div class="field">
-        <label class="label" for={at('command')}>command</label>
-        <div class="control">
-          <input
-            id={at('command')}
-            class="mono"
+      <Field
+        label="command"
+        help="Split like a shell, but no shell runs it. A bare name is looked up on the daemon's PATH."
+        error={shown('command')}
+      >
+        {#snippet control({ id, describedby, invalid })}<Input
+            {id}
+            aria-describedby={describedby}
+            aria-invalid={invalid}
+            mono
             bind:value={draft.command}
             placeholder="npx -y @modelcontextprotocol/server-filesystem /path"
             autocomplete="off"
             spellcheck="false"
-            aria-invalid={!!shown('command')}
-            aria-describedby="{at('command-hint')} {shown('command')
-              ? at('command-error')
-              : ''}"
-          />
-          <span class="hint" id={at('command-hint')}>
-            Split like a shell, but no shell runs it. A bare name is looked up
-            on the daemon's PATH.
-          </span>
-          {@render issue('command')}
-        </div>
-      </div>
-      <div class="field">
-        <label class="label" for={at('cwd')}>runs in <em>optional</em></label>
-        <div class="control">
-          <input
-            id={at('cwd')}
-            class="mono"
+          />{/snippet}
+      </Field>
+      <Field label="runs in" help="Optional." error={shown('cwd')}>
+        {#snippet control({ id, describedby, invalid })}<Input
+            {id}
+            aria-describedby={describedby}
+            aria-invalid={invalid}
+            mono
             bind:value={draft.cwd}
             placeholder="the session's workspace"
             autocomplete="off"
             spellcheck="false"
-            aria-invalid={!!shown('cwd')}
-          />
-          {@render issue('cwd')}
-        </div>
-      </div>
+          />{/snippet}
+      </Field>
     {:else}
-      <div class="field">
-        <label class="label" for={at('socket')}>socket path</label>
-        <div class="control">
-          <input
-            id={at('socket')}
-            class="mono"
+      <Field
+        label="socket path"
+        help="An absolute unix socket path, under 104 bytes."
+        error={shown('socket')}
+      >
+        {#snippet control({ id, describedby, invalid })}<Input
+            {id}
+            aria-describedby={describedby}
+            aria-invalid={invalid}
+            mono
             bind:value={draft.socket}
             placeholder="/tmp/mcp.sock"
             autocomplete="off"
             spellcheck="false"
-            aria-invalid={!!shown('socket')}
-            aria-describedby="{at('socket-hint')} {shown('socket')
-              ? at('socket-error')
-              : ''}"
-          />
-          <span class="hint" id={at('socket-hint')}>
-            An absolute unix socket path, under 104 bytes.
-          </span>
-          {@render issue('socket')}
-        </div>
-      </div>
+          />{/snippet}
+      </Field>
     {/if}
 
     {#if mode === 'add'}
-      <div class="field">
-        <label class="label" for={at('name')}>name</label>
-        <div class="control">
-          <input
-            id={at('name')}
+      <Field
+        label="name"
+        help="Letters, digits, - and _. Filled in for you; can't be changed later."
+        error={shown('name')}
+      >
+        {#snippet control({ id, describedby, invalid })}<Input
+            {id}
+            aria-describedby={describedby}
+            aria-invalid={invalid}
             bind:value={draft.name}
             oninput={() => (touchedName = true)}
             autocomplete="off"
             spellcheck="false"
-            aria-invalid={!!shown('name')}
-            aria-describedby={at('name-hint')}
-          />
-          <span class="hint" id={at('name-hint')}>
-            Letters, digits, - and _. Filled in for you; can't be changed later.
-          </span>
-          {@render issue('name')}
-        </div>
-      </div>
+          />{/snippet}
+      </Field>
     {/if}
 
-    <div class="field">
+    <div class="group" role="group" aria-labelledby={at('channel')}>
       <span class="label" id={at('channel')}>channel</span>
-      <div class="control">
-        <label class="check">
-          <input type="checkbox" bind:checked={draft.channel} />
-          <span>let sessions listen to this server</span>
-        </label>
-        <span class="hint">
-          For a server that pushes messages of its own. A session hears them
-          once it subscribes.
-        </span>
-      </div>
+      <Checkbox
+        bind:checked={draft.channel}
+        desc="For a server that pushes messages of its own. A session hears them once it subscribes."
+      >
+        let sessions listen to this server
+      </Checkbox>
     </div>
 
     {#if draft.transport === 'http'}
-      <div class="field">
+      <div class="group">
         <span class="label" id={at('signin')}>sign-in</span>
-        <div class="control">
-          <div
-            class="segmented"
-            role="radiogroup"
-            aria-labelledby={at('signin')}
-          >
-            <label>
-              <input
-                type="radio"
-                name="{uid}-signin"
-                value="none"
-                bind:group={draft.signIn}
-              />
-              <span>none</span>
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="{uid}-signin"
-                value="oauth"
-                bind:group={draft.signIn}
-              />
-              <span>OAuth</span>
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="{uid}-signin"
-                value="bearer"
-                bind:group={draft.signIn}
-              />
-              <span>bearer token</span>
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="{uid}-signin"
-                value="bearer-env"
-                bind:group={draft.signIn}
-              />
-              <span>token from env</span>
-            </label>
-          </div>
-          {#if draft.signIn === 'none'}
-            <span class="hint">
-              albedo never signs in to this server. If it asks for
-              authorization, it fails to connect.
-            </span>
-          {:else if draft.signIn === 'oauth'}
-            <span class="hint">
-              {authHeader
-                ? 'This server sends its own Authorization header, so albedo will not sign in to it.'
-                : 'Most hosted servers. albedo signs in through your browser when the server asks.'}
-            </span>
-          {:else if draft.signIn === 'bearer'}
-            <input
-              type="password"
-              bind:value={draft.token}
-              placeholder={draft.tokenStored
-                ? 'stored — leave blank to keep it'
-                : 'token'}
-              autocomplete="new-password"
-              aria-label="bearer token"
-              aria-invalid={!!shown('token')}
-            />
-            {#if draft.tokenStored}
+        <Segmented
+          label="sign-in"
+          options={[
+            { value: 'none', label: 'none' },
+            { value: 'oauth', label: 'OAuth' },
+            { value: 'bearer', label: 'bearer token' },
+            { value: 'bearer-env', label: 'token from env' },
+          ]}
+          bind:value={draft.signIn}
+        />
+        {#if draft.signIn === 'none'}
+          <p class="help">
+            albedo never signs in to this server. If it asks for authorization,
+            it fails to connect.
+          </p>
+        {:else if draft.signIn === 'oauth'}
+          <p class="help">
+            {authHeader
+              ? 'This server sends its own Authorization header, so albedo will not sign in to it.'
+              : 'Most hosted servers. albedo signs in through your browser when the server asks.'}
+          </p>
+        {:else if draft.signIn === 'bearer'}
+          <Input
+            type="password"
+            bind:value={draft.token}
+            placeholder={draft.tokenStored
+              ? 'stored — leave blank to keep it'
+              : 'token'}
+            autocomplete="new-password"
+            aria-label="bearer token"
+            aria-invalid={!!shown('token')}
+          />
+          {#if draft.tokenStored}
+            <p class="help">
               <button
                 class="link"
                 type="button"
@@ -485,59 +414,61 @@
               >
                 remove saved token
               </button>
-            {:else if draft.removeToken}
-              <span class="hint">
-                The saved token is removed when you save.
-              </span>
-            {/if}
-            {@render issue('token')}
-          {:else}
-            <input
-              class="mono"
-              bind:value={draft.envVariable}
-              placeholder="API_TOKEN"
-              autocomplete="off"
-              spellcheck="false"
-              aria-label="environment variable holding the token"
-              aria-invalid={!!shown('envVariable')}
-            />
-            <span class="hint">
-              Read on the daemon's machine when a session connects.
-            </span>
-            {@render issue('envVariable')}
+            </p>
+          {:else if draft.removeToken}
+            <p class="help">The saved token is removed when you save.</p>
           {/if}
-        </div>
+          {@render issue('token')}
+        {:else}
+          <Input
+            mono
+            bind:value={draft.envVariable}
+            placeholder="API_TOKEN"
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="environment variable holding the token"
+            aria-invalid={!!shown('envVariable')}
+          />
+          <p class="help">
+            Read on the daemon's machine when a session connects.
+          </p>
+          {@render issue('envVariable')}
+        {/if}
       </div>
     {/if}
 
     {#if draft.transport !== 'socket'}
-      <div class="field">
+      <div class="group">
         <span class="label">
           {draft.transport === 'http' ? 'headers' : 'environment'}
         </span>
-        <div class="control">
-          {#if draft.transport === 'http'}
-            {@render sourceRows(draft.headers, 'header')}
-            <button
-              type="button"
-              class="link"
+        {#if draft.transport === 'http'}
+          {@render sourceRows(draft.headers, 'header')}
+          <span class="add">
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="plus"
               onclick={() => addRow(draft.headers)}
             >
-              + add a header
-            </button>
-            {@render issue('headers')}
-          {:else}
-            {@render sourceRows(draft.environment, 'variable')}
-            <button
-              type="button"
-              class="link"
+              add a header
+            </Button>
+          </span>
+          {@render issue('headers')}
+        {:else}
+          {@render sourceRows(draft.environment, 'variable')}
+          <span class="add">
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="plus"
               onclick={() => addRow(draft.environment)}
             >
-              + add a variable
-            </button>
-            {@render issue('environment')}
-          {/if}
-        </div>
+              add a variable
+            </Button>
+          </span>
+          {@render issue('environment')}
+        {/if}
       </div>
     {/if}
   </div>
@@ -548,16 +479,7 @@
     aria-expanded={draft.more}
     onclick={() => (draft.more = !draft.more)}
   >
-    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-      <path
-        d="m6 4 4 4-4 4"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.6"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      />
-    </svg>
+    <Icon name="chevron-right" class="chev" />
     tools, timeouts{draft.transport === 'http' && draft.signIn === 'oauth'
       ? ', protocol version and sign-in client'
       : ''}
@@ -565,249 +487,200 @@
 
   {#if draft.more}
     <div class="fields">
-      <div class="field">
+      <div class="group">
         <span class="label" id={at('tools')}>tools</span>
-        <div class="control">
-          <div
-            class="segmented"
-            role="radiogroup"
-            aria-labelledby={at('tools')}
-          >
-            <label>
-              <input
-                type="radio"
-                name="{uid}-tools"
-                value="all"
-                bind:group={draft.tools}
-              />
-              <span>all</span>
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="{uid}-tools"
-                value="only"
-                bind:group={draft.tools}
-              />
-              <span>only these</span>
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="{uid}-tools"
-                value="except"
-                bind:group={draft.tools}
-              />
-              <span>all except</span>
-            </label>
-          </div>
-          {#if draft.tools !== 'all'}
-            <input
-              class="mono"
-              bind:value={draft.toolList}
-              placeholder="search, fetch"
-              autocomplete="off"
-              spellcheck="false"
-              aria-label="tool names, comma-separated"
-            />
-            {@render issue('toolList')}
-          {/if}
-        </div>
+        <Segmented
+          label="tools"
+          options={[
+            { value: 'all', label: 'all' },
+            { value: 'only', label: 'only these' },
+            { value: 'except', label: 'all except' },
+          ]}
+          bind:value={draft.tools}
+        />
+        {#if draft.tools !== 'all'}
+          <Input
+            mono
+            bind:value={draft.toolList}
+            placeholder="search, fetch"
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="tool names, comma-separated"
+          />
+          {@render issue('toolList')}
+        {/if}
       </div>
-      <div class="field">
+      <div class="group">
         <span class="label">timeouts</span>
-        <div class="control">
-          <div class="units">
-            <label class="unit">
-              <span>start</span>
+        <div class="units">
+          <label class="unit">
+            <span>start</span>
+            <InputGroup>
               <input
                 bind:value={draft.startupSeconds}
                 placeholder="20"
                 inputmode="numeric"
                 autocomplete="off"
-              />
-              <span>s</span>
-            </label>
-            <label class="unit">
-              <span>idle call</span>
+              /><span class="addon">s</span>
+            </InputGroup>
+          </label>
+          <label class="unit">
+            <span>idle call</span>
+            <InputGroup>
               <input
                 bind:value={draft.callSeconds}
                 placeholder="60"
                 inputmode="numeric"
                 autocomplete="off"
-              />
-              <span>s</span>
-            </label>
-            <label class="unit">
-              <span>longest call</span>
+              /><span class="addon">s</span>
+            </InputGroup>
+          </label>
+          <label class="unit">
+            <span>longest call</span>
+            <InputGroup>
               <input
                 bind:value={draft.maxCallSeconds}
                 placeholder="3600"
                 inputmode="numeric"
                 autocomplete="off"
-              />
-              <span>s</span>
-            </label>
-          </div>
-          {@render issue('startupSeconds')}
-          {@render issue('callSeconds')}
-          {@render issue('maxCallSeconds')}
+              /><span class="addon">s</span>
+            </InputGroup>
+          </label>
         </div>
+        {@render issue('startupSeconds')}
+        {@render issue('callSeconds')}
+        {@render issue('maxCallSeconds')}
       </div>
       {#if draft.transport === 'http' && draft.signIn === 'oauth'}
-        <div class="field">
+        <div class="group">
           <span class="label" id={at('protocol')}>protocol version</span>
-          <div class="control">
-            <div
-              class="segmented"
-              role="radiogroup"
-              aria-labelledby={at('protocol')}
-            >
-              <label>
-                <input
-                  type="radio"
-                  name="{uid}-protocol"
-                  value=""
-                  bind:group={draft.protocolVersion}
-                />
-                <span>detect</span>
-              </label>
-              <label>
-                <input
-                  type="radio"
-                  name="{uid}-protocol"
-                  value="2025-03-26"
-                  bind:group={draft.protocolVersion}
-                />
-                <span>2025-03-26</span>
-              </label>
-              <label>
-                <input
-                  type="radio"
-                  name="{uid}-protocol"
-                  value="2024-11-05"
-                  bind:group={draft.protocolVersion}
-                />
-                <span>2024-11-05</span>
-              </label>
-            </div>
-            <span class="hint">
-              Only for a server older than MCP 2025-06-18 whose sign-in fails
-              for want of resource metadata: albedo then signs in at the
-              server's own address.
-            </span>
-          </div>
+          <Segmented
+            label="protocol version"
+            options={[
+              { value: '', label: 'detect' },
+              { value: '2025-03-26', label: '2025-03-26' },
+              { value: '2024-11-05', label: '2024-11-05' },
+            ]}
+            bind:value={draft.protocolVersion}
+          />
+          <p class="help">
+            Only for a server older than MCP 2025-06-18 whose sign-in fails for
+            want of resource metadata: albedo then signs in at the server's own
+            address.
+          </p>
         </div>
-        <div class="field">
-          <span class="label">sign-in client <em>optional</em></span>
-          <div class="control">
-            {#if draft.clientStored === 'configured' && !draft.forgetClient}
-              <span class="hint">
-                A client id is saved{#if draft.clientIssuer}, for <code>
-                    {draft.clientIssuer}
-                  </code>{/if}.
-                <button
-                  class="link"
-                  type="button"
-                  onclick={() => (draft.forgetClient = true)}
-                >
-                  remove saved client ID
-                </button>
-              </span>
-            {:else if draft.forgetClient}
-              <span class="hint">
-                The saved client id is forgotten when you save. <button
-                  class="link"
-                  type="button"
-                  onclick={() => (draft.forgetClient = false)}
-                >
-                  undo
-                </button>
-              </span>
-            {/if}
-            {#if !draft.forgetClient}
-              <div class="pair">
-                <input
-                  bind:value={draft.clientId}
-                  placeholder="client id"
-                  autocomplete="off"
-                  spellcheck="false"
-                  aria-label="client id"
-                />
-                <input
-                  type="password"
-                  bind:value={draft.clientSecret}
-                  placeholder="client secret (optional)"
-                  autocomplete="new-password"
-                  aria-label="client secret"
-                />
-              </div>
-              <input
-                bind:value={draft.clientIssuer}
-                placeholder="authorization server issuer (optional)"
+        <div class="group">
+          <span class="label">sign-in client</span>
+          {#if draft.clientStored === 'configured' && !draft.forgetClient}
+            <p class="help">
+              A client id is saved{#if draft.clientIssuer}, for <code>
+                  {draft.clientIssuer}
+                </code>{/if}.
+              <button
+                class="link"
+                type="button"
+                onclick={() => (draft.forgetClient = true)}
+              >
+                remove saved client ID
+              </button>
+            </p>
+          {:else if draft.forgetClient}
+            <p class="help">
+              The saved client id is forgotten when you save. <button
+                class="link"
+                type="button"
+                onclick={() => (draft.forgetClient = false)}
+              >
+                undo
+              </button>
+            </p>
+          {/if}
+          {#if !draft.forgetClient}
+            <div class="pair">
+              <Input
+                bind:value={draft.clientId}
+                placeholder="client id"
                 autocomplete="off"
                 spellcheck="false"
-                aria-label="authorization server issuer"
+                aria-label="client id"
               />
-              {@render issue('clientIssuer')}
-              <span class="hint">
-                Only if the server won't let albedo register itself. Register
-                this redirect address with it:
-                <code>http://127.0.0.1:33418/callback</code>. The client is used
-                only with the authorization server it is for: the issuer you
-                name, or else the one it first signs in at.
-              </span>
-            {/if}
-          </div>
+              <Input
+                type="password"
+                bind:value={draft.clientSecret}
+                placeholder="client secret (optional)"
+                autocomplete="new-password"
+                aria-label="client secret"
+              />
+            </div>
+            <Input
+              bind:value={draft.clientIssuer}
+              placeholder="authorization server issuer (optional)"
+              autocomplete="off"
+              spellcheck="false"
+              aria-label="authorization server issuer"
+            />
+            {@render issue('clientIssuer')}
+            <p class="help">
+              Optional. Only if the server won't let albedo register itself.
+              Register this redirect address with it:
+              <code>http://127.0.0.1:33418/callback</code>. The client is used
+              only with the authorization server it is for: the issuer you name,
+              or else the one it first signs in at.
+            </p>
+          {/if}
         </div>
       {/if}
     </div>
   {/if}
 
   {#if problem && !saving}
-    <div class="problem" role="alert">{problem.text}</div>
+    <div class="problem" role="alert">
+      <Icon name="circle-alert" /><span>{problem.text}</span>
+    </div>
   {/if}
   {#if tried && !valid}
     <div class="problem" role="alert">
-      Fix the fields marked above to {mode === 'add' ? 'add' : 'save'} it.
+      <Icon name="circle-alert" /><span>
+        Fix the fields marked above to {mode === 'add' ? 'add' : 'save'} it.
+      </span>
     </div>
   {/if}
 
   <footer>
     {#if mcp.canSkipCheck(owner, draft) && !saving && valid}
-      <button type="button" class="ghost" onclick={() => void submit(false)}>
+      <Button variant="ghost" onclick={() => void submit(false)}>
         {mode === 'add' ? 'add without checking' : 'save without checking'}
-      </button>
+      </Button>
     {/if}
     <span class="spacer"></span>
-    <button type="button" class="ghost" onclick={close} disabled={saving}>
-      cancel
-    </button>
-    <button type="submit" class="primary" disabled={saving}>
+    <Button variant="ghost" onclick={close} disabled={saving}>cancel</Button>
+    <Button variant="primary" type="submit" disabled={saving}>
       {#if saving}<span class="spinner" aria-hidden="true"></span>checking and
         saving…{:else}{mode === 'add' ? 'add server' : 'save changes'}{/if}
-    </button>
+    </Button>
   </footer>
 </form>
 
 <style>
+  /* stacked fields, as a settings page draws them */
   .form {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 22px;
     min-width: 0;
   }
+  /* an add form inside its group: under a --line rule, not a card in a card */
   .form.add {
-    padding: 16px;
-    border: 1px solid var(--accent);
-    border-radius: 10px;
-    background: var(--surface);
-    box-shadow: var(--shadow-raised, none);
+    padding-top: var(--space-6);
+    border-top: 1px solid var(--line);
   }
   header {
     display: flex;
     flex-direction: column;
     gap: 2px;
+  }
+  header strong {
+    font-weight: var(--weight-medium);
   }
   header span {
     color: var(--muted);
@@ -816,251 +689,193 @@
   .fields {
     display: flex;
     flex-direction: column;
-    gap: 14px;
-    max-width: 760px;
+    gap: 22px;
+    max-width: 520px;
   }
-  .field {
+  .fields :global(:is(.input, .input-group)) {
+    max-width: 320px;
+  }
+  .fields .table :global(.input),
+  .fields .pair :global(.input),
+  .fields .unit :global(.input-group) {
+    max-width: none;
+  }
+  /* a field whose control is not one labelled input: a track, a check, rows */
+  .group {
     display: grid;
-    grid-template-columns: 120px minmax(0, 1fr);
-    gap: 4px 16px;
-    align-items: start;
-  }
-  .label {
-    padding-top: 6px;
-    color: var(--muted);
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-  }
-  .label em,
-  .label :global(em) {
-    display: block;
-    color: var(--faint);
-    font-style: normal;
-    font-size: calc(var(--type-xs) * var(--ui-scale));
-  }
-  .control {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 6px;
+    justify-items: start;
+    gap: var(--space-3);
     min-width: 0;
   }
-  .control > .link {
-    align-self: flex-start;
+  .group > :global(:is(.input, .table, .pair)) {
+    justify-self: stretch;
   }
-  .hint {
-    color: var(--faint);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
-    line-height: 1.45;
+  .label {
+    color: var(--text);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-medium);
+  }
+  .help,
+  .error {
+    margin: 0;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    line-height: 1.5;
+  }
+  .help {
+    color: var(--muted);
   }
   .error {
+    display: flex;
+    gap: var(--space-2);
     color: var(--danger);
+  }
+  .error > :global(.icon) {
+    --icon: 14px;
+    margin-top: 2px;
+  }
+  code {
+    padding: 1px 4px;
+    font-family: var(--mono);
     font-size: calc(var(--type-xs) * var(--ui-scale));
+    background: var(--field);
+    border-radius: var(--r-xs);
   }
-  .segmented {
-    display: inline-flex;
-    align-self: flex-start;
-    flex-wrap: wrap;
-    padding: 2px;
-    gap: 2px;
-    border-radius: 8px;
-    background: var(--well);
-  }
-  .segmented label {
-    position: relative;
+  /* an inline link, as in prose */
+  .link {
+    display: inline;
+    padding: 0;
+    color: var(--accent);
+    font: inherit;
+    text-decoration: underline;
+    text-decoration-color: color-mix(in oklab, var(--accent) 40%, transparent);
+    text-underline-offset: 2px;
+    background: none;
+    border: 0;
     cursor: pointer;
   }
-  .segmented input {
-    position: absolute;
-    opacity: 0;
-    inset: 0;
-    margin: 0;
-    cursor: pointer;
+  .link:hover {
+    text-decoration-color: currentColor;
   }
-  .segmented span {
-    display: block;
-    padding: 4px 12px;
-    border-radius: 6px;
-    color: var(--muted);
-    font-size: calc(var(--type-sm) * var(--ui-scale));
+  .link:focus-visible {
+    outline: var(--ring);
+    outline-offset: 2px;
+    border-radius: var(--r-xs);
   }
-  .segmented input:checked + span {
-    background: var(--surface);
-    color: var(--text);
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
-  }
-  .segmented input:focus-visible + span {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
+  /* the plus's strokes start 3px inside its 14px box */
+  .add > :global(.btn) {
+    margin-inline-start: calc(-1 * var(--inset) - 3px);
   }
   .table {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--space-3);
   }
   .tr {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 92px auto;
-    gap: 6px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 96px auto;
+    gap: var(--space-3);
     align-items: center;
   }
   .th {
-    color: var(--faint);
-    font-size: calc(var(--type-2xs) * var(--ui-scale));
+    color: var(--muted);
+    font-size: calc(var(--type-xs) * var(--ui-scale));
+    font-weight: var(--weight-medium);
+  }
+  .tr > :global(.btn:last-child) {
+    margin-inline-end: calc(-1 * var(--inset));
   }
   .stored {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 0 10px;
-    height: 100%;
-    min-height: 30px;
-    border-radius: 6px;
-    background: var(--well);
+    gap: var(--space-4);
+    height: var(--h-sm);
+    padding: 0 8px;
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
+    background: var(--field);
+    border-radius: var(--r-sm);
   }
   .pair {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
+    gap: var(--space-4);
+    max-width: 520px;
   }
   .units {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px 24px;
+    gap: var(--space-4) var(--space-7);
   }
   .unit {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-4);
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
   }
-  .unit input {
-    width: 5em;
-    flex: none;
+  .unit > :global(.input-group) {
+    width: 7em;
   }
+  /* a collapsible: what most people skip */
   .disclosure {
-    align-self: flex-start;
     display: inline-flex;
+    align-self: flex-start;
     align-items: center;
-    gap: 6px;
-    padding: 2px 4px;
-    border: 0;
-    background: none;
+    gap: var(--space-4);
+    margin: 0 calc(-1 * var(--space-3));
+    padding: var(--space-2) var(--space-3);
     color: var(--muted);
+    font: inherit;
+    text-align: start;
+    background: none;
+    border: 0;
+    border-radius: var(--r-sm);
+    cursor: pointer;
   }
-  .disclosure svg {
-    transition: transform 140ms;
+  .disclosure:hover {
+    color: var(--text);
+    background: var(--hover);
   }
-  .disclosure[aria-expanded='true'] svg {
+  .disclosure :global(.chev) {
+    color: var(--muted);
+    transition: transform var(--dur-base) var(--ease-out);
+  }
+  .disclosure[aria-expanded='true'] :global(.chev) {
     transform: rotate(90deg);
   }
+  /* a danger alert */
   .problem {
+    display: flex;
+    gap: var(--space-5);
     padding: 10px 12px;
-    border-radius: 8px;
-    border: 1px solid var(--danger);
-    background: color-mix(in oklab, var(--danger) 6%, transparent);
-    line-height: 1.45;
+    line-height: 1.5;
+    background: var(--danger-soft);
+    border-radius: var(--r-lg);
+  }
+  .problem > :global(.icon) {
+    flex: none;
+    margin-top: 2px;
+    color: var(--danger);
   }
   footer {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
-    padding-top: 2px;
+    gap: var(--space-4);
+  }
+  footer > :global(.btn[data-variant='ghost']:first-child) {
+    margin-inline-start: calc(-1 * var(--inset));
   }
   .spacer {
     flex: 1;
   }
-  input,
-  select,
-  button {
-    font: inherit;
-    color: var(--text);
-    min-width: 0;
-  }
-  input,
-  select {
-    padding: 5px 9px;
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-    background: var(--field);
-  }
-  input:focus-visible,
-  select:focus-visible {
-    outline: 2px solid var(--focus-ring, var(--accent));
-    outline-offset: 0;
-    border-color: var(--accent);
-  }
-  input[aria-invalid='true'] {
-    border-color: var(--danger);
-  }
-  input:disabled {
-    color: var(--muted);
-    background: var(--well);
-  }
-  input::placeholder {
-    color: var(--faint);
-  }
-  .mono,
-  code {
-    font-family: var(--mono);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
-  }
-  button {
-    padding: 5px 12px;
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-    background: var(--field);
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  button:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  button:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .primary {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--surface);
-  }
-  .ghost {
-    background: none;
-    border-color: transparent;
-  }
-  .ghost:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--text) 10%, transparent);
-    border-color: transparent;
-  }
-  .icon {
-    padding: 4px 8px;
-    background: none;
-    border-color: transparent;
-    color: var(--faint);
-  }
-  .link {
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--accent);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-  }
   .spinner {
-    width: 11px;
-    height: 11px;
+    width: 14px;
+    height: 14px;
+    border: 1.75px solid color-mix(in oklab, currentColor 22%, transparent);
+    border-top-color: currentColor;
     border-radius: 50%;
-    border: 2px solid color-mix(in oklab, var(--surface) 40%, transparent);
-    border-top-color: var(--surface);
-    animation: spin 0.8s linear infinite;
+    animation: spin 0.7s linear infinite;
   }
   @keyframes spin {
     to {
@@ -1068,92 +883,38 @@
     }
   }
   @container settings (max-width: 560px) {
-    .field {
-      grid-template-columns: 1fr;
+    .group {
+      justify-items: stretch;
     }
-    .label {
-      padding-top: 0;
+    .group > :global(.segmented) {
+      max-width: 100%;
+    }
+    .group > :global(.segmented > button) {
+      flex: 1 1 auto;
+      justify-content: center;
+      padding-inline: var(--space-3);
     }
     .tr {
-      grid-template-columns: minmax(0, 1fr) 92px auto;
-      padding-bottom: 6px;
-      border-bottom: 1px solid var(--selected);
+      grid-template-columns: minmax(0, 1fr) 96px auto;
+      padding-bottom: var(--space-3);
+      border-bottom: 1px solid var(--line);
     }
-    .tr > :first-child {
+    .tr > :global(:first-child) {
       grid-column: 1 / -1;
     }
     .th {
       display: none;
     }
     .pair {
-      grid-template-columns: 1fr;
-    }
-  }
-  @media (max-width: 760px) {
-    input,
-    select {
-      font-size: max(16px, calc(var(--type-md) * var(--ui-scale, 1)));
+      grid-template-columns: minmax(0, 1fr);
     }
   }
   @media (prefers-reduced-motion: reduce) {
+    .disclosure :global(.chev) {
+      transition: none;
+    }
     .spinner {
-      animation: none;
+      animation-duration: 2.4s;
     }
-    .disclosure svg {
-      transition: none;
-    }
-  }
-
-  /* hover: every button answers the pointer. --selected is a translucent overlay
-     that all but vanishes over --field in dark themes, so tint toward the text. */
-  button {
-    transition:
-      background-color 100ms ease,
-      border-color 100ms ease,
-      color 100ms ease;
-  }
-  button:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--field), var(--text) 12%);
-    border-color: color-mix(in oklab, var(--text) 28%, transparent);
-  }
-  .primary:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--accent), var(--text) 16%);
-    border-color: color-mix(in oklab, var(--accent), var(--text) 16%);
-  }
-  .ghost:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--text) 10%, transparent);
-    border-color: transparent;
-  }
-  button:active:not(:disabled) {
-    filter: brightness(0.96);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    button {
-      transition: none;
-    }
-  }
-
-  .icon:hover:not(:disabled) {
-    color: var(--danger);
-    background: color-mix(in oklab, var(--danger) 12%, transparent);
-    border-color: transparent;
-  }
-  .link:hover:not(:disabled) {
-    background: none;
-    color: color-mix(in oklab, var(--accent), var(--text) 25%);
-    text-decoration-thickness: 2px;
-  }
-  .disclosure:hover:not(:disabled) {
-    background: none;
-    color: var(--text);
-  }
-  .segmented label:hover input:not(:checked) + span {
-    background: color-mix(in oklab, var(--text) 9%, transparent);
-    color: var(--text);
-  }
-  .segmented span {
-    transition:
-      background-color 100ms ease,
-      color 100ms ease;
   }
 </style>

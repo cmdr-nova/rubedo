@@ -1,5 +1,7 @@
 <script lang="ts">
   import Menu from './Menu.svelte';
+  import Icon from './ui/foundation/Icon.svelte';
+  import Button from './ui/parts/Button.svelte';
   import type { FilterInput } from './sessions/filter-input.svelte';
   import { FILTER_SUGGESTIONS } from './api/session-filter';
 
@@ -9,32 +11,21 @@
     open = $bindable(false),
   }: { filter: FilterInput; up?: boolean; open?: boolean } = $props();
 
-  let host = $state<HTMLButtonElement>();
+  let host = $state<HTMLElement>();
 </script>
 
-<span class="filter-menu">
-  <button
-    type="button"
-    bind:this={host}
-    class="trigger"
-    class:active={filter.chips.length > 0}
-    class:typed={filter.hasTyped}
+<span class="filter-menu" bind:this={host}>
+  <Button
+    variant="ghost"
+    size="sm"
+    icon="filter"
+    class={filter.hasTyped ? 'typed' : filter.chips.length ? 'active' : ''}
     aria-haspopup="menu"
     aria-expanded={open}
-    aria-label="filter options"
+    label="filter options"
     title="filter sessions"
     onclick={() => (open = !open)}
-  >
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-      <path
-        d="M2.5 3.5h11l-4 4.8v4l-3 1.4V8.3z"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.35"
-        stroke-linejoin="round"
-      />
-    </svg>
-  </button>
+  />
 
   <Menu bind:open {host} label="filter sessions" {up}>
     {#each FILTER_SUGGESTIONS as item, index (item.token)}
@@ -53,6 +44,7 @@
         aria-checked={checked}
         onclick={() => filter.select(item.token)}
       >
+        <span class="check-mark"><Icon name="check" /></span>
         <span class="desc-label">{item.description}</span>
         {#if isDefault}<span class="note">default</span>{/if}
       </button>
@@ -68,6 +60,7 @@
           open = false;
         }}
       >
+        <Icon name="x" />
         <span class="desc-label">clear typed filters</span>
       </button>
     {/if}
@@ -81,37 +74,11 @@
     flex: none;
     align-items: center;
   }
-  .trigger {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 22px;
-    height: 22px;
-    padding: 0;
-    color: var(--muted);
-    font: inherit;
-    background: none;
-    border: 0;
-    border-radius: 6px;
-    cursor: pointer;
-    transition:
-      background-color 120ms ease,
-      color 120ms ease;
-  }
-  .trigger:hover {
-    color: var(--text);
-    background: color-mix(in oklab, var(--text) 8%, transparent);
-  }
-  .trigger.active {
+  .filter-menu > :global(.btn.active) {
     color: var(--text);
   }
-  .trigger.typed {
+  .filter-menu > :global(.btn.typed) {
     color: var(--accent);
-  }
-  .filter-menu .item {
-    min-height: 28px;
-    padding: 4px 10px;
-    line-height: 1.25;
   }
   .desc-label {
     min-width: 0;
@@ -119,25 +86,27 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  .item[aria-checked='true'] .desc-label {
-    font-weight: 600;
+  .check-mark {
+    display: inline-flex;
+    flex: none;
+    color: var(--accent);
+    visibility: hidden;
+  }
+  .item[aria-checked='true'] .check-mark {
+    visibility: visible;
   }
   .note {
     flex: none;
   }
-  .filter-menu .item:focus-visible:not(:disabled) {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: -2px;
-  }
   .separator {
+    flex: none;
     height: 1px;
-    margin: 0 6px;
-    background: color-mix(in oklab, var(--text) 14%, transparent);
+    margin: var(--space-2) var(--space-3);
+    background: var(--line);
   }
   @media (max-width: 760px) {
-    .trigger {
-      width: 32px;
-      height: 32px;
+    .filter-menu > :global(.btn) {
+      --h: var(--h-md);
     }
   }
 </style>

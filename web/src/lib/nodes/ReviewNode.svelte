@@ -7,6 +7,8 @@
   import type { ChangedFile } from '../transcript/changeset';
   import { sendNotes } from '../sessions/notes';
   import { sessions } from '../sessions/sessions.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Textarea from '../ui/parts/Textarea.svelte';
   import DiffClient from '../views/DiffClient.svelte';
   import WindowFrame from './WindowFrame.svelte';
 
@@ -140,21 +142,26 @@
     </div>
     {#if files?.length || waiting.length}
       <footer class="send">
-        <textarea
+        <Textarea
+          compact
+          aria-label="overall review"
           bind:value={summary}
-          rows="1"
+          rows={1}
           placeholder={waiting.length
             ? 'overall, optional'
             : 'overall, or + beside a line to leave a note'}
           onkeydown={(event) =>
-            event.key === 'Escape' && event.currentTarget.blur()}></textarea>
+            event.key === 'Escape' && event.currentTarget.blur()}
+        />
         {#if problem}<span class="problem" title={problem}>not sent</span>{/if}
-        <button
-          disabled={sending || (!waiting.length && !summary.trim())}
+        <Button
+          variant="primary"
+          disabled={!waiting.length && !summary.trim()}
+          busy={sending}
           onclick={send}
         >
           send review{waiting.length ? ` ${waiting.length}` : ''}
-        </button>
+        </Button>
       </footer>
     {/if}
   </WindowFrame>
@@ -175,7 +182,7 @@
     font-variant-numeric: tabular-nums;
   }
   .added {
-    color: var(--added);
+    color: var(--success);
   }
   .removed {
     color: var(--danger);
@@ -183,41 +190,14 @@
   .send {
     display: flex;
     align-items: flex-end;
-    gap: 8px;
-    padding: 10px 12px;
-    background: var(--title-bar);
+    gap: var(--space-4);
+    padding: var(--space-5) var(--space-6);
+    font-size: calc(var(--type-md) * var(--canvas-scale));
+    border-top: 1px solid var(--line);
   }
-  .send textarea {
+  .send :global(.textarea) {
     flex: 1;
-    min-height: 30px;
     max-height: 140px;
-    padding: 6px 10px;
-    color: var(--text);
-    font: inherit;
-    font-size: calc(var(--type-md) * var(--canvas-scale));
-    background: var(--field);
-    border: 0;
-    border-radius: 8px;
-    outline: 0;
-    resize: none;
-    field-sizing: content;
-  }
-  .send button {
-    height: 30px;
-    padding: 0 12px;
-    color: var(--surface);
-    font: inherit;
-    font-size: calc(var(--type-md) * var(--canvas-scale));
-    font-weight: var(--weight-strong);
-    white-space: nowrap;
-    background: var(--accent);
-    border: 0;
-    border-radius: 8px;
-    cursor: pointer;
-  }
-  .send button:disabled {
-    opacity: 0.35;
-    cursor: default;
   }
   .problem {
     align-self: center;

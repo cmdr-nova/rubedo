@@ -20,6 +20,7 @@
   } from '../sessions/model-choice-state.svelte';
   import { fit, keepFocus } from '../ui/popover';
   import Menu from '../Menu.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
 
   // The composer's model and reasoning words share one session-bound save lane.
   // Each opens its own picker.
@@ -280,18 +281,7 @@
 {#snippet fastIndicator()}
   {#if session.fast}
     <span class="fast-indicator" title="Fast mode on" aria-hidden="true">
-      <svg
-        viewBox="0 0 24 24"
-        width="13"
-        height="13"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.8"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <path d="m13 2-9 12h7l-1 8 10-12h-7z" />
-      </svg>
+      <Icon name="bolt" size={14} />
     </span>
   {/if}
 {/snippet}
@@ -370,7 +360,7 @@
             aria-label="close model selector"
             onclick={() => (open = false)}
           >
-            ×
+            <Icon name="x" />
           </button>
         </header>
         <div class="sheet-content">{@render choiceContent()}</div>
@@ -420,7 +410,7 @@
               <span class="mp-prof">{shownProfile}</span>
             {/if}
           </span>
-          <span class="mp-chev" aria-hidden="true">▾</span>
+          <Icon name="chevron-down" size={14} class="mp-chev" />
         </button>
         {@render choicePane()}
       </div>
@@ -516,12 +506,11 @@
     font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .picker :global(.word) {
-    padding-right: 7px;
-    padding-left: 3px;
+    padding-inline-start: var(--space-2);
   }
   .picker.down {
     background: var(--well);
-    border-radius: 8px;
+    border-radius: var(--r-md);
   }
   .picker.ids .model-chip {
     padding-right: 0;
@@ -557,16 +546,17 @@
   .picker.open {
     z-index: 30;
   }
+  /* The artifact's model chip: quiet until pointed at, then the hover ground. */
   .model-chip {
     position: relative;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    height: 26px;
+    gap: var(--space-3);
+    height: var(--h-sm);
     max-width: 100%;
-    padding: 0 3px 0 7px;
+    padding: 0 var(--space-2) 0 var(--space-4);
     overflow: hidden;
-    color: var(--text);
+    color: var(--muted);
     font: inherit;
     font-size: calc(var(--type-sm) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
@@ -574,9 +564,15 @@
     white-space: nowrap;
     background: none;
     border: 0;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
     cursor: pointer;
-    transition: color 120ms ease;
+    transition:
+      color var(--dur-quick) ease,
+      background-color var(--dur-quick) ease;
+  }
+  .model-chip:focus-visible {
+    outline: var(--ring);
+    outline-offset: var(--ring-offset);
   }
   .blue-indicator {
     color: var(--accent);
@@ -592,10 +588,11 @@
   .inline-controls {
     display: flex;
     flex-direction: column;
-    gap: 5px;
-    padding: 6px;
-    background: var(--well);
-    border-radius: 10px;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    background: var(--field);
+    border-radius: var(--r-lg);
+    box-shadow: var(--sunk);
   }
   .model-pick-wrap {
     position: relative;
@@ -604,14 +601,11 @@
     width: 100%;
     height: auto;
     justify-content: space-between;
-    padding: 6px 8px;
+    padding: 6px var(--space-4);
+    color: var(--text);
     line-height: 1.25;
     background: none;
-    border-radius: 7px;
-  }
-  .model-chip.model-pick-row:hover,
-  .model-chip.model-pick-row[aria-expanded='true'] {
-    background: var(--hover);
+    border-radius: var(--r-sm);
   }
   .mp-left {
     display: flex;
@@ -632,15 +626,19 @@
     font-size: calc(var(--type-xs) * var(--ui-scale));
     color: var(--muted);
   }
-  .mp-chev {
-    flex: none;
+  .model-pick-row :global(.mp-chev) {
     color: var(--muted);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
   }
 
-  .model-chip:hover,
   .model-chip[aria-expanded='true'] {
-    color: var(--accent);
+    color: var(--text);
+    background: var(--hover);
+  }
+  @media (hover: hover) {
+    .model-chip:hover {
+      color: var(--text);
+      background: var(--hover);
+    }
   }
   .name {
     min-width: 0;
@@ -652,31 +650,32 @@
     color: var(--danger);
     font-weight: var(--weight-strong);
   }
+  /* The artifact's tooltip: ink ground, surface words. */
   .tip {
     position: absolute;
     bottom: calc(100% + 5px);
     left: 0;
     z-index: 15;
-    padding: 5px 9px;
-    color: var(--text);
+    max-width: 260px;
+    padding: 5px 8px;
+    color: var(--surface);
     font-size: calc(var(--type-sm) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
+    line-height: 1.35;
     white-space: nowrap;
     pointer-events: auto;
     visibility: hidden;
     opacity: 0;
-    background: var(--surface);
-    border-radius: 8px;
-    box-shadow:
-      0 8px 24px rgb(0 0 0 / 0.26),
-      inset 0 0 0 1px color-mix(in oklab, var(--text) 10%, transparent);
+    background: var(--text);
+    border-radius: var(--r-sm);
+    box-shadow: 0 4px 12px -2px
+      color-mix(in oklab, var(--shade) 30%, transparent);
     transition:
-      opacity 120ms ease,
-      visibility 120ms ease;
+      opacity var(--dur-quick) ease,
+      visibility var(--dur-quick) ease;
   }
   .tip-problem {
-    max-width: 280px;
-    color: var(--danger);
+    font-weight: var(--weight-medium);
     white-space: normal;
   }
   /* Invisible hover bridge so moving the cursor from .model-chip into .tip never drops :hover. */
@@ -713,7 +712,7 @@
   }
   .session-details {
     padding: 10px 16px;
-    border-top: 1px solid color-mix(in oklab, var(--text) 8%, transparent);
+    border-top: 1px solid var(--line);
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
   }
@@ -724,11 +723,15 @@
     margin: 8px 0;
   }
   .session-details button {
-    padding: 4px 0;
-    color: var(--accent);
+    height: var(--h-sm);
+    padding: 0 var(--space-4);
+    color: var(--text);
     font: inherit;
-    background: none;
+    font-weight: var(--weight-medium);
+    background: var(--raised);
     border: 0;
+    border-radius: var(--r-sm);
+    box-shadow: var(--rise);
     cursor: pointer;
   }
   .pending {
@@ -738,12 +741,23 @@
     font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .pending button {
+    height: var(--h-sm);
+    margin-inline-start: var(--space-3);
+    padding: 0 var(--space-4);
     color: var(--text);
     font: inherit;
-    background: var(--field);
+    font-weight: var(--weight-medium);
+    background: var(--raised);
     border: 0;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
+    box-shadow: var(--rise);
     cursor: pointer;
+  }
+  .session-details button:focus-visible,
+  .pending button:focus-visible,
+  .model-sheet header button:focus-visible {
+    outline: var(--ring);
+    outline-offset: var(--ring-offset);
   }
   .problem {
     margin: 0;
@@ -766,10 +780,10 @@
     overflow: hidden;
     overscroll-behavior: contain;
     border: 0;
-    border-radius: 18px 18px 0 0;
+    border-radius: 20px 20px 0 0;
     color: var(--text);
-    background: var(--surface);
-    box-shadow: var(--shadow-lg);
+    background: var(--raised);
+    box-shadow: var(--overlay);
     zoom: 1;
   }
   .model-sheet[open] {
@@ -778,13 +792,14 @@
   }
   .model-sheet::backdrop {
     background: var(--scrim);
+    backdrop-filter: blur(2px);
   }
   .model-sheet header {
     display: flex;
     flex: none;
     align-items: center;
     justify-content: space-between;
-    padding: 6px 12px 0 18px;
+    padding: var(--space-4) 0 0 var(--space-6);
   }
   .model-sheet h2 {
     margin: 0;
@@ -792,15 +807,15 @@
     font-weight: var(--weight-strong);
   }
   .model-sheet header button {
+    display: grid;
+    place-items: center;
     width: 44px;
     height: 44px;
     padding: 0;
     border: 0;
-    border-radius: 8px;
-    color: var(--text);
+    border-radius: var(--r-md);
+    color: var(--muted);
     background: none;
-    font: inherit;
-    font-size: var(--type-3xl);
     cursor: pointer;
   }
   .sheet-content {

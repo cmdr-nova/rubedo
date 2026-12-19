@@ -7,6 +7,7 @@
     type Size,
   } from './lightbox';
   import Menu from '../Menu.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
   import { daemonMedia, pairedMedia, mediaBlob, mediaUrl } from './media';
 
   let {
@@ -296,7 +297,7 @@
   <dialog
     bind:this={dialog}
     {@attach (node) => {
-      // Canvas chats have CSS zoom; top-layer dialogs still inherit it.
+      // A top-layer dialog still inherits its ancestors' zoom and scale.
       document.body.append(node);
       return () => node.remove();
     }}
@@ -388,9 +389,7 @@
           disabled={index === 0}
           onclick={() => page(-1)}
         >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M19 12H5m0 0 6-6m-6 6 6 6" />
-          </svg>
+          <Icon name="arrow-left" size={20} />
         </button>
         <button
           type="button"
@@ -400,9 +399,7 @@
           disabled={index === pictures.length - 1}
           onclick={() => page(1)}
         >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M5 12h14m0 0-6-6m6 6-6 6" />
-          </svg>
+          <Icon name="arrow-right" size={20} />
         </button>
         <div class="corner left" bind:this={corner}>
           <button
@@ -413,13 +410,7 @@
             aria-expanded={menu}
             onclick={() => (menu = !menu)}
           >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="12" cy="5.5" r="1.4" /><circle
-                cx="12"
-                cy="12"
-                r="1.4"
-              /><circle cx="12" cy="18.5" r="1.4" />
-            </svg>
+            <Icon name="ellipsis" size={20} />
           </button>
           <Menu bind:open={menu} host={corner} label="Image options" start>
             {#if !pairedMedia(picture.src)}
@@ -431,11 +422,7 @@
                 rel="noopener noreferrer"
                 onclick={() => (menu = false)}
               >
-                Open original<svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    d="M14 4h6v6m0-6-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"
-                  />
-                </svg>
+                Open original<Icon name="external-link" />
               </a>
               <button
                 type="button"
@@ -443,14 +430,9 @@
                 role="menuitem"
                 onclick={share}
               >
-                {canShare ? 'Share image' : 'Copy image link'}<svg
-                  viewBox="0 0 24 24"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M12 15V4m0 0L8 8m4-4 4 4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"
-                  />
-                </svg>
+                {canShare ? 'Share image' : 'Copy image link'}<Icon
+                  name={canShare ? 'arrow-up' : 'link'}
+                />
               </button>
             {/if}
             <button
@@ -459,11 +441,7 @@
               role="menuitem"
               onclick={download}
             >
-              Download image<svg viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  d="M12 4v11m0 0-4-4m4 4 4-4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"
-                />
-              </svg>
+              Download image<Icon name="arrow-down" />
             </button>
           </Menu>
         </div>
@@ -473,9 +451,7 @@
           aria-label="Close image viewer"
           onclick={close}
         >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M6 6l12 12M18 6 6 18" />
-          </svg>
+          <Icon name="x" size={20} />
         </button>
         {#if pictures.length > 1}
           <div class="pager" aria-hidden="true">
@@ -577,7 +553,7 @@
     padding: 12px 16px;
     color: #fff;
     background: rgba(0, 0, 0, 0.75);
-    border-radius: 8px;
+    border-radius: var(--r-md);
   }
   .spinner {
     position: absolute;
@@ -604,19 +580,6 @@
   button {
     font: inherit;
   }
-  svg {
-    width: 20px;
-    height: 20px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-  circle {
-    fill: currentColor;
-    stroke: none;
-  }
   .circle,
   .nav {
     display: flex;
@@ -635,7 +598,7 @@
     width: 32px;
     height: 32px;
     background: rgba(0, 0, 0, 0.75);
-    border-radius: 50%;
+    border-radius: var(--r-full);
   }
   .circle:hover {
     background: rgba(0, 0, 0, 0.85);
@@ -656,11 +619,8 @@
     width: 42px;
     height: 42px;
     background: rgba(0, 0, 0, 0.47);
-    border-radius: 21px;
+    border-radius: var(--r-full);
     transform: translateY(-50%);
-  }
-  .nav svg {
-    stroke-width: 1.75;
   }
   .nav:hover {
     background: rgba(0, 0, 0, 0.53);
@@ -676,13 +636,9 @@
   .nav.right {
     right: 20px;
   }
-  [role='menuitem'] svg {
-    flex: none;
-    width: 18px;
-    height: 18px;
+  [role='menuitem'] :global(.icon) {
     margin-left: auto;
     color: var(--muted);
-    stroke-width: 1.75;
   }
   .pager {
     position: absolute;

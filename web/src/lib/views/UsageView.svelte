@@ -41,6 +41,9 @@
     type Reading,
     type UsageDays,
   } from '../usage/usageWatch';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Select from '../ui/parts/Select.svelte';
 
   // What the provider calls used (today, the last week by day, the last month
   // when asked) and what is left of each limit (robot-docs/web.md). The top-bar
@@ -223,8 +226,8 @@
 
 <div class="usage nodrag nowheel">
   <header class="head">
-    <select
-      class="select-control period"
+    <Select
+      class="period"
       value={days}
       onchange={choosePeriod}
       onkeydown={(event) => event.stopPropagation()}
@@ -233,14 +236,14 @@
       {#each USAGE_WINDOWS as option (option.days)}
         <option value={option.days}>{option.label}</option>
       {/each}
-    </select>
+    </Select>
     {#if choices.options.length > 1}
       <!-- A native select holds no images, so the chosen provider's mark sits beside it and the
            options name their provider in words. -->
       <div class="scope-row">
         <UsageIcon provider={chosen?.provider ?? ''} />
-        <select
-          class="select-control scope"
+        <Select
+          class="scope"
           value={chosen ? scopeKey(chosen) : ''}
           onchange={chooseScope}
           onkeydown={(event) => event.stopPropagation()}
@@ -254,7 +257,7 @@
               {/each}
             </optgroup>
           {/each}
-        </select>
+        </Select>
       </div>
     {/if}
     <p class="freshness">
@@ -268,7 +271,9 @@
         <span class="warn">not the newest read</span>
       {/if}
       {#if retrying && summary}
-        <button class="retry" onclick={pokeUsage}>{USAGE_COPY.retry}</button>
+        <Button variant="ghost" size="sm" icon="refresh-cw" onclick={pokeUsage}>
+          {USAGE_COPY.retry}
+        </Button>
       {/if}
     </p>
   </header>
@@ -283,7 +288,14 @@
         <p class="quiet bad" role="status">
           <span aria-hidden="true">(｡•︿•｡)</span>
           {USAGE_COPY.usageFailed}
-          <button class="retry" onclick={pokeUsage}>{USAGE_COPY.retry}</button>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon="refresh-cw"
+            onclick={pokeUsage}
+          >
+            {USAGE_COPY.retry}
+          </Button>
         </p>
       {:else}
         <p class="quiet">{USAGE_COPY.readingUsage}</p>
@@ -519,7 +531,9 @@
       <p class="quiet bad" role="status">
         <span aria-hidden="true">(｡•︿•｡)</span>
         {USAGE_COPY.limitsFailed}
-        <button class="retry" onclick={pokeUsage}>{USAGE_COPY.retry}</button>
+        <Button variant="ghost" size="sm" icon="refresh-cw" onclick={pokeUsage}>
+          {USAGE_COPY.retry}
+        </Button>
       </p>
     {:else}
       {#if limits.state === 'stale'}
@@ -527,7 +541,14 @@
           as of {limits.refreshedAt === null
             ? 'an unknown time'
             : sinceText(now - limits.refreshedAt)} · {USAGE_COPY.limitsStale}
-          <button class="retry" onclick={pokeUsage}>{USAGE_COPY.retry}</button>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon="refresh-cw"
+            onclick={pokeUsage}
+          >
+            {USAGE_COPY.retry}
+          </Button>
         </p>
       {/if}
       {#if groups.length}
@@ -539,7 +560,9 @@
   </section>
 
   <details class="about">
-    <summary>about these counts</summary>
+    <summary>
+      <Icon name="chevron-right" class="chev" />about these counts
+    </summary>
     <p>
       totals are hourly counts, and the whole window is cut with the offset this
       page has now ({offsetName(offset)}). days across a clock change may
@@ -570,9 +593,9 @@
     justify-content: center;
     /* Past this a wide window only spreads the tiles and the chart apart. */
     grid-template-columns: minmax(0, 720px);
-    gap: 18px;
+    gap: var(--space-7);
     min-height: 0;
-    padding: 14px 16px 18px;
+    padding: var(--space-6) var(--space-6) var(--space-7);
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
@@ -585,28 +608,18 @@
   .head {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--space-4);
     align-items: center;
     min-width: 0;
   }
-  select {
-    /* A native select is as wide as its longest option unless it is told otherwise: one long
-       account email would push the sheet sideways. */
-    min-width: 0;
+  /* A select is as wide as its longest option unless it is told otherwise: one long
+     account email would push the sheet sideways. */
+  .head :global(.select) {
+    width: auto;
     max-width: 100%;
-    height: 32px;
-    padding-block: 0;
-    padding-inline: 8px 6px;
-    color: var(--text);
-    font: inherit;
-    font-size: calc(var(--type-md) * var(--canvas-scale));
     text-overflow: ellipsis;
-    background-color: var(--well);
-    border: 1px solid color-mix(in oklab, var(--faint), transparent 70%);
-    border-radius: 8px;
-    cursor: pointer;
   }
-  .period {
+  .head :global(.period) {
     flex: 0 1 auto;
   }
   /* The mark sits inside the select's own field: a native <option> cannot hold an image, and a mark
@@ -625,28 +638,20 @@
     translate: 0 -50%;
     pointer-events: none;
   }
-  .scope {
+  .scope-row :global(.scope) {
     flex: 1 1 auto;
   }
   /* The gutter is reserved only for a provider that has a mark: with none, the text starts at the field's edge.
      The text starts the same 6 px after the mark as a name does beside its mark everywhere else (UsageIcon's size,
-     plus the 9 px the mark is inset by, less the field's 1 px border and the few pixels a native select pads its
-     text with on its own). */
-  .scope-row:has(:global(.mark)) .scope {
+     plus the 9 px the mark is inset by, less the few pixels a native select pads its text with on its own). */
+  .scope-row:has(:global(.mark)) :global(.scope) {
     padding-inline-start: calc(10px + 16px * var(--canvas-scale));
-  }
-  select:hover {
-    background-color: var(--hover);
-  }
-  select:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: 1px;
   }
   .freshness {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 8px;
-    align-items: baseline;
+    gap: var(--space-2) var(--space-4);
+    align-items: center;
     margin: 0 0 0 auto;
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
@@ -655,41 +660,21 @@
   .warn {
     color: var(--danger);
   }
-  /* An inline retry is underlined text, as a failed message's retry is in the chat and as the top bar's pane draws it. */
-  .retry {
-    padding: 2px 4px;
-    color: var(--text);
-    font: inherit;
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
-    text-decoration: underline;
-    background: none;
-    border: 0;
-    border-radius: 4px;
-    cursor: pointer;
-  }
-  .retry:hover,
-  .retry:focus-visible {
-    background: var(--hover);
-  }
-  .retry:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: 1px;
-  }
   h3 {
-    margin: 0 0 6px;
+    margin: 0 0 var(--space-3);
     color: var(--text);
     font-size: calc(var(--type-md) * var(--canvas-scale));
     font-weight: var(--weight-strong);
     letter-spacing: 0.01em;
   }
   .context {
-    margin: 0 0 10px;
+    margin: 0 0 var(--space-5);
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
     line-height: 1.4;
   }
   .quiet {
-    margin: 14px 0;
+    margin: var(--space-5) 0;
     color: var(--muted);
     font-size: calc(var(--type-md) * var(--canvas-scale));
     text-align: center;
@@ -700,9 +685,9 @@
   .stale {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--space-4);
     align-items: center;
-    margin: 0 0 10px;
+    margin: 0 0 var(--space-5);
     color: var(--danger);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
@@ -719,16 +704,18 @@
   .tiles {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
+    gap: var(--space-4);
   }
+  /* Each total is a card: lifted, never outlined. */
   .tile {
     display: grid;
     align-content: start;
-    gap: 2px;
+    gap: var(--space-1);
     min-width: 0;
-    padding: 10px 12px;
-    background: var(--well);
-    border-radius: 10px;
+    padding: var(--space-6);
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--rise);
   }
   .tile b {
     font-size: calc(var(--type-2xl) * var(--canvas-scale));
@@ -742,7 +729,7 @@
     line-height: 1.35;
   }
   .tile .sub {
-    color: var(--faint);
+    color: var(--muted);
   }
   .tile .bad {
     color: var(--danger);
@@ -757,9 +744,9 @@
     grid-auto-columns: minmax(0, 1fr);
     gap: 1px;
     margin: 0;
-    padding: 14px 8px 6px;
+    padding: var(--space-6) var(--space-4) var(--space-3);
     background: var(--well);
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     list-style: none;
   }
   .chart li {
@@ -779,11 +766,11 @@
     font: inherit;
     background: none;
     border: 0;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     cursor: pointer;
   }
   .col:focus-visible {
-    outline: 2px solid var(--focus-ring);
+    outline: var(--ring);
     outline-offset: 1px;
   }
   .bar {
@@ -797,14 +784,13 @@
   .fill {
     display: block;
     width: min(100%, 40px);
-    background: linear-gradient(180deg, var(--brand-from), var(--brand-to));
+    background: color-mix(in oklab, var(--accent) 45%, var(--well));
     border-radius: 3px 3px 1px 1px;
-    opacity: 0.55;
-    transition: opacity 0.12s;
+    transition: background-color var(--dur-quick) ease;
   }
   .col:hover .fill,
   li.picked .fill {
-    opacity: 1;
+    background: var(--accent);
   }
   /* The picked day is ringed, not filled: a full-height box behind a short bar read as a bar of its own.
      The ring holds the bar and stops above the labels, so no label, however wide the text size makes it,
@@ -814,9 +800,8 @@
     position: absolute;
     inset: 0 0 auto;
     height: calc(4px + 64px + 3px);
-    border-radius: 5px;
-    box-shadow: inset 0 0 0 1px
-      color-mix(in oklab, var(--faint), transparent 40%);
+    border-radius: var(--r-sm);
+    box-shadow: inset 0 0 0 1px var(--edge);
     pointer-events: none;
   }
   /* A column is as wide as its share of the panel, and a month's label is longer than that: it
@@ -856,10 +841,10 @@
   /* What the picked day holds, under a label of its own: the three figures pack from the left in
      one fixed gap rather than sitting under the tile columns, so they read as a group at any width. */
   .dayline {
-    margin: 8px 0 0;
+    margin: var(--space-4) 0 0;
   }
   .day {
-    margin: 0 0 6px;
+    margin: 0 0 var(--space-3);
     font-size: calc(var(--type-md) * var(--canvas-scale));
     font-weight: var(--weight-strong);
     font-variant-numeric: tabular-nums;
@@ -887,7 +872,7 @@
   }
   .day-figure .sub {
     margin: 0;
-    color: var(--faint);
+    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
     line-height: 1.35;
   }
@@ -895,9 +880,9 @@
     color: var(--danger);
   }
   /* Models are numbers, not bars: a name keeps its own line, and the figures sit under it when narrow. */
+  /* The artifact's table rows: split by a rule, lit when pointed at. */
   .models {
     display: grid;
-    gap: 2px;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -905,25 +890,29 @@
   .models li {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
+    gap: var(--space-3);
     align-items: baseline;
-    padding: 7px 10px;
-    border-radius: 8px;
+    padding: var(--space-4) 12px;
+    border-top: 1px solid var(--line);
+    transition: background-color var(--dur-quick) ease;
   }
-  .models li:nth-child(odd) {
-    background: var(--well);
+  .models li:first-child {
+    border-top: 0;
+  }
+  .models li:hover {
+    background: var(--hover);
   }
   /* The model leads; who made its calls sits at the row's right in the muted
      meta voice, as a rail row's time does, and gives way first when space runs out. */
   .who {
     display: flex;
-    gap: 12px;
+    gap: var(--space-5);
     align-items: center;
     min-width: 0;
   }
   .model {
     display: flex;
-    gap: 6px;
+    gap: var(--space-3);
     align-items: flex-start;
     min-width: 0;
   }
@@ -946,7 +935,7 @@
     font-size: calc(var(--type-md) * var(--canvas-scale));
   }
   .by {
-    color: var(--faint);
+    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .figures {
@@ -957,14 +946,14 @@
   }
   .fig {
     display: inline-flex;
-    gap: 4px;
+    gap: var(--space-2);
     align-items: baseline;
     font-size: calc(var(--type-sm) * var(--canvas-scale));
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
   .fig .k {
-    color: var(--faint);
+    color: var(--muted);
   }
   .fig .v {
     color: var(--text);
@@ -974,8 +963,8 @@
     color: var(--danger);
   }
   .note {
-    margin: 8px 0 0;
-    color: var(--faint);
+    margin: var(--space-4) 0 0;
+    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .about {
@@ -983,44 +972,44 @@
     font-size: calc(var(--type-sm) * var(--canvas-scale));
     line-height: 1.45;
   }
+  /* The artifact's collapsible: a quiet line that lights when pointed at. */
   .about summary {
     display: flex;
     align-items: center;
-    min-height: 32px;
+    gap: var(--space-4);
+    width: fit-content;
+    min-height: var(--h-md);
+    margin: 0 -6px;
+    padding: 4px 6px;
     color: var(--muted);
+    list-style: none;
+    border-radius: var(--r-sm);
     cursor: pointer;
   }
-  .about summary:hover,
-  .about summary:focus-visible {
+  .about summary::-webkit-details-marker {
+    display: none;
+  }
+  .about summary:hover {
     color: var(--text);
+    background: var(--hover);
   }
-  .about summary:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: 1px;
-    border-radius: 4px;
+  .about summary :global(.chev) {
+    --icon: 14px;
+    transition: transform var(--dur-base) var(--ease-out);
   }
-  .about summary::before {
-    content: '▸';
-    margin-right: 6px;
-    color: var(--muted);
-    font-size: calc(var(--type-md) * var(--canvas-scale));
-    line-height: 1;
-    transition: transform 0.12s;
-  }
-  .about[open] summary::before {
+  .about[open] summary :global(.chev) {
     transform: rotate(90deg);
   }
   .about p {
-    margin: 6px 0 0;
+    margin: var(--space-3) 0 0;
   }
   /* A phone's sheet or a narrow window: names wrap rather than truncate, controls grow to a thumb's size. */
   @container (max-width: 420px) {
     .usage {
-      padding: 12px 14px 16px;
-      gap: 16px;
+      padding: var(--space-5) var(--space-5) var(--space-6);
+      gap: var(--space-6);
     }
-    select,
-    .retry,
+    .head :global(.select),
     .about summary {
       min-height: 44px;
       font-size: calc(var(--type-md) * var(--canvas-scale));
@@ -1033,14 +1022,14 @@
       margin: 0;
     }
     .tiles {
-      gap: 6px;
+      gap: var(--space-3);
     }
     .tile {
-      padding: 9px 10px;
+      padding: var(--space-4) var(--space-5);
     }
     .models li {
       grid-template-columns: minmax(0, 1fr);
-      gap: 4px;
+      gap: var(--space-2);
     }
     .who {
       display: grid;

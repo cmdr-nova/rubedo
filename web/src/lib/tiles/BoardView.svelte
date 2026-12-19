@@ -14,6 +14,9 @@
   import { focusColumn } from '../board/focus';
   import { prefs } from '../ui/prefs.svelte';
   import WindowSlot from './WindowSlot.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import type { IconName } from '../ui/foundation/icons';
 
   // A board as its layout tree lays it out: a canvas, tiles, tabs, or any of
   // them inside another. Tethers and the trace's tie are drawn once over the
@@ -468,12 +471,12 @@
   let innerWidth = $state(0);
   let innerHeight = $state(0);
 
-  const arrows: Record<Where, string> = {
-    left: 'M10 4 6 8l4 4',
-    right: 'm6 4 4 4-4 4',
-    top: 'm4 10 4-4 4 4',
-    bottom: 'm4 6 4 4 4-4',
-    tab: 'M3.5 5.5h9v7h-9zM3.5 5.5V3.5h4v2',
+  const arrows: Record<Where, IconName> = {
+    left: 'chevron-left',
+    right: 'chevron-right',
+    top: 'chevron-down',
+    bottom: 'chevron-down',
+    tab: 'panel-top',
   };
 </script>
 
@@ -570,10 +573,12 @@
       {/if}
       {#if onpalette && onnew}
         <div class="empty-actions">
-          <button onclick={onpalette}>
+          <Button onclick={onpalette}>
             open a session <kbd>{shortcut('K')}</kbd>
-          </button>
-          <button onclick={onnew}>new session <kbd>S</kbd></button>
+          </Button>
+          <Button variant="primary" onclick={onnew}>
+            new session <kbd>S</kbd>
+          </Button>
         </div>
       {/if}
     </div>
@@ -612,14 +617,15 @@
     >
       <span class="close-text">{closed.text}</span><kbd>
         {shortcut('Z')}
-      </kbd><button
+      </kbd><Button
+        size="sm"
         onpointerenter={hold}
         onpointermove={hold}
         onpointerleave={() => fade(1200)}
         onclick={() => (board.undo(), (closed = null))}
       >
         undo
-      </button>
+      </Button>
     </div>
   {/if}
 </div>
@@ -679,16 +685,11 @@
           style:width="{rect.width}px"
           style:height="{rect.height}px"
         >
-          <svg viewBox="0 0 16 16" width="14" height="14">
-            <path
-              d={arrows[where as Where]}
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
+          <Icon
+            name={arrows[where as Where]}
+            class={where === 'top' ? 'up' : ''}
+            size={14}
+          />
         </div>
       {/each}
     {/if}
@@ -736,7 +737,7 @@
   /* Tiles sit in the ground with zen's gap around them, as the desk does. */
   .tiled {
     padding: 6px;
-    background: var(--bg);
+    background: var(--ground);
   }
   .layout,
   .strip-content {
@@ -791,10 +792,10 @@
   .snap-guides span {
     position: absolute;
     padding: 2px 8px;
-    border-radius: 999px;
-    color: var(--surface);
+    border-radius: var(--r-full);
+    color: var(--on-accent);
     background: var(--accent);
-    box-shadow: var(--shadow);
+    box-shadow: var(--rise);
     font-size: calc(var(--type-xs) * var(--ui-scale));
     font-weight: var(--weight-strong);
     white-space: nowrap;
@@ -813,7 +814,7 @@
   }
   /* Behind what fills the board everything stays laid out as it was, unseen and out of reach. */
   .expanding {
-    background: var(--bg);
+    background: var(--ground);
   }
   .expanding > .layout :global(:not(.expanded, .expanded *)) {
     visibility: hidden;
@@ -856,24 +857,22 @@
     z-index: var(--z-board-controls);
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--space-5);
     max-width: calc(100% - 24px);
-    padding: 6px 6px 6px 16px;
+    padding: var(--space-5);
     color: var(--text);
     font-size: calc(var(--type-md) * var(--ui-scale));
     white-space: nowrap;
-    /* A step toward the accent, so it stands off the window it lands over. */
-    background: color-mix(in oklab, var(--surface), var(--accent) 14%);
-    border-radius: 999px;
-    box-shadow:
-      0 0 0 1px color-mix(in oklab, var(--accent) 45%, transparent),
-      var(--shadow-lg);
+    /* A toast where the window's title bar was. */
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--float);
     translate: -50% -50%;
     pointer-events: none;
-    animation: close-note-in 160ms ease-out;
+    animation: close-note-in var(--dur-base) var(--ease-out);
     transition:
-      opacity 240ms ease-in,
-      scale 240ms ease-in;
+      opacity var(--dur-slow) ease-in,
+      scale var(--dur-slow) ease-in;
   }
   .close-text {
     min-width: 0;
@@ -887,21 +886,8 @@
     opacity: 0;
     scale: 0.96;
   }
-  .close-note button {
-    flex-shrink: 0;
-    padding: 3px 11px;
-    color: var(--surface);
-    font: inherit;
-    font-weight: var(--weight-strong);
-    background: var(--accent);
-    border: 0;
-    border-radius: 999px;
-    cursor: pointer;
+  .close-note > :global(.btn) {
     pointer-events: auto;
-    transition: background-color 120ms ease;
-  }
-  .close-note button:hover {
-    background: color-mix(in oklab, var(--accent), var(--text) 15%);
   }
   @keyframes close-note-in {
     from {
@@ -924,14 +910,14 @@
   .preview {
     position: fixed;
     background: color-mix(in oklab, var(--accent) 14%, transparent);
-    border-radius: 14px;
+    border-radius: var(--r-xl);
     box-shadow: inset 0 0 0 2px
       color-mix(in oklab, var(--accent) 55%, transparent);
     transition:
-      left 120ms ease,
-      top 120ms ease,
-      width 120ms ease,
-      height 120ms ease;
+      left var(--dur-quick) ease,
+      top var(--dur-quick) ease,
+      width var(--dur-quick) ease,
+      height var(--dur-quick) ease;
   }
   .preview.refused {
     background: color-mix(in oklab, var(--danger) 14%, transparent);
@@ -951,10 +937,10 @@
     background: var(--accent);
     border-radius: 2px;
     transition:
-      left 120ms ease,
-      top 120ms ease,
-      width 120ms ease,
-      height 120ms ease;
+      left var(--dur-quick) ease,
+      top var(--dur-quick) ease,
+      width var(--dur-quick) ease,
+      height var(--dur-quick) ease;
   }
   .strip {
     position: fixed;
@@ -970,13 +956,16 @@
     display: grid;
     place-items: center;
     color: var(--muted);
-    background: var(--surface);
-    border-radius: 9px;
-    box-shadow: var(--shadow);
+    background: var(--raised);
+    border-radius: var(--r-md);
+    box-shadow: var(--float);
   }
   .guide.lit {
-    color: var(--text);
-    background: color-mix(in oklab, var(--accent) 22%, var(--surface));
+    color: var(--accent-text);
+    background: var(--accent-soft);
+  }
+  .guide > :global(.up) {
+    transform: rotate(180deg);
   }
   .label {
     position: fixed;
@@ -993,7 +982,7 @@
       transparent 6px 12px
     );
     border: 2px dashed color-mix(in oklab, var(--accent) 45%, transparent);
-    border-radius: 14px;
+    border-radius: var(--r-xl);
   }
   .ghost {
     max-width: 240px;
@@ -1003,31 +992,33 @@
     font-size: calc(var(--type-sm) * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
-    background: var(--surface);
-    border-radius: 8px;
-    box-shadow: var(--shadow-raised);
+    background: var(--raised);
+    border-radius: var(--r-md);
+    box-shadow: var(--float);
   }
+  /* As the design system's empty state: the face, what this place is for, and the way in. */
   .empty {
     position: absolute;
     inset: 0;
     display: grid;
     place-content: center;
     justify-items: center;
-    gap: 6px;
+    gap: var(--space-3);
+    padding: var(--space-8) var(--space-7);
     text-align: center;
     pointer-events: none;
   }
   .empty p {
-    max-width: 34ch;
+    max-width: 42ch;
     margin: 0;
     color: var(--muted);
     font-size: calc(var(--type-md) * var(--ui-scale));
-    text-wrap: balance;
+    text-wrap: pretty;
   }
   .empty .face {
-    margin-bottom: 4px;
-    color: var(--agent);
-    font-size: calc(var(--type-3xl) * var(--ui-scale));
+    margin-bottom: var(--space-3);
+    color: var(--accent-text);
+    font-size: 24px;
   }
   .empty .lead {
     color: var(--text);
@@ -1038,33 +1029,9 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 8px;
-    margin-top: 12px;
-  }
-  .empty button {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    height: 34px;
-    padding: 0 8px 0 14px;
-    color: var(--text);
-    font: inherit;
-    font-size: calc(var(--type-md) * var(--ui-scale));
-    background: var(--surface);
-    border: 0;
-    border-radius: 10px;
-    box-shadow: var(--shadow);
-    cursor: pointer;
+    gap: var(--space-4);
+    margin-top: var(--space-5);
     pointer-events: auto;
-    transition:
-      transform 120ms ease-out,
-      box-shadow 160ms ease;
-  }
-  .empty button:hover {
-    box-shadow: var(--shadow-raised);
-  }
-  .empty button:active {
-    transform: scale(0.97);
   }
   .touch {
     display: none;
@@ -1083,12 +1050,6 @@
       display: inline;
     }
   }
-  @media (pointer: coarse) {
-    .empty button {
-      height: 44px;
-      padding: 0 14px 0 18px;
-    }
-  }
   .hint {
     max-width: 420px;
     padding: 5px 10px;
@@ -1097,9 +1058,9 @@
     text-overflow: ellipsis;
     color: var(--text);
     font-size: calc(var(--type-sm) * var(--ui-scale));
-    background: var(--surface);
-    border-radius: 8px;
-    box-shadow: var(--shadow);
+    background: var(--raised);
+    border-radius: var(--r-md);
+    box-shadow: var(--float);
   }
   .hint.muted {
     color: var(--muted);

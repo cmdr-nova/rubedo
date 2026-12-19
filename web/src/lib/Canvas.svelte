@@ -649,7 +649,7 @@
           width={mapWidth}
           height={Math.round((mapWidth * 104) / 168)}
           nodeBorderRadius={6}
-          bgColor="var(--surface)"
+          bgColor="var(--raised)"
           nodeColor="var(--minimap-window)"
           maskColor="var(--minimap-mask)"
         />
@@ -693,7 +693,7 @@
   }
   .canvas :global(.svelte-flow__minimap) {
     transition:
-      opacity 160ms ease,
+      opacity var(--dur-base) ease,
       visibility 0s;
   }
   .quiet :global(.svelte-flow__minimap) {

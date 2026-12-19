@@ -15,6 +15,12 @@
     type CatalogCandidate,
     type ExtensionChoices,
   } from '../api';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Badge from '../ui/parts/Badge.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import InputGroup from '../ui/parts/InputGroup.svelte';
+  import Select from '../ui/parts/Select.svelte';
+  import Switch from '../ui/parts/Switch.svelte';
 
   // Without a session this is the global page (settings): one column of
   // defaults for new sessions, no overrides and no reload.
@@ -232,20 +238,7 @@
         folded = next;
       }}
     >
-      <svg
-        viewBox="0 0 16 16"
-        width="13"
-        height="13"
-        aria-hidden="true"
-        class:open
-      >
-        <path
-          d="m6 3 5 5-5 5"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-        />
-      </svg>
+      <Icon name="chevron-right" class={open ? 'chev open' : 'chev'} />
       <strong>{shelf.id}</strong><span class="count">{all.length}</span>
     </button>
     <span class="column">all sessions</span>{#if scoped}<span class="column">
@@ -260,16 +253,20 @@
   aria-busy={busy}
 >
   <div class="toolbar">
-    <input
-      type="search"
-      aria-label="search extensions"
-      placeholder="search extensions"
-      bind:value={query}
-    />
-    {#if scoped && own}<span class="own-count">
+    <InputGroup class="search">
+      <Icon name="search" />
+      <input
+        type="search"
+        aria-label="search extensions"
+        placeholder="search extensions"
+        bind:value={query}
+      />
+    </InputGroup>
+    {#if scoped && own}<Badge tone="accent">
         {own} own {own === 1 ? 'choice' : 'choices'} here
-      </span>{/if}
-    <button
+      </Badge>{/if}
+    <Button
+      icon="refresh-cw"
       disabled={busy}
       onclick={() => {
         error = '';
@@ -278,7 +275,7 @@
       }}
     >
       refresh
-    </button>
+    </Button>
   </div>
   {#if below}<div class="below">{@render below()}</div>{/if}
   <div class="feedback" aria-live="polite">
@@ -289,12 +286,27 @@
     {#if notice}<p>{notice}</p>{/if}
     {#if pending}
       <div class="confirm">
+        <Icon name="circle-help" />
         <p>{pending.question}</p>
-        <button class="primary" disabled={busy} onclick={save}>
-          {saving ? 'saving…' : 'confirm'}
-        </button><button disabled={busy} onclick={() => (pending = null)}>
-          cancel
-        </button>
+        <span class="actions">
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onclick={() => (pending = null)}
+          >
+            cancel
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={busy && !saving}
+            busy={saving}
+            onclick={save}
+          >
+            confirm
+          </Button>
+        </span>
       </div>
     {/if}
   </div>
@@ -349,7 +361,8 @@
             {#if shelf.id === 'memory'}<div class="memory-follow">
                 <span>
                   one memory strategy, with notes as a layer
-                </span>{#if scoped}<button
+                </span>{#if scoped}<Button
+                    size="sm"
                     disabled={busy ||
                       !strategies.some(
                         (item) => item.session_override !== null,
@@ -357,7 +370,7 @@
                     onclick={followMemory}
                   >
                     follow all sessions
-                  </button>{/if}
+                  </Button>{/if}
               </div>{/if}
             {#each rows as item (item.id)}
               {@const memory = strategy(item)}
@@ -378,6 +391,7 @@
                 <div class="control">
                   <span class="phone-label">all sessions</span>
                   {#if memory}<input
+                      class="radio"
                       type="radio"
                       name="memory-global-{sessionId ?? 'all'}"
                       aria-label="{displayName(item)} for all sessions"
@@ -388,21 +402,20 @@
                         ask(item, 'global', true);
                       }}
                     />
-                  {:else}<button
-                      class="switch"
-                      class:on={globalOn(item)}
-                      role="switch"
-                      aria-checked={globalOn(item)}
+                  {:else}<Switch
+                      checked={globalOn(item)}
                       aria-label="{displayName(item)} for all sessions"
                       disabled={busy}
-                      onclick={() => ask(item, 'global', !globalOn(item))}
-                    >
-                      <span></span>
-                    </button>{/if}
+                      onclick={(event) => {
+                        event.preventDefault();
+                        ask(item, 'global', !globalOn(item));
+                      }}
+                    />{/if}
                 </div>
                 {#if scoped}<div class="control">
                     <span class="phone-label">this session</span>
                     {#if memory}<input
+                        class="radio"
                         type="radio"
                         name="memory-session-{sessionId}"
                         aria-label="{displayName(item)} for this session"
@@ -432,7 +445,8 @@
                           </button>
                         {/each}
                       </div>
-                      <select
+                      <Select
+                        size="sm"
                         class="phone-select"
                         aria-label="{displayName(item)} for this session"
                         value={item.session_override === null
@@ -461,19 +475,20 @@
                         >
                           on
                         </option><option value="off">off</option>
-                      </select>{/if}
+                      </Select>{/if}
                   </div>{/if}
               </div>
               {#if selected?.id === item.id}
                 {@const openSettings = configure?.(item.id)}
                 <div class="detail">
                   <p>{selected.description}</p>
-                  {#if openSettings}<button
-                      class="configure"
+                  {#if openSettings}<Button
+                      size="sm"
+                      icon="settings"
                       onclick={openSettings}
                     >
                       open settings
-                    </button>{/if}
+                    </Button>{/if}
                   <dl>
                     {#if scoped}<dt>this session</dt>
                       <dd>
@@ -525,94 +540,62 @@
     min-height: 0;
     min-width: 0;
     overflow: clip;
-    font-size: var(--type-md);
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     container-type: inline-size;
-  }
-  button,
-  input,
-  select {
-    font: inherit;
-    color: var(--text);
-  }
-  button {
-    border: 0;
-    background: var(--well);
-    border-radius: 7px;
-    padding: 6px 10px;
-    cursor: pointer;
-  }
-  button:hover {
-    background: var(--hover);
-  }
-  button:disabled,
-  input:disabled,
-  select:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-  button:focus-visible,
-  input:focus-visible,
-  select:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
   }
   .toolbar {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 10px;
-    padding: 14px 18px;
+    gap: var(--space-4);
+    padding: var(--space-6) var(--space-6) var(--space-5);
   }
-  input[type='search'] {
+  .toolbar :global(.search) {
     flex: 1;
     min-width: 130px;
-    width: 100%;
-    border: 0;
-    border-radius: 8px;
-    background: var(--well);
-    padding: 9px 12px;
   }
-  input::placeholder {
-    color: var(--muted);
-  }
-  .own-count {
-    color: var(--accent);
-    background: color-mix(in oklab, var(--surface), var(--accent) 9%);
-    border-radius: 7px;
-    padding: 5px 8px;
-    font-size: var(--type-xs);
+  .toolbar :global(.search input::-webkit-search-cancel-button) {
+    display: none;
   }
   .below {
-    padding: 0 18px 12px;
+    padding: 0 var(--space-6) var(--space-5);
   }
   .feedback {
-    padding: 0 18px;
     flex: none;
+    padding: 0 var(--space-6);
   }
   .feedback p {
-    margin: 0 0 10px;
+    margin: 0 0 var(--space-5);
   }
   .error {
     color: var(--danger);
   }
+  /* A question before a change: the artifact's neutral alert, its actions at the end. */
   .confirm {
-    padding: 12px;
-    margin-bottom: 10px;
-    background: var(--well);
-    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    gap: var(--space-5);
+    margin-bottom: var(--space-5);
+    padding: 10px 12px;
+    background: var(--field);
+    border-radius: var(--r-lg);
   }
-  .confirm button + button {
-    margin-left: 6px;
+  .confirm > :global(.icon) {
+    color: var(--muted);
   }
-  .primary {
-    background: var(--accent);
-    color: var(--bg);
+  .feedback .confirm p {
+    flex: 1;
+    margin: 0;
+  }
+  .confirm .actions {
+    display: flex;
+    gap: var(--space-3);
   }
   .scroll {
-    overflow: auto;
     flex: 1;
     min-height: 0;
-    padding: 0 18px 20px;
+    padding: 0 var(--space-6) var(--space-7);
+    overflow: auto;
   }
   section {
     display: contents;
@@ -620,7 +603,7 @@
   .grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 100px 130px;
-    gap: 10px;
+    gap: var(--space-5);
     align-items: center;
   }
   .global .grid {
@@ -632,132 +615,183 @@
     height: 0;
     z-index: 2;
   }
+  /* A shelf's heading: the artifact table's header row, over its rows. */
   .shelf {
+    padding: var(--space-6) 12px var(--space-3);
     background: var(--surface);
-    padding: 18px 8px 10px;
+    border-bottom: 1px solid var(--line);
   }
   .shelf-toggle {
     display: flex;
-    min-width: 0;
     align-items: center;
-    gap: 7px;
-    text-align: left;
-    padding: 0;
+    gap: var(--space-4);
+    width: fit-content;
+    min-width: 0;
+    margin: 0 -6px;
+    padding: 4px 6px;
+    color: var(--text);
+    font: inherit;
+    font-weight: var(--weight-medium);
+    text-align: start;
     background: none;
+    border: 0;
+    border-radius: var(--r-sm);
+    cursor: pointer;
   }
-  .shelf-toggle svg {
-    flex: none;
+  .shelf-toggle:hover {
+    background: var(--hover);
   }
-  svg.open {
+  .shelf-toggle strong {
+    font-weight: var(--weight-medium);
+  }
+  .shelf-toggle :global(.chev) {
+    --icon: 14px;
+    color: var(--muted);
+    transition: transform var(--dur-base) var(--ease-out);
+  }
+  .shelf-toggle :global(.chev.open) {
     transform: rotate(90deg);
   }
   .count,
   .column {
     color: var(--muted);
-    font-size: var(--type-xs);
-    font-weight: var(--weight-regular);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    font-weight: var(--weight-medium);
+  }
+  .count {
+    font-variant-numeric: tabular-nums;
   }
   .column {
     text-align: center;
   }
   .row {
-    padding: 9px 8px;
-    border-radius: 8px;
+    min-height: 40px;
+    padding: var(--space-3) 12px;
+    border-bottom: 1px solid var(--line);
+    transition: background-color var(--dur-quick) ease;
   }
   .row:hover {
     background: var(--hover);
   }
   .row.own {
-    background: color-mix(in oklab, var(--surface), var(--accent) 9%);
+    background: color-mix(in oklab, var(--accent) 8%, transparent);
   }
   .identity {
     display: flex;
     flex-direction: column;
-    gap: 3px;
-    background: none;
-    padding: 0;
+    gap: var(--space-1);
     min-width: 0;
-    text-align: left;
+    padding: 0;
+    color: var(--text);
+    font: inherit;
+    text-align: start;
+    background: none;
+    border: 0;
+    border-radius: var(--r-xs);
+    cursor: pointer;
   }
   .identity strong {
-    font-weight: var(--weight-strong);
+    font-weight: var(--weight-medium);
   }
   .identity span {
-    color: var(--muted);
-    font-size: var(--type-sm);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
     max-width: 100%;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .control {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: var(--space-3);
   }
-  .switch {
-    width: 30px;
-    height: 18px;
-    padding: 3px;
-    background: var(--field);
-    border-radius: 10px;
-  }
-  .switch span {
-    display: block;
-    height: 12px;
-    width: 12px;
-    border-radius: 50%;
-    background: var(--muted);
-  }
-  .switch.on {
-    background: var(--accent);
-  }
-  .switch.on span {
-    transform: translateX(12px);
-    background: var(--surface);
-  }
-  input[type='radio'] {
-    accent-color: var(--accent);
+  /* The artifact's radio. */
+  .radio {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
     width: 16px;
     height: 16px;
     margin: 0;
+    background: var(--raised);
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1.5px var(--edge);
     cursor: pointer;
+    appearance: none;
+    transition:
+      background-color var(--dur-quick) ease,
+      box-shadow var(--dur-quick) ease;
   }
-  select {
-    border: 0;
-    border-radius: 6px;
-    background: var(--well);
-    padding: 5px 7px;
-    max-width: 100%;
+  .radio:checked {
+    background: var(--on-accent);
+    box-shadow: inset 0 0 0 5px var(--accent);
   }
+  .radio:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  @media (forced-colors: active) {
+    .radio {
+      forced-color-adjust: none;
+      background: Canvas;
+      box-shadow: inset 0 0 0 1px CanvasText;
+    }
+    .radio:checked {
+      background: HighlightText;
+      box-shadow: inset 0 0 0 5px Highlight;
+    }
+  }
+  /* follow, on or off: a small segmented track. */
   .segments {
     display: flex;
+    gap: var(--space-1);
+    height: var(--h-sm);
     padding: 2px;
-    border-radius: 7px;
-    background: var(--well);
+    background: var(--field);
+    border-radius: var(--r-md);
+    box-shadow: var(--sunk);
   }
   .segments button {
-    padding: 4px 6px;
-    border-radius: 5px;
-    background: none;
+    padding: 0 6px;
     color: var(--muted);
-    font-size: var(--type-xs);
+    font: inherit;
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    font-weight: var(--weight-medium);
+    background: none;
+    border: 0;
+    border-radius: var(--r-xs);
+    cursor: pointer;
+    transition:
+      color var(--dur-quick) ease,
+      background-color var(--dur-quick) ease;
+  }
+  .segments button:hover:not(:disabled) {
+    color: var(--text);
+  }
+  .segments button:focus-visible {
+    outline-offset: 0;
+  }
+  .segments button:disabled {
+    cursor: not-allowed;
   }
   .segments button[aria-pressed='true'] {
     color: var(--text);
-    background: var(--surface);
+    background: var(--raised);
+    box-shadow: var(--rise);
   }
   .segments button[aria-pressed='true']:not(:first-child) {
     color: var(--accent);
   }
-  .phone-select {
+  .control :global(.phone-select) {
     display: none;
+    width: auto;
   }
   .fold-summary {
-    padding: 8px;
+    padding: var(--space-4) 12px;
     color: var(--muted);
-    font-size: var(--type-sm);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .fold-summary span:not(:first-child) {
     text-align: center;
@@ -766,33 +800,39 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    margin: 0 8px 8px;
-    font-size: var(--type-xs);
+    gap: var(--space-5);
+    padding: var(--space-4) 12px;
     color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .warning {
-    margin: 0 8px 10px;
+    margin: 0;
+    padding: var(--space-4) 12px 0;
     color: var(--muted);
-    font-size: var(--type-sm);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
+  /* What an extension is, under its row: the artifact's sunk card. */
   .detail {
-    background: var(--well);
-    border-radius: 8px;
-    padding: 12px;
-    margin: 5px 0 10px;
+    display: grid;
+    gap: var(--space-4);
+    justify-items: start;
+    margin: var(--space-4) 0 var(--space-5);
+    padding: var(--space-6);
     overflow-wrap: anywhere;
+    background: var(--well);
+    border-radius: var(--r-lg);
+    box-shadow: var(--sunk);
   }
   .detail p {
-    margin: 0 0 10px;
+    margin: 0;
     line-height: 1.5;
   }
   dl {
     display: grid;
     grid-template-columns: 90px 1fr;
-    gap: 6px 10px;
+    gap: var(--space-3) var(--space-5);
     margin: 0;
-    font-size: var(--type-sm);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   dt {
     color: var(--muted);
@@ -802,46 +842,52 @@
   }
   footer {
     flex: none;
-    padding: 10px 18px 12px;
-    border-top: 1px solid var(--selected);
+    padding: var(--space-5) var(--space-6);
     color: var(--muted);
-    font-size: var(--type-xs);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     font-variant-numeric: tabular-nums;
+    border-top: 1px solid var(--line);
   }
   .empty {
+    padding: var(--space-6) 0;
     color: var(--muted);
-    padding: 16px 0;
   }
   .phone-label {
     display: none;
   }
   @container (max-width: 540px) {
     .toolbar {
-      padding: 12px;
-      gap: 8px;
+      gap: var(--space-4);
+      padding: var(--space-5);
     }
     .scroll {
-      padding: 0 12px 16px;
+      padding: 0 var(--space-5) var(--space-6);
     }
     .shelf {
       display: block;
-      padding: 12px 0;
+      padding: var(--space-5) 0 var(--space-3);
     }
     .column,
     .segments {
       display: none;
     }
-    .phone-select {
-      display: block;
+    .control :global(.phone-select) {
+      display: flex;
     }
-
+    /* Narrow, each extension is a card of its own. */
     .row {
       display: flex;
       flex-wrap: wrap;
-      gap: 12px;
-      padding: 12px;
-      margin-bottom: 6px;
-      background: var(--well);
+      gap: var(--space-5);
+      margin-top: var(--space-4);
+      padding: var(--space-6);
+      background: var(--raised);
+      border-bottom: 0;
+      border-radius: var(--r-lg);
+      box-shadow: var(--rise);
+    }
+    .row.own {
+      background: color-mix(in oklab, var(--raised), var(--accent) 8%);
     }
     .identity {
       flex-basis: 100%;
@@ -853,26 +899,26 @@
     .control {
       flex-basis: 100%;
       justify-content: space-between;
-      gap: 8px;
+      gap: var(--space-4);
     }
-    .control input[type='radio'] {
+    .control .radio {
       margin-left: auto;
     }
     .phone-label {
       display: inline;
       color: var(--muted);
-      font-size: var(--type-xs);
+      font-size: calc(var(--type-sm) * var(--canvas-scale));
     }
     .fold-summary {
       display: flex;
       flex-wrap: wrap;
-      padding: 0;
+      padding: var(--space-4) 0;
     }
     .fold-summary span:first-child {
       flex-basis: 100%;
     }
     .memory-follow {
-      margin: 0 0 10px;
+      padding: var(--space-4) 0 0;
     }
     .memory-follow > span {
       display: none;

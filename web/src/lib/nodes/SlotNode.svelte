@@ -119,6 +119,6 @@
     display: flex;
     flex: 1;
     min-height: 0;
-    padding: 0 6px 6px;
+    padding: 0 var(--space-3) var(--space-3);
   }
 </style>

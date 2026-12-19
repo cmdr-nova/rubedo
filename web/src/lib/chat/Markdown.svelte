@@ -64,22 +64,35 @@
   .markdown :global(li + li) {
     margin-top: 0.25em;
   }
+  .markdown :global(li::marker) {
+    color: var(--muted);
+  }
+  /* Headings scale from the text around them, so a trace's stay small. */
   .markdown :global(h1),
   .markdown :global(h2),
   .markdown :global(h3),
   .markdown :global(h4) {
-    margin: 1.1em 0 0.5em;
+    margin: 1.3em 0 0.5em;
     font-size: 1em;
     font-weight: var(--weight-strong);
+    line-height: 1.25;
   }
   .markdown :global(h1) {
-    font-size: calc(var(--type-xl) * var(--canvas-scale));
+    font-size: 1.5em;
+    letter-spacing: -0.015em;
+  }
+  .markdown :global(h2) {
+    font-size: 1.25em;
+    letter-spacing: -0.01em;
   }
   .markdown :global(a[href]) {
     color: var(--accent);
     text-decoration: underline;
-    text-decoration-color: color-mix(in oklab, var(--accent) 35%, transparent);
+    text-decoration-color: color-mix(in oklab, var(--accent) 40%, transparent);
     text-underline-offset: 2px;
+  }
+  .markdown :global(a[href]:hover) {
+    text-decoration-color: currentColor;
   }
   /* STIX Two has a small x-height, so maths is scaled up to sit with the
      text, by as much as KaTeX did. A wide formula scrolls in its box instead
@@ -121,17 +134,20 @@
   .markdown :global(code) {
     padding: 0.1em 0.35em;
     font-family: var(--mono);
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
-    background: var(--hover);
-    border-radius: 4px;
+    font-size: 0.85em;
+    background: var(--field);
+    border-radius: var(--r-xs);
   }
+  /* A code block is the code block part: sunk, at its own size. */
   .markdown :global(pre) {
-    padding: 10px 12px;
+    padding: var(--space-4) var(--space-5);
+    color: var(--code-text);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
-    line-height: 1.5;
+    line-height: 1.6;
     white-space: pre-wrap;
     background: var(--well);
-    border-radius: 10px;
+    border-radius: var(--r-lg);
+    box-shadow: var(--sunk);
     cursor: text;
   }
   .markdown :global(pre code) {
@@ -147,11 +163,13 @@
     position: relative;
     margin: 0 0 0.75em;
     background: var(--well);
-    border-radius: 10px;
+    border-radius: var(--r-lg);
+    box-shadow: var(--sunk);
   }
   .markdown :global([data-markdown='code-block'] pre) {
     margin: 0;
     background: none;
+    box-shadow: none;
   }
   /* A block that names its language says so above the code, and the copy
      button joins it on hover. Plain text and diagrams keep only the button,
@@ -160,15 +178,16 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    min-height: 22px;
-    padding: 6px 6px 0 12px;
+    gap: var(--space-4);
+    height: 34px;
+    padding: 0 5px 0 var(--space-5);
     color: var(--muted);
     font-family: var(--mono);
-    font-size: calc(var(--type-xs) * var(--canvas-scale));
+    font-size: calc(var(--type-xs) * var(--canvas-scale) + 1px);
     user-select: none;
   }
   .markdown :global([data-markdown='code-header'] + pre) {
-    padding-top: 2px;
+    padding-top: var(--space-1);
   }
   .markdown :global([data-language='mermaid']) {
     background: none;
@@ -179,8 +198,9 @@
         > [data-markdown='code-header']
     ) {
     position: absolute;
-    top: 6px;
-    right: 6px;
+    top: 5px;
+    right: 5px;
+    height: auto;
     padding: 0;
   }
   .markdown
@@ -193,7 +213,7 @@
   }
   .markdown
     :global([data-language='text'] > [data-markdown='code-header'] + pre) {
-    padding-top: 10px;
+    padding-top: var(--space-4);
   }
   /* Highlighted tokens carry both themes' colours (markdown.ts). */
   .markdown :global(pre span[style]) {
@@ -202,23 +222,25 @@
   :global(:root[data-theme='dark']) .markdown :global(pre span[style]) {
     color: var(--hls-dark);
   }
+  /* The copy action is a small ghost button. */
   .markdown :global([data-code-action]) {
-    padding: 2px 8px;
+    height: var(--h-sm);
+    padding: 0 var(--space-4);
     color: var(--muted);
-    font: inherit;
-    font-size: calc(var(--type-xs) * var(--canvas-scale));
-    font-weight: var(--weight-strong);
+    font-family: var(--sans);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-medium);
     text-transform: lowercase;
-    background: var(--field);
-    border: 1px solid var(--line);
-    border-radius: 6px;
+    background: transparent;
+    border: 0;
+    border-radius: var(--r-sm);
     cursor: pointer;
     user-select: none;
     opacity: 0;
     transition:
-      opacity 120ms ease,
-      background-color 120ms ease,
-      color 120ms ease;
+      opacity var(--dur-quick) ease,
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
   }
   .markdown :global([data-markdown='code-block']:hover [data-code-action]),
   .markdown :global([data-code-action]:focus-visible) {
@@ -229,10 +251,10 @@
     background: var(--hover);
   }
   .markdown :global(blockquote) {
-    padding: 8px 14px;
-    color: var(--muted);
-    background: var(--well);
-    border-radius: 10px;
+    padding: 0.6em 1em;
+    color: color-mix(in oklab, var(--text) 85%, var(--surface));
+    background: var(--field);
+    border-radius: var(--r-lg);
   }
   .markdown :global(table) {
     display: block;
@@ -268,12 +290,13 @@
     margin-top: 1em;
     padding-top: 0.5em;
     color: var(--muted);
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    font-size: 0.8125em;
     border-top: 1px solid var(--line);
   }
   .markdown :global(hr) {
-    height: 0;
-    margin: 1.4em 0;
+    height: 1px;
+    margin: 1.6em 0;
+    background: var(--line);
     border: 0;
   }
 </style>

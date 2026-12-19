@@ -1,11 +1,19 @@
 // Client preferences, kept in this browser. The theme follows the system
 // unless chosen. Each mode has three seeds, semantic colours and a contrast;
-// app.css derives the surfaces and text shades. index.html applies the saved
+// theme.ts derives every colour role from them. index.html applies the saved
 // choice before the first paint, and this keeps <html> in step afterwards.
 // Text sizes work the same way: this sets type.ts's --ui-scale and --canvas-scale.
 
-import { FONT_FALLBACK, fontStack } from './fonts';
-import { readText, TEXT_DEFAULTS, textScales, type Text } from './type';
+import { fontsInUse, readSources } from './foundation/font-catalog';
+import { restoreFonts } from './foundation/font-store';
+import { FONT_FALLBACK, fontStack } from './foundation/fonts';
+import { themeVariables } from './foundation/theme';
+import {
+  readText,
+  TEXT_DEFAULTS,
+  textScales,
+  type Text,
+} from './foundation/type';
 
 export { FONT_FALLBACK, fontStack };
 
@@ -113,6 +121,12 @@ const HEX = /^#[0-9a-f]{6}$/i;
 export interface Fonts {
   ui: string;
   code: string;
+  /**
+   * The Bunny Fonts id of each family added from the catalogue, by family
+   * name, so another origin (another `albedo web` port) can download a family
+   * the fields use. Only the fields' families are saved.
+   */
+  sources: Record<string, string>;
 }
 
 interface Saved {
@@ -149,18 +163,29 @@ interface Saved {
   blinkCursor: boolean;
   /** How many open boards keep their windows parked across switches (active included). */
   keptBoards: number;
+  /** Which sidebars are folded, by surface name ('settings', 'review'). */
+  folded: Record<string, boolean>;
   palettes: Record<Mode, Palette>;
   fonts: Fonts;
   text: Text;
+}
+
+function readFolded(value: unknown): Record<string, boolean> {
+  if (!isRecord(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value).filter(([, folded]) => typeof folded === 'boolean'),
+  ) as Record<string, boolean>;
 }
 
 function readFonts(value: unknown): Fonts {
   const given = (
     value && typeof value === 'object' ? value : {}
   ) as Partial<Fonts>;
-  const text = (key: keyof Fonts) =>
+  const text = (key: 'ui' | 'code') =>
     typeof given[key] === 'string' ? given[key].slice(0, 200) : '';
-  return { ui: text('ui'), code: text('code') };
+  const ui = text('ui');
+  const code = text('code');
+  return { ui, code, sources: readSources(given.sources, [ui, code]) };
 }
 
 function readCookie(): unknown {
@@ -249,8 +274,9 @@ function load(): Saved {
     animateFaces: true,
     blinkCursor: true,
     keptBoards: KEPT_BOARDS_DEFAULT,
+    folded: {},
     palettes: { ...DEFAULTS },
-    fonts: { ui: '', code: '' },
+    fonts: { ui: '', code: '', sources: {} },
     text: { ...TEXT_DEFAULTS },
   };
   try {
@@ -280,6 +306,7 @@ function load(): Saved {
         animateFaces: saved.animateFaces !== false,
         blinkCursor: saved.blinkCursor !== false,
         keptBoards: readKeptBoards(saved.keptBoards),
+        folded: readFolded(saved.folded),
         palettes: {
           light: readPalette(palettes?.light, 'light'),
           dark: readPalette(palettes?.dark, 'dark'),
@@ -303,16 +330,14 @@ function load(): Saved {
   return fallback;
 }
 
-/** The custom properties app.css derives the theme from. */
-function seedVariables(palette: Palette): Record<string, string> {
+/** The seeds and every colour role theme.ts derives from them, as custom properties. */
+function themeProperties(palette: Palette, mode: Mode): Record<string, string> {
   return {
     '--seed-accent': palette.accent,
     '--seed-bg': palette.background,
     '--seed-fg': palette.foreground,
-    '--added': palette.added,
-    '--danger': palette.danger,
-    '--you': palette.you ?? '',
     '--contrast': String(palette.contrast / 100),
+    ...themeVariables(palette, mode),
   };
 }
 
@@ -336,6 +361,7 @@ class Prefs {
   animateFaces = $state(this.#saved.animateFaces);
   blinkCursor = $state(this.#saved.blinkCursor);
   keptBoards = $state(this.#saved.keptBoards);
+  folded = $state<Record<string, boolean>>(this.#saved.folded);
   palettes = $state<Record<Mode, Palette>>(this.#saved.palettes);
   fonts = $state<Fonts>(this.#saved.fonts);
   text = $state<Text>(this.#saved.text);
@@ -349,6 +375,8 @@ class Prefs {
   );
 
   constructor() {
+    // Not awaited: the first paint never waits for an added font.
+    void restoreFonts(fontsInUse(this.#saved.fonts));
     matchMedia('(prefers-color-scheme: dark)').addEventListener(
       'change',
       (event) => (this.#systemDark = event.matches),
@@ -359,7 +387,7 @@ class Prefs {
         root.dataset.theme = this.resolved;
         root.dataset.sidebar = this.sidebarRight ? 'right' : 'left';
         for (const [name, value] of Object.entries(
-          seedVariables(this.palettes[this.resolved]),
+          themeProperties(this.palettes[this.resolved], this.resolved),
         )) {
           if (value) root.style.setProperty(name, value);
           else root.style.removeProperty(name);
@@ -393,8 +421,15 @@ class Prefs {
           animateFaces: this.animateFaces,
           blinkCursor: this.blinkCursor,
           keptBoards: this.keptBoards,
+          folded: this.folded,
           palettes: this.palettes,
-          fonts: this.fonts,
+          fonts: {
+            ui: this.fonts.ui,
+            code: this.fonts.code,
+            sources: Object.fromEntries(
+              fontsInUse(this.fonts).map(({ family, id }) => [family, id]),
+            ),
+          },
           text: this.text,
         });
         localStorage.setItem(STORAGE_KEY, saved);

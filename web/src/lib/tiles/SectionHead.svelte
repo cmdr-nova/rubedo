@@ -1,5 +1,5 @@
 <script lang="ts">
-  import ExpandIcon from './ExpandIcon.svelte';
+  import Button from '../ui/parts/Button.svelte';
   import NameField from './NameField.svelte';
 
   // The header of a group of windows, on a canvas or in the tiles, or of a
@@ -57,53 +57,40 @@
     </span>
   {/if}
   {#if onexpand}
-    <button
+    <Button
+      variant="ghost"
+      size="sm"
       class="nodrag"
-      aria-label={`${expanded ? 'Unfocus' : 'Focus'} ${placeholder}`}
-      aria-pressed={expanded}
+      icon={expanded ? 'minimize-corners' : 'maximize-corners'}
+      label={`${expanded ? 'Unfocus' : 'Focus'} ${placeholder}`}
+      pressed={expanded}
       title={expanded
         ? 'Back to the board (esc)'
         : 'Focus: fill the board with it'}
       onclick={onexpand}
-    >
-      <ExpandIcon {expanded} />
-    </button>
+    />
   {/if}
   {#if onungroup}
-    <button
+    <Button
+      variant="ghost"
+      size="sm"
       class="ungroup nodrag"
-      aria-label="Ungroup"
+      icon="layers"
+      label="Ungroup"
       title="Ungroup: the windows stay where they are"
       onclick={onungroup}
-    >
-      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-        <path
-          d="M6.5 8H2m0 0 2-2M2 8l2 2M9.5 8H14m0 0-2-2m2 2-2 2"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-      </svg>
-    </button>
+    />
   {/if}
   {#if onclose}
-    <button
+    <Button
+      variant="ghost"
+      size="sm"
       class="nodrag"
-      aria-label="Close {placeholder}"
+      icon="x"
+      label="Close {placeholder}"
       title="Close {placeholder} and the windows in it"
       onclick={onclose}
-    >
-      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-        <path
-          d="M4.5 4.5l7 7M11.5 4.5l-7 7"
-          stroke="currentColor"
-          stroke-width="1.5"
-          stroke-linecap="round"
-        />
-      </svg>
-    </button>
+    />
   {/if}
 </header>
 
@@ -112,10 +99,10 @@
     display: flex;
     flex: none;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-2);
     /* As tall as a compact title bar (nodes/WindowFrame.svelte). */
     height: 24px;
-    padding: 0 4px 0 12px;
+    padding: 0 0 0 var(--space-5);
     color: var(--text);
     font-size: calc(var(--type-sm) * var(--ui-scale));
     font-weight: var(--weight-strong);
@@ -133,26 +120,7 @@
     font-weight: var(--weight-regular);
   }
   /* Over a canvas child's resize corner, which zoomed out covers them. */
-  button {
-    position: relative;
+  .section-head > :global(.btn) {
     z-index: 1;
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 20px;
-    height: 20px;
-    padding: 0;
-    color: var(--muted);
-    background: none;
-    border: 0;
-    border-radius: 6px;
-    cursor: pointer;
-  }
-  button:hover,
-  button[aria-pressed='true'] {
-    color: var(--text);
-  }
-  button:hover {
-    background: var(--hover);
   }
 </style>

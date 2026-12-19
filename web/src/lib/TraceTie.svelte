@@ -91,7 +91,7 @@
         y={line.box.y - 1}
         width={line.box.width + 4}
         height={line.box.height + 2}
-        rx="5"
+        rx="6"
       />{/if}
     <ConnectorClip holes={line.holes} lifted={line.lifted}>
       <path d={line.d} />

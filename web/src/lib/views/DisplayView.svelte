@@ -8,6 +8,8 @@
   import { parseDisplay, type DisplayMode } from '../transcript/display';
   import { prefs } from '../ui/prefs.svelte';
   import DiffView from './DiffView.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Segmented from '../ui/parts/Segmented.svelte';
 
   // Generic display viewer: shows one `display()` activity from a cell's trace
   // as rendered Markdown, syntax-highlighted code, or a unified diff. On the
@@ -159,7 +161,7 @@
         --diffs-dark-bg: var(--well) !important;
         --diffs-selection-color-override: var(--accent);
         --diffs-font-family: var(--mono);
-        --diffs-font-size: calc(12px * var(--canvas-scale));
+        --diffs-font-size: calc(var(--type-sm) * var(--canvas-scale));
         --diffs-line-height: 19px;
       }`,
     });
@@ -191,42 +193,43 @@
 <div class="display-view">
   {#if toolbar}
     <div class="toolbar">
-      <div class="seg" role="tablist" aria-label="display format">
-        <button
-          role="tab"
-          aria-selected={mode !== 'code'}
-          class:on={mode !== 'code'}
-          onclick={() => (chosen = 'rendered')}
-        >
-          {parsed.natural === 'diff' ? 'diff' : 'rendered'}
-        </button>
-        <button
-          role="tab"
-          aria-selected={mode === 'code'}
-          class:on={mode === 'code'}
-          onclick={() => (chosen = 'raw')}
-        >
-          {parsed.natural === 'code' ? 'code' : 'raw'}
-        </button>
-      </div>
+      <Segmented
+        label="display format"
+        size="sm"
+        options={[
+          {
+            value: 'rendered',
+            label: parsed.natural === 'diff' ? 'diff' : 'rendered',
+          },
+          { value: 'raw', label: parsed.natural === 'code' ? 'code' : 'raw' },
+        ]}
+        bind:value={
+          () => (mode === 'code' ? 'raw' : 'rendered'),
+          (next) => (chosen = next)
+        }
+      />
       <span class="grow"></span>
       {#if mode === 'code' || mode === 'diff'}
-        <button
-          class="tool-btn"
-          aria-pressed={prefs.wrapCode}
+        <Button
+          variant="ghost"
+          size="sm"
+          icon="wrap-text"
+          pressed={prefs.wrapCode}
           title="wrap long lines"
           onclick={() => (prefs.wrapCode = !prefs.wrapCode)}
         >
           wrap
-        </button>
+        </Button>
       {/if}
-      <button
-        class="tool-btn"
-        onclick={copy}
+      <Button
+        variant="ghost"
+        size="sm"
+        icon={copied ? 'check' : 'copy'}
         title={copied ? 'copied' : 'copy content'}
+        onclick={copy}
       >
         {copied ? 'copied' : 'copy'}
-      </button>
+      </Button>
     </div>
   {/if}
 
@@ -300,86 +303,64 @@
     color: var(--text);
     font-size: calc(var(--type-md) * var(--canvas-scale));
   }
+  /* A toolbar over a rule: the format track, then quiet small buttons. */
   .toolbar {
     display: flex;
     flex: none;
     align-items: center;
-    gap: 8px;
-    padding: 6px 12px;
-    background: var(--title-bar);
+    gap: var(--space-3);
+    height: 40px;
+    padding: 0 var(--space-6);
+    border-bottom: 1px solid var(--line);
+  }
+  .toolbar > :global(.btn:last-child) {
+    margin-inline-end: calc(-1 * var(--inset));
   }
   .grow {
     flex: 1;
   }
-  .seg {
-    display: inline-flex;
-    gap: 2px;
-    padding: 2px;
-    background: var(--well);
-    border-radius: 8px;
-  }
-  .seg button {
-    padding: 2px 9px;
-    color: var(--muted);
-    font: inherit;
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
-    background: none;
-    border: 0;
-    border-radius: 6px;
-    cursor: pointer;
-  }
-  .seg button.on {
-    color: var(--text);
-    background: var(--surface);
-  }
-  .tool-btn {
-    padding: 2px 8px;
-    color: var(--muted);
-    font: inherit;
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
-    background: var(--well);
-    border: 0;
-    border-radius: 6px;
-    cursor: pointer;
-  }
-  .tool-btn:hover,
-  .tool-btn[aria-pressed='true'] {
-    color: var(--text);
-    background: var(--selected);
-  }
   .stream {
     flex: 1;
     min-height: 0;
-    padding: 12px 16px 20px;
+    padding: var(--space-5) var(--space-6) var(--space-7);
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
   }
   .header,
   .description {
-    margin: 0 0 10px;
+    margin: 0 0 var(--space-5);
     color: var(--muted);
     font-size: calc(var(--type-md) * var(--canvas-scale));
     line-height: 1.55;
   }
+  /* Each file a code block: its name over its diff in one sunk well. */
+  .diff-card,
+  .code {
+    overflow: hidden;
+    background: var(--well);
+    border-radius: var(--r-lg);
+    box-shadow: var(--sunk);
+  }
   .diff-card + .diff-card {
-    margin-top: 12px;
+    margin-top: var(--space-5);
   }
   .file-head {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 4px 2px 6px;
-    font-size: calc(var(--type-md) * var(--canvas-scale));
+    gap: var(--space-4);
+    height: 34px;
+    padding: 0 12px;
+    color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .fname {
-    font-weight: var(--weight-strong);
+    color: var(--text);
+    font-family: var(--mono);
   }
   .fdir {
     min-width: 0;
     overflow: hidden;
-    color: var(--faint);
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -388,14 +369,10 @@
     font-variant-numeric: tabular-nums;
   }
   .added {
-    color: var(--added);
+    color: var(--success);
   }
   .removed {
     color: var(--danger);
-  }
-  .code {
-    overflow: hidden;
-    border-radius: 10px;
   }
   .document {
     max-width: 74ch;
@@ -404,7 +381,7 @@
     line-height: 1.65;
   }
   .quiet {
-    margin: 24px 0;
+    margin: var(--space-7) 0;
     color: var(--muted);
     font-size: calc(var(--type-md) * var(--canvas-scale));
     text-align: center;

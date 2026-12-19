@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>albedo design system</title>
+    <link rel="stylesheet" href="albedo.css" />
+    <link rel="stylesheet" href="docs.css" />
+  </head>
+  <body>
+    <a class="btn skip" href="#main">skip to content</a>
+    <div class="shell">
+      <aside class="sidebar" id="nav-rail" aria-label="design system">
+        <header>
+          <span class="face" aria-hidden="true">✦</span
+          ><span class="wordmark brand-ink">albedo</span
+          ><span class="badge" style="margin-inline-start: auto">design</span>
+        </header>
+        <label class="input-group" style="--h-md: 30px; margin-bottom: 4px"
+          ><i data-lucide="search"></i
+          ><input
+            id="nav-filter"
+            placeholder="filter parts"
+            aria-label="filter parts"
+            autocomplete="off"
+        /></label>
+        <nav id="nav" aria-label="parts"></nav>
+      </aside>
+      <div>
+        <header class="topbar" id="topbar">
+          <button
+            class="btn menu-btn"
+            data-variant="ghost"
+            data-icon
+            aria-label="open navigation"
+            data-open-dialog="nav-sheet"
+          >
+            <i data-lucide="menu"></i>
+          </button>
+          <nav class="breadcrumb" aria-label="you are here" id="crumbs"></nav>
+          <span class="grow"></span>
+          <button
+            class="search-btn"
+            id="open-search"
+            aria-label="search parts"
+            aria-keyshortcuts="Meta+K Control+K"
+          >
+            <i data-lucide="search"></i><span class="label-text">search</span
+            ><kbd>⌘K</kbd>
+          </button>
+          <div
+            class="segmented"
+            role="radiogroup"
+            aria-label="appearance"
+            data-toggle-group
+            id="mode"
+          >
+            <button
+              role="radio"
+              aria-checked="true"
+              value="light"
+              aria-label="light"
+              data-tip="light"
+            >
+              <i data-lucide="sun"></i>
+            </button>
+            <button
+              role="radio"
+              aria-checked="false"
+              value="dark"
+              aria-label="dark"
+              data-tip="dark"
+            >
+              <i data-lucide="moon"></i>
+            </button>
+          </div>
+          <button
+            class="btn"
+            data-icon
+            data-popover
+            aria-controls="theme-pane"
+            aria-label="theme"
+            data-tip="theme"
+            data-align="end"
+          >
+            <i data-lucide="palette"></i>
+          </button>
+        </header>
+        <main id="main" tabindex="-1">
+          <div class="page doc" id="page"></div>
+        </main>
+      </div>
+    </div>
+
+    <div
+      class="pane"
+      id="theme-pane"
+      data-pad
+      aria-label="theme"
+      style="width: 300px"
+    >
+      <div style="display: grid; gap: 14px">
+        <div class="field">
+          <span class="label" id="preset-l">colours</span>
+          <div
+            class="preset-row"
+            id="presets"
+            role="group"
+            aria-labelledby="preset-l"
+          ></div>
+        </div>
+        <div class="field">
+          <label class="label" for="contrast">contrast</label>
+          <div class="slider-row">
+            <input
+              id="contrast"
+              type="range"
+              class="slider"
+              min="0"
+              max="100"
+              value="45"
+            /><output></output>
+          </div>
+          <p class="help">the floor holds at every setting</p>
+        </div>
+        <div class="field">
+          <label class="label" for="textsize">text size</label>
+          <div class="slider-row">
+            <input
+              id="textsize"
+              type="range"
+              class="slider"
+              min="10"
+              max="20"
+              value="13"
+              data-format="{}px"
+            /><output></output>
+          </div>
+        </div>
+        <a
+          class="btn"
+          href="#/foundations/colour"
+          data-size="sm"
+          style="justify-self: start"
+          >make your own colours</a
+        >
+      </div>
+    </div>
+
+    <dialog
+      class="sheet"
+      data-side="start"
+      id="nav-sheet"
+      aria-label="navigation"
+    >
+      <header>
+        <h2>parts</h2>
+        <button
+          class="btn"
+          data-variant="ghost"
+          data-icon
+          data-close
+          aria-label="close"
+        >
+          <i data-lucide="x"></i>
+        </button>
+      </header>
+      <div class="body" id="nav-sheet-body"></div>
+    </dialog>
+
+    <dialog class="command" id="search" aria-label="search parts">
+      <div class="search">
+        <i data-lucide="search"></i
+        ><input
+          id="search-input"
+          placeholder="find a part, a token, a flow"
+          aria-label="search"
+          aria-controls="search-results"
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </div>
+      <div
+        class="results"
+        id="search-results"
+        role="listbox"
+        aria-label="results"
+      ></div>
+      <footer>
+        <span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> open</span
+        ><span><kbd>esc</kbd> close</span>
+      </footer>
+    </dialog>
+    <script type="module">
+      import * as icons from './icons.js';
+      window.lucide = icons;
+    </script>
+    <script type="module" src="shell.js"></script>
+  </body>
+</html>

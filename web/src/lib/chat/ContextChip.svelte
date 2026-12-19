@@ -34,6 +34,9 @@
   import { busy } from '../transcript/live.svelte';
   import { dismissal, fit, keepFocus } from '../ui/popover';
   import Menu from '../Menu.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import InputGroup from '../ui/parts/InputGroup.svelte';
   import { shownModelFor } from '../sessions/model-choice-state.svelte';
 
   // Per-session compaction queue shared across docked and undocked context chips,
@@ -780,7 +783,7 @@
           onclick={() => (strategyOpen = !strategyOpen)}
         >
           <span class="strategy-name">{activeStrategy}</span>
-          <span class="chev" aria-hidden="true">▾</span>
+          <Icon name="chevrons-up-down" size={14} />
         </button>
         <Menu
           bind:open={strategyOpen}
@@ -819,8 +822,9 @@
       </div>
       <label class="v-row">
         <span class="v-lbl">window</span>
-        <span class="pill-ctrl input-pill">
+        <InputGroup size="sm" class="window-field">
           <input
+            class="window-input"
             type="text"
             value={windowDraft}
             placeholder={defaultPlaceholder}
@@ -845,20 +849,19 @@
             }}
           />
           {#if customWindow}
-            <button
-              type="button"
-              class="reset-x"
-              aria-label="Reset to model default window"
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="x"
+              label="Reset to model default window"
               title="Reset to model default window"
               onclick={(e) => {
                 e.preventDefault();
                 applyWindow('default');
               }}
-            >
-              ×
-            </button>
+            />
           {/if}
-        </span>
+        </InputGroup>
       </label>
     </div>
     <button
@@ -908,7 +911,13 @@
       aria-label={contextLine ?? 'context usage'}
       onclick={toggle}
     >
-      <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true">
+      <!-- Cropped to the ring's outer edge, so its ink fills the 16px box like the artifact's ring. -->
+      <svg
+        viewBox="0.7 0.7 12.6 12.6"
+        width="16"
+        height="16"
+        aria-hidden="true"
+      >
         <circle cx="7" cy="7" r="5" class="track" />
         {#if ringArcs.length > 0}
           {#each ringArcs as arc (arc.key)}
@@ -988,14 +997,15 @@
     --c-audio: oklch(from var(--accent) 0.5 0.15 calc(h + 110));
     --c-video: oklch(from var(--accent) 0.48 0.12 calc(h + 160));
   }
+  /* A quiet chip like the artifact's model chip, led by the context ring. */
   .context-chip {
     display: inline-flex;
     flex: none;
     align-items: center;
-    gap: 4px;
-    height: 26px;
-    padding: 0 7px;
-    color: var(--text);
+    gap: var(--space-3);
+    height: var(--h-sm);
+    padding: 0 var(--space-4);
+    color: var(--muted);
     font: inherit;
     font-size: calc(var(--type-sm) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
@@ -1003,20 +1013,23 @@
     white-space: nowrap;
     background: none;
     border: 0;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
     cursor: pointer;
-    transition: color 120ms ease;
+    transition:
+      color var(--dur-quick) ease,
+      background-color var(--dur-quick) ease;
+  }
+  .context-chip:focus-visible {
+    outline: var(--ring);
+    outline-offset: var(--ring-offset);
   }
   .context-chip.down {
     background: var(--well);
-    border-radius: 8px;
+    border-radius: var(--r-md);
   }
   .context-chip.down:hover,
   .context-chip.down[aria-expanded='true'] {
     background: var(--field);
-  }
-  .context-chip.cold {
-    color: var(--text);
   }
   .context-chip.cold svg {
     opacity: 0.75;
@@ -1024,9 +1037,15 @@
   .context-chip.near {
     color: var(--danger);
   }
-  .context-chip:hover,
   .context-chip[aria-expanded='true'] {
-    color: var(--accent);
+    color: var(--text);
+    background: var(--hover);
+  }
+  @media (hover: hover) {
+    .context-chip:hover {
+      color: var(--text);
+      background: var(--hover);
+    }
   }
   .context-chip.near:hover,
   .context-chip.near[aria-expanded='true'] {
@@ -1034,11 +1053,10 @@
   }
   circle {
     fill: none;
-    stroke-width: 2.2;
+    stroke-width: 2.6;
   }
   .track {
-    stroke: currentColor;
-    opacity: 0.2;
+    stroke: color-mix(in oklab, var(--edge) 45%, transparent);
   }
   .seg-arc {
     transition:
@@ -1051,33 +1069,30 @@
     stroke-linecap: round;
     transition: stroke-dasharray 300ms ease;
   }
+  /* The artifact's pane: raised, a float shadow, padded for its own content. */
   .tip {
     position: absolute;
     bottom: calc(100% + 5px);
     left: 0;
     z-index: 20;
-    padding: 5px 9px;
+    padding: var(--space-6);
     color: var(--text);
     font-size: calc(var(--type-sm) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
-    background: var(--surface);
-    border-radius: 8px;
-    box-shadow:
-      0 8px 24px rgb(0 0 0 / 0.26),
-      inset 0 0 0 1px color-mix(in oklab, var(--text) 10%, transparent);
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--float);
   }
   .tip.down {
     top: calc(100% + 5px);
     bottom: auto;
   }
   .tip.rich {
-    width: min(280px, calc(100vw - 24px));
-    padding: 10px 12px;
-    border-radius: 11px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--space-5);
+    width: min(296px, calc(100vw - 24px));
   }
   .context-picker.inline-meter {
     display: flex;
@@ -1123,16 +1138,16 @@
     display: inline-flex;
     align-items: center;
     padding: 1.5px 6px;
-    border-radius: 5px;
+    border-radius: var(--r-xs);
     font-family: var(--mono);
     font-size: calc(var(--type-2xs) * var(--ui-scale));
-    font-weight: var(--weight-strong);
-    color: var(--faint);
-    background: var(--well);
+    font-weight: var(--weight-medium);
+    color: var(--muted);
+    background: var(--field);
   }
   .ttl-badge.warm {
     color: var(--you);
-    background: color-mix(in oklab, var(--you) 15%, var(--well));
+    background: color-mix(in oklab, var(--you) 15%, var(--field));
   }
   .size-note {
     color: var(--muted);
@@ -1141,6 +1156,8 @@
     line-height: 1.4;
     white-space: normal;
     overflow-wrap: anywhere;
+    /* Takes back the half-leading, so the gaps above and below are measured from its ink. */
+    margin-block: -2px;
   }
   .size-note.estimated {
     color: var(--faint);
@@ -1149,15 +1166,16 @@
     color: var(--faint);
     margin-right: 2px;
   }
+  /* Room for the status line under the track, no more: its ink ends where the pane's gap starts. */
   .m2-bar-wrap {
     position: relative;
-    padding-bottom: 16px;
+    padding-bottom: 12px;
   }
   .m2-track {
     position: relative;
     height: 26px;
-    background: var(--well);
-    border-radius: 8px;
+    background: var(--field);
+    border-radius: var(--r-md);
     overflow: hidden;
     display: flex;
     gap: 2px;
@@ -1225,16 +1243,16 @@
   .v-ticket {
     display: grid;
     grid-template-columns: 1fr 86px;
-    background: var(--well);
-    border-radius: 9px;
+    background: var(--field);
+    border-radius: var(--r-md);
   }
   .v-ticket-left {
-    padding: 6px 8px;
+    padding: var(--space-4);
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: var(--space-3);
     min-width: 0;
-    border-right: 1.5px dashed color-mix(in oklab, var(--text) 14%, transparent);
+    border-right: 1.5px dashed var(--line);
   }
   .v-row {
     display: flex;
@@ -1247,86 +1265,63 @@
     color: var(--muted);
     font-size: calc(var(--type-xs) * var(--ui-scale));
   }
+  /* The strategy opens a menu, so it is drawn as the artifact's small select. */
   .pill-ctrl {
     display: inline-flex;
     align-items: center;
     justify-content: space-between;
-    gap: 4px;
-    width: 96px;
-    height: 22px;
-    padding: 0 7px;
+    gap: var(--space-2);
+    width: 112px;
+    height: var(--h-sm);
+    padding: 0 6px 0 var(--space-4);
     color: var(--text);
     font: inherit;
     font-family: var(--mono);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
-    background: var(--surface);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    background: var(--raised);
     border: 0;
-    border-radius: 5.5px;
+    border-radius: var(--r-sm);
+    box-shadow: inset 0 0 0 1px var(--edge);
     cursor: pointer;
-    transition: background-color 100ms ease;
+    transition: box-shadow var(--dur-quick) ease;
   }
-  button.pill-ctrl:hover:not(:disabled),
-  .pill-ctrl:focus-within {
-    background: var(--field);
+  @media (hover: hover) {
+    .pill-ctrl:hover:not(:disabled) {
+      box-shadow: inset 0 0 0 1px var(--muted);
+    }
   }
-  .pill-ctrl:focus-within {
-    box-shadow: inset 0 0 0 1.2px
-      color-mix(in oklab, var(--accent) 55%, transparent);
+  .pill-ctrl:focus-visible {
+    outline: var(--ring);
+    outline-offset: 1px;
+  }
+  .pill-ctrl :global(.icon) {
+    color: var(--muted);
   }
   .strategy-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .pill-ctrl .chev {
-    color: var(--muted);
+  .v-row :global(.window-field) {
+    width: 112px;
   }
-  .pill-ctrl input {
-    flex: 1;
-    min-width: 0;
-    width: 100%;
-    padding: 0;
-    color: var(--text);
-    font: inherit;
+  .v-row input.window-input {
     font-family: var(--mono);
-    font-size: max(16px, calc(var(--type-xs) * var(--ui-scale)));
-    text-align: left;
-    background: transparent;
-    border: 0;
-    outline: 0;
     user-select: text;
   }
-  @media (pointer: fine) {
-    .pill-ctrl input {
-      font-size: calc(var(--type-xs) * var(--ui-scale));
+  @media (pointer: coarse) {
+    /* Below 16px, iOS zooms the page when the field takes focus. */
+    .v-row input.window-input {
+      font-size: 16px;
     }
-  }
-  .pill-ctrl input::placeholder {
-    color: var(--faint);
-  }
-  .reset-x {
-    flex: none;
-    padding: 0 1px;
-    color: var(--muted);
-    font: inherit;
-    font-family: var(--mono);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
-    line-height: 1;
-    background: none;
-    border: 0;
-    border-radius: 3px;
-    cursor: pointer;
-  }
-  .reset-x:hover:not(:disabled) {
-    color: var(--text);
   }
   .dd-wrap {
     position: relative;
   }
   .dd-separator {
     height: 1px;
-    margin: 2px 6px;
-    background: color-mix(in oklab, var(--text) 14%, transparent);
+    margin: var(--space-2) var(--space-3);
+    background: var(--line);
   }
   .v-stub {
     display: flex;
@@ -1340,7 +1335,7 @@
     font: inherit;
     background: none;
     border: 0;
-    border-radius: 0 9px 9px 0;
+    border-radius: 0 var(--r-md) var(--r-md) 0;
     cursor: pointer;
     transition:
       background-color 120ms ease,

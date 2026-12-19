@@ -16,6 +16,7 @@
   import { boards } from '../board/boards.svelte';
   import { busy } from '../transcript/live.svelte';
   import LiveFace from '../LiveFace.svelte';
+  import Button from '../ui/parts/Button.svelte';
   import { pixels, zoomFactor } from '../ui/wheel';
 
   // One family as a tree: active branches growing right, closed folds and
@@ -102,7 +103,7 @@
     return (session: Session) => {
       const name = measure(
         session.name || 'untitled session',
-        `600 12px ${sans}`,
+        `500 12px ${sans}`,
       );
       if (session.id.startsWith('fold:')) {
         const sub = measure(shortModel(session.model), `10px ${mono}`);
@@ -399,9 +400,10 @@
     </div>
     <div class="controls">
       {#if hasInactive || hideInactive}
-        <button
-          class="toggle"
-          aria-pressed={hideInactive}
+        <Button
+          variant="ghost"
+          size="sm"
+          pressed={hideInactive}
           title={hideInactive
             ? 'show every agent again'
             : 'hide the agents that are not working'}
@@ -410,36 +412,44 @@
           {hideInactive
             ? `show inactive${hidden ? ` (${hidden})` : ''}`
             : 'hide inactive'}
-        </button>
+        </Button>
       {/if}
-      <button
-        aria-label="Zoom out"
+      <Button
+        variant="ghost"
+        size="sm"
+        icon="minus"
+        label="Zoom out"
         title="zoom out"
         onclick={() => zoomBy(1 / 1.25)}
-      >
-        −
-      </button>
-      <button aria-label="Zoom in" title="zoom in" onclick={() => zoomBy(1.25)}>
-        +
-      </button>
-      <button
-        class="toggle"
-        aria-pressed={auto}
+      />
+      <Button
+        variant="ghost"
+        size="sm"
+        icon="plus"
+        label="Zoom in"
+        title="zoom in"
+        onclick={() => zoomBy(1.25)}
+      />
+      <Button
+        variant="ghost"
+        size="sm"
+        pressed={auto}
         title={auto
           ? 'stop fitting the tree again as agents come and go'
           : 'fit the tree again whenever agents come or go'}
         onclick={toggleAuto}
       >
         auto-fit
-      </button>
-      <button
-        class="fit"
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
         aria-label="Fit the tree"
         title="fit the tree"
         onclick={fit}
       >
         fit
-      </button>
+      </Button>
     </div>
   {:else}
     <p class="quiet" class:error={failed}>
@@ -488,9 +498,9 @@
     stroke-linejoin: round;
     opacity: 0.22;
     transition:
-      opacity 150ms ease,
-      stroke 150ms ease,
-      stroke-width 150ms ease;
+      opacity var(--dur-base) ease,
+      stroke var(--dur-base) ease,
+      stroke-width var(--dur-base) ease;
   }
   .stage.has-hover path {
     opacity: 0.14;
@@ -523,15 +533,16 @@
     padding: 0 12px;
     color: var(--text);
     font: inherit;
-    text-align: left;
-    background: var(--surface);
+    text-align: start;
+    background: var(--raised);
     border: 0;
-    border-radius: 11px;
+    border-radius: var(--r-lg);
+    box-shadow: var(--rise);
     cursor: pointer;
     transition:
-      opacity 150ms ease,
-      background-color 140ms ease,
-      box-shadow 140ms ease;
+      opacity var(--dur-base) ease,
+      background-color var(--dur-quick) ease,
+      box-shadow var(--dur-quick) ease;
   }
   .agent:hover {
     background-image: linear-gradient(var(--hover), var(--hover));
@@ -555,42 +566,45 @@
     opacity: 1;
     background-image: linear-gradient(var(--hover), var(--hover));
     box-shadow:
-      0 6px 20px rgb(0 0 0 / 0.28),
-      0 0 0 1.5px color-mix(in oklab, var(--accent) 55%, transparent);
+      inset 0 0 0 1.5px var(--accent),
+      var(--float);
   }
   .agent.shown {
-    box-shadow: 0 0 0 2px var(--focus-ring);
+    box-shadow:
+      0 0 0 2px var(--focus),
+      var(--rise);
   }
   /* Opaque dimmed surface for closed pills so lines never bleed through. */
   .agent.closed {
-    background: color-mix(in oklab, var(--surface) 58%, var(--well));
-    color: color-mix(in oklab, var(--text) 68%, var(--muted));
+    color: var(--muted);
+    background: var(--field);
+    box-shadow: none;
   }
   .agent.compact {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    border-radius: 9px;
+    gap: var(--space-4);
+    border-radius: var(--r-md);
     padding: 0 10px;
   }
   .agent.fold-card {
-    background: color-mix(in oklab, var(--surface) 78%, var(--well));
+    background: var(--raised);
     box-shadow:
-      3px 3px 0 color-mix(in oklab, var(--surface) 52%, var(--well)),
-      6px 6px 0 color-mix(in oklab, var(--surface) 30%, var(--well));
+      var(--rise),
+      3px 3px 0 color-mix(in oklab, var(--raised) 60%, var(--field)),
+      6px 6px 0 var(--field);
     align-content: center;
   }
   .agent.fold-card.open-hub {
-    background: var(--surface);
-    box-shadow: inset 0 0 0 1px
-      color-mix(in oklab, var(--accent) 45%, transparent);
+    background: var(--accent-soft);
+    box-shadow: none;
   }
   .top-row {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 6px;
+    gap: var(--space-3);
     min-width: 0;
   }
   /* The card lines stay at their base size: cards are measured and laid out in
@@ -598,7 +612,7 @@
   .name {
     overflow: hidden;
     font-size: var(--type-sm);
-    font-weight: var(--weight-strong);
+    font-weight: var(--weight-medium);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -621,7 +635,7 @@
   }
   .meta-tag {
     flex-shrink: 0;
-    color: var(--faint);
+    color: var(--muted);
     font-family: var(--mono);
     font-size: var(--type-2xs);
     white-space: nowrap;
@@ -636,45 +650,20 @@
   .node-hovered .activity-snip {
     color: var(--text);
   }
+  /* The tree's own view controls: a small raised tray of quiet buttons. */
   .controls {
     position: absolute;
-    right: 12px;
-    bottom: 12px;
+    right: var(--space-5);
+    bottom: var(--space-5);
     display: flex;
-    gap: 2px;
-    padding: 4px;
-    background: var(--surface);
-    border-radius: 12px;
-    box-shadow: var(--shadow);
-  }
-  .controls button {
-    min-width: 28px;
-    height: 28px;
-    padding: 0 8px;
-    color: var(--muted);
-    font: inherit;
-    font-size: calc(var(--type-md) * var(--canvas-scale));
-    background: none;
-    border: 0;
-    border-radius: 8px;
-    cursor: pointer;
-    transition:
-      background-color 120ms ease,
-      color 120ms ease;
-  }
-  .controls button:hover {
-    color: var(--text);
-    background: var(--hover);
-  }
-  .controls .fit,
-  .controls .toggle {
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
-  }
-  .controls .toggle[aria-pressed='true'] {
-    color: var(--accent);
+    gap: var(--space-1);
+    padding: var(--space-2);
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--float);
   }
   .quiet {
-    margin: 20px;
+    margin: var(--space-7);
     color: var(--muted);
   }
   .quiet.error {

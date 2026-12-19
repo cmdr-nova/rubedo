@@ -16,6 +16,8 @@
     type FrameMeta,
     type Placement,
   } from '../runtime/browser-view';
+  import Button from '../ui/parts/Button.svelte';
+  import Input from '../ui/parts/Input.svelte';
 
   // The agent's own browser, relayed from the session's kernel (see the
   // browser extension and the view relay it opens): the body of a browser
@@ -462,64 +464,39 @@
 <div class="browser-view" class:holds-wheel={!locked} bind:this={root}>
   <header class="bar">
     <span class="nav">
-      <button
-        class="icon"
-        aria-label="back"
+      <Button
+        variant="ghost"
+        size="sm"
+        icon="chevron-left"
+        label="back"
         title="back"
         disabled={locked}
         onclick={() => history(-1)}
-      >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-          <path
-            d="M10 3 5 8l5 5"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
-      </button>
-      <button
-        class="icon"
-        aria-label="forward"
+      />
+      <Button
+        variant="ghost"
+        size="sm"
+        icon="chevron-right"
+        label="forward"
         title="forward"
         disabled={locked}
         onclick={() => history(1)}
-      >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-          <path
-            d="M6 3l5 5-5 5"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
-      </button>
-      <button
-        class="icon"
-        aria-label="reload"
+      />
+      <Button
+        variant="ghost"
+        size="sm"
+        icon="refresh-cw"
+        label="reload"
         title="reload the page"
         disabled={locked}
         onclick={reload}
-      >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-          <path
-            d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5V5h-2.5"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.4"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
-      </button>
+      />
     </span>
 
     <form class="address" onsubmit={go}>
-      <input
+      <Input
+        size="sm"
+        mono
         bind:value={url}
         readonly={locked}
         spellcheck="false"
@@ -530,48 +507,19 @@
       />
     </form>
 
-    <button
-      class="lock"
-      class:on={locked}
-      aria-pressed={locked}
-      aria-label={locked
+    <Button
+      variant="ghost"
+      size="sm"
+      icon={locked ? 'lock' : 'lock-open'}
+      pressed={locked}
+      label={locked
         ? 'unlock: let this view drive the browser'
         : 'lock: stop sending input to the browser'}
       title={locked
         ? 'locked: clicks and keys stay in this view'
         : 'lock: read along without touching the page'}
       onclick={() => onlock?.(!locked)}
-    >
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-        <rect
-          x="3.5"
-          y="7.5"
-          width="9"
-          height="6"
-          rx="1.4"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-        />
-        {#if locked}
-          <path
-            d="M5.75 7.5V5.5a2.25 2.25 0 0 1 4.5 0v2"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.4"
-            stroke-linecap="round"
-          />
-        {:else}
-          <path
-            d="M5.75 7.5V5.5a2.25 2.25 0 0 1 4.4-.65"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.4"
-            stroke-linecap="round"
-          />
-        {/if}
-      </svg>
-    </button>
+    />
   </header>
 
   <div class="stage" bind:this={stage}>
@@ -613,15 +561,16 @@
         </p>
         {#if note}<small>{note}</small>{/if}
         {#if client?.state !== 'connecting'}
-          <button
-            class="again"
-            onclick={() => {
-              tries += 1;
-              void refresh();
-            }}
-          >
-            look again
-          </button>
+          <span class="actions">
+            <Button
+              onclick={() => {
+                tries += 1;
+                void refresh();
+              }}
+            >
+              look again
+            </Button>
+          </span>
         {/if}
       </div>
     {/if}
@@ -641,17 +590,18 @@
     overflow: hidden;
   }
 
+  /* A toolbar: small quiet buttons round a small field, over a rule. */
   .bar {
     display: flex;
     flex: none;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-3);
     height: 34px;
-    padding: 0 8px;
-    background: var(--title-bar);
-    border-bottom: 1px solid color-mix(in oklab, var(--border) 45%, transparent);
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    padding: 0 var(--space-6);
     color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
     user-select: none;
   }
 
@@ -659,88 +609,21 @@
     display: flex;
     flex: none;
     align-items: center;
-    gap: 2px;
+    gap: var(--space-1);
   }
 
-  .icon {
-    display: inline-flex;
-    align-items: center;
-    height: 24px;
-    padding: 0 5px;
-    color: var(--muted);
-    background: none;
-    border: 0;
-    border-radius: 6px;
-    cursor: pointer;
-    transition:
-      background-color 120ms ease,
-      color 120ms ease;
+  .nav > :global(.btn:first-child) {
+    margin-inline-start: calc(-1 * var(--inset));
   }
 
-  .icon:hover:not(:disabled) {
-    color: var(--text);
-    background: var(--hover);
-  }
-
-  .icon:disabled {
-    opacity: 0.4;
-    cursor: default;
+  .bar > :global(.btn:last-child) {
+    margin-inline-end: calc(-1 * var(--inset));
   }
 
   .address {
     display: flex;
     flex: 1 1 auto;
     min-width: 0;
-  }
-
-  .address input {
-    width: 100%;
-    min-width: 0;
-    height: 22px;
-    padding: 0 8px;
-    font-family: var(--mono);
-    font-size: calc(var(--type-xs) * var(--canvas-scale));
-    color: var(--text);
-    background: var(--well);
-    border: 1px solid transparent;
-    border-radius: 6px;
-    outline: none;
-  }
-
-  .address input:focus {
-    border-color: color-mix(in oklab, var(--accent) 55%, transparent);
-  }
-
-  .address input:read-only {
-    color: var(--muted);
-    cursor: default;
-  }
-
-  .lock {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    height: 24px;
-    padding: 0 5px;
-    color: var(--muted);
-    background: none;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    cursor: pointer;
-    transition:
-      background-color 120ms ease,
-      color 120ms ease;
-  }
-
-  .lock:hover {
-    color: var(--text);
-    background: var(--hover);
-  }
-
-  .lock.on {
-    color: var(--accent);
-    background: color-mix(in oklab, var(--accent) 12%, transparent);
-    border-color: color-mix(in oklab, var(--accent) 45%, transparent);
   }
 
   .stage {
@@ -764,48 +647,41 @@
   }
 
   .stage canvas:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: var(--ring);
     outline-offset: -2px;
   }
 
-  /* A picture with nothing to show yet: the state sits over it. */
+  /* A picture with nothing to show yet: the state sits over it, as the artifact's empty. */
   .empty {
     position: absolute;
     inset: 0;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
-    flex-direction: column;
-    gap: 8px;
-    padding: 24px;
-    font-size: calc(var(--type-md) * var(--canvas-scale));
+    gap: var(--space-3);
+    padding: var(--space-8) var(--space-6);
     color: var(--muted);
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     text-align: center;
     pointer-events: none;
   }
 
   .empty p {
-    max-width: 40ch;
+    max-width: 42ch;
     margin: 0;
-    line-height: 1.5;
+    text-wrap: pretty;
   }
 
   .empty small {
     max-width: 46ch;
+    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
-    color: var(--faint);
   }
 
-  .empty .again {
-    height: 24px;
-    padding: 0 10px;
-    font: inherit;
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
-    color: var(--surface);
-    background: var(--accent);
-    border: 0;
-    border-radius: 6px;
-    cursor: pointer;
+  .empty .actions {
+    display: flex;
+    margin-top: var(--space-5);
     pointer-events: auto;
   }
 </style>

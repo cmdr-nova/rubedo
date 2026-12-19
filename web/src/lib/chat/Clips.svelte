@@ -52,8 +52,8 @@
     display: flex;
     flex-wrap: wrap;
     align-items: flex-start;
-    gap: 6px;
-    margin: 8px 0 0;
+    gap: var(--space-3);
+    margin: var(--space-4) 0 0;
     padding: 0;
     list-style: none;
   }
@@ -65,13 +65,13 @@
   li {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: var(--space-2);
     min-width: 0;
     max-width: 100%;
-    padding: 6px;
-    background: var(--surface);
-    border: 1px solid color-mix(in oklab, var(--muted) 15%, transparent);
-    border-radius: 12px;
+    padding: var(--space-3);
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--rise);
   }
   audio {
     width: 280px;
@@ -83,7 +83,7 @@
     width: auto;
     max-width: min(320px, 100%);
     max-height: 200px;
-    border-radius: 8px;
+    border-radius: var(--r-sm);
     background: #000;
   }
   a {

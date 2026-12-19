@@ -1,5 +1,8 @@
 <script lang="ts">
   import type { SignInFlow } from './sign-in-flow.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Input from '../ui/parts/Input.svelte';
 
   // One MCP server's sign-in in flight: the daemon's progress, the authorize
   // page, and the paste field that finishes a sign-in from a phone or any
@@ -30,10 +33,14 @@
   aria-label="Signing in to {name}"
 >
   {#if flow.problem}
-    <p class="status bad" role="alert">{flow.problem}</p>
+    <p class="status bad" role="alert">
+      <Icon name="circle-alert" />{flow.problem}
+    </p>
     <div class="actions">
-      <button class="primary" onclick={() => flow.start()}>try again</button>
-      <button class="ghost" onclick={oncancel}>close</button>
+      <Button variant="primary" size="sm" onclick={() => flow.start()}>
+        try again
+      </Button>
+      <Button variant="ghost" size="sm" onclick={oncancel}>close</Button>
     </div>
   {:else}
     <div class="status-row">
@@ -41,15 +48,17 @@
       <p class="status" role="status">{flow.progress}</p>
     </div>
     <div class="actions">
-      {#if flow.url}<a
-          class="button primary"
+      {#if flow.url}<Button
+          variant="primary"
+          size="sm"
+          icon="external-link"
           href={flow.url}
           target="_blank"
           rel="noopener noreferrer"
         >
-          open sign-in page <span aria-hidden="true">↗</span>
-        </a>{/if}
-      <button class="ghost" onclick={oncancel}>cancel</button>
+          open sign-in page
+        </Button>{/if}
+      <Button variant="ghost" size="sm" onclick={oncancel}>cancel</Button>
     </div>
     {#if flow.id}
       <form
@@ -64,14 +73,15 @@
           ended on.
         </label>
         <div class="paste-row">
-          <input
+          <Input
             id={uid}
             bind:value={code}
+            mono
             placeholder="http://127.0.0.1:33418/callback?code=…"
             autocomplete="off"
             spellcheck="false"
           />
-          <button disabled={!code.trim()}>send</button>
+          <Button type="submit" disabled={!code.trim()}>send</Button>
         </div>
       </form>
     {/if}
@@ -79,151 +89,76 @@
 </div>
 
 <style>
+  /* a sign-in waiting on you: a tinted alert under the server's row */
   .signin {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    margin: 0 12px 12px;
-    padding: 12px 14px;
-    border-radius: 8px;
-    background: var(--open-tint);
+    gap: var(--space-5);
+    margin: 0 0 var(--space-5) var(--indent, 0);
+    padding: 10px 12px;
+    background: var(--tint);
+    border-radius: var(--r-lg);
   }
   .signin.failed {
-    background: color-mix(in oklab, var(--danger) 8%, transparent);
+    background: var(--danger-soft);
   }
   .status-row {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--space-5);
   }
   .status {
     margin: 0;
     line-height: 1.45;
   }
   .bad {
+    display: flex;
+    gap: var(--space-4);
     color: var(--danger);
+  }
+  .bad > :global(.icon) {
+    flex: none;
+    margin-top: 2px;
   }
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: var(--space-3);
   }
   .paste {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding-top: 10px;
-    border-top: 1px solid color-mix(in oklab, var(--accent) 18%, transparent);
+    gap: var(--space-3);
+    padding-top: var(--space-5);
+    border-top: 1px solid var(--line);
   }
   .paste label {
-    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-medium);
     line-height: 1.45;
   }
   .paste-row {
     display: flex;
-    gap: 6px;
-  }
-  .paste-row input {
-    flex: 1;
-    font-family: var(--mono);
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-  }
-  input,
-  button,
-  .button {
-    font: inherit;
-    color: var(--text);
-    min-width: 0;
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-    padding: 5px 11px;
-    background: var(--field);
-  }
-  button,
-  .button {
-    cursor: pointer;
-    white-space: nowrap;
-    text-decoration: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-  button:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  button:focus-visible,
-  .button:focus-visible,
-  input:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--surface);
-  }
-  .ghost {
-    background: none;
-    border-color: transparent;
+    gap: var(--space-4);
   }
   .spinner {
     flex: none;
-    width: 12px;
-    height: 12px;
+    width: 14px;
+    height: 14px;
+    color: var(--accent);
+    border: 1.75px solid color-mix(in oklab, currentColor 22%, transparent);
+    border-top-color: currentColor;
     border-radius: 50%;
-    border: 2px solid color-mix(in oklab, var(--accent) 25%, transparent);
-    border-top-color: var(--accent);
-    animation: spin 0.8s linear infinite;
+    animation: spin 0.7s linear infinite;
   }
   @keyframes spin {
     to {
       transform: rotate(360deg);
     }
   }
-  @media (max-width: 760px) {
-    input {
-      font-size: max(16px, calc(var(--type-md) * var(--ui-scale, 1)));
-    }
-  }
   @media (prefers-reduced-motion: reduce) {
     .spinner {
-      animation: none;
-    }
-  }
-
-  /* hover: every button answers the pointer. --selected is a translucent overlay
-     that all but vanishes over --field in dark themes, so tint toward the text. */
-  button,
-  .button {
-    transition:
-      background-color 100ms ease,
-      border-color 100ms ease,
-      color 100ms ease;
-  }
-  button:hover:not(:disabled),
-  .button:hover {
-    background: color-mix(in oklab, var(--field), var(--text) 12%);
-    border-color: color-mix(in oklab, var(--text) 28%, transparent);
-  }
-  .primary:hover:not(:disabled),
-  .button.primary:hover {
-    background: color-mix(in oklab, var(--accent), var(--text) 16%);
-    border-color: color-mix(in oklab, var(--accent), var(--text) 16%);
-  }
-  .ghost:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--text) 10%, transparent);
-    border-color: transparent;
-  }
-  button:active:not(:disabled),
-  .button:active {
-    filter: brightness(0.96);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    button,
-    .button {
-      transition: none;
+      animation-duration: 2.4s;
     }
   }
 </style>

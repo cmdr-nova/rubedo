@@ -2,6 +2,13 @@
   import SettingsPanel from './SettingsPanel.svelte';
   import { effectiveBoolean } from './configuration.js';
   import SettingsPane from './SettingsPane.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Checkbox from '../ui/parts/Checkbox.svelte';
+  import Field from '../ui/parts/Field.svelte';
+  import Input from '../ui/parts/Input.svelte';
+  import InputGroup from '../ui/parts/InputGroup.svelte';
+  import Select from '../ui/parts/Select.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
   import { onMount } from 'svelte';
   import {
     ApiError,
@@ -49,7 +56,6 @@
   let savedOnce = $state(false);
   let loading = $state(false);
   let filter = $state('');
-  let activeField = $state('');
 
   const id = (section: DeclaredSettingsSection, field: DeclaredSetting) =>
     `${section.name}\u0000${field.key}`;
@@ -284,39 +290,46 @@
 
 <SettingsPane>
   {#if loadError}
-    <div class="banner bad" role="alert">
+    <div class="alert" data-tone="danger" role="alert">
+      <Icon name="circle-alert" />
       <p>Could not read settings: {loadError}</p>
-      <button onclick={load} disabled={loading}>retry</button>
+      <Button size="sm" onclick={load} disabled={loading}>retry</Button>
     </div>
   {:else if !base}
     <p class="muted">Loading…</p>
   {:else}
     {#if stale}
-      <div class="banner bad" role="alert">
+      <div class="alert" data-tone="danger" role="alert">
+        <Icon name="circle-alert" />
         <p>
           These settings changed elsewhere since you read them. Your edits are
           kept but not saved.
         </p>
-        <button onclick={load} disabled={loading}>
+        <Button size="sm" onclick={load} disabled={loading}>
           discard my edits and reload
-        </button>
+        </Button>
       </div>
     {/if}
-    {#if saveError}<div class="banner bad" role="alert">
+    {#if saveError}<div class="alert" data-tone="danger" role="alert">
+        <Icon name="circle-alert" />
         <p>{saveError}</p>
       </div>{/if}
-    {#each notice as warning}<div class="banner">
+    {#each notice as warning}<div class="alert" data-tone="warning">
+        <Icon name="triangle-alert" />
         <p>Warning: {warning}</p>
       </div>{/each}
-    {#if !owner}<label class="filter">
-        <span>filter extension settings</span>
-        <input
-          type="search"
-          bind:value={filter}
-          placeholder="section, setting or description"
-          spellcheck="false"
-        />
-      </label>{/if}
+    {#if !owner}<div class="filter">
+        <InputGroup>
+          <Icon name="search" />
+          <input
+            type="search"
+            aria-label="filter extension settings"
+            bind:value={filter}
+            placeholder="section, setting or description"
+            spellcheck="false"
+          />
+        </InputGroup>
+      </div>{/if}
     <fieldset disabled={saving || loading}>
       {#each groups as group (group.category)}
         <SettingsPanel
@@ -330,12 +343,19 @@
             </h3>{/if}
 
           {#each group.sections as section (section.name)}
-            <div class="card" class:scoped={!!owner}>
-              {#if !owner}<h4>{section.label}</h4>{/if}
-              {#if !owner && section.description}<p class="hint">
-                  {section.description}
-                </p>{/if}
-              {#if section.problem}<div class="banner bad" role="alert">
+            <div class="section" class:scoped={!!owner}>
+              {#if !owner}<div>
+                  <h4>{section.label}</h4>
+                  {#if section.description}<p class="hint">
+                      {section.description}
+                    </p>{/if}
+                </div>{/if}
+              {#if section.problem}<div
+                  class="alert"
+                  data-tone="danger"
+                  role="alert"
+                >
+                  <Icon name="circle-alert" />
                   <p>{section.problem}</p>
                 </div>{/if}
               {#each section.fields as field (field.key)}
@@ -343,37 +363,30 @@
                 {@const text = drafts[key] ?? saved(field)}
                 {#if field.kind === 'boolean'}
                   <div class="boolean">
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={booleanValue(field, key)}
-                        aria-describedby={`hint-${encodeURIComponent(section.name)}-${encodeURIComponent(field.key)}`}
-                        onchange={(event) =>
-                          (booleanDrafts[key] = event.currentTarget.checked)}
-                      />
-                      <span>{field.label}</span>
-                    </label>
+                    <Checkbox
+                      checked={booleanValue(field, key)}
+                      desc="{field.description} (default {field.default === null
+                        ? 'unset'
+                        : String(field.default)})"
+                      onchange={(event) =>
+                        (booleanDrafts[key] = event.currentTarget.checked)}
+                    >
+                      {field.label}
+                    </Checkbox>
                     {#if (Object.hasOwn(booleanDrafts, key) ? booleanDrafts[key] : field.value) !== null}
-                      <button
-                        class="reset"
+                      <Button
+                        variant="ghost"
+                        size="sm"
                         onclick={() => (booleanDrafts[key] = null)}
                         aria-label={`Reset ${field.label} to its default`}
                         title="Use the default"
                       >
                         reset
-                      </button>
+                      </Button>
                     {/if}
-                    <p
-                      class="hint"
-                      id={`hint-${encodeURIComponent(section.name)}-${encodeURIComponent(field.key)}`}
-                    >
-                      {field.description} (default {field.default === null
-                        ? 'unset'
-                        : String(field.default)})
-                    </p>
                   </div>
                 {:else if field.kind === 'info'}
-                  <div>
+                  <div class="info">
                     <span class="label">{field.label}</span>
                     <p>{field.value}</p>
                     <p class="hint">{field.description}</p>
@@ -386,7 +399,8 @@
                     {#each rows as row, index (index)}
                       <div class="pair">
                         {#each PARTS as part}
-                          <input
+                          <Input
+                            mono={part === 'name'}
                             value={row[part]}
                             placeholder={part}
                             spellcheck="false"
@@ -401,34 +415,38 @@
                             }}
                           />
                         {/each}
-                        <button
-                          class="icon"
-                          aria-label="Remove {row.name || index + 1}"
+                        <Button
+                          variant="ghost"
+                          icon="x"
+                          label="Remove {row.name || index + 1}"
                           onclick={() =>
                             editPairs(key, field, (rows) =>
                               rows.toSpliced(index, 1),
                             )}
-                        >
-                          ✕
-                        </button>
+                        />
                       </div>
                     {:else}
                       <p class="muted">None set.</p>
                     {/each}
-                    <button
-                      class="link"
-                      onclick={() =>
-                        editPairs(key, field, (rows) => [
-                          ...rows,
-                          { name: '', value: '' },
-                        ])}
-                    >
-                      + add an entry
-                    </button>
+                    <div>
+                      <Button
+                        class="add"
+                        variant="ghost"
+                        size="sm"
+                        icon="plus"
+                        onclick={() =>
+                          editPairs(key, field, (rows) => [
+                            ...rows,
+                            { name: '', value: '' },
+                          ])}
+                      >
+                        add an entry
+                      </Button>
+                    </div>
+                    <p class="hint" class:invalid={!!problem}>
+                      {field.description}{problem ? ` — ${problem.text}` : ''}
+                    </p>
                   </div>
-                  <p class="hint">
-                    {field.description}{problem ? ` — ${problem.text}` : ''}
-                  </p>
                 {:else if field.kind === 'choices'}
                   {@const picks =
                     pairObject(pairDrafts[key] ?? savedPairs(field)) ?? {}}
@@ -440,11 +458,11 @@
                         ? picks[row.name]
                         : ''}
                       {@const lost = !!pick && !known.includes(pick)}
-                      <label>
+                      <label class="choice">
                         <span>{row.name}</span>
-                        <select
+                        <Select
                           value={pick}
-                          class:unset={!pick}
+                          class={pick ? '' : 'unset'}
                           aria-invalid={lost}
                           onchange={(event) => {
                             const value = event.currentTarget.value;
@@ -458,54 +476,54 @@
                           {#each lost ? [...known, pick] : known as option}
                             <option>{option}</option>
                           {/each}
-                        </select>
+                        </Select>
                       </label>
                     {/each}
+                    <p class="hint">{field.description}</p>
                   </div>
-                  <p class="hint">{field.description}</p>
                 {:else}
-                  <div class="scalar" class:active={activeField === key}>
-                    <div class="row">
-                      <label>
-                        <span>{field.label}</span>
-                        <input
-                          value={text}
-                          inputmode={field.kind === 'text' ||
-                          field.kind === 'limit' ||
-                          (field.minimum ?? 0) < 0
-                            ? 'text'
-                            : 'numeric'}
-                          placeholder={field.default === null
-                            ? ''
-                            : String(field.default)}
-                          onfocus={() => (activeField = key)}
-                          aria-describedby={`hint-${encodeURIComponent(section.name)}-${encodeURIComponent(field.key)}`}
-                          spellcheck="false"
-                          aria-invalid={parse(field, text) === undefined}
-                          oninput={(event) =>
-                            (drafts[key] = event.currentTarget.value)}
-                        />
-                      </label>
-                      {#if text !== ''}<button
-                          class="reset"
-                          onclick={() => (drafts[key] = '')}
-                          aria-label={`Reset ${field.label} to its default`}
-                          title="Use the default"
-                        >
-                          reset
-                        </button>{/if}
-                    </div>
-                    <p
-                      class="hint"
-                      class:invalid={parse(field, text) === undefined}
-                      id={`hint-${encodeURIComponent(section.name)}-${encodeURIComponent(field.key)}`}
-                    >
-                      {field.description}{range(field)
+                  {@const wrong = parse(field, text) === undefined}
+                  <div class="scalar">
+                    <Field
+                      label={field.label}
+                      help="{field.description}{range(field)
                         ? ` (${range(field)})`
-                        : ''}{parse(field, text) === undefined
-                        ? ' — enter a whole number within safe range'
+                        : ''}"
+                      error={wrong
+                        ? 'enter a whole number within safe range'
                         : ''}
-                    </p>
+                    >
+                      {#snippet control({ id: fieldId, describedby, invalid })}
+                        <div class="control">
+                          <Input
+                            id={fieldId}
+                            aria-describedby={describedby}
+                            aria-invalid={invalid}
+                            value={text}
+                            inputmode={field.kind === 'text' ||
+                            field.kind === 'limit' ||
+                            (field.minimum ?? 0) < 0
+                              ? 'text'
+                              : 'numeric'}
+                            placeholder={field.default === null
+                              ? ''
+                              : String(field.default)}
+                            spellcheck="false"
+                            oninput={(event) =>
+                              (drafts[key] = event.currentTarget.value)}
+                          />
+                          {#if text !== ''}<Button
+                              variant="ghost"
+                              size="sm"
+                              onclick={() => (drafts[key] = '')}
+                              aria-label={`Reset ${field.label} to its default`}
+                              title="Use the default"
+                            >
+                              reset
+                            </Button>{/if}
+                        </div>
+                      {/snippet}
+                    </Field>
                   </div>
                 {/if}
               {/each}
@@ -516,9 +534,9 @@
         {#if filter.trim()}
           <p class="muted">
             No settings match “{filter.trim()}”.
-            <button type="button" onclick={() => (filter = '')}>
+            <Button variant="ghost" size="sm" onclick={() => (filter = '')}>
               clear filter
-            </button>
+            </Button>
           </p>
         {:else}
           <p class="muted">No settings to show.</p>
@@ -527,14 +545,12 @@
     </fieldset>
     {#if dirty || saving}
       <div class="bar">
-        <button
-          class="primary"
-          onclick={save}
-          disabled={!dirty || invalid || saving || loading || stale}
-        >
-          {saving ? 'saving…' : otherEdits ? 'save all changes' : 'save'}
-        </button>
-        <button
+        <span class="waiting">
+          {otherEdits ? 'changes in several extensions wait' : 'changes wait'} to
+          be saved
+        </span>
+        <Button
+          variant="ghost"
           onclick={() => {
             drafts = {};
             booleanDrafts = {};
@@ -544,269 +560,177 @@
           disabled={!dirty || saving || loading}
         >
           {otherEdits ? 'revert all changes' : 'revert'}
-        </button>
+        </Button>
+        <Button
+          variant="primary"
+          busy={saving}
+          onclick={save}
+          disabled={!dirty || invalid || saving || loading || stale}
+        >
+          {otherEdits ? 'save all changes' : 'save'}
+        </Button>
       </div>
     {:else if savedOnce && !saveError && !stale}
-      <span class="ok" role="status" aria-label="Settings saved">saved</span>
+      <span class="ok" role="status" aria-label="Settings saved">
+        <Icon name="check" size={14} />saved
+      </span>
     {/if}
   {/if}
 </SettingsPane>
 
 <style>
+  p {
+    margin: 0;
+  }
   .hint,
   .muted {
     color: var(--muted);
-    margin: 0;
   }
   .hint {
     font-size: calc(var(--type-sm) * var(--ui-scale));
   }
+  .hint.invalid {
+    color: var(--danger);
+  }
   fieldset {
-    border: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    min-width: 0;
     margin: 0;
     padding: 0;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .card {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .card + .card {
-    padding-top: 12px;
-    border-top: 1px solid var(--selected);
-  }
-  h3,
-  .card h4 {
-    margin: 0;
-    font-size: 1em;
-  }
-  /* The button lines up with the input, not the label above it. */
-  .row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 8px;
-  }
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 0;
-  }
-  .row > label {
-    flex: 1 1 180px;
-  }
-  .scoped {
-    gap: 0;
-  }
-  .scoped .row {
-    position: relative;
-  }
-  .scoped .row:has(.reset) input {
-    padding-inline-end: 3.4em;
-  }
-  .scoped .row .reset {
-    position: absolute;
-    right: 5px;
-  }
-  .scoped .row:not(:focus-within):not(:hover) .reset {
-    opacity: 0;
-  }
-  .scoped .scalar {
-    padding: 10px 0;
-  }
-  .scoped .scalar + .scalar {
-    border-top: 1px solid var(--selected);
-  }
-  .scoped .row {
-    flex-wrap: nowrap;
-    align-items: center;
-  }
-  .scoped .row label {
-    display: grid;
-    grid-template-columns: minmax(6em, 1fr) minmax(0, 1.6fr);
-    align-items: center;
-    gap: 12px;
-  }
-  .scoped .row label > span {
-    color: var(--text);
-    font-size: inherit;
-  }
-  .scoped .scalar:not(.active) .hint:not(.invalid) {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  .scalar .hint {
-    margin-top: 5px;
-  }
-  .reset {
-    color: var(--muted);
-    background: none;
     border: 0;
-    padding-inline: 3px;
-    font-size: var(--type-sm);
+  }
+  /* A section's fields stack 22px apart; sections after the first start at a rule. */
+  .section {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    max-width: 520px;
+  }
+  .section + .section {
+    padding-top: 22px;
+    border-top: 1px solid var(--line);
+  }
+  h3 {
+    margin: 0;
+    font-size: calc(var(--type-lg) * var(--ui-scale));
+    font-weight: var(--weight-strong);
+  }
+  h4 {
+    margin: 0 0 var(--space-1);
+    font-size: calc(var(--type-md) * var(--ui-scale));
+    font-weight: var(--weight-strong);
+  }
+  .label {
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-medium);
+  }
+  .filter {
+    max-width: 320px;
+  }
+  /* The reset button sits after the field, so the field keeps its 320px. */
+  .control {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    max-width: calc(320px + var(--space-3) + 6em);
+  }
+  .control > :global(.input) {
+    flex: 0 1 320px;
   }
   .boolean {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 5px 8px;
-  }
-  .boolean label {
     display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 8px;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-4);
   }
-  .boolean input {
-    accent-color: var(--accent);
-    width: 1em;
-    padding: 0;
-    background: none;
-    border: 0;
-  }
-  .boolean .hint {
-    grid-column: 1 / -1;
+  .info {
+    display: grid;
+    gap: var(--space-3);
   }
   .pairs {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+    display: grid;
+    gap: var(--space-3);
   }
   .pair {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto;
-    gap: 6px;
     align-items: center;
+    gap: var(--space-3);
+  }
+  /* Quiet buttons hang into the gutter by their own inset. */
+  .pair > :global(.btn:last-child) {
+    margin-inline-end: calc(-1 * var(--inset));
+  }
+  .pairs :global(.add) {
+    margin-inline-start: calc(-1 * var(--inset));
   }
   .choices {
     display: grid;
-    grid-template-columns: max-content minmax(0, 12em);
-    gap: 4px 12px;
+    grid-template-columns: max-content minmax(0, 240px);
     align-items: center;
+    gap: var(--space-3) var(--space-5);
   }
-  .choices > .label {
+  .choices > .label,
+  .choices > .hint {
     grid-column: 1 / -1;
   }
-  .choices > label {
+  .choice {
     display: contents;
   }
-  select.unset {
+  .choices :global(.select.unset) {
     color: var(--muted);
   }
-  label > span,
-  .label {
-    color: var(--muted);
-    font-size: calc(var(--type-sm) * var(--ui-scale));
+  .alert {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3) var(--space-5);
+    padding: 10px 12px;
+    background: var(--danger-soft);
+    border-radius: var(--r-lg);
   }
-  input,
-  select {
-    background: var(--field);
-    color: var(--text);
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-    padding: 5px 8px;
-    font: inherit;
-    min-width: 0;
-  }
-  select option {
-    color: var(--text);
-  }
-  input[aria-invalid='true'],
-  select[aria-invalid='true'] {
-    border-color: var(--danger);
-  }
-  input:focus-visible,
-  select:focus-visible,
-  button:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
-  }
-  button {
-    background: var(--field);
-    color: var(--text);
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-    padding: 5px 12px;
-    font: inherit;
-    cursor: pointer;
-  }
-  button.primary {
-    background: var(--accent);
-    color: var(--surface);
-    border-color: var(--accent);
-  }
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-  button.icon {
-    padding: 4px 8px;
-    background: none;
-    border-color: transparent;
-    color: var(--faint);
-  }
-  button.icon:hover:not(:disabled) {
+  .alert > :global(.icon) {
     color: var(--danger);
-    background: color-mix(in oklab, var(--danger) 12%, transparent);
   }
-  button.link {
-    align-self: flex-start;
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--accent);
-    text-decoration: underline;
-    text-underline-offset: 2px;
+  .alert[data-tone='warning'] {
+    background: var(--warning-soft);
   }
-  /* A footer on the scroller's bottom edge: it covers the content's bottom
-     padding and side padding, so nothing shows below or beside it. */
-  .bar {
-    --pad-x: var(--content-pad-x, 0px);
-    --pad-bottom: var(--content-pad-bottom, 0px);
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    position: sticky;
-    bottom: calc(-1 * var(--pad-bottom));
-    z-index: 2;
-    margin: 0 calc(-1 * var(--pad-x)) calc(-1 * var(--pad-bottom));
-    padding: 12px var(--pad-x) max(12px, env(safe-area-inset-bottom));
-    background: var(--surface);
-    border-top: 1px solid var(--selected);
+  .alert[data-tone='warning'] > :global(.icon) {
+    color: var(--warning);
   }
-  .banner {
-    padding: 8px 10px;
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-  }
-  .banner.bad {
-    border-color: var(--danger, var(--accent));
-  }
-  .banner p {
-    margin: 0;
+  .alert p {
     flex: 1 1 200px;
     overflow-wrap: anywhere;
   }
-  .ok {
-    color: var(--muted);
+  /* The save bar on the scroller's bottom edge: it covers the content's
+     bottom and side padding, so nothing shows below or beside it. */
+  .bar {
+    --pad-x: var(--content-pad-x, 0px);
+    --pad-bottom: var(--content-pad-bottom, 0px);
+    position: sticky;
+    bottom: calc(-1 * var(--pad-bottom));
+    z-index: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-4);
+    margin: 0 calc(-1 * var(--pad-x)) calc(-1 * var(--pad-bottom));
+    padding: 10px var(--pad-x) max(10px, env(safe-area-inset-bottom));
+    background: var(--surface);
+    border-top: 1px solid var(--line);
   }
-  @media (max-width: 760px) {
-    input,
-    select {
-      font-size: max(16px, calc(var(--type-md) * var(--ui-scale, 1)));
-    }
+  .waiting {
+    flex: 1;
+    color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+  }
+  .ok {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--success);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
 </style>

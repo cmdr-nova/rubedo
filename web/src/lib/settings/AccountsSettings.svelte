@@ -17,6 +17,13 @@
     type ProviderSettingsPatch,
   } from '../api';
   import MenuButton from '../MenuButton.svelte';
+  import Icon from '../ui/foundation/Icon.svelte';
+  import Badge from '../ui/parts/Badge.svelte';
+  import Button from '../ui/parts/Button.svelte';
+  import Field from '../ui/parts/Field.svelte';
+  import Input from '../ui/parts/Input.svelte';
+  import Select from '../ui/parts/Select.svelte';
+  import Segmented from '../ui/parts/Segmented.svelte';
   import { modelName } from '../ui/modelEffort';
   import AgentForm from './AgentForm.svelte';
   import {
@@ -421,23 +428,7 @@
   }
 </script>
 
-{#snippet keyMark()}<svg
-    viewBox="0 0 24 24"
-    width="18"
-    height="18"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="1.8"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    aria-hidden="true"
-  >
-    <circle cx="8" cy="15" r="4" /><path
-      d="M10.8 12.2 20 3M16 7l3 3M14 9l2 2"
-    />
-  </svg>{/snippet}
-
-{#snippet dots()}<span aria-hidden="true">•••</span>{/snippet}
+{#snippet dots()}<Icon name="ellipsis" />{/snippet}
 
 {#snippet accountRow(
   account: Account,
@@ -459,21 +450,27 @@
         }}
       >
         <label class="grow">
-          <span class="sr">new name for {account.label}</span><input
+          <span class="sr">new name for {account.label}</span><Input
+            size="sm"
             bind:value={renaming.value}
-            maxlength="120"
+            maxlength={120}
             {@attach (node) => node.select()}
           />
         </label>
-        <button
-          class="primary"
+        <Button
+          variant="primary"
+          size="sm"
           type="submit"
           disabled={busy || !renaming.value.trim()}
         >
           save
-        </button><button type="button" onclick={() => (renaming = null)}>
+        </Button><Button
+          variant="ghost"
+          size="sm"
+          onclick={() => (renaming = null)}
+        >
           cancel
-        </button>
+        </Button>
       </form>
     {:else}
       <div class="line">
@@ -489,21 +486,20 @@
             size={14}
           />{/if}
         <span class="who">
-          <strong>{account.label}</strong>{#if account.plan}<span class="tag">
+          <strong>{account.label}</strong>{#if account.plan}<Badge>
               {account.plan}
-            </span>{:else if account.kind === 'key' && keyName(account).toLowerCase() !== account.label.toLowerCase()}<span
-              class="tag"
-            >
+            </Badge>{:else if account.kind === 'key' && keyName(account).toLowerCase() !== account.label.toLowerCase()}<Badge>
               {keyName(account)}
-            </span>{/if}{#if env}<span class="tag">from environment</span>{/if}
+            </Badge>{/if}{#if env}<Badge>from environment</Badge>{/if}
         </span>
-        {#if state.kind === 'sign-in' && login && adding?.again !== account.id}<button
-            class="primary small"
+        {#if state.kind === 'sign-in' && login && adding?.again !== account.id}<Button
+            variant="primary"
+            size="sm"
             onclick={() =>
               (adding = { extension: account.provider, again: account.id })}
           >
             sign in again
-          </button>{/if}
+          </Button>{/if}
         <span
           class="state {state.kind}"
           class:fixable={state.kind === 'sign-in' &&
@@ -512,15 +508,16 @@
         >
           {state.text}
         </span>
-        {#if state.kind === 'limited'}<button
-            class="small lift"
+        {#if state.kind === 'limited'}<Button
+            size="sm"
+            class="lift"
             disabled={busy}
             aria-label={`Clear the limit on ${account.label}`}
             title="Try this account again now, if the provider lifted its limit early"
             onclick={() => clearLimit(account)}
           >
             clear
-          </button>{/if}
+          </Button>{/if}
         {#if !env}
           <MenuButton
             label={`Actions for ${account.label}`}
@@ -598,18 +595,22 @@
     {/if}
     {#if confirming === account.id}
       <div class="confirm" role="group" aria-label="Confirm sign-out">
+        <Icon name="circle-alert" />
         <p>
           <strong>sign out {account.label}?</strong>
           {signOutConsequence(account, accounts)}
         </p>
         <div class="actions">
-          <button
-            class="danger-fill"
+          <Button size="sm" onclick={() => (confirming = null)}>keep</Button>
+          <Button
+            variant="danger"
+            size="sm"
+            solid
             disabled={busy}
             onclick={() => signOut(account)}
           >
             sign out
-          </button><button onclick={() => (confirming = null)}>keep</button>
+          </Button>
         </div>
       </div>
     {/if}
@@ -629,8 +630,12 @@
 {/snippet}
 
 <SettingsPane>
-  {#if notice}<div class="banner" role="status">{notice}</div>{/if}
-  {#if problem}<div class="banner bad" role="alert">{problem}</div>{/if}
+  {#if notice}<div class="banner" role="status">
+      <Icon name="info" /><span>{notice}</span>
+    </div>{/if}
+  {#if problem}<div class="banner bad" role="alert">
+      <Icon name="circle-alert" /><span>{problem}</span>
+    </div>{/if}
 
   {#if !base || !auth}<p class="muted">loading accounts…</p>
   {:else if firstRun}
@@ -663,20 +668,27 @@
         </button>
       </div>
       <div class="first-more">
-        <button
+        <Button
+          variant="ghost"
+          size="sm"
           onclick={() =>
             (connecting = { where: 'agents', option: 'acp', preset: null })}
         >
           <ProviderIcon name="acp" label="Other ACP agent" size={14} bare />
           other ACP agent
-        </button>
-        <button onclick={() => (connecting = { where: 'keys', preset: null })}>
-          {@render keyMark()} API key or endpoint
-        </button>
-        <button onclick={() => (addMcp = true)}>
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          icon="key-round"
+          onclick={() => (connecting = { where: 'keys', preset: null })}
+        >
+          API key or endpoint
+        </Button>
+        <Button variant="ghost" size="sm" onclick={() => (addMcp = true)}>
           <ProviderIcon name="mcp" label="MCP servers" size={14} bare />
           add an MCP server
-        </button>
+        </Button>
       </div>
     </div>
   {:else}
@@ -704,24 +716,25 @@
             {#if blurb(extension)}<p class="blurb">{blurb(extension)}</p>{/if}
           </div>
           {#if rotating}
-            <div
-              class="segments"
-              role="group"
-              aria-label={`How ${label} uses its accounts`}
-            >
-              {#each rotationModes as mode (mode.id)}<button
-                  aria-pressed={rotation.mode === mode.id}
-                  disabled={!settable}
-                  title={settable
-                    ? mode.detail
-                    : 'Every setup of this service picks its own account; change it under Advanced'}
-                  onclick={() =>
-                    rotation.mode !== mode.id &&
-                    setRotation(extension, order, mode.id)}
-                >
-                  {mode.label}
-                </button>{/each}
-            </div>
+            <span class="segments">
+              <Segmented
+                label={`How ${label} uses its accounts`}
+                options={rotationModes.map((mode) => ({
+                  value: mode.id,
+                  label: mode.label,
+                }))}
+                bind:value={
+                  () => rotation.mode,
+                  (mode) =>
+                    mode !== rotation.mode &&
+                    setRotation(extension, order, mode)
+                }
+                disabled={!settable}
+                title={settable
+                  ? undefined
+                  : 'Every setup of this service picks its own account; change it under Advanced'}
+              />
+            </span>
           {/if}
         </header>
         {#if rotating}<p class="mode">
@@ -729,11 +742,14 @@
           </p>{/if}
         {#if back}
           <div class="banner warn" role="status">
-            All {label} accounts are limited. The first one is back at
-            <strong>{clock(back, now)}</strong>.
-            {#if elsewhere}Until then, pick a {serviceLabel(elsewhere)} model in
-              <code>/model</code>.{:else}Sessions on {label} wait until then, or pick
-              another service's model in <code>/model</code>.{/if}
+            <Icon name="triangle-alert" />
+            <span>
+              All {label} accounts are limited. The first one is back at
+              <strong>{clock(back, now)}</strong>.
+              {#if elsewhere}Until then, pick a {serviceLabel(elsewhere)} model in
+                <code>/model</code>.{:else}Sessions on {label} wait until then, or
+                pick another service's model in <code>/model</code>.{/if}
+            </span>
           </div>
         {/if}
         <ol class="accounts">
@@ -755,13 +771,17 @@
             oncancel={() => (adding = null)}
           />
         {:else if login}
-          <button
-            class="add"
-            disabled={!!adding}
-            onclick={() => (adding = { extension })}
-          >
-            + add another {label} account
-          </button>
+          <div class="add">
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="plus"
+              disabled={!!adding}
+              onclick={() => (adding = { extension })}
+            >
+              add another {label} account
+            </Button>
+          </div>
         {/if}
       </section>
     {/each}
@@ -789,41 +809,44 @@
                   <ProviderIcon
                     name={iconFor({ extension: 'acp', flavor: agent.flavor })}
                     label={title}
-                    size={16}
-                    bare
+                    size={14}
                   />
                   <span class="who">
                     <strong>{title}</strong>
-                    {#if isAntigravity && name !== 'agy'}<span class="tag">
+                    {#if isAntigravity && name !== 'agy'}<Badge>
                         Antigravity
-                      </span>{/if}
-                    {#if isDefault}<span class="tag accent">default</span>{/if}
-                    <span class="tag">{modelName({ id: profile.model })}</span>
+                      </Badge>{/if}
+                    {#if isDefault}<Badge tone="accent">default</Badge>{/if}
+                    <Badge>{modelName({ id: profile.model })}</Badge>
                     {#if agent.command.length}<code>
                         {agent.command.join(' ')}
                       </code>{/if}
                   </span>
-                  <span class="actions">
-                    <button
-                      class="small"
+                  <span class="row-actions">
+                    <Button
+                      variant="ghost"
+                      size="sm"
                       disabled={busy}
+                      aria-expanded={editingAgent?.name === name}
                       onclick={() =>
                         editingAgent?.name === name
                           ? (editingAgent = null)
                           : startEditAgent(name)}
                     >
                       {editingAgent?.name === name ? 'close' : 'edit'}
-                    </button>
-                    <button
-                      class="small"
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
                       disabled={busy}
+                      aria-expanded={removingAgent === name}
                       onclick={() => {
                         editingAgent = null;
                         removingAgent = removingAgent === name ? null : name;
                       }}
                     >
                       remove
-                    </button>
+                    </Button>
                   </span>
                 </div>
                 {#if editingAgent?.name === name}
@@ -834,29 +857,33 @@
                       saveAgentEdit();
                     }}
                   >
-                    <label>
-                      <span>starting model</span>
-                      <input
-                        bind:value={editingAgent.model}
-                        spellcheck="false"
-                        required
-                      />
-                    </label>
+                    <Field label="starting model" required>
+                      {#snippet control({ id, describedby, invalid })}
+                        <Input
+                          {id}
+                          aria-describedby={describedby}
+                          aria-invalid={invalid}
+                          bind:value={editingAgent!.model}
+                          spellcheck="false"
+                          required
+                        />
+                      {/snippet}
+                    </Field>
                     <AgentForm
                       bind:draft={editingAgent.draft}
                       fallbacks={fallbacksFor(profiles, name)}
                       editing
                     />
                     <div class="actions">
-                      <button class="primary" type="submit" disabled={busy}>
+                      <Button variant="primary" type="submit" disabled={busy}>
                         save changes
-                      </button>
-                      <button
-                        type="button"
+                      </Button>
+                      <Button
+                        variant="ghost"
                         onclick={() => (editingAgent = null)}
                       >
                         cancel
-                      </button>
+                      </Button>
                     </div>
                   </form>
                 {:else if removingAgent === name}
@@ -865,20 +892,23 @@
                     role="group"
                     aria-label="Confirm removing ACP agent"
                   >
+                    <Icon name="circle-alert" />
                     <p>
                       <strong>Remove {title}?</strong> Sessions keep their history.
                     </p>
                     <div class="actions">
-                      <button
-                        class="danger-fill"
+                      <Button size="sm" onclick={() => (removingAgent = null)}>
+                        keep
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        solid
                         disabled={busy}
                         onclick={() => removeAgentSetup(name)}
                       >
                         remove
-                      </button>
-                      <button onclick={() => (removingAgent = null)}>
-                        keep
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 {/if}
@@ -900,10 +930,11 @@
             />
           {/key}
         {:else}
-          <div class="actions">
+          <div class="add">
             {#if !hasAntigravity}
-              <button
-                class="add"
+              <Button
+                variant="ghost"
+                size="sm"
                 onclick={() =>
                   (connecting = {
                     where: 'agents',
@@ -918,10 +949,12 @@
                   bare
                 />
                 add Antigravity
-              </button>
+              </Button>
             {/if}
-            <button
-              class="add"
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="plus"
               onclick={() =>
                 (connecting = {
                   where: 'agents',
@@ -929,8 +962,8 @@
                   preset: null,
                 })}
             >
-              + add {agentSetups.length ? 'another' : 'an'} ACP agent
-            </button>
+              add {agentSetups.length ? 'another' : 'an'} ACP agent
+            </Button>
           </div>
         {/if}
       </section>
@@ -939,7 +972,7 @@
     {#if showKeys}
       <section class="service" aria-label="API keys">
         <header class="head">
-          <span class="key-mark">{@render keyMark()}</span>
+          <span class="key-mark"><Icon name="key-round" size={18} /></span>
           <div class="title">
             <h3>API keys</h3>
             <p class="blurb">
@@ -964,13 +997,20 @@
                   size={14}
                 />
                 <span class="who">
-                  <strong>{name}</strong><span class="tag">
+                  <strong>{name}</strong><Badge>
                     {providerLabel(profile.extension)}
-                  </span><span class="faint">key saved on this setup</span>
+                  </Badge>
                 </span>
-                <button class="small" onclick={() => editSetup(name)}>
-                  edit
-                </button>
+                <span class="state">key saved on this setup</span>
+                <span class="row-actions">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onclick={() => editSetup(name)}
+                  >
+                    edit
+                  </Button>
+                </span>
               </div>
             </li>
           {/each}
@@ -986,12 +1026,16 @@
             onclose={() => (connecting = null)}
           />
         {:else}
-          <button
-            class="add"
-            onclick={() => (connecting = { where: 'keys', preset: null })}
-          >
-            + add a key
-          </button>
+          <div class="add">
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="plus"
+              onclick={() => (connecting = { where: 'keys', preset: null })}
+            >
+              add a key
+            </Button>
+          </div>
         {/if}
       </section>
     {/if}
@@ -1007,7 +1051,7 @@
       <section class="more" aria-label="Not connected">
         <h4>not connected</h4>
         <div class="actions">
-          {#each unconnected as extension (extension)}<button
+          {#each unconnected as extension (extension)}<Button
               disabled={!!adding}
               aria-label={`sign in to ${serviceLabel(extension)}`}
               onclick={() => (adding = { extension })}
@@ -1015,63 +1059,67 @@
               <ProviderIcon
                 name={iconFor({ extension })}
                 label={serviceLabel(extension)}
-                size={14}
+                size={16}
                 bare
               />
               {serviceLabel(extension)}
-            </button>{/each}
+            </Button>{/each}
           {#if !showAgents}
-            <button
+            <Button
               onclick={() =>
                 (connecting = { where: 'agents', option: 'agy', preset: null })}
             >
               <ProviderIcon
                 name="antigravity"
                 label="Antigravity"
-                size={14}
+                size={16}
                 bare
               />
               Antigravity
-            </button>
-            <button
+            </Button>
+            <Button
               onclick={() =>
                 (connecting = { where: 'agents', option: 'acp', preset: null })}
             >
-              <ProviderIcon name="acp" label="Other ACP agent" size={14} bare />
+              <ProviderIcon name="acp" label="Other ACP agent" size={16} bare />
               other ACP agent
-            </button>
+            </Button>
           {/if}
-          {#if !showKeys}<button
+          {#if !showKeys}<Button
+              icon="key-round"
               onclick={() => (connecting = { where: 'keys', preset: null })}
             >
-              {@render keyMark()} API key
-            </button>{/if}
+              API key
+            </Button>{/if}
         </div>
       </section>
     {/if}
 
     {#if Object.keys(profiles).length}
       <div class="start">
-        <label>
-          <span>new sessions start on</span>
-          <select
-            value={base.value.default_profile ?? ''}
-            onchange={(event) =>
-              save({ default_profile: event.currentTarget.value || null })}
-          >
-            {#if !base.value.default_profile}<option value="">
-                nothing chosen
-              </option>{/if}
-            {#each Object.keys(profiles).sort() as name (name)}<option
-                value={name}
-              >
-                {optionLabel(name)}
-              </option>{/each}
-          </select>
-        </label>
-        <p class="hint">
-          Any session can switch with <code>/model</code>.
-        </p>
+        <Field
+          label="new sessions start on"
+          help="Any session can switch with /model."
+        >
+          {#snippet control({ id, describedby })}
+            <Select
+              {id}
+              aria-describedby={describedby}
+              value={base!.value.default_profile ?? ''}
+              onchange={(event) =>
+                save({ default_profile: event.currentTarget.value || null })}
+            >
+              {#if !base!.value.default_profile}<option value="">
+                  nothing chosen
+                </option>{/if}
+              {#each Object.keys(profiles).sort() as name (name)}<option
+                  value={name}
+                >
+                  {optionLabel(name)}
+                </option>{/each}
+            </Select>
+          {/snippet}
+        </Field>
       </div>
     {/if}
   {/if}
@@ -1079,7 +1127,8 @@
   {#if base && auth}
     <details class="advanced" bind:open={advancedOpen}>
       <summary>
-        advanced <span class="faint">endpoints, protocols, named setups</span>
+        <Icon name="chevron-right" class="chev" />advanced
+        <span class="note">endpoints, protocols, named setups</span>
       </summary>
       <div class="advanced-body">
         <p class="hint">
@@ -1123,11 +1172,12 @@
           {/each}
         </div>
         {#if connecting?.where !== 'advanced'}<div class="actions">
-            <button
+            <Button
+              icon="plus"
               onclick={() => (connecting = { where: 'advanced', preset: null })}
             >
               connect a provider
-            </button>
+            </Button>
           </div>{/if}
       </div>
     </details>
@@ -1146,7 +1196,7 @@
     color: var(--faint);
   }
   .hint {
-    color: var(--faint);
+    color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
     line-height: 1.5;
   }
@@ -1159,11 +1209,19 @@
     white-space: nowrap;
   }
   code {
-    font-family: var(--mono, ui-monospace, monospace);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
     padding: 1px 4px;
-    border-radius: 4px;
+    font-family: var(--mono);
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     background: var(--field);
+    border-radius: var(--r-xs);
+  }
+  /* a command among a row's badges: the badges' height and ink colour */
+  .who code {
+    display: inline-flex;
+    align-items: center;
+    height: var(--h-xs);
+    padding: 0 6px;
+    color: var(--muted);
   }
   h3 {
     margin: 0;
@@ -1173,8 +1231,8 @@
   h4 {
     margin: 0;
     color: var(--muted);
-    font-size: calc(var(--type-2xs) * var(--ui-scale));
-    font-weight: var(--weight-strong);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-medium);
   }
   .grow {
     flex: 1;
@@ -1184,165 +1242,169 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-4);
   }
+  /* an alert: icon, words, a tone ground */
   .banner {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-5);
+    align-items: start;
     padding: 10px 12px;
-    border: 1px solid var(--selected);
-    border-radius: 8px;
     line-height: 1.5;
+    background: var(--field);
+    border-radius: var(--r-lg);
+  }
+  .banner > :global(.icon) {
+    margin-top: 2px;
+    color: var(--muted);
   }
   .bad {
-    border-color: var(--danger);
+    background: var(--danger-soft);
+  }
+  .bad > :global(.icon) {
+    color: var(--danger);
   }
   .banner.warn {
-    border-color: color-mix(in oklab, var(--danger) 45%, var(--selected));
-    background: color-mix(in oklab, var(--danger) 6%, transparent);
+    background: var(--warning-soft);
+  }
+  .banner.warn > :global(.icon) {
+    color: var(--warning);
   }
 
   /* one service: its mark, name and models, how it rotates, its accounts */
   .service {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 14px;
-    border: 1px solid var(--selected);
-    border-radius: 10px;
-    background: var(--surface);
+    gap: var(--space-4);
     min-width: 0;
+    padding: var(--space-6);
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--rise);
   }
   .head {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 10px 12px;
+    gap: var(--space-4) var(--space-5);
   }
   .title {
     flex: 1 1 160px;
     min-width: 0;
   }
   .blurb {
+    margin-top: 2px;
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
-    margin-top: 2px;
   }
   .key-mark {
-    flex: none;
     display: inline-grid;
+    flex: none;
     place-items: center;
     width: 28px;
     height: 28px;
-    border-radius: 8px;
     background: var(--field);
+    border-radius: var(--r-md);
   }
   .segments {
-    display: inline-flex;
-    padding: 2px;
-    gap: 2px;
-    border-radius: 8px;
-    background: var(--field);
-  }
-  .segments button {
-    border: 0;
-    background: none;
-    padding: 5px 10px;
-    border-radius: 6px;
-    color: var(--muted);
-    white-space: nowrap;
-  }
-  .segments button[aria-pressed='true'] {
-    background: var(--surface);
-    color: var(--text);
-    font-weight: var(--weight-strong);
-    box-shadow: 0 0 0 1px var(--selected);
-  }
-  .segments button:not(:disabled):hover {
-    color: var(--text);
+    display: flex;
   }
   .mode {
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
-    margin-top: -4px;
   }
   .accounts {
-    list-style: none;
-    margin: 0;
-    padding: 0;
     display: flex;
     flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
   }
   .account {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding: 8px 0;
-    border-top: 1px solid var(--selected);
     min-width: 0;
   }
-  .account:first-child {
-    border-top: 0;
-    padding-top: 2px;
+  .account + .account {
+    border-top: 1px solid var(--line);
   }
-  .line {
+  .account > :is(.confirm, .agent-edit, :global(.pending)) {
+    margin-bottom: var(--space-4);
+  }
+  .line,
+  .rename {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--space-5);
     min-width: 0;
+    min-height: 40px;
   }
   .rank {
-    flex: none;
     display: grid;
+    flex: none;
     place-items: center;
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
-    background: var(--open-tint);
+    width: var(--h-xs);
+    height: var(--h-xs);
     color: var(--accent);
     font-size: calc(var(--type-sm) * var(--ui-scale));
-    font-weight: var(--weight-strong);
+    font-weight: var(--weight-medium);
     font-variant-numeric: tabular-nums;
+    background: var(--accent-soft);
+    border-radius: var(--r-full);
   }
   .who {
-    flex: 1;
     display: flex;
+    flex: 1;
     flex-wrap: wrap;
-    align-items: baseline;
-    gap: 4px 8px;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
     min-width: 0;
+    padding-block: var(--space-3);
     overflow-wrap: anywhere;
   }
   .who strong {
-    font-weight: var(--weight-strong);
+    font-weight: var(--weight-medium);
   }
-  .tag {
-    padding: 1px 6px;
-    border-radius: 4px;
-    background: var(--field);
-    color: var(--muted);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
+  .row-actions {
+    display: flex;
+    flex: none;
+    gap: var(--space-2);
   }
-  .tag.accent {
-    background: var(--open-tint);
-    color: var(--accent);
-    font-weight: var(--weight-strong);
+  /* quiet controls at a card's edge hang into its padding by their own
+     inset, so their ink meets the card's 16px edge like the text above */
+  :is(.row-actions, .rename) > :global(.btn[data-variant='ghost']:last-child) {
+    margin-inline-end: calc(-1 * var(--inset));
+  }
+  /* the ellipsis's last dot ends 2.5px inside its 14px box */
+  .line > :global(.menu:last-child > .btn) {
+    margin-inline-end: calc(-1 * var(--inset) - 2.5px);
+  }
+  /* the buttons' line box sits (24px - 1lh) / 2 above their bottom; pulling
+     the row down by that keeps the card's last ink 16px from its edge */
+  .add {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-block-end: calc((1lh - var(--h-sm)) / 2);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+  }
+  /* the plus's strokes start 3px inside its 14px box */
+  .add > :global(.btn:first-child) {
+    margin-inline-start: calc(-1 * var(--inset) - 3px);
+  }
+  .head + :global(.connect) {
+    padding-top: 0;
+    border-top: 0;
   }
   .agent-edit {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 10px 12px;
-    border: 1px solid var(--selected);
-    border-radius: 8px;
-    background: color-mix(in oklab, var(--field) 45%, var(--surface));
+    gap: var(--space-6);
+    padding-top: var(--space-2);
   }
-  .agent-edit > label {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .agent-edit > label > span {
-    color: var(--muted);
-    font-size: calc(var(--type-sm) * var(--ui-scale));
+  .agent-edit :global(.input) {
+    max-width: 320px;
   }
   .state {
     flex: none;
@@ -1351,103 +1413,95 @@
     white-space: nowrap;
   }
   .state.limited {
-    color: color-mix(in oklab, var(--danger) 60%, var(--muted));
+    color: var(--warning);
   }
   .state.sign-in {
     color: var(--danger);
-  }
-  .rename {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
   }
   .rename label {
     display: flex;
     flex: 1 1 200px;
   }
-  .rename input {
-    flex: 1;
-  }
+  /* a danger alert that asks before something goes */
   .confirm {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: var(--space-2) var(--space-5);
+    align-items: start;
     padding: 10px 12px;
-    border: 1px solid var(--danger);
-    border-radius: 8px;
     line-height: 1.5;
+    background: var(--danger-soft);
+    border-radius: var(--r-lg);
+  }
+  .confirm > :global(.icon) {
+    margin-top: 2px;
+    color: var(--danger);
   }
   .confirm p {
-    color: var(--muted);
+    color: color-mix(in oklab, var(--text) 88%, var(--surface));
   }
   .confirm strong {
-    color: var(--text);
-    margin-right: 4px;
+    margin-inline-end: var(--space-2);
+    font-weight: var(--weight-strong);
   }
-  .add {
-    align-self: flex-start;
-    gap: 6px;
-    border-style: dashed;
-    background: none;
-    color: var(--muted);
-  }
-  .add:not(:disabled):hover {
-    color: var(--text);
-    border-color: var(--accent);
+  .confirm .actions {
+    align-self: center;
+    flex-wrap: nowrap;
   }
 
   .more {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding-top: 4px;
-  }
-  .more .actions button {
-    gap: 8px;
+    gap: var(--space-4);
+    padding-top: var(--space-2);
   }
   .first {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 8px;
-    padding: 22px;
-    border: 1px dashed var(--selected);
-    border-radius: 10px;
-  }
-  .first h3 {
-    font-size: calc(var(--type-lg) * var(--ui-scale));
+    gap: var(--space-4);
   }
   .first-more {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-    padding-top: 4px;
+    gap: var(--space-2);
   }
-  .first-more button {
-    gap: 7px;
-    color: var(--muted);
-    background: none;
-  }
-  .first-more button:hover {
-    color: var(--text);
-    border-color: var(--accent);
+  .first-more > :global(.btn:first-child) {
+    margin-inline-start: calc(-1 * var(--inset));
   }
   .big {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-    gap: 8px;
+    gap: var(--space-5);
     width: 100%;
-    margin: 8px 0 4px;
+    margin: var(--space-4) 0 var(--space-2);
   }
+  /* a pressable card: lifts a pixel under the pointer */
   .big button {
-    gap: 12px;
-    padding: 12px 14px;
-    border-radius: 10px;
-    text-align: left;
+    display: flex;
     align-items: center;
+    gap: var(--space-5);
+    padding: var(--space-5) var(--space-6);
+    color: var(--text);
+    font: inherit;
+    text-align: start;
+    background: var(--raised);
+    border: 0;
+    border-radius: var(--r-lg);
+    box-shadow: var(--rise);
+    cursor: pointer;
+    transition:
+      transform var(--dur-quick) var(--ease-out),
+      box-shadow var(--dur-quick) ease;
   }
-  .big button:hover {
-    border-color: var(--accent);
+  @media (hover: hover) {
+    .big button:hover {
+      box-shadow: var(--float);
+      transform: translateY(-1px);
+    }
+  }
+  .big button:active {
+    transform: var(--press);
   }
   .text {
     display: flex;
@@ -1455,108 +1509,64 @@
     gap: 2px;
     min-width: 0;
   }
+  .text strong {
+    font-weight: var(--weight-medium);
+  }
   .text > span {
-    color: var(--muted);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
-  }
-
-  .start {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding-top: 6px;
-    border-top: 1px solid var(--selected);
-  }
-  .start label {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    max-width: 420px;
-  }
-  .start label > span {
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
   }
 
+  .start {
+    padding-top: var(--space-7);
+    border-top: 1px solid var(--line);
+  }
+  .start :global(.select) {
+    max-width: 320px;
+  }
+
   .advanced {
-    border-top: 1px solid var(--selected);
-    padding-top: 10px;
+    padding-top: var(--space-5);
+    border-top: 1px solid var(--line);
   }
   .advanced summary {
-    cursor: pointer;
-    font-weight: var(--weight-strong);
-    padding: 4px 0;
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
     width: fit-content;
+    min-height: 44px;
+    font-weight: var(--weight-medium);
+    list-style: none;
+    border-radius: var(--r-sm);
+    cursor: pointer;
   }
-  .advanced summary .faint {
+  .advanced summary::-webkit-details-marker {
+    display: none;
+  }
+  .advanced summary :global(.chev) {
+    color: var(--muted);
+    transition: transform var(--dur-base) var(--ease-out);
+  }
+  .advanced[open] > summary :global(.chev) {
+    transform: rotate(90deg);
+  }
+  .advanced summary .note {
+    color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     font-weight: var(--weight-regular);
-    margin-left: 6px;
-  }
-  .advanced summary:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-    border-radius: 4px;
   }
   .advanced-body {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    padding-top: 10px;
+    gap: var(--space-6);
+    padding-bottom: var(--space-6);
   }
   .cards {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: var(--space-5);
   }
 
-  button,
-  select,
-  input {
-    font: inherit;
-    color: var(--text);
-    background: var(--field);
-    border: 1px solid var(--selected);
-    border-radius: 6px;
-    padding: 5px 10px;
-    min-width: 0;
-  }
-  button {
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-  }
-  button:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  button:focus-visible,
-  select:focus-visible,
-  input:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .small {
-    padding: 3px 8px;
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-  }
-  .primary {
-    background: var(--accent);
-    color: var(--surface);
-    border-color: var(--accent);
-  }
-  .danger-fill {
-    background: var(--danger);
-    color: var(--surface);
-    border-color: var(--danger);
-  }
-  .link {
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--accent);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-  }
   /* MenuButton's list: a few short actions */
   .account :global(.list) {
     width: 190px;
@@ -1564,56 +1574,52 @@
   .account :global(li > button.danger) {
     color: var(--danger);
   }
-  button,
-  .segments button {
-    transition:
-      background-color 100ms ease,
-      color 100ms ease,
-      border-color 100ms ease;
-  }
   @media (prefers-reduced-motion: reduce) {
-    button,
-    .segments button {
+    .big button,
+    .advanced summary :global(.chev) {
       transition: none;
+    }
+    .big button:is(:hover, :active) {
+      transform: none;
     }
   }
   @container settings (max-width: 520px) {
-    .service {
-      padding: 12px;
-    }
     .segments {
       width: 100%;
     }
-    .segments button {
+    .segments > :global(.segmented) {
+      flex: 1;
+    }
+    .segments > :global(.segmented > button) {
       flex: 1;
       justify-content: center;
-      padding: 6px 4px;
+      padding-inline: var(--space-2);
     }
     /* A long status and its clear button take a line of their own. */
     .line {
-      gap: 8px;
       flex-wrap: wrap;
+      gap: var(--space-2) var(--space-4);
     }
     .who {
       flex-basis: 8em;
     }
     .state,
-    .lift {
-      margin-left: auto;
+    .line > :global(.lift) {
+      margin-inline-start: auto;
     }
     .state {
       white-space: normal;
-      text-align: right;
+      text-align: end;
     }
     /* Sign in again says it already. */
     .state.fixable {
       display: none;
     }
-  }
-  @media (max-width: 760px) {
-    select,
-    input {
-      font-size: max(16px, calc(var(--type-md) * var(--ui-scale, 1)));
+    .confirm {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+    .confirm .actions {
+      grid-column: 2;
     }
   }
 </style>

@@ -91,25 +91,25 @@
       transparent 6px 12px
     );
     border: 2px dashed color-mix(in oklab, var(--accent) 70%, transparent);
-    border-radius: 12px;
+    border-radius: var(--r-xl);
   }
   .pick {
     position: fixed;
     width: 34px;
     height: 34px;
-    color: var(--surface);
+    color: var(--on-accent);
     font: var(--weight-strong) var(--type-xl)/34px var(--mono);
     text-align: center;
     background: var(--accent);
-    border-radius: 9px;
-    box-shadow: var(--shadow-lg);
+    border-radius: var(--r-md);
+    box-shadow: var(--float);
   }
   .pick.tab {
     width: 20px;
     height: 20px;
     font-size: var(--type-sm);
     line-height: 20px;
-    border-radius: 6px;
+    border-radius: var(--r-xs);
   }
   .pick.own {
     opacity: 0.45;
@@ -124,9 +124,9 @@
     color: var(--text);
     font-size: calc(var(--type-sm) * var(--ui-scale));
     white-space: nowrap;
-    background: var(--surface);
-    border-radius: 999px;
-    box-shadow: var(--shadow-lg);
+    background: var(--raised);
+    border-radius: var(--r-lg);
+    box-shadow: var(--float);
     transform: translateX(-50%);
     pointer-events: none;
   }
