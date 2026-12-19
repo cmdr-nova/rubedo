@@ -362,7 +362,9 @@ pub fn a_workspace_that_is_the_home_directory_reads_each_file_once_test() -> Nil
     instruction_files.load_with(Ok(home), home, fn() {
       Ok(capabilities.scoped(empty_config(), dict.new()))
     })
-  list.each(entries, fn(entry) { assert count(text, marker(entry)) == 1 })
+  list.each(entries, fn(entry) {
+    assert count(text, marker(entry)) == 1
+  })
   // Kept as the home-directory file it is, not as a project one.
   assert string.contains(text, "~/.agents/a.md")
   assert string.contains(text, "~/.albedo/z.md")
