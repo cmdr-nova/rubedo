@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { announce } from '../ui/announce';
+  import { announce } from '../ui/foundation/announce';
   import { markdownView, renderDocument } from '../ui/markdown';
 
   // `streaming` is a reply still arriving: unfinished emphasis, links and

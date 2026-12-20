@@ -204,7 +204,7 @@ faint light edge instead, because a dark shadow does not show there.
   control an accessible name. Words a picture already says to the eye go to
   screen readers in a `.sr-only` span ([`app.css`](../web/src/app.css)), and an
   answer nothing on screen reads out, such as a copy, goes through
-  [`announce`](../web/src/lib/ui/announce.ts).
+  [`announce`](../web/src/lib/ui/foundation/announce.ts).
 - Keep what the keyboard opens many times a day, such as the command palette,
   instant. Enter with `--ease-out` and leave in about half the time. Under
   `prefers-reduced-motion`, keep fades and drop movement.
