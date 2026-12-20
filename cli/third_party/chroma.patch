@@ -21,6 +21,11 @@ styles/compat.go is gone: its package-level vars snapshotted every embedded
 style at init, which is the cost this patch exists to remove, and nothing we
 link uses them.
 
+the indexed terminal formatter built a style's escape sequences on every
+Format call, matching each entry to its closest palette colour, which costs
+more than formatting a few lines of code. formatters/tty_indexed.go keeps
+them per colour table and style.
+
 output is unchanged: cli/internal/tui/chat/transcript/markdown_fuzz_test.go renders every
 language a reply names and every file name a diff names, in both of our
 palettes, against testdata/chroma_highlights.golden, which was taken from the
@@ -740,3 +745,54 @@ diff a/styles/compat.go b/styles/compat.go
 -	XcodeDark           = Registry["xcode-dark"]
 -	Xcode               = Registry["xcode"]
 -)
+diff a/formatters/tty_indexed.go b/formatters/tty_indexed.go
+--- a/formatters/tty_indexed.go
++++ b/formatters/tty_indexed.go
+@@ -3,6 +3,7 @@
+ import (
+ 	"io"
+ 	"math"
++	"sync"
+ 
+ 	"github.com/alecthomas/chroma/v2"
+ )
+@@ -237,8 +238,38 @@
+ 	table *ttyTable
+ }
+ 
++// themes keeps the escape sequences of the styles formatted so far, by colour
++// table: mapping a style's entries to a table's closest colours costs more
++// than formatting most snippets, and a built style does not change.
++var themes = struct {
++	sync.Mutex
++
++	byKey map[themeKey]map[chroma.TokenType]string
++}{byKey: map[themeKey]map[chroma.TokenType]string{}}
++
++type themeKey struct {
++	table *ttyTable
++	style *chroma.Style
++}
++
++// escapes is the escape sequences style formats with in table. The cache starts
++// over past a few dozen styles, in case a caller builds a style per snippet.
++func escapes(table *ttyTable, style *chroma.Style) map[chroma.TokenType]string {
++	themes.Lock()
++	defer themes.Unlock()
++	key := themeKey{table, style}
++	if cached, ok := themes.byKey[key]; ok {
++		return cached
++	}
++	if len(themes.byKey) >= 32 {
++		clear(themes.byKey)
++	}
++	themes.byKey[key] = styleToEscapeSequence(table, style)
++	return themes.byKey[key]
++}
++
+ func (c *indexedTTYFormatter) Format(w io.Writer, style *chroma.Style, it chroma.Iterator) (err error) {
+-	theme := styleToEscapeSequence(c.table, style)
++	theme := escapes(c.table, style)
+ 	for token := it(); token != chroma.EOF; token = it() {
+ 		clr, ok := theme[token.Type]
+ 

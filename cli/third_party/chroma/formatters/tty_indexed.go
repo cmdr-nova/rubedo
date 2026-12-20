@@ -3,6 +3,7 @@ package formatters
 import (
 	"io"
 	"math"
+	"sync"
 
 	"github.com/alecthomas/chroma/v2"
 )
@@ -237,8 +238,38 @@ type indexedTTYFormatter struct {
 	table *ttyTable
 }
 
+// themes keeps the escape sequences of the styles formatted so far, by colour
+// table: mapping a style's entries to a table's closest colours costs more
+// than formatting most snippets, and a built style does not change.
+var themes = struct {
+	sync.Mutex
+
+	byKey map[themeKey]map[chroma.TokenType]string
+}{byKey: map[themeKey]map[chroma.TokenType]string{}}
+
+type themeKey struct {
+	table *ttyTable
+	style *chroma.Style
+}
+
+// escapes is the escape sequences style formats with in table. The cache starts
+// over past a few dozen styles, in case a caller builds a style per snippet.
+func escapes(table *ttyTable, style *chroma.Style) map[chroma.TokenType]string {
+	themes.Lock()
+	defer themes.Unlock()
+	key := themeKey{table, style}
+	if cached, ok := themes.byKey[key]; ok {
+		return cached
+	}
+	if len(themes.byKey) >= 32 {
+		clear(themes.byKey)
+	}
+	themes.byKey[key] = styleToEscapeSequence(table, style)
+	return themes.byKey[key]
+}
+
 func (c *indexedTTYFormatter) Format(w io.Writer, style *chroma.Style, it chroma.Iterator) (err error) {
-	theme := styleToEscapeSequence(c.table, style)
+	theme := escapes(c.table, style)
 	for token := it(); token != chroma.EOF; token = it() {
 		clr, ok := theme[token.Type]
 
