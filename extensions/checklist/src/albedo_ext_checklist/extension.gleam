@@ -9,6 +9,7 @@
 
 import albedo_ext_checklist/generated/sql/ledger_sql
 import albedo_ext_checklist/ledger
+import albedo_ext_checklist/stats
 import albedo_ext_checklist/transfer
 import albedo_sdk/capability
 import albedo_sdk/command
@@ -65,6 +66,7 @@ pub fn extension() -> extension.Extension {
         ledger_sql.add_reminded,
       )),
       extension.TransferPlugin(transfer.adapter()),
+      extension.StatsPlugin(stats.facts),
       extension.CleanPlugin(ledger_sql.delete_session),
     ],
     initialise: extension.schema_initialise(ledger_sql.initialise_schema),

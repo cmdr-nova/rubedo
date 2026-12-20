@@ -70,6 +70,20 @@ fn set_row_decoder() -> decode.Decoder(SetRow) {
   ))
 }
 
+/// Generated from src/albedo_questions/ledger/sql/count_asked.sql
+pub fn count_asked(
+  db db: sqlight.Connection,
+  since since: Int,
+  until until: Int,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "SELECT COUNT(*) AS asked FROM question_sets WHERE created_at >= @since AND created_at < @until",
+    on: db,
+    with: [sqlight.int(since), sqlight.int(until)],
+    expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
 /// Generated from src/albedo_questions/ledger/sql/count_open_sets.sql
 pub fn count_open_sets(
   db db: sqlight.Connection,

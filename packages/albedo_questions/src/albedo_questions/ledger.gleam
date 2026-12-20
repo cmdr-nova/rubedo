@@ -31,6 +31,18 @@ pub fn owner() -> storage.Owner {
   storage.owned_by("questions", tables)
 }
 
+/// How many sets were asked from `since` up to `until`, in milliseconds,
+/// across every session.
+pub fn asked(
+  caller: storage.Storage,
+  since: Int,
+  until: Int,
+) -> Result(Int, String) {
+  use store <- result.try(storage.as_owner(caller, owner(), None))
+  storage.reading(store, ledger_sql.count_asked(db: _, since:, until:))
+  |> albedo_sqlite.first(missing: "count answered no row")
+}
+
 /// The owner's handle for `caller`, for the sets `session` asked or was
 /// asked. The questions extension reads its own table for any session, as it
 /// did before this library held the SQL, so its service's unbound handle

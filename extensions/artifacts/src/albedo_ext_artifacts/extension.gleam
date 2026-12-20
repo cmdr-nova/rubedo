@@ -2,6 +2,7 @@ import albedo_ext_artifacts/generated/sql/ledger_sql
 import albedo_ext_artifacts/ledger
 import albedo_ext_artifacts/rpc
 import albedo_ext_artifacts/service
+import albedo_ext_artifacts/stats
 import albedo_ext_artifacts/transfer
 import albedo_sdk/capability
 import albedo_sdk/extension
@@ -15,6 +16,7 @@ pub fn extension() -> extension.Extension {
     [],
     [
       extension.TransferPlugin(transfer.adapter()),
+      extension.StatsPlugin(stats.facts),
       extension.ServicePlugin(extension.Service(
         service.admission,
         service.handle,

@@ -16,6 +16,7 @@ import albedo_sdk/service as http_service
 import gleam/http
 
 import albedo_ext_paperclips/service
+import albedo_ext_paperclips/stats
 import albedo_ext_paperclips/transfer
 import albedo_sdk/capability
 
@@ -26,6 +27,7 @@ pub fn extension() -> harness_extension.Extension {
     [],
     [
       harness_extension.TransferPlugin(transfer.adapter()),
+      harness_extension.StatsPlugin(stats.facts),
       harness_extension.CommandPlugin([
         command.resource(
           "/paperclips",

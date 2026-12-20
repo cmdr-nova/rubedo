@@ -145,7 +145,8 @@ came later as an [additive migration](migrations.md). The extension
 [carries a moved session's rows](../extensions/questions/src/albedo_ext_questions/transfer.gleam)
 to the destination daemon and deletes a session's rows when the session is
 deleted. Rows a deleted session was only the target of stay until their asker
-withdraws them.
+withdraws them. The extension reports how many sets were asked in a window as
+its [stats fact](stats.md#extension-facts), through `ledger.asked`.
 
 ## Related pages
 

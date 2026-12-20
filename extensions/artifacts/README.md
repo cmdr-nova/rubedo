@@ -8,7 +8,9 @@ has no extension dependencies, declares `["invalidate"]`, and creates
 
 - [`extension`](src/albedo_ext_artifacts.gleam) exports `extension()`.
 - [`extension.gleam`](src/albedo_ext_artifacts/extension.gleam) registers the
-  HTTP service, transfer adapter, and session-scoped `artifacts` host route.
+  HTTP service, transfer adapter, session-scoped `artifacts` host route, and the
+  [stats facts](../../robot-docs/stats.md#extension-facts) for artifacts and
+  versions made.
 
 ## Model binding
 

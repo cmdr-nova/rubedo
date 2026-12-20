@@ -8,7 +8,9 @@ Urgent issues belong in the normal assistant reply.
 - **Uses**: `capability.Inbox`, `capability.Invalidate`
 - **Tables**: `paperclips`
 - **Plugins**: `TransferPlugin`, `CommandPlugin` (`/paperclips`), `ClientPlugin`
-  (`listPaperclips`), `ServicePlugin`, `MigrationPlugin`, `ToolPlugin`
+  (`listPaperclips`), `ServicePlugin`, `MigrationPlugin`, `ToolPlugin`,
+  `StatsPlugin`
+  ([filed and resolved counts](../../robot-docs/stats.md#extension-facts))
 
 ## Python binding
 

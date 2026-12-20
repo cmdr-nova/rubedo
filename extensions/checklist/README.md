@@ -12,7 +12,8 @@ example.
 - **Tables**: `checklist_items`
 - **Plugins**: `AcpPlanPlugin`, `ToolPlugin` (`checklist`), `CommandPlugin`
   (`/checklist`), `HookPlugin` (`remind`), `MigrationPlugin`, `CleanPlugin`,
-  `TransferPlugin`
+  `TransferPlugin`, `StatsPlugin`
+  ([`checklist.checked`](../../robot-docs/stats.md#extension-facts))
 
 [`checklist.py`](../../python/bindings/session/albedo_plugins/checklist.py)
 exposes `checklist.add`, `items`, and `check` over the `checklist` host route.

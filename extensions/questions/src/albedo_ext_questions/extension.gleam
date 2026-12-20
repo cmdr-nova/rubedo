@@ -3,6 +3,7 @@
 
 import albedo_ext_questions/rpc
 import albedo_ext_questions/service
+import albedo_ext_questions/stats
 import albedo_ext_questions/transfer
 import albedo_questions/generated/sql/ledger_sql
 import albedo_questions/generated/sql/migrations/settled_via_sql
@@ -44,6 +45,7 @@ pub fn extension() -> extension.Extension {
       extension.GlancePlugin(service.sidebar, service.resource_url),
       extension.ServicePlugin(http_service.json(65_536, service.dispatch)),
       extension.TransferPlugin(transfer.adapter()),
+      extension.StatsPlugin(stats.facts),
       extension.CleanPlugin(ledger_sql.delete_session),
     ],
     initialise: extension.schema_initialise(ledger_sql.initialise_schema),
