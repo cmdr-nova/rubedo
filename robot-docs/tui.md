@@ -544,10 +544,12 @@ At startup the [workspace](../cli/internal/tui/commands.go) asks `GET /wrapped`
 for the current year. When it is available, unseen and ready, and the client is
 still on the screen it opened, the player opens over it and marks the year seen
 once the first card is up, so no other client offers it again. A year still
-being counted is asked for again every five seconds, and once ready the chat
-gets a notice (`your 2026 wrapped is ready ✧ /wrapped`) instead of the player. A
-daemon without the `stats` capability is never asked, and the command menu
-leaves `/stats` and `/wrapped` out.
+being counted is asked for again every five seconds. Ready within three minutes
+of startup, it still opens if the starting screen is untouched (the same screen,
+an empty draft). Otherwise the chat gets a notice
+(`your 2026 wrapped is ready ✧ /wrapped`) instead of the player. A daemon
+without the `stats` capability is never asked, and the command menu leaves
+`/stats` and `/wrapped` out.
 
 ## Screens and tests
 

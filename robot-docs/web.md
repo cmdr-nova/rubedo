@@ -2007,8 +2007,9 @@ opens:
   count.
 - When the year is `available`, not `seen` and `ready`, it opens over the page
   in [`WrappedOverlay.svelte`](../web/src/lib/WrappedOverlay.svelte).
-- While the daemon is `computing`, the page asks again every 30 seconds and
-  offers the ready story with a toast instead of taking the screen.
+- While the daemon is `computing`, the page asks again every 10 seconds. Ready
+  within three minutes of loading, before any key press or click, the story
+  still opens; otherwise a toast offers it instead of taking the screen.
 - The story records the year as seen when its first card shows
   (`PUT /wrapped/{year}/seen`), so the terminal and other pages stop offering
   it.

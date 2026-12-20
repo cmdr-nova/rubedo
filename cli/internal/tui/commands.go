@@ -979,6 +979,9 @@ func (m *Workspace) handleLoginOutcome(msg tea.Msg) (bool, tea.Cmd) {
 const (
 	greetingPollEvery = 5 * time.Second
 	greetingPollLimit = 120
+	// A year counted within this many polls (three minutes) of startup still
+	// opens, if the screen the client started on is untouched by then.
+	greetingTakeoverPolls = 36
 )
 
 // wrappedGreeting is the startup check for a year's wrapped nobody has seen.
@@ -1040,7 +1043,8 @@ func (m *Workspace) handleWrappedGreeting(msg tea.Msg) (tea.Cmd, bool) {
 
 // greeted opens the player on a ready year nobody has seen, if the screen the
 // client started on is still untouched. A year still being counted is asked
-// for again quietly, and once ready gets a notice rather than the screen.
+// for again quietly; ready within three minutes it still opens on an untouched
+// screen, and otherwise it gets a notice rather than the screen.
 func (m *Workspace) greeted(msg wrappedGreetingMsg) tea.Cmd {
 	state := msg.State
 	switch {
@@ -1051,7 +1055,9 @@ func (m *Workspace) greeted(msg wrappedGreetingMsg) tea.Cmd {
 			return nil
 		}
 		m.greeting.polls++
-		m.greeting.takeover = false
+		if m.greeting.polls > greetingTakeoverPolls {
+			m.greeting.takeover = false
+		}
 		gen := m.greeting.gen
 		return m.Tick(greetingPollEvery, func(time.Time) tea.Msg { return wrappedGreetingPollMsg{Gen: gen} })
 	case m.greeting.takeover && m.State == m.greeting.start && (m.State != AppStateChat || m.Chat.currentDraft().text == ""):

@@ -1603,16 +1603,31 @@ func TestStartupOpensAnUnseenWrappedAndMarksItSeen(t *testing.T) {
 }
 
 // A year the daemon is still counting at startup is asked for again quietly,
-// and once ready it is a notice: the person is using the client by then.
-func TestStartupWaitsForAComputingWrappedAndOnlyMentionsIt(t *testing.T) {
+// and opens once ready when nobody has touched the starting screen yet.
+func TestStartupOpensAWrappedCountedSoonAfterOnAnUntouchedScreen(t *testing.T) {
 	f := &wrappedDaemon{answers: [][]byte{computingWrapped(), testwire.WrappedState}}
 	app := wrappedWorkspace(t, f)
 	pickerActionsSettle(t, app, app.greetWrapped())
-	if app.State != AppStateChat {
-		t.Fatalf("a wrapped that became ready later took over the screen: %v", app.State)
+	if app.State != AppStateWrapped {
+		t.Fatalf("a wrapped counted soon after startup left state %v", app.State)
 	}
 	if got := strings.Count(strings.Join(f.asked(), "\n"), "GET /wrapped?"); got != 2 {
 		t.Fatalf("asked for the wrapped %d times, want once while computing and once ready", got)
+	}
+	if !slices.Contains(f.asked(), "PUT /wrapped/2026/seen") {
+		t.Fatalf("the shown year was not marked seen: %v", f.asked())
+	}
+}
+
+// Once the person has started typing, a year counted later is only a notice.
+func TestStartupOnlyMentionsAWrappedCountedAfterThePersonStartedTyping(t *testing.T) {
+	f := &wrappedDaemon{answers: [][]byte{computingWrapped(), testwire.WrappedState}}
+	app := wrappedWorkspace(t, f)
+	_, poll := app.Client.Update(app.greetWrapped()())
+	_, typed := app.Client.Update(tea.KeyPressMsg{Code: 'h', Text: "h"})
+	pickerActionsSettle(t, app, tea.Batch(typed, poll))
+	if app.State != AppStateChat {
+		t.Fatalf("a wrapped took over a screen the person was typing on: %v", app.State)
 	}
 	if slices.Contains(f.asked(), "PUT /wrapped/2026/seen") {
 		t.Fatal("a wrapped only mentioned was marked seen")
