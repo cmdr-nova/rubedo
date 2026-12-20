@@ -91,7 +91,8 @@ fn group_label(reason: StopReason) -> String {
 }
 
 /// One letter for several children that stopped together, each an agent and
-/// its reason, grouped by reason in the order they first appear.
+/// its reason, grouped by reason in the order they first appear. Names and
+/// details are enclosed (`letter.enclosed`).
 pub fn batch(id: String, stopped: List(#(String, StopReason))) -> String {
   let lines =
     stopped
@@ -112,7 +113,7 @@ pub fn batch(id: String, stopped: List(#(String, StopReason))) -> String {
   <> id
   <> "\" from=\"children\" kind=\"unreviewed\">\n"
   <> "agents stopped together: "
-  <> lines
+  <> letter.enclosed(lines)
   <> "\n</mail>"
 }
 

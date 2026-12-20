@@ -1121,7 +1121,9 @@ const open = "<mail "
 const close = "</mail>"
 
 /// A letter as the recipient's model reads it. Webhooks keep their own framing,
-/// which says the payload is outside data.
+/// which says the payload is outside data. A body cannot close its envelope
+/// (`letter.enclosed`), so what a sender writes never reads as a letter of its
+/// own.
 pub fn text(letter: Letter) -> String {
   case letter.kind {
     Webhook -> webhook_text(letter.sender_name, letter.id, letter.body)
@@ -1133,7 +1135,7 @@ pub fn text(letter: Letter) -> String {
       <> "\" from=\""
       <> attribute(letter.sender_name)
       <> "\">\n"
-      <> letter.body
+      <> mail_value.enclosed(letter.body)
       <> "\n"
       <> event_close
     kind -> {
@@ -1151,7 +1153,7 @@ pub fn text(letter: Letter) -> String {
       <> " kind=\""
       <> mail_value.kind_name(kind)
       <> "\">\n"
-      <> letter.body
+      <> mail_value.enclosed(letter.body)
       <> "\n"
       <> close
     }
@@ -1186,7 +1188,13 @@ const event_open = "<event "
 const event_close = "</event>"
 
 fn webhook_text(name: String, id: String, preview: String) -> String {
-  webhook_open <> name <> " #" <> id <> webhook_close <> "\n" <> preview
+  webhook_open
+  <> name
+  <> " #"
+  <> id
+  <> webhook_close
+  <> "\n"
+  <> mail_value.enclosed(preview)
 }
 
 const webhook_open = "[webhook "

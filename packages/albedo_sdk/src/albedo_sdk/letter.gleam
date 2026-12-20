@@ -1,7 +1,10 @@
 //// Canonical extension-facing values, shared by daemon persistence and SDK operations.
 
+import albedo_bytes/scalars
 import gleam/json
+import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/string
 
 /// Loads this module, whose code names the constructors a submission's letter
 /// kinds hold: loading it creates their atoms, which a safe `binary_to_term` of
@@ -245,4 +248,49 @@ pub fn receipt_json(receipt: Receipt) -> json.Json {
     #("status", json.string(receipt.status)),
     #("forwarding", json.nullable(receipt.forwarding, json.string)),
   ])
+}
+
+/// The tags that frame what a model reads: `<event>`, `<mail>` and
+/// `<answers>`.
+const envelopes = ["event", "mail", "answers"]
+
+/// `body` as it may stand inside an envelope: a closing tag of an envelope, in
+/// any case or spacing, reads `<\/event>` and an opening one `&lt;event`, so the
+/// text cannot end its block or start one of its own. Other tags, `<events>`
+/// among them, stay as written.
+pub fn enclosed(body: String) -> String {
+  case string.split(body, "<") {
+    [] -> body
+    [first, ..rest] ->
+      list.fold(rest, first, fn(text, piece) {
+        case envelope_tag(piece), piece {
+          False, _ -> text <> "<" <> piece
+          True, "/" <> _ -> text <> "<\\" <> piece
+          True, _ -> text <> "&lt;" <> piece
+        }
+      })
+  }
+}
+
+/// Whether the text after a `<` names an envelope, with or without a `/`.
+fn envelope_tag(piece: String) -> Bool {
+  let name = case string.trim_start(piece) {
+    "/" <> rest -> string.trim_start(rest)
+    rest -> rest
+  }
+  let head = string.lowercase(scalars.take(name, 8))
+  list.any(envelopes, fn(envelope) {
+    string.starts_with(head, envelope)
+    && !name_continues(scalars.drop(head, scalars.length(envelope)))
+  })
+}
+
+/// Whether `rest` goes on with a character a tag name may hold.
+fn name_continues(rest: String) -> Bool {
+  case string.first(rest) {
+    Error(_) -> False
+    Ok(char) ->
+      string.contains("-_:.0123456789", char)
+      || string.lowercase(char) != string.uppercase(char)
+  }
 }

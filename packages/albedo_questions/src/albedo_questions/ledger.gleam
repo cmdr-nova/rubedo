@@ -542,21 +542,10 @@ fn settle_in(
 
 // --- Message formatting for model and transcript display ---
 
-fn format_answers_for_model(set: QuestionSet) -> String {
-  let title_attr = case set.title {
-    "" -> ""
-    t -> " title=\"" <> escape_attr(t) <> "\""
-  }
-  let from_attr = case set.target_session {
-    None -> " from=\"user\""
-    Some(tid) ->
-      " from=\""
-      <> escape_attr(case set.target_name {
-        "" -> tid
-        n -> n
-      })
-      <> "\""
-  }
+/// What the asking session reads when `set` is answered. The person's answers
+/// come in an `<answers>` block. An agent's are the body of its `<mail>`, which
+/// frames them already, so they open with a line naming the set instead.
+pub fn format_answers_for_model(set: QuestionSet) -> String {
   let answers = option.unwrap(set.answers, dict.new())
   let bullets =
     list.map(set.questions, fn(q) {
@@ -568,20 +557,21 @@ fn format_answers_for_model(set: QuestionSet) -> String {
       "- " <> q.id <> " (" <> q.label <> "): " <> summary
     })
   let values_json = json.to_string(types.values_to_json(set.questions, answers))
-  "<answers id=\""
-  <> set.id
-  <> "\""
-  <> title_attr
-  <> from_attr
-  <> via_attr(set)
-  <> ">\n"
-  <> string.join(bullets, "\n")
-  <> "\n\ntyped values: "
-  <> values_json
-  <> "\n(call `await questions.get(\""
-  <> set.id
-  <> "\")` in python for typed `.resolved` and `.answers`)"
-  <> "\n</answers>"
+  let body = string.join(bullets, "\n") <> "\n\ntyped values: " <> values_json
+  let hint =
+    "call `await questions.get(\""
+    <> set.id
+    <> "\")` in python for typed `.resolved` and `.answers`"
+  case set.target_session {
+    Some(_) ->
+      "answers to question set " <> named(set) <> "; " <> hint <> "\n" <> body
+    None ->
+      answers_open(set, "")
+      <> letter.enclosed(body)
+      <> "\n("
+      <> hint
+      <> ")\n</answers>"
+  }
 }
 
 fn format_answers_display(set: QuestionSet) -> String {
@@ -604,34 +594,45 @@ fn format_answers_display(set: QuestionSet) -> String {
   header <> "\n" <> string.join(lines, "\n")
 }
 
-fn format_dismissed_for_model(set: QuestionSet) -> String {
-  let title_attr = case set.title {
-    "" -> ""
-    t -> " title=\"" <> escape_attr(t) <> "\""
-  }
-  let from_attr = case set.target_session {
-    None -> " from=\"user\""
-    Some(tid) ->
-      " from=\""
-      <> escape_attr(case set.target_name {
-        "" -> tid
-        n -> n
-      })
-      <> "\""
-  }
+/// What the asking session reads when `set` is dismissed, framed as
+/// `format_answers_for_model` frames answers.
+pub fn format_dismissed_for_model(set: QuestionSet) -> String {
   let reason_line = case set.reason {
     "" -> "The recipient dismissed this question set without answering."
     r -> "The recipient dismissed this question set: " <> r
+  }
+  case set.target_session {
+    Some(_) -> "question set " <> named(set) <> ":\n" <> reason_line
+    None ->
+      answers_open(set, " status=\"dismissed\"")
+      <> letter.enclosed(reason_line)
+      <> "\n</answers>"
+  }
+}
+
+/// The `<answers>` tag that opens the person's settled set, ending in a
+/// newline.
+fn answers_open(set: QuestionSet, status: String) -> String {
+  let title_attr = case set.title {
+    "" -> ""
+    t -> " title=\"" <> escape_attr(t) <> "\""
   }
   "<answers id=\""
   <> set.id
   <> "\""
   <> title_attr
-  <> from_attr
+  <> " from=\"user\""
   <> via_attr(set)
-  <> " status=\"dismissed\">\n"
-  <> reason_line
-  <> "\n</answers>"
+  <> status
+  <> ">\n"
+}
+
+/// The set's id, and its title in quotes when it has one.
+fn named(set: QuestionSet) -> String {
+  case set.title {
+    "" -> set.id
+    t -> set.id <> " \"" <> string.replace(t, "\n", " ") <> "\""
+  }
 }
 
 fn format_dismissed_display(set: QuestionSet) -> String {
@@ -736,4 +737,5 @@ fn escape_attr(text: String) -> String {
   text
   |> string.replace("\"", "&quot;")
   |> string.replace("\n", " ")
+  |> letter.enclosed
 }

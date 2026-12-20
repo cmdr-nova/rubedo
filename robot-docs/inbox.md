@@ -139,6 +139,22 @@ transaction that records its operation receipt (`inbox.insert`, see
 [operations](operations.md)), and it stores the restart notice at the front of
 the queue (`inbox.post_first`).
 
+The model reads each letter as
+[`mail.text`](../apps/albedo/src/albedo/storage/mail.gleam) frames it: an event
+in `<event>`, an agent's letter in `<mail>`, and question answers in the
+`<answers>` block the questions ledger writes. Each frame passes the text inside
+through [`letter.enclosed`](../packages/albedo_sdk/src/albedo_sdk/letter.gleam),
+which turns every closing tag of those envelopes, in any case or spacing, into
+`<\/event>` and every opening one into `&lt;event`, and leaves other tags such
+as `<events>` alone. A sender's text therefore cannot end its block and open one
+that looks like another sender's, such as a Discord instructor's message. A
+webhook's preview goes through it too, under its `[webhook …]` line. A producer
+that writes one of these envelopes itself passes its inner text through
+`letter.enclosed` too, as the letter that merges children stopped together
+(`child_failure.batch`) does. An agent's answers to a question set arrive in its
+`<mail>`, so the questions ledger writes them without an `<answers>` tag of
+their own.
+
 ## Rows
 
 A row waits while its `delivered_at` and `dropped_at` are null. Its `position`

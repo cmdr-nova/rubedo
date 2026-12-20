@@ -62,6 +62,9 @@ uses `Steer` delivery and a `Once` key built from the set id.
   each question and the typed values as JSON.
 - A dismissal posts `<answers status="dismissed">` with the reason, if one was
   given.
+- An agent's answer or dismissal reaches the asker as that agent's `<mail>`,
+  which frames it already, so it has no `<answers>` tag: its first line names
+  the set and, for answers, the `questions.get` call that reads them.
 - Withdrawing a set that was addressed to an agent leaves that agent a note. The
   note is best effort, and the withdrawal stands if it cannot be posted.
 
