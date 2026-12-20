@@ -8,7 +8,7 @@
 
 import albedo/generated/sql/usage/wrapped_sql
 import albedo/usage/kaomoji
-import albedo/usage/stats.{type Source}
+import albedo/usage/stats.{type Contributions}
 import albedo_clock
 import albedo_env/log
 import albedo_process
@@ -55,7 +55,7 @@ const most_kaomoji = 10
 /// fresh for that clock.
 pub fn state(
   ledger: store.Store,
-  sources: List(Source),
+  contributions: Contributions,
   now_ms: Int,
   year: Int,
   offset_minutes: Int,
@@ -74,7 +74,7 @@ pub fn state(
     Error(Nil) -> Stale
   }
   let status = case status {
-    Stale -> start(ledger, sources, now_ms, year, offset_minutes)
+    Stale -> start(ledger, contributions, now_ms, year, offset_minutes)
     status -> status
   }
   let snapshot = option.from_result(row)
@@ -131,12 +131,16 @@ pub fn recover(ledger: store.Store) -> Result(Nil, String) {
 
 /// From 1 December in the daemon's own clock, makes sure the current year's
 /// snapshot is being kept fresh, so a client usually finds it ready.
-pub fn prepare(ledger: store.Store, sources: List(Source), now_ms: Int) -> Nil {
+pub fn prepare(
+  ledger: store.Store,
+  contributions: Contributions,
+  now_ms: Int,
+) -> Nil {
   let local = albedo_clock.local_parts(now_ms)
   let #(year, month, _) = local.date
   case month {
     12 ->
-      case state(ledger, sources, now_ms, year, local.offset_minutes) {
+      case state(ledger, contributions, now_ms, year, local.offset_minutes) {
         Ok(_) -> Nil
         Error(reason) -> log.warning("wrapped preparation failed: " <> reason)
       }
@@ -189,7 +193,7 @@ fn status(
 /// Claims the year's job and starts it, or finds another already running.
 fn start(
   ledger: store.Store,
-  sources: List(Source),
+  contributions: Contributions,
   now_ms: Int,
   year: Int,
   offset_minutes: Int,
@@ -206,7 +210,7 @@ fn start(
     Ok([_]) -> {
       let job =
         process.spawn_unlinked(fn() {
-          compute(ledger, sources, now_ms, year, offset_minutes)
+          compute(ledger, contributions, now_ms, year, offset_minutes)
         })
       // The job reads the store on its own schedule.
       let _registered =
@@ -224,7 +228,7 @@ fn start(
 /// it failed. Runs at low priority, so it yields to every request.
 fn compute(
   ledger: store.Store,
-  sources: List(Source),
+  contributions: Contributions,
   started: Int,
   year: Int,
   offset_minutes: Int,
@@ -234,7 +238,7 @@ fn compute(
     albedo_protect.guarded(fn() {
       use report <- result.try(stats.report(
         ledger,
-        sources,
+        contributions,
         albedo_clock.system_ms(),
         Some(year),
         offset_minutes,

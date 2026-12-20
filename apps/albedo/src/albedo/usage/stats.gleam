@@ -18,6 +18,7 @@ import gleam/dict
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/order
 import gleam/result
 import gleam/string
 import sqlight
@@ -29,6 +30,21 @@ pub type Source =
     fn(store.Store, extension.StatsWindow) ->
       Result(List(extension.StatsFact), String),
   )
+
+/// An extension's tool namer, with the extension's name: see
+/// `extension.ToolNamesPlugin`.
+pub type Namer =
+  #(
+    String,
+    fn(store.Store, List(String)) -> Result(List(#(String, String)), String),
+  )
+
+/// What the installed extensions add to a report.
+pub type Contributions {
+  Contributions(facts: List(Source), tool_names: List(Namer))
+}
+
+pub const no_contributions = Contributions([], [])
 
 /// The times a report covers, in milliseconds since the epoch.
 pub type Window {
@@ -47,6 +63,10 @@ const most_models = 10
 const most_workspaces = 10
 
 const most_tools = 20
+
+/// The distinct recorded tool names a report reads before it renames and
+/// merges them: far more than a home calls.
+const most_tool_names = 2000
 
 const most_sessions = 5
 
@@ -90,10 +110,12 @@ pub fn active_days(
 
 /// The report for `year`, or all time, as of `now_ms`. Hours are UTC, so a
 /// half-hour zone puts the hour that straddles its midnight in the earlier
-/// day. An extension whose reader fails is left out and logged.
+/// day. Tools are reported by the names the extensions give them, so the
+/// recorded names of one tool count together. An extension whose reader
+/// fails is left out and logged.
 pub fn report(
   ledger: store.Store,
-  sources: List(Source),
+  contributions: Contributions,
   now_ms: Int,
   year: Option(Int),
   offset_minutes: Int,
@@ -183,9 +205,7 @@ pub fn report(
         sessions: row.count,
       )
     }),
-    tools: list.map(read.tools, fn(row) {
-      wire.StatsTool(name: scalars.take(row.name, 256), calls: row.count)
-    }),
+    tools: tools(ledger, contributions.tool_names, read.tools),
     longest_sessions: list.map(read.sessions, fn(row) {
       wire.StatsSession(
         id: row.id,
@@ -194,7 +214,11 @@ pub fn report(
         rows: row.rows,
       )
     }),
-    extension_facts: facts(ledger, sources, extension.StatsWindow(since, until)),
+    extension_facts: facts(
+      ledger,
+      contributions.facts,
+      extension.StatsWindow(since, until),
+    ),
   ))
 }
 
@@ -227,7 +251,7 @@ fn read(
     db:,
     since:,
     until:,
-    page_size: most_tools,
+    page_size: most_tool_names,
   ))
   use workspaces <- result.try(stats_sql.workspaces(
     db:,
@@ -323,6 +347,42 @@ fn stats_day(day: Day) -> wire.StatsDay {
     turns: day.turns,
     typed_messages: day.typed,
   )
+}
+
+/// The most called tools, by the names the namers give them: the counts of
+/// recorded names a namer gives one name are added together.
+fn tools(
+  ledger: store.Store,
+  namers: List(Namer),
+  rows: List(stats_sql.NameRow),
+) -> List(wire.StatsTool) {
+  let recorded = list.map(rows, fn(row) { row.name })
+  let names =
+    list.flat_map(namers, fn(namer) {
+      let #(extension, names) = namer
+      case names(ledger, recorded) {
+        Ok(pairs) -> pairs
+        Error(reason) -> {
+          log.warning(
+            "tool names from extension " <> extension <> " failed: " <> reason,
+          )
+          []
+        }
+      }
+    })
+    |> dict.from_list
+  list.fold(rows, dict.new(), fn(calls, row) {
+    let name = dict.get(names, row.name) |> result.unwrap(row.name)
+    dict.upsert(calls, name, fn(count) { option.unwrap(count, 0) + row.count })
+  })
+  |> dict.to_list
+  |> list.sort(fn(a, b) {
+    int.compare(b.1, a.1) |> order.break_tie(string.compare(a.0, b.0))
+  })
+  |> list.take(most_tools)
+  |> list.map(fn(entry) {
+    wire.StatsTool(name: scalars.take(entry.0, 256), calls: entry.1)
+  })
 }
 
 /// Each source's facts for `window`, in registry order, at most

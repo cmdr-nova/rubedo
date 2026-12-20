@@ -329,7 +329,7 @@ pub fn stats_report(
     use report <- result.try(
       stats.report(
         runtime.ledger(host),
-        runtime.stats_sources(host),
+        runtime.stats_contributions(host),
         albedo_clock.system_ms(),
         year,
         offset,
@@ -363,7 +363,7 @@ pub fn wrapped_state(
     use state <- result.try(
       wrapped.state(
         runtime.ledger(host),
-        runtime.stats_sources(host),
+        runtime.stats_contributions(host),
         now,
         year,
         offset,

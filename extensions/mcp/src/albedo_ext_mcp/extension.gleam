@@ -26,6 +26,7 @@ import albedo_ext_mcp/servers
 import albedo_ext_mcp/settings_patch
 import albedo_ext_mcp/settings_view
 import albedo_ext_mcp/sign_in
+import albedo_ext_mcp/stats
 import albedo_ext_mcp/transfer
 import albedo_ext_mcp/watcher
 import albedo_model as types
@@ -256,6 +257,7 @@ pub fn configured_extension() -> extension.Extension {
       )),
       extension.StartupPlugin(start_listeners),
       extension.SettingsPlugin(settings.declaration(config_section())),
+      extension.ToolNamesPlugin(stats.tool_names),
       extension.LoginResolverPlugin(sign_in.resolve, sign_in.keep),
       extension.McpServersPlugin(
         extension.McpServers(

@@ -996,6 +996,10 @@ through [`albedo_ports`](../../packages/albedo_ports/src/albedo_ports.gleam)
 with no Erlang code here, using the restricted environment in
 [`subprocess.gleam`](../../packages/albedo_ports/src/albedo_ports/subprocess.gleam).
 
+The saved catalogues also name tools for
+[stats](../../robot-docs/stats.md#tool-names): the extension's `ToolNamesPlugin`
+turns a recorded advertised name into the `server/tool` name `mcp.call` takes.
+
 ## Preparation and connection ownership
 
 [`preparation.gleam`](src/albedo_ext_mcp/preparation.gleam) separates cached and

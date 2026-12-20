@@ -306,6 +306,12 @@ own tables. Core asks every installed extension, enabled or not, through
 `runtime.stats_sources`, and leaves out and logs one that fails. See
 [stats and wrapped](stats.md#extension-facts).
 
+`ToolNamesPlugin` names an extension's tools for the same reports. Its `names`
+callback receives the extension's storage handle and the tool names transcripts
+recorded, and answers pairs of a recorded name and the name to report, leaving
+out names it does not know. The `mcp` extension answers `server/tool` for its
+configured servers' tools. See [tool names](stats.md#tool-names).
+
 ### Startup callbacks and returned plugins
 
 Startup callbacks run after the schema transaction commits. The host does not

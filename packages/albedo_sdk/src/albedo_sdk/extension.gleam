@@ -918,6 +918,15 @@ pub type Plugin {
   StatsPlugin(
     facts: fn(storage.Storage, StatsWindow) -> Result(List(StatsFact), String),
   )
+  /// The names people call this extension's tools by, for `GET /stats`:
+  /// given tool names transcripts recorded, `names` answers pairs of a
+  /// recorded name and the name to report instead, such as
+  /// `web-extract/web_search` for an MCP tool. Names it does not know are
+  /// left out. Every installed extension's runs, enabled or not.
+  ToolNamesPlugin(
+    names: fn(storage.Storage, List(String)) ->
+      Result(List(#(String, String)), String),
+  )
   /// Checks for the daemon's `mcp` settings group, which saves configured
   /// MCP servers across extensions.json and creds.json.
   McpServersPlugin(servers: McpServers)
@@ -2810,6 +2819,29 @@ pub fn stats(
   })
 }
 
+/// The tool namers of `installed`, in its order, each with its extension's
+/// name.
+pub fn tool_names(
+  installed: List(Extension),
+) -> List(
+  #(
+    String,
+    fn(store.Store, List(String)) -> Result(List(#(String, String)), String),
+  ),
+) {
+  extension_values(installed, fn(extension, plugin) {
+    case plugin {
+      ToolNamesPlugin(names) ->
+        Ok(
+          #(extension.name, fn(ledger, recorded) {
+            names(storage_of(extension, ledger), recorded)
+          }),
+        )
+      _ -> Error(Nil)
+    }
+  })
+}
+
 /// Every enabled notes layer, in registry order.
 pub fn notes(installed: List(Extension)) -> List(compaction.Notes) {
   extension_values(installed, fn(extension, plugin) {
@@ -3720,6 +3752,7 @@ pub fn plugin_kind(plugin: Plugin) -> String {
     FollowPlugin(_) -> "follow"
     SchedulePlugin(_) -> "schedule"
     StatsPlugin(_) -> "stats"
+    ToolNamesPlugin(_) -> "tool_names"
     McpServersPlugin(_) -> "mcp_servers"
     EditorMcpPlugin(..) -> "editor_mcp"
     AcpPlanPlugin(_) -> "acp_plan"

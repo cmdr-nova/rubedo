@@ -76,7 +76,7 @@ fn turn(ledger: store.Store, id: String, at: Int) -> Nil {
 
 fn ready(
   ledger: store.Store,
-  sources: List(stats.Source),
+  sources: stats.Contributions,
   now: Int,
   offset: Int,
 ) -> wire.WrappedState {
@@ -104,7 +104,7 @@ pub fn the_snapshot_counts_the_years_assistant_faces_test() -> Nil {
   list.each(int_range(20), fn(day) {
     turn(ledger, "t" <> int.to_string(day), on(2, 1, offset) + day * day_ms)
   })
-  let sources = [
+  let facts = [
     #("fake", fn(_, window: extension.StatsWindow) {
       Ok([
         extension.StatsFact(
@@ -116,6 +116,7 @@ pub fn the_snapshot_counts_the_years_assistant_faces_test() -> Nil {
     }),
     #("broken", fn(_, _) { Error("no table") }),
   ]
+  let sources = stats.Contributions(facts:, tool_names: [])
   let now = on(12, 2, offset)
   let assert Ok(first) = wrapped.state(ledger, sources, now, 2026, offset)
   assert first.status == wire.WrappedStateStatusComputing
@@ -150,30 +151,37 @@ pub fn a_year_is_offered_from_december_with_enough_active_days_test() -> Nil {
   list.each(int_range(13), fn(day) {
     turn(ledger, "t" <> int.to_string(day), on(2, 1, 0) + day * day_ms)
   })
-  let assert Ok(few) = wrapped.state(ledger, [], on(12, 5, 0), 2026, 0)
+  let assert Ok(few) =
+    wrapped.state(ledger, stats.no_contributions, on(12, 5, 0), 2026, 0)
   assert !few.available
   turn(ledger, "t13", on(6, 1, 0))
-  let assert Ok(november) = wrapped.state(ledger, [], on(12, 1, 0) - 1, 2026, 0)
+  let assert Ok(november) =
+    wrapped.state(ledger, stats.no_contributions, on(12, 1, 0) - 1, 2026, 0)
   assert !november.available
-  let assert Ok(december) = wrapped.state(ledger, [], on(12, 1, 0), 2026, 0)
+  let assert Ok(december) =
+    wrapped.state(ledger, stats.no_contributions, on(12, 1, 0), 2026, 0)
   assert december.available
 }
 
 pub fn seen_keeps_its_first_time_until_cleared_test() -> Nil {
   use ledger <- with_ledger
-  let assert Ok(unseen) = wrapped.state(ledger, [], on(12, 5, 0), 2026, 0)
+  let assert Ok(unseen) =
+    wrapped.state(ledger, stats.no_contributions, on(12, 5, 0), 2026, 0)
   assert !unseen.seen && unseen.seen_at == None
   let assert Ok(Nil) = wrapped.mark_seen(ledger, on(12, 5, 0), 2026)
   let assert Ok(Nil) = wrapped.mark_seen(ledger, on(12, 9, 0), 2026)
-  let assert Ok(seen) = wrapped.state(ledger, [], on(12, 10, 0), 2026, 0)
+  let assert Ok(seen) =
+    wrapped.state(ledger, stats.no_contributions, on(12, 10, 0), 2026, 0)
   assert seen.seen
   assert seen.seen_at == Some("2026-12-05T00:00:00.000Z")
   // Another year is its own.
-  let assert Ok(other) = wrapped.state(ledger, [], on(12, 10, 0), 2025, 0)
+  let assert Ok(other) =
+    wrapped.state(ledger, stats.no_contributions, on(12, 10, 0), 2025, 0)
   assert !other.seen
   let assert Ok(Nil) = wrapped.clear_seen(ledger, 2026)
   let assert Ok(Nil) = wrapped.clear_seen(ledger, 2026)
-  let assert Ok(cleared) = wrapped.state(ledger, [], on(12, 10, 0), 2026, 0)
+  let assert Ok(cleared) =
+    wrapped.state(ledger, stats.no_contributions, on(12, 10, 0), 2026, 0)
   assert !cleared.seen && cleared.seen_at == None
 }
 

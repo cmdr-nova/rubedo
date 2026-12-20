@@ -26,6 +26,7 @@ import albedo/session/inbox
 import albedo/session/session_configuration
 import albedo/settings/core_settings
 import albedo/storage/core_store
+import albedo/usage/stats
 import albedo/workspace/worktree
 import albedo_clock
 import albedo_env
@@ -1393,19 +1394,15 @@ pub fn schedules(
   shared.read(runtime.installed).schedules
 }
 
-/// The stats readers of every installed extension, enabled or not, in
-/// registry order, each with its extension's name. A quarantined extension
-/// contributes nothing.
-pub fn stats_sources(
-  runtime: Runtime,
-) -> List(
-  #(
-    String,
-    fn(store.Store, extension.StatsWindow) ->
-      Result(List(extension.StatsFact), String),
-  ),
-) {
-  extension.stats(installed(runtime))
+/// What every installed extension, enabled or not, adds to stats reports:
+/// its facts and its tools' names, in registry order. A quarantined extension
+/// adds nothing.
+pub fn stats_contributions(runtime: Runtime) -> stats.Contributions {
+  let installed = installed(runtime)
+  stats.Contributions(
+    facts: extension.stats(installed),
+    tool_names: extension.tool_names(installed),
+  )
 }
 
 pub fn base_defaults(runtime: Runtime) -> List(String) {

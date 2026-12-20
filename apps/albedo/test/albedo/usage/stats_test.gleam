@@ -152,7 +152,13 @@ fn check(ledger: store.Store, case_: Case) -> Nil {
       }
     })
   let assert Ok(report) =
-    stats.report(ledger, [], 0, Some(case_.year), case_.offset_minutes)
+    stats.report(
+      ledger,
+      stats.no_contributions,
+      0,
+      Some(case_.year),
+      case_.offset_minutes,
+    )
   assert list.map(report.days, fn(day) {
       #(day.date, day.turns, day.typed_messages)
     })
@@ -214,4 +220,54 @@ fn compare_dates(a: #(Int, Int, Int), b: #(Int, Int, Int)) -> order.Order {
 
 fn range(count: Int) -> List(Int) {
   list.repeat(Nil, count) |> list.index_map(fn(_, index) { index })
+}
+
+/// Recorded names an extension renames count together under the new name;
+/// a namer that fails renames nothing.
+pub fn tools_are_reported_by_the_names_extensions_give_them_test() -> Nil {
+  let assert Ok(host) = runtime.start(":memory:")
+  let ledger = runtime.ledger(host)
+  let assert Ok(_) = registry.initialise_core(ledger)
+  let hour = { date_to_gregorian_days(2026, 3, 1) - epoch_days } * 24 * hour_ms
+  list.each(
+    [
+      #("python", 5),
+      #("mcp_w_s_0123456789", 2),
+      #("mcp_w_s_abcdef0123", 4),
+      #("other", 1),
+    ],
+    fn(row) {
+      let assert Ok(Nil) =
+        store_fixture.write(
+          ledger,
+          "INSERT INTO stats_hours(hour_ms,kind,name,count) VALUES(?,'tool',?,?)",
+          [sqlight.int(hour), sqlight.text(row.0), sqlight.int(row.1)],
+        )
+    },
+  )
+  let namers = [
+    #("mcp", fn(_, recorded: List(String)) {
+      Ok(
+        list.filter_map(recorded, fn(name) {
+          case name {
+            "mcp_w_s_" <> _ -> Ok(#(name, "w/s"))
+            _ -> Error(Nil)
+          }
+        }),
+      )
+    }),
+    #("broken", fn(_, _) { Error("no table") }),
+  ]
+  let assert Ok(report) =
+    stats.report(
+      ledger,
+      stats.Contributions(facts: [], tool_names: namers),
+      0,
+      Some(2026),
+      0,
+    )
+  assert list.map(report.tools, fn(tool) { #(tool.name, tool.calls) })
+    == [#("w/s", 6), #("python", 5), #("other", 1)]
+  assert report.totals.tool_calls == 12
+  runtime.stop(host)
 }

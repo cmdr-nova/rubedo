@@ -1003,7 +1003,7 @@ fn open_registry(
         Ok(Nil) ->
           wrapped.prepare(
             ledger,
-            runtime.stats_sources(host),
+            runtime.stats_contributions(host),
             albedo_clock.system_ms(),
           )
         Error(error) -> log.warning("wrapped recovery failed: " <> error)
@@ -1109,7 +1109,7 @@ fn dispatch(state: State, schedules: Bool) -> State {
           moves.collect_all(db)
           wrapped.prepare(
             db,
-            runtime.stats_sources(host),
+            runtime.stats_contributions(host),
             albedo_clock.system_ms(),
           )
           dispatch_schedules(host, registry)

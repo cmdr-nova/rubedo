@@ -62,6 +62,20 @@ Hours are UTC, so a half-hour zone puts the hour that straddles its midnight in
 the earlier day, as `GET /usage` does. Days, the punchcard and streaks follow
 `utc_offset_minutes`. A streak counts consecutive days with a turn.
 
+## Tool names
+
+`stats_hours` keeps the name a transcript recorded for each call. The report
+renames them with the extensions' `extension.ToolNamesPlugin` contributions and
+adds together the counts of recorded names that get one name, before it picks
+the most called. The `mcp` extension's
+[`stats.tool_names`](../extensions/mcp/src/albedo_ext_mcp/stats.gleam) gives
+each configured server's tool the `server/tool` name `mcp.call` takes, such as
+`web-extract/web_search`, from the catalogues saved in `mcp_catalogues`. A
+recorded name whose hash differs, as after a server was renamed to one that
+spells the same, matches by the advertised name without its hash when that names
+one tool. Every other name, such as `python`, an editor server's tool or a tool
+of a server no longer configured, is reported as recorded.
+
 ## Extension facts
 
 An extension reports counts for a window with `extension.StatsPlugin`, whose
