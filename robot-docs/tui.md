@@ -570,10 +570,11 @@ card while it counts a year for the first time. The player marks the year seen
 once the first card is up, so no other client offers it again. On the greeting's
 waiting card, Esc skips to the screen underneath, and the workspace goes on
 asking every five seconds and leaves a notice
-(`your 2026 wrapped is ready ✧ /wrapped`) once the year is ready. A year that
-becomes ready after the person has touched the starting screen gets the same
-notice instead of the player. A daemon without the `stats` capability is never
-asked, and the command menu leaves `/stats` and `/wrapped` out.
+(`your 2026 wrapped is ready ✧ /wrapped`) once the year is ready. It gives up
+after ten minutes without the count moving. A year that becomes ready after the
+person has touched the starting screen gets the same notice instead of the
+player. A daemon without the `stats` capability is never asked, and the command
+menu leaves `/stats` and `/wrapped` out.
 
 While `StatsReport.progress` says the daemon is still gathering the hourly
 counts from older history, `/stats` says `still gathering older history · 63%`

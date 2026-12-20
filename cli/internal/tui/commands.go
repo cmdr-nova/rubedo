@@ -989,6 +989,9 @@ type wrappedGreeting struct {
 	// skipped.
 	start    AppState
 	takeover bool
+	// progress is how far the daemon had got at the last answer; a change
+	// gives the greeting its tries back.
+	progress *daemon.WrappedProgress
 }
 
 type (
@@ -1050,6 +1053,9 @@ func (m *Workspace) greeted(msg wrappedGreetingMsg) tea.Cmd {
 	case m.untouchedStart() && (state.Report != nil || state.Status == daemon.WrappedComputing):
 		return m.playWrapped(statsscreen.GreetingFor(m.Conn, state, m.Tick))
 	case state.Report == nil:
+		if !statsscreen.SameProgress(m.greeting.progress, state.Progress) {
+			m.greeting.polls, m.greeting.progress = 0, state.Progress
+		}
 		if state.Status != daemon.WrappedComputing || m.greeting.polls >= greetingPollLimit {
 			return nil
 		}

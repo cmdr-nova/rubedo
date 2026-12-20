@@ -142,8 +142,8 @@ func (p *Player) accept(state daemon.WrappedState) {
 	}
 }
 
-// sameProgress reports whether two reads say the daemon has got as far.
-func sameProgress(a, b *daemon.WrappedProgress) bool {
+// SameProgress reports whether two reads say the daemon has got as far.
+func SameProgress(a, b *daemon.WrappedProgress) bool {
 	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
@@ -203,7 +203,7 @@ func (p *Player) loaded(msg wrappedLoadedMsg) tea.Cmd {
 		return nil
 	}
 	// A count that is getting somewhere is waited for however long it takes.
-	if p.state != nil && !sameProgress(p.state.Progress, msg.State.Progress) {
+	if p.state != nil && !SameProgress(p.state.Progress, msg.State.Progress) {
 		p.polls = 0
 	}
 	p.accept(msg.State)

@@ -1652,6 +1652,27 @@ func TestSkippingTheWaitingCardLeavesANoticeOnceReady(t *testing.T) {
 	}
 }
 
+// A year whose count keeps moving is asked for however long it takes, so it
+// still ends in the notice; one whose count stops is given up on.
+func TestTheGreetingWaitsForACountThatMoves(t *testing.T) {
+	for _, moving := range []bool{true, false} {
+		next := computingWrapped("gathering", 10)
+		if moving {
+			next = computingWrapped("gathering", 11)
+		}
+		f := &wrappedDaemon{answers: [][]byte{computingWrapped("gathering", 10), next, testwire.WrappedState}}
+		app := wrappedWorkspace(t, f)
+		first := app.greetWrapped()()
+		app.Client.Update(tea.KeyPressMsg{Code: 'h', Text: "h"})
+		_, poll := app.Client.Update(first)
+		app.greeting.polls = greetingPollLimit
+		pickerActionsSettle(t, app, poll)
+		if got := noticed(app, "your 2026 wrapped is ready ✧ /wrapped"); got != moving {
+			t.Errorf("a count that moved %v: noticed %v", moving, got)
+		}
+	}
+}
+
 // Once the person has started typing, a year counted later is only a notice.
 func TestStartupOnlyMentionsAWrappedCountedAfterThePersonStartedTyping(t *testing.T) {
 	f := &wrappedDaemon{answers: [][]byte{computingWrapped("counting", 50), testwire.WrappedState}}
