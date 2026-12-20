@@ -6,14 +6,15 @@ streams <tokens> deltas at <rate> per second (0 for as fast as the socket
 takes them), one SSE event per write, over HTTP/1.1 chunked encoding on
 kept-alive connections. Options: t<percent> streams that share of the
 deltas as one python tool call's arguments after the text (Gemini sends the
-call whole, as one more delta), and s<id> names the stream so parallel
-streams keep separate timings. The route picks the wire format: /responses,
-/chat/completions, Anthropic's /messages, Gemini's /vertex, or Cloud Code
-Assist's /antigravity. With
-a certificate and key it serves https instead. A request to /timings/<id>
-(or /timings for stream 0) returns the send time (ns, CLOCK_REALTIME) of
-every delta of that stream's last response, so a client can compute
-per-token latency.
+call whole, as one more delta), b<n> writes n deltas at a time (each
+stamped when its write goes out), as a server that flushes in batches does,
+and s<id> names the stream so parallel streams keep separate timings. The
+route picks the wire format: /responses, /chat/completions, Anthropic's
+/messages, Gemini's /vertex, or Cloud Code Assist's /antigravity. With a
+certificate and key it serves https instead. A request to /timings/<id>
+(or /timings for stream 0) returns [send time (ns, CLOCK_REALTIME), bytes of
+text] for every delta of that stream's last response, so a client that joins
+deltas can still compute per-token latency.
 """
 
 import asyncio
@@ -21,12 +22,13 @@ import json
 import random
 import ssl
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from manual.bench.timing import StreamPacer
+from manual.bench.timing import StreamPacer, WallClock
 
 WORDS = [
     "the",
@@ -40,7 +42,7 @@ WORDS = [
     ".",
     "\n",
 ]
-timings: dict[str, list[int]] = {}
+timings: dict[str, list[list[int]]] = {}
 
 # Each stream yields (is_delta, event); deltas are paced and timed.
 Events = Iterator[tuple[bool, bytes]]
@@ -325,12 +327,21 @@ def antigravity(words: list[str], calls: list[str], arguments: str) -> Events:
     return gemini(words, calls, arguments, wrapped=True)
 
 
+def stamp(
+    sent: list[list[int]], sizes: list[int], deltas: int, wall: WallClock = time
+) -> None:
+    """Time the deltas written since the last stamp, with their sizes."""
+    now = wall.time_ns()
+    sent.extend([now, sizes[index]] for index in range(len(sent), deltas))
+
+
 async def stream(writer: asyncio.StreamWriter, path: str) -> None:
     segments = path.split("/")
     rate, count = float(segments[1]), int(segments[2])
     options = segments[3 : segments.index("v1")]
     name = next((option[1:] for option in options if option.startswith("s")), "0")
     share = int(next((option[1:] for option in options if option.startswith("t")), "0"))
+    batch = int(next((option[1:] for option in options if option.startswith("b")), "1"))
     routes = {
         "/chat/completions": chat,
         "/messages": messages,
@@ -347,14 +358,28 @@ async def stream(writer: asyncio.StreamWriter, path: str) -> None:
     )
     writer.write(head.encode())
     sent = timings[name] = []
+    words, calls, arguments = plan(count, share)
+    # Gemini sends the call whole, as one more delta.
+    whole = wire in (vertex, antigravity) and calls
+    sizes = [len(text.encode()) for text in words] + (
+        [len(arguments.encode())] if whole else [len(text.encode()) for text in calls]
+    )
     # A random phase, so parallel streams do not all send in the same instant.
     pacer = StreamPacer(rate, random.random())
-    for is_delta, event in wire(*plan(count, share)):
+    held: list[bytes] = []
+    deltas = 0
+    for is_delta, event in wire(words, calls, arguments):
         if is_delta:
-            sent.append(await pacer.pace_and_stamp())
-        writer.write(chunked(event))
-        await writer.drain()
-    writer.write(b"0\r\n\r\n")
+            await pacer.pace_and_stamp()
+            deltas += 1
+        held.append(chunked(event))
+        if not is_delta or deltas % batch == 0:
+            writer.write(b"".join(held))
+            await writer.drain()
+            stamp(sent, sizes, deltas)
+            held.clear()
+    writer.write(b"".join(held) + b"0\r\n\r\n")
+    stamp(sent, sizes, deltas)
     await writer.drain()
 
 

@@ -1,5 +1,5 @@
 -module(albedo_openai_rate_bench).
--export([env/2, token/0, measure/2, trust/1]).
+-export([env/2, token/1, measure/2, trust/1]).
 
 %% Helpers for albedo/manual/stream_rate_benchmark: streams against
 %% test/manual/bench/mock_openai_server.py, each in its own process, measured
@@ -18,9 +18,10 @@ trust(File) ->
     ok = public_key:cacerts_load(File),
     nil.
 
-%% Called from the stream callback for every text or argument delta.
-token() ->
-    put(arrivals, [os:system_time(nanosecond) | get(arrivals)]),
+%% Called from the stream callback for every text or argument delta, which
+%% may join several the mock sent.
+token(Text) ->
+    put(arrivals, [{os:system_time(nanosecond), byte_size(Text)} | get(arrivals)]),
     nil.
 
 %% Runs every {StreamId, Run} at once, each in a fresh process; returns
@@ -66,8 +67,9 @@ measure(Origin, Runs) ->
         _ -> msacc:print(Stats)
     end,
     {Reductions1, _} = statistics(reductions),
-    Received = lists:sum([length(Arrivals) || {_, _, _, _, Arrivals} <- Done]),
-    Latency = latency([{timings(Origin, Id), Arrivals} || {Id, _, _, _, Arrivals} <- Done]),
+    Streams = [{timings(Origin, Id), Arrivals} || {Id, _, _, _, Arrivals} <- Done],
+    Received = lists:sum([length(Sent) || {Sent, _} <- Streams]),
+    Latency = latency(Streams),
     Per = fun(X) -> X / max(1, Received) end,
     Metrics = [
         {<<"tokens">>, Received},
@@ -83,29 +85,34 @@ measure(Origin, Runs) ->
     ],
     {[Result || {_, Result, _, _, _} <- Done], [{Name, float(Value)} || {Name, Value} <- Metrics]}.
 
-%% Send-to-callback latency per token, from each stream's send times.
+%% Send-to-callback latency per token, from each stream's send times and
+%% sizes: a delta has arrived with the first callback whose bytes reach its end.
 latency(Streams) ->
-    case lists:all(fun({Sent, Arrivals}) -> length(Sent) =:= length(Arrivals) end, Streams) of
-        false ->
-            [{<<"latency_mismatch">>, 1}];
-        true ->
-            case
-                lists:sort([
-                    (A - S) / 1000
-                 || {Sent, Arrivals} <- Streams,
-                    {S, A} <- lists:zip(Sent, Arrivals)
-                ])
-            of
-                [] ->
-                    [];
-                Sorted ->
-                    [
-                        {<<"lat_p50_us">>, pct(Sorted, 0.50)},
-                        {<<"lat_p99_us">>, pct(Sorted, 0.99)},
-                        {<<"lat_max_us">>, lists:last(Sorted)}
-                    ]
-            end
+    case lists:sort([L || {Sent, Arrivals} <- Streams, L <- delays(Sent, Arrivals)]) of
+        [] ->
+            [];
+        Sorted ->
+            [
+                {<<"lat_p50_us">>, pct(Sorted, 0.50)},
+                {<<"lat_p99_us">>, pct(Sorted, 0.99)},
+                {<<"lat_max_us">>, lists:last(Sorted)}
+            ]
     end.
+
+delays(_, []) -> [];
+delays(Sent, [{_, Bytes} | _] = Arrivals) -> delays(Sent, Arrivals, 0, Bytes).
+
+%% Got counts the bytes up to and including the first of Arrivals.
+delays([], _, _, _) ->
+    [];
+delays([[S, Size] | Sent], [{A, _} | _] = Arrivals, SentBytes, Got) when Got >= SentBytes + Size ->
+    [(A - S) / 1000 | delays(Sent, Arrivals, SentBytes + Size, Got)];
+delays(Sent, [_, {_, Bytes} | _] = Arrivals, SentBytes, Got) ->
+    delays(Sent, tl(Arrivals), SentBytes, Got + Bytes);
+delays([[S, Size] | Sent], [{A, _}] = Last, SentBytes, _) ->
+    %% The last callback ends the stream; a size the reducer re-encoded
+    %% (a whole Gemini call) cannot outrun it.
+    [(A - S) / 1000 | delays(Sent, Last, SentBytes + Size, SentBytes + Size)].
 
 pct(Sorted, P) -> lists:nth(max(1, round(P * length(Sorted))), Sorted).
 

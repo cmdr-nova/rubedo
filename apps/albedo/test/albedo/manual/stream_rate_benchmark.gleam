@@ -37,7 +37,7 @@ import gleam/string_tree
 fn env(name: String, default: String) -> String
 
 @external(erlang, "albedo_openai_rate_bench", "token")
-fn token() -> Nil
+fn token(text: String) -> Nil
 
 @external(erlang, "albedo_openai_rate_bench", "trust")
 fn trust(ca_file: String) -> Nil
@@ -150,7 +150,8 @@ fn stream(protocol: Protocol, base: String) -> Result(types.Turn, types.Error) {
   let on_event = fn(event) {
     case event {
       types.ArgumentsDelta(_, _, "") -> Nil
-      types.TextDelta(..) | types.ArgumentsDelta(..) -> token()
+      types.TextDelta(_, _, text) | types.ArgumentsDelta(_, _, text) ->
+        token(text)
       _ -> Nil
     }
     types.Continue
