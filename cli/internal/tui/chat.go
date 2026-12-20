@@ -913,6 +913,7 @@ func (m *ChatModel) restoreComposer(draft, returned string) {
 func (m *ChatModel) attachWorkspace(conn *daemon.Connection, browser func(string), terms func(string) *daemon.Terms, prefs daemon.UIPreferences, notices Notices, graphemes bool, pending pendingSessionIntents) {
 	m.artifactConn, m.openBrowser, m.termsFor = conn, browser, terms
 	m.Flags.AssistantName, m.Flags.Thinking, m.Flags.Tools = prefs.AssistantName, prefs.Thinking, prefs.Tools
+	m.CommandMenu.SetChoiceNotes("/live-output", liveOutputNotes(prefs.LiveOutput))
 	m.Notices, m.graphemes = slices.Clone(notices), graphemes
 	m.pendingUsers = slices.Clone(pending.users)
 	m.pendingContinuations = maps.Clone(pending.continuations)
@@ -1004,6 +1005,17 @@ func (m *ChatModel) applyDisplayPreferences(prefs daemon.UIPreferences, nameChan
 		m.refreshViewportContent()
 	}
 	m.Flags.Thinking, m.Flags.Tools = prefs.Thinking, prefs.Tools
+	m.CommandMenu.SetChoiceNotes("/live-output", liveOutputNotes(prefs.LiveOutput))
+}
+
+// liveOutputNotes explain each /live-output choice; default names the mode
+// the session would follow.
+func liveOutputNotes(shared string) map[string]string {
+	notes := map[string]string{"default": "follow the settings: " + cmp.Or(shared, daemon.DefaultLiveOutput)}
+	for _, mode := range daemon.LiveOutputModes {
+		notes[mode.Mode] = mode.Note
+	}
+	return notes
 }
 
 func (m *ChatModel) paneActivity() string {

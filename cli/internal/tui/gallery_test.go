@@ -192,6 +192,15 @@ func init() {
 		tuishots.State{Name: "command-argument-filtered", View: func(w, h int) string {
 			return renderCommandMenuChatShot("/reload m", w, h)
 		}},
+		tuishots.State{Name: "command-live-output", View: func(w, h int) string {
+			return renderCommandMenuChatShot("/live-output ", w, h)
+		}},
+		tuishots.State{Name: "live-output-session", View: func(w, h int) string {
+			return renderNoticeChatShot("live output: off (this session)", w, h)
+		}},
+		tuishots.State{Name: "live-output-default", View: func(w, h int) string {
+			return renderNoticeChatShot("live output: capped (default)", w, h)
+		}},
 		tuishots.State{Name: "shell-running", View: func(w, h int) string {
 			return renderShellChatShot(daemon.ShellCommand{ID: "shell-1", Command: "printf output", Status: "running", Output: "first\nsecond\nthird\nfourth\nfifth\nsixth\n", OutputBytes: 38}, false, w, h)
 		}},
@@ -387,9 +396,25 @@ func renderCommandMenuChatShot(input string, width, height int) string {
 		Arguments: []daemon.CommandArgument{{Name: "target", Description: "reload target", Choices: []string{"session", "models", "both"}}},
 	}}
 	catalog = append(catalog, daemon.SessionCommand{Name: "/babysit-pr", SkillName: "babysit-pr", Description: "Monitor a pull request through review and CI until the outstanding checks and comments are resolved."})
+	liveOutput := "Show or choose how this session's replies stream to watchers (user only)."
+	catalog = append(catalog,
+		daemon.SessionCommand{Name: "/live-output", Description: liveOutput},
+		daemon.SessionCommand{Name: "/live-output", Description: liveOutput, Arguments: []daemon.CommandArgument{{Name: "live_output", Description: "How this session's replies stream.", Choices: []string{"stream", "capped", "off", "default"}}}},
+	)
 	m.CommandMenu.SetCatalog(catalog)
+	m.CommandMenu.SetChoiceNotes("/live-output", liveOutputNotes("capped"))
 	m.TextArea.SetValue(input)
 	m.SetSize(width, height)
+	return m.View()
+}
+
+// renderNoticeChatShot is a fresh chat showing what a command answered.
+func renderNoticeChatShot(notice string, width, height int) string {
+	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
+	session := &daemon.Session{ID: "s", Workspace: "/Users/dawn/proj/albedo", Model: "claude-opus-5-5", Provider: "claude"}
+	m := NewChatModel(session, daemon.NewChatClient(conn, session.ID))
+	m.SetSize(width, height)
+	m.AddNotice(notice)
 	return m.View()
 }
 

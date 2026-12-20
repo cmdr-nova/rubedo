@@ -2,6 +2,7 @@
 package commandmenu
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -38,6 +39,7 @@ var AppCommands = []ChatCommand{
 	{Name: "/effort", Description: "choose reasoning effort"},
 	{Name: "/reload", Description: "apply selected configuration and refresh models"},
 	{Name: "/compact-at", Description: "show or set this session's compaction window"},
+	{Name: "/live-output", Description: "show or choose how this session's replies stream"},
 	{Name: "/compact", Description: "compact saved conversation context"},
 	{Name: "/kernel", Description: "upgrade or restart the session kernel"},
 	{Name: "/model", Description: "choose a model"},
@@ -64,9 +66,12 @@ var AppCommands = []ChatCommand{
 }
 
 type Model struct {
-	dismissed menuDismissal
-	catalog   []daemon.SessionCommand
-	selected  int
+	// choiceNotes describe a command's argument choices one by one, in place
+	// of the argument's description.
+	choiceNotes map[string]map[string]string
+	catalog     []daemon.SessionCommand
+	dismissed   menuDismissal
+	selected    int
 }
 
 // menuDismissal is the popup Escape closed: the draft, and the cursor when the
@@ -90,6 +95,14 @@ func New() Model {
 
 // SetCatalog replaces the session's available commands.
 func (m *Model) SetCatalog(commands []daemon.SessionCommand) { m.catalog = slices.Clone(commands) }
+
+// SetChoiceNotes describes each argument choice of command by its own note.
+func (m *Model) SetChoiceNotes(command string, notes map[string]string) {
+	if m.choiceNotes == nil {
+		m.choiceNotes = map[string]map[string]string{}
+	}
+	m.choiceNotes[command] = notes
+}
 
 // Recognizes reports whether typed arguments are supported by a command.
 func (m *Model) Recognizes(name string, hasArguments bool) bool {
@@ -181,12 +194,12 @@ func (m *Model) argumentMatches(input, name, rest string) []ChatCommand {
 		if command.Name != name || argumentIndex >= len(command.Arguments) {
 			continue
 		}
-		direct, others = appendArgumentChoices(command.Arguments[argumentIndex], input, prefix, partial, seen, direct, others)
+		direct, others = appendArgumentChoices(command.Arguments[argumentIndex], m.choiceNotes[name], input, prefix, partial, seen, direct, others)
 	}
 	return append(direct, others...)
 }
 
-func appendArgumentChoices(argument daemon.CommandArgument, input, prefix, partial string, seen map[string]bool, direct, others []ChatCommand) ([]ChatCommand, []ChatCommand) {
+func appendArgumentChoices(argument daemon.CommandArgument, notes map[string]string, input, prefix, partial string, seen map[string]bool, direct, others []ChatCommand) ([]ChatCommand, []ChatCommand) {
 	description := argument.Description
 	if description == "" {
 		description = argument.Name
@@ -196,7 +209,7 @@ func appendArgumentChoices(argument daemon.CommandArgument, input, prefix, parti
 			continue
 		}
 		seen[choice] = true
-		match := ChatCommand{Name: prefix + choice, Description: description}
+		match := ChatCommand{Name: prefix + choice, Description: cmp.Or(notes[choice], description)}
 		if match.Name == input {
 			direct = append(direct, match)
 		} else {

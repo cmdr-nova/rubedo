@@ -153,6 +153,10 @@ func (m *Workspace) applyCommandSessionUpdates(msg commandExecutedMsg) {
 		}
 		m.updateSession(*m.ActiveSession)
 	}
+	if msg.LiveOutputSet && msg.ETag != "" {
+		m.ActiveSession.ETag = msg.ETag
+		m.updateSession(*m.ActiveSession)
+	}
 }
 
 func (m *Workspace) handleProfilesLoadedMsg(msg profilesLoadedMsg) tea.Cmd {
@@ -308,6 +312,15 @@ func invokeSessionCommand(
 		}
 		res.CompactAt = &compactAt
 		res.Message = compactAt.Message
+	case "/live-output":
+		var liveOutput daemon.LiveOutputResult
+		if strings.TrimSpace(args) == "" {
+			liveOutput, err = daemon.ReadLiveOutput(ctx, conn, snapshot)
+		} else {
+			liveOutput, err = daemon.SelectLiveOutput(ctx, conn, snapshot, args)
+		}
+		res.LiveOutput = &liveOutput
+		res.Message = liveOutput.Message()
 	case "/raise-cap":
 		return executeRaiseCapCommand(ctx, conn, snapshot, currentProfile, modelsETag, args)
 	case "/reload":
@@ -429,6 +442,8 @@ func buildCommandExecutedMsg(name, args, sessionID string, gen int, res daemon.C
 		etag = res.Effort.ETag
 	case res.CompactAt != nil:
 		etag = res.CompactAt.ETag
+	case res.LiveOutput != nil:
+		etag = res.LiveOutput.ETag
 	}
 	return commandExecutedMsg{
 		Name:          name,
@@ -440,6 +455,7 @@ func buildCommandExecutedMsg(name, args, sessionID string, gen int, res daemon.C
 		ETag:          etag,
 		EffortChanged: res.Effort != nil,
 		WindowChanged: res.CompactAt != nil && strings.TrimSpace(args) != "",
+		LiveOutputSet: res.LiveOutput != nil && strings.TrimSpace(args) != "",
 		SessionID:     sessionID,
 		Gen:           gen,
 	}
@@ -757,6 +773,7 @@ func (m *Workspace) ApplyUI(prefs daemon.UIPreferences) {
 			m.UI.AssistantName = prefs.AssistantName
 		}
 		m.UI.Thinking, m.UI.Tools, m.UI.ETag = prefs.Thinking, prefs.Tools, prefs.ETag
+		m.UI.LiveOutput = prefs.LiveOutput
 		if prefs.DismissedNotices != nil {
 			m.UI.DismissedNotices = slices.Clone(prefs.DismissedNotices)
 		}

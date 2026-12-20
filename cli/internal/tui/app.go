@@ -912,6 +912,7 @@ type commandExecutedMsg struct {
 	Gen                 int
 	EffortChanged       bool
 	WindowChanged       bool
+	LiveOutputSet       bool
 }
 
 type profilesLoadedMsg struct {

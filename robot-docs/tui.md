@@ -228,7 +228,16 @@ value applies to every open screen without a restart.
 
 Under **chat**, **assistant name** sets the sender label for all web and
 terminal clients connected to the daemon. Press Ctrl+X on the field to restore
-`albedo`.
+`albedo`. **live output** picks the home's default
+[live output pace](sessions.md#live-output-pace) with left and right, saved
+through `PATCH /settings/ui`; each row and the detail pane say what `stream`,
+`capped`, and `off` do, and Ctrl+X restores `capped`.
+
+`/live-output` reads the open session's mode as
+`live output: off (this session)` or `live output: capped (default)`. With
+`stream`, `capped`, `off`, or `default` it patches the session configuration's
+`live_output` under the session's configuration validator, `default` sending
+null, and the menu names each choice's effect and the mode `default` follows.
 
 `model names` picks `ids` (the default), `lowercase`, or `names`. `/config`
 shows each choice as an example of how it formats one model, while `tui.json`

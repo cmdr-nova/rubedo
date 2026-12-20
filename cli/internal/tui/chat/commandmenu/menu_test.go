@@ -1,6 +1,7 @@
 package commandmenu
 
 import (
+	"maps"
 	"testing"
 	"unicode/utf8"
 
@@ -38,6 +39,22 @@ func TestCommandMenuMatchesArgumentChoices(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCommandMenuDescribesEachNotedChoice(t *testing.T) {
+	menu := Model{catalog: []daemon.SessionCommand{
+		{Name: "/live-output"},
+		{Name: "/live-output", Arguments: []daemon.CommandArgument{{Name: "live_output", Description: "how replies stream", Choices: []string{"stream", "off", "default"}}}},
+	}}
+	menu.SetChoiceNotes("/live-output", map[string]string{"stream": "every frame", "default": "follow the settings: capped"})
+	got := map[string]string{}
+	for _, match := range menu.Matches("/live-output ", len("/live-output ")) {
+		got[match.Name] = match.Description
+	}
+	want := map[string]string{"/live-output stream": "every frame", "/live-output off": "how replies stream", "/live-output default": "follow the settings: capped"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 
