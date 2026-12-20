@@ -192,10 +192,28 @@ export function form(command: Command, text: string): Record<string, unknown> {
         ? Number(word)
         : argument.type === 'boolean'
           ? word === 'true'
-          : word;
+          : argument.type === 'choice'
+            ? chosen(argument, word)
+            : word;
   });
   if (rest) throw new Error(`${command.slash_name} takes no arguments`);
   return fields;
+}
+
+/** A choice typed by its label or its value, as the value it sends (`default` may send null). */
+function chosen(argument: Command['arguments'][number], word: string): unknown {
+  if (!argument.choices.length) return word;
+  const choice = argument.choices.find(
+    (choice) =>
+      choice.label === word ||
+      choice.value === word ||
+      JSON.stringify(choice.value) === word,
+  );
+  if (!choice)
+    throw new Error(
+      `choose one of ${argument.choices.map((choice) => choice.label).join(', ')}`,
+    );
+  return choice.value;
 }
 
 function at(root: unknown, pointer = ''): unknown {

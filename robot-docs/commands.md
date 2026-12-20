@@ -76,6 +76,12 @@ Built-in resource declarations live in
   with arguments (model calls use `commands.shake`), requiring `History` on
   other sessions ([shake](media.md#shake)).
 
+A choice argument is typed by its label or its value and sends the declared
+value, so `/live-output default` sends null. The terminal
+([`parseChoiceField`](../cli/internal/daemon/extensions.go)) and the web client
+([`form`](../web/src/lib/runtime/commands.ts)) read it the same way, and both
+refuse a word no choice names.
+
 ## Related pages
 
 - [All topics](README.md)

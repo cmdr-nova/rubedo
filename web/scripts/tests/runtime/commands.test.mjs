@@ -77,6 +77,33 @@ test('/model read and edit parsing remain intact', () => {
   assert.deepEqual(commands.form(modelEdit, parsed.rest), { model: 'gpt-5' });
 });
 
+test('a choice is typed by its label and sends its value, so default sends null', () => {
+  const liveOutput = {
+    slash_name: '/live-output',
+    delivery: 'mutation',
+    arguments: [
+      {
+        name: 'live_output',
+        type: 'choice',
+        required: true,
+        choices: [
+          { value: 'stream', label: 'stream' },
+          { value: 'capped', label: 'capped' },
+          { value: 'off', label: 'off' },
+          { value: null, label: 'default' },
+        ],
+      },
+    ],
+  };
+  assert.deepEqual(commands.form(liveOutput, 'off'), { live_output: 'off' });
+  assert.deepEqual(commands.form(liveOutput, 'default'), { live_output: null });
+  assert.deepEqual(commands.form(liveOutput, 'null'), { live_output: null });
+  assert.throws(
+    () => commands.form(liveOutput, 'fast'),
+    /choose one of stream, capped, off, default/,
+  );
+});
+
 test('declared compaction uses receipt recovery and reports a saved selection on failure', async (t) => {
   const previous = globalThis.compactSession;
   t.after(() => {
