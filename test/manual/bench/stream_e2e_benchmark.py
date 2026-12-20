@@ -319,6 +319,16 @@ def timings(origin: str, stream: str) -> list[list[int]]:
         connection.close()
 
 
+def live_output(mode: str | None) -> Any:
+    """Writes `mode` as the home's live output default before the daemon boots."""
+
+    def prepare(app: harness.Albedo) -> None:
+        if mode:
+            (app.home / "picker.json").write_text(json.dumps({"live_output": mode}))
+
+    return prepare
+
+
 def expected_size(tokens: int) -> int:
     return sum(len(WORDS[i % len(WORDS)]) for i in range(tokens))
 
@@ -326,6 +336,12 @@ def expected_size(tokens: int) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--daemon", action="append", required=True)
+    parser.add_argument(
+        "--cli",
+        action="append",
+        default=[],
+        help="the albedo CLI for each --daemon, in order (default cli/bin/albedo)",
+    )
     parser.add_argument("--origin", default="http://127.0.0.1:8765")
     parser.add_argument("--rate", type=int, default=2000)
     parser.add_argument("--tokens", type=int, default=20000)
@@ -339,6 +355,11 @@ def main() -> None:
     )
     parser.add_argument(
         "--batch", type=int, default=1, help="deltas the mock writes at a time"
+    )
+    parser.add_argument(
+        "--live-output",
+        choices=("stream", "capped", "off"),
+        help="the home's live output default (the daemon's own is capped)",
     )
     parser.add_argument("--output", type=Path)
     parser.add_argument(
@@ -361,6 +382,11 @@ def main() -> None:
                 env={
                     "ALBEDO_DAEMON": launcher,
                     "ALBEDO_STANDBY": "0",
+                    **(
+                        {"ALBEDO_TEST_CLI": args.cli[index]}
+                        if index < len(args.cli)
+                        else {}
+                    ),
                     **({"ALBEDO_INSPECT": "1"} if args.during else {}),
                     "ERL_FLAGS": f"{harness.TEST_VM_FLAGS} {args.erl_flags}",
                 },
@@ -376,7 +402,11 @@ def main() -> None:
             }
             stack.callback(daemon.discard)
             app = stack.enter_context(
-                harness.Albedo(providers=providers, daemon=daemon)
+                harness.Albedo(
+                    providers=providers,
+                    daemon=daemon,
+                    prepare=live_output(args.live_output),
+                )
             )
             apps.append(app)
             results[launcher] = []
