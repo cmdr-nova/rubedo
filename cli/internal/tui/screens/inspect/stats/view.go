@@ -136,6 +136,9 @@ func tileGrid(all []tile, width, columns int) []string {
 	w := (width - 2*(columns-1)) / columns
 	var out []string
 	for start := 0; start < len(all); start += columns {
+		if start > 0 {
+			out = append(out, "")
+		}
 		var values, labels []string
 		for i, tl := range all[start:min(len(all), start+columns)] {
 			values = append(values, chrome.Fit(chrome.BrandInk(float64(start+i)/float64(len(all)-1)).Bold(true).Render(tl.value), w))

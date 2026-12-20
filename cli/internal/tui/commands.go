@@ -508,6 +508,8 @@ func (m *Workspace) handleBuiltInCommand(msg ChatExecuteCommandMsg) (tea.Cmd, bo
 		return func() tea.Msg { return ChatOpenAgentsMsg{} }, true
 	case "/persona":
 		return m.invokePersonaCommand(), true
+	case "/wrapped":
+		return m.invokeWrappedCommand(msg.Args), true
 	}
 	return m.handleBuiltInScreenCommand(msg.Name)
 }
@@ -534,8 +536,6 @@ func (m *Workspace) handleBuiltInScreenCommand(name string) (tea.Cmd, bool) {
 		return m.openUsage(), true
 	case "/stats":
 		return m.openStats(0), true
-	case "/wrapped":
-		return m.openWrapped(), true
 	case "/context":
 		return m.openContextInspector(), true
 	}

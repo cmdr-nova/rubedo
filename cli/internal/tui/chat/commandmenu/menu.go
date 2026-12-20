@@ -35,7 +35,7 @@ var AppCommands = []ChatCommand{
 	{Name: "/quota", Description: "show recorded provider quota"},
 	{Name: "/usage", Description: "show provider usage today and by day"},
 	{Name: "/stats", Description: "see what we've done together, this year or all time"},
-	{Name: "/wrapped", Description: "replay the year's albedo wrapped"},
+	{Name: "/wrapped", Description: "replay the year's albedo wrapped, or another year's: /wrapped 2026"},
 	{Name: "/requests", Description: "show diagnostics for provider requests"},
 	{Name: "/raise-cap", Description: "raise or restore the model context cap"},
 	{Name: "/effort", Description: "choose reasoning effort"},

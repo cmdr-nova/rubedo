@@ -3,6 +3,8 @@ package tui
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -121,6 +123,21 @@ func (m *Workspace) openStats(year int) tea.Cmd {
 // openWrapped replays the year's wrapped, which also settles the greeting.
 func (m *Workspace) openWrapped() tea.Cmd {
 	return m.playWrapped(statsscreen.NewPlayer(m.Conn, wrappedYear(time.Now())))
+}
+
+// invokeWrappedCommand is /wrapped with an optional year: the year's wrapped,
+// or the one /wrapped plays without one.
+func (m *Workspace) invokeWrappedCommand(args string) tea.Cmd {
+	args = strings.TrimSpace(args)
+	if args == "" {
+		return m.openWrapped()
+	}
+	year, err := strconv.Atoi(args)
+	if err != nil || year < 2000 || year > 9999 {
+		m.AddError("/wrapped takes a year, like /wrapped " + strconv.Itoa(wrappedYear(time.Now())) + ".")
+		return nil
+	}
+	return m.playWrapped(statsscreen.NewPlayer(m.Conn, year))
 }
 
 func (m *Workspace) playWrapped(player statsscreen.Player) tea.Cmd {

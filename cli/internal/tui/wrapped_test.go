@@ -29,7 +29,7 @@ type wrappedDaemon struct {
 func (f *wrappedDaemon) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.requests = append(f.requests, r.Method+" "+r.URL.Path)
+	f.requests = append(f.requests, r.Method+" "+r.URL.RequestURI())
 	switch {
 	case r.URL.Path == "/server":
 		_, _ = w.Write(testwire.ServerWith("stats"))
@@ -117,7 +117,7 @@ func TestStartupWaitsForAComputingWrappedAndOnlyMentionsIt(t *testing.T) {
 	if app.State != AppStateChat {
 		t.Fatalf("a wrapped that became ready later took over the screen: %v", app.State)
 	}
-	if got := strings.Count(strings.Join(f.asked(), "\n"), "GET /wrapped"); got != 2 {
+	if got := strings.Count(strings.Join(f.asked(), "\n"), "GET /wrapped?"); got != 2 {
 		t.Fatalf("asked for the wrapped %d times, want once while computing and once ready", got)
 	}
 	if slices.Contains(f.asked(), "PUT /wrapped/2026/seen") {
@@ -159,5 +159,21 @@ func TestStartupSaysNothingOfASeenWrappedOrADaemonWithoutStats(t *testing.T) {
 		if slices.ContainsFunc(without.Chat.CommandMenu.Matches(name, len(name)), func(c commandmenu.ChatCommand) bool { return c.Name == name }) {
 			t.Errorf("%s is offered by a daemon without stats", name)
 		}
+	}
+}
+
+// /wrapped takes a year to replay, and says how when what follows is not one.
+func TestWrappedCommandPlaysTheYearAsked(t *testing.T) {
+	f := &wrappedDaemon{answers: [][]byte{testwire.WrappedState}}
+	app := wrappedWorkspace(t, f)
+	_, cmd := app.Client.Update(ChatExecuteCommandMsg{Name: "/wrapped", Args: "soon"})
+	pickerActionsSettle(t, app, cmd)
+	if app.State != AppStateChat || !slices.ContainsFunc(append(app.Chat.Notices, app.Notices...), func(n Notice) bool { return n.Error && strings.Contains(n.Message, "/wrapped takes a year") }) {
+		t.Fatalf("a word for a year opened state %v without saying how", app.State)
+	}
+	_, cmd = app.Client.Update(ChatExecuteCommandMsg{Name: "/wrapped", Args: "2025"})
+	pickerActionsSettle(t, app, cmd)
+	if app.State != AppStateWrapped || !slices.ContainsFunc(f.asked(), func(r string) bool { return strings.HasPrefix(r, "GET /wrapped?year=2025&") }) {
+		t.Fatalf("/wrapped 2025 opened state %v after %v", app.State, f.asked())
 	}
 }

@@ -505,15 +505,16 @@ side. The page scrolls with the arrows, Page Up and Page Down. A scope read once
 shows again at once, and Ctrl+R reads it again.
 
 `/wrapped` plays a year's recap as story cards in the
-[player](../cli/internal/tui/screens/inspect/stats/player.go): December replays
-the current year, any other month the year before. Each card plays for a few
-seconds behind a progress line, its figure counts up and its lines come in one
-after another. → , Space or Enter go on, ← goes back, P pauses, Esc or Q closes,
-and a click on the left third of the screen goes back. The finale lets S open
-`/stats` and R replay. The last card asks about a mascot and links `@albedo.sh`
-with an OSC 8 hyperlink, and Enter there opens `/stats`. While the daemon counts
-a year with no snapshot yet, a waiting card shows and the player asks again
-every two seconds. A previous snapshot plays while the daemon counts again.
+[player](../cli/internal/tui/screens/inspect/stats/player.go): the year after
+it, as in `/wrapped 2025`, or without one the current year in December and the
+year before in any other month. Each card plays for a few seconds behind a
+progress line, its figure counts up and its lines come in one after another. → ,
+Space or Enter go on, ← goes back, P pauses, Esc or Q closes, and a click on the
+left third of the screen goes back. The finale lets S open `/stats` and R
+replay. The last card asks about a mascot and links `@albedo.sh` with an OSC 8
+hyperlink, and Enter there opens `/stats`. While the daemon counts a year with
+no snapshot yet, a waiting card shows and the player asks again every two
+seconds. A previous snapshot plays while the daemon counts again.
 
 The daemon sends facts and the
 [cards](../cli/internal/tui/screens/inspect/stats/cards.go) put them in albedo's
