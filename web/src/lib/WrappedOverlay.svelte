@@ -50,6 +50,8 @@
     border-radius: var(--r-xl);
     box-shadow: var(--overlay);
     overflow: hidden;
+    /* The focus is on a control inside, which draws its own ring. */
+    outline: none;
     animation: overlay-in var(--dur-slow) var(--ease-out);
   }
   .wrapped-overlay::backdrop {

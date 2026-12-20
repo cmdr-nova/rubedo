@@ -72,14 +72,15 @@
   }
 </script>
 
-<!-- The story takes the keys itself, so it is focusable; its controls are buttons. -->
-<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+<!-- Keys from any control inside reach the story. It takes the focus only from a press on a card,
+     so the keys keep working there; the tab stops are its buttons, which show the ring. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section
   class="story"
   class:stopped
   aria-roledescription="story"
   aria-label={label}
-  tabindex="0"
+  tabindex="-1"
   onkeydown={key}
 >
   <header>
@@ -139,9 +140,8 @@
     user-select: none;
     -webkit-user-select: none;
   }
-  .story:focus-visible {
-    outline: var(--ring);
-    outline-offset: -2px;
+  .story:focus {
+    outline: none;
   }
   header {
     position: relative;

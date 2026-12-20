@@ -42,7 +42,7 @@
         kicker={shown.kicker}
         unit={shown.unit}
         kaomoji={shown.kaomoji}
-        tone={at === 1 ? ['danger', 'warning'] : ['accent', 'you']}
+        tone={at === 1 ? ['danger', 'peer'] : ['accent', 'you']}
       >
         {#snippet headline()}<CountUp value={shown.count} />{/snippet}
         <p>{shown.line}</p>

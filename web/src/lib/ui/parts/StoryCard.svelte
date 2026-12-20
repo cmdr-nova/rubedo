@@ -6,8 +6,8 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
 
-  type Role =
-    'accent' | 'you' | 'subagent' | 'peer' | 'success' | 'warning' | 'danger';
+  // The speaker colours and danger: the state colours turn muddy as a glow on a dark surface.
+  type Role = 'accent' | 'you' | 'subagent' | 'peer' | 'danger';
 
   let {
     kicker,
@@ -63,6 +63,11 @@
       radial-gradient(circle at 75% 80%, var(--glow-b) 0, transparent 45%);
     filter: blur(40px);
     opacity: 0.3;
+  }
+  /* On a dark surface a faint colour reads as grey; screen keeps it a light. */
+  :global(:root[data-theme='dark']) .glow {
+    mix-blend-mode: screen;
+    opacity: 0.34;
   }
   .kicker {
     margin: 0;

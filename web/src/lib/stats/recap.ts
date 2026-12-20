@@ -16,9 +16,8 @@ export type Part = string | { strong: string };
 export type Headline =
   { count: number; style: 'exact' | 'short' | 'percent' } | { words: string };
 
-/** Two colour roles a card's glow mixes. */
-export type Tone =
-  'accent' | 'you' | 'subagent' | 'peer' | 'success' | 'warning' | 'danger';
+/** Two colour roles a card's glow mixes: the speaker colours, which stay clean on a dark surface. */
+export type Tone = 'accent' | 'you' | 'subagent' | 'peer' | 'danger';
 
 export interface Card {
   id: string;
@@ -290,7 +289,7 @@ export function wrappedCards(state: Wrapped): Card[] {
       unit: 'tokens',
       lines,
       kaomoji: 'φ(゜▽゜*)♪',
-      tone: ['you', 'warning'],
+      tone: ['you', 'peer'],
       seconds: 8,
     });
   }
@@ -309,7 +308,7 @@ export function wrappedCards(state: Wrapped): Card[] {
         ],
       ],
       kaomoji: '(๑•̀ㅂ•́)و✧',
-      tone: ['success', 'peer'],
+      tone: ['you', 'subagent'],
       seconds: 7,
     });
 
@@ -332,7 +331,7 @@ export function wrappedCards(state: Wrapped): Card[] {
           : ['every single call. a loyal year.'],
       ],
       kaomoji: '(˘▾˘)~♪',
-      tone: ['accent', 'success'],
+      tone: ['accent', 'subagent'],
       seconds: 8,
     });
   }
@@ -358,7 +357,7 @@ export function wrappedCards(state: Wrapped): Card[] {
       headline: { words: type.name },
       lines: [line],
       kaomoji: type.kaomoji,
-      tone: ['warning', 'accent'],
+      tone: ['peer', 'accent'],
       seconds: 8,
     });
   }
@@ -385,7 +384,7 @@ export function wrappedCards(state: Wrapped): Card[] {
       unit: totals.longest_streak_days === 1 ? 'day' : 'days in a row',
       lines: [line],
       kaomoji: '(⊙_⊙)',
-      tone: ['danger', 'warning'],
+      tone: ['danger', 'peer'],
       seconds: 7,
     });
   }
@@ -407,7 +406,7 @@ export function wrappedCards(state: Wrapped): Card[] {
           : ['and i used it like i meant it.'],
       ],
       kaomoji: 'ᕙ(⇀‸↼‶)ᕗ',
-      tone: ['peer', 'success'],
+      tone: ['subagent', 'peer'],
       seconds: 7,
     });
   }
@@ -463,7 +462,7 @@ export function wrappedCards(state: Wrapped): Card[] {
       headline: { words: 'a lot of stuff' },
       lines: [],
       kaomoji: '✧٩(ˊᗜˋ*)و✧',
-      tone: ['warning', 'you'],
+      tone: ['peer', 'you'],
       seconds: 7,
     });
 

@@ -224,7 +224,7 @@ test('a story is a named region with a pause button, its card a group that says 
   }).body;
   assert.match(
     html,
-    /<section[^>]* aria-roledescription="story" aria-label="wrapped" tabindex="0"/,
+    /<section[^>]* aria-roledescription="story" aria-label="wrapped" tabindex="-1"/,
   );
   assert.match(html, /<button[^>]* aria-label="pause"/);
   assert.match(

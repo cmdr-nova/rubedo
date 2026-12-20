@@ -159,7 +159,8 @@ export default [
       ['Space', 'pauses or plays, unless a button has the focus'],
     ],
     a11y: [
-      'a focusable region named by <code>label</code>; each card is a group named “n of count” whose words are read politely as it comes',
+      'a region named by <code>label</code> whose buttons are the tab stops; the arrows and space work from any of them, and from a card after a press on it',
+      'each card is a group named “n of count” whose words are read politely as it comes',
       'a visible pause button, so nothing moves on that you cannot stop',
       'a press on the left third goes back and anywhere else goes on, except on a control inside the card',
       'with reduced motion cards fade in without moving',
