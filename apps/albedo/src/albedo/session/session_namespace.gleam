@@ -279,16 +279,19 @@ pub fn save_state_within(
   }
 }
 
-/// Whether the kernel may stop after this save. A failed save keeps it; one
-/// that missed names keeps it unless a person asked for the release.
+/// Whether the kernel may stop after this save. A failed save keeps it, and so
+/// does one that lost retained output, unless a person asked for the release.
+/// Names the save skipped keep it only while a turn still runs: at rest they
+/// are named again when the namespace comes back.
 pub fn may_release(
   saved: Result(python.Saved, String),
   automatic automatic: Bool,
+  resting resting: Bool,
 ) -> Bool {
   case saved, automatic {
     Error(_), _ -> False
-    Ok(python.Saved(missed: [_, ..], ..)), True -> False
     Ok(python.Saved(output_lost: Some([_, ..]), ..)), True -> False
+    Ok(python.Saved(missed: [_, ..], ..)), True -> resting
     Ok(_), _ -> True
   }
 }

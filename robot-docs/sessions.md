@@ -138,6 +138,15 @@ matches that line to tell a release from a crashed kernel. Durable history and
 live actor state are separate, so unloading a session does not delete the
 conversation.
 
+Before releasing a kernel, the session
+[saves its namespace](../apps/albedo/src/albedo/session/session_namespace.gleam).
+If the save fails, the kernel stays. Automatic release also waits if the save
+would lose retained output or the job book.
+
+Some values, such as a `re.Match`, cannot be pickled. During a turn, those
+values keep the kernel alive while it waits for the model. Between turns the
+usual idle timer applies. On restore, the model sees which names were skipped.
+
 ## History and recovery
 
 The actor exposes `rewind` and history capture operations.

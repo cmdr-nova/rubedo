@@ -96,3 +96,49 @@ def test_a_released_kernel_restores_its_state_and_the_request_extends(
         assert json.dumps(first_after["input"][: len(prefix)], sort_keys=True) == (
             json.dumps(prefix, sort_keys=True)
         ), "history before the release changed"
+
+
+def test_a_resting_kernel_whose_save_skipped_a_name_is_released_and_names_it(
+    tmp_path: Path,
+) -> None:
+    kernel_pid = tmp_path / "kernel-pid"
+
+    def script(request: dict[str, Any]) -> Reply:
+        if request["input"][-1].get("role") == "user":
+            prompt = before_note(latest_user(request))
+            if prompt == "keep a match":
+                return python(
+                    "import os, re\n"
+                    "from pathlib import Path\n"
+                    f"Path({str(kernel_pid)!r}).write_text(str(os.getpid()))\n"
+                    "found = re.match('a', 'a')\n"
+                    "kept = 'still here'"
+                )
+            if prompt == "recall it":
+                return python("print(kept)")
+        return text("ok")
+
+    with (
+        Provider(script) as provider,
+        Albedo(
+            provider,
+            protocol="responses",
+            prepare=lambda app: app.env.update(ALBEDO_TEST_TIME_SCALE="100"),
+        ) as app,
+    ):
+        session = app.session()
+        app.prompt(session, "keep a match").close()
+        app.idle(session)
+        pid = int(kernel_pid.read_text())
+        # The rest timer, not the much longer sweep, lets it go.
+        wait_until(lambda: not alive(pid), 20, "resting kernel kept for a skipped name")
+
+        app.prompt(session, "recall it").close()
+        app.idle(session)
+        requests = [item["request"] for item in provider.requests]
+        # The restore runs with the next cell, so its notice reaches the
+        # request after it.
+        later = json.dumps(requests[-1]["input"])
+        assert "These were not restored: found (" in later, later
+        outputs = [item.get("output", "") for item in requests[-1]["input"]]
+        assert any("still here" in output for output in outputs), outputs

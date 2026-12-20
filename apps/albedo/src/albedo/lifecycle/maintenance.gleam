@@ -369,8 +369,8 @@ fn unload_quiet(
 
 /// Save and stop kernels no session actor is loaded for, once their session's
 /// last turn is older than the idle limit and no job or cell runs in them,
-/// keeping one whose save missed names or retained output, as for loaded
-/// sessions, unless the pool is still over the budget.
+/// keeping one whose save lost retained output, as for loaded sessions, unless
+/// the pool is still over the budget.
 /// A restarted daemon reattaches every recorded kernel, and only actors are
 /// swept above, so without this those kernels stay up for good.
 fn release_unowned(
@@ -406,7 +406,9 @@ fn release_unowned(
     |> list.fold(#(over, []), fn(acc, entry) {
       let #(id, kernel) = entry
       let saved = session_namespace.save_state(sweep.home, id, kernel)
-      case session_namespace.may_release(saved, automatic: True) {
+      case
+        session_namespace.may_release(saved, automatic: True, resting: True)
+      {
         True -> {
           restart_log.log(restart_log.describe(
             id,

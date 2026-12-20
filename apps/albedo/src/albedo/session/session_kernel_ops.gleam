@@ -250,7 +250,11 @@ pub fn handle_released(
 ) -> actor.Next(State(message), message) {
   let parked = option.unwrap(state.releasing, [])
   use <- bool.lazy_guard(
-    when: !session_namespace.may_release(saved, automatic:),
+    when: !session_namespace.may_release(
+      saved,
+      automatic:,
+      resting: turn.running(state.activity) == None,
+    ),
     return: fn() {
       list.each(parked, process.send(state.self, _))
       release_answer(
@@ -857,7 +861,11 @@ pub fn finish_unload(
   // Unloading is automatic: it keeps a kernel an idle release would.
   case
     save_on_close(state)
-    |> option.map(session_namespace.may_release(_, automatic: True))
+    |> option.map(session_namespace.may_release(
+      _,
+      automatic: True,
+      resting: option.map(state.kernel, runtime.live_work) == Some(Ok(0)),
+    ))
   {
     Some(False) -> session_shared.answer(state, reply, False)
     _ -> {
