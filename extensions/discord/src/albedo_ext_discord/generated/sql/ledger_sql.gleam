@@ -6,17 +6,24 @@ import gleam/option.{type Option}
 import sqlight
 
 /// Shared return type for queries in this directory:
-///   src/albedo_ext_discord/ledger/sql/allowed.sql
-///   src/albedo_ext_discord/ledger/sql/read_allowed_user.sql
-pub type AllowedRow {
-  AllowedRow(user_id: String, name: Option(String), added_at: Int)
+///   src/albedo_ext_discord/ledger/sql/people.sql
+pub type PersonRow {
+  PersonRow(
+    user_id: String,
+    name: Option(String),
+    added_at: Int,
+    dm: Int,
+    instructions: Int,
+  )
 }
 
-fn allowed_row_decoder() -> decode.Decoder(AllowedRow) {
+fn person_row_decoder() -> decode.Decoder(PersonRow) {
   use user_id <- decode.field(0, decode.string)
   use name <- decode.field(1, decode.optional(decode.string))
   use added_at <- decode.field(2, decode.int)
-  decode.success(AllowedRow(user_id:, name:, added_at:))
+  use dm <- decode.field(3, decode.int)
+  use instructions <- decode.field(4, decode.int)
+  decode.success(PersonRow(user_id:, name:, added_at:, dm:, instructions:))
 }
 
 /// Generated from src/albedo_ext_discord/ledger/sql/add_token_ref.sql
@@ -44,19 +51,6 @@ pub fn advance_existing_cursor(
     "UPDATE discord_cursors SET last_seen=@message WHERE bot=@bot AND channel_id=@channel AND (length(@message)>length(last_seen) OR (length(@message)=length(last_seen) AND @message COLLATE BINARY>last_seen))",
     on: db,
     with: [sqlight.text(message), sqlight.text(bot), sqlight.text(channel)],
-  )
-}
-
-/// Generated from src/albedo_ext_discord/ledger/sql/allowed.sql
-pub fn allowed(
-  db db: sqlight.Connection,
-  bot bot: String,
-) -> Result(List(AllowedRow), String) {
-  albedo_sqlite.rows(
-    "SELECT user_id,name,added_at FROM discord_allowed WHERE bot=@bot ORDER BY added_at,user_id",
-    on: db,
-    with: [sqlight.text(bot)],
-    expecting: allowed_row_decoder(),
   )
 }
 
@@ -173,7 +167,7 @@ pub fn initialise_schema(db db: sqlight.Connection) -> Result(Nil, String) {
   albedo_sqlite.exec(
     marmot_script.source(
       "src/albedo_ext_discord/ledger/sql/initialise_schema.sql",
-      "CREATE TABLE IF NOT EXISTS discord_bots (\n id TEXT PRIMARY KEY,\n session TEXT NOT NULL UNIQUE REFERENCES sessions(id) ON DELETE CASCADE,\n name TEXT NOT NULL,\n token TEXT NOT NULL,\n owner_id TEXT NOT NULL,\n enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),\n application_id TEXT,\n user_id TEXT,\n username TEXT,\n revision INTEGER NOT NULL DEFAULT 1,\n created_at INTEGER\n);\nCREATE TABLE IF NOT EXISTS discord_channels (\n bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,\n channel_id TEXT NOT NULL,\n guild_id TEXT,\n guild_name TEXT,\n channel_name TEXT,\n delivery TEXT NOT NULL CHECK(delivery IN ('turn','tool')),\n mentions_only INTEGER NOT NULL DEFAULT 0 CHECK(mentions_only IN (0,1)),\n PRIMARY KEY(bot,channel_id)\n);\nCREATE TABLE IF NOT EXISTS discord_allowed (\n bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,\n user_id TEXT NOT NULL,\n name TEXT,\n added_at INTEGER NOT NULL,\n PRIMARY KEY(bot,user_id)\n);\nCREATE TABLE IF NOT EXISTS discord_requests (\n bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,\n user_id TEXT NOT NULL,\n username TEXT NOT NULL,\n preview TEXT NOT NULL,\n last_at INTEGER NOT NULL,\n count INTEGER NOT NULL DEFAULT 1,\n PRIMARY KEY(bot,user_id)\n);\nCREATE TABLE IF NOT EXISTS discord_cursors (\n bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,\n channel_id TEXT NOT NULL,\n last_seen TEXT NOT NULL,\n PRIMARY KEY(bot,channel_id)\n);\nCREATE TABLE IF NOT EXISTS discord_question_cards (\n set_id TEXT PRIMARY KEY NOT NULL,\n bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,\n channel_id TEXT NOT NULL,\n message_id TEXT NOT NULL,\n draft TEXT NOT NULL DEFAULT '{}',\n open INTEGER NOT NULL DEFAULT 1 CHECK(open IN (0,1))\n);\nCREATE INDEX IF NOT EXISTS discord_question_cards_bot ON discord_question_cards(bot, open);",
+      "CREATE TABLE IF NOT EXISTS discord_bots (\n id TEXT PRIMARY KEY,\n session TEXT NOT NULL UNIQUE REFERENCES sessions(id) ON DELETE CASCADE,\n name TEXT NOT NULL,\n token TEXT NOT NULL,\n owner_id TEXT NOT NULL,\n enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),\n application_id TEXT,\n user_id TEXT,\n username TEXT,\n revision INTEGER NOT NULL DEFAULT 1,\n created_at INTEGER\n);\nCREATE TABLE IF NOT EXISTS discord_channels (\n bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,\n channel_id TEXT NOT NULL,\n guild_id TEXT,\n guild_name TEXT,\n channel_name TEXT,\n delivery TEXT NOT NULL CHECK(delivery IN ('turn','tool')),\n mentions_only INTEGER NOT NULL DEFAULT 0 CHECK(mentions_only IN (0,1)),\n PRIMARY KEY(bot,channel_id)\n);\nCREATE TABLE IF NOT EXISTS discord_allowed (\n bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,\n user_id TEXT NOT NULL,\n name TEXT,\n added_at INTEGER NOT NULL,\n PRIMARY KEY(bot,user_id)\n);\nCREATE TABLE IF NOT EXISTS discord_instructors (\n bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,\n user_id TEXT NOT NULL,\n name TEXT,\n added_at INTEGER NOT NULL,\n PRIMARY KEY(bot,user_id)\n);\nCREATE TABLE IF NOT EXISTS discord_requests (\n bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,\n user_id TEXT NOT NULL,\n username TEXT NOT NULL,\n preview TEXT NOT NULL,\n last_at INTEGER NOT NULL,\n count INTEGER NOT NULL DEFAULT 1,\n PRIMARY KEY(bot,user_id)\n);\nCREATE TABLE IF NOT EXISTS discord_cursors (\n bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,\n channel_id TEXT NOT NULL,\n last_seen TEXT NOT NULL,\n PRIMARY KEY(bot,channel_id)\n);\nCREATE TABLE IF NOT EXISTS discord_question_cards (\n set_id TEXT PRIMARY KEY NOT NULL,\n bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,\n channel_id TEXT NOT NULL,\n message_id TEXT NOT NULL,\n draft TEXT NOT NULL DEFAULT '{}',\n open INTEGER NOT NULL DEFAULT 1 CHECK(open IN (0,1))\n);\nCREATE INDEX IF NOT EXISTS discord_question_cards_bot ON discord_question_cards(bot, open);",
     ),
     on: db,
   )
@@ -205,6 +199,33 @@ pub fn insert_bot(
   )
 }
 
+/// Generated from src/albedo_ext_discord/ledger/sql/instructs.sql
+pub fn instructs(
+  db db: sqlight.Connection,
+  bot bot: String,
+  user_id user_id: String,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "SELECT CAST(1 AS INTEGER) AS present FROM discord_instructors WHERE bot=@bot AND user_id=@user_id",
+    on: db,
+    with: [sqlight.text(bot), sqlight.text(user_id)],
+    expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
+/// Generated from src/albedo_ext_discord/ledger/sql/people.sql
+pub fn people(
+  db db: sqlight.Connection,
+  bot bot: String,
+) -> Result(List(PersonRow), String) {
+  albedo_sqlite.rows(
+    "SELECT user_id,max(name) AS name,min(added_at) AS added_at,max(dm) AS dm,max(instructions) AS instructions FROM ( SELECT user_id,name,added_at,1 AS dm,0 AS instructions FROM discord_allowed WHERE bot=@bot UNION ALL SELECT user_id,name,added_at,0 AS dm,1 AS instructions FROM discord_instructors WHERE bot=@bot ) GROUP BY user_id ORDER BY min(added_at),user_id",
+    on: db,
+    with: [sqlight.text(bot)],
+    expecting: person_row_decoder(),
+  )
+}
+
 /// Generated from src/albedo_ext_discord/ledger/sql/prune_access_requests.sql
 pub fn prune_access_requests(
   db db: sqlight.Connection,
@@ -215,20 +236,6 @@ pub fn prune_access_requests(
     "DELETE FROM discord_requests WHERE bot=@bot AND user_id NOT IN (SELECT user_id FROM discord_requests WHERE bot=@bot ORDER BY last_at DESC,user_id LIMIT @request_limit)",
     on: db,
     with: [sqlight.text(bot), sqlight.int(request_limit)],
-  )
-}
-
-/// Generated from src/albedo_ext_discord/ledger/sql/read_allowed_user.sql
-pub fn read_allowed_user(
-  db db: sqlight.Connection,
-  bot bot: String,
-  user_id user_id: String,
-) -> Result(List(AllowedRow), String) {
-  albedo_sqlite.rows(
-    "SELECT user_id,name,added_at FROM discord_allowed WHERE bot=@bot AND user_id=@user_id",
-    on: db,
-    with: [sqlight.text(bot), sqlight.text(user_id)],
-    expecting: allowed_row_decoder(),
   )
 }
 
@@ -354,6 +361,20 @@ pub fn token_refs(
   )
 }
 
+/// Generated from src/albedo_ext_discord/ledger/sql/unlist_instructor.sql
+pub fn unlist_instructor(
+  db db: sqlight.Connection,
+  bot bot: String,
+  user_id user_id: String,
+) -> Result(List(String), String) {
+  albedo_sqlite.rows(
+    "DELETE FROM discord_instructors WHERE bot=@bot AND user_id=@user_id RETURNING user_id",
+    on: db,
+    with: [sqlight.text(bot), sqlight.text(user_id)],
+    expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
 /// Generated from src/albedo_ext_discord/ledger/sql/update_bot.sql
 pub fn update_bot(
   db db: sqlight.Connection,
@@ -460,6 +481,26 @@ pub fn upsert_cursor(
     "INSERT INTO discord_cursors(bot,channel_id,last_seen) VALUES(@bot,@channel,@message) ON CONFLICT(bot,channel_id) DO UPDATE SET last_seen=excluded.last_seen WHERE (length(@message)>length(last_seen) OR (length(@message)=length(last_seen) AND @message COLLATE BINARY>last_seen))",
     on: db,
     with: [sqlight.text(bot), sqlight.text(channel), sqlight.text(message)],
+  )
+}
+
+/// Generated from src/albedo_ext_discord/ledger/sql/upsert_instructor.sql
+pub fn upsert_instructor(
+  db db: sqlight.Connection,
+  bot bot: String,
+  user_id user_id: String,
+  name name: Option(String),
+  added_at added_at: Int,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "INSERT INTO discord_instructors(bot,user_id,name,added_at) VALUES(@bot,@user_id,@name,@added_at) ON CONFLICT(bot,user_id) DO UPDATE SET name=COALESCE(excluded.name,name)",
+    on: db,
+    with: [
+      sqlight.text(bot),
+      sqlight.text(user_id),
+      sqlight.nullable(sqlight.text, name),
+      sqlight.int(added_at),
+    ],
   )
 }
 

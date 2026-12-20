@@ -8956,7 +8956,7 @@ paths:
   /extensions/discord/bots/{bot_id}/dms:
     get:
       operationId: getDiscordDMs
-      summary: Read the DM allow list and pending requests
+      summary: Read the people the bot listens to and pending DM requests
       tags:
         - discord
       responses:
@@ -8991,7 +8991,7 @@ paths:
   /extensions/discord/bots/{bot_id}/dms/{user_id}:
     put:
       operationId: putDiscordDM
-      summary: Allow a person to DM the session
+      summary: Add a person, or change whether they may DM or instruct
       tags:
         - discord
       responses:
@@ -9020,8 +9020,11 @@ paths:
         '404':
           $ref: '#/components/responses/Problem404'
       description:
-        A null name is resolved from Discord when the bot is online. Allowing
-        removes a pending request and gives the bot a new DiscordBotETag.
+        A null name is resolved from Discord when the bot is online. An omitted
+        dm or instructions keeps the stored switch; a new person may DM and does
+        not instruct. Turning both off is refused (400); remove the person
+        instead. Allowing DMs removes a pending request. Every change gives the
+        bot a new DiscordBotETag.
       parameters:
         - name: bot_id
           in: path
@@ -9044,7 +9047,7 @@ paths:
       x-albedo-recovery: no-automatic-replay
     delete:
       operationId: deleteDiscordDM
-      summary: Remove a person from the DM allow list
+      summary: Remove a person, with both their switches
       tags:
         - discord
       responses:
@@ -23154,8 +23157,20 @@ components:
           type: integer
           minimum: 0
           description: Unix milliseconds.
-      required: [user_id, name, added_at]
+        dm:
+          type: boolean
+          description: Whether they may DM the bot.
+        instructions:
+          type: boolean
+          description:
+            Whether their messages, in DMs and channels alike, reach the session
+            as instructions with the owner's standing rather than as
+            conversation. Matched by user ID only.
+      required: [user_id, name, added_at, dm, instructions]
       additionalProperties: false
+      description:
+        Someone the owner listed. The owner is not listed and may always DM and
+        instruct.
     DiscordRequest:
       type: object
       properties:
@@ -23186,6 +23201,10 @@ components:
             - type: string
               maxLength: 256
             - type: 'null'
+        dm:
+          type: boolean
+        instructions:
+          type: boolean
       required: [name]
       additionalProperties: false
     Delivery:

@@ -228,7 +228,7 @@ export async function allowDiscordUser(
   return unwrap(
     await apiClient.PUT('/extensions/discord/bots/{bot_id}/dms/{user_id}', {
       params: { path: { bot_id: id, user_id: user } },
-      body: { name },
+      body: { name, dm: true },
     }),
   );
 }

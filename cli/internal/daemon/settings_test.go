@@ -927,7 +927,7 @@ func TestDiscordChangesSendTheirContractShapes(t *testing.T) {
 		case strings.Contains(r.URL.Path, "/channels/"):
 			_, _ = io.WriteString(w, `{"channel_id":"c1","delivery":"tool","mentions_only":true}`)
 		default:
-			_, _ = io.WriteString(w, `{"user_id":"70351110224678914","name":"kestrel","added_at":1}`)
+			_, _ = io.WriteString(w, `{"user_id":"70351110224678914","name":"kestrel","added_at":1,"dm":true,"instructions":true}`)
 		}
 	})
 	enabled := false
@@ -941,8 +941,11 @@ func TestDiscordChangesSendTheirContractShapes(t *testing.T) {
 	if channel, err := SetDiscordChannel(t.Context(), conn, "b1", change); err != nil || channel.Delivery != "tool" || !channel.MentionsOnly {
 		t.Fatalf("set channel = %+v, %v", channel, err)
 	}
-	if person, err := AllowDiscordDM(t.Context(), conn, "b1", "70351110224678914", ""); err != nil || person.Name != "kestrel" {
+	if person, err := SetDiscordPerson(t.Context(), conn, "b1", "70351110224678914", "", DiscordAccess{}); err != nil || person.Name != "kestrel" {
 		t.Fatalf("allow = %+v, %v", person, err)
+	}
+	if person, err := SetDiscordPerson(t.Context(), conn, "b1", "70351110224678914", "kestrel", DiscordAccess{Instructions: new(true)}); err != nil || !person.DM || !person.Instructions {
+		t.Fatalf("instruct = %+v, %v", person, err)
 	}
 	if err := DismissDiscordRequest(t.Context(), conn, "b1", "70351110224678914"); err != nil {
 		t.Fatal(err)
@@ -952,6 +955,7 @@ func TestDiscordChangesSendTheirContractShapes(t *testing.T) {
 		`DELETE /extensions/discord/bots/b1 application/json "discord_bot-b1-4" `,
 		`PUT /extensions/discord/bots/b1/channels/c1 application/json  {"channel_name":"albedos","delivery":"tool","guild_id":"g1","guild_name":"lab","mentions_only":true}`,
 		`PUT /extensions/discord/bots/b1/dms/70351110224678914 application/json  {"name":null}`,
+		`PUT /extensions/discord/bots/b1/dms/70351110224678914 application/json  {"instructions":true,"name":"kestrel"}`,
 		`DELETE /extensions/discord/bots/b1/requests/70351110224678914 application/json  `,
 	}
 	if strings.Join(seen, "\n") != strings.Join(want, "\n") {

@@ -584,7 +584,7 @@ func (m *Model) personKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	}
 	bot := m.Open
 	return m.begin("They can DM the bot now.", true, func(ctx context.Context, conn *daemon.Connection) (*daemon.DiscordBot, error) {
-		_, err := daemon.AllowDiscordDM(ctx, conn, bot, user, name)
+		_, err := daemon.SetDiscordPerson(ctx, conn, bot, user, name, daemon.DiscordAccess{DM: new(true)})
 		return done(err)
 	})
 }
@@ -752,7 +752,7 @@ func (m *Model) dmKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "enter":
 		if selected && kind == "request" {
 			return m.begin("Allowed. Their next DM reaches the session.", true, func(ctx context.Context, conn *daemon.Connection) (*daemon.DiscordBot, error) {
-				_, err := daemon.AllowDiscordDM(ctx, conn, bot, user, "")
+				_, err := daemon.SetDiscordPerson(ctx, conn, bot, user, "", daemon.DiscordAccess{DM: new(true)})
 				return done(err)
 			})
 		}

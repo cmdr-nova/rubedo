@@ -2563,7 +2563,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read the DM allow list and pending requests */
+        /** Read the people the bot listens to and pending DM requests */
         get: operations["getDiscordDMs"];
         put?: never;
         post?: never;
@@ -2582,13 +2582,13 @@ export interface paths {
         };
         get?: never;
         /**
-         * Allow a person to DM the session
-         * @description A null name is resolved from Discord when the bot is online. Allowing removes a pending request and gives the bot a new DiscordBotETag.
+         * Add a person, or change whether they may DM or instruct
+         * @description A null name is resolved from Discord when the bot is online. An omitted dm or instructions keeps the stored switch; a new person may DM and does not instruct. Turning both off is refused (400); remove the person instead. Allowing DMs removes a pending request. Every change gives the bot a new DiscordBotETag.
          */
         put: operations["putDiscordDM"];
         post?: never;
         /**
-         * Remove a person from the DM allow list
+         * Remove a person, with both their switches
          * @description The owner cannot be removed (400). Removing a person gives the bot a new DiscordBotETag.
          */
         delete: operations["deleteDiscordDM"];
@@ -7633,11 +7633,16 @@ export interface components {
             user_id: components["schemas"]["DiscordID"];
             name: string | null;
         };
+        /** @description Someone the owner listed. The owner is not listed and may always DM and instruct. */
         DiscordAllowed: {
             user_id: components["schemas"]["DiscordID"];
             name: string | null;
             /** @description Unix milliseconds. */
             added_at: number;
+            /** @description Whether they may DM the bot. */
+            dm: boolean;
+            /** @description Whether their messages, in DMs and channels alike, reach the session as instructions with the owner's standing rather than as conversation. Matched by user ID only. */
+            instructions: boolean;
         };
         /** @description Someone whose DMs were refused because they are not on the allow list. */
         DiscordRequest: {
@@ -7650,6 +7655,8 @@ export interface components {
         };
         DiscordAllow: {
             name: string | null;
+            dm?: boolean;
+            instructions?: boolean;
         };
         Delivery: {
             id: components["schemas"]["ID"];

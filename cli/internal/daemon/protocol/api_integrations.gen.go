@@ -60,14 +60,22 @@ type DeliveryPage struct {
 
 // DiscordAllow defines model for DiscordAllow.
 type DiscordAllow struct {
-	Name *string `json:"name" nullable:"true"`
+	Dm           *bool   `json:"dm,omitempty"`
+	Instructions *bool   `json:"instructions,omitempty"`
+	Name         *string `json:"name" nullable:"true"`
 }
 
-// DiscordAllowed defines model for DiscordAllowed.
+// DiscordAllowed Someone the owner listed. The owner is not listed and may always DM and instruct.
 type DiscordAllowed struct {
 	// AddedAt Unix milliseconds.
-	AddedAt int64   `json:"added_at"`
-	Name    *string `json:"name" nullable:"true"`
+	AddedAt int64 `json:"added_at"`
+
+	// Dm Whether they may DM the bot.
+	Dm bool `json:"dm"`
+
+	// Instructions Whether their messages, in DMs and channels alike, reach the session as instructions with the owner's standing rather than as conversation. Matched by user ID only.
+	Instructions bool    `json:"instructions"`
+	Name         *string `json:"name" nullable:"true"`
 
 	// UserID Discord snowflake as decimal text.
 	UserID DiscordID `json:"user_id"`

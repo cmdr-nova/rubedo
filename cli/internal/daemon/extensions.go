@@ -1144,11 +1144,18 @@ type DiscordChannelChange struct {
 	MentionsOnly                                         bool
 }
 
-// DiscordPerson is someone who may DM the bot. AddedAt is unix milliseconds
-// and zero for the owner.
+// DiscordPerson is someone the bot listens to: DM lets them DM it, and
+// Instructions makes their messages instructions rather than conversation.
+// AddedAt is unix milliseconds and zero for the owner, who has both.
 type DiscordPerson struct {
-	UserID, Name string
-	AddedAt      int64
+	UserID, Name     string
+	AddedAt          int64
+	DM, Instructions bool
+}
+
+// DiscordAccess is the switches a change sets; nil keeps the stored one.
+type DiscordAccess struct {
+	DM, Instructions *bool
 }
 
 // DiscordRequest is someone whose DMs were refused because they are not on
@@ -1339,9 +1346,9 @@ func GetDiscordDMs(ctx context.Context, conn *Connection, id string) (DiscordDMs
 	if err != nil {
 		return DiscordDMs{}, err
 	}
-	dms := DiscordDMs{Owner: DiscordPerson{UserID: w.Owner.UserID, Name: value(w.Owner.Name)}}
+	dms := DiscordDMs{Owner: DiscordPerson{UserID: w.Owner.UserID, Name: value(w.Owner.Name), DM: true, Instructions: true}}
 	for _, a := range w.Allowed {
-		dms.Allowed = append(dms.Allowed, DiscordPerson{UserID: a.UserID, Name: value(a.Name), AddedAt: a.AddedAt})
+		dms.Allowed = append(dms.Allowed, discordPerson(a))
 	}
 	for _, r := range w.Requests {
 		dms.Requests = append(dms.Requests, DiscordRequest{UserID: r.UserID, Username: r.Username, Preview: r.Preview, LastAt: r.LastAt, Count: int(r.Count)})
@@ -1349,12 +1356,13 @@ func GetDiscordDMs(ctx context.Context, conn *Connection, id string) (DiscordDMs
 	return dms, nil
 }
 
-// AllowDiscordDM lets someone DM the bot and clears their request. An empty
+// SetDiscordPerson adds someone or changes their switches; a new person may
+// DM and does not instruct. Letting them DM clears their request. An empty
 // name asks the daemon to look it up on Discord.
-func AllowDiscordDM(ctx context.Context, conn *Connection, botID, userID, name string) (DiscordPerson, error) {
-	request := protocol.DiscordAllow{Name: optionalText(name)}
+func SetDiscordPerson(ctx context.Context, conn *Connection, botID, userID, name string, access DiscordAccess) (DiscordPerson, error) {
+	request := protocol.DiscordAllow{Name: optionalText(name), Dm: access.DM, Instructions: access.Instructions}
 	var person DiscordPerson
-	err := executeMutation(ctx, conn, operation{Name: "allow discord dm", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+	err := executeMutation(ctx, conn, operation{Name: "set discord person", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewPutDiscordDMRequest(base, botID, userID, request)
 	}, Body: request, Policy: noRecovery}, []int{http.StatusOK}, func(data []byte, _ int) error {
 		var w protocol.DiscordAllowed
@@ -1364,13 +1372,18 @@ func AllowDiscordDM(ctx context.Context, conn *Connection, botID, userID, name s
 		if w.UserID != userID {
 			return fieldError("user_id")
 		}
-		person = DiscordPerson{UserID: w.UserID, Name: value(w.Name), AddedAt: w.AddedAt}
+		person = discordPerson(w)
 		return nil
 	})
 	return person, err
 }
 
-// RemoveDiscordDM takes someone off the allow list; the owner stays.
+func discordPerson(w protocol.DiscordAllowed) DiscordPerson {
+	return DiscordPerson{UserID: w.UserID, Name: value(w.Name), AddedAt: w.AddedAt, DM: w.Dm, Instructions: w.Instructions}
+}
+
+// RemoveDiscordDM takes someone off the list, both switches at once; the
+// owner stays.
 func RemoveDiscordDM(ctx context.Context, conn *Connection, botID, userID string) error {
 	return discordDeletion(ctx, conn, "remove discord dm", userID, func(base string) (*http.Request, error) {
 		return protocol.NewDeleteDiscordDMRequest(base, botID, userID)

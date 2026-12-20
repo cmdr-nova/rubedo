@@ -2,6 +2,7 @@
 
 import albedo_ext_discord/extension as discord_extension
 import albedo_ext_discord/ingest
+import albedo_ext_discord/ledger
 import albedo_ext_discord/media_refs
 import albedo_ext_discord/memory
 import albedo_ext_discord/table_fixture
@@ -64,7 +65,12 @@ pub fn sticker_items_decode_and_render_test() -> Nil {
   assert message.sticker_items == [ingest.StickerItem("900", "party parrot", 4)]
   assert ingest.excerpt(message) == Some("[sticker: party parrot]")
   assert string.ends_with(
-    ingest.body(message, media_refs.Location("bot", 1, 1), None),
+    ingest.body(
+      message,
+      media_refs.Location("bot", 1, 1),
+      None,
+      ledger.Conversation,
+    ),
     "sticker: party parrot",
   )
 }

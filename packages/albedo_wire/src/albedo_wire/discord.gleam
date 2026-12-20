@@ -450,9 +450,17 @@ pub fn encode_discord_owner(value: DiscordOwner) -> json.Json {
   ])
 }
 
+/// Someone the owner listed. The owner is not listed and may always DM and instruct.
+///
 /// The `DiscordAllowed` schema.
 pub type DiscordAllowed {
-  DiscordAllowed(user_id: DiscordID, name: option.Option(String), added_at: Int)
+  DiscordAllowed(
+    user_id: DiscordID,
+    name: option.Option(String),
+    added_at: Int,
+    dm: Bool,
+    instructions: Bool,
+  )
 }
 
 pub fn encode_discord_allowed(value: DiscordAllowed) -> json.Json {
@@ -460,6 +468,8 @@ pub fn encode_discord_allowed(value: DiscordAllowed) -> json.Json {
     albedo_wire.required("user_id", encode_discord_id(value.user_id)),
     albedo_wire.required("name", json.nullable(value.name, json.string)),
     albedo_wire.required("added_at", json.int(value.added_at)),
+    albedo_wire.required("dm", json.bool(value.dm)),
+    albedo_wire.required("instructions", json.bool(value.instructions)),
   ])
 }
 
@@ -488,12 +498,26 @@ pub fn encode_discord_request(value: DiscordRequest) -> json.Json {
 
 /// The `DiscordAllow` schema.
 pub type DiscordAllow {
-  DiscordAllow(name: option.Option(String))
+  DiscordAllow(
+    name: option.Option(String),
+    dm: option.Option(Bool),
+    instructions: option.Option(Bool),
+  )
 }
 
 pub fn discord_allow_decoder() -> decode.Decoder(DiscordAllow) {
-  albedo_wire.closed(["name"], {
+  albedo_wire.closed(["name", "dm", "instructions"], {
     use name <- decode.field("name", decode.optional(albedo_wire.text_max(256)))
-    decode.success(DiscordAllow(name: name))
+    use dm <- decode.optional_field(
+      "dm",
+      option.None,
+      decode.map(decode.bool, option.Some),
+    )
+    use instructions <- decode.optional_field(
+      "instructions",
+      option.None,
+      decode.map(decode.bool, option.Some),
+    )
+    decode.success(DiscordAllow(name: name, dm: dm, instructions: instructions))
   })
 }

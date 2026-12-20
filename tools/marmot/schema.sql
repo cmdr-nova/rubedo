@@ -126,6 +126,13 @@ CREATE TABLE discord_cursors (
  last_seen TEXT NOT NULL,
  PRIMARY KEY(bot,channel_id)
 );
+CREATE TABLE discord_instructors (
+ bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,
+ user_id TEXT NOT NULL,
+ name TEXT,
+ added_at INTEGER NOT NULL,
+ PRIMARY KEY(bot,user_id)
+);
 CREATE TABLE discord_memory_epochs (
   session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
   epoch TEXT NOT NULL

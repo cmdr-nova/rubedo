@@ -1,6 +1,6 @@
 //// Durable Discord bots: one per session, the channels each one sees, the
-//// people allowed to DM it, refused DMs, and the newest message seen in each
-//// channel. Bot tokens are staged in `creds.json` under top-level `"discord"`
+//// people allowed to DM it or give it instructions, refused DMs, and the
+//// newest message seen in each channel. Bot tokens are staged in `creds.json` under top-level `"discord"`
 //// (`credentials.replace`), and `discord_bots.token` holds the reference that
 //// selects the active one, with a copy in `token_ref` that marks it as a
 //// reference. A token write that fails or is interrupted before its SQLite
@@ -41,9 +41,10 @@ import sqlight
 /// The tables this extension keeps its bots, channels, people, requests,
 /// cursors, and refs in.
 pub const tables = [
-  "discord_bots", "discord_channels", "discord_allowed", "discord_requests",
-  "discord_cursors", "discord_channel_refs", "discord_message_refs",
-  "discord_memory_epochs", "discord_memory_routes", "discord_question_cards",
+  "discord_bots", "discord_channels", "discord_allowed", "discord_instructors",
+  "discord_requests", "discord_cursors", "discord_channel_refs",
+  "discord_message_refs", "discord_memory_epochs", "discord_memory_routes",
+  "discord_question_cards",
 ]
 
 pub type Bot {
@@ -88,8 +89,30 @@ pub type Channel {
   )
 }
 
-pub type Allowed =
-  ledger_sql.AllowedRow
+/// Someone the owner listed by Discord user id. `dm` lets them DM the bot;
+/// `instructions` makes what they send instructions (`Standing`).
+pub type Person {
+  Person(
+    user_id: String,
+    name: Option(String),
+    added_at: Int,
+    dm: Bool,
+    instructions: Bool,
+  )
+}
+
+/// The switches a write sets; None keeps the stored one. A new person may DM
+/// and does not give instructions.
+pub type Access {
+  Access(dm: Option(Bool), instructions: Option(Bool))
+}
+
+/// How the session takes a message: an instructor's carries the owner's
+/// standing, anyone else's is conversation.
+pub type Standing {
+  Instructor
+  Conversation
+}
 
 pub type Request =
   ledger_sql.RequestsRow
@@ -788,12 +811,25 @@ pub fn set_channel(
   })
 }
 
-pub fn allowed(
-  db: storage.Storage,
-  bot: String,
-) -> Result(List(Allowed), Error) {
-  storage.snapshot(db, ledger_sql.allowed(db: _, bot: bot))
+pub fn people(db: storage.Storage, bot: String) -> Result(List(Person), Error) {
+  storage.snapshot(db, people_on(_, bot))
   |> result.map_error(Storage)
+}
+
+fn people_on(
+  connection: sqlight.Connection,
+  bot: String,
+) -> Result(List(Person), String) {
+  use rows <- result.map(ledger_sql.people(db: connection, bot: bot))
+  list.map(rows, fn(row) {
+    Person(
+      row.user_id,
+      row.name,
+      row.added_at,
+      row.dm == 1,
+      row.instructions == 1,
+    )
+  })
 }
 
 /// Newest first.
@@ -805,37 +841,95 @@ pub fn requests(
   |> result.map_error(Storage)
 }
 
-/// Adds or renames an allowed person and drops their pending request. A
-/// rename keeps when they were first added.
-pub fn allow(
+/// Adds, renames or changes a person, refusing one left with neither switch
+/// on. Letting them DM drops their pending request; a rename keeps when they
+/// were first added.
+pub fn set_person(
   db: storage.Storage,
   bot: String,
   user_id: String,
   name: Option(String),
-) -> Result(Allowed, Error) {
+  access: Access,
+) -> Result(Person, Error) {
   use _ <- result.try(validate_snowflake(user_id, "user id"))
   storage.query(db, fn(connection) {
     use <- storage.transaction_with(connection, Storage)
     use _ <- result.try(find_raw_on(connection, bot))
+    use stored <- result.try(
+      person_on(connection, bot, user_id) |> result.map_error(Storage),
+    )
+    let #(dm, instructions) = case stored {
+      Some(person) -> #(person.dm, person.instructions)
+      None -> #(True, False)
+    }
+    let dm = option.unwrap(access.dm, dm)
+    let instructions = option.unwrap(access.instructions, instructions)
+    // The name moves with the person when a switch moves them between tables.
+    let name = option.or(name, option.then(stored, fn(person) { person.name }))
+    use <- bool.guard(
+      when: !dm && !instructions,
+      return: Error(Invalid(
+        "a person needs DMs or instructions on; remove them instead",
+      )),
+    )
     use _ <- result.try(bump(connection, bot))
     use _ <- result.try(
-      ledger_sql.upsert_allowed_user(
-        db: connection,
-        bot: bot,
-        user_id: user_id,
-        name: name,
-        added_at: albedo_clock.system_ms(),
-      )
+      write_switches(connection, bot, user_id, name, dm, instructions)
       |> result.map_error(Storage),
     )
-    use _ <- result.try(
-      ledger_sql.dismiss(db: connection, bot: bot, user_id: user_id)
-      |> result.map_error(Storage),
-    )
-    ledger_sql.read_allowed_user(db: connection, bot: bot, user_id: user_id)
+    person_on(connection, bot, user_id)
     |> result.map_error(Storage)
-    |> albedo_sqlite.first(missing: NotFound)
+    |> result.try(option.to_result(_, NotFound))
   })
+}
+
+/// Puts a person in the table of each switch that is on and takes them out
+/// of the other.
+fn write_switches(
+  connection: sqlight.Connection,
+  bot: String,
+  user_id: String,
+  name: Option(String),
+  dm: Bool,
+  instructions: Bool,
+) -> Result(Nil, String) {
+  let added_at = albedo_clock.system_ms()
+  use _ <- result.try(case dm {
+    True -> {
+      use _ <- result.try(ledger_sql.upsert_allowed_user(
+        db: connection,
+        bot:,
+        user_id:,
+        name:,
+        added_at:,
+      ))
+      ledger_sql.dismiss(db: connection, bot:, user_id:)
+    }
+    False -> ledger_sql.disallow(db: connection, bot:, user_id:)
+  })
+  case instructions {
+    True ->
+      ledger_sql.upsert_instructor(
+        db: connection,
+        bot:,
+        user_id:,
+        name:,
+        added_at:,
+      )
+    False ->
+      ledger_sql.unlist_instructor(db: connection, bot:, user_id:)
+      |> result.replace(Nil)
+  }
+}
+
+fn person_on(
+  connection: sqlight.Connection,
+  bot: String,
+  user_id: String,
+) -> Result(Option(Person), String) {
+  use people <- result.map(people_on(connection, bot))
+  list.find(people, fn(person) { person.user_id == user_id })
+  |> option.from_result
 }
 
 /// Deletes one row of the bot's; with `configuration`, the row is part of
@@ -861,12 +955,21 @@ fn remove(
   })
 }
 
-pub fn disallow(
+/// Takes a person off the list, both switches at once.
+pub fn remove_person(
   db: storage.Storage,
   bot: String,
   user_id: String,
 ) -> Result(Nil, Error) {
-  remove(db, bot, True, ledger_sql.disallow(db: _, bot: bot, user_id: user_id))
+  remove(db, bot, True, fn(connection) {
+    use dm <- result.try(ledger_sql.disallow(db: connection, bot:, user_id:))
+    use instructor <- result.map(ledger_sql.unlist_instructor(
+      db: connection,
+      bot:,
+      user_id:,
+    ))
+    list.append(dm, instructor)
+  })
 }
 
 /// A pending request is not configuration, so dismissing one leaves the
@@ -889,6 +992,23 @@ pub fn whitelisted(
   use <- bool.guard(when: user_id == owner_id, return: Ok(True))
   ledger_sql.whitelisted(db: connection, bot: bot, user_id: user_id)
   |> result.map(fn(rows) { rows != [] })
+}
+
+/// How the session takes a message from `user_id`: the owner and the people
+/// listed as instructors by id give instructions, everyone else, bots
+/// included, is conversation.
+pub fn standing(
+  connection: sqlight.Connection,
+  bot: String,
+  owner_id: String,
+  user_id: String,
+) -> Result(Standing, String) {
+  use <- bool.guard(when: user_id == owner_id, return: Ok(Instructor))
+  use rows <- result.map(ledger_sql.instructs(db: connection, bot:, user_id:))
+  case rows {
+    [] -> Conversation
+    _ -> Instructor
+  }
 }
 
 pub fn may_dm(

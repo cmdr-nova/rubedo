@@ -1,5 +1,6 @@
 //// The Discord page's API under /extensions/discord/, for the human: bots,
-//// the channels each one sees, and its DM whitelist and requests.
+//// the channels each one sees, the people who may DM it or give it
+//// instructions, and its DM requests.
 
 import albedo_ext_discord/ledger
 import albedo_ext_discord/manager
@@ -346,7 +347,7 @@ fn get_dms(
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
   use id <- result.try(single_param(matched))
   use bot <- result.try(stored(ledger.find_at(daemon.storage, daemon.home, id)))
-  use allowed <- result.try(stored(ledger.allowed(daemon.storage, id)))
+  use people <- result.try(stored(ledger.people(daemon.storage, id)))
   use requests <- result.try(stored(ledger.requests(daemon.storage, id)))
   Ok(api.reply(
     200,
@@ -358,7 +359,7 @@ fn get_dms(
           #("name", json.null()),
         ]),
       ),
-      #("allowed", json.array(allowed, allowed_json)),
+      #("allowed", json.array(people, person_json)),
       #(
         "requests",
         json.array(requests, fn(item) {
@@ -381,21 +382,24 @@ fn allow_dm(
   matched: api.Matched,
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
   use #(id, user) <- result.try(pair_params(matched))
-  use name <- result.try(api.matched_body(
-    matched,
-    ["name"],
-    nullable("name", decode.success),
-  ))
+  use #(name, access) <- result.try(
+    api.matched_body(matched, ["name", "dm", "instructions"], {
+      use name <- nullable("name")
+      use dm <- optional("dm", decode.bool)
+      use instructions <- optional("instructions", decode.bool)
+      decode.success(#(name, ledger.Access(dm:, instructions:)))
+    }),
+  )
   use _ <- result.try(stored(ledger.find_at(daemon.storage, daemon.home, id)))
   let name = case name {
     Some(_) -> name
     None -> resolve_name(gateway, id, user)
   }
-  use allowed <- result.try(
-    stored(ledger.allow(daemon.storage, id, user, name)),
+  use person <- result.try(
+    stored(ledger.set_person(daemon.storage, id, user, name, access)),
   )
   manager.changed(daemon.invalidate, id)
-  Ok(api.reply(200, allowed_json(allowed)))
+  Ok(api.reply(200, person_json(person)))
 }
 
 fn disallow_dm(
@@ -408,7 +412,7 @@ fn disallow_dm(
     True -> Error(api.invalid("the owner can always DM the bot"))
     False -> Ok(Nil)
   })
-  use _ <- result.try(stored(ledger.disallow(daemon.storage, id, user)))
+  use _ <- result.try(stored(ledger.remove_person(daemon.storage, id, user)))
   manager.changed(daemon.invalidate, id)
   Ok(api.reply(200, json.object([#("deleted", json.string(user))])))
 }
@@ -564,11 +568,13 @@ pub fn user_json(user: manager.User) -> json.Json {
   ])
 }
 
-fn allowed_json(item: ledger.Allowed) -> json.Json {
+fn person_json(person: ledger.Person) -> json.Json {
   json.object([
-    #("user_id", json.string(item.user_id)),
-    #("name", json.nullable(item.name, json.string)),
-    #("added_at", json.int(item.added_at)),
+    #("user_id", json.string(person.user_id)),
+    #("name", json.nullable(person.name, json.string)),
+    #("added_at", json.int(person.added_at)),
+    #("dm", json.bool(person.dm)),
+    #("instructions", json.bool(person.instructions)),
   ])
 }
 

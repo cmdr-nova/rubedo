@@ -499,6 +499,14 @@ fn ingest_for_recipient(
   let own = Some(message.author.id) == self_id
   let message = masked(message)
   let question = recall_question(message.content, self_id)
+  // Only the sender's id decides: quoting, replying to or pasting an
+  // instructor's words gives the message no standing.
+  use standing <- result.try(ledger.standing(
+    connection,
+    bot,
+    owner,
+    message.author.id,
+  ))
   use posted <- result.map(case message.is_dm {
     True ->
       direct(
@@ -510,6 +518,7 @@ fn ingest_for_recipient(
         owner,
         own,
         message,
+        standing,
         debounce_ms,
         capture,
         question,
@@ -523,6 +532,7 @@ fn ingest_for_recipient(
         session,
         own,
         message,
+        standing,
         debounce_ms,
         capture,
         question,
@@ -602,6 +612,7 @@ fn direct(
   owner: String,
   own: Bool,
   message: Message,
+  standing: ledger.Standing,
   debounce_ms: Int,
   capture: Option(memory.Capture),
   question: Option(String),
@@ -638,6 +649,7 @@ fn direct(
         session,
         mail_value.Steer,
         message,
+        standing,
         debounce_ms,
       )
     }
@@ -661,6 +673,7 @@ fn guild(
   session: String,
   own: Bool,
   message: Message,
+  standing: ledger.Standing,
   debounce_ms: Int,
   capture: Option(memory.Capture),
   question: Option(String),
@@ -698,6 +711,7 @@ fn guild(
         session,
         delivery,
         message,
+        standing,
         contended(debounce_ms),
       )
     }
@@ -716,6 +730,7 @@ fn approved(
   session: String,
   delivery: mail_value.Delivery,
   message: Message,
+  standing: ledger.Standing,
   debounce_ms: Int,
 ) -> Result(Accepted, String) {
   use posted <- result.try(case question {
@@ -728,6 +743,7 @@ fn approved(
         session,
         delivery,
         message,
+        standing,
         debounce_ms,
       )
     Some(q) if q != "" && !message.author.bot ->
@@ -854,6 +870,7 @@ fn store_letter(
   session: String,
   delivery: mail_value.Delivery,
   message: Message,
+  standing: ledger.Standing,
   debounce_ms: Int,
 ) -> Result(Bool, String) {
   use channel <- result.try(refs.channel(
@@ -896,7 +913,12 @@ fn store_letter(
     letter_id(bot, message.id),
     session,
     delivery,
-    body(message, media_refs.Location(bot, channel.ref, number), reply),
+    body(
+      message,
+      media_refs.Location(bot, channel.ref, number),
+      reply,
+      standing,
+    ),
     Some(#(burst_group(bot, message.channel_id), debounce_ms)),
   )
 }
@@ -990,7 +1012,14 @@ fn reaction_body(
     }
     None -> ""
   }
-  place(True, in_guild, reaction.channel_name, reaction.guild_name, channel)
+  place(
+    True,
+    ledger.Conversation,
+    in_guild,
+    reaction.channel_name,
+    reaction.guild_name,
+    channel,
+  )
   <> " "
   <> person(reaction.author, name)
   <> " reacted "
@@ -1088,20 +1117,27 @@ fn zone(minutes: Int) -> String {
 }
 
 /// The leading `[discord …]` of an event: where it happened, and the
-/// channel's handle for answering there.
+/// channel's handle for answering there. An instructor's message says so
+/// first, ahead of every name someone on Discord chose, so no channel,
+/// server or nickname can put the word there.
 fn place(
   reaction: Bool,
+  standing: ledger.Standing,
   in_guild: Bool,
   name: Option(String),
   guild: Option(String),
   channel: Int,
 ) -> String {
   let handle = refs.handle(channel)
+  let opening = case standing {
+    ledger.Instructor -> "[discord instructor "
+    ledger.Conversation -> "[discord "
+  }
   case in_guild, reaction {
-    False, False -> "[discord dm · " <> handle <> "]"
-    False, True -> "[discord dm reaction · " <> handle <> "]"
+    False, False -> opening <> "dm · " <> handle <> "]"
+    False, True -> opening <> "dm reaction · " <> handle <> "]"
     True, _ ->
-      "[discord "
+      opening
       <> case reaction {
         True -> "reaction "
         False -> ""
@@ -1210,6 +1246,7 @@ pub fn body(
   message: Message,
   location: media_refs.Location,
   reply: Option(Int),
+  standing: ledger.Standing,
 ) -> String {
   let name = display_name(message.author, message.nick, message.is_dm)
   let reply = case reply {
@@ -1219,6 +1256,7 @@ pub fn body(
   let header =
     place(
       False,
+      standing,
       !message.is_dm,
       message.channel_name,
       message.guild_name,

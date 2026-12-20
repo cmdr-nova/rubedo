@@ -464,6 +464,76 @@ fn patch_bot(
   )
 }
 
+/// A person's switches through the routes: someone new may DM without
+/// instructing, an omitted switch keeps what is stored, turning both off is
+/// refused rather than read as removal, and the list shows both switches.
+pub fn a_persons_switches_change_independently_test() -> Nil {
+  let assert Ok(ledger_store) =
+    store.start(":memory:", initialise_db, dummy_tables())
+  let daemon = test_daemon(ledger_store)
+  let routes = service.routes(manager.new(), daemon)
+  let #(id, _) = created_bot(routes, daemon)
+  let put = fn(body) {
+    let reply =
+      http_api.dispatch(
+        routes,
+        daemon,
+        ["bots", id, "dms", "80351110224678914"],
+        json_request(http.Put, "application/json", body),
+      )
+    #(reply.status, case reply.status {
+      200 -> {
+        let assert Ok(switches) =
+          json.parse(body_text(reply), {
+            use dm <- decode.field("dm", decode.bool)
+            use instructions <- decode.field("instructions", decode.bool)
+            decode.success(#(dm, instructions))
+          })
+        Some(switches)
+      }
+      _ -> None
+    })
+  }
+  assert put("{\"name\":\"pal\"}") == #(200, Some(#(True, False)))
+  assert put("{\"name\":null,\"instructions\":true}")
+    == #(200, Some(#(True, True)))
+  assert put("{\"name\":null,\"dm\":false}") == #(200, Some(#(False, True)))
+  assert put("{\"name\":null,\"instructions\":false}") == #(400, None)
+  assert put("{\"name\":null,\"dm\":\"yes\"}") == #(400, None)
+  let listed =
+    http_api.dispatch(
+      routes,
+      daemon,
+      ["bots", id, "dms"],
+      empty_request(http.Get),
+    )
+  assert json.parse(
+      body_text(listed),
+      decode.at(
+        ["allowed"],
+        decode.list({
+          use name <- decode.field("name", decode.optional(decode.string))
+          use dm <- decode.field("dm", decode.bool)
+          use instructions <- decode.field("instructions", decode.bool)
+          decode.success(#(name, dm, instructions))
+        }),
+      ),
+    )
+    == Ok([#(Some("pal"), False, True)])
+  let removed =
+    http_api.dispatch(
+      routes,
+      daemon,
+      ["bots", id, "dms", "80351110224678914"],
+      empty_request(http.Delete),
+    )
+  assert removed.status == 200
+  assert ledger.people(daemon.storage, id) == Ok([])
+
+  assert store.close(ledger_store) == Ok(Nil)
+  assert worktree.delete_tree(daemon.home) == Ok(Nil)
+}
+
 /// Regression: the token is never shown, so an ETag that hashed only what
 /// the bot shows let a second client replace a token the first had just
 /// replaced.

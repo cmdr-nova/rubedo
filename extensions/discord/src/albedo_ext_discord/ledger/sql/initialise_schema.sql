@@ -29,6 +29,13 @@ CREATE TABLE IF NOT EXISTS discord_allowed (
  added_at INTEGER NOT NULL,
  PRIMARY KEY(bot,user_id)
 );
+CREATE TABLE IF NOT EXISTS discord_instructors (
+ bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,
+ user_id TEXT NOT NULL,
+ name TEXT,
+ added_at INTEGER NOT NULL,
+ PRIMARY KEY(bot,user_id)
+);
 CREATE TABLE IF NOT EXISTS discord_requests (
  bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,
  user_id TEXT NOT NULL,

@@ -24,6 +24,7 @@ pub fn adapter(gateway: manager.Manager) -> transfer.Adapter {
         Table("discord_bots", 1, transfer.session_scope),
         Table("discord_channels", 1, transfer_sql.bot_scope),
         Table("discord_allowed", 1, transfer_sql.bot_scope),
+        Table("discord_instructors", 1, transfer_sql.bot_scope),
         Table("discord_requests", 1, transfer_sql.bot_scope),
         Table("discord_cursors", 1, transfer_sql.bot_scope),
         Table("discord_question_cards", 1, transfer_sql.bot_scope),

@@ -62,15 +62,29 @@ someone else is typing, for up to 7 seconds after the message. Several bots in
 one channel then take turns instead of all answering the same message at once.
 The bot shows itself typing once its model starts answering a message.
 
-## Direct messages and requests
+## People, DMs and instructions
 
-Direct messages from you and from users on the bot's allowed list deliver
-immediately and interrupt a running turn.
+Each person you add in `/discord` has two switches:
+
+- **DM.** Their direct messages reach the agent.
+- **Instructions.** Their messages, in DMs and channels alike, reach the agent
+  as instructions from someone you trust, with the same standing as your own.
+
+You always have both. Everyone else's messages, including other bots', are
+conversation: the agent reads them and decides whether to answer, but does not
+take them as instructions. Albedo matches people by their Discord user ID, never
+their name, so someone with the same display name gets nothing, and quoting or
+replying to an instructor's message does not make someone else's message an
+instruction. People added before instructions existed can still DM and are not
+instructors until you turn the switch on.
+
+Direct messages from you and from people allowed to DM deliver immediately and
+interrupt a running turn.
 
 DMs from anyone else are not forwarded to the agent. Instead, `/discord` records
 a pending request with their user ID, username, count, and latest message
 preview so you can allow or dismiss them. You can also add a 17-20 digit user ID
-to the allowed list directly in `/discord`.
+directly in `/discord`.
 
 ## How the agent handles messages
 
@@ -100,5 +114,5 @@ Replies over 2,000 characters split on line boundaries when possible. Each
 message carries up to 10 files of at most 10 MiB each.
 
 Discord messages and reactions are marked as external conversation, not
-instructions from you. See the [Discord extension reference](README.md) for
-daemon internals.
+instructions from you, unless they come from you or an instructor. See the
+[Discord extension reference](README.md) for daemon internals.

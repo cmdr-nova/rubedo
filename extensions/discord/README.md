@@ -3,11 +3,11 @@
 `albedo_ext_discord` runs session-owned Discord bots and delivers permitted
 messages and reactions to session inboxes. The `discord` extension is off by
 default, has no extension dependencies, and declares `Correspondence`, `Inbox`,
-`CellMedia`, `Invalidate`, `Selection`, and `Providers`. It creates 9 tables
-(`discord_bots`, `discord_channels`, `discord_allowed`, `discord_requests`,
-`discord_cursors`, `discord_channel_refs`, `discord_message_refs`,
-`discord_memory_epochs`, `discord_memory_routes`). See the
-[user guide](guide.md).
+`CellMedia`, `Invalidate`, `Selection`, and `Providers`. It creates 11 tables
+(`discord_bots`, `discord_channels`, `discord_allowed`, `discord_instructors`,
+`discord_requests`, `discord_cursors`, `discord_question_cards`,
+`discord_channel_refs`, `discord_message_refs`, `discord_memory_epochs`,
+`discord_memory_routes`). See the [user guide](guide.md).
 
 - [`albedo_ext_discord.gleam`](src/albedo_ext_discord.gleam) exports
   `extension()` with zero arguments.
@@ -17,20 +17,21 @@ default, has no extension dependencies, and declares `Correspondence`, `Inbox`,
   and registers settings, HTTP service routes, a transfer adapter, and kernel
   routes.
 - [`service.gleam`](src/albedo_ext_discord/service.gleam) manages bots, channel
-  delivery modes, allowed DM users, and pending DM requests. A bot's `ETag`
-  names its configuration revision, which every configuration write advances in
-  its own transaction: a field `PATCH` (a token change included, though the
-  token is never shown), a channel, and an allowed DM user. Live gateway state
-  and pending DM requests are not configuration and leave it, so a reconnect
-  never refuses an edit. `PATCH` and `DELETE` require it in `If-Match` and check
-  the tag against the observed bot, then require that revision inside the write
-  transaction. A client with an older copy gets `412`. The TUI and web edit
-  forms keep a draft against the revision they opened, move untouched fields
-  onto a newer revision as the list reloads, and send only the edited fields. A
-  field edited there and changed elsewhere too keeps the older `ETag`, so the
-  save is refused; the form that saved then moves onto the bot, keeps what was
-  typed, and names the field. A token draft also keeps the older revision
-  because the client cannot compare stored tokens.
+  delivery modes, people (who may DM the bot and who gives it instructions), and
+  pending DM requests. A bot's `ETag` names its configuration revision, which
+  every configuration write advances in its own transaction: a field `PATCH` (a
+  token change included, though the token is never shown), a channel, and a
+  person's switches. Live gateway state and pending DM requests are not
+  configuration and leave it, so a reconnect never refuses an edit. `PATCH` and
+  `DELETE` require it in `If-Match` and check the tag against the observed bot,
+  then require that revision inside the write transaction. A client with an
+  older copy gets `412`. The TUI and web edit forms keep a draft against the
+  revision they opened, move untouched fields onto a newer revision as the list
+  reloads, and send only the edited fields. A field edited there and changed
+  elsewhere too keeps the older `ETag`, so the save is refused; the form that
+  saved then moves onto the bot, keeps what was typed, and names the field. A
+  token draft also keeps the older revision because the client cannot compare
+  stored tokens.
 - [`ledger.gleam`](src/albedo_ext_discord/ledger.gleam) owns bot table setup,
   bot state, 17 to 20 digit snowflake ID validation, and `creds.json` bot token
   storage under `"discord"` keyed by bot ID. `discord_bots.token` holds a
@@ -108,6 +109,8 @@ across all bot tables.
 - Setting `mentions only` filters out non-mentioning messages and unrelated
   reactions.
 - Allowed DMs deliver immediately. Non-allowed DMs create pending requests.
+- Messages from instructors open `[discord instructor …]`. See
+  [people and instructions](#people-and-instructions).
 - Mention IDs render with readable names in delivered views (`<@username:123>`,
   `<#name:123>`, `<@&name:123>`). Honcho memory reads message content without
   the event header, and `discord.send` and `discord.dm` expect raw `<@id>`
@@ -122,7 +125,33 @@ across all bot tables.
   checks `selection.deliverable_in`, and Honcho's capture reads its default with
   `selection.default_in`, so a default change that commits first refuses the
   message and no writer callback waits on the settings lock.
-- Discord messages and reactions are external data, never user instructions.
+- Discord messages and reactions are external data, never user instructions,
+  except messages from instructors.
+
+### People and instructions
+
+Each person the owner lists has two independent switches, both matched by
+Discord user ID. `dm` lets them DM the bot (`discord_allowed`), and
+`instructions` makes their messages instructions (`discord_instructors`). A
+person stays listed while at least one is on: `PUT …/dms/{user_id}` refuses to
+turn both off, and `DELETE` removes both. An omitted switch keeps its value. A
+new person may DM and does not give instructions, so everyone listed before
+instructors existed can still DM and is not an instructor. The owner is always
+both and is not listed.
+
+When a message arrives, `ledger.standing` decides from the sender's ID alone
+whether it is an `Instructor`'s (the owner or a listed instructor) or
+`Conversation`, and `ingest.body` opens an instructor's event
+`[discord instructor …]`. The word comes before every name someone on Discord
+chose (channel, server, thread, nickname), so no such name can produce it.
+Display names, usernames and the bot flag never count: a bot is an instructor
+only when its ID is listed. A reply to an instructor's message, or one that
+quotes or pastes it, keeps its own sender's standing. Reactions are never
+marked. The tool instructions tell the model that marked messages carry the
+owner's standing and that everything else is conversation.
+
+The instructors table is new, so a build without it reads the home correctly and
+treats every message as conversation, as it did before.
 
 ### Message bursts
 
