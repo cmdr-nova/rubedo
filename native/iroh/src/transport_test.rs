@@ -609,13 +609,6 @@ async fn retiring_daemon(
     (daemon, confirmations, signal)
 }
 
-/// Connects a browser to a new companion of a retiring daemon.
-async fn retiring_peer(daemon: &FakeDaemon, signal: &Signal, browser: QuicTransportConfig) -> Peer {
-    let peer = admitted_connection_with(daemon, browser).await;
-    *signal.lock().unwrap() = Some(peer.retire.clone());
-    peer
-}
-
 /// Connects a browser to a new companion of a retiring daemon with a
 /// deterministic delivery deadline gate.
 async fn retiring_peer_with_deadline(
@@ -657,7 +650,10 @@ async fn a_retiring_companion_confirms_delivery_after_the_browser_has_the_answer
         .stream_receive_window(window)
         .receive_window(window)
         .build();
-    let peer = retiring_peer(&daemon, &signal, browser).await;
+    // The delivery deadline never expires, so only the browser's
+    // acknowledgement of the whole answer can confirm it, however slowly a
+    // loaded machine moves the bytes.
+    let (peer, _gate) = retiring_peer_with_deadline(&daemon, &signal, browser).await;
     let (mut recv, response) = retiring_request(&peer.connection).await;
     assert_eq!(response.status, 200);
     let (stream, bearer, named) = time::timeout(Duration::from_secs(10), confirmations.recv())
