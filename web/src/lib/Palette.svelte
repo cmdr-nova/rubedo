@@ -314,7 +314,17 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
-    padding: var(--space-4) var(--space-5) 0;
+    padding: var(--space-4) var(--space-5) var(--space-2);
+  }
+  /* the card is raised. the default chip needs the field tone to stand off it. */
+  .palette-filters :global(.btn.chip[aria-pressed='false']) {
+    background: var(--field);
+  }
+  @media (hover: hover) {
+    .palette-filters
+      :global(.btn.chip[aria-pressed='false']:hover:not(:disabled)) {
+      background: color-mix(in oklab, var(--field), var(--text) 5%);
+    }
   }
   .none {
     margin: 0;
