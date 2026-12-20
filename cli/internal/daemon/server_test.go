@@ -164,6 +164,10 @@ func TestOptionalCapabilitiesPreventRequestsWithoutRepeatedServerReads(t *testin
 			return err
 		}},
 		{"storage_report", func(ctx context.Context, conn *Connection) error { _, err := GetStorageReport(ctx, conn); return err }},
+		{"stats", func(ctx context.Context, conn *Connection) error {
+			_, err := GetWrapped(ctx, conn, 2026, 0)
+			return err
+		}},
 		{"history_rewind", func(ctx context.Context, conn *Connection) error {
 			_, err := RewindSession(ctx, conn, "s", "1", false)
 			return err
