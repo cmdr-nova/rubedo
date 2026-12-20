@@ -1275,7 +1275,7 @@
   .composer {
     position: relative;
     display: block;
-    padding: 10px;
+    padding: 10px 14px;
     font-size: calc(var(--type-xl) * var(--canvas-scale));
     background: var(--raised);
     border-radius: var(--r-xl);
@@ -1474,8 +1474,10 @@
   /* Bottom-right action cluster */
   .actions {
     position: absolute;
-    right: 7px;
-    bottom: 7px;
+    right: 14px;
+    bottom: 8px;
+    /* the filled button is 30px. this keeps the quiet icons centred with it on the text line. */
+    height: 30px;
     display: flex;
     align-items: center;
     gap: var(--space-2);
@@ -1636,6 +1638,10 @@
       --fold-button: 44px;
     }
   }
+  /* the glance hangs into the padding. keep its focus ring inside its own corners. */
+  .composer :global(.context-chip:focus-visible) {
+    outline-offset: -2px;
+  }
   .composer:hover .tools,
   .composer:focus-within .tools,
   .tools:has(:global([aria-haspopup][aria-expanded='true'])) {
@@ -1650,7 +1656,8 @@
     align-items: center;
     /* Spaced by margins, not column gaps, so an empty glance or stop track adds no space. */
     column-gap: 0;
-    padding: 10px;
+    /* a 30px row and 8px of air match the expanded composer's height */
+    padding: 8px 14px;
   }
   /* The phone rests in the same row as a window, without a glance. */
   .composer.compact.resting {
@@ -1694,7 +1701,17 @@
   }
   .resting .glance {
     grid-area: glance;
-    margin-inline-end: var(--space-2);
+    /* hang into the padding like the stacked row's chips. focusing the composer leaves the chip where it is. */
+    margin-inline-start: calc(-1 * var(--space-4));
+    margin-inline-end: var(--space-4);
+    /* the chip's 12px text sits 2px above the placeholder's baseline. lowering the glance aligns
+       them without moving the placeholder when the composer rests. */
+    position: relative;
+    top: 2px;
+  }
+  /* the glance and model chip need the same 16px ink gap as the rest of the row */
+  .stacked:not(.resting) .glance {
+    margin-inline-end: calc(-1 * var(--space-2));
   }
   .hint {
     display: block;
