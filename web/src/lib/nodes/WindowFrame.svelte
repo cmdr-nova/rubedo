@@ -368,10 +368,6 @@
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
-  /* The view's chips are one group and the window's own buttons another: a wider gap between them. */
-  header > .meta {
-    margin-inline-end: var(--space-6);
-  }
   /* folding measures this row, which has to keep the chips' full width while the bar clips them */
   .meta .row {
     display: flex;
