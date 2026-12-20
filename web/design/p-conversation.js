@@ -238,6 +238,7 @@ export default [
     a11y: [
       'the field is named; stop and send are two buttons, each named in words',
       'the context ring has a name and a tooltip with the numbers',
+      'its live output control opens a menu of <code>menuitemradio</code> rows, each with the line that explains it',
     ],
     tokens: ['--raised', '--edge', '--focus', '--r-xl'],
     live: { demo: ComposerScene },

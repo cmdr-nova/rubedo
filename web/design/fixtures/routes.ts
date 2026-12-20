@@ -140,7 +140,28 @@ const ui: Schema['UISettings'] = {
   thinking: true,
   tools: true,
   dismissed_notices: [],
+  live_output: 'capped',
 };
+
+/** A session's saved configuration: it follows the settings' live output. */
+function configuration(id: string): Schema['SessionConfiguration'] | undefined {
+  const session = sessions.find((s) => s.id === id);
+  if (!session) return undefined;
+  return {
+    id,
+    name: session.name,
+    workspace: session.workspace,
+    provider_profile: session.provider_profile,
+    model: session.model,
+    effort: session.effort,
+    fast: session.fast,
+    context_window: null,
+    live_output: null,
+    preferences: { pinned: false, pin_order: null, archived: false },
+    selection: { extensions: {}, skills: {}, instructions: {}, mcp: {} },
+    revision: '0',
+  };
+}
 
 const routes: Route[] = [
   ['GET', /^\/sessions$/, () => ({ items: listed, next: null })],
@@ -160,6 +181,7 @@ const routes: Route[] = [
   ],
   ['GET', /^\/sessions\/[^/]+\/catalog$/, () => catalog],
   ['GET', /^\/sessions\/[^/]+\/context$/, () => context],
+  ['GET', /^\/sessions\/([^/]+)\/configuration$/, ([id]) => configuration(id)],
   [
     'GET',
     /^\/extensions\/questions\/sessions\/([^/]+)$/,

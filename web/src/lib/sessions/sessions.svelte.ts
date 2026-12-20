@@ -14,7 +14,7 @@ import { followSessions, type CollectionEvent } from '../api/stream';
 import { pairedTransport } from '../api/transport';
 import { busy } from '../transcript/live.svelte';
 import { notifications } from './notifications.svelte';
-import { chatName } from '../settings/chat-name.svelte';
+import { uiSettings } from '../settings/ui-settings.svelte';
 import { prefs } from '../ui/prefs.svelte';
 import { filterKey, parseQuery } from '../api/session-filter';
 import { sessionRecords } from '../transcript/session-records.svelte';
@@ -209,7 +209,7 @@ class Sessions {
   }
 
   #resume() {
-    void chatName.refresh();
+    void uiSettings.refresh();
     this.#stopStream ??= followSessions(
       (events) => this.#apply(events),
       (connected) => {
@@ -394,7 +394,7 @@ class Sessions {
       } else if (event.type === 'mail')
         notifications.mail(event.data, [...patched, ...agents.values()]);
       else if (event.type === 'invalidate') {
-        if (event.data.urls?.includes('/settings')) void chatName.refresh();
+        if (event.data.urls?.includes('/settings')) void uiSettings.refresh();
         const ids = event.data.session_ids ?? [];
         const now = Date.now();
         if (
@@ -406,7 +406,7 @@ class Sessions {
         }
         this.#later();
       } else if (event.type === 'reset' || event.type === 'overflow') {
-        void chatName.refresh();
+        void uiSettings.refresh();
         this.#later();
       }
     }

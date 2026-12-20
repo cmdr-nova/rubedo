@@ -160,6 +160,7 @@ export default [
     a11y: [
       'single choice is <code>role="radiogroup"</code> with <code>role="radio"</code> and roving tabindex',
       'several is a <code>group</code> of buttons with <code>aria-pressed</code>',
+      "in a field, <code>describedby</code> takes the field's help ids, so the group reads with its help",
     ],
     tokens: ['--field', '--sunk', '--raised', '--rise'],
     live: { demo: SegmentedDemo },

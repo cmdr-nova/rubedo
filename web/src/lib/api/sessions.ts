@@ -486,6 +486,19 @@ export async function createSession(
   }
 }
 
+/** A session's configuration and the validator a change sends back. */
+export async function readSessionConfiguration(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<{ etag: string; value: SessionConfiguration }> {
+  const result = await apiClient.GET('/sessions/{session_id}/configuration', {
+    params: { path: { session_id: sessionId } },
+    signal,
+  });
+  const value = unwrap(result);
+  return { etag: result.response.headers.get('etag') ?? '', value };
+}
+
 export async function configureSession(
   sessionId: string,
   change: SessionConfigPatch,

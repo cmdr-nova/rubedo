@@ -35,15 +35,20 @@
     type Family,
     type FontCategory,
   } from '../ui/foundation/font-library.svelte';
-  import { chatName } from './chat-name.svelte';
+  import { uiSettings } from './ui-settings.svelte';
+  import { LIVE_OUTPUTS, type LiveOutput } from './live-output';
   let draftName = $state<string | null>(null);
   let editETag = '';
   async function saveName() {
-    if (draftName === null || chatName.saving) return;
-    if (await chatName.save(draftName, editETag)) draftName = null;
-    else editETag = chatName.etag;
+    if (draftName === null || uiSettings.saving) return;
+    if (await uiSettings.saveName(draftName, editETag)) draftName = null;
+    else editETag = uiSettings.etag;
   }
-  const assistantNameId = $props.id();
+  async function saveLiveOutput(value: LiveOutput) {
+    if (value === uiSettings.liveOutput || uiSettings.saving) return;
+    await uiSettings.save({ live_output: value });
+  }
+  const uid = $props.id();
   let { section }: { section: 'appearance' | 'layout' | 'notifications' } =
     $props();
   let editing = $state<Mode>(prefs.resolved);
@@ -1033,10 +1038,10 @@
             <Input
               {id}
               aria-describedby={describedby}
-              value={draftName ?? chatName.name}
-              disabled={!chatName.etag || chatName.saving}
+              value={draftName ?? uiSettings.name}
+              disabled={!uiSettings.etag || uiSettings.saving}
               oninput={(event) => {
-                if (draftName === null) editETag = chatName.etag;
+                if (draftName === null) editETag = uiSettings.etag;
                 draftName = event.currentTarget.value;
               }}
               onchange={saveName}
@@ -1049,11 +1054,39 @@
           {/snippet}
         </Field>
       </div>
-      {#if chatName.error}<p class="error" role="alert">
-          {chatName.error}
+      <div class="row">
+        <Field
+          label="live output"
+          help="how replies stream in sessions that don't choose their own. shared by all clients on this daemon."
+        >
+          {#snippet control({ describedby })}
+            <div class="fit">
+              <Segmented
+                label="live output"
+                describedby="{describedby} {uid}-paces"
+                options={LIVE_OUTPUTS}
+                disabled={!uiSettings.etag || uiSettings.saving}
+                bind:value={
+                  () => uiSettings.liveOutput, (value) => saveLiveOutput(value)
+                }
+              />
+            </div>
+          {/snippet}
+        </Field>
+        <dl class="paces" id="{uid}-paces">
+          {#each LIVE_OUTPUTS as pace (pace.value)}
+            <div>
+              <dt>{pace.label}</dt>
+              <dd>{pace.help}</dd>
+            </div>
+          {/each}
+        </dl>
+      </div>
+      {#if uiSettings.error}<p class="error" role="alert">
+          {uiSettings.error}
           <Button
             size="sm"
-            onclick={draftName === null ? () => chatName.refresh() : saveName}
+            onclick={draftName === null ? () => uiSettings.refresh() : saveName}
           >
             retry
           </Button>
@@ -1240,6 +1273,25 @@
   }
   .slider-field {
     max-width: 360px;
+  }
+  .paces {
+    display: grid;
+    gap: var(--space-1);
+    margin: var(--space-3) 0 0;
+    color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+  }
+  .paces div {
+    display: flex;
+    gap: var(--space-3);
+  }
+  .paces dt {
+    min-width: 6ch;
+    color: var(--text);
+    font-weight: var(--weight-medium);
+  }
+  .paces dd {
+    margin: 0;
   }
   .fit {
     display: flex;

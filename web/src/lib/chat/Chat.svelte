@@ -106,7 +106,8 @@
   } from './attachments';
   import { fullStamp, stamp } from '../ui/format';
   import LiveFace from '../LiveFace.svelte';
-  import { chatName } from '../settings/chat-name.svelte';
+  import { uiSettings } from '../settings/ui-settings.svelte';
+  import { liveOutputAnswer } from '../settings/live-output';
   import { prefs } from '../ui/prefs.svelte';
   import { overlayScrollbars } from '../ui/scrollbars';
   import { face, formatElapsed } from '../transcript/moods';
@@ -440,7 +441,7 @@
 
   /** Who wrote a reply, as its name plate says. */
   function replier(speaker: string | undefined): string {
-    const own = chatName.name.trim() || 'albedo';
+    const own = uiSettings.name.trim() || 'albedo';
     return speaker === 'albedo'
       ? own
       : (speaker ?? session?.assistant_name ?? own);
@@ -1390,9 +1391,11 @@
         answer = {
           name: chosen.slash_name,
           text:
-            chosen.delivery === 'mutation'
-              ? changed(outcome.result)
-              : describe(outcome.result),
+            chosen.slash_name === '/live-output'
+              ? liveOutputAnswer(outcome.result, uiSettings.liveOutput)
+              : chosen.delivery === 'mutation'
+                ? changed(outcome.result)
+                : describe(outcome.result),
           failed: false,
         };
       else pinNow();

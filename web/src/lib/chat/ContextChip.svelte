@@ -38,6 +38,12 @@
   import Button from '../ui/parts/Button.svelte';
   import InputGroup from '../ui/parts/InputGroup.svelte';
   import { shownModelFor } from '../sessions/model-choice-state.svelte';
+  import { sessionLiveOutput } from './live-output.svelte';
+  import { uiSettings } from '../settings/ui-settings.svelte';
+  import {
+    sessionLiveOutputChoices,
+    type LiveOutput,
+  } from '../settings/live-output';
 
   // Per-session compaction queue shared across docked and undocked context chips,
   // so changes made while the session is busy apply as soon as the turn finishes.
@@ -130,6 +136,8 @@
   let editingWindow = $state(false);
   let windowDraftETag: string | undefined;
   let now = $state(Date.now());
+  let liveOpen = $state(false);
+  let liveHost = $state<HTMLElement>();
 
   let prevSessionId = untrack(() => session.id);
   $effect(() => {
@@ -140,6 +148,7 @@
       open = false;
       hoveredSeg = null;
       strategyOpen = false;
+      liveOpen = false;
       chosenStrategy = null;
       savedNotes = null;
       editingWindow = false;
@@ -348,6 +357,29 @@
         refreshContext();
       }
     }
+  }
+
+  // The session's own live output choice, read again whenever its
+  // configuration changes elsewhere (another client, /live-output).
+  const live = $derived(sessionLiveOutput.get(sessionId));
+  const liveChoices = $derived(sessionLiveOutputChoices(uiSettings.liveOutput));
+  const liveChoice = $derived(
+    liveChoices.find((choice) => choice.value === (live?.choice ?? null)) ??
+      liveChoices[0],
+  );
+  $effect(() => {
+    const sid = sessionId;
+    const etag = session.configuration_etag;
+    if (!shown && !inline) return;
+    if (untrack(() => sessionLiveOutput.get(sid)?.etag) === etag) return;
+    const controller = new AbortController();
+    void sessionLiveOutput.read(sid, controller.signal);
+    return () => controller.abort();
+  });
+
+  function pickLiveOutput(value: LiveOutput | null) {
+    liveOpen = false;
+    void sessionLiveOutput.choose(sessionId, value);
   }
 
   $effect(() => {
@@ -568,6 +600,7 @@
     if (!open) {
       hoveredSeg = null;
       strategyOpen = false;
+      liveOpen = false;
     }
   }
 
@@ -667,6 +700,7 @@
         open = false;
         hoveredSeg = null;
         strategyOpen = false;
+        liveOpen = false;
       },
     );
   });
@@ -878,6 +912,47 @@
       <span class="v-sub">{stubView.sub}</span>
     </button>
   </div>
+  <div class="live-row dd-wrap" bind:this={liveHost}>
+    <span class="v-lbl">live output</span>
+    <button
+      type="button"
+      class="pill-ctrl live-ctrl"
+      aria-haspopup="menu"
+      aria-expanded={liveOpen}
+      aria-label="live output: {liveChoice.label}"
+      title={live?.error || liveChoice.help}
+      disabled={!live?.etag}
+      onclick={() => (liveOpen = !liveOpen)}
+    >
+      <span class="strategy-name">{liveChoice.label}</span>
+      <Icon name="chevrons-up-down" size={14} />
+    </button>
+    <Menu
+      bind:open={liveOpen}
+      host={liveHost}
+      label="live output"
+      up={!down && !inline}
+    >
+      {#each liveChoices as choice (choice.value)}
+        <button
+          type="button"
+          role="menuitemradio"
+          aria-checked={liveChoice.value === choice.value}
+          disabled={live?.saving}
+          class="item"
+          onclick={() => pickLiveOutput(choice.value)}
+        >
+          <span class="live-choice">
+            {choice.label}
+            <span class="live-help">{choice.help}</span>
+          </span>
+        </button>
+      {/each}
+    </Menu>
+  </div>
+  {#if live?.error}
+    <p class="live-error" role="alert">{live.error}</p>
+  {/if}
 {/snippet}
 
 {#if inline}
@@ -1317,6 +1392,34 @@
   }
   .dd-wrap {
     position: relative;
+  }
+  .live-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 0 var(--space-4);
+  }
+  .live-ctrl {
+    width: auto;
+    min-width: 112px;
+  }
+  /* Narrow enough that the menu stays inside the popover at phone width. */
+  .live-choice {
+    display: grid;
+    gap: 2px;
+    max-width: 220px;
+    white-space: normal;
+  }
+  .live-help {
+    color: var(--muted);
+    font-size: calc(var(--type-xs) * var(--ui-scale));
+  }
+  .live-error {
+    margin: 0;
+    padding: 0 var(--space-4);
+    color: var(--danger);
+    font-size: calc(var(--type-xs) * var(--ui-scale));
   }
   .dd-separator {
     height: 1px;

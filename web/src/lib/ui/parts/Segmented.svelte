@@ -14,6 +14,7 @@
     size = 'md',
     disabled = false,
     title,
+    describedby,
   }: {
     options: { value: T; label: string; icon?: IconName }[];
     value: T;
@@ -22,6 +23,8 @@
     /** The whole track; `title` can say why. */
     disabled?: boolean;
     title?: string;
+    /** Ids of the help that describes the group, such as a Field's. */
+    describedby?: string;
   } = $props();
 
   function move(event: KeyboardEvent, index: number) {
@@ -49,6 +52,7 @@
   class="segmented"
   role="radiogroup"
   aria-label={label}
+  aria-describedby={describedby}
   aria-disabled={disabled || undefined}
   {title}
   data-size={size}

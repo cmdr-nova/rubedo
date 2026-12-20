@@ -1464,6 +1464,17 @@ extensions before any queued compaction. Its breakdown splits media into images,
 audio, and video using the context summary's `media_tokens`
 ([context inspector](context.md#request-composition)).
 
+The popup's **live output** menu chooses the session's
+[live output pace](sessions.md#live-output-pace): **default** (named after the
+global value it follows), **stream**, **capped** or **off**, each with its line
+of explanation.
+[`live-output.svelte.ts`](../web/src/lib/chat/live-output.svelte.ts) reads the
+choice from the session configuration and saves it with `If-Match` at once, also
+mid-turn, rather than queueing like the compaction controls. It reads again
+whenever the session's `configuration_etag` changes, so `/live-output` or
+another client's change shows. In the composer, `/live-output` answers with one
+line naming the pace and whether it comes from the session or the settings.
+
 ## Reasoning controls
 
 [`ModelPicker.svelte`](../web/src/lib/chat/ModelPicker.svelte) places the model
@@ -1771,7 +1782,11 @@ other clients.
 
 In **appearance**, **assistant name** sets the sender label above replies across
 all web and terminal clients connected to the daemon. Press Enter or leave the
-field to save, or clear it to restore `albedo`.
+field to save, or clear it to restore `albedo`. **live output** below it sets
+the `ui` group's default pace, with a line explaining each value. Both save
+through
+[`ui-settings.svelte.ts`](../web/src/lib/settings/ui-settings.svelte.ts), which
+holds the group's one validator, so saving one does not make the other stale.
 
 [`Settings.svelte`](../web/src/lib/Settings.svelte) owns the settings interface.
 Each board has its own settings window; opening settings reveals the current

@@ -7,10 +7,11 @@ import {
 import { sessions } from './data';
 import { answer } from './routes';
 
+// Every answer carries a validator, so controls that save against one enable.
 const json = (status: number, body: unknown) =>
   new Response(body === undefined ? null : JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', etag: '"guide"' },
   });
 
 /** What a session's follow starts from: its status and last request's size. */
