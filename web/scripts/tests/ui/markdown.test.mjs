@@ -18,10 +18,15 @@ const source = stripTypeScriptTypes(
   /from '(@pierre\/words\/[\w-]+)'/g,
   (_, name) => `from '${import.meta.resolve(name)}'`,
 );
-const { prepareMarkdown, preparer, markdownOptions, documentHtml } =
-  await import(
-    `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
-  );
+const {
+  prepareMarkdown,
+  preparer,
+  markdownOptions,
+  growingOptions,
+  documentHtml,
+} = await import(
+  `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
+);
 
 function words(prepared, text, streaming = false) {
   const formatter = createHtmlRenderer(markdownOptions(text, 't-'));
@@ -190,6 +195,81 @@ test('a reply prepared delta by delta ends as the whole reply prepared at once',
         )
           prepare(text.slice(0, at), true);
         assert.equal(words(prepare(text, false), text), render(text));
+      },
+    ),
+  );
+});
+
+test('each delta of a reply renders as its whole text so far', () => {
+  check(
+    fc.property(
+      markdown,
+      fc.array(fc.integer({ min: 1, max: 40 }), {
+        minLength: 1,
+        maxLength: 20,
+      }),
+      (text, steps) => {
+        const prepare = preparer();
+        for (
+          let at = 0, step = 0;
+          at <= text.length;
+          at += steps[step++ % steps.length]
+        ) {
+          const prefix = text.slice(0, at);
+          assert.equal(
+            words(prepare(prefix, true), prefix, true),
+            render(prefix, true),
+          );
+        }
+      },
+    ),
+  );
+});
+
+// Text that calls for each hook and plugin, so the options change as it grows.
+const featured = fc
+  .array(
+    fc.oneof(
+      piece,
+      fc.constantFrom(
+        '```mermaid\n',
+        '[x](https://a.example/)',
+        '![i](https://a.example/i.png)',
+        'me@a.example',
+        'math',
+        '| --- | --- |',
+      ),
+    ),
+    { maxLength: 40 },
+  )
+  .map((pieces) => pieces.join(''));
+
+test('options read delta by delta are the options of the whole text so far', () => {
+  check(
+    fc.property(
+      featured,
+      fc.array(fc.integer({ min: 1, max: 40 }), {
+        minLength: 1,
+        maxLength: 20,
+      }),
+      fc.boolean(),
+      (text, steps, streaming) => {
+        const options = growingOptions('t-');
+        for (
+          let at = 0, step = 0;
+          at <= text.length;
+          at += steps[step++ % steps.length]
+        ) {
+          const prefix = text.slice(0, at);
+          assert.deepEqual(
+            options(prefix, streaming),
+            markdownOptions(prefix, 't-', streaming),
+          );
+        }
+        assert.deepEqual(
+          options('changed', streaming),
+          markdownOptions('changed', 't-', streaming),
+        );
       },
     ),
   );

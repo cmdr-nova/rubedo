@@ -279,20 +279,23 @@ export function prepareMarkdown(text: string, streaming = false): string {
 }
 
 /**
- * `prepareMarkdown`, and the length of `text` (`done`) and of its output
- * (`doneOut`) up to the last blank line outside a fence: no text added later
- * changes what comes before it.
+ * `prepareMarkdown` of `text` starting inside `open`, and the length of
+ * `text` (`done`) and of its output (`doneOut`) up to the last blank line
+ * outside a fence or line inside one, with the fence open there
+ * (`doneFence`): no text added later changes what comes before it.
  */
-function prepare(text: string, streaming: boolean) {
-  if (!/[<\\]/.test(text)) return { out: text, done: 0, doneOut: 0 };
+function prepare(text: string, streaming: boolean, open: Fence | null = null) {
+  if (!/[<\\]/.test(text))
+    return { out: text, done: 0, doneOut: 0, doneFence: open };
   const lines = text.split('\n');
   const out: string[] = [];
   let paragraph: string[] = [];
-  let fence: Fence | null = null;
+  let fence = open;
   let read = 0;
   let written = 0;
   let done = 0;
   let doneOut = 0;
+  let doneFence = open;
   const write = (...pieces: string[]) => {
     out.push(...pieces);
     for (const piece of pieces) written += piece.length + 1;
@@ -303,18 +306,21 @@ function prepare(text: string, streaming: boolean) {
   };
   for (let at = 0; at < lines.length; read += lines[at].length + 1, at++) {
     const line = lines[at];
+    const last = at === lines.length - 1;
     if (fence && within(fence, line)) {
       if (closes(fence, line)) fence = null;
       write(line);
+      if (!last)
+        [done, doneOut, doneFence] = [read + line.length + 1, written, fence];
       continue;
     }
     fence = opens(line);
     const math = fence ? -1 : mathBlock(lines, at);
-    const last = at === lines.length - 1;
     if (fence || !line.trim()) {
       flush(streaming && !fence && last);
       write(line);
-      if (!fence && !last) [done, doneOut] = [read + line.length + 1, written];
+      if (!last)
+        [done, doneOut, doneFence] = [read + line.length + 1, written, fence];
     } else if (math >= 0) {
       flush(false);
       const block = lines.slice(at, math + 1);
@@ -342,22 +348,29 @@ function prepare(text: string, streaming: boolean) {
     out: streaming && prepared.endsWith('<') ? prepared.slice(0, -1) : prepared,
     done,
     doneOut,
+    doneFence,
   };
 }
 
 /**
  * `prepareMarkdown` for a reply that grows as it streams: what a blank line
- * finished is prepared once, not again with every delta.
+ * or a fence's finished line ended is prepared once, not again with every
+ * delta.
  */
 export function preparer() {
   let source = '';
   let prepared = '';
+  let fence: Fence | null = null;
   return (text: string, streaming: boolean) => {
-    if (!text.startsWith(source)) source = prepared = '';
-    const rest = prepare(text.slice(source.length), streaming);
+    if (!text.startsWith(source)) {
+      source = prepared = '';
+      fence = null;
+    }
+    const rest = prepare(text.slice(source.length), streaming, fence);
     const out = prepared + rest.out;
     source = text.slice(0, source.length + rest.done);
     prepared += rest.out.slice(0, rest.doneOut);
+    fence = rest.doneFence;
     return out;
   };
 }
@@ -423,14 +436,15 @@ const hooks: [RegExp, Record<string, Hook>][] = [
 const hookSets = new Map<number, Record<string, Hook> | undefined>();
 
 /**
- * The hooks `text` can need. Any hook makes Words format each update in full
- * rather than append to the open paragraph or fence, so a reply carries only
- * those its text calls for; equal sets are the same object.
+ * The hooks a reply with the `found` features needs. Any hook makes Words
+ * format each update in full rather than append to the open paragraph or
+ * fence, so a reply carries only those its text calls for; equal sets are
+ * the same object.
  */
-function components(text: string, streaming: boolean) {
+function components(found: number, streaming: boolean) {
   let key = 0;
-  hooks.forEach(([test, set], bit) => {
-    if (test.test(text) && !(streaming && set.svg)) key |= 1 << bit;
+  hooks.forEach(([, set], bit) => {
+    if (found & (1 << bit) && !(streaming && set.svg)) key |= 1 << bit;
   });
   if (!hookSets.has(key))
     hookSets.set(
@@ -631,6 +645,25 @@ const MERMAID = new RegExp(
   'im',
 );
 
+// What a reply's text calls for, a bit each: the hooks in order, a code
+// block naming its language, and a Mermaid one. No match spans lines, so a
+// reply that grows is read again only from its last line on.
+const FEATURES = [...hooks.map(([test]) => test), FENCED, MERMAID].map(
+  (pattern) => new RegExp(pattern.source, `${pattern.flags}g`),
+);
+const FENCED_BIT = 1 << hooks.length;
+const MERMAID_BIT = FENCED_BIT << 1;
+
+/** `found` with the bits of the features `text` holds from `from` on. */
+function features(text: string, from = 0, found = 0): number {
+  FEATURES.forEach((pattern, bit) => {
+    if (found & (1 << bit)) return;
+    pattern.lastIndex = from;
+    if (pattern.test(text)) found |= 1 << bit;
+  });
+  return found;
+}
+
 let made = 0;
 
 /** How Words renders `text`; `prefix` keeps footnote ids apart on the page. */
@@ -639,19 +672,44 @@ export function markdownOptions(
   prefix: string,
   streaming = false,
 ): HtmlOptions {
+  return optionsFor(features(text), prefix, streaming);
+}
+
+/**
+ * `markdownOptions` for a reply that grows as it streams: what it calls for
+ * is read again only from the last line it had.
+ */
+export function growingOptions(prefix: string) {
+  let read = '';
+  let found = 0;
+  return (text: string, streaming: boolean) => {
+    found = text.startsWith(read)
+      ? features(text, read.lastIndexOf('\n') + 1, found)
+      : features(text);
+    read = text;
+    return optionsFor(found, prefix, streaming);
+  };
+}
+
+/** `markdownOptions` for a text with the `found` features. */
+function optionsFor(
+  found: number,
+  prefix: string,
+  streaming: boolean,
+): HtmlOptions {
   return {
     math: true,
     lineNumbers: false,
     controls: { code: { copy: true, download: false } },
     urlTransform,
-    components: components(text, streaming),
+    components: components(found, streaming),
     idPrefix: prefix,
     // Any plugin makes Words format every update in full, so only a reply
     // with a code block that names its language carries them.
-    ...(FENCED.test(text) && {
+    ...((found & FENCED_BIT) !== 0 && {
       plugins: {
         code: highlighting,
-        ...(MERMAID.test(text) && { mermaid: diagrams }),
+        ...((found & MERMAID_BIT) !== 0 && { mermaid: diagrams }),
       },
     }),
   };
@@ -671,9 +729,10 @@ export function markdownView(root: HTMLElement) {
   let streaming = false;
   let current = markdownOptions('', prefix);
   const renderer = createDomRenderer(root, current);
+  const optionsGrowing = growingOptions(prefix);
   const prepareGrowing = preparer();
   const draw = () => {
-    const next = markdownOptions(text, prefix, streaming);
+    const next = optionsGrowing(text, streaming);
     if (
       next.components !== current.components ||
       next.plugins?.code !== current.plugins?.code ||

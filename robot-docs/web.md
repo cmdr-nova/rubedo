@@ -1235,10 +1235,12 @@ window on the canvas or in the zen desk or phone dock (`Transcript.displayed`,
 (`@pierre/words`), a WebAssembly parser requiring `'wasm-unsafe-eval'` in
 `appPolicy` ([`server.go`](../cli/internal/webui/server.go)). `markdownView`
 patches the DOM as a streamed reply grows, keeping completed blocks intact and
-reparsing only the open end. Because Words drops raw HTML, `prepareMarkdown`
-first escapes tag-shaped text outside code and maths as `&lt;` so replies show
-`Vec<String>` or `<think>` as written. It also converts `\(…\)` and `\[…\]`
-maths into the dollar delimiters Words reads.
+reparsing only the open end. `growingOptions` and `preparer` read a growing
+reply again only from its last line, blank line or finished fence line, so an
+update costs what arrived rather than the length of the reply. Because Words
+drops raw HTML, `prepareMarkdown` first escapes tag-shaped text outside code and
+maths as `&lt;` so replies show `Vec<String>` or `<think>` as written. It also
+converts `\(…\)` and `\[…\]` maths into the dollar delimiters Words reads.
 
 Words draws maths as SVG itself, Mermaid diagrams go to Pele, and code blocks
 naming a language go to Pierre's highlighter (`@pierre/highlights`), each loaded
