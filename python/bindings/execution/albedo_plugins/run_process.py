@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import override
 lazy import shutil
 
-from albedo_api import OutputCapture
+from albedo_api import RETAIN, OutputCapture
 
 NICENESS = 10
 
@@ -21,15 +21,22 @@ def _taskpolicy() -> str | None:
 
 
 class Outlet:
-    """A job's output on its way to other jobs' stdin, besides its capture."""
+    """A job's stdout on its way to other jobs' stdin, and the first RETAIN
+    bytes kept for a pipe attached after they were written."""
 
     def __init__(self) -> None:
         self.feeds: list[Feed] = []
-        self.closed = False  # the program's output ended; feeds get EOF
+        self.closed = False  # stdout ended; feeds get EOF
         self.reading: asyncio.ReadTransport | None = None
         self.held: set[Feed] = set()  # readers whose stdin is full
+        self.data = bytearray()  # the first RETAIN bytes of stdout
+        self.seen = 0  # stdout bytes written so far
 
     def write(self, data: bytes) -> None:
+        self.seen += len(data)
+        room = RETAIN - len(self.data)
+        if room > 0:
+            self.data += data[:room]
         for feed in self.feeds:
             feed.write(data)
 
@@ -38,8 +45,8 @@ class Outlet:
         assert isinstance(pipe, asyncio.ReadTransport)
         self.reading = pipe
 
-    def reader(self, retained: bytes) -> Feed:
-        feed = Feed(self, retained)
+    def reader(self) -> Feed:
+        feed = Feed(self, bytes(self.data))
         self.feeds.append(feed)
         if self.closed:
             feed.end()
@@ -69,7 +76,7 @@ class Outlet:
 
 
 class Feed:
-    """One job's output into another's stdin, the way a shell pipe carries it:
+    """One job's stdout into another's stdin, the way a shell pipe carries it:
     bytes wait until the reader starts, a full reader pauses the writer, and
     once every reader has stopped, the writer's next write fails (SIGPIPE)."""
 
@@ -130,6 +137,7 @@ class Command(asyncio.SubprocessProtocol):
         self.feed = feed  # what fills this program's stdin, if a job does
         self.exited: asyncio.Future[int] = loop.create_future()
         self.drained: asyncio.Future[None] = loop.create_future()
+        self.open_output = {1, 2}  # stdout and stderr pipes still open
         self.transport: asyncio.SubprocessTransport
         self.pid: int
 
@@ -151,7 +159,8 @@ class Command(asyncio.SubprocessProtocol):
     def pipe_data_received(self, fd: int, data: bytes) -> None:
         # Capture is bounded and synchronous; no unbounded reader queue.
         self.capture.write_bytes(data)
-        self.outlet.write(data)
+        if fd == 1:
+            self.outlet.write(data)
 
     @override
     def pipe_connection_lost(self, fd: int, exc: Exception | None) -> None:
@@ -159,11 +168,14 @@ class Command(asyncio.SubprocessProtocol):
             if self.feed is not None:
                 self.feed.lost()
             return  # stdin written and closed; output is still coming
-        self.outlet.close()
-        if not self.drained.done():
-            self.drained.set_result(None)
-        if self.exited.done():
-            self.close()
+        self.open_output.discard(fd)
+        if fd == 1:
+            self.outlet.close()
+        if not self.open_output:
+            if not self.drained.done():
+                self.drained.set_result(None)
+            if self.exited.done():
+                self.close()
 
     @override
     def pause_writing(self) -> None:
@@ -199,8 +211,8 @@ async def spawn(
     feed: Feed | None,
 ) -> Command:
     """Start argv at a lower priority than the person at the machine, with
-    stdin fed from text, bytes, a file, or another job, and stdout and stderr
-    joined."""
+    stdin fed from text, bytes, a file, or another job. stdout and stderr
+    are captured together; only stdout is piped to readers."""
     if (policy := _taskpolicy()) is not None:
         argv = [policy, "-c", "utility", *argv]
     with contextlib.ExitStack() as stack:
@@ -218,7 +230,7 @@ async def spawn(
             *argv,
             stdin=source,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
+            stderr=asyncio.subprocess.PIPE,
             cwd=cwd,
             env=env,
             start_new_session=True,

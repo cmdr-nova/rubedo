@@ -338,31 +338,21 @@ class Job(JobOutput):
         )
 
     def _reader(self) -> Feed:
-        """A feed of this job's output for another job's stdin: what it wrote
+        """A feed of this job's stdout for another job's stdin: what it wrote
         so far, then the rest as it comes. Piping it retires its own wake; the
         reader's notice names the pipeline."""
-        replayable = len(self.capture.data)
-        if self.capture.seen > replayable:
-            retained = self.capture.retained
-            recovery = (
-                (
-                    "All output written so far is retained. Once the job finishes, "
-                    "use saved_path = await job.save(path), then pass the filename "
-                    "to a program on the same host."
-                )
-                if retained == self.capture.seen
-                else (
-                    f"Only {retained} of {self.capture.seen} output bytes are retained."
-                )
-            )
+        replayable = len(self.outlet.data)
+        if self.outlet.seen > replayable:
             raise ValueError(
                 f"job {self.id} exceeded the pipe replay limit "
-                f"({replayable} bytes in memory). "
-                f"{recovery} To stream from the start, attach the pipe in the same "
-                "expression: run(...).pipe(...)."
+                f"({replayable} bytes of stdout in memory). "
+                "Once the job finishes, job.save(path) keeps its whole output "
+                "(stdout and stderr joined, within the retention cap); pass the "
+                "filename to a program on the same host. To stream stdout from the "
+                "start, attach the pipe in the same expression: run(...).pipe(...)."
             )
         self._read = True
-        return self.outlet.reader(bytes(self.capture.data))
+        return self.outlet.reader()
 
     def pipe(
         self,
@@ -372,9 +362,10 @@ class Job(JobOutput):
         env: dict[str, object] | None = None,
         timeout: float | None = None,
     ) -> Job:
-        """Start a program reading this job's output, like a shell `|`:
-        run("git", "log").pipe("rg", "fix"). Returns the reader's handle,
-        which keeps this job's timeout unless given its own. Await
+        """Start a program reading this job's stdout, like a shell `|`:
+        run("git", "log").pipe("rg", "fix"). Only stdout is piped; this job's
+        own output still joins its stderr to stdout. Returns the reader's
+        handle, which keeps this job's timeout unless given its own. Await
         stage_outcomes() on the returned handle to check every stage."""
         timeout = self.timeout if timeout is None else timeout
         return run(program, *args, cwd=cwd, env=env, stdin=self, timeout=timeout)
@@ -1156,8 +1147,9 @@ def run(
     program starts.
 
     `env` adds to the kernel's environment. `stdin` is text or bytes to feed
-    the program, a path to read, or another job, whose output streams in like
-    a shell pipe (job.pipe(...) says the same). stderr joins stdout.
+    the program, a path to read, or another job, whose stdout streams in like
+    a shell pipe (job.pipe(...) says the same). Each job's own output joins
+    stderr to stdout; a pipe carries stdout only.
 
     Output stays on the handle: job.tail(lines=20) and job.head(lines=20) for
     its ends, output.read(job.id) for the retained whole. Jobs survive cell

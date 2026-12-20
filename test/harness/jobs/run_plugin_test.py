@@ -103,3 +103,52 @@ def test_a_finished_job_feeds_what_it_retained() -> None:
         )
         assert done["status"] == "error"
         assert "pipe replay limit" in done["output"]
+
+
+def test_a_pipe_carries_stdout_only_while_the_job_keeps_stderr() -> None:
+    with RunKernel() as case:
+        done = case.cell(
+            "import sys\n"
+            "writer = run(sys.executable, '-c', "
+            '\'import sys; print("out"); print("err", file=sys.stderr)\')\n'
+            "reader = await writer.pipe(sys.executable, '-c', "
+            "'import sys; sys.stdout.write(sys.stdin.read())')\n"
+            "(reader.tail(), 'err' in writer.tail(), 'out' in writer.tail())"
+        )
+        assert done["value"] == "('out\\n', True, True)"
+
+
+def test_a_late_pipe_replays_stdout_only() -> None:
+    with RunKernel() as case:
+        done = case.cell(
+            "import sys\n"
+            "writer = run(sys.executable, '-c', "
+            '\'import sys; print("out"); print("err", file=sys.stderr)\')\n'
+            "await writer\n"
+            "reader = await writer.pipe('cat')\n"
+            "reader.tail()"
+        )
+        assert done["value"] == "'out\\n'"
+
+
+def test_stderr_alone_is_captured_and_drained() -> None:
+    with RunKernel() as case:
+        done = case.cell(
+            "import sys\n"
+            "job = await run(sys.executable, '-c', "
+            "'import sys; print(\"only err\", file=sys.stderr)')\n"
+            "(job.exit_code, job.tail().strip())"
+        )
+        assert done["value"] == "(0, 'only err')"
+
+
+def test_large_stderr_neither_blocks_nor_enters_the_pipe() -> None:
+    with RunKernel() as case:
+        done = case.cell(
+            "import sys\n"
+            "writer = run(sys.executable, '-c', "
+            '\'import sys; sys.stderr.write("e" * 2000000); print("done")\')\n'
+            "reader = await writer.pipe('cat')\n"
+            "(reader.tail(), writer.exit_code, len(writer.tail()))"
+        )
+        assert done["value"] == "('done\\n', 0, 4000)"

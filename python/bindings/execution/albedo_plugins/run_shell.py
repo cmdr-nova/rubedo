@@ -149,9 +149,13 @@ def translate(script: str) -> str | None:
     `job = run('go', 'test', './...', cwd='cli')`, `await job`, then
     `job.tail(lines=5)`, and each other `|` is a .pipe(...)."""
     plain = _unquoted(script)
-    for match in re.finditer(r"2>&1", plain):  # stderr joins stdout anyway
-        script = script[: match.start()] + "    " + script[match.end() :]
-    plain = plain.replace("2>&1", "    ")
+    if "2>&1" in plain:
+        if "|" in plain:
+            return None  # a shell pipes the merged stream; .pipe() carries stdout only
+        # the job's output joins stderr to stdout anyway
+        for match in re.finditer(r"2>&1", plain):
+            script = script[: match.start()] + "    " + script[match.end() :]
+        plain = plain.replace("2>&1", "    ")
     if (
         re.search(r"[$`*?<>(){}&]|(?:^|\s)~", plain.replace("&&", "  "))
         or "||" in plain

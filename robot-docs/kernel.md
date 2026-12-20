@@ -409,8 +409,10 @@ stream that saved file into another job, start with
 `run("cat", "--", saved_path).pipe(...)` locally or `rem.run` on the remote
 host.
 
-Piping jobs with `run(...).pipe(...)` or `stdin=job` leaves `await job`,
-`job.exit_code`, and `await job.text(check=True)` scoped to the last stage. Use
+Piping jobs with `run(...).pipe(...)` or `stdin=job` carries the upstream job's
+stdout only, as a shell `|` does; each job's own output still joins stderr to
+stdout. Piping leaves `await job`, `job.exit_code`, and
+`await job.text(check=True)` scoped to the last stage. Use
 `await job.stage_outcomes()` on the final handle to wait for every stage and get
 a list from the first producer to the last reader. Each entry contains `id`,
 `command`, `exit_code` (`None` if unavailable), and `timed_out`. The summary
