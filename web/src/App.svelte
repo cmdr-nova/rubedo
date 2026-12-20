@@ -1384,9 +1384,10 @@
           icon={prefs.sidebarRight ? 'panel-right' : 'panel-left'}
           label={railOpen ? 'Hide sessions' : 'Show sessions'}
           title="{railOpen ? 'Hide' : 'Show'} sessions ([)"
+          aria-keyshortcuts="["
           onclick={() => setRailOpen(!railOpen)}
         >
-          <kbd>[</kbd>
+          <kbd class="bracket">[</kbd>
         </Button>
         <span class="brand">
           <span class="spark" aria-hidden="true">✦</span>
@@ -1717,6 +1718,10 @@
     align-items: center;
     gap: var(--space-3);
     padding: 0 var(--space-6) 0 var(--space-4);
+  }
+  /* lift the bracket glyph, whose ink sits low in the em box */
+  .start :global(kbd.bracket) {
+    padding-bottom: 8px;
   }
   .brand {
     font-size: calc(var(--type-lg) * var(--ui-scale));
