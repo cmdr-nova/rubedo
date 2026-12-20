@@ -11,9 +11,9 @@ shared by CLI, web clients, and the Python kernel.
 
 `CommandPlugin` declares `/model`, `/reload`, `/context`, `/compact`, `/shake`,
 `/compact-at`, `/raise-cap`, `/effort`, `/fast`, `/live-output` (user only),
-`/rename`, `/retitle` (user only), and `/accounts`. [`client.gleam`](src/albedo_ext_commands/client.gleam)
-maps client commands to typed HTTP operations rather than arbitrary
-command-execution routes:
+`/rename`, `/retitle` (user only), and `/accounts`.
+[`client.gleam`](src/albedo_ext_commands/client.gleam) maps client commands to
+typed HTTP operations rather than arbitrary command-execution routes:
 
 - `putCompaction` binds a client-owned `action_id` so clients can recover
   uncertain 202 admissions and await domain completion.

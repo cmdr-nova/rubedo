@@ -189,7 +189,7 @@ pub type State(message) {
     /// The session's own live output mode, or None to follow the home's
     /// default (`live_output.effective`).
     live_output: Option(live_output.Mode),
-    /// How fast the reply streaming now arrives, which sets how long its
+    /// How fast the block streaming now arrives, which sets how long its
     /// deltas are held and whether they are published at all.
     output_pace: output_pace.Pace,
     /// Text and thinking deltas held for the end of the frame, newest first,
@@ -227,7 +227,7 @@ pub fn write_then(
 /// Streaming clients are woken as each event is published. A text or thinking
 /// delta after a quiet interval goes out at once; later ones wait for the
 /// interval to end and go out merged. The interval is a frame, or a second
-/// for a reply too fast to read or one not published (`output_pace`). Every
+/// for a block too fast to read or one not published (`output_pace`). Every
 /// other event publishes the waiting deltas first, so the stream keeps its
 /// order.
 pub fn emit(state: State(message), event: view.Event) -> State(message) {
