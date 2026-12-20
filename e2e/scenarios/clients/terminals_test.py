@@ -81,11 +81,13 @@ def test_terminal_session_io_and_lifecycle() -> None:
         ws.send_bytes(b"stty size\r\n")
         assert b"30 100" in _read_output_until(ws, b"30 100")
 
-        # 4. Test signal (SIGINT stops running cat)
-        ws.send_bytes(b"sh -c 'printf \"%s_%s\\n\" CAT READY; exec cat'\r\n")
+        # 4. Wait for the shell to reclaim the terminal after SIGINT. Split
+        # the prompt so the echoed command cannot satisfy the wait.
+        ws.send_bytes(
+            b"PS1='AFTER_'SIGINT; sh -c 'printf \"%s_%s\\n\" CAT READY; exec cat'\r"
+        )
         assert b"CAT_READY" in _read_output_until(ws, b"CAT_READY")
         ws.send_text(type="signal", signal="SIGINT")
-        ws.send_bytes(b"printf 'AFTER_%s\\n' SIGINT\r\n")
         assert b"AFTER_SIGINT" in _read_output_until(ws, b"AFTER_SIGINT")
         ws.close()
 
