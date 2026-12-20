@@ -314,8 +314,12 @@ A wire requests a compressed request body with
 The client compresses it once before taking a connection and adds the matching
 `content-encoding`, so a pooled retry resends the same bytes. Only endpoints
 known to accept compression enable it (Codex backend and OpenAI Responses use
-zstd, and Claude Messages uses gzip). A body carrying a deferred part such as a
-stored image stays uncompressed so payloads do not buffer together in memory.
+zstd, while Claude Messages and Responses on Fireworks'
+`https://api.fireworks.ai/inference/v1` use gzip, since Fireworks refuses zstd).
+A profile that sets its own `content-encoding` header sends Fireworks a plain
+body. The streaming client follows no redirects, so a compressed body only
+reaches the endpoint it was chosen for. A body carrying a deferred part such as
+a stored image stays uncompressed so payloads do not buffer together in memory.
 
 The coordinator owns the attempt processes, their cleanup, socket handoff, and
 connection selection policy. Each attempt dials, upgrades to TLS, and checks an
