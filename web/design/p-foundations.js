@@ -481,7 +481,7 @@ export default [
     </div></div>
     <h2>the ring</h2>
     <p>one ring for everything: 2px of <code>--focus</code>, 2px away from the part, shown only for keyboard focus. <code>--focus</code> is solved to 3:1 against the ground, the surface and a field, so it shows on all of them. fields keep it 1px close, and rows inside menus draw it inside their own corners.</p>
-    <div class="stage"><button class="btn" style="outline:var(--ring); outline-offset:2px">a button</button><input class="input" style="width:160px; box-shadow:inset 0 0 0 1px var(--focus); outline:var(--ring); outline-offset:1px" value="a field" aria-label="example field"><div class="pane" style="position:static" role="presentation"><div class="item" style="background:var(--hover); outline:2px solid var(--focus); outline-offset:-2px">${icon('pencil')}<span class="body"><span class="title">a row</span></span></div></div></div>`,
+    <div class="stage"><button class="btn" style="outline:var(--ring); outline-offset:2px">a button</button><input class="input" style="width:160px; box-shadow:none; outline:var(--ring); outline-offset:1px" value="a field" aria-label="example field"><div class="pane" style="position:static" role="presentation"><div class="item" style="background:var(--hover); outline:2px solid var(--focus); outline-offset:-2px">${icon('pencil')}<span class="body"><span class="title">a row</span></span></div></div></div>`,
   },
   {
     group: 'foundations',

@@ -50,7 +50,7 @@
     }
   }
   .input-group:focus-within {
-    box-shadow: inset 0 0 0 1px var(--focus);
+    box-shadow: none;
     outline: var(--ring);
     outline-offset: 1px;
   }

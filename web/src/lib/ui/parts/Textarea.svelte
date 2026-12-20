@@ -75,7 +75,7 @@
     }
   }
   .textarea:focus-visible {
-    box-shadow: inset 0 0 0 1px var(--focus);
+    box-shadow: none;
     outline-offset: 1px;
   }
   .textarea[aria-invalid='true'] {
