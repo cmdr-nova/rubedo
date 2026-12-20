@@ -86,6 +86,7 @@ const Story = await component('ui/parts/Story.svelte');
 const CalendarHeatmap = await component('ui/parts/CalendarHeatmap.svelte');
 const BarList = await component('ui/parts/BarList.svelte');
 const CountUp = await component('ui/parts/CountUp.svelte');
+const ProgressBar = await component('ui/parts/ProgressBar.svelte');
 const Toast = await component('ui/parts/Toast.svelte');
 const Punchcard = await component('ui/parts/Punchcard.svelte');
 const ShareCard = await component('ui/parts/ShareCard.svelte');
@@ -290,6 +291,20 @@ test('a count up gives screen readers its final figure and hides the counting', 
   const html = render(CountUp, { props: { value: 1234 } }).body;
   assert.match(html, /<span aria-hidden="true">1,234<\/span>/);
   assert.match(html, /<span class="sr-only[^"]*">1,234<\/span>/);
+});
+
+test('a progress bar names itself and has a value only once it has a total', () => {
+  const known = render(ProgressBar, {
+    props: { value: 0.634, label: 'gathering 2026', valuetext: '63%' },
+  }).body;
+  assert.match(known, /role="progressbar"/);
+  assert.match(known, /aria-label="gathering 2026"/);
+  assert.match(known, /aria-valuenow="63"/);
+  assert.match(known, /aria-valuetext="63%"/);
+  const unknown = render(ProgressBar, {
+    props: { value: null, label: 'getting started' },
+  }).body;
+  assert.doesNotMatch(unknown, /aria-valuenow/);
 });
 
 test('a toast is a status, a failure an alert, and its close button is named', () => {

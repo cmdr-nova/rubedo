@@ -10,6 +10,8 @@ import ConfettiDemo from './live/ConfettiDemo.svelte';
 import ConfettiDemoSource from './live/ConfettiDemo.svelte?raw';
 import CountUpDemo from './live/CountUpDemo.svelte';
 import CountUpDemoSource from './live/CountUpDemo.svelte?raw';
+import ProgressBarDemo from './live/ProgressBarDemo.svelte';
+import ProgressBarDemoSource from './live/ProgressBarDemo.svelte?raw';
 import PunchcardDemo from './live/PunchcardDemo.svelte';
 import PunchcardDemoSource from './live/PunchcardDemo.svelte?raw';
 import StatTileDemo from './live/StatTileDemo.svelte';
@@ -584,6 +586,25 @@ export default [
     tokens: ['--ease-out'],
     live: { demo: CountUpDemo },
     code: [['CountUpDemo.svelte', CountUpDemoSource]],
+  },
+  {
+    group: ST,
+    id: 'progress-bar',
+    title: 'progress bar',
+    lede: 'how far something long has got: a fill along a thin track, or a sliding stripe before there is a total.',
+    demo: live('demo'),
+    do: [
+      'say what is happening in words beside it; the bar only says how far',
+      'pass null until the total is known, rather than a guess',
+    ],
+    dont: ['use it for a share of a limit; that is a meter'],
+    a11y: [
+      'a <code>progressbar</code> named by <code>label</code>, with its percent, or <code>valuetext</code> when given; no value while the total is unknown',
+      'with reduced motion the fill jumps instead of easing and the stripe stands still across the track',
+    ],
+    tokens: ['--field', '--accent', '--edge', '--r-full'],
+    live: { demo: ProgressBarDemo },
+    code: [['ProgressBarDemo.svelte', ProgressBarDemoSource]],
   },
   {
     group: ST,

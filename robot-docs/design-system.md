@@ -92,7 +92,9 @@ Compose screens from the parts in [`ui/parts`](../web/src/lib/ui/parts):
   [`BarList`](../web/src/lib/ui/parts/BarList.svelte),
   [`CalendarHeatmap`](../web/src/lib/ui/parts/CalendarHeatmap.svelte),
   [`Punchcard`](../web/src/lib/ui/parts/Punchcard.svelte) and
-  [`HourBars`](../web/src/lib/ui/parts/HourBars.svelte).
+  [`HourBars`](../web/src/lib/ui/parts/HourBars.svelte), and
+  [`ProgressBar`](../web/src/lib/ui/parts/ProgressBar.svelte) for how far
+  something long has got.
 - For a story: [`Story`](../web/src/lib/ui/parts/Story.svelte) with
   [`StoryCard`](../web/src/lib/ui/parts/StoryCard.svelte),
   [`CountUp`](../web/src/lib/ui/parts/CountUp.svelte) and
