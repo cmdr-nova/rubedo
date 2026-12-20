@@ -5,7 +5,7 @@ import {
   type SessionConfigurationResource,
 } from '../api';
 import { sessions } from '../sessions/sessions.svelte';
-import type { LiveOutput } from '../settings/live-output';
+import type { LiveOutput } from '../settings/ui-settings.svelte';
 
 export type SessionLiveOutputState = {
   /** The configuration validator this choice was read or saved with. */

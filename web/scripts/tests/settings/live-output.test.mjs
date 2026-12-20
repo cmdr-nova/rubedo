@@ -53,19 +53,15 @@ const apiURL = moduleURL(`
   }
 `);
 const api = await import(apiURL);
-const liveURL = moduleURL(await strip('settings/live-output.ts'));
-const live = await import(liveURL);
-const { uiSettings } = await import(
+const live = await import(
   moduleURL(
     resolveImports(
       await compile('settings/ui-settings.svelte.ts'),
-      new Map([
-        ['../api', apiURL],
-        ['./live-output', liveURL],
-      ]),
+      new Map([['../api', apiURL]]),
     ),
   )
 );
+const { uiSettings } = live;
 globalThis.__applied = [];
 const { sessionLiveOutput } = await import(
   moduleURL(

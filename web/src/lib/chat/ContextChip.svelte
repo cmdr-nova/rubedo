@@ -39,11 +39,11 @@
   import InputGroup from '../ui/parts/InputGroup.svelte';
   import { shownModelFor } from '../sessions/model-choice-state.svelte';
   import { sessionLiveOutput } from './live-output.svelte';
-  import { uiSettings } from '../settings/ui-settings.svelte';
   import {
     sessionLiveOutputChoices,
+    uiSettings,
     type LiveOutput,
-  } from '../settings/live-output';
+  } from '../settings/ui-settings.svelte';
 
   // Per-session compaction queue shared across docked and undocked context chips,
   // so changes made while the session is busy apply as soon as the turn finishes.

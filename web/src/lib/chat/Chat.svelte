@@ -106,8 +106,7 @@
   } from './attachments';
   import { fullStamp, stamp } from '../ui/format';
   import LiveFace from '../LiveFace.svelte';
-  import { uiSettings } from '../settings/ui-settings.svelte';
-  import { liveOutputAnswer } from '../settings/live-output';
+  import { liveOutputAnswer, uiSettings } from '../settings/ui-settings.svelte';
   import { prefs } from '../ui/prefs.svelte';
   import { overlayScrollbars } from '../ui/scrollbars';
   import { face, formatElapsed } from '../transcript/moods';

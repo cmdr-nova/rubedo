@@ -35,8 +35,11 @@
     type Family,
     type FontCategory,
   } from '../ui/foundation/font-library.svelte';
-  import { uiSettings } from './ui-settings.svelte';
-  import { LIVE_OUTPUTS, type LiveOutput } from './live-output';
+  import {
+    LIVE_OUTPUTS,
+    uiSettings,
+    type LiveOutput,
+  } from './ui-settings.svelte';
   let draftName = $state<string | null>(null);
   let editETag = '';
   async function saveName() {
