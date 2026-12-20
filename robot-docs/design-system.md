@@ -86,6 +86,17 @@ Compose screens from the parts in [`ui/parts`](../web/src/lib/ui/parts):
 - [`Badge`](../web/src/lib/ui/parts/Badge.svelte) for a count, a state or a tag,
   and [`Icon`](../web/src/lib/ui/foundation/Icon.svelte) for the hand-drawn
   icons.
+- [`Toast`](../web/src/lib/ui/parts/Toast.svelte) for news that does not need
+  you, with one action and a close button.
+- For numbers: [`StatTile`](../web/src/lib/ui/parts/StatTile.svelte),
+  [`BarList`](../web/src/lib/ui/parts/BarList.svelte),
+  [`CalendarHeatmap`](../web/src/lib/ui/parts/CalendarHeatmap.svelte),
+  [`Punchcard`](../web/src/lib/ui/parts/Punchcard.svelte) and
+  [`HourBars`](../web/src/lib/ui/parts/HourBars.svelte).
+- For a story: [`Story`](../web/src/lib/ui/parts/Story.svelte) with
+  [`StoryCard`](../web/src/lib/ui/parts/StoryCard.svelte),
+  [`CountUp`](../web/src/lib/ui/parts/CountUp.svelte) and
+  [`Confetti`](../web/src/lib/ui/parts/Confetti.svelte).
 
 ## Draw icons
 
@@ -178,7 +189,7 @@ roles.
 - Motion: `--dur-quick` 100ms for feedback, `--dur-base` 160ms for what opens
   and `--dur-slow` 240ms for what takes the screen, with `--ease-out`,
   `--ease-in-out` and `--ease-drawer`.
-- Type: the eight sizes and three weights in
+- Type: the eight sizes, the one display size and three weights in
   [Text sizes and weights](web.md#text-sizes-and-weights).
 
 ## Elevation

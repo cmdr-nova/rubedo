@@ -3,6 +3,8 @@ import { $, $$, toast, openDialog, closeDialog, rove } from './components.js';
 import DialogDemo from './live/DialogDemo.svelte';
 import DialogDemoSource from './live/DialogDemo.svelte?raw';
 import AlertDialogDemo from './live/AlertDialogDemo.svelte';
+import ToastDemo from './live/ToastDemo.svelte';
+import ToastDemoSource from './live/ToastDemo.svelte?raw';
 import AlertDialogDemoSource from './live/AlertDialogDemo.svelte?raw';
 import RailScene from './live/RailScene.svelte';
 import RailSceneSource from './live/RailScene.svelte?raw';
@@ -307,32 +309,7 @@ ${sessionMenu('cm1')}`,
     id: 'toast',
     title: 'toast',
     lede: 'news that does not need you: it says what happened and goes, unless you are reading it.',
-    demo: `
-<button class="btn" id="t1">${i('copy')}copy a link</button>
-<button class="btn" id="t2">${i('archive')}archive, with undo</button>
-<button class="btn" id="t3">${i('circle-alert')}a failure</button>`,
-    after(el) {
-      $('#t1', el).addEventListener('click', () =>
-        toast({ title: 'link copied', tone: 'success' }),
-      );
-      $('#t2', el).addEventListener('click', () =>
-        toast({
-          title: 'archived design system',
-          icon: 'archive',
-          action: {
-            label: 'undo',
-            run: () => toast({ title: 'brought it back', tone: 'success' }),
-          },
-        }),
-      );
-      $('#t3', el).addEventListener('click', () =>
-        toast({
-          title: 'could not reach valefar',
-          desc: 'the daemon did not answer in 10 seconds. it will retry.',
-          tone: 'danger',
-        }),
-      );
-    },
+    demo: live('demo'),
     do: [
       'confirm something that happened away from where you looked',
       'offer undo instead of asking first',
@@ -341,16 +318,14 @@ ${sessionMenu('cm1')}`,
       'report an error that needs a decision; put it where the work is',
       'stack more than three',
     ],
-    keys: [
-      ['Tab', 'reaches its buttons'],
-      ['swipe right', 'dismisses'],
-    ],
+    keys: [['Tab', 'reaches its action and its close button']],
     a11y: [
       'a status live region; failures are alerts',
-      'the timer pauses on hover, on focus and while the tab is hidden',
+      'the timer pauses on hover and on focus; one without a timer stays until closed',
     ],
     tokens: ['--raised', '--float', '--ease-out'],
-    source: false,
+    live: { demo: ToastDemo },
+    code: [['ToastDemo.svelte', ToastDemoSource]],
   },
 
   {

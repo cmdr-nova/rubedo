@@ -3,6 +3,7 @@ import foundations from './p-foundations.js';
 import partsA from './p-parts-a.js';
 import partsB from './p-parts-b.js';
 import partsC from './p-parts-c.js';
+import partsD from './p-parts-d.js';
 import conversation from './p-conversation.js';
 import flows from './p-flows.js';
 
@@ -15,6 +16,7 @@ export const groups = [
   { id: 'navigation', title: 'navigation', icon: 'compass' },
   { id: 'content', title: 'content', icon: 'layout-panel-top' },
   { id: 'status', title: 'status', icon: 'loader' },
+  { id: 'stats', title: 'stats & stories', icon: 'bar-chart' },
   { id: 'conversation', title: 'conversation', icon: 'message-circle' },
   { id: 'flows', title: 'flows', icon: 'workflow' },
 ];
@@ -24,6 +26,7 @@ export const pages = [
   ...partsA,
   ...partsB,
   ...partsC,
+  ...partsD,
   ...conversation,
   ...flows,
 ];

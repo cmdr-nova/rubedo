@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 import { compile } from 'svelte/compiler';
+import { createRawSnippet } from 'svelte';
 import { render } from 'svelte/server';
 
 const moduleURL = (code) =>
@@ -81,6 +82,12 @@ const QuestionDock = await component('chat/QuestionDock.svelte');
 const LiveFace = await component('LiveFace.svelte');
 const SearchCard = await component('SearchCard.svelte');
 const ToolStep = await component('chat/ToolStep.svelte');
+const Story = await component('ui/parts/Story.svelte');
+const CalendarHeatmap = await component('ui/parts/CalendarHeatmap.svelte');
+const BarList = await component('ui/parts/BarList.svelte');
+const CountUp = await component('ui/parts/CountUp.svelte');
+const Toast = await component('ui/parts/Toast.svelte');
+const Punchcard = await component('ui/parts/Punchcard.svelte');
 
 const set = {
   id: 'set',
@@ -206,4 +213,92 @@ test('a search card field is a combobox over its listbox', () => {
   assert.match(field, /aria-controls="list"/);
   assert.match(field, /aria-activedescendant="list-0"/);
   assert.match(html, /id="list" role="listbox"/);
+});
+
+test('a story is a named region with a pause button, its card a group that says where it is', () => {
+  const card = createRawSnippet((at) => ({
+    render: () => `<p>card ${at()}</p>`,
+  }));
+  const html = render(Story, {
+    props: { count: 3, index: 1, seconds: () => 6, label: 'wrapped', card },
+  }).body;
+  assert.match(
+    html,
+    /<section[^>]* aria-roledescription="story" aria-label="wrapped" tabindex="0"/,
+  );
+  assert.match(html, /<button[^>]* aria-label="pause"/);
+  assert.match(
+    html,
+    /role="group" aria-roledescription="card" aria-label="2 of 3" aria-live="polite"/,
+  );
+  assert.match(html, /<div class="bars[^"]*" aria-hidden="true">/);
+});
+
+test('a calendar heatmap is a named group with one day in the tab order, each named in words', () => {
+  const html = render(CalendarHeatmap, {
+    props: {
+      days: [
+        { date: '2026-11-04', value: 3 },
+        { date: '2026-11-05', value: 9 },
+      ],
+      from: '2026-11-02',
+      to: '2026-11-08',
+      label: 'turns per day',
+      describe: (date, value) => `${date}: ${value} turns`,
+    },
+  }).body;
+  assert.match(html, /role="group" aria-label="turns per day"/);
+  const days = html.match(/<button[^>]*>/g) ?? [];
+  assert.equal(days.length, 7);
+  assert.equal(days.filter((tag) => /tabindex="0"/.test(tag)).length, 1);
+  assert.match(
+    html,
+    /<button[^>]* aria-label="2026-11-05: 9 turns" tabindex="0"/,
+  );
+  assert.match(html, /<p class="sr-only[^"]*" aria-live="polite">/);
+});
+
+test('a bar list is a named ordered list whose bars are not read', () => {
+  const html = render(BarList, {
+    props: {
+      label: 'models by calls',
+      items: [
+        { key: 'a', label: 'opus', value: 9 },
+        { key: 'b', label: 'sonnet', value: 3 },
+      ],
+    },
+  }).body;
+  assert.match(html, /<ol class="bar-list[^"]*" aria-label="models by calls"/);
+  assert.equal(
+    (html.match(/class="track[^"]*" aria-hidden="true"/g) ?? []).length,
+    2,
+  );
+});
+
+test('pictures of the hours are images named by their finding', () => {
+  const html = render(Punchcard, {
+    props: {
+      rows: Array.from({ length: 7 }, () => Array(24).fill(1)),
+      label: 'busiest on wednesdays',
+    },
+  }).body;
+  assert.match(html, /role="img" aria-label="busiest on wednesdays"/);
+});
+
+test('a count up gives screen readers its final figure and hides the counting', () => {
+  const html = render(CountUp, { props: { value: 1234 } }).body;
+  assert.match(html, /<span aria-hidden="true">1,234<\/span>/);
+  assert.match(html, /<span class="sr-only[^"]*">1,234<\/span>/);
+});
+
+test('a toast is a status, a failure an alert, and its close button is named', () => {
+  const ok = render(Toast, {
+    props: { title: 'ready', ondismiss: () => {} },
+  }).body;
+  assert.match(ok, /role="status"/);
+  assert.match(ok, /<button[^>]* aria-label="dismiss"/);
+  const bad = render(Toast, {
+    props: { title: 'failed', tone: 'danger', ondismiss: () => {} },
+  }).body;
+  assert.match(bad, /role="alert"/);
 });

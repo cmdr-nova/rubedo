@@ -29,6 +29,7 @@
   --z-pane: 50;
   --z-docking: 60;
   --z-palette: 100;
+  --z-toast: 110;
   --z-top-edge: 1000;
 }
 
@@ -190,6 +191,8 @@
   --type-xl: 16px;
   --type-2xl: 20px;
   --type-3xl: 24px;
+  /* The yearly recap's headline figures, and nothing else: one more instance, made only while it shows. */
+  --type-display: 48px;
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-strong: 600;
