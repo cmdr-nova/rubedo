@@ -193,7 +193,11 @@ func configContext(setting daemon.ExtensionSetting) string {
 // configRule says what the setting accepts, as the end of a sentence.
 func configRule(setting daemon.ExtensionSetting) string {
 	if setting.Kind == daemon.SettingChoices {
-		return "a choice per row: " + strings.Join(setting.Options, ", ") + ", or a name from " + setting.OptionsFrom
+		rule := "a choice per row: " + strings.Join(setting.Options, ", ")
+		if setting.OptionsFrom != "" {
+			rule += ", or a name from " + setting.OptionsFrom
+		}
+		return rule
 	}
 	if setting.Kind == daemon.SettingMap {
 		return fmt.Sprintf("up to %d names, each with a value", daemon.SettingMapEntries)

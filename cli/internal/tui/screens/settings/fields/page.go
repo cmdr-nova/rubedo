@@ -110,9 +110,13 @@ type OpenMsg struct{}
 // fields draws as, so its problem is visible without enter.
 const (
 	chatDisplaySection = "/settings/ui"
-	configNoFields     = "no settings"
-	configTagWidth     = 24
-	configAddEntry     = "add an entry"
+	liveOutputKey      = "live_output"
+	// liveOutputRow is the one row of the live output field: what sessions
+	// without their own choice follow.
+	liveOutputRow  = "sessions"
+	configNoFields = "no settings"
+	configTagWidth = 24
+	configAddEntry = "add an entry"
 )
 
 // configCategories are the headings /config groups sections under, in the
@@ -402,9 +406,13 @@ func (m *Model) pick(place configPlace, by int) (Model, tea.Cmd) {
 	return m.save(place.section.Name, place.setting.Key, configObject(picks))
 }
 
-// configOptions are what a choices row cycles through, unset first.
+// configOptions are what a choices row cycles through, unset first when the
+// row says what unset means; a row that does not always holds a pick.
 func configOptions(place configPlace) []string {
-	options := append([]string{""}, place.setting.Options...)
+	options := slices.Clone(place.setting.Options)
+	if place.unset != "" {
+		options = append([]string{""}, options...)
+	}
 	if i := slices.IndexFunc(place.section.Fields, func(field daemon.ExtensionSetting) bool { return field.Key == place.setting.OptionsFrom }); i >= 0 {
 		options = append(options, slices.Sorted(maps.Keys(place.section.Fields[i].Saved.Map))...)
 	}
@@ -424,14 +432,12 @@ func (m *Model) save(section, key string, value json.RawMessage) (Model, tea.Cmd
 		})
 		return *m, func() tea.Msg {
 			if section == chatDisplaySection {
-				var name string
-				if len(value) > 0 {
-					if err := json.Unmarshal(value, &name); err != nil {
-						return configSavedMsg{Err: err, Gen: gen}
-					}
+				patch, err := chatDisplayPatch(key, value)
+				if err != nil {
+					return configSavedMsg{Err: err, Gen: gen}
 				}
-				name = strings.TrimSpace(name)
-				saved, err := daemon.PatchUI(context.Background(), conn, daemon.UIPreferencesPatch{AssistantName: &name, ETag: uiETag})
+				patch.ETag = uiETag
+				saved, err := daemon.PatchUI(context.Background(), conn, patch)
 				return configSavedMsg{Settings: daemon.ExtensionSettings{Sections: sections, ETag: etag}, UI: &saved, Err: err, Gen: gen}
 			}
 			saved, err := saveTerminalPref(key, value)
@@ -477,6 +483,10 @@ func (m *Model) chatDisplaySection() daemon.ExtensionSettingsSection {
 	if m.UI.AssistantName != "" {
 		name.Text = &m.UI.AssistantName
 	}
+	modes := make([]string, 0, len(daemon.LiveOutputModes))
+	for _, mode := range daemon.LiveOutputModes {
+		modes = append(modes, mode.Mode)
+	}
 	return daemon.ExtensionSettingsSection{
 		Name:     chatDisplaySection,
 		Category: "chat_display",
@@ -487,8 +497,40 @@ func (m *Model) chatDisplaySection() daemon.ExtensionSettingsSection {
 			Description: "Sender label shared by all chats. Press ctrl+x to restore albedo.",
 			Kind:        daemon.SettingText,
 			Saved:       name,
+		}, {
+			Key:         liveOutputKey,
+			Label:       "live output",
+			Description: "How replies reach clients while they stream, unless a session chose its own with /live-output.",
+			Kind:        daemon.SettingChoices,
+			Rows:        []protocol.DeclaredSettingRow{{Name: liveOutputRow}},
+			Options:     modes,
+			Default:     daemon.SettingValue{Map: map[string]string{liveOutputRow: daemon.DefaultLiveOutput}},
+			Saved:       daemon.SettingValue{Map: map[string]string{liveOutputRow: cmp.Or(m.UI.LiveOutput, daemon.DefaultLiveOutput)}},
 		}},
 	}
+}
+
+// chatDisplayPatch is the ui settings change one chat display value makes; a
+// nil value restores the field's default.
+func chatDisplayPatch(key string, value json.RawMessage) (daemon.UIPreferencesPatch, error) {
+	if key == liveOutputKey {
+		var picks map[string]string
+		if len(value) > 0 {
+			if err := json.Unmarshal(value, &picks); err != nil {
+				return daemon.UIPreferencesPatch{}, err
+			}
+		}
+		mode := cmp.Or(picks[liveOutputRow], daemon.DefaultLiveOutput)
+		return daemon.UIPreferencesPatch{LiveOutput: &mode}, nil
+	}
+	var name string
+	if len(value) > 0 {
+		if err := json.Unmarshal(value, &name); err != nil {
+			return daemon.UIPreferencesPatch{}, err
+		}
+	}
+	name = strings.TrimSpace(name)
+	return daemon.UIPreferencesPatch{AssistantName: &name}, nil
 }
 
 func (m *Model) paneLeadingRows() []widgets.ListRow {
@@ -608,12 +650,25 @@ func (m *Model) placeEntry(place configPlace) widgets.ListRow {
 		if pick == "" {
 			style, pick = chrome.DefaultStyles.Muted, place.unset
 		}
-		entry.Name = "  " + place.entry
+		entry.Name, entry.Desc = "  "+place.entry, choiceNote(place, pick)
 		entry.Tag, entry.SelTag = style.Render(pick), style.Render("‹ "+pick+" ›")
 	case !place.inline():
 		entry.Tag = configTag(setting)
 	}
 	return entry
+}
+
+// choiceNote is what a pick does, for the picks that say: the live output
+// modes.
+func choiceNote(place configPlace, pick string) string {
+	if place.section.Name != chatDisplaySection || place.setting.Key != liveOutputKey {
+		return ""
+	}
+	i := slices.IndexFunc(daemon.LiveOutputModes, func(mode daemon.LiveOutputMode) bool { return mode.Mode == pick })
+	if i < 0 {
+		return ""
+	}
+	return daemon.LiveOutputModes[i].Note
 }
 
 // sectionEntry stands in for a declared section that has no fields, so a
@@ -664,7 +719,19 @@ func (m *Model) settingDetails(section daemon.ExtensionSettingsSection, setting 
 	lines = append(lines, widgets.FactRows("key", setting.Key, width)...)
 	lines = append(lines, widgets.FactRows("range", configRule(setting), width)...)
 	lines = append(lines, widgets.FactRows("default", configDefault(setting), width)...)
-	return append(lines, widgets.FactRows("saved", configSaved(setting), width)...)
+	lines = append(lines, widgets.FactRows("saved", configSaved(setting), width)...)
+	return append(lines, choiceFacts(configPlace{section: section, setting: setting}, width)...)
+}
+
+// choiceFacts are a fact per option that says what it does.
+func choiceFacts(place configPlace, width int) []string {
+	var lines []string
+	for _, option := range place.setting.Options {
+		if note := choiceNote(place, option); note != "" {
+			lines = append(lines, widgets.FactRows(option, note, width)...)
+		}
+	}
+	return lines
 }
 
 // entryDetails is the pane for a map entry, the row that adds one, or a
@@ -685,8 +752,14 @@ func (m *Model) entryDetails(place configPlace, width int) []string {
 		value = "unset"
 	}
 	lines = append(lines, widgets.FactRows("pick", value, width)...)
-	lines = append(lines, widgets.FactRows("if unset", place.unset, width)...)
-	return append(lines, widgets.FactRows("options", strings.Join(configOptions(place)[1:], ", "), width)...)
+	if place.unset != "" {
+		lines = append(lines, widgets.FactRows("if unset", place.unset, width)...)
+	}
+	if facts := choiceFacts(place, width); len(facts) > 0 {
+		return append(lines, facts...)
+	}
+	options := slices.DeleteFunc(configOptions(place), func(option string) bool { return option == "" })
+	return append(lines, widgets.FactRows("options", strings.Join(options, ", "), width)...)
 }
 
 func (m *Model) sectionDetails(section daemon.ExtensionSettingsSection, width int) []string {

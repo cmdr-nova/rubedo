@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"albedo/cli/internal/terminalclient/chrome"
+	"albedo/cli/internal/tui/screens/settings"
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
@@ -151,10 +152,14 @@ func init() {
 			return m.View()
 		}},
 		tuishots.State{Name: "form-refused", View: refused("rolling percentages must satisfy 0 < tailPercent < triggerPercent < 100", down, enter)},
-		tuishots.State{Name: "terminal", View: configShot(nil, downs(34)...)},
-		tuishots.State{Name: "terminal-saving", View: configShot(nil, downs(34, right)...)},
-		tuishots.State{Name: "terminal-pretty", View: withNames(NamesPretty, configShot(nil, downs(34)...))},
-		tuishots.State{Name: "terminal-session-filter", View: configShot(nil, downs(36)...)},
+		tuishots.State{Name: "terminal", View: configShot(nil, downs(36)...)},
+		tuishots.State{Name: "terminal-saving", View: configShot(nil, downs(36, right)...)},
+		tuishots.State{Name: "terminal-pretty", View: withNames(NamesPretty, configShot(nil, downs(36)...))},
+		tuishots.State{Name: "terminal-session-filter", View: configShot(nil, downs(38)...)},
+		tuishots.State{Name: "chat-display", View: chatDisplayShot("capped")},
+		tuishots.State{Name: "live-output", View: chatDisplayShot("capped", down)},
+		tuishots.State{Name: "live-output-pick", View: chatDisplayShot("off", down, down)},
+		tuishots.State{Name: "live-output-saving", View: chatDisplayShot("capped", down, down, right)},
 	)
 }
 
@@ -182,6 +187,21 @@ func configModel(width, height int, setup func(*Model)) Model {
 func configShot(setup func(*Model), keys ...tea.Msg) func(width, height int) string {
 	return func(width, height int) string {
 		m := configModel(width, height, setup)
+		for _, key := range keys {
+			m, _ = m.Update(key)
+		}
+		return m.View()
+	}
+}
+
+// chatDisplayShot is the chat display page with the live output shared
+// settings hold.
+func chatDisplayShot(liveOutput string, keys ...tea.Msg) func(width, height int) string {
+	return func(width, height int) string {
+		m := ForDestination(nil, settings.ChatDisplay, nil, nil)
+		m.SetSize(width, height)
+		ui := daemon.UIPreferences{AssistantName: "Luna", LiveOutput: liveOutput, ETag: `"ui-a"`}
+		m, _ = m.Update(LoadedMsg{Gen: m.Generation, UI: ui, Settings: daemon.ExtensionSettings{Sections: gallerySections, ETag: `"settings-a"`}})
 		for _, key := range keys {
 			m, _ = m.Update(key)
 		}

@@ -165,7 +165,7 @@ func (m *Index) setDestinations(hasSession bool) {
 		add("connections", Providers, "subscriptions, API keys and account rotation", "Claude", "ChatGPT", "Gemini", "API keys and endpoints")
 		add("agent", ExtensionDirectory, "configure an extension or browse all settings")
 		add("preferences", TerminalDisplay, "appearance and behavior in this terminal", "model names", "session filter")
-		add("preferences", ChatDisplay, "sender labels shared across clients", "assistant name")
+		add("preferences", ChatDisplay, "sender labels and live output shared across clients", "assistant name", "live output", "streaming")
 	}
 	for _, pane := range m.panes {
 		addRow("", "extension/"+pane.Owner, pane.Label, pane.Description, pane.Owner)
