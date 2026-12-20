@@ -1258,6 +1258,7 @@ type (
 	WrappedState        = protocol.WrappedState
 	WrappedKaomoji      = protocol.WrappedKaomoji
 	WrappedKaomojiTally = protocol.WrappedKaomojiTally
+	WrappedProgress     = protocol.WrappedProgress
 )
 
 // The states a year's wrapped can be in.
@@ -1265,6 +1266,13 @@ const (
 	WrappedReady     = "ready"
 	WrappedComputing = "computing"
 	WrappedFailed    = "failed"
+)
+
+// What the daemon is still doing before the numbers are whole: filling the
+// hourly counts from older history, or counting the year's kaomoji.
+const (
+	ProgressGathering = "gathering"
+	ProgressCounting  = "counting"
 )
 
 // StatsDateLayout is how a StatsDay names its day.

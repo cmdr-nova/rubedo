@@ -598,7 +598,8 @@
         "label": "question sets asked",
         "value": 34
       }
-    ]
+    ],
+    "progress": null
   },
   "kaomoji": {
     "total": 4812,
@@ -626,5 +627,6 @@
       }
     ]
   },
-  "failure": null
+  "failure": null,
+  "progress": null
 }

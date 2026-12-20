@@ -127,12 +127,73 @@ func (p *Player) pause() card {
 			faces: []string{"(・_・;)"},
 		}
 	}
-	dots := strings.Repeat(".", (p.clock/6)%4)
-	return card{
-		kicker: "albedo wrapped " + strconv.Itoa(p.year), figure: words("counting up your year" + dots),
-		lines: []string{"i'm reading back through everything we did this year, kaomoji and all. this takes a moment."},
-		faces: []string{"φ(・ω・ )", "φ(・ω・ )ﾉ"},
+	year := strconv.Itoa(p.year)
+	figure := words("gathering your " + year + strings.Repeat(".", (p.clock/6)%4))
+	var skip []string
+	if p.greeting {
+		skip = []string{chrome.DefaultStyles.Faint.Render("esc to skip. i'll tell you when it's ready ♡")}
 	}
+	progress := p.progressNow()
+	if progress == nil {
+		return card{
+			kicker: "albedo wrapped " + year, figure: figure,
+			lines: append([]string{"i'm reading back through everything we did this year, kaomoji and all. this takes a moment."}, skip...),
+			faces: []string{"(˘ω˘)"},
+		}
+	}
+	faces := []string{"(˘ω˘)"}
+	if progress.Phase == daemon.ProgressCounting {
+		faces = []string{"φ(・ω・ )", "φ(・ω・ )ﾉ"}
+	}
+	return card{
+		kicker: "albedo wrapped " + year, figure: figure,
+		lines: []string{progressWords(*progress, year)},
+		visual: func(width, _ int) []string {
+			bar := []string{progressBar(*progress, min(width, 40))}
+			if skip != nil {
+				bar = append(append(bar, ""), wrap(skip[0], width)...)
+			}
+			return bar
+		},
+		faces: faces,
+	}
+}
+
+// progressNow is how far the daemon has got with a year it still counts, or
+// nil when it has not said.
+func (p *Player) progressNow() *daemon.WrappedProgress {
+	if p.state == nil || p.state.Status != daemon.WrappedComputing {
+		return nil
+	}
+	return p.state.Progress
+}
+
+// progressWords is what the daemon is doing, in words.
+func progressWords(progress daemon.WrappedProgress, year string) string {
+	if progress.Phase == daemon.ProgressCounting {
+		return "counting kaomoji in " + year + "'s messages"
+	}
+	return "reading older history for the hourly counts"
+}
+
+// progressShare is how far through its phase the daemon is, 0 to 100.
+func progressShare(progress daemon.WrappedProgress) int {
+	if progress.Total <= 0 {
+		return 0
+	}
+	return int(min(100, max(0, progress.Done*100/progress.Total)))
+}
+
+// progressBar is a bar width cells wide, the share done in the brand ramp,
+// with the share after it.
+func progressBar(progress daemon.WrappedProgress, width int) string {
+	share := progressShare(progress)
+	label := " " + strconv.Itoa(share) + "%"
+	room := max(1, width-len(label))
+	filled := room * share / 100
+	return chrome.GradientText(strings.Repeat("━", filled), true) +
+		chrome.DefaultStyles.Decor.Render(strings.Repeat("─", room-filled)) +
+		chrome.DefaultStyles.Faint.Render(label)
 }
 
 // ViewWithFooter draws the card on screen under the progress line, with
@@ -226,7 +287,14 @@ func (p *Player) footer(render chrome.FooterRenderer, width int) string {
 	case p.Error != "" && !p.playing():
 		return render(width, []chrome.Hint{{Key: "r", Does: "retry"}, closeHint}, "", false)
 	case !p.playing():
-		return render(width, []chrome.Hint{closeHint}, chrome.DefaultStyles.Faint.Render("counting…"), false)
+		if p.greeting {
+			closeHint.Does = "skip"
+		}
+		status := "counting…"
+		if progress := p.progressNow(); progress != nil {
+			status = progress.Phase + " · " + strconv.Itoa(progressShare(*progress)) + "%"
+		}
+		return render(width, []chrome.Hint{closeHint}, chrome.DefaultStyles.Faint.Render(status), false)
 	}
 	var hints []chrome.Hint
 	switch p.at {

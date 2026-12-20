@@ -532,7 +532,13 @@ through `terminalclient.CopyText`, which the footer confirms with `copied ♡`.
 The last card asks about a mascot and links `@albedo.sh` with an OSC 8
 hyperlink, and Enter there opens `/stats`. While the daemon counts a year with
 no snapshot yet, a waiting card shows and the player asks again every two
-seconds. A previous snapshot plays while the daemon counts again.
+seconds. The card names the phase in words
+(`reading older history for the hourly counts`,
+`counting kaomoji in 2026's messages`) over a progress bar from
+`WrappedState.progress`, and it rolls into the story once the year is ready. A
+count that moves is waited for however long it takes; one that stays still for
+five minutes says it is taking longer than usual. A previous snapshot plays
+while the daemon counts again.
 
 The [facts](../cli/internal/tui/screens/inspect/stats/facts.go) give the year a
 chronotype and up to two badges, and the web client follows the same rules. From
@@ -557,15 +563,22 @@ marks out of them. A kaomoji the daemon counted is drawn as one line without
 escapes.
 
 At startup the [workspace](../cli/internal/tui/commands.go) asks `GET /wrapped`
-for the current year. When it is available, unseen and ready, and the client is
-still on the screen it opened, the player opens over it and marks the year seen
-once the first card is up, so no other client offers it again. A year still
-being counted is asked for again every five seconds. Ready within three minutes
-of startup, it still opens if the starting screen is untouched (the same screen,
-an empty draft). Otherwise the chat gets a notice
-(`your 2026 wrapped is ready ✧ /wrapped`) instead of the player. A daemon
-without the `stats` capability is never asked, and the command menu leaves
-`/stats` and `/wrapped` out.
+for the current year. When it is available and unseen, and the client is still
+on the screen it opened with an empty draft, the player opens over it: the story
+when there is a report, even one the daemon is counting again, or the waiting
+card while it counts a year for the first time. The player marks the year seen
+once the first card is up, so no other client offers it again. On the greeting's
+waiting card, Esc skips to the screen underneath, and the workspace goes on
+asking every five seconds and leaves a notice
+(`your 2026 wrapped is ready ✧ /wrapped`) once the year is ready. A year that
+becomes ready after the person has touched the starting screen gets the same
+notice instead of the player. A daemon without the `stats` capability is never
+asked, and the command menu leaves `/stats` and `/wrapped` out.
+
+While `StatsReport.progress` says the daemon is still gathering the hourly
+counts from older history, `/stats` says `still gathering older history · 63%`
+above the tiles and reads the scope on screen again every two seconds until the
+counts are whole.
 
 ## Screens and tests
 

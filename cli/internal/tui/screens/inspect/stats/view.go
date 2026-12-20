@@ -68,10 +68,19 @@ func (m *Model) lines(width int) []string {
 		return note("couldn't read the stats from the daemon")
 	case !ok:
 		return nil
-	case report.Totals.ActiveDays == 0:
+	}
+	if report.Progress == nil && report.Totals.ActiveDays == 0 {
 		return note("nothing to count here yet. talk to me a little and come back (•ᴗ•)")
 	}
-	return dashboard(report, width-1)
+	if report.Progress == nil {
+		return dashboard(report, width-1)
+	}
+	// Totals the daemon is still gathering say so above them.
+	gathering := note("still gathering older history · " + strconv.Itoa(progressShare(*report.Progress)) + "%")
+	if report.Totals.ActiveDays == 0 {
+		return gathering
+	}
+	return append(gathering[1:], append([]string{""}, dashboard(report, width-1)...)...)
 }
 
 // dashboard is every section of a report, one column on a narrow page and two

@@ -1548,9 +1548,9 @@ func (f *wrappedDaemon) asked() []string {
 }
 
 // computingWrapped is the fixture's year while the daemon counts it for the
-// first time: nothing to show yet.
-func computingWrapped() []byte {
-	return []byte(`{"year":2026,"status":"computing","available":true,"seen":false,"seen_at":null,"computed_at":null,"report":null,"kaomoji":null,"failure":null}`)
+// first time: nothing to show yet, phase done of total along.
+func computingWrapped(phase string, done int) []byte {
+	return fmt.Appendf(nil, `{"year":2026,"status":"computing","available":true,"seen":false,"seen_at":null,"computed_at":null,"report":null,"kaomoji":null,"failure":null,"progress":{"phase":%q,"done":%d,"total":200}}`, phase, done)
 }
 
 // wrappedWorkspace is a chat on a daemon that answers /wrapped from f, with
@@ -1602,30 +1602,64 @@ func TestStartupOpensAnUnseenWrappedAndMarksItSeen(t *testing.T) {
 	}
 }
 
-// A year the daemon is still counting at startup is asked for again quietly,
-// and opens once ready when nobody has touched the starting screen yet.
-func TestStartupOpensAWrappedCountedSoonAfterOnAnUntouchedScreen(t *testing.T) {
-	f := &wrappedDaemon{answers: [][]byte{computingWrapped(), testwire.WrappedState}}
+// A year the daemon is still counting at startup opens a card on an untouched
+// screen at once, which says how far the daemon has got and rolls into the
+// story once the year is ready.
+func TestStartupWaitsForAWrappedOnACardThatRollsIntoTheStory(t *testing.T) {
+	f := &wrappedDaemon{answers: [][]byte{computingWrapped("gathering", 126), computingWrapped("counting", 50), testwire.WrappedState}}
 	app := wrappedWorkspace(t, f)
-	pickerActionsSettle(t, app, app.greetWrapped())
+	_, poll := app.Client.Update(app.greetWrapped()())
 	if app.State != AppStateWrapped {
-		t.Fatalf("a wrapped counted soon after startup left state %v", app.State)
+		t.Fatalf("a year still being counted left state %v", app.State)
 	}
-	if got := strings.Count(strings.Join(f.asked(), "\n"), "GET /wrapped?"); got != 2 {
-		t.Fatalf("asked for the wrapped %d times, want once while computing and once ready", got)
+	view := ansi.Strip(app.Client.View().Content)
+	for _, want := range []string{"gathering your 2026", "reading older history for the hourly counts", "63%", "esc to skip"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("the waiting card does not say %q:\n%s", want, view)
+		}
+	}
+	if slices.Contains(f.asked(), "PUT /wrapped/2026/seen") {
+		t.Fatal("a year still being counted was marked seen")
+	}
+	pickerActionsSettle(t, app, poll)
+	if app.State != AppStateWrapped || !app.Wrapped.Played() {
+		t.Fatalf("the ready year did not roll into the story: state %v", app.State)
+	}
+	if got := strings.Count(strings.Join(f.asked(), "\n"), "GET /wrapped?"); got != 3 {
+		t.Fatalf("asked for the wrapped %d times, want twice while computing and once ready", got)
 	}
 	if !slices.Contains(f.asked(), "PUT /wrapped/2026/seen") {
 		t.Fatalf("the shown year was not marked seen: %v", f.asked())
 	}
 }
 
+// Esc on the waiting card goes to the chat, which says the year is ready once
+// it is, without playing it or marking it seen.
+func TestSkippingTheWaitingCardLeavesANoticeOnceReady(t *testing.T) {
+	f := &wrappedDaemon{answers: [][]byte{computingWrapped("gathering", 10), computingWrapped("counting", 50), testwire.WrappedState}}
+	app := wrappedWorkspace(t, f)
+	app.Client.Update(app.greetWrapped()())
+	_, skip := app.Client.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	pickerActionsSettle(t, app, skip)
+	if app.State != AppStateChat {
+		t.Fatalf("esc on the waiting card left state %v", app.State)
+	}
+	if slices.Contains(f.asked(), "PUT /wrapped/2026/seen") {
+		t.Fatal("a skipped year was marked seen")
+	}
+	if !noticed(app, "your 2026 wrapped is ready ✧ /wrapped") {
+		t.Fatalf("no notice that the wrapped is ready: %+v %+v", app.Chat.Notices, app.Notices)
+	}
+}
+
 // Once the person has started typing, a year counted later is only a notice.
 func TestStartupOnlyMentionsAWrappedCountedAfterThePersonStartedTyping(t *testing.T) {
-	f := &wrappedDaemon{answers: [][]byte{computingWrapped(), testwire.WrappedState}}
+	f := &wrappedDaemon{answers: [][]byte{computingWrapped("counting", 50), testwire.WrappedState}}
 	app := wrappedWorkspace(t, f)
-	_, poll := app.Client.Update(app.greetWrapped()())
-	_, typed := app.Client.Update(tea.KeyPressMsg{Code: 'h', Text: "h"})
-	pickerActionsSettle(t, app, tea.Batch(typed, poll))
+	first := app.greetWrapped()()
+	app.Client.Update(tea.KeyPressMsg{Code: 'h', Text: "h"})
+	_, poll := app.Client.Update(first)
+	pickerActionsSettle(t, app, poll)
 	if app.State != AppStateChat {
 		t.Fatalf("a wrapped took over a screen the person was typing on: %v", app.State)
 	}

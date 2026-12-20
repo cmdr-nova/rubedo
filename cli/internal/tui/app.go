@@ -577,8 +577,7 @@ func (m *Workspace) handlePageAndInspectorMsgs(msg tea.Msg) (tea.Cmd, bool) {
 	case statsscreen.OpenStatsMsg:
 		return m.openStats(msg.Year), true
 	case statsscreen.CloseMsg:
-		m.State = m.recapReturn
-		return nil, true
+		return m.closeRecap(), true
 	case ChatSideQuestionOpenMsg:
 		return m.handleSideQuestionOpenMsg(msg), true
 	case ChatOpenContextInspectorMsg:

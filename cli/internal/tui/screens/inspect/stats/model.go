@@ -25,6 +25,13 @@ type statsLoadedMsg struct {
 	Year   int
 }
 
+// refreshMsg reads a scope again while the daemon still gathers its counts.
+type refreshMsg struct{ Gen, Year int }
+
+// refreshEvery is how often /stats reads a report again while the daemon still
+// gathers the counts it is made from.
+const refreshEvery = 2 * time.Second
+
 // Model is /stats: what the daemon remembers for this year or all time, as
 // tiles, a calendar, the hours and weekdays, and the busiest of each list.
 type Model struct {
@@ -89,12 +96,22 @@ func (m *Model) switchScope() tea.Cmd {
 		m.year = allTime
 	}
 	*m.scroll = 0
-	if _, ok := m.reports[m.year]; ok {
+	if report, ok := m.reports[m.year]; ok {
 		m.Loading, m.Error = false, ""
 		m.Generation = screenstate.NextGeneration()
-		return nil
+		return m.refreshWhileGathering(report)
 	}
 	return m.load()
+}
+
+// refreshWhileGathering reads the scope on screen again in a while, if report
+// says the daemon is still gathering its counts.
+func (m *Model) refreshWhileGathering(report daemon.StatsReport) tea.Cmd {
+	if report.Progress == nil {
+		return nil
+	}
+	msg := refreshMsg{Gen: m.Generation, Year: m.year}
+	return tea.Tick(refreshEvery, func(time.Time) tea.Msg { return msg })
 }
 
 func (m *Model) Update(msg tea.Msg) (Model, tea.Cmd) {
@@ -103,6 +120,12 @@ func (m *Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		// A failed read keeps the report it last drew.
 		if m.Settle(msg.Gen, msg.Err, &m.Loading) {
 			m.reports[msg.Year] = msg.Report
+			return *m, m.refreshWhileGathering(msg.Report)
+		}
+	case refreshMsg:
+		// A read the person started, or a scope switched away from, wins.
+		if msg.Gen == m.Generation && msg.Year == m.year && !m.Loading {
+			return *m, m.loadCmd(m.Generation, m.year)
 		}
 	case tea.KeyPressMsg:
 		return *m, m.key(msg)

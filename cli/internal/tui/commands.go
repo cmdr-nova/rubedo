@@ -979,17 +979,14 @@ func (m *Workspace) handleLoginOutcome(msg tea.Msg) (bool, tea.Cmd) {
 const (
 	greetingPollEvery = 5 * time.Second
 	greetingPollLimit = 120
-	// A year counted within this many polls (three minutes) of startup still
-	// opens, if the screen the client started on is untouched by then.
-	greetingTakeoverPolls = 36
 )
 
 // wrappedGreeting is the startup check for a year's wrapped nobody has seen.
 type wrappedGreeting struct {
 	gen, polls int
 	// start is the screen the client opened on, and takeover whether the
-	// answer may still open the player over it: only a first answer that
-	// finds that screen untouched does.
+	// greeting may still open the player over it: not once the player was
+	// skipped.
 	start    AppState
 	takeover bool
 }
@@ -1041,30 +1038,47 @@ func (m *Workspace) handleWrappedGreeting(msg tea.Msg) (tea.Cmd, bool) {
 	return nil, false
 }
 
-// greeted opens the player on a ready year nobody has seen, if the screen the
-// client started on is still untouched. A year still being counted is asked
-// for again quietly; ready within three minutes it still opens on an untouched
-// screen, and otherwise it gets a notice rather than the screen.
+// greeted opens the player on a year nobody has seen while the screen the
+// client started on is untouched: its story, or the card that waits for a
+// first count. A year still being counted is otherwise asked for again
+// quietly, and a ready one on a touched screen gets a notice instead.
 func (m *Workspace) greeted(msg wrappedGreetingMsg) tea.Cmd {
 	state := msg.State
 	switch {
 	case msg.Err != nil || !state.Available || state.Seen || state.Status == daemon.WrappedFailed:
 		return nil
-	case state.Status == daemon.WrappedComputing || state.Report == nil:
-		if m.greeting.polls >= greetingPollLimit {
+	case m.untouchedStart() && (state.Report != nil || state.Status == daemon.WrappedComputing):
+		return m.playWrapped(statsscreen.GreetingFor(m.Conn, state, m.Tick))
+	case state.Report == nil:
+		if state.Status != daemon.WrappedComputing || m.greeting.polls >= greetingPollLimit {
 			return nil
 		}
 		m.greeting.polls++
-		if m.greeting.polls > greetingTakeoverPolls {
-			m.greeting.takeover = false
-		}
 		gen := m.greeting.gen
 		return m.Tick(greetingPollEvery, func(time.Time) tea.Msg { return wrappedGreetingPollMsg{Gen: gen} })
-	case m.greeting.takeover && m.State == m.greeting.start && (m.State != AppStateChat || m.Chat.currentDraft().text == ""):
-		return m.playWrapped(statsscreen.PlayerFor(m.Conn, state))
 	}
 	m.AddNotice(fmt.Sprintf("your %d wrapped is ready ✧ /wrapped", state.Year))
 	return nil
+}
+
+// untouchedStart reports whether the greeting may still open over the screen
+// the client started on: the same screen, with an empty draft.
+func (m *Workspace) untouchedStart() bool {
+	return m.greeting.takeover && m.State == m.greeting.start && (m.State != AppStateChat || m.Chat.currentDraft().text == "")
+}
+
+// closeRecap leaves /stats or /wrapped for the screen they were opened from.
+// A greeting skipped before its year was ready goes on asking for it, to say
+// so once it is.
+func (m *Workspace) closeRecap() tea.Cmd {
+	skipped := m.State == AppStateWrapped && m.Wrapped.Greeting() && !m.Wrapped.Played()
+	m.State = m.recapReturn
+	if !skipped {
+		return nil
+	}
+	m.greeting.gen = screenstate.NextGeneration()
+	m.greeting.takeover = false
+	return m.readGreeting()
 }
 
 // wrappedYear is the year /wrapped replays: this one in December, when it is

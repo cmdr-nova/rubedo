@@ -264,7 +264,7 @@ func TestPlayerWaitsForAYearStillCountedAndPlaysAnOlderSnapshot(t *testing.T) {
 	if p.playing() || !p.waiting() || cmd == nil {
 		t.Fatal("a year still counted did not wait and ask again")
 	}
-	if !strings.Contains(ansi.Strip(p.ViewWithFooter(footerOf)), "counting up your year") {
+	if !strings.Contains(ansi.Strip(p.ViewWithFooter(footerOf)), "gathering your 2026") {
 		t.Fatal("the wait is not on screen")
 	}
 	older := fixtureWrapped()
@@ -273,6 +273,70 @@ func TestPlayerWaitsForAYearStillCountedAndPlaysAnOlderSnapshot(t *testing.T) {
 	p, _ = p.Update(wrappedLoadedMsg{Gen: p.Generation, State: older})
 	if !p.playing() {
 		t.Fatal("the previous snapshot was not played while the daemon counts again")
+	}
+}
+
+// countingWrapped is the fixture's year while the daemon counts it for the
+// first time, done of 200 rows through phase.
+func countingWrapped(phase string, done int64) daemon.WrappedState {
+	state := fixtureWrapped()
+	state.Status, state.Report, state.Kaomoji = daemon.WrappedComputing, nil, nil
+	state.Progress = &daemon.WrappedProgress{Phase: phase, Done: done, Total: 200}
+	return state
+}
+
+// The waiting card says what the daemon is doing and how far it has got. A
+// count that moves is waited for however long it takes; one that stops gives
+// up after the usual tries.
+func TestPlayerSaysHowFarTheCountHasGot(t *testing.T) {
+	p := NewPlayer(nil, 2026)
+	p.SetSize(100, 30)
+	p, _ = p.Update(wrappedLoadedMsg{Gen: p.Generation, State: countingWrapped(daemon.ProgressGathering, 126)})
+	view := ansi.Strip(p.ViewWithFooter(footerOf))
+	for _, want := range []string{"reading older history for the hourly counts", "63%", "gathering · 63%"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("the waiting card does not say %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "esc to skip") {
+		t.Fatal("a replay offers to skip what the greeting skips")
+	}
+	p, _ = p.Update(wrappedLoadedMsg{Gen: p.Generation, State: countingWrapped(daemon.ProgressCounting, 50)})
+	if view := ansi.Strip(p.ViewWithFooter(footerOf)); !strings.Contains(view, "counting kaomoji in 2026's messages") || !strings.Contains(view, "25%") {
+		t.Fatalf("the counting phase is not on screen:\n%s", view)
+	}
+
+	p.polls = pollLimit
+	p, cmd := p.Update(wrappedLoadedMsg{Gen: p.Generation, State: countingWrapped(daemon.ProgressCounting, 51)})
+	if cmd == nil || p.Error != "" {
+		t.Fatal("a count that moved was given up on")
+	}
+	p.polls = pollLimit
+	p, cmd = p.Update(wrappedLoadedMsg{Gen: p.Generation, State: countingWrapped(daemon.ProgressCounting, 51)})
+	if cmd != nil || p.Error == "" {
+		t.Fatal("a count that stopped was asked for forever")
+	}
+}
+
+// The greeting's waiting card asks again by itself, offers to skip, and once
+// the year is ready plays it and marks it seen.
+func TestGreetingWaitsThenPlaysTheStory(t *testing.T) {
+	var scheduled int
+	p := GreetingFor(nil, countingWrapped(daemon.ProgressGathering, 10), func(time.Duration, func(time.Time) tea.Msg) tea.Cmd {
+		scheduled++
+		return func() tea.Msg { return nil }
+	})
+	p.SetSize(100, 30)
+	p.Init()
+	if scheduled != 1 {
+		t.Fatal("the greeting's waiting card did not ask again")
+	}
+	if view := ansi.Strip(p.ViewWithFooter(footerOf)); !strings.Contains(view, "esc to skip") {
+		t.Fatalf("the greeting's waiting card does not offer to skip:\n%s", view)
+	}
+	p, cmd := p.Update(wrappedLoadedMsg{Gen: p.Generation, State: fixtureWrapped()})
+	if !p.Played() || cmd == nil || !p.state.Seen {
+		t.Fatal("the ready year did not play and get marked seen")
 	}
 }
 
@@ -293,6 +357,8 @@ func TestKaomojiMeasureTheSameEverywhere(t *testing.T) {
 		faces = append(faces, kind.face)
 	}
 	p := NewPlayer(nil, 2026)
+	faces = append(faces, p.pause().faces...)
+	p.state = new(countingWrapped(daemon.ProgressCounting, 1))
 	faces = append(faces, p.pause().faces...)
 	p.Error = "failed"
 	faces = append(faces, p.pause().faces...)
@@ -337,6 +403,34 @@ func TestStatsKeepsEachScopesReadAndDropsStaleReplies(t *testing.T) {
 	m, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	if report, ok := m.report(); cmd != nil || !ok || report.Totals.Sessions != year.Totals.Sessions || m.Loading {
 		t.Fatal("switching back did not show the year read before at once")
+	}
+}
+
+// While the daemon still gathers its counts, /stats says how far it has got
+// and reads the scope again until they are whole; a switch away stops it.
+func TestStatsSaysItIsStillGatheringUntilTheCountsAreWhole(t *testing.T) {
+	m := New(nil, 2026)
+	m.SetSize(100, 30)
+	partial := fixtureReport()
+	partial.Progress = &daemon.WrappedProgress{Phase: daemon.ProgressGathering, Done: 63, Total: 100}
+	m, cmd := m.Update(statsLoadedMsg{Gen: m.Generation, Year: 2026, Report: partial})
+	if cmd == nil {
+		t.Fatal("a partial report was not read again")
+	}
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "still gathering older history · 63%") {
+		t.Fatalf("the partial report does not say so:\n%s", view)
+	}
+	if _, cmd = m.Update(refreshMsg{Gen: m.Generation, Year: 2026}); cmd == nil {
+		t.Fatal("the refresh did not read the year again")
+	}
+	m, cmd = m.Update(statsLoadedMsg{Gen: m.Generation, Year: 2026, Report: fixtureReport()})
+	if cmd != nil || strings.Contains(ansi.Strip(m.View()), "still gathering") {
+		t.Fatal("a whole report still says it is gathering or reads again")
+	}
+	stale := m.Generation
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if _, cmd = m.Update(refreshMsg{Gen: stale, Year: 2026}); cmd != nil {
+		t.Fatal("a refresh for a scope switched away from read again")
 	}
 }
 

@@ -71,6 +71,9 @@ func init() {
 			m.SetSize(width, height)
 			return m.View()
 		}},
+		tuishots.State{Name: "gathering", View: statsShot(func(r *daemon.StatsReport) {
+			r.Progress = &daemon.WrappedProgress{Phase: daemon.ProgressGathering, Done: 7_940, Total: 12_600}
+		})},
 		tuishots.State{Name: "empty", View: statsShot(func(r *daemon.StatsReport) {
 			r.Totals = daemon.StatsTotals{}
 			r.Days = nil
@@ -120,6 +123,24 @@ func init() {
 			p := NewPlayer(nil, 2026)
 			p.SetSize(width, height)
 			p.clock = 13
+			return p.ViewWithFooter(chrome.FooterLine)
+		}},
+		tuishots.State{Name: "greeting-gathering", View: func(width, height int) string {
+			state := fixtureWrapped()
+			state.Status, state.Report, state.Kaomoji = daemon.WrappedComputing, nil, nil
+			state.Progress = &daemon.WrappedProgress{Phase: daemon.ProgressGathering, Done: 7_940, Total: 12_600}
+			p := GreetingFor(nil, state, nil)
+			p.SetSize(width, height)
+			p.clock = 13
+			return p.ViewWithFooter(chrome.FooterLine)
+		}},
+		tuishots.State{Name: "greeting-counting", View: func(width, height int) string {
+			state := fixtureWrapped()
+			state.Status, state.Report, state.Kaomoji = daemon.WrappedComputing, nil, nil
+			state.Progress = &daemon.WrappedProgress{Phase: daemon.ProgressCounting, Done: 41_200, Total: 160_000}
+			p := GreetingFor(nil, state, nil)
+			p.SetSize(width, height)
+			p.clock = 30
 			return p.ViewWithFooter(chrome.FooterLine)
 		}},
 		tuishots.State{Name: "failed", View: func(width, height int) string {

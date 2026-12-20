@@ -51,7 +51,10 @@ type (
 type Player struct {
 	screenstate.PageStatus
 
-	Conn  *daemon.Connection
+	Conn *daemon.Connection
+	// tick schedules asking again for a year still being counted; nil is the
+	// real clock.
+	tick  screenstate.TickFunc
 	state *daemon.WrappedState
 	cards []card
 	// at is the card on screen, frame the frames since it opened and clock
@@ -62,6 +65,9 @@ type Player struct {
 	// copiedUntil is the clock the footer stops saying the summary was copied.
 	copiedUntil int
 	paused      bool
+	// greeting is whether the player opened by itself at startup, where esc
+	// skips a year still being counted rather than closing a replay.
+	greeting bool
 }
 
 // NewPlayer opens /wrapped on a year and reads it.
@@ -77,13 +83,37 @@ func PlayerFor(conn *daemon.Connection, state daemon.WrappedState) Player {
 	return p
 }
 
+// GreetingFor opens /wrapped at startup on a year already read: its story,
+// or while the daemon still counts it, a card that says how far it has got
+// and rolls into the story once it is ready. tick schedules asking again.
+func GreetingFor(conn *daemon.Connection, state daemon.WrappedState, tick screenstate.TickFunc) Player {
+	p := PlayerFor(conn, state)
+	p.greeting, p.tick = true, tick
+	return p
+}
+
+// Played reports whether the story has been on screen.
+func (p *Player) Played() bool { return p.playing() }
+
+// Greeting reports whether the player opened by itself at startup.
+func (p *Player) Greeting() bool { return p.greeting }
+
 func (p *Player) SetSize(width, height int) { p.PageStatus.SetSize(width, height) }
 
 func (p *Player) Init() tea.Cmd {
-	if p.state == nil {
+	switch {
+	case p.state == nil:
 		return tea.Batch(p.loadCmd(p.Generation), p.tickCmd())
+	case p.waiting():
+		return tea.Batch(p.pollCmd(), p.tickCmd())
 	}
 	return tea.Batch(p.markSeen(), p.tickCmd())
+}
+
+// pollCmd asks again for the year a while from now.
+func (p *Player) pollCmd() tea.Cmd {
+	gen := p.Generation
+	return screenstate.After(p.tick, pollEvery, func(time.Time) tea.Msg { return pollMsg{Gen: gen} })
 }
 
 func (p *Player) loadCmd(gen int) tea.Cmd {
@@ -110,6 +140,11 @@ func (p *Player) accept(state daemon.WrappedState) {
 		p.cards = story(state)
 		p.at, p.frame = 0, 0
 	}
+}
+
+// sameProgress reports whether two reads say the daemon has got as far.
+func sameProgress(a, b *daemon.WrappedProgress) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
 // playing reports whether there are cards on screen.
@@ -167,14 +202,17 @@ func (p *Player) loaded(msg wrappedLoadedMsg) tea.Cmd {
 	if !p.Settle(msg.Gen, msg.Err, &p.Loading) {
 		return nil
 	}
+	// A count that is getting somewhere is waited for however long it takes.
+	if p.state != nil && !sameProgress(p.state.Progress, msg.State.Progress) {
+		p.polls = 0
+	}
 	p.accept(msg.State)
 	switch {
 	case p.playing():
 		return p.markSeen()
 	case msg.State.Status == daemon.WrappedComputing && p.polls < pollLimit:
 		p.polls++
-		gen := p.Generation
-		return tea.Tick(pollEvery, func(time.Time) tea.Msg { return pollMsg{Gen: gen} })
+		return p.pollCmd()
 	case msg.State.Status == daemon.WrappedComputing:
 		p.Error = "this is taking longer than usual"
 	case msg.State.Failure != nil:
