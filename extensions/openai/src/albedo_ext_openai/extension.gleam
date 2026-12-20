@@ -421,27 +421,28 @@ fn is_ascii_alnum_code(value: Int) -> Bool {
 /// The user agent of every request this extension sends.
 const user_agent = "albedo"
 
-/// Fireworks accepts gzip but rejects the zstd bodies OpenAI accepts.
+/// Fireworks accepts gzip but rejects the zstd bodies OpenAI accepts. A
+/// profile that sets its own content-encoding gets its body as it is.
 pub fn encoder(
   client: albedo_openai.Client,
   custom: List(#(String, String)),
 ) -> fn(types.Protocol, types.Request) -> Result(StringTree, types.Error) {
-  let responses = client.protocol == types.Responses
   let encoded =
     list.any(custom, fn(header) {
       string.lowercase(header.0) == "content-encoding"
     })
-  case responses && fast.canonical(client.base_url) {
-    True -> fn(protocol, request) {
+  case
+    client.protocol == types.Responses && !encoded,
+    fast.canonical(client.base_url),
+    fireworks(client.base_url)
+  {
+    True, True, _ -> fn(protocol, request) {
       wire.encode(protocol, request) |> result.map(request_body.zstd)
     }
-    False ->
-      case responses && fireworks(client.base_url) && !encoded {
-        True -> fn(protocol, request) {
-          wire.encode(protocol, request) |> result.map(request_body.gzip)
-        }
-        False -> wire.encode
-      }
+    True, False, True -> fn(protocol, request) {
+      wire.encode(protocol, request) |> result.map(request_body.gzip)
+    }
+    _, _, _ -> wire.encode
   }
 }
 

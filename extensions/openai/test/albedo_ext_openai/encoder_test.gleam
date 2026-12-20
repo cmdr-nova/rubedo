@@ -49,8 +49,9 @@ pub fn fireworks_chat_completions_stay_plain_test() -> Nil {
 }
 
 pub fn a_profile_content_encoding_keeps_its_own_body_test() -> Nil {
+  use base <- list.each([fireworks, "https://api.openai.com/v1"])
   use name <- list.each(["content-encoding", "Content-Encoding"])
-  assert coding(types.Responses, fireworks, [#(name, "identity")]) == None
+  assert coding(types.Responses, base, [#(name, "identity")]) == None
 }
 
 pub fn openai_responses_keep_zstd_test() -> Nil {

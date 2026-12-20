@@ -323,14 +323,27 @@ unmarked. See `mark_bulk` in
 A wire requests a compressed request body with
 [`body.zstd` or `body.gzip`](../packages/albedo_http/src/albedo_http/body.gleam).
 The client compresses it once before taking a connection and adds the matching
-`content-encoding`, so a pooled retry resends the same bytes. Only endpoints
-known to accept compression enable it (Codex backend and OpenAI Responses use
-zstd, while Claude Messages and Responses on Fireworks'
-`https://api.fireworks.ai/inference/v1` use gzip, since Fireworks refuses zstd).
-A profile that sets its own `content-encoding` header sends Fireworks a plain
-body. The streaming client follows no redirects, so a compressed body only
-reaches the endpoint it was chosen for. A body carrying a deferred part such as
-a stored image stays uncompressed so payloads do not buffer together in memory.
+`content-encoding`, so a pooled retry resends the same bytes. The streaming
+client follows no redirects, so a compressed body only reaches the endpoint it
+was chosen for. A body carrying a deferred part such as a stored image stays
+uncompressed so payloads do not buffer together in memory. The client does not
+check for a `content-encoding` the caller set, so each wire leaves such a body
+plain itself.
+
+Only routes known to accept a coding use it:
+
+| Route                                                                                                                                     | Coding | Evidence                                                                                                                                                                             |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Codex `https://chatgpt.com/backend-api/codex/responses` ([`wire.gleam`](../extensions/codex/src/albedo_ext_codex/wire.gleam))             | zstd   | The Codex CLI sends zstd to this backend ([`client.rs`](https://github.com/openai/codex/blob/main/codex-rs/core/src/client.rs), `responses_request_compression`, read 2026-12-20)    |
+| OpenAI Responses at exactly `https://api.openai.com/v1` ([`extension.gleam`](../extensions/openai/src/albedo_ext_openai/extension.gleam)) | zstd   | OpenAI documents zstd for `POST /v1/responses` ([production best practices](https://developers.openai.com/api/docs/guides/production-best-practices), read 2026-12-20)               |
+| Responses at exactly `https://api.fireworks.ai/inference/v1`                                                                              | gzip   | A live test refused zstd and decoded gzip. No public documentation states either                                                                                                     |
+| Claude Messages `https://api.anthropic.com/v1/messages` ([`wire.gleam`](../extensions/claude/src/albedo_ext_claude/wire.gleam))           | gzip   | Claude Code gzips Claude API bodies to `api.anthropic.com` (`CLAUDE_CODE_GZIP_REQUEST_BODIES` in [environment variables](https://code.claude.com/docs/en/env-vars), read 2026-12-20) |
+
+Every other route sends plain bodies, including OpenAI Chat Completions, every
+token count, and custom bases. A server that compresses its answers or
+advertises `Accept-Encoding` has not shown that it decodes request bodies, so
+neither counts as evidence. A profile whose `headers` set `content-encoding`
+sends the OpenAI and Fireworks routes a plain body under that header.
 
 The coordinator owns the attempt processes, their cleanup, socket handoff, and
 connection selection policy. Each attempt dials, upgrades to TLS, and checks an
