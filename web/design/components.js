@@ -1378,15 +1378,23 @@ export function questionnaire(q) {
     o.click();
     o.focus();
   });
-  form.addEventListener('change', () => {
-    const sub = $('[type="submit"]', form);
-    if (sub) sub.disabled = !$$('input:checked', form).length;
-  });
+  // typing in "something else" picks it
+  $$('.choice[data-custom] .input', form).forEach((field) =>
+    field.addEventListener('input', () => {
+      $('.radio', field.closest('.choice')).checked = true;
+    }),
+  );
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    const picked = $$('input:checked', form).map(
-      (i) => i.closest('.choice').querySelector('.title').textContent,
-    );
+    const picked = $$('input:checked', form).map((i) => {
+      const choice = i.closest('.choice');
+      return (
+        $('.title', choice)?.textContent ||
+        $('.input', choice)?.value ||
+        'something else'
+      );
+    });
+    if (!picked.length) return;
     const done = document.createElement('div');
     done.className = 'answered';
     done.setAttribute('role', 'status');
@@ -1411,11 +1419,14 @@ export function questionnaire(q) {
 export function composer(c, { onSend } = {}) {
   const ta = $('textarea', c),
     send = $('.send', c);
+  // send fills once there is something to send, and stays filled as stop
   const sync = () => {
-    send.disabled =
-      !c.hasAttribute('data-running') &&
-      !ta.value.trim() &&
-      !$('.attachment', c);
+    send.toggleAttribute(
+      'data-filled',
+      c.hasAttribute('data-running') ||
+        !!ta.value.trim() ||
+        !!$('.attachment', c),
+    );
   };
   const setRunning = (on) => {
     c.toggleAttribute('data-running', on);

@@ -1,5 +1,6 @@
 import { icon as i } from './kit.js';
 import { $, $$, toast, openDialog, closeDialog, rove } from './components.js';
+import { sessionRail } from './p-flows.js';
 
 const O = 'overlays',
   N = 'navigation';
@@ -391,22 +392,10 @@ ${sessionMenu('cm1')}`,
     group: N,
     id: 'sidebar',
     title: 'sidebar',
-    lede: 'the rail: sessions, grouped and filtered, with what needs you first. it folds to icons.',
+    lede: 'the rail: sessions, grouped and filtered, each with where it runs and when it last moved. what is open on the board is tinted.',
     demo: `
 <div style="display:flex; height:420px; border-radius:16px; overflow:hidden; box-shadow:inset 0 0 0 1px var(--line); width:min(620px, 100%)">
-<aside class="sidebar" id="sb1" aria-label="sessions">
-  <header><button class="btn" data-variant="ghost" data-icon data-size="sm" data-collapse-sidebar aria-controls="sb1" aria-expanded="true" aria-label="hide sidebar" data-tip="hide sidebar">${i('panel-left')}</button><span class="wordmark brand-ink">albedo</span></header>
-  <nav aria-label="sessions">
-    <div class="item-group" role="group" aria-labelledby="sb-p"><div class="heading" id="sb-p">pinned</div>
-      <a class="item" href="#" data-nav aria-current="page">${i('message-square')}<span class="body"><span class="title">design system</span></span><span class="face-live face meta" aria-label="working"><span data-on>(・ω・)</span><span>(・ω・)ノ</span><span>(・ω・)~</span></span></a>
-      <a class="item" href="#" data-nav>${i('message-square')}<span class="body"><span class="title">bonsai cache tuning</span></span><span class="unread" aria-label="unread"></span></a></div>
-    <div class="item-group" role="group" aria-labelledby="sb-r"><div class="heading" id="sb-r">today</div>
-      <a class="item" href="#" data-nav>${i('git-branch')}<span class="body"><span class="title">mcp editor parity</span></span><span class="meta">2h</span></a>
-      <a class="item" href="#" data-nav>${i('message-square')}<span class="body"><span class="title">ghostty light mode</span></span><span class="meta">5h</span></a>
-      <a class="item" href="#" data-nav>${i('terminal')}<span class="body"><span class="title">valefar rebuild</span></span><span class="meta">6h</span></a></div>
-  </nav>
-  <footer><button class="btn" data-variant="ghost" data-size="sm" style="flex:1; justify-content:flex-start">${i('plus')}<span class="hide-collapsed">new session</span></button><button class="btn" data-variant="ghost" data-icon data-size="sm" aria-label="settings" data-tip="settings">${i('settings')}</button></footer>
-</aside><div style="flex:1; background:var(--ground)"></div></div>`,
+${sessionRail('design system', 'style="width:264px"')}<div style="flex:1; background:var(--ground)"></div></div>`,
     do: [
       'show what waits on you first',
       'keep the current session marked with aria-current',
@@ -415,12 +404,13 @@ ${sessionMenu('cm1')}`,
       'put actions on rows that only appear on hover with no other way to reach them',
     ],
     keys: [
-      ['Tab', 'into the list, then Tab past it'],
-      ['⌘ [', 'in albedo, folds the rail'],
+      ['/', 'filters the sessions'],
+      ['S', 'starts a new session'],
+      ['[', 'in albedo, hides the rail'],
     ],
     a11y: [
       'a labelled <code>nav</code> of labelled groups; the current row is <code>aria-current="page"</code>',
-      'folded, every row keeps its name for assistive tech',
+      'the row actions show on hover and on focus within the row',
     ],
     tokens: ['--rail', '--accent-soft', '--accent-text', '--hover'],
   },

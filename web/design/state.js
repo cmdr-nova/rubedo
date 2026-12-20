@@ -1,44 +1,43 @@
 import { deriveTheme, applyTheme } from './theme.js';
 
 // ─── theme: presets, mode, contrast, text size; remembered on this device ───
+// the client's seasons (prefs.svelte.ts): madoromi's iroshizuku inks, by day and by night
 export const presets = {
-  spring: {
-    name: 'spring',
+  haru: {
+    name: '春 haru',
     light: { bg: '#f6eff8', fg: '#584a5c', accent: '#6928bd' },
     dark: { bg: '#241c26', fg: '#e1d1e7', accent: '#ddb3ff' },
   },
-  slate: {
-    name: 'slate',
-    light: { bg: '#f4f5f7', fg: '#3d4452', accent: '#3a6ad6' },
-    dark: { bg: '#1b1e24', fg: '#d6dbe4', accent: '#8fb4ff' },
+  natsu: {
+    name: '夏 natsu',
+    light: { bg: '#e9f4f8', fg: '#3b545e', accent: '#6526b9' },
+    dark: { bg: '#132227', fg: '#c0dde8', accent: '#aea8ff' },
   },
-  matcha: {
-    name: 'matcha',
-    light: { bg: '#f1f4ea', fg: '#3d4636', accent: '#5b8a2a' },
-    dark: { bg: '#1b2019', fg: '#dae3d1', accent: '#b6d67c' },
+  aki: {
+    name: '秋 aki',
+    light: { bg: '#f8f0e9', fg: '#5d4c3c', accent: '#581ca7' },
+    dark: { bg: '#271d14', fg: '#e8d3c1', accent: '#d3a1ff' },
   },
-  ember: {
-    name: 'ember',
-    light: { bg: '#f8f1ec', fg: '#4d3f38', accent: '#c24e28' },
-    dark: { bg: '#1d1816', fg: '#ecdfd6', accent: '#ff9a6b' },
-  },
-  ink: {
-    name: 'ink',
-    light: { bg: '#ffffff', fg: '#151515', accent: '#1d4fd8' },
-    dark: { bg: '#050505', fg: '#f2f2f2', accent: '#9cc0ff' },
+  fuyu: {
+    name: '冬 fuyu',
+    light: { bg: '#f0f1f8', fg: '#4a4e63', accent: '#5e21b0' },
+    dark: { bg: '#1c1e2a', fg: '#d2d6eb', accent: '#bbb8ff' },
   },
 };
 const saved = JSON.parse(localStorage.getItem('ds-theme') || '{}');
 export const theme = {
-  preset: saved.preset || 'spring',
+  preset:
+    saved.preset in presets || saved.preset === 'custom'
+      ? saved.preset
+      : 'haru',
   mode:
     saved.mode ||
     (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
   contrast: saved.contrast ?? 45,
   text: saved.text ?? 13,
   custom: saved.custom || {
-    light: { ...presets.spring.light },
-    dark: { ...presets.spring.dark },
+    light: { ...presets.haru.light },
+    dark: { ...presets.haru.dark },
   },
 };
 export function seeds(mode = theme.mode) {

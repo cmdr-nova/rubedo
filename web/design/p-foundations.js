@@ -84,7 +84,7 @@ function colourPage() {
       <p class="lab-title">your colours, ${theme.mode}</p>
       ${['bg', 'fg', 'accent'].map((k) => `<label class="color-in"><input type="color" data-seed="${k}" value="${s[k]}"><span class="body"><span class="label">${{ bg: 'ground', fg: 'ink', accent: 'accent' }[k]}</span><br><code style="font-size:11px">${s[k]}</code></span></label>`).join('')}
       <div class="field"><label class="label" for="lab-contrast">contrast</label><div class="slider-row"><input id="lab-contrast" class="slider" type="range" min="0" max="100" value="${theme.contrast}"><output></output></div></div>
-      <div class="demo-row"><button class="btn" data-size="sm" id="lab-reset">back to ${theme.preset === 'custom' ? 'spring' : theme.preset}</button><button class="btn" data-size="sm" data-variant="ghost" id="lab-copy">${icon('copy')}copy as css</button></div>
+      <div class="demo-row"><button class="btn" data-size="sm" id="lab-reset">back to ${theme.preset === 'custom' ? 'haru' : theme.preset}</button><button class="btn" data-size="sm" data-variant="ghost" id="lab-copy">${icon('copy')}copy as css</button></div>
     </div>
     <div class="stage" data-col style="min-height:0; padding:20px; gap:14px" id="lab-preview">
       <div class="demo-row"><button class="btn" data-variant="primary">${icon('plus')}new session</button><button class="btn">open <kbd>⌘K</kbd></button><span class="badge" data-tone="accent">new</span><span class="badge" data-tone="success">${icon('check')}passed</span><span class="badge" data-tone="danger">failed</span></div>
@@ -290,7 +290,7 @@ export default [
         top.dispatchEvent(new Event('input'));
       });
       $('#lab-reset', el).addEventListener('click', () => {
-        theme.preset = theme.preset === 'custom' ? 'spring' : theme.preset;
+        theme.preset = theme.preset === 'custom' ? 'haru' : theme.preset;
         applyCurrent();
         location.reload();
       });
@@ -545,17 +545,17 @@ export default [
     group: 'foundations',
     id: 'from-the-app',
     title: 'from the app today',
-    lede: 'how the web client moves onto the system',
+    lede: 'how the web client moved onto the system',
     render: () => `
-    <header class="doc-head"><h1>from the app today</h1><p class="lede">the system keeps the web client's names where it can and its three-seed theming whole. this is what each token becomes, and an order to move the parts over without a flag day.</p></header>
-    <div class="table-wrap"><table class="table"><caption>web/src/app.css today, and the role that replaces it</caption><thead><tr><th scope="col">today</th><th scope="col">in the system</th><th scope="col">note</th></tr></thead><tbody>${MAP.map(([a, b, n]) => `<tr><td><code>${a}</code></td><td><code>${b}</code></td><td style="color:var(--muted)">${n}</td></tr>`).join('')}</tbody></table></div>
-    <h2>an order to move in</h2>
+    <header class="doc-head"><h1>from the app today</h1><p class="lede">the system kept the web client's names where it could and its three-seed theming whole. this is what each token became, and the order the parts moved in without a flag day.</p></header>
+    <div class="table-wrap"><table class="table"><caption>web/src/app.css before the move, and the role that replaced it</caption><thead><tr><th scope="col">before</th><th scope="col">in the system</th><th scope="col">note</th></tr></thead><tbody>${MAP.map(([a, b, n]) => `<tr><td><code>${a}</code></td><td><code>${b}</code></td><td style="color:var(--muted)">${n}</td></tr>`).join('')}</tbody></table></div>
+    <h2>the order it moved in</h2>
     <ol class="a11y-list" style="list-style:decimal; padding-inline-start:1.2em">
       <li style="display:list-item">run <code>deriveTheme()</code> in <code>prefs.svelte.ts</code> where the seeds are set today; write its roles on <code>&lt;html&gt;</code>. the color-mix derivations in app.css go, and every existing theme gets its floors.</li>
       <li style="display:list-item">add the scales (space, radius, heights, motion) and the old names as aliases of the new ones, so nothing breaks on the day.</li>
       <li style="display:list-item">build four primitives as svelte components first: <b>button</b>, <b>field</b>, <b>item</b> and <b>pane</b>. menus, pickers, the rail and search are made of them.</li>
       <li style="display:list-item">move <code>Menu.svelte</code> onto pane and item, then the composer, trace and tool step onto their parts here.</li>
-      <li style="display:list-item">delete each alias when nothing reads it; <code>files.find</code> says when.</li>
+      <li style="display:list-item">still to do: delete each alias when nothing reads it; <code>files.find</code> says when.</li>
     </ol>`,
   },
 ];

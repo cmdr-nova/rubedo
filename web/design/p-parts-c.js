@@ -165,15 +165,14 @@ export default [
     group: C,
     id: 'empty',
     title: 'empty',
-    lede: "a place with nothing in it yet: albedo's face, what goes here, and the way to start.",
+    lede: "a place with nothing in it yet: albedo's face, what is empty, and the ways to start.",
     demo: `
 <div class="on-surface" style="width:min(460px,100%)"><div class="empty">
   <span class="face" aria-hidden="true">(・ω・)ﾉ</span><h3>an empty board</h3>
-  <p>open a session to start. windows can sit anywhere; pinch to zoom out and see them all.</p>
-  <div class="actions"><button class="btn">open a session <kbd>⌘K</kbd></button><button class="btn" data-variant="primary">new session</button></div>
+  <div class="actions"><button class="btn">open a session <kbd>⌘K</kbd></button><button class="btn" data-variant="primary">new session <kbd>S</kbd></button></div>
 </div></div>`,
-    do: ['teach what the place is for'],
-    dont: ['say only “nothing here”'],
+    do: ['name what is empty and offer the ways to start'],
+    dont: ['explain the place in a paragraph'],
     a11y: ['the face is decorative; the heading says what is empty'],
     tokens: ['--accent-text', '--muted'],
   },

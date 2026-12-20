@@ -11,33 +11,75 @@ export const codeDiff = `<div class="code-block" data-numbers>
     <button class="btn" data-variant="ghost" data-size="sm" data-icon data-copy aria-label="copy" data-tip="copy">${i('copy')}</button><span class="sr-only sr-live" aria-live="polite"></span></header>
   <pre><code><span class="ln"><span class="mk"> </span><span class="tok-c">/* one ring for everything that takes focus */</span></span><span class="ln" data-diff="-"><span class="mk">−</span><span class="tok-k">--focus-ring</span>: color-mix(in oklab, <span class="tok-f">var</span>(--seed-accent) <del><span class="tok-n">45%</span></del>, transparent);</span><span class="ln" data-diff="+"><span class="mk">+</span><span class="tok-k">--ring</span>: <span class="tok-n">2px</span> solid <span class="tok-f">var</span>(<ins>--focus</ins>);</span><span class="ln" data-diff="+"><span class="mk">+</span><span class="tok-k">--ring-offset</span>: <span class="tok-n">2px</span>;</span><span class="ln"><span class="mk"> </span></span><span class="ln" data-diff="-"><span class="mk">−</span>button:focus-visible { <span class="tok-k">outline</span>: <span class="tok-n">2px</span> solid <span class="tok-f">var</span>(--focus-ring); }</span><span class="ln" data-diff="+"><span class="mk">+</span>:focus-visible { <span class="tok-k">outline</span>: <span class="tok-f">var</span>(--ring); <span class="tok-k">outline-offset</span>: <span class="tok-f">var</span>(--ring-offset); }</span></code></pre>
 </div>`;
+// one tool call in a trace: a status, the tool's name and its argument, how long it took
+export const toolStep = (
+  id,
+  name,
+  arg,
+  took,
+  { status = 'done', open = false, detail = '' } = {},
+) => {
+  const mark =
+    status === 'running'
+      ? '<span class="spinner" data-size="sm" role="status" aria-label="running"></span>'
+      : i(status === 'failed' ? 'x' : 'check');
+  const word =
+    status === 'done' ? '' : `<span class="sr-only">${status}</span>`;
+  return `<div class="step" data-status="${status}"><button class="line" data-disclosure aria-expanded="${open}" aria-controls="${id}"><span class="status">${mark}</span><span class="name">${name}</span>${word}<span class="summary">${esc(arg)}</span>${took ? `<span class="took">${took}</span>` : ''}</button><div class="detail" id="${id}" ${open ? '' : 'hidden'}>${detail}</div></div>`;
+};
+export const thoughtStep = (id, text, took) =>
+  `<div class="step" data-kind="thought"><button class="line" data-disclosure aria-expanded="false" aria-controls="${id}"><span class="status">${i('brain')}</span><span class="summary">${text.split('. ')[0]}</span>${took ? `<span class="took">${took}</span>` : ''}</button><div class="detail" id="${id}" hidden><p style="margin:0">${text}</p></div></div>`;
+// the folded line says what the stretch did; the counts open its review
+export const traceHead = (id, open, text, { added, removed, failed } = {}) =>
+  `<div class="head"><button class="line" data-disclosure aria-expanded="${open}" aria-controls="${id}">${chev}<span class="text">${text}</span>${failed ? `<span class="failed">${failed} failed</span>` : ''}</button>${added || removed ? `<button class="counts" aria-label="review these changes"><span class="plus">+${added}</span> <span class="minus">−${removed}</span></button>` : ''}</div>`;
+const out = (lines, tone = '') =>
+  `<div class="code-block" ${tone ? `data-tone="${tone}"` : ''}><pre><code>${lines.map((l) => `<span class="ln out">${esc(l)}</span>`).join('')}</code></pre></div>`;
 export const traceHTML = (id, open = true) => `<div class="trace">
-  <button class="line" data-disclosure aria-expanded="${open}" aria-controls="${id}">${chev}<span>worked for 2m 10s · read 9 files, ran 4 cells</span><span class="took">2m 10s</span></button>
+  ${traceHead(id, open, 'thought 4s · searched --focus-ring · edited app.css · ran npm ×2', { added: 3, removed: 2, failed: 1 })}
   <div class="steps" id="${id}" ${open ? '' : 'hidden'}>
-    <div class="step" data-kind="thought"><button class="line" data-disclosure aria-expanded="false" aria-controls="${id}-t">${i('brain')}<span class="summary" style="font-family:var(--sans)">the focus ring is 45% alpha; on the default light theme that is about 2.3:1…</span><span class="took">4s</span></button><div class="detail" id="${id}-t" hidden><p style="margin:0; color:var(--muted); font-style:italic">the focus ring is 45% alpha; on the default light theme that is about 2.3:1, under the 3:1 a focus indicator needs. a solid accent ring is 7:1. the outline already sits outside, so offset 2 keeps it off the edge.</p></div></div>
-    <div class="step" data-status="done"><button class="line" data-disclosure aria-expanded="false" aria-controls="${id}-1"><span class="status">${i('check')}</span><span class="name">files.find</span><span class="summary">--focus-ring web/src</span><span class="took">0.1s</span></button><div class="detail" id="${id}-1" hidden><div class="code-block"><pre><code><span class="ln out">web/src/app.css:84:  --focus-ring: color-mix(…)</span><span class="ln out">web/src/app.css:258:   outline: 2px solid var(--focus-ring);</span></code></pre></div></div></div>
-    <div class="step" data-status="done"><button class="line" data-disclosure aria-expanded="true" aria-controls="${id}-2"><span class="status">${i('check')}</span><span class="name">files.edit</span><span class="summary">web/src/app.css</span><span class="took">0.2s</span></button><div class="detail" id="${id}-2">${codeDiff}</div></div>
-    <div class="step" data-status="failed"><button class="line" data-disclosure aria-expanded="false" aria-controls="${id}-3"><span class="status">${i('x')}</span><span class="name">run</span><span class="summary">npm --prefix web run check</span><span class="took">8.4s</span></button><div class="detail" id="${id}-3" hidden><div class="code-block" data-tone="danger"><pre><code><span class="ln"><span class="prompt-sign">$ </span>npm --prefix web run check</span><span class="ln out">Menu.svelte:212  unknown custom property --focus-ring</span><span class="ln out">1 error</span></code></pre></div></div></div>
+    ${thoughtStep(`${id}-t`, 'the focus ring is 45% alpha; on the default light theme that is about 2.3:1, under the 3:1 a focus indicator needs. a solid accent ring is 7:1. the outline already sits outside, so offset 2 keeps it off the edge.', '4s')}
+    ${toolStep(`${id}-1`, 'files.find', '--focus-ring web/src', '0.1s', { detail: out(['web/src/app.css:84:  --focus-ring: color-mix(…)', 'web/src/app.css:258:   outline: 2px solid var(--focus-ring);']) })}
+    ${toolStep(`${id}-2`, 'files.edit', 'web/src/app.css', '0.2s', { open: true, detail: codeDiff })}
+    ${toolStep(`${id}-3`, 'run', 'npm --prefix web run check', '8.4s', { status: 'failed', detail: out(['Menu.svelte:212  unknown custom property --focus-ring', '1 error'], 'danger') })}
     <div class="step" data-kind="note">one stale use in Menu.svelte; fixing it too.</div>
-    <div class="step" data-status="running"><button class="line" data-disclosure aria-expanded="false" aria-controls="${id}-4"><span class="status"><span class="spinner" data-size="sm" role="status" aria-label="running"></span></span><span class="name">run</span><span class="summary">npm --prefix web run check</span><span class="took">3s</span></button><div class="detail" id="${id}-4" hidden></div></div>
+    ${toolStep(`${id}-4`, 'run', 'npm --prefix web run check', '', { status: 'running' })}
   </div>
 </div>`;
+// the turn's foot: albedo's face, how many tools, the review of what changed, when
+export const turnFoot = ({
+  face = '(・ω・)ノ',
+  tools = '',
+  review = '',
+  time = '7:12 am',
+} = {}) =>
+  `<footer class="turn-foot"><span class="face" aria-hidden="true">${face}</span>${tools ? `<span class="meta">${tools}</span>` : ''}${review ? `<button class="chip-link">${i('git-compare')}${review}</button>` : ''}<time>${!review && tools ? '· ' : ''}${time}</time>
+    <span class="actions"><button class="btn" data-variant="ghost" data-size="sm" data-icon aria-label="trace this turn" data-tip="trace this turn">${i('activity')}</button><button class="btn" data-variant="ghost" data-size="sm" data-icon aria-label="copy" data-tip="copy">${i('copy')}</button></span></footer>`;
 const msg = `<article class="message" aria-label="albedo, 7:12 am">
-  <div class="who">albedo <time datetime="07:12">7:12 am</time></div>
+  <div class="who">albedo</div>
   <div class="prose"><p>the ring was 45% alpha, about 2.3:1 on the default light theme. it is a solid accent now, 7:1, and one rule draws it for every part.</p></div>
-  <footer class="turn-foot"><span class="face" aria-hidden="true">(・ω・)ノ</span><button class="chip-link">${i('git-compare')}review 2 files <span class="plus">+4</span><span class="minus">−3</span></button><time datetime="07:12">7:12 am</time>
-    <span class="actions"><button class="btn" data-variant="ghost" data-size="sm" data-icon aria-label="copy" data-tip="copy">${i('copy')}</button><button class="btn" data-variant="ghost" data-size="sm" data-icon aria-label="fork from here" data-tip="fork from here">${i('git-fork')}</button><button class="btn" data-variant="ghost" data-size="sm" data-icon aria-label="run again" data-tip="run again">${i('refresh-cw')}</button></span></footer>
+  ${turnFoot({ tools: '4 tools', review: 'review 2 files <span class="plus">+4</span><span class="minus">−3</span>' })}
 </article>`;
-const qn = (id) => `<form class="questionnaire" aria-labelledby="${id}-q">
-  <header>${i('message-circle-question')}<span>albedo is asking · 1 of 2</span><span class="steps" aria-hidden="true"><i aria-current="true"></i><i></i></span></header>
-  <fieldset class="fieldset"><legend class="q" id="${id}-q">which surface should the system use?</legend><div class="options">
-    <label class="choice"><input type="radio" class="radio" name="${id}" value="lit"><span><span class="title">lit</span><span class="badge" data-tone="accent">recommended</span><span class="desc">raised parts catch light, fields sink</span></span><kbd class="key">1</kbd></label>
-    <label class="choice"><input type="radio" class="radio" name="${id}" value="tint"><span><span class="title">tint</span><span class="desc">what albedo does today, tidied</span></span><kbd class="key">2</kbd></label>
-    <label class="choice"><input type="radio" class="radio" name="${id}" value="hairline"><span><span class="title">hairline</span><span class="desc">a thin edge round everything</span></span><kbd class="key">3</kbd></label>
-    <label class="choice"><input type="radio" class="radio" name="${id}" value="other"><span><span class="title">something else</span><span class="desc">say it in your own words</span></span><kbd class="key">4</kbd></label>
-    <div class="other"><textarea class="textarea" style="min-height:56px" placeholder="what should it be?" aria-label="your answer"></textarea></div>
+// albedo's questions, docked above the composer: one tab per question, keys to pick, send or skip
+export const questionnaire = (
+  id,
+  {
+    title = 'surface for the design system',
+    tabs = ['surface', 'edges'],
+    q = 'which surface should the system use?',
+    options = [
+      ['lit', 'raised parts catch light, fields sink', true],
+      ['tint', 'what albedo does today, tidied'],
+      ['hairline', 'a thin edge round everything'],
+    ],
+  } = {},
+) => `<form class="questionnaire" aria-labelledby="${id}-q">
+  <header>${i('message-circle-question')}<span class="title">${title}</span><span class="badge" data-tone="accent">waiting</span><button class="btn" data-variant="ghost" data-size="sm" data-icon type="button" aria-label="collapse questions" data-tip="collapse">${i('chevron-down')}</button></header>
+  ${tabs.length > 1 ? `<div class="q-tabs" role="tablist" aria-label="questions">${tabs.map((t, n) => `<button type="button" role="tab" aria-selected="${!n}"><span class="state-dot"></span>${t}</button>`).join('')}</div>` : ''}
+  <fieldset class="fieldset"><legend class="q" id="${id}-q">${q}</legend><div class="options">
+    ${options.map(([t, d, rec], n) => `<label class="choice"><input type="radio" class="radio" name="${id}" value="${t}"><span><span class="top"><span class="title">${t}</span>${rec ? '<span class="badge" data-tone="accent">recommended</span>' : ''}</span><span class="desc">${d}</span></span><kbd class="key">${n + 1}</kbd></label>`).join('\n    ')}
+    <label class="choice" data-custom><input type="radio" class="radio" name="${id}" value="other" aria-label="something else"><input type="text" class="input" placeholder="something else…" aria-label="something else"></label>
   </div></fieldset>
-  <footer><span class="hint"><kbd>1</kbd>–<kbd>4</kbd> to pick</span><button class="btn" data-variant="ghost" type="button" data-skip>skip</button><button class="btn" data-variant="primary" type="submit" disabled>answer</button></footer>
+  <footer><button class="btn" data-variant="ghost" type="button" data-dismiss>dismiss</button><span class="spacer"></span><button class="btn" type="button" data-skip>skip${i('arrow-right')}</button><button class="btn" data-variant="primary" type="submit">send<kbd>⌘↵</kbd></button></footer>
 </form>`;
 export const att = (
   name,
@@ -52,15 +94,17 @@ export const att = (
   ${removable ? `<button class="btn" data-variant="ghost" data-icon data-remove aria-label="remove ${name}">${i('x')}</button>` : ''}</div>`;
 export const composerHTML = (
   id,
+  { attachments = true } = {},
 ) => `<div class="composer dropzone" data-label="drop to attach" id="${id}">
-  <div class="attachments" role="list" aria-label="attached">${att('real-tiles', '1440 × 900', 'image')}${att('tokens.css', '7.6 kb · css', 'file', '', 'file-code')}</div>
-  <textarea rows="1" placeholder="reply to albedo…" aria-label="message albedo"></textarea>
+  ${attachments ? `<div class="attachments" role="list" aria-label="attached">${att('real-tiles', '1440 × 900', 'image')}${att('tokens.css', '7.6 kb · css', 'file', '', 'file-code')}</div>` : ''}
+  <textarea rows="1" placeholder="message albedo…" aria-label="message"></textarea>
   <div class="tools">
-    <button class="btn" data-variant="ghost" data-size="sm" data-icon aria-label="attach a file" data-tip="attach a file">${i('paperclip')}</button>
-    <button class="model-chip" data-popover aria-controls="${id}-model">${i('cpu')}opus 5 · high${i('chevron-down')}</button>
-    <span class="context-ring" style="--v:62" role="img" aria-label="context 62% full" data-tip="context: 62% of 200k"></span>
+    <button class="context-chip" aria-label="context 62% full" data-tip="context: 62% of 200k"><span class="context-ring" style="--v:62" aria-hidden="true"></span>62%</button>
+    <span class="model-picker"><button class="model-chip" data-popover aria-controls="${id}-model" aria-label="model: opus 5"><span class="brand" style="--mark:url(img/claude.svg)" aria-hidden="true"></span>opus 5</button><span class="link" aria-hidden="true">·</span><button class="model-chip word" data-popover aria-controls="${id}-model" aria-label="reasoning: high">high</button></span>
     <span class="spacer"></span>
-    <button class="btn send" data-variant="primary" data-icon aria-label="send" data-tip="send" data-tip-key="↵">${i('arrow-up')}</button>
+    <button class="tool" aria-label="attach files" data-tip="attach files">${i('paperclip')}</button>
+    <button class="tool" aria-label="pop out into a note" data-tip="pop out into a note">${i('external-link')}</button>
+    <button class="send" aria-label="send" data-tip="send" data-tip-key="↵">${i('arrow-up')}</button>
   </div>
 </div>
 <div class="pane" id="${id}-model" aria-label="model and effort" data-pad style="width:260px"><div style="display:grid; gap:12px"><span class="label" id="${id}-ml">reasoning</span><div class="segmented" role="radiogroup" aria-labelledby="${id}-ml" data-toggle-group><button role="radio" aria-checked="false">low</button><button role="radio" aria-checked="true">high</button><button role="radio" aria-checked="false">max</button></div></div></div>`;
@@ -216,7 +260,7 @@ export default [
     isNew: true,
     title: 'questionnaire',
     lede: 'albedo asking you to choose. one tap or one key answers it; skip is always there; your answer stays in the chat.',
-    demo: `<div data-q-holder style="width:min(560px,100%)">${qn('qn1')}</div>`,
+    demo: `<div data-q-holder style="width:min(560px,100%)">${questionnaire('qn1')}</div>`,
     after(el) {
       $('[data-skip]', el).addEventListener('click', () =>
         toast({
