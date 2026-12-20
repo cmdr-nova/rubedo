@@ -1284,7 +1284,8 @@
       0 1px 2px color-mix(in oklab, var(--shade) 5%, transparent);
     transition: box-shadow var(--dur-quick) ease;
   }
-  .composer:focus-within {
+  /* only the text field lights the composer. a focused button draws its own ring. */
+  .composer:has(.editor:focus) {
     box-shadow:
       inset 0 0 0 1px var(--focus),
       0 0 0 3px color-mix(in oklab, var(--focus) 18%, transparent);
