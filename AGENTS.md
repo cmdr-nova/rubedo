@@ -42,6 +42,10 @@ change there and compose screens from the parts. When a screen needs something
 new, add it to the system as a reusable part first, then build the screen from
 it. The [design system page](robot-docs/design-system.md) shows how.
 
+The reference is a separate static copy, so it drifts unless you update it.
+When you change how a part or a screen looks or behaves in `web/src`, make the
+same change in `web/design` in the same commit, and check both side by side.
+
 ## Inspect UI changes
 
 Render and inspect the changed states. For terminal screens follow the
