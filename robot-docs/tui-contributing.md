@@ -177,7 +177,8 @@ results, errors, forms, and confirmations where applicable. Because ordinary
 test runs skip rendering the gallery, set `ALBEDO_SHOT_DIR` and run
 `go -C cli test ./internal/tui/... -run TestShotGallery -count=1` for all screen
 packages. Render the gallery with
-`python3 test/manual/tui_shot.py "$ALBEDO_SHOT_DIR"`. See the
+`python3 test/manual/tui_shot.py "$ALBEDO_SHOT_DIR"`. Set
+`ALBEDO_SHOT_THEME=light` for both commands to draw the light theme. See the
 [manual checks](../test/manual/README.md) for prerequisites and the
 [UI review rules](../AGENTS.md#inspect-ui-changes) for cleanup.
 

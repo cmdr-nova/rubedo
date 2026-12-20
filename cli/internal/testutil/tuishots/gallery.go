@@ -28,20 +28,37 @@ func UseTerminal(t *testing.T) {
 	chrome.UseInk(TestInk(t))
 }
 
-// TestInk is what a catppuccin terminal that reported its colors gives.
+// TestInk is what a catppuccin terminal that reported its colors gives: mocha,
+// or latte when ALBEDO_SHOT_THEME is light, which test/manual/tui_shot.py
+// reads too so the picture has the same background.
 func TestInk(t *testing.T) chrome.Ink {
 	t.Helper()
+	theme := mocha
+	if os.Getenv("ALBEDO_SHOT_THEME") == "light" {
+		theme = latte
+	}
 	palette := map[int]chrome.RGB{}
-	for slot, hex := range map[int]string{chrome.AnsiRed: "#f38ba8", chrome.AnsiGreen: "#a6e3a1", chrome.AnsiBlue: "#89b4fa", chrome.AnsiMagenta: "#cba6f7", chrome.AnsiCyan: "#94e2d5"} {
+	for slot, hex := range theme.palette {
 		palette[slot] = *chrome.ParseHex(hex)
 	}
-	colors := chrome.TermColors{Fg: chrome.ParseHex("#cdd6f4"), Bg: chrome.ParseHex("#1e1e2e"), Palette: palette}
+	colors := chrome.TermColors{Fg: chrome.ParseHex(theme.fg), Bg: chrome.ParseHex(theme.bg), Palette: palette}
 	mixed, ok := chrome.MixInk(colors)
 	if !ok {
 		t.Fatal("the mock terminal colors were not trusted")
 	}
 	return mixed
 }
+
+// shotTheme is the colors a terminal reports.
+type shotTheme struct {
+	fg, bg  string
+	palette map[int]string
+}
+
+var (
+	mocha = shotTheme{"#cdd6f4", "#1e1e2e", map[int]string{chrome.AnsiRed: "#f38ba8", chrome.AnsiGreen: "#a6e3a1", chrome.AnsiBlue: "#89b4fa", chrome.AnsiMagenta: "#cba6f7", chrome.AnsiCyan: "#94e2d5"}}
+	latte = shotTheme{"#4c4f69", "#eff1f5", map[int]string{chrome.AnsiRed: "#d20f39", chrome.AnsiGreen: "#40a02b", chrome.AnsiBlue: "#1e66f5", chrome.AnsiMagenta: "#8839ef", chrome.AnsiCyan: "#179299"}}
+)
 
 func write(t *testing.T, name, view string) {
 	t.Helper()

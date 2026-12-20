@@ -12,6 +12,8 @@ six states to a sheet so a model can read them (images over 2000px a side are
 refused). The screen is the file name up to the first "-". Screens register
 their states with tuishots.Register in the tests.
 
+ALBEDO_SHOT_THEME=light, set for both commands, draws the light theme.
+
 --blockout draws text as flat bars, the way the Flow Block wireframe font does,
 so a screen's layout can be judged without reading it. Box drawing, bars,
 arrows and separators stay as glyphs. It writes <name>.blockout.png and
@@ -19,6 +21,7 @@ sheet-<screen>-blockout-<page>.png beside the plain ones.
 """
 
 import html
+import os
 import re
 import sys
 import unicodedata
@@ -36,6 +39,18 @@ BASIC = {
     90: "#585b70", 91: "#f38ba8", 92: "#a6e3a1", 93: "#f9e2af",
     94: "#89b4fa", 95: "#cba6f7", 96: "#94e2d5", 97: "#a6adc8",
 }  # fmt: skip
+# ALBEDO_SHOT_THEME=light draws on catppuccin latte, the theme the gallery mixes
+# its ink from under the same setting (TestInk in tuishots/gallery.go).
+LIGHT = os.environ.get("ALBEDO_SHOT_THEME") == "light"
+if LIGHT:
+    BG, FG = "#eff1f5", "#4c4f69"
+    BASIC = {
+        30: "#5c5f77", 31: "#d20f39", 32: "#40a02b", 33: "#df8e1d",
+        34: "#1e66f5", 35: "#8839ef", 36: "#179299", 37: "#acb0be",
+        90: "#6c6f85", 91: "#d20f39", 92: "#40a02b", 93: "#df8e1d",
+        94: "#1e66f5", 95: "#8839ef", 96: "#179299", 97: "#bcc0cc",
+    }  # fmt: skip
+SHEET_BG = "#dce0e8" if LIGHT else "#11111b"
 TOKEN = re.compile(
     r"\x1b\[([0-9;:]*)m|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b_.*?\x1b\\|(.)", re.S
 )
@@ -241,11 +256,11 @@ def main(args: list[str]) -> int:
         sheets.setdefault((source.parent, screen), []).append(png)
     for (folder, screen), pngs in sheets.items():
         font = next((f for f in FONTS if Path(f).exists()), None)
-        montage = ["magick", "montage", "-pointsize", "16", "-fill", "#cdd6f4"]
+        montage = ["magick", "montage", "-pointsize", "16", "-fill", FG]
         montage += ["-font", font, "-label", "%t"] if font else ["-label", ""]
         montage += [
             "-background",
-            "#11111b",
+            SHEET_BG,
             "-tile",
             "2x3",
             "-geometry",
