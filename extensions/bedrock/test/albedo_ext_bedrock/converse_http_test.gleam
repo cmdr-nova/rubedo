@@ -60,8 +60,8 @@ pub fn a_converse_reply_arrives_whole_at_any_chunking_test_() -> albedo_property
     |> result.map(fn(turn) { types.Turn(..turn, thought_ms: None) })
   peer.stop(fixture)
   assert result == Ok(direct(reply))
-  assert joined(peer.events())
-    == joined([types.Responded(200), ..converse_events.expected_events(reply)])
+  assert peer.events()
+    == [types.Responded(200), ..converse_events.expected_events(reply)]
 }
 
 // ---- cancelled or broken responses ---------------------------------------------
@@ -219,19 +219,16 @@ fn cancel_after(
   let n = n % list.length(all)
   #(
     [Headers, ..list.append(send_frames(frames), [Finish])],
-    // A read's deltas come as one callback, so a reply can end in fewer
-    // than n: its last callback stops it then.
     fn(event) {
       peer.record(event)
-      let seen = recorded()
-      case list.length(seen) > n || joined(seen) == joined(all) {
+      case recorded() > n {
         True -> types.Stop
         False -> types.Continue
       }
     },
     fn(result) {
       assert result == Error(types.Cancelled)
-      assert begins(all, peer.events())
+      assert peer.events() == list.take(all, n + 1)
     },
   )
 }
@@ -258,7 +255,8 @@ fn exception_after(
       assert actual_status == status
       assert string.contains(detail, name)
       // What came before the failure was still delivered, in order.
-      assert begins(all, peer.events())
+      let seen = peer.events()
+      assert list.take(all, list.length(seen)) == seen
     },
   )
 }
@@ -759,42 +757,11 @@ fn ignore(_: types.Event) -> types.Control {
   types.Continue
 }
 
-/// `events` with every run of neighbouring deltas of one stream joined, as
-/// the pump joins those of one read. Which events share a read depends on
-/// timing, so callbacks compare in this form.
-fn joined(events: List(types.Event)) -> List(types.Event) {
-  list.fold(events, [], fn(held, event) {
-    case held, event {
-      [types.TextDelta(o, c, earlier), ..rest], types.TextDelta(oi, ci, text)
-        if o == oi && c == ci
-      -> [types.TextDelta(o, c, earlier <> text), ..rest]
-      [types.ThinkingDelta(earlier), ..rest], types.ThinkingDelta(text) -> [
-        types.ThinkingDelta(earlier <> text),
-        ..rest
-      ]
-      [types.ArgumentsDelta(o, name, earlier), ..rest],
-        types.ArgumentsDelta(oi, n, text)
-        if o == oi && name == n
-      -> [types.ArgumentsDelta(o, name, earlier <> text), ..rest]
-      _, _ -> [event, ..held]
-    }
-  })
-  |> list.reverse
-}
-
-/// Whether the callbacks `seen` are the first of `all` events, in order.
-fn begins(all: List(types.Event), seen: List(types.Event)) -> Bool {
-  let seen = joined(seen)
-  int.range(from: 0, to: list.length(all) + 1, with: False, run: fn(found, n) {
-    found || joined(list.take(all, n)) == seen
-  })
-}
-
-/// The callbacks recorded so far, leaving them recorded.
-fn recorded() -> List(types.Event) {
+/// How many callbacks have been recorded, leaving them recorded.
+fn recorded() -> Int {
   let seen = peer.events()
   list.each(seen, peer.record)
-  seen
+  list.length(seen)
 }
 
 fn event(name: String, payload: String) -> BitArray {
