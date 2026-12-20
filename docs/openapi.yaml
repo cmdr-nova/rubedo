@@ -14890,6 +14890,14 @@ components:
           maxItems: 50
           items:
             $ref: '#/components/schemas/StatsExtensionFact'
+        progress:
+          description:
+            While the daemon is still gathering the hourly counts from older
+            history, how far it has got; the totals miss what it has not reached
+            yet. Null once every count is whole.
+          anyOf:
+            - $ref: '#/components/schemas/WrappedProgress'
+            - type: 'null'
       required:
         [
           generated_at,
@@ -14907,6 +14915,7 @@ components:
           tools,
           longest_sessions,
           extension_facts,
+          progress,
         ]
       additionalProperties: false
     WrappedKaomoji:
@@ -14939,6 +14948,26 @@ components:
           items:
             $ref: '#/components/schemas/WrappedKaomoji'
       required: [total, distinct, top]
+      additionalProperties: false
+    WrappedProgress:
+      type: object
+      description:
+        "What the daemon is still doing before the numbers are whole:
+        `gathering` fills the hourly counts from history recorded before they
+        existed, once after the upgrade that added them; `counting` reads the
+        year's assistant messages for kaomoji. `done` and `total` count rows of
+        that phase."
+      properties:
+        phase:
+          type: string
+          enum: [gathering, counting]
+        done:
+          type: integer
+          minimum: 0
+        total:
+          type: integer
+          minimum: 0
+      required: [phase, done, total]
       additionalProperties: false
     WrappedState:
       type: object
@@ -14978,6 +15007,13 @@ components:
           anyOf:
             - $ref: '#/components/schemas/SafeReason'
             - type: 'null'
+        progress:
+          description:
+            While `status` is `computing`, what the job is doing and how far it
+            has got; null otherwise.
+          anyOf:
+            - $ref: '#/components/schemas/WrappedProgress'
+            - type: 'null'
       required:
         [
           year,
@@ -14989,6 +15025,7 @@ components:
           report,
           kaomoji,
           failure,
+          progress,
         ]
       additionalProperties: false
     StorageSession:

@@ -530,6 +530,9 @@ type StatsReport struct {
 	// Models Most calls first.
 	Models []StatsModel `json:"models"`
 
+	// Progress While the daemon is still gathering the hourly counts from older history, how far it has got; the totals miss what it has not reached yet. Null once every count is whole.
+	Progress *WrappedProgress `json:"progress" nullable:"true"`
+
 	// Punchcard Typed messages by weekday, Monday first, each split by hour as `hours` is.
 	Punchcard [][]int64 `json:"punchcard"`
 
@@ -722,6 +725,13 @@ type WrappedKaomojiTally struct {
 	Total int64 `json:"total"`
 }
 
+// WrappedProgress What the daemon is still doing before the numbers are whole: `gathering` fills the hourly counts from history recorded before they existed, once after the upgrade that added them; `counting` reads the year's assistant messages for kaomoji. `done` and `total` count rows of that phase.
+type WrappedProgress struct {
+	Done  int64  `json:"done"`
+	Phase string `json:"phase"`
+	Total int64  `json:"total"`
+}
+
 // WrappedState defines model for WrappedState.
 type WrappedState struct {
 	// Available Whether the year may be offered unprompted: from 1 December of it in the client's clock, with at least 14 active days.
@@ -729,9 +739,12 @@ type WrappedState struct {
 	ComputedAt *Timestamp           `json:"computed_at" nullable:"true"`
 	Failure    *SafeReason          `json:"failure" nullable:"true"`
 	Kaomoji    *WrappedKaomojiTally `json:"kaomoji" nullable:"true"`
-	Report     *StatsReport         `json:"report" nullable:"true"`
-	Seen       bool                 `json:"seen"`
-	SeenAt     *Timestamp           `json:"seen_at" nullable:"true"`
+
+	// Progress While `status` is `computing`, what the job is doing and how far it has got; null otherwise.
+	Progress *WrappedProgress `json:"progress" nullable:"true"`
+	Report   *StatsReport     `json:"report" nullable:"true"`
+	Seen     bool             `json:"seen"`
+	SeenAt   *Timestamp       `json:"seen_at" nullable:"true"`
 
 	// Status `computing` while the background job runs, with the previous snapshot in `report` if there is one.
 	Status string `json:"status"`

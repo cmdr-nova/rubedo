@@ -4444,6 +4444,8 @@ export interface components {
             /** @description Sessions created in the window with the most transcript rows. */
             longest_sessions: components["schemas"]["StatsSession"][];
             extension_facts: components["schemas"]["StatsExtensionFact"][];
+            /** @description While the daemon is still gathering the hourly counts from older history, how far it has got; the totals miss what it has not reached yet. Null once every count is whole. */
+            progress: components["schemas"]["WrappedProgress"] | null;
         };
         WrappedKaomoji: {
             kaomoji: string;
@@ -4457,6 +4459,13 @@ export interface components {
             distinct: number;
             /** @description Most used first. */
             top: components["schemas"]["WrappedKaomoji"][];
+        };
+        /** @description What the daemon is still doing before the numbers are whole: `gathering` fills the hourly counts from history recorded before they existed, once after the upgrade that added them; `counting` reads the year's assistant messages for kaomoji. `done` and `total` count rows of that phase. */
+        WrappedProgress: {
+            /** @enum {string} */
+            phase: "gathering" | "counting";
+            done: number;
+            total: number;
         };
         WrappedState: {
             year: number;
@@ -4473,6 +4482,8 @@ export interface components {
             report: components["schemas"]["StatsReport"] | null;
             kaomoji: components["schemas"]["WrappedKaomojiTally"] | null;
             failure: components["schemas"]["SafeReason"] | null;
+            /** @description While `status` is `computing`, what the job is doing and how far it has got; null otherwise. */
+            progress: components["schemas"]["WrappedProgress"] | null;
         };
         StorageSession: {
             id: components["schemas"]["ID"];

@@ -417,6 +417,7 @@ pub type StatsReport {
     tools: List(StatsTool),
     longest_sessions: List(StatsSession),
     extension_facts: List(StatsExtensionFact),
+    progress: option.Option(WrappedProgress),
   )
 }
 
@@ -464,6 +465,10 @@ pub fn encode_stats_report(value: StatsReport) -> json.Json {
       "extension_facts",
       json.array(value.extension_facts, encode_stats_extension_fact),
     ),
+    albedo_wire.required(
+      "progress",
+      json.nullable(value.progress, encode_wrapped_progress),
+    ),
   ])
 }
 
@@ -492,6 +497,47 @@ pub fn encode_wrapped_kaomoji_tally(value: WrappedKaomojiTally) -> json.Json {
   ])
 }
 
+/// What the daemon is still doing before the numbers are whole: `gathering` fills the hourly counts from history recorded before they existed, once after the upgrade that added them; `counting` reads the year's assistant messages for kaomoji. `done` and `total` count rows of that phase.
+///
+/// The `WrappedProgress` schema.
+pub type WrappedProgress {
+  WrappedProgress(phase: WrappedProgressPhase, done: Int, total: Int)
+}
+
+pub fn encode_wrapped_progress(value: WrappedProgress) -> json.Json {
+  albedo_wire.object([
+    albedo_wire.required("phase", encode_wrapped_progress_phase(value.phase)),
+    albedo_wire.required("done", json.int(value.done)),
+    albedo_wire.required("total", json.int(value.total)),
+  ])
+}
+
+pub type WrappedProgressPhase {
+  WrappedProgressPhaseGathering
+  WrappedProgressPhaseCounting
+}
+
+pub fn wrapped_progress_phase_to_string(value: WrappedProgressPhase) -> String {
+  case value {
+    WrappedProgressPhaseGathering -> "gathering"
+    WrappedProgressPhaseCounting -> "counting"
+  }
+}
+
+pub fn wrapped_progress_phase_from_string(
+  value: String,
+) -> Result(WrappedProgressPhase, Nil) {
+  case value {
+    "gathering" -> Ok(WrappedProgressPhaseGathering)
+    "counting" -> Ok(WrappedProgressPhaseCounting)
+    _ -> Error(Nil)
+  }
+}
+
+pub fn encode_wrapped_progress_phase(value: WrappedProgressPhase) -> json.Json {
+  json.string(wrapped_progress_phase_to_string(value))
+}
+
 /// The `WrappedState` schema.
 pub type WrappedState {
   WrappedState(
@@ -504,6 +550,7 @@ pub type WrappedState {
     report: option.Option(StatsReport),
     kaomoji: option.Option(WrappedKaomojiTally),
     failure: option.Option(common.SafeReason),
+    progress: option.Option(WrappedProgress),
   )
 }
 
@@ -532,6 +579,10 @@ pub fn encode_wrapped_state(value: WrappedState) -> json.Json {
     albedo_wire.required(
       "failure",
       json.nullable(value.failure, common.encode_safe_reason),
+    ),
+    albedo_wire.required(
+      "progress",
+      json.nullable(value.progress, encode_wrapped_progress),
     ),
   ])
 }
