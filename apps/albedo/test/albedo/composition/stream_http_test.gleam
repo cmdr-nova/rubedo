@@ -15,6 +15,7 @@ import gleam/bit_array
 import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/int
+import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import gleam/string_tree
@@ -233,9 +234,9 @@ pub fn silence_before_the_headers_times_out_awaiting_headers_test() -> Nil {
   types.accepted(phase) |> should.be_false
 }
 
-/// The deltas one read carries reach the callback as one, so a fast
-/// stream's session hears a delta per read, not per event.
-pub fn the_deltas_of_one_read_arrive_merged_test() -> Nil {
+/// The deltas one read carries reach the callback one by one, as sent: a
+/// gathered read changes how often the socket is read, not the events.
+pub fn the_deltas_of_one_read_arrive_as_sent_test() -> Nil {
   let fixture = start_silent(Burst)
   use <- albedo_protect.finally(after: fn() { stop(fixture) })
   let seen = process.new_subject()
@@ -261,8 +262,9 @@ pub fn the_deltas_of_one_read_arrive_merged_test() -> Nil {
         types.Continue
       },
     )
-  process.receive(seen, 0)
-  |> should.equal(Ok(types.TextDelta(0, 0, "hello there, you")))
+  list.map(["hello", " there", ", you"], fn(text) {
+    process.receive(seen, 0) |> should.equal(Ok(types.TextDelta(0, 0, text)))
+  })
   process.receive(seen, 0) |> should.equal(Error(Nil))
 }
 

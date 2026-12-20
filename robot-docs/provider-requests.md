@@ -232,9 +232,9 @@ millisecond apart or several to a read, the pump reads with
 `albedo_http.receive_gathered`: the socket goes passive for a millisecond and
 one read takes everything that arrived. macOS stretches so short a timer to
 about 3 ms (7 at most), which is what a fast stream's text waits; a quiet
-stream's first bytes are still read the moment they come. The pump then tells
-its caller the events of one read once, neighbouring deltas of one stream
-merged, so the session hears one delta per read rather than one per event.
+stream's first bytes are still read the moment they come. Each event still
+reaches the caller on its own and in order; the session merges a frame's deltas
+when it publishes them.
 
 The
 [openai extension](../extensions/openai/src/albedo_ext_openai/extension.gleam)

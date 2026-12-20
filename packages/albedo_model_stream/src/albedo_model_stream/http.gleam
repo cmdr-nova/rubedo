@@ -290,9 +290,6 @@ fn finish_stream(
   |> result.map(timed(_, thinking, now))
 }
 
-/// Reduces one read's frames and tells `on_event` their events once, the
-/// neighbouring deltas of one stream merged: a read that gathered several
-/// deltas reaches the session as one.
 fn deliver(
   wire: Wire(parser, frame),
   reducer: Reducer,
@@ -301,53 +298,20 @@ fn deliver(
   frames: List(frame),
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(#(Reducer, Thinking, Option(types.Turn)), types.Error) {
-  use #(reducer, held, turn) <- result.try(reduce(wire, reducer, frames, []))
-  let events = list.reverse(held)
-  use _ <- result.try(notify(events, on_event))
-  let thinking =
-    list.fold(events, thinking, fn(t, event) { think(t, event, now) })
-  Ok(#(reducer, thinking, turn))
-}
-
-/// The frames' events, newest first and merged, up to a frame that settles
-/// the turn.
-fn reduce(
-  wire: Wire(parser, frame),
-  reducer: Reducer,
-  frames: List(frame),
-  held: List(types.Event),
-) -> Result(#(Reducer, List(types.Event), Option(types.Turn)), types.Error) {
   case frames {
-    [] -> Ok(#(reducer, held, None))
+    [] -> Ok(#(reducer, thinking, None))
     [frame, ..rest] -> {
       use payload <- result.try(wire.payload(frame))
       use #(reducer, updates, turn) <- result.try(reducer.feed(payload))
       use _ <- result.try(settle(wire.settle, turn))
-      let held = list.fold(updates, held, merge)
+      use _ <- result.try(notify(updates, on_event))
+      let thinking =
+        list.fold(updates, thinking, fn(t, event) { think(t, event, now) })
       case turn {
-        Some(_) -> Ok(#(reducer, held, turn))
-        None -> reduce(wire, reducer, rest, held)
+        Some(_) -> Ok(#(reducer, thinking, turn))
+        None -> deliver(wire, reducer, thinking, now, rest, on_event)
       }
     }
-  }
-}
-
-/// `event` after the newest held one, joined to it when both are deltas of
-/// one stream.
-fn merge(held: List(types.Event), event: types.Event) -> List(types.Event) {
-  case held, event {
-    [types.TextDelta(o, c, earlier), ..rest], types.TextDelta(oi, ci, text)
-      if o == oi && c == ci
-    -> [types.TextDelta(o, c, earlier <> text), ..rest]
-    [types.ThinkingDelta(earlier), ..rest], types.ThinkingDelta(text) -> [
-      types.ThinkingDelta(earlier <> text),
-      ..rest
-    ]
-    [types.ArgumentsDelta(o, name, earlier), ..rest],
-      types.ArgumentsDelta(oi, n, text)
-      if o == oi && name == n
-    -> [types.ArgumentsDelta(o, name, earlier <> text), ..rest]
-    _, _ -> [event, ..held]
   }
 }
 
