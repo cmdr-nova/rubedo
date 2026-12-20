@@ -41,6 +41,23 @@ proxy key as `Authorization: Bearer` or as `x-api-key`. Its own errors, and the
 daemon's relay errors, carry `type: "error"` and an `error` object that both
 OpenAI and Anthropic clients read.
 
+A request body may arrive as `Content-Encoding: gzip` (or `x-gzip`) or `zstd`,
+one coding in one field; `identity` reads as plain. The front checks the key,
+decodes the body and forwards it plain, so the daemon never decodes it again. It
+takes gzip of one or more members and zstd frames with or without a declared
+size, with a window of at most 8 MiB. A coded or decoded body is held to
+`--max-request-bytes` when set, else 100,200,000 bytes (the daemon's input
+limit). Plain bodies are held to `--max-request-bytes` when set, and have no
+limit otherwise. A body past the limit gets the same 413 and drain. One that is
+truncated, followed by other bytes, or not in its coding gets 400, and any other
+coding (`br`, `deflate`, stacked codings, two fields) gets 415 with
+`Accept-Encoding: gzip, zstd`. A client calling the daemon's relay routes
+directly gets the same codings after the daemon token is checked, held to
+100,200,000 bytes coded and decoded whatever the front's limit. There zstd must
+be one frame that declares its decoded size, as for every daemon route. A
+streamed zstd body gets 400. Brotli is not decoded, since neither the Go modules
+nor OTP carry a decoder.
+
 Service routes receive the whole body in memory, so an uncapped request of
 pictures costs the daemon its size. A client that uploads its pictures once (see
 [Files](#files)), or names its previous response (see [Responses](#responses)),

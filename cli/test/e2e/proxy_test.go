@@ -5,9 +5,13 @@
 package e2e
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"os"
@@ -22,6 +26,8 @@ import (
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/testutil"
 	"albedo/cli/internal/webui"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 func proxyExtension(t *testing.T, session string, enabled bool) {
@@ -316,5 +322,176 @@ func TestProxySaveUsesOwnNetworksAndForgetsThem(t *testing.T) {
 	cli(t, "proxy")
 	if record := proxyRecord(t); len(record.Allow) != 0 || len(record.Addresses) != 0 {
 		t.Fatalf("bare start restored forgotten networks: %+v", record)
+	}
+}
+
+// Posts body under encoding and returns status, content type, and reply.
+func codedCall(t *testing.T, url, key, contentType string, body []byte, encoding string) (int, string, string) {
+	t.Helper()
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+key)
+	request.Header.Set("Content-Type", contentType)
+	if encoding != "" {
+		request.Header.Set("Content-Encoding", encoding)
+	}
+	client := &http.Client{Timeout: 30 * time.Second}
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	raw, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response.StatusCode, response.Header.Get("Content-Type"), string(raw)
+}
+
+func gzipBody(t *testing.T, body []byte) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	writer := gzip.NewWriter(&out)
+	if _, err := writer.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+// One frame that declares its size, as the daemon requires.
+func zstdSized(t *testing.T, body []byte) []byte {
+	t.Helper()
+	encoder, err := zstd.NewWriter(nil, zstd.WithSingleSegment(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = encoder.Close() }()
+	return encoder.EncodeAll(body, nil)
+}
+
+// A frame that declares no size, as a streaming encoder writes it.
+func zstdStreamed(t *testing.T, body []byte) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	encoder, err := zstd.NewWriter(&out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = io.Copy(encoder, bytes.NewReader(body)); err != nil {
+		t.Fatal(err)
+	}
+	if err = encoder.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+// Sends gzip and zstd bodies to each generation route through the proxy front
+// and the relay, and checks the provider heard each prompt once.
+func TestProxyDecodesCodedRequestBodies(t *testing.T) {
+	profile := providerRoute(t, echoReply)
+	session := newSession(t, t.TempDir())
+	proxyExtension(t, session, true)
+	t.Cleanup(func() {
+		cli(t, "proxy", "--stop")
+		proxyExtension(t, session, false)
+	})
+	cli(t, "proxy", "--port", "0", "--quiet")
+	front := proxyRecord(t).URL
+	key := string(testutil.ReadFile(t, filepath.Join(suite.home, "proxy-key")))
+	snapshot := conn(t).Snapshot()
+	relay := "http://127.0.0.1:" + strconv.Itoa(snapshot.Port) + "/extensions/proxy"
+	model := profile + "/fixture-model"
+	routes := []struct {
+		path, body, ended string
+	}{
+		{"/v1/chat/completions", `{"model":"` + model + `","messages":[{"role":"user","content":"PROMPT"}]}`, "data: [DONE]"},
+		{"/v1/messages", `{"model":"` + model + `","max_tokens":64,"messages":[{"role":"user","content":"PROMPT"}]}`, "event: message_stop"},
+		{"/v1/responses", `{"model":"` + model + `","store":false,"input":"PROMPT"}`, "response.completed"},
+	}
+	type coder struct {
+		encode func(*testing.T, []byte) []byte
+		name   string
+	}
+	hops := []struct {
+		name, base, key string
+		coders          []coder
+	}{
+		{"front", front, key, []coder{{gzipBody, "gzip"}, {zstdStreamed, "zstd"}, {zstdSized, "zstd"}}},
+		{"relay", relay, snapshot.Token, []coder{{gzipBody, "gzip"}, {zstdSized, "zstd"}}},
+	}
+	for _, hop := range hops {
+		for _, route := range routes {
+			for index, coder := range hop.coders {
+				for _, stream := range []bool{false, true} {
+					prompt := fmt.Sprintf("coded %s %s %d %v", hop.name, route.path, index, stream)
+					body := strings.Replace(route.body, "PROMPT", prompt, 1)
+					if stream {
+						body = strings.Replace(body, `{"model"`, `{"stream":true,"model"`, 1)
+					}
+					code, kind, reply := codedCall(t, hop.base+route.path, hop.key, "application/json", coder.encode(t, []byte(body)), coder.name)
+					heard := suite.provider.requests(profile)
+					if code != http.StatusOK || lastUserText(heard[len(heard)-1]["body"].(map[string]any)) != prompt {
+						t.Fatalf("%s: %d %s", prompt, code, reply)
+					}
+					if !stream && !strings.Contains(reply, "echo: "+prompt) {
+						t.Fatalf("%s: %s", prompt, reply)
+					}
+					if stream && (!strings.HasPrefix(kind, "text/event-stream") || !strings.Contains(reply, route.ended)) {
+						t.Fatalf("%s: stream %q ended without %q: %s", prompt, kind, route.ended, reply)
+					}
+				}
+			}
+		}
+	}
+	chat := []byte(strings.Replace(routes[0].body, "PROMPT", "refused", 1))
+	heard := len(suite.provider.requests(profile))
+	gzipped := gzipBody(t, chat)
+	refusals := []struct {
+		name, base, key, encoding string
+		body                      []byte
+		status                    int
+	}{
+		// The front decodes once: the daemon reads what is left as plain JSON.
+		{"front decodes once", front, key, "gzip", gzipBody(t, gzipped), http.StatusBadRequest},
+		{"front truncated gzip", front, key, "gzip", gzipped[:len(gzipped)-4], http.StatusBadRequest},
+		{"front brotli", front, key, "br", chat, http.StatusUnsupportedMediaType},
+		{"relay streamed zstd", relay, snapshot.Token, "zstd", zstdStreamed(t, chat), http.StatusBadRequest},
+		{"relay truncated gzip", relay, snapshot.Token, "gzip", gzipped[:len(gzipped)-4], http.StatusBadRequest},
+		{"relay gzip with trailing bytes", relay, snapshot.Token, "gzip", append(gzipBody(t, chat), 'x'), http.StatusBadRequest},
+		{"relay brotli", relay, snapshot.Token, "br", chat, http.StatusUnsupportedMediaType},
+		{"relay stacked", relay, snapshot.Token, "gzip, zstd", chat, http.StatusUnsupportedMediaType},
+		{"relay without the token", relay, "wrong", "gzip", []byte("not gzip"), http.StatusUnauthorized},
+	}
+	for _, refusal := range refusals {
+		if code, _, reply := codedCall(t, refusal.base+"/v1/chat/completions", refusal.key, "application/json", refusal.body, refusal.encoding); code != refusal.status {
+			t.Errorf("%s: %d %s, want %d", refusal.name, code, reply, refusal.status)
+		}
+	}
+	if got := len(suite.provider.requests(profile)); got != heard {
+		t.Fatalf("refused bodies reached the provider: %d requests, want %d", got, heard)
+	}
+	// A coded upload reaches the multipart reader as the plain one does.
+	var form bytes.Buffer
+	writer := multipart.NewWriter(&form)
+	part, err := writer.CreateFormFile("file", "a.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = part.Write([]byte("\x89PNG\r\n\x1a\n"))
+	if err = writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, hop := range hops {
+		plainCode, _, plain := codedCall(t, hop.base+"/v1/files", hop.key, writer.FormDataContentType(), form.Bytes(), "")
+		codedCode, _, coded := codedCall(t, hop.base+"/v1/files", hop.key, writer.FormDataContentType(), gzipBody(t, form.Bytes()), "gzip")
+		if plainCode != codedCode || plain != coded {
+			t.Errorf("%s upload: plain %d %s, coded %d %s", hop.name, plainCode, plain, codedCode, coded)
+		}
 	}
 }
