@@ -29,6 +29,7 @@ from workloads import (
     ReleaseLog,
     await_pool,
     pool_cohort_ready,
+    require_cohort,
     retained_kernel_pid,
 )
 
@@ -138,6 +139,18 @@ def test_a_pool_wait_is_void_once_a_held_session_logs_a_release() -> None:
         log.path.write_text("kernel released: session other pid 11 (automatic)\n")
         assert log.released("other")
         assert not log.released("first")
+
+
+def test_a_checkpoint_without_the_cohort_is_void_only_after_a_logged_release() -> None:
+    point = {"kernels": {}, "processes": [{"pid": 1, "kind": "zygote"}]}
+    with tempfile.TemporaryDirectory() as directory:
+        log = ReleaseLog(Path(directory) / "daemon.log")
+        with pytest.raises(AssertionError, match="changed at warm checkpoint") as lost:
+            require_cohort(point, ("first",), log, "warm")
+        assert not isinstance(lost.value, KernelReleased)
+        log.path.write_text("kernel released: session first pid 10 (automatic)\n")
+        with pytest.raises(KernelReleased, match="before the warm checkpoint"):
+            require_cohort(point, ("first",), log, "warm")
 
 
 def test_the_release_log_matches_the_daemons_line_after_its_mark() -> None:

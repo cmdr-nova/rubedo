@@ -186,6 +186,28 @@ def await_pool(
         time.sleep(0.2)
 
 
+def require_cohort(
+    point: dict[str, Any],
+    sessions: tuple[str, ...],
+    releases: ReleaseLog,
+    label: str,
+) -> None:
+    """The checkpoint still shows the cohort `await_pool` saw. Under a loaded
+    runner a held session can release its kernel between the two; a release
+    the daemon logged voids the repetition."""
+    if pool_cohort_ready(point["kernels"], point["processes"], sessions):
+        return
+    for session in sessions:
+        if releases.released(session):
+            raise KernelReleased(
+                f"session {session} released its kernel before the {label} checkpoint"
+            )
+    kinds = [(item["pid"], item["kind"]) for item in point["processes"]]
+    raise AssertionError(
+        f"pool sharing cohort changed at {label} checkpoint: {point['kernels']} {kinds}"
+    )
+
+
 def peak_breakdown(
     peak: dict[str, Any], retained: dict[str, Any], start: dict[str, Any]
 ) -> dict[str, Any]:
@@ -568,9 +590,7 @@ class _ScenarioRunner:
                 (first,),
             )
             self.checkpoint("warm", 2)
-            point = self.checkpoints[-1]
-            if not pool_cohort_ready(point["kernels"], point["processes"], (first,)):
-                raise AssertionError("pool sharing cohort changed at warm checkpoint")
+            require_cohort(self.checkpoints[-1], (first,), releases, "warm")
         second = app.session(name="performance fixture")
         self.turn(second, cell("print('adopted')"), 3)
         if meter:
@@ -583,13 +603,7 @@ class _ScenarioRunner:
             )
         self.checkpoint("adopted", 3)
         if meter:
-            point = self.checkpoints[-1]
-            if not pool_cohort_ready(
-                point["kernels"], point["processes"], (first, second)
-            ):
-                raise AssertionError(
-                    "pool sharing cohort changed at adopted checkpoint"
-                )
+            require_cohort(self.checkpoints[-1], (first, second), releases, "adopted")
         self.pool_sessions.update(first=first, second=second)
 
     def dispatch(self) -> None:
