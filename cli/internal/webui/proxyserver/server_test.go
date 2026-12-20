@@ -3,8 +3,10 @@ package proxyserver
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,11 +14,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/webui"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 type testUpstream struct {
@@ -220,3 +225,241 @@ func assertTooLarge(t *testing.T, response *http.Response) {
 }
 
 var _ webui.Upstream = testUpstream{}
+
+func gzipped(t *testing.T, parts ...string) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	for _, part := range parts {
+		writer := gzip.NewWriter(&out)
+		if _, err := writer.Write([]byte(part)); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out.Bytes()
+}
+
+// Streams through an encoder, so the frame declares no size.
+func zstded(t *testing.T, text string) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	writer, err := zstd.NewWriter(&out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = io.Copy(writer, strings.NewReader(text)); err != nil {
+		t.Fatal(err)
+	}
+	if err = writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+func codedPost(t *testing.T, base, key string, body []byte, chunked bool, encodings ...string) (int, http.Header) {
+	t.Helper()
+	var reader io.Reader = bytes.NewReader(body)
+	if chunked {
+		reader = io.MultiReader(reader)
+	}
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/v1/messages", reader)
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "application/json")
+	for _, encoding := range encodings {
+		req.Header.Add("Content-Encoding", encoding)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode, resp.Header
+}
+
+// A gzip or zstd body reaches the daemon decoded and framed plain.
+func TestProxyDecodesCodedBodies(t *testing.T) {
+	const text = `{"model":"p/m","messages":[{"role":"user","content":"coded"}]}`
+	cases := []struct {
+		name     string
+		want     string
+		encoding string
+		body     []byte
+	}{
+		{"gzip", text, "gzip", gzipped(t, text)},
+		{"x-gzip", text, " X-GZIP\t", gzipped(t, text)},
+		{"gzip members", text, "gzip", gzipped(t, text[:10], text[10:])},
+		{"zstd without size", text, "zstd", zstded(t, text)},
+		{"zstd frames", text, "ZSTD", append(zstded(t, text[:10]), zstded(t, text[10:])...)},
+		{"identity", text, "identity", []byte(text)},
+		{"gzip of gzip", string(gzipped(t, text)), "gzip", gzipped(t, string(gzipped(t, text)))},
+	}
+	for _, tc := range cases {
+		for _, limit := range []int64{0, 1 << 20} {
+			for _, logger := range []bool{false, true} {
+				for _, chunked := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s/limit=%d/logger=%v/chunked=%v", tc.name, limit, logger, chunked), func(t *testing.T) {
+						var output bytes.Buffer
+						var sink io.Writer
+						if logger {
+							sink = &output
+						}
+						var got []byte
+						var encoding []string
+						var length int64
+						proxy := proxyTestServer(t, sink, limit, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+							got, _ = io.ReadAll(r.Body)
+							encoding = r.Header.Values("Content-Encoding")
+							length = r.ContentLength
+							w.WriteHeader(http.StatusNoContent)
+						}))
+						status, _ := codedPost(t, proxy.URL, strings.Repeat("a", 48), tc.body, chunked, tc.encoding)
+						proxy.Close()
+						if status != http.StatusNoContent {
+							t.Fatalf("status = %d", status)
+						}
+						// A plain body of unknown length streams through when nothing reads it.
+						streamed := tc.encoding == "identity" && length == -1
+						if string(got) != tc.want || len(encoding) != 0 || length != int64(len(tc.want)) && !streamed {
+							t.Fatalf("daemon got %q, encoding %q, length %d", got, encoding, length)
+						}
+						if logger && tc.want == text && !strings.Contains(output.String(), `"p/m"`) {
+							t.Fatalf("log missed the model: %q", output.String())
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// Bodies the front cannot decode whole never reach the daemon.
+func TestProxyRefusesBadCodedBodies(t *testing.T) {
+	const text = `{"model":"p/m"}`
+	plain := gzipped(t, text)
+	squeezed := zstded(t, text)
+	// Two megabytes of zeros decode past a one megabyte limit from kilobytes.
+	bomb := gzipped(t, strings.Repeat("\x00", 2<<20))
+	cases := []struct {
+		name      string
+		body      []byte
+		encodings []string
+		limit     int64
+		status    int
+	}{
+		{"truncated gzip", plain[:len(plain)-4], []string{"gzip"}, 0, http.StatusBadRequest},
+		{"gzip with trailing bytes", append(bytes.Clone(plain), 'x'), []string{"gzip"}, 0, http.StatusBadRequest},
+		{"plain called gzip", []byte(text), []string{"gzip"}, 0, http.StatusBadRequest},
+		{"empty gzip", nil, []string{"gzip"}, 0, http.StatusBadRequest},
+		{"truncated zstd", squeezed[:len(squeezed)-3], []string{"zstd"}, 0, http.StatusBadRequest},
+		{"zstd with trailing bytes", append(bytes.Clone(squeezed), 'x'), []string{"zstd"}, 0, http.StatusBadRequest},
+		{"brotli", plain, []string{"br"}, 0, http.StatusUnsupportedMediaType},
+		{"deflate", plain, []string{"deflate"}, 0, http.StatusUnsupportedMediaType},
+		{"stacked", plain, []string{"gzip, zstd"}, 0, http.StatusUnsupportedMediaType},
+		{"two fields", plain, []string{"gzip", "identity"}, 0, http.StatusUnsupportedMediaType},
+		{"empty field", plain, []string{""}, 0, http.StatusUnsupportedMediaType},
+		{"decodes past the limit", bomb, []string{"gzip"}, 1 << 20, http.StatusRequestEntityTooLarge},
+		{"zstd decodes past the limit", zstdBomb(t), []string{"zstd"}, 1 << 20, http.StatusRequestEntityTooLarge},
+		{"coded past the limit", gzipped(t, text+strings.Repeat(" ", 64)), []string{"gzip"}, 40, http.StatusRequestEntityTooLarge},
+	}
+	for _, tc := range cases {
+		for _, chunked := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/chunked=%v", tc.name, chunked), func(t *testing.T) {
+				proxy := proxyTestServer(t, nil, tc.limit, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					t.Errorf("the daemon received a refused body")
+					w.WriteHeader(http.StatusNoContent)
+				}))
+				defer proxy.Close()
+				status, header := codedPost(t, proxy.URL, strings.Repeat("a", 48), tc.body, chunked, tc.encodings...)
+				if status != tc.status {
+					t.Fatalf("status = %d, want %d", status, tc.status)
+				}
+				if tc.status == http.StatusUnsupportedMediaType && header.Get("Accept-Encoding") != "gzip, zstd" {
+					t.Fatalf("accept-encoding = %q", header.Get("Accept-Encoding"))
+				}
+			})
+		}
+	}
+}
+
+// A coded body is held to codedLimit decoded even when plain bodies have no
+// limit.
+func TestProxyBoundsCodedBodiesWithoutALimit(t *testing.T) {
+	var out bytes.Buffer
+	writer, _ := gzip.NewWriterLevel(&out, gzip.BestSpeed)
+	if _, err := io.CopyN(writer, zeros{}, codedLimit+1); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	proxy := proxyTestServer(t, nil, 0, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("the daemon received a body past codedLimit")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer proxy.Close()
+	if status, _ := codedPost(t, proxy.URL, strings.Repeat("a", 48), out.Bytes(), true, "gzip"); status != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d", status)
+	}
+}
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+// An unauthenticated coded body is refused without being decoded.
+func TestProxyChecksTheKeyBeforeDecoding(t *testing.T) {
+	proxy := proxyTestServer(t, nil, 0, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("the daemon received an unauthenticated body")
+	}))
+	defer proxy.Close()
+	if status, _ := codedPost(t, proxy.URL, "wrong", []byte("not gzip"), false, "gzip"); status != http.StatusUnauthorized {
+		t.Fatalf("status = %d", status)
+	}
+}
+
+// One frame that declares its two megabytes of zeros.
+func zstdBomb(t *testing.T) []byte {
+	t.Helper()
+	encoder, err := zstd.NewWriter(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = encoder.Close() }()
+	return encoder.EncodeAll(make([]byte, 2<<20), nil)
+}
+
+// A small zstd body that expands to half a gigabyte is refused near its limit,
+// not decoded whole. klauspost decodes a byte buffer under 128 KiB in one
+// piece, which a bytes.Reader is not.
+func TestProxyDecodesZstdInBoundedMemory(t *testing.T) {
+	var out bytes.Buffer
+	writer, err := zstd.NewWriter(&out, zstd.WithEncoderLevel(zstd.SpeedFastest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = io.CopyN(writer, zeros{}, 512<<20); err != nil {
+		t.Fatal(err)
+	}
+	if err = writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() >= 128<<10 {
+		t.Fatalf("the bomb is %d bytes, past the size klauspost decodes in one piece", out.Len())
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err = decode("zstd", out.Bytes(), 1<<20)
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, errTooLarge) {
+		t.Fatalf("err = %v", err)
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 64<<20 {
+		t.Fatalf("decoding allocated %d bytes", allocated)
+	}
+}

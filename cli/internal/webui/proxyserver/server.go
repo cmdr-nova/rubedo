@@ -3,6 +3,7 @@ package proxyserver
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -23,6 +24,8 @@ import (
 
 	"albedo/cli/internal/platform/config"
 	"albedo/cli/internal/webui"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 func KeyPath() string { return filepath.Join(config.HomeDir(), "proxy-key") }
@@ -33,7 +36,16 @@ const (
 	// whole body before reading would otherwise see a reset, not the answer.
 	drainLimit   int64 = 128_000_000
 	drainTimeout       = 30 * time.Second
+	// The daemon's input limit. It bounds a coded body, compressed and
+	// decoded, when no limit is set.
+	codedLimit int64 = 100_200_000
+	// The most history a zstd frame may make the decoder keep.
+	zstdWindow = 8 << 20
 )
+
+const codings = "gzip, zstd"
+
+var errTooLarge = errors.New("decoded body exceeds its limit")
 
 // LoadKey creates or reads the home's private proxy key; rotate replaces it atomically.
 func LoadKey(rotate bool) (string, error) {
@@ -192,33 +204,40 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.proxy.ServeHTTP(response, r)
 }
 
-// admitBody refuses a body over the limit, if one is set, and reads whole one
-// of unknown length under a limit or one the request log names the model of.
-// Any other streams through to the daemon. It answers the model the body
-// names, or "-".
+// Refuses a body over the limit, if one is set, and reads whole one of unknown
+// length under a limit, a coded one, or one the request log names the model of.
+// A coded body is decoded and forwarded plain. Any other streams through to the
+// daemon. Answers the model the body names, or "-".
 func (s *Server) admitBody(w http.ResponseWriter, r *http.Request) (string, bool) {
-	limited := s.bodyLimit > 0
-	if limited && r.ContentLength > s.bodyLimit {
-		s.refuseOversized(w, r)
+	coding, ok := requestCoding(r.Header)
+	if !ok {
+		w.Header().Set("Accept-Encoding", codings)
+		s.refuse(w, r, s.bodyLimit, http.StatusUnsupportedMediaType, "invalid_request_error", "content encoding is unsupported; send "+codings+" or none")
 		return "", false
 	}
-	if s.logger == nil && (r.ContentLength >= 0 || !limited) {
+	r.Header.Del("Content-Encoding")
+	limit := s.bodyLimit
+	if coding != "" && limit == 0 {
+		limit = codedLimit
+	}
+	limited := limit > 0
+	if limited && r.ContentLength > limit {
+		s.refuseOversized(w, r, limit)
+		return "", false
+	}
+	if coding == "" && s.logger == nil && (r.ContentLength >= 0 || !limited) {
 		return "-", true
 	}
-	var reader io.Reader = r.Body
-	if limited {
-		reader = io.LimitReader(r.Body, s.bodyLimit+1)
-	}
-	body, err := io.ReadAll(reader)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request_error", "could not read request body")
-		return "", false
-	}
-	if limited && int64(len(body)) > s.bodyLimit {
-		s.refuseOversized(w, r)
+	body, ok := s.readBody(w, r, coding, limit)
+	if !ok {
 		return "", false
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
+	r.ContentLength = int64(len(body))
+	r.TransferEncoding = nil
+	if s.logger == nil {
+		return "-", true
+	}
 	var request struct {
 		Model string `json:"model"`
 	}
@@ -226,6 +245,36 @@ func (s *Server) admitBody(w http.ResponseWriter, r *http.Request) (string, bool
 		return "-", true
 	}
 	return request.Model[:min(len(request.Model), 256)], true
+}
+
+// Writes the refusal itself when the body is over limit or does not decode.
+func (s *Server) readBody(w http.ResponseWriter, r *http.Request, coding string, limit int64) ([]byte, bool) {
+	var reader io.Reader = r.Body
+	if limit > 0 {
+		reader = io.LimitReader(r.Body, limit+1)
+	}
+	body, err := io.ReadAll(reader)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request_error", "could not read request body")
+		return nil, false
+	}
+	if limit > 0 && int64(len(body)) > limit {
+		s.refuseOversized(w, r, limit)
+		return nil, false
+	}
+	if coding == "" {
+		return body, true
+	}
+	body, err = decode(coding, body, limit)
+	if errors.Is(err, errTooLarge) {
+		s.refuseOversized(w, r, limit)
+		return nil, false
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request_error", "request body is not valid "+coding)
+		return nil, false
+	}
+	return body, true
 }
 
 // validProxyKey reports whether the request carries the proxy key as a bearer
@@ -236,13 +285,76 @@ func validProxyKey(r *http.Request, key string) bool {
 	return bearer|apiKey == 1
 }
 
-// refuseOversized answers 413 once the rest of the body is discarded, within
-// drainLimit and drainTimeout.
-func (s *Server) refuseOversized(w http.ResponseWriter, r *http.Request) {
+// One Content-Encoding field with one coding, "" for none or identity.
+// Stacked codings and any other are refused.
+func requestCoding(header http.Header) (string, bool) {
+	fields := header.Values("Content-Encoding")
+	if len(fields) == 0 {
+		return "", true
+	}
+	if len(fields) > 1 {
+		return "", false
+	}
+	switch coding := strings.ToLower(strings.Trim(fields[0], " \t")); coding {
+	case "identity":
+		return "", true
+	case "gzip", "x-gzip":
+		return "gzip", true
+	case "zstd":
+		return coding, true
+	}
+	return "", false
+}
+
+// Decodes body from coding within limit bytes. Gzip takes whole members and
+// zstd whole frames. Truncated or trailing bytes fail.
+func decode(coding string, body []byte, limit int64) ([]byte, error) {
+	if len(body) == 0 {
+		return nil, errors.New("empty coded body")
+	}
+	var reader io.Reader
+	switch coding {
+	case "gzip":
+		decoder, err := gzip.NewReader(bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		reader = decoder
+	case "zstd":
+		// A bytes.Buffer under 128 KiB is decoded whole before the limit
+		// applies. A bytes.Reader streams.
+		decoder, err := zstd.NewReader(bytes.NewReader(body), zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(zstdWindow))
+		if err != nil {
+			return nil, err
+		}
+		defer decoder.Close()
+		reader = decoder
+	}
+	decoded, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(decoded)) > limit {
+		return nil, errTooLarge
+	}
+	return decoded, nil
+}
+
+func (s *Server) refuseOversized(w http.ResponseWriter, r *http.Request, limit int64) {
+	s.refuse(w, r, limit, http.StatusRequestEntityTooLarge, "request_too_large", fmt.Sprintf("request body exceeds %d bytes", limit))
+}
+
+// Drains up to four times limit, or drainLimit without one, before answering,
+// for at most drainTimeout.
+func (s *Server) refuse(w http.ResponseWriter, r *http.Request, limit int64, status int, kind, message string) {
+	drain := drainLimit
+	if limit > 0 {
+		drain = min(4*limit, drainLimit)
+	}
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(drainTimeout))
-	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, min(4*s.bodyLimit, drainLimit)))
+	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, drain))
 	w.Header().Set("Connection", "close")
-	writeError(w, http.StatusRequestEntityTooLarge, "request_too_large", fmt.Sprintf("request body exceeds %d bytes", s.bodyLimit))
+	writeError(w, status, kind, message)
 }
 
 // route reports whether a path is one the proxy serves, and which methods it
