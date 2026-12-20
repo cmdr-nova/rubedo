@@ -57,11 +57,15 @@ layouts in light and dark themes. Close the resources you started.
 
 ## Commit and publish
 
-Stage only your paths. Never stash or overwrite another contributor's work. Use
-an imperative Conventional Commit and explain the reason when the subject alone
-is insufficient. Run [the gate](robot-docs/testing.md#the-gate) before
-committing in either Git or `jj` (`jj` skips Git hooks). Before merging with
-blocked, failing or stale CI, run the gate locally, including applicable
+Every commit must follow Conventional Commits. Write the subject as
+`type: imperative summary` or `type(scope): imperative summary`, for example
+`fix(cli): preserve the selected session`. Explain why in the body when the
+subject alone is insufficient.
+
+Stage only your paths. Never stash or overwrite another contributor's work. Run
+[the gate](robot-docs/testing.md#the-gate) before committing in either Git or
+`jj` (`jj` skips Git hooks). Before merging with blocked, failing or stale CI,
+run the gate locally, including applicable
 [Nix checks](robot-docs/testing.md#choose-checks).
 
 Push only to a destination the user authorized. Never push to `main` on your
