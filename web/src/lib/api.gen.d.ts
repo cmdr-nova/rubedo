@@ -770,6 +770,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read what this daemon remembers doing, for a year or all time
+         * @description Facts only: clients write their own words around them. Counts come from hourly aggregates kept by insert triggers and from the session rows, so a read costs the same however long the history is; nothing here scans transcript payloads. Typed messages are the person's own messages in sessions without a parent: scheduled prompts, letters, notes and agent tasks are not counted. Hours and days follow `utc_offset_minutes`. Requires capability `stats: 1`.
+         */
+        get: operations["getStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/wrapped": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a year's wrapped facts and whether the person has seen them
+         * @description The report is a stored snapshot that a background job computes, because the kaomoji count reads every assistant message of the year. The first read of a year, or a read whose snapshot is more than a day old or was made for another `utc_offset_minutes`, starts that job and answers with the old snapshot or `status: computing`. A client polls until `status` is `ready`. A year is `available` from 1 December of that year in the client's clock, once it has at least 14 active days; a client shows it unprompted only when it is available and not `seen`. Requires capability `stats: 1`.
+         */
+        get: operations["getWrapped"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/wrapped/{year}/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Record that the person has been shown a year's wrapped
+         * @description Idempotent: the first call keeps its time and later calls change nothing. A client calls it once the first card is on screen, so every other client stops offering it. Requires capability `stats: 1`.
+         */
+        put: operations["markWrappedSeen"];
+        post?: never;
+        /**
+         * Forget that a year's wrapped was shown, so it is offered again
+         * @description Idempotent. Requires capability `stats: 1`.
+         */
+        delete: operations["clearWrappedSeen"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/storage": {
         parameters: {
             query?: never;
@@ -4259,6 +4323,156 @@ export interface components {
             lines_truncated: boolean;
             /** @description Whether more provider and account scopes used the window than `scopes` lists. */
             scopes_truncated: boolean;
+        };
+        StatsTotals: {
+            /** @description Sessions created in the window, subagents included. */
+            sessions: number;
+            /** @description Messages the person typed in sessions without a parent. */
+            typed_messages: number;
+            /** @description Turns that ended normally. */
+            turns_completed: number;
+            /** @description Turns that ended in an error. */
+            turns_failed: number;
+            /** @description Turns the person or a restart stopped. */
+            turns_interrupted: number;
+            /** @description Turns left unfinished at recovery. */
+            turns_abandoned: number;
+            /** @description Times the person stopped a response. */
+            stops: number;
+            /** @description Python cells run. */
+            cells: number;
+            /** @description Tool calls of every name, python included. */
+            tool_calls: number;
+            /** @description Sessions started as another session's agent. */
+            subagents: number;
+            /** @description Distinct sessions that started an agent. */
+            subagent_parents: number;
+            /** @description Deepest agent nesting reached; 0 without agents. */
+            max_agent_depth: number;
+            /** @description Milliseconds providers reported spending on reasoning. */
+            thought_ms: number;
+            /** @description Days with at least one turn. */
+            active_days: number;
+            /** @description Longest run of consecutive active days. */
+            longest_streak_days: number;
+            /** @description Provider requests of every kind. */
+            provider_calls: number;
+            /** @description Provider requests that failed. */
+            provider_errors: number;
+            /** @description Input tokens as reported; includes cached input. */
+            input_tokens: number;
+            /** @description Input tokens read from a prompt cache. */
+            cached_input_tokens: number;
+            /** @description Output tokens as reported. */
+            output_tokens: number;
+            /** @description Reasoning tokens where the provider reports them. */
+            reasoning_tokens: number;
+        };
+        StatsDay: {
+            /**
+             * Format: date
+             * @description The client's day.
+             */
+            date: string;
+            /** @description Turns started that day. */
+            turns: number;
+            /** @description Messages the person typed that day. */
+            typed_messages: number;
+        };
+        StatsStreak: {
+            /** Format: date */
+            start: string;
+            /** Format: date */
+            end: string;
+        };
+        StatsModel: {
+            model: string;
+            /** @description Provider requests. */
+            calls: number;
+            /** @description Output tokens. */
+            output_tokens: number;
+        };
+        StatsWorkspace: {
+            path: string;
+            /** @description Sessions created there. */
+            sessions: number;
+        };
+        StatsTool: {
+            name: string;
+            /** @description Calls. */
+            calls: number;
+        };
+        StatsSession: {
+            id: components["schemas"]["ID"];
+            title: string;
+            created_at: components["schemas"]["Timestamp"] | null;
+            /** @description Transcript rows. */
+            rows: number;
+        };
+        /** @description A count an extension reports for the window through its stats contribution. */
+        StatsExtensionFact: {
+            extension: string;
+            /** @description Stable within the extension, such as `artifacts.created`. */
+            id: string;
+            /** @description A plain description a client may show as is. */
+            label: string;
+            /** @description The count. */
+            value: number;
+        };
+        StatsReport: {
+            generated_at: components["schemas"]["Timestamp"];
+            utc_offset_minutes: number;
+            /** @description The calendar year covered, or null for all time. */
+            year: number | null;
+            /** @description The earliest turn this daemon remembers, in any window. */
+            first_activity_at: components["schemas"]["Timestamp"] | null;
+            totals: components["schemas"]["StatsTotals"];
+            longest_streak: components["schemas"]["StatsStreak"] | null;
+            busiest_day: components["schemas"]["StatsDay"] | null;
+            /** @description Days with any activity, oldest first. For all time, the latest 366 of them. */
+            days: components["schemas"]["StatsDay"][];
+            /** @description Typed messages by the client's hour of day, midnight first. */
+            hours: number[];
+            /** @description Typed messages by weekday, Monday first, each split by hour as `hours` is. */
+            punchcard: number[][];
+            /** @description Most calls first. */
+            models: components["schemas"]["StatsModel"][];
+            /** @description Most sessions first. */
+            workspaces: components["schemas"]["StatsWorkspace"][];
+            /** @description Most calls first, python included. */
+            tools: components["schemas"]["StatsTool"][];
+            /** @description Sessions created in the window with the most transcript rows. */
+            longest_sessions: components["schemas"]["StatsSession"][];
+            extension_facts: components["schemas"]["StatsExtensionFact"][];
+        };
+        WrappedKaomoji: {
+            kaomoji: string;
+            /** @description Times it appeared. */
+            count: number;
+        };
+        WrappedKaomojiTally: {
+            /** @description Kaomoji in assistant messages of the year. */
+            total: number;
+            /** @description Different kaomoji among them. */
+            distinct: number;
+            /** @description Most used first. */
+            top: components["schemas"]["WrappedKaomoji"][];
+        };
+        WrappedState: {
+            year: number;
+            /**
+             * @description `computing` while the background job runs, with the previous snapshot in `report` if there is one.
+             * @enum {string}
+             */
+            status: "ready" | "computing" | "failed";
+            /** @description Whether the year may be offered unprompted: from 1 December of it in the client's clock, with at least 14 active days. */
+            available: boolean;
+            seen: boolean;
+            seen_at: components["schemas"]["Timestamp"] | null;
+            computed_at: components["schemas"]["Timestamp"] | null;
+            report: components["schemas"]["StatsReport"] | null;
+            kaomoji: components["schemas"]["WrappedKaomojiTally"] | null;
+            failure: components["schemas"]["SafeReason"] | null;
         };
         StorageSession: {
             id: components["schemas"]["ID"];
@@ -9576,6 +9790,118 @@ export interface operations {
             403: components["responses"]["Problem403"];
             405: components["responses"]["Problem405"];
             406: components["responses"]["Problem406"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getStats: {
+        parameters: {
+            query?: {
+                /** @description The client's calendar year to cover. Without it the report covers all time. */
+                year?: number;
+                /** @description How far ahead of UTC the client's clock runs, which decides where its days, hours and years begin. */
+                utc_offset_minutes?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatsReport"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getWrapped: {
+        parameters: {
+            query?: {
+                /** @description The client's calendar year; defaults to the current one. */
+                year?: number;
+                /** @description How far ahead of UTC the client's clock runs, which decides where its days, hours and years begin. */
+                utc_offset_minutes?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WrappedState"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    markWrappedSeen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                year: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Recorded. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            405: components["responses"]["Problem405"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    clearWrappedSeen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                year: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cleared. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            405: components["responses"]["Problem405"];
             503: components["responses"]["Problem503"];
         };
     };

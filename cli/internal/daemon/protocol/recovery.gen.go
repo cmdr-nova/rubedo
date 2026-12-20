@@ -385,6 +385,8 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("safe-read")
 	case "patchUISettings":
 		return RecoveryPolicy("refresh-before-edit")
+	case "getStats":
+		return RecoveryPolicy("safe-read")
 	case "getStorage":
 		return RecoveryPolicy("safe-read")
 	case "attachTerminal":
@@ -419,6 +421,12 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("safe-read")
 	case "getWorkspaces":
 		return RecoveryPolicy("safe-read")
+	case "getWrapped":
+		return RecoveryPolicy("safe-read")
+	case "markWrappedSeen":
+		return RecoveryPolicy("repeat-identical-intent")
+	case "clearWrappedSeen":
+		return RecoveryPolicy("repeat-identical-intent")
 	default:
 		return RecoveryNoAutomaticReplay
 	}

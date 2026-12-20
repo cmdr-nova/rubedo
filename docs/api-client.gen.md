@@ -842,6 +842,12 @@ Documented HTTP problem codes:
 - `precondition_required`
 - `precondition_failed`
 
+## getStats
+
+`GET /stats`
+
+Recovery: `safe-read`.
+
 ## getStorage
 
 `GET /storage`
@@ -883,3 +889,21 @@ Recovery: `safe-read`.
 `GET /workspaces`
 
 Recovery: `safe-read`.
+
+## getWrapped
+
+`GET /wrapped`
+
+Recovery: `safe-read`.
+
+## markWrappedSeen
+
+`PUT /wrapped/{year}/seen`
+
+Recovery: `repeat-identical-intent`.
+
+## clearWrappedSeen
+
+`DELETE /wrapped/{year}/seen`
+
+Recovery: `repeat-identical-intent`.
