@@ -135,6 +135,7 @@ def test_a_pipe_carries_stdout_only_while_the_job_keeps_stderr() -> None:
             '\'import sys; print("out"); print("err", file=sys.stderr)\')\n'
             "reader = await writer.pipe(sys.executable, '-c', "
             "'import sys; sys.stdout.write(sys.stdin.read())')\n"
+            "await writer\n"
             "(reader.tail(), 'err' in writer.tail(), 'out' in writer.tail())"
         )
         assert done["value"] == "('out\\n', True, True)"
@@ -171,6 +172,7 @@ def test_large_stderr_neither_blocks_nor_enters_the_pipe() -> None:
             "writer = run(sys.executable, '-c', "
             '\'import sys; sys.stderr.write("e" * 2000000); print("done")\')\n'
             "reader = await writer.pipe('cat')\n"
+            "await writer\n"
             "(reader.tail(), writer.exit_code, len(writer.tail()))"
         )
         assert done["value"] == "('done\\n', 0, 4000)"
