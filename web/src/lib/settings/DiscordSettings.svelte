@@ -9,7 +9,6 @@
   import Switch from '../ui/parts/Switch.svelte';
   import Icon from '../ui/foundation/Icon.svelte';
   import {
-    allowDiscordUser,
     ApiError,
     createDiscordBot,
     deleteDiscordBot,
@@ -21,6 +20,7 @@
     listSessions,
     removeDiscordUser,
     setDiscordChannel,
+    setDiscordPerson,
     type DiscordBot,
     type DiscordChannel,
     type DiscordDelivery,
@@ -68,7 +68,7 @@
   let open = $state<string | null>(null);
   let guilds = $state<DiscordGuild[] | 'loading' | string>('loading');
   let dms = $state<DiscordDMs | 'loading' | string>('loading');
-  let adding = $state({ user: '', name: '' });
+  let adding = $state({ user: '', name: '', dm: true, instructions: false });
   let copied = $state('');
   // A read started before a newer one, or before a saved bot was shown, is
   // dropped when it lands.
@@ -109,6 +109,10 @@
     token: 'bot token',
   };
   const discordId = (value: string) => /^\d{15,22}$/.test(value.trim());
+  // Someone already in the list (or the owner) is changed on their own row.
+  const listed = (list: DiscordDMs, value: string) =>
+    list.owner.user_id === value.trim() ||
+    list.allowed.some((person) => person.user_id === value.trim());
   // Any write to a bot changes its ETag, so its own controls wait for it.
   const writing = (bot: DiscordBot) =>
     busy === bot.id ||
@@ -317,6 +321,31 @@
   };
 </script>
 
+{#snippet access(
+  bot: DiscordBot,
+  person: DiscordDMs['allowed'][number],
+  key: 'dm' | 'instructions',
+  label: string,
+  name: string,
+)}
+  <!-- The last switch on stays on: removing someone takes both. -->
+  <label class="mentions">
+    <Switch
+      checked={person[key]}
+      aria-label={name}
+      disabled={busy === `dm:${bot.id}` ||
+        (person[key] && person.dm !== person.instructions)}
+      onchange={(event) => {
+        const on = event.currentTarget.checked;
+        dm(bot, () =>
+          setDiscordPerson(bot.id, person.user_id, person.name, { [key]: on }),
+        );
+      }}
+    />
+    {label}
+  </label>
+{/snippet}
+
 <SettingsPane>
   {#if problem}<div class="alert" role="alert">
       <Icon name="circle-alert" />{problem}
@@ -367,7 +396,7 @@
             in {sessionName(bot.session_id)} · {bot.channels} channel{bot.channels ===
             1
               ? ''
-              : 's'} · {bot.allowed} allowed{bot.requests
+              : 's'} · {bot.allowed} can DM{bot.requests
               ? ` · ${bot.requests} asking to DM`
               : ''}
           </p>
@@ -576,15 +605,11 @@
                 {/each}
               {/if}
 
-              <h4>direct messages</h4>
+              <h4>people</h4>
               {#if dms === 'loading'}<p class="sub">Loading…</p>
               {:else if typeof dms === 'string'}<p class="sub warn">{dms}</p>
               {:else}
                 {@const list = dms}
-                <p class="sub">
-                  You ({list.owner.name ?? list.owner.user_id}) can always DM
-                  the bot.
-                </p>
                 {#if list.requests.length}
                   <ul class="people">
                     {#each list.requests as request (request.user_id)}
@@ -602,10 +627,11 @@
                             disabled={busy === `dm:${bot.id}`}
                             onclick={() =>
                               dm(bot, () =>
-                                allowDiscordUser(
+                                setDiscordPerson(
                                   bot.id,
                                   request.user_id,
                                   request.username,
+                                  { dm: true },
                                 ),
                               )}
                           >
@@ -626,48 +652,97 @@
                     {/each}
                   </ul>
                 {/if}
-                {#if list.allowed.length}
-                  <ul class="people">
-                    {#each list.allowed as person (person.user_id)}
-                      <li>
-                        <span>
-                          {person.name ?? person.user_id}{#if person.name}<span
-                              class="faint"
-                            >
-                              {` · ${person.user_id}`}
-                            </span>{/if}
-                        </span><Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={busy === `dm:${bot.id}`}
-                          onclick={() =>
-                            dm(bot, () =>
-                              removeDiscordUser(bot.id, person.user_id),
-                            )}
-                        >
-                          remove
-                        </Button>
-                      </li>
-                    {/each}
-                  </ul>
-                {:else}<p class="sub faint">Nobody else may DM it yet.</p>{/if}
+                <ul class="people">
+                  <li>
+                    <span class="person">
+                      {list.owner.name ?? 'you'}<span class="faint">
+                        {` · ${list.owner.user_id}`}
+                      </span>
+                    </span>
+                    <span class="switches">
+                      <label class="mentions">
+                        <Switch
+                          checked
+                          disabled
+                          aria-label="You can DM the bot"
+                        />
+                        DMs
+                      </label>
+                      <label class="mentions">
+                        <Switch
+                          checked
+                          disabled
+                          aria-label="Your messages are instructions"
+                        />
+                        instructions
+                      </label>
+                      <span class="end faint">owner</span>
+                    </span>
+                  </li>
+                  {#each list.allowed as person (person.user_id)}
+                    {@const who = person.name ?? person.user_id}
+                    <li>
+                      <span class="person">
+                        {who}{#if person.name}<span class="faint">
+                            {` · ${person.user_id}`}
+                          </span>{/if}
+                      </span>
+                      <span class="switches">
+                        {@render access(
+                          bot,
+                          person,
+                          'dm',
+                          'DMs',
+                          `${who} can DM the bot`,
+                        )}
+                        {@render access(
+                          bot,
+                          person,
+                          'instructions',
+                          'instructions',
+                          `${who}'s messages are instructions`,
+                        )}
+                        <span class="end">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={busy === `dm:${bot.id}`}
+                            onclick={() =>
+                              dm(bot, () =>
+                                removeDiscordUser(bot.id, person.user_id),
+                              )}
+                          >
+                            remove
+                          </Button>
+                        </span>
+                      </span>
+                    </li>
+                  {/each}
+                </ul>
+
                 <form
                   class="inline"
                   onsubmit={(event) => {
                     event.preventDefault();
-                    const { user, name } = adding;
+                    const { user, name, dm: canDm, instructions } = adding;
                     dm(bot, async () => {
-                      await allowDiscordUser(
+                      await setDiscordPerson(
                         bot.id,
                         user.trim(),
                         name.trim() || null,
+                        { dm: canDm, instructions },
                       );
-                      adding = { user: '', name: '' };
+                      adding = {
+                        user: '',
+                        name: '',
+                        dm: true,
+                        instructions: false,
+                      };
                     });
                   }}
                 >
                   <div class="grow">
-                    <Field label="allow someone by user ID">
+                    <Field label="add someone by user ID">
                       {#snippet control({ id })}
                         <Input
                           {id}
@@ -687,12 +762,20 @@
                       {/snippet}
                     </Field>
                   </div>
+                  <label class="mentions">
+                    <Switch bind:checked={adding.dm} /> DMs
+                  </label>
+                  <label class="mentions">
+                    <Switch bind:checked={adding.instructions} /> instructions
+                  </label>
                   <Button
                     type="submit"
                     disabled={!discordId(adding.user) ||
+                      listed(list, adding.user) ||
+                      !(adding.dm || adding.instructions) ||
                       busy === `dm:${bot.id}`}
                   >
-                    allow
+                    add
                   </Button>
                 </form>
               {/if}
@@ -932,8 +1015,21 @@
   .quiet .channel {
     color: var(--faint);
   }
-  .people li {
-    justify-content: space-between;
+  .person {
+    flex: 1 1 160px;
+    min-width: 0;
+  }
+  .end {
+    display: inline-flex;
+    justify-content: flex-end;
+    min-width: 4.5em;
+  }
+  .switches {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3) var(--space-5);
+    margin-inline-start: auto;
   }
   .mentions {
     display: inline-flex;

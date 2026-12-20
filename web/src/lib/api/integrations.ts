@@ -220,15 +220,18 @@ export async function discordDMs(
   );
 }
 
-export async function allowDiscordUser(
+// Adds someone or changes their switches; an omitted switch keeps its value,
+// and someone new may DM without giving instructions.
+export async function setDiscordPerson(
   id: string,
   user: string,
   name: string | null,
+  access: { dm?: boolean; instructions?: boolean },
 ): Promise<unknown> {
   return unwrap(
     await apiClient.PUT('/extensions/discord/bots/{bot_id}/dms/{user_id}', {
       params: { path: { bot_id: id, user_id: user } },
-      body: { name, dm: true },
+      body: { name, ...access },
     }),
   );
 }
