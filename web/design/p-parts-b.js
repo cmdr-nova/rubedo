@@ -1,6 +1,15 @@
-import { icon as i } from './kit.js';
+import { icon as i, live } from './kit.js';
 import { $, $$, toast, openDialog, closeDialog, rove } from './components.js';
-import { sessionRail } from './p-flows.js';
+import DialogDemo from './live/DialogDemo.svelte';
+import DialogDemoSource from './live/DialogDemo.svelte?raw';
+import AlertDialogDemo from './live/AlertDialogDemo.svelte';
+import AlertDialogDemoSource from './live/AlertDialogDemo.svelte?raw';
+import RailScene from './live/RailScene.svelte';
+import RailSceneSource from './live/RailScene.svelte?raw';
+import SidebarDemo from './live/SidebarDemo.svelte';
+import SidebarDemoSource from './live/SidebarDemo.svelte?raw';
+import PaletteScene from './live/PaletteScene.svelte';
+import PaletteSceneSource from './live/PaletteScene.svelte?raw';
 
 const O = 'overlays',
   N = 'navigation';
@@ -24,29 +33,7 @@ export default [
     id: 'dialog',
     title: 'dialog',
     lede: 'a task that needs the whole of your attention for a moment, over a dimmed board.',
-    demo: `
-<button class="btn" data-open-dialog="dlg-rename">${i('pencil')}rename session</button>
-<dialog class="dialog" id="dlg-rename" aria-labelledby="dlg-rename-t" aria-describedby="dlg-rename-d">
-  <header><h2 id="dlg-rename-t">rename session</h2><p id="dlg-rename-d">the name shows in the rail, the window title and search.</p></header>
-  <form class="body" method="dialog" id="dlg-rename-f"><div class="field"><label class="label" for="dlg-rename-i">name</label><input class="input" id="dlg-rename-i" value="design system" autofocus></div></form>
-  <footer><button class="btn" data-variant="ghost" data-close>cancel</button><button class="btn" data-variant="primary" form="dlg-rename-f" value="save">save</button></footer>
-  <button class="btn close" data-variant="ghost" data-icon data-size="sm" data-close aria-label="close">${i('x')}</button>
-</dialog>`,
-    after(el) {
-      const d = $('#dlg-rename', el);
-      d.addEventListener('close', () => {
-        if (d.returnValue === 'save')
-          toast({
-            title: 'renamed',
-            desc: $('#dlg-rename-i', el).value,
-            tone: 'success',
-          });
-      });
-      $('#dlg-rename-f', el).addEventListener('submit', (e) => {
-        e.preventDefault();
-        closeDialog(d, 'save');
-      });
-    },
+    demo: live('demo'),
     do: [
       'ask for one small thing and give it straight back',
       'put the main action last, on the right',
@@ -66,35 +53,16 @@ export default [
       'opened from the keyboard, it appears without animating',
     ],
     tokens: ['--raised', '--overlay', '--scrim', '--r-xl', '--dur-slow'],
+    live: { demo: DialogDemo },
+    code: [['DialogDemo.svelte', DialogDemoSource]],
   },
+
   {
     group: O,
     id: 'alert-dialog',
     title: 'alert dialog',
     lede: 'stops you before something that cannot be undone, and says exactly what will be lost.',
-    demo: `
-<button class="btn" data-variant="danger" data-open-dialog="dlg-del">${i('trash-2')}delete worktrees</button>
-<dialog class="dialog" role="alertdialog" data-tone="danger" id="dlg-del" aria-labelledby="dlg-del-t" aria-describedby="dlg-del-d">
-  <header><h2 id="dlg-del-t">${i('triangle-alert')}delete 3 worktrees?</h2><p id="dlg-del-d">their files go with them, including 2 uncommitted changes in <b>mcp-editor-parity</b>. sessions that used them stay.</p></header>
-  <footer><button class="btn" data-close autofocus>keep them</button><button class="btn" data-variant="danger" data-solid data-close value="delete">delete 3 worktrees</button></footer>
-</dialog>`,
-    after(el) {
-      const d = $('#dlg-del', el);
-      d.addEventListener(
-        'close',
-        () =>
-          d.returnValue === 'delete' &&
-          toast({
-            title: 'deleted 3 worktrees',
-            tone: 'neutral',
-            icon: 'trash-2',
-            action: {
-              label: 'undo',
-              run: () => toast({ title: 'restored', tone: 'success' }),
-            },
-          }),
-      );
-    },
+    demo: live('demo'),
     do: [
       'name the thing and the count in the title and the button',
       'focus the safe choice first',
@@ -109,10 +77,13 @@ export default [
     ],
     a11y: [
       '<code>role="alertdialog"</code>; a press outside does not dismiss it',
-      'the safe button has <code>autofocus</code>',
+      'the safe button takes the focus first, named by the dialog <code>focus</code> selector',
     ],
     tokens: ['--danger', '--overlay'],
+    live: { demo: AlertDialogDemo },
+    code: [['AlertDialogDemo.svelte', AlertDialogDemoSource]],
   },
+
   {
     group: O,
     id: 'sheet',
@@ -311,14 +282,7 @@ ${sessionMenu('cm1')}`,
     id: 'command',
     title: 'command',
     lede: 'find anything and do it from the keyboard. it opens instantly, every time; it is the most used thing in albedo.',
-    demo: `
-<button class="btn" id="cmd-open">${i('search')}open the palette <kbd>⌘K</kbd></button>
-<p style="margin:0; color:var(--muted)">this site's own search is the same part.</p>`,
-    after(el) {
-      $('#cmd-open', el).addEventListener('click', (e) =>
-        $('#open-search').click(),
-      );
-    },
+    demo: live('demo'),
     do: [
       'reach every session, view and action in a few letters',
       'show the key for anything that has one',
@@ -335,7 +299,8 @@ ${sessionMenu('cm1')}`,
       'matched letters are marked in the accent and in weight',
     ],
     tokens: ['--raised', '--overlay', '--line'],
-    source: false,
+    live: { demo: PaletteScene },
+    code: [['PaletteScene.svelte', PaletteSceneSource]],
   },
   {
     group: O,
@@ -393,9 +358,7 @@ ${sessionMenu('cm1')}`,
     id: 'sidebar',
     title: 'sidebar',
     lede: 'the rail: sessions, grouped and filtered, each with where it runs and when it last moved. what is open on the board is tinted.',
-    demo: `
-<div style="display:flex; height:420px; border-radius:16px; overflow:hidden; box-shadow:inset 0 0 0 1px var(--line); width:min(620px, 100%)">
-${sessionRail('design system', 'style="width:264px"')}<div style="flex:1; background:var(--ground)"></div></div>`,
+    demo: live('demo'),
     do: [
       'show what waits on you first',
       'keep the current session marked with aria-current',
@@ -413,6 +376,12 @@ ${sessionRail('design system', 'style="width:264px"')}<div style="flex:1; backgr
       'the row actions show on hover and on focus within the row',
     ],
     tokens: ['--rail', '--accent-soft', '--accent-text', '--hover'],
+    body: `<h2>the part</h2><p>the rail is drawn by its own component. settings and the review fold theirs with the <code>Sidebar</code> part: rows of icons and words that fold to icons, remembered by name.</p><div class="stage">${live('part')}</div>`,
+    live: { demo: RailScene, part: SidebarDemo },
+    code: [
+      ['RailScene.svelte', RailSceneSource],
+      ['SidebarDemo.svelte', SidebarDemoSource],
+    ],
   },
   {
     group: N,

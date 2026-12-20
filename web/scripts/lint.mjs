@@ -92,37 +92,37 @@ export function findExplicitAny(filename, text) {
   return [];
 }
 
-/** Lint a single source file (relative to `web/src`) and return diagnostic lines. */
-export function lintSource(rel, text) {
+/** Lint a single source file (relative to `web/<dir>`) and return diagnostic lines. */
+export function lintSource(rel, text, dir = 'src') {
   const errors = [];
   if (rel.endsWith('.gen.d.ts')) return errors;
   const lines = text.split('\n');
   lines.forEach((line, at) => {
     for (const { pattern, why } of rules) {
       if (!pattern.test(line)) continue;
-      errors.push(`src/${rel}:${at + 1}: ${why}`);
+      errors.push(`${dir}/${rel}:${at + 1}: ${why}`);
     }
   });
   for (const { test, why } of fileRules) {
     if (!test(text)) continue;
-    errors.push(`src/${rel}: ${why}`);
+    errors.push(`${dir}/${rel}: ${why}`);
   }
   for (const line of findExplicitAny(rel, text)) {
-    errors.push(`src/${rel}:${line}: ${EXPLICIT_ANY_WHY}`);
+    errors.push(`${dir}/${rel}:${line}: ${EXPLICIT_ANY_WHY}`);
   }
   return errors;
 }
 
 const root = new URL('../src', import.meta.url).pathname;
+// The design guide's examples are components like the client's; its own
+// stylesheets draw the guide, so only its .svelte and .ts files are linted.
+const guide = new URL('../design', import.meta.url).pathname;
 
-async function* sources(dir) {
+async function* sources(dir, pattern) {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) yield* sources(path);
-    else if (
-      /\.(svelte|ts|css)$/.test(entry.name) &&
-      !entry.name.endsWith('.gen.d.ts')
-    )
+    if (entry.isDirectory()) yield* sources(path, pattern);
+    else if (pattern.test(entry.name) && !entry.name.endsWith('.gen.d.ts'))
       yield path;
   }
 }
@@ -131,12 +131,17 @@ if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  for await (const path of sources(root)) {
-    const rel = relative(root, path);
-    const text = await readFile(path, 'utf8');
-    for (const message of lintSource(rel, text)) {
-      console.error(message);
-      process.exitCode = 1;
+  for (const [dir, base, pattern] of [
+    [root, 'src', /\.(svelte|ts|css)$/],
+    [guide, 'design', /\.(svelte|ts)$/],
+  ]) {
+    for await (const path of sources(dir, pattern)) {
+      const rel = relative(dir, path);
+      const text = await readFile(path, 'utf8');
+      for (const message of lintSource(rel, text, base)) {
+        console.error(message);
+        process.exitCode = 1;
+      }
     }
   }
 }

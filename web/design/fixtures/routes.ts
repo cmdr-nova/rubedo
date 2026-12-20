@@ -1,0 +1,191 @@
+// The guide daemon's answers, by method and path. Each is typed against the
+// API, so a change to what the client reads fails the guide's check.
+import type { components } from '../../src/lib/api.gen';
+import { histories, listed, queued, questions, sessions } from './data';
+
+type Schema = components['schemas'];
+type Route = [
+  method: string,
+  path: RegExp,
+  answer: (match: string[]) => unknown,
+];
+
+const catalog: Schema['Catalog'] = {
+  discovery: null,
+  discovery_failure: null,
+  loaded: { revision: 'guide', commands: [], next: null },
+};
+
+const models: Schema['ModelPage'] = {
+  items: [
+    {
+      id: 'claude-opus-5',
+      label: 'Claude Opus 5',
+      efforts: ['low', 'medium', 'high', 'max'],
+      default_effort: 'high',
+      default_context_tokens: 200_000,
+      effective_context_tokens: 200_000,
+      max_context_tokens: 1_000_000,
+      max_output_tokens: 64_000,
+      input_modalities: ['text', 'image'],
+      raised: false,
+      cache_policy: { ttl_seconds: 300, source: null },
+      source: 'anthropic',
+    },
+  ],
+  next: null,
+};
+
+const context: Schema['ContextSummary'] = {
+  state: 'ready',
+  snapshot_id: null,
+  captured_at: null,
+  provider: 'anthropic',
+  model: 'claude-opus-5',
+  protocol: 'responses',
+  compaction: {
+    status: 'not_needed',
+    strategy: 'rolling',
+    trigger_tokens: 160_000,
+    input_limit_tokens: 200_000,
+    size: null,
+    provider_input_tokens: 124_000,
+    provider_cached_input_tokens: 118_000,
+    before_items: null,
+    after_items: null,
+    source: null,
+  },
+  sections: [],
+  window: {
+    context_window: null,
+    model_context_tokens: 200_000,
+    effective_context_tokens: 200_000,
+    source: 'model',
+    message: '',
+  },
+  reason: null,
+};
+
+const providers: Schema['ProviderSettings'] = {
+  default_profile: 'anthropic',
+  profiles: {
+    anthropic: {
+      extension: 'anthropic',
+      endpoint: null,
+      protocol: 'responses',
+      model: 'claude-opus-5',
+      effort: null,
+      image_edge: null,
+      account_id: null,
+      account_ids: null,
+      rotation: 'failover',
+      project: null,
+      location: null,
+      has_key: true,
+    },
+  },
+};
+
+const auth: Schema['Auth'] = { providers: [], accounts: [] };
+
+// The services a chat reads beside its transcript: the mail queue and questions.
+const extensions: Schema['ExtensionSettingsRead'] = {
+  defaults: {},
+  inventory: ['mail', 'questions'].map((id) => ({
+    id,
+    description: '',
+    requires: [],
+    enabled: true,
+    quarantined: false,
+    diagnostic: null,
+  })),
+};
+
+const queue = (
+  items: Schema['QueueItem'][] = [],
+): Schema['QueueCollection'] => ({
+  items,
+  total: items.length,
+  limit: 50,
+  page: {
+    title: 'queue',
+    empty_state: '',
+    rows: [],
+    glance: null,
+    actions: [],
+    summary: '',
+  },
+});
+
+const mcp: Schema['MCPSettings'] = { definitions: {} };
+const declared: Schema['DeclaredSettings'] = { sections: [] };
+
+const paired: Schema['IrohBrowsers'] = {
+  web_url: 'https://albedo.example',
+  relay: 'https://relay.example',
+  relay_source: 'automatic',
+  enabled: true,
+  measures_relay: false,
+  browsers: [
+    {
+      id: 'phone',
+      name: "ana's phone",
+      paired_at: Math.floor(Date.now() / 1000) - 86_400 * 3,
+      last_connected_at: Math.floor(Date.now() / 1000) - 120,
+    },
+  ],
+};
+
+const ui: Schema['UISettings'] = {
+  thinking: true,
+  tools: true,
+  dismissed_notices: [],
+};
+
+const routes: Route[] = [
+  ['GET', /^\/sessions$/, () => ({ items: listed, next: null })],
+  ['GET', /^\/sessions\/([^/]+)$/, ([id]) => sessions.find((s) => s.id === id)],
+  [
+    'GET',
+    /^\/sessions\/([^/]+)\/history$/,
+    ([id]) => {
+      const items = histories[id] ?? [];
+      return {
+        items,
+        older: null,
+        newer: null,
+        high_water: items.at(-1)?.position ?? 0,
+      };
+    },
+  ],
+  ['GET', /^\/sessions\/[^/]+\/catalog$/, () => catalog],
+  ['GET', /^\/sessions\/[^/]+\/context$/, () => context],
+  [
+    'GET',
+    /^\/extensions\/questions\/sessions\/([^/]+)$/,
+    ([id]) => ({ sets: questions.filter((set) => set.session_id === id) }),
+  ],
+  ['GET', /^\/models$/, () => models],
+  ['GET', /^\/settings\/providers$/, () => providers],
+  ['GET', /^\/auth$/, () => auth],
+  ['GET', /^\/settings\/ui$/, () => ui],
+  ['GET', /^\/settings\/extensions$/, () => extensions],
+  ['GET', /^\/settings\/mcp$/, () => mcp],
+  ['GET', /^\/settings\/extension_settings$/, () => declared],
+  ['GET', /^\/server\/iroh\/browsers$/, () => paired],
+  [
+    'GET',
+    /^\/extensions\/mail\/sessions\/([^/]+)\/queue$/,
+    ([id]) => queue(queued[id]),
+  ],
+];
+
+/** The fixture answer for a request, or undefined when the guide has none. */
+export function answer(method: string, url: URL): unknown {
+  for (const [want, path, reply] of routes) {
+    if (want !== method) continue;
+    const match = path.exec(url.pathname);
+    if (match) return reply(match.slice(1));
+  }
+  return undefined;
+}

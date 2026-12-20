@@ -1,7 +1,9 @@
-import { icon, codeBlock } from './kit.js';
-import { $, $$, enhance } from './components.js';
-import { theme, presets, applyCurrent, seeds } from './state.js';
-import { contrast } from './theme.js';
+import { icon, codeBlock, live } from './kit.js';
+import { $, $$, enhance, toast } from './components.js';
+import { theme, applyCurrent, seeds, setSeed, resetPalette } from './state.js';
+import { contrast } from '../src/lib/ui/foundation/theme';
+import IconGrid from './live/IconGrid.svelte';
+import ColourPreview from './live/ColourPreview.svelte';
 
 const roles = [
   [
@@ -84,13 +86,9 @@ function colourPage() {
       <p class="lab-title">your colours, ${theme.mode}</p>
       ${['bg', 'fg', 'accent'].map((k) => `<label class="color-in"><input type="color" data-seed="${k}" value="${s[k]}"><span class="body"><span class="label">${{ bg: 'ground', fg: 'ink', accent: 'accent' }[k]}</span><br><code style="font-size:11px">${s[k]}</code></span></label>`).join('')}
       <div class="field"><label class="label" for="lab-contrast">contrast</label><div class="slider-row"><input id="lab-contrast" class="slider" type="range" min="0" max="100" value="${theme.contrast}"><output></output></div></div>
-      <div class="demo-row"><button class="btn" data-size="sm" id="lab-reset">back to ${theme.preset === 'custom' ? 'haru' : theme.preset}</button><button class="btn" data-size="sm" data-variant="ghost" id="lab-copy">${icon('copy')}copy as css</button></div>
+      <div class="demo-row"><button class="btn" data-size="sm" id="lab-reset">back to haru</button><button class="btn" data-size="sm" data-variant="ghost" id="lab-copy">${icon('copy')}copy as css</button></div>
     </div>
-    <div class="stage" data-col style="min-height:0; padding:20px; gap:14px" id="lab-preview">
-      <div class="demo-row"><button class="btn" data-variant="primary">${icon('plus')}new session</button><button class="btn">open <kbd>⌘K</kbd></button><span class="badge" data-tone="accent">new</span><span class="badge" data-tone="success">${icon('check')}passed</span><span class="badge" data-tone="danger">failed</span></div>
-      <label class="input-group">${icon('search')}<input placeholder="filter sessions"><kbd>/</kbd></label>
-      <div class="demo-row"><label class="choice"><input type="checkbox" class="check" checked>collapse traces</label><input type="checkbox" role="switch" class="switch" checked aria-label="animate faces"><input type="checkbox" role="switch" class="switch" aria-label="blink cursor"><span class="face">(・ω・)ノ</span><span style="color:var(--muted)">muted words</span></div>
-    </div>
+    <div class="stage" data-col style="min-height:0; padding:20px; gap:14px" id="lab-preview">${live('preview')}</div>
   </div>
   <h2>roles</h2>
   <p>parts ask for a role, never a colour. a role says what a colour is for; the engine decides its value for the theme in use.</p>
@@ -99,7 +97,7 @@ function colourPage() {
   <p>each pair below is computed live from the theme you are looking at. change the colours above and this table stays green; that is the point of solving rather than picking.</p>
   <div class="table-wrap"><table class="table contrast-table" id="audit"></table></div>
   <h2>in code</h2>
-  ${codeBlock(`import { deriveTheme, applyTheme } from './theme.js'\n\nconst roles = deriveTheme({ bg: '#f6eff8', fg: '#584a5c', accent: '#6928bd', contrast: 0.45, mode: 'light' })\napplyTheme(document.documentElement, roles)   // sets --ground, --muted, --edge, --focus …`, { file: 'theme.js', lang: 'js', clip: false })}
+  ${codeBlock(`import { themeVariables } from './lib/ui/foundation/theme'\n\nconst roles = themeVariables({ background: '#f6eff8', foreground: '#584a5c', accent: '#6928bd', contrast: 45 }, 'light')\n// { '--ground': …, '--muted': …, '--edge': …, '--focus': … }; prefs.svelte.ts sets them on <html>`, { file: 'theme.ts', lang: 'js', clip: false })}
   `;
 }
 function drawColour(el, t) {
@@ -262,21 +260,15 @@ export default [
       const redraw = () => drawColour(el, window.__theme || applyCurrent());
       const onTheme = (e) => {
         window.__theme = e.detail;
-        if (el.isConnected) drawColour(el, e.detail);
+        // the page element stays when the route changes; its swatches do not
+        if ($('#swatches', el)) drawColour(el, e.detail);
         else document.removeEventListener('themechange', onTheme);
       };
       document.addEventListener('themechange', onTheme);
       redraw();
       $$('[data-seed]', el).forEach((inp) =>
         inp.addEventListener('input', () => {
-          if (theme.preset !== 'custom') {
-            theme.custom = {
-              light: { ...presets[theme.preset].light },
-              dark: { ...presets[theme.preset].dark },
-            };
-            theme.preset = 'custom';
-          }
-          theme.custom[theme.mode][inp.dataset.seed] = inp.value;
+          setSeed(inp.dataset.seed, inp.value);
           inp.closest('label').querySelector('code').textContent = inp.value;
           applyCurrent();
         }),
@@ -290,7 +282,7 @@ export default [
         top.dispatchEvent(new Event('input'));
       });
       $('#lab-reset', el).addEventListener('click', () => {
-        theme.preset = theme.preset === 'custom' ? 'haru' : theme.preset;
+        resetPalette();
         applyCurrent();
         location.reload();
       });
@@ -308,13 +300,14 @@ export default [
         try {
           await navigator.clipboard.writeText(css);
         } catch {}
-        (await import('./components.js')).toast({
+        toast({
           title: 'copied the theme',
           desc: `${Object.keys(t).length} roles as css custom properties`,
           tone: 'success',
         });
       });
     },
+    live: { preview: ColourPreview },
   },
   {
     group: 'foundations',
@@ -497,8 +490,9 @@ export default [
     lede: "albedo's own, drawn by hand",
     render: () => `
     <header class="doc-head"><h1>icons</h1><p class="lede">albedo's own set, drawn by hand on a 24 grid: soft corners, a little wobble, a curl where it earns one, and still clear at 16px. they take the stroke from <code>--stroke</code> and the colour from the text around them. an icon goes beside a word or carries an aria-label; it never carries meaning the words leave out.</p></header>
-    <div class="stage"><div class="icon-grid">${icons.map((n) => `<div>${icon(n)}<span>${n}</span></div>`).join('')}</div></div>
+    <div class="stage">${live('grid')}</div>
     <h2>the rules</h2><div class="rules"><div class="rule" data-kind="do"><h3>${icon('check')}do</h3><ul><li>use 14px inside small controls and badges, 20px only in empty states</li><li>colour an icon <code>--muted</code> beside text, and the state colour when it is the state</li></ul></div><div class="rule" data-kind="dont"><h3>${icon('x')}don't</h3><ul><li>mix in icons from another set; draw the missing one in this hand (the style guide is in icons/notes.md)</li><li>use an emoji where an icon belongs; kaomoji are albedo's face, not icons</li></ul></div></div>`,
+    live: { grid: [IconGrid, { names: icons }] },
   },
   {
     group: 'foundations',

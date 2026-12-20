@@ -1,4 +1,6 @@
 // helpers the documentation pages share
+import { icons } from '../src/lib/ui/foundation/icons';
+
 export const esc = (s) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 export function highlightHTML(src) {
@@ -23,3 +25,78 @@ export const dedent = (s) => {
   return ls.map((l) => l.slice(n)).join('\n');
 };
 export const icon = (n) => `<i data-lucide="${n}"></i>`;
+
+// a live example's place in a page's markup: shell.js mounts the page's
+// `live[name]`, one of the client's own components, into it
+export const live = (name) => `<div data-example="${name}"></div>`;
+
+// ─── icons: the client's catalog (icons.ts), drawn into the guide's own markup ───
+const SVG = 'http://www.w3.org/2000/svg';
+const NAMED = 'i[data-icon], i[data-lucide]';
+const LABELS = ['aria-label', 'aria-labelledby', 'title'];
+const PLACEHOLDER =
+  '<rect x="4" y="4" width="16" height="16" rx="3" stroke-dasharray="2 2.6"/><path d="M10 10C10 8.3 14 8.3 14 10C14 11.4 12 11.5 12 13.2"/><path d="M12 16h.01"/>';
+
+// Draws one icon as an svg element; attrs are copied onto it and class is appended to "icon".
+function createIcon(name, attrs, body = icons[name]) {
+  const svg = document.createElementNS(SVG, 'svg');
+  const base = {
+    width: '24',
+    height: '24',
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': '1.75',
+    'stroke-linecap': 'round',
+    'stroke-linejoin': 'round',
+  };
+  for (const [k, v] of Object.entries(base)) svg.setAttribute(k, v);
+  if (!LABELS.some((k) => k in attrs)) svg.setAttribute('aria-hidden', 'true');
+  for (const [k, v] of Object.entries(attrs))
+    if (k !== 'class') svg.setAttribute(k, v);
+  svg.setAttribute(
+    'class',
+    ['icon', ...String(attrs.class || '').split(/\s+/)]
+      .filter(Boolean)
+      .join(' '),
+  );
+  svg.innerHTML = body;
+  return svg;
+}
+
+// An icon the set doesn't draw yet: a dashed square with a question mark, so
+// the gap shows instead of a blank, named in its title.
+function placeholder(name, attrs) {
+  const svg = createIcon(name, { ...attrs, 'data-missing': name }, PLACEHOLDER);
+  svg.insertAdjacentHTML('afterbegin', `<title>missing icon: ${name}</title>`);
+  svg.removeAttribute('aria-hidden');
+  return svg;
+}
+
+// Replaces every <i data-icon="name"> and <i data-lucide="name"> under nodes
+// (default: the document) with its svg, keeping the <i>'s attributes and
+// classes. A drop-in for lucide.createIcons({ nodes }).
+export function createIcons({ nodes } = {}) {
+  const roots =
+    nodes == null
+      ? [document]
+      : typeof nodes.length === 'number'
+        ? Array.from(nodes)
+        : [nodes];
+  for (const root of roots) {
+    if (!root) continue;
+    const found = root.matches?.(NAMED) ? [root] : [];
+    found.push(...root.querySelectorAll(NAMED));
+    for (const el of found) {
+      const name =
+        el.getAttribute('data-icon') || el.getAttribute('data-lucide');
+      const attrs = Object.fromEntries(
+        Array.from(el.attributes, (a) => [a.name, a.value]),
+      );
+      el.replaceWith(
+        name in icons ? createIcon(name, attrs) : placeholder(name, attrs),
+      );
+    }
+  }
+}
+window.lucide = { createIcons };

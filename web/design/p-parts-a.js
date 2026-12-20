@@ -1,5 +1,35 @@
-import { icon as i } from './kit.js';
+import { icon as i, live } from './kit.js';
 import { $, $$, calendar, toast } from './components.js';
+import ButtonDemo from './live/ButtonDemo.svelte';
+import ButtonDemoSource from './live/ButtonDemo.svelte?raw';
+import ButtonStates from './live/ButtonStates.svelte';
+import ButtonStatesSource from './live/ButtonStates.svelte?raw';
+import ToggleDemo from './live/ToggleDemo.svelte';
+import ToggleDemoSource from './live/ToggleDemo.svelte?raw';
+import SegmentedDemo from './live/SegmentedDemo.svelte';
+import SegmentedDemoSource from './live/SegmentedDemo.svelte?raw';
+import FieldDemo from './live/FieldDemo.svelte';
+import FieldDemoSource from './live/FieldDemo.svelte?raw';
+import LabelDemo from './live/LabelDemo.svelte';
+import LabelDemoSource from './live/LabelDemo.svelte?raw';
+import InputDemo from './live/InputDemo.svelte';
+import InputDemoSource from './live/InputDemo.svelte?raw';
+import InputGroupDemo from './live/InputGroupDemo.svelte';
+import InputGroupDemoSource from './live/InputGroupDemo.svelte?raw';
+import TextareaDemo from './live/TextareaDemo.svelte';
+import TextareaDemoSource from './live/TextareaDemo.svelte?raw';
+import SelectDemo from './live/SelectDemo.svelte';
+import SelectDemoSource from './live/SelectDemo.svelte?raw';
+import ComboboxDemo from './live/ComboboxDemo.svelte';
+import ComboboxDemoSource from './live/ComboboxDemo.svelte?raw';
+import CheckboxDemo from './live/CheckboxDemo.svelte';
+import CheckboxDemoSource from './live/CheckboxDemo.svelte?raw';
+import CheckboxStates from './live/CheckboxStates.svelte';
+import CheckboxStatesSource from './live/CheckboxStates.svelte?raw';
+import SwitchDemo from './live/SwitchDemo.svelte';
+import SwitchDemoSource from './live/SwitchDemo.svelte?raw';
+import KbdDemo from './live/KbdDemo.svelte';
+import KbdDemoSource from './live/KbdDemo.svelte?raw';
 
 const A = 'actions',
   I = 'inputs';
@@ -9,26 +39,15 @@ export default [
     id: 'button',
     title: 'button',
     lede: 'one shape in four intents. primary is the one thing to do here; default is lit and raised; ghost is quiet; danger is for what removes.',
-    demo: `
-<button class="btn" data-variant="primary">${i('plus')}new session</button>
-<button class="btn">open <kbd>⌘K</kbd></button>
-<button class="btn" data-variant="ghost">cancel</button>
-<button class="btn" data-variant="danger">${i('archive')}archive</button>
-<button class="btn" data-icon aria-label="settings" data-tip="settings">${i('settings')}</button>`,
-    states: `<div class="states">
-      <div><span class="demo-label">small · 24</span><button class="btn" data-size="sm">${i('copy')}copy</button></div>
-      <div><span class="demo-label">large · 40</span><button class="btn" data-size="lg" data-variant="primary">sign in</button></div>
-      <div><span class="demo-label">busy</span><button class="btn" data-variant="primary" aria-busy="true"><span class="spinner"></span><span>signing in</span></button></div>
-      <div><span class="demo-label">disabled</span><button class="btn" data-variant="primary" disabled>send</button></div>
-      <div><span class="demo-label">danger, solid</span><button class="btn" data-variant="danger" data-solid>delete forever</button></div>
-      <div><span class="demo-label">a link that looks like one</span><a class="btn" href="#/foundations/words">read the words</a></div></div>`,
+    demo: live('demo'),
+    states: live('states'),
     do: [
       'name the action with a verb and its object: <b>archive session</b>, not <b>ok</b>',
       'keep one primary per view, on the thing most people came to do',
       'give an icon-only button an aria-label and a tooltip that says the same',
     ],
     dont: [
-      'navigate with a button; use a link that looks like one (<code>a.btn</code>)',
+      'navigate with a button; give the <code>Button</code> an <code>href</code>, so it is a link that looks like one',
       'disable a button without saying why nearby',
       'use danger for anything that can be undone',
     ],
@@ -51,7 +70,13 @@ export default [
       '--press',
       '--dur-quick',
     ],
+    live: { demo: ButtonDemo, states: ButtonStates },
+    code: [
+      ['ButtonDemo.svelte', ButtonDemoSource],
+      ['ButtonStates.svelte', ButtonStatesSource],
+    ],
   },
+
   {
     group: A,
     id: 'button-group',
@@ -95,20 +120,7 @@ export default [
     id: 'toggle',
     title: 'toggle',
     lede: 'a button that stays pressed: pin a session, follow the end of a turn, show line numbers.',
-    demo: `
-<button class="btn" aria-pressed="true">${i('pin')}pinned</button>
-<button class="btn" aria-pressed="false">${i('eye')}follow</button>
-<button class="btn" data-variant="ghost" data-icon aria-pressed="false" aria-label="wrap lines" data-tip="wrap lines">${i('wrap-text')}</button>`,
-    after(el) {
-      $$('.stage [aria-pressed]', el).forEach((b) =>
-        b.addEventListener('click', () =>
-          b.setAttribute(
-            'aria-pressed',
-            b.getAttribute('aria-pressed') !== 'true',
-          ),
-        ),
-      );
-    },
+    demo: live('demo'),
     do: [
       'turn one setting on and off right where it acts',
       'keep the label the same in both states; the state is the pressed look',
@@ -123,21 +135,16 @@ export default [
       'the pressed look differs in colour and in a ring, not colour alone',
     ],
     tokens: ['--accent-soft', '--accent-text', '--pressed'],
+    live: { demo: ToggleDemo },
+    code: [['ToggleDemo.svelte', ToggleDemoSource]],
   },
+
   {
     group: A,
     id: 'toggle-group',
     title: 'toggle group',
     lede: 'a few choices on one track. pick one (a radio group) or several (pressed buttons).',
-    demo: `
-<div class="segmented" role="radiogroup" aria-label="reasoning" data-toggle-group>
-  <button role="radio" aria-checked="false" value="low">low</button>
-  <button role="radio" aria-checked="true" value="high">high</button>
-  <button role="radio" aria-checked="false" value="max">max</button>
-</div>
-<div class="segmented" data-size="sm" aria-label="show" role="group" data-toggle-group>
-  <button aria-pressed="true">thinking</button><button aria-pressed="true">tools</button><button aria-pressed="false">commentary</button>
-</div>`,
+    demo: live('demo'),
     do: [
       'set one value from two to five short options',
       'filter by several flags that can each be on',
@@ -155,17 +162,16 @@ export default [
       'several is a <code>group</code> of buttons with <code>aria-pressed</code>',
     ],
     tokens: ['--field', '--sunk', '--raised', '--rise'],
+    live: { demo: SegmentedDemo },
+    code: [['SegmentedDemo.svelte', SegmentedDemoSource]],
   },
+
   {
     group: A,
     id: 'kbd',
     title: 'kbd',
     lede: 'a key you can press. albedo shows shortcuts beside the control they belong to, and hides them on touch screens.',
-    demo: `
-<span class="kbd-combo"><kbd>⌘</kbd><kbd>K</kbd></span>
-<span class="kbd-combo"><kbd>⇧</kbd><kbd>↵</kbd></span>
-<kbd>esc</kbd> <kbd>/</kbd>
-<button class="btn">search <kbd>⌘K</kbd></button>`,
+    demo: live('demo'),
     do: [
       'show the key once, next to its action',
       'write keys as the platform draws them: ⌘ ⌥ ⇧ ↵ on a mac',
@@ -178,6 +184,8 @@ export default [
       'a <code>&lt;kbd&gt;</code> element; a control with a shortcut also sets <code>aria-keyshortcuts</code>',
     ],
     tokens: ['--field', '--muted', '--line', '--h-xs', '--r-xs'],
+    live: { demo: KbdDemo },
+    code: [['KbdDemo.svelte', KbdDemoSource]],
   },
 
   {
@@ -185,24 +193,7 @@ export default [
     id: 'field',
     title: 'field',
     lede: 'a label, the control, a line of help, and room for an error. every input in albedo sits in one.',
-    demo: `
-<div class="on-surface" style="width:min(380px,100%); display:grid; gap:18px">
-  <div class="field">
-    <label class="label" for="f-name">assistant name</label>
-    <input class="input" id="f-name" value="albedo" aria-describedby="f-name-h">
-    <p class="help" id="f-name-h">shown above replies in every client</p>
-  </div>
-  <div class="field">
-    <label class="label" for="f-url">public url <span class="req" aria-hidden="true">*</span></label>
-    <input class="input" id="f-url" value="htp:/albedo.example" aria-invalid="true" aria-describedby="f-url-e" required>
-    <p class="error" id="f-url-e">${i('circle-alert')}start the address with https://</p>
-  </div>
-  <div class="field" data-inline>
-    <label class="label" for="f-blink">blink terminal cursor</label>
-    <input type="checkbox" role="switch" class="switch" id="f-blink" checked>
-    <p class="help">read when a terminal opens</p>
-  </div>
-</div>`,
+    demo: live('demo'),
     do: [
       'show the error under its own field, in words that say how to fix it',
       'mark the required, or the optional, whichever is rarer',
@@ -216,38 +207,35 @@ export default [
       'errors use an icon and words, never red alone',
     ],
     tokens: ['--muted', '--danger', '--space-3'],
+    live: { demo: FieldDemo },
+    code: [['FieldDemo.svelte', FieldDemoSource]],
   },
+
   {
     group: I,
     id: 'label',
     title: 'label',
     lede: 'names a control. it is always visible and always a real label.',
-    demo: `
-<div style="display:grid; gap:10px">
-  <label class="label" for="l1">workspace</label>
-  <label class="label" for="l1">schedule <span class="opt">optional</span></label>
-  <label class="label">public url <span class="req" aria-hidden="true">*</span></label>
-</div>`,
+    demo: live('demo'),
     do: ['write the noun the control holds, lowercase'],
     dont: ['end it with a colon', 'hide it and trust the placeholder'],
     a11y: [
       'a <code>&lt;label for&gt;</code>, or wraps its control, so pressing it focuses the control',
     ],
     tokens: ['--type-sm', '--weight-medium'],
+    live: { demo: LabelDemo },
+    code: [['LabelDemo.svelte', LabelDemoSource]],
   },
+
   {
     group: I,
     id: 'input',
     title: 'input',
     lede: 'one line of text. a raised field with an edge you can find, which turns to the focus colour while you type.',
-    demo: `
-<input class="input" style="width:240px" placeholder="name this session" aria-label="session name">
-<input class="input" style="width:200px" value="design system" aria-label="session name, filled">
-<input class="input" data-mono style="width:220px" value="~/Developer/albedo" aria-label="path">
-<input class="input" style="width:160px" value="read only" readonly aria-label="read only example">`,
+    demo: live('demo'),
     do: [
       'size it to the text it expects',
-      'use <code>data-mono</code> for paths, ids and commands',
+      'use <code>mono</code> for paths, ids and commands',
     ],
     dont: [
       'turn the edge off; it is how people find the field',
@@ -259,16 +247,16 @@ export default [
       'placeholders use <code>--muted</code>, held to 4.5:1 like any text',
     ],
     tokens: ['--raised', '--edge', '--focus', '--muted', '--h-md'],
+    live: { demo: InputDemo },
+    code: [['InputDemo.svelte', InputDemoSource]],
   },
+
   {
     group: I,
     id: 'input-group',
     title: 'input group',
     lede: 'a field with things inside it: an icon, a fixed prefix, a key, a button.',
-    demo: `
-<label class="input-group" style="width:260px">${i('search')}<input placeholder="filter sessions" aria-label="filter sessions"><kbd>/</kbd></label>
-<div class="input-group" style="width:320px"><span class="addon" data-mono>https://</span><input value="albedo.example" aria-label="address"><button class="btn" data-size="sm">${i('copy')}copy</button></div>
-<label class="input-group" style="width:220px">${i('key-round')}<input type="password" value="sk-albedo" aria-label="api key"><button class="btn" data-variant="ghost" data-icon data-size="sm" aria-label="show the key" data-tip="show the key">${i('eye')}</button></label>`,
+    demo: live('demo'),
     do: ['attach what changes the field: a clear, a reveal, a copy'],
     dont: [
       'put two buttons inside one field',
@@ -279,28 +267,31 @@ export default [
       'icons inside are decorative; the input carries the name',
     ],
     tokens: ['--raised', '--edge', '--focus', '--ring'],
+    live: { demo: InputGroupDemo },
+    code: [['InputGroupDemo.svelte', InputGroupDemoSource]],
   },
+
   {
     group: I,
     id: 'textarea',
     title: 'textarea',
     lede: 'several lines. it grows with what you write, up to 40% of the window.',
-    demo: `
-<div class="field" style="width:min(420px,100%)"><label class="label" for="ta">what should the schedule say?</label><textarea class="textarea" id="ta" placeholder="every morning, summarise what changed in the albedo repo overnight"></textarea><p class="help">sent as you, at the time you pick</p></div>`,
+    demo: live('demo'),
     do: ['let it grow; scrolling a tiny box is work'],
     dont: ['use it for one line'],
     keys: [['⌘ ↵', 'submits the form it belongs to, where one exists']],
     a11y: ['<code>field-sizing: content</code> grows it without script'],
     tokens: ['--raised', '--edge'],
+    live: { demo: TextareaDemo },
+    code: [['TextareaDemo.svelte', TextareaDemoSource]],
   },
+
   {
     group: I,
     id: 'native-select',
     title: 'native select',
     lede: "the platform's own select, dressed like a field. its list draws as a menu where the browser allows.",
-    demo: `
-<div class="field" style="width:220px"><label class="label" for="ns">reasoning</label>
-<select class="select-native" id="ns"><option>low</option><option>medium</option><option selected>high</option><option>max</option></select></div>`,
+    demo: live('demo'),
     do: ['prefer it for plain lists on forms; phones give it a wheel'],
     dont: ['put icons or two-line options in it; use select'],
     keys: [
@@ -309,7 +300,10 @@ export default [
     ],
     a11y: ['it is a real <code>&lt;select&gt;</code>; nothing to add'],
     tokens: ['--raised', '--edge'],
+    live: { demo: SelectDemo },
+    code: [['SelectDemo.svelte', SelectDemoSource]],
   },
+
   {
     group: I,
     id: 'select',
@@ -356,18 +350,7 @@ export default [
     id: 'combobox',
     title: 'combobox',
     lede: 'type to narrow a long list. focus stays in the field; arrows move through what matches.',
-    demo: `
-<label class="input-group" style="width:300px">${i('folder')}<input data-combobox aria-controls="ws-list" aria-label="workspace" placeholder="pick a workspace"></label>
-<div class="pane" id="ws-list" role="listbox" aria-label="workspaces">
-  <div role="group" aria-labelledby="ws-g1"><div class="heading" id="ws-g1">recent</div>
-    <div class="item" role="option">${i('folder')}<span class="body"><span class="title">albedo</span><span class="desc">~/Developer/albedo</span></span></div>
-    <div class="item" role="option">${i('folder')}<span class="body"><span class="title">llama-cpp-bonsai</span><span class="desc">~/Developer/llama-cpp-bonsai</span></span></div></div>
-  <div role="group" aria-labelledby="ws-g2"><div class="heading" id="ws-g2">on this machine</div>
-    <div class="item" role="option">${i('folder')}<span class="body"><span class="title">wisp.place-monorepo</span><span class="desc">~/Developer/wisp.place-monorepo</span></span></div>
-    <div class="item" role="option">${i('folder')}<span class="body"><span class="title">atproto</span><span class="desc">~/Developer/atproto</span></span></div>
-    <div class="item" role="option">${i('folder')}<span class="body"><span class="title">fleet</span><span class="desc">~/fleet</span></span></div></div>
-  <p class="none" hidden style="padding:16px; color:var(--muted); margin:0">no workspace matches</p>
-</div>`,
+    demo: live('demo'),
     do: ['pick from many: workspaces, models across providers, skills'],
     dont: ['make people type to see the first options; open on click too'],
     keys: [
@@ -380,24 +363,17 @@ export default [
       'groups are labelled; an empty result says so',
     ],
     tokens: ['--raised', '--float', '--hover'],
+    live: { demo: ComboboxDemo },
+    code: [['ComboboxDemo.svelte', ComboboxDemoSource]],
   },
+
   {
     group: I,
     id: 'checkbox',
     title: 'checkbox',
     lede: 'one setting, on or off, saved when the form is. or one of several picked from a list.',
-    demo: `
-<fieldset class="fieldset"><legend>show in the trace</legend>
-  <label class="choice"><input type="checkbox" class="check" checked>thinking</label>
-  <label class="choice"><input type="checkbox" class="check" checked>tool calls</label>
-  <label class="choice"><input type="checkbox" class="check"><span>commentary<span class="desc">what albedo says between tools</span></span></label>
-  <label class="choice"><input type="checkbox" class="check" disabled>raw provider events</label>
-</fieldset>`,
-    states: `<div class="states"><div><span class="demo-label">off</span><input type="checkbox" class="check" aria-label="off"></div><div><span class="demo-label">on</span><input type="checkbox" class="check" checked aria-label="on"></div><div><span class="demo-label">some</span><input type="checkbox" class="check" id="indet" aria-label="some"></div><div><span class="demo-label">disabled</span><input type="checkbox" class="check" disabled aria-label="disabled"></div></div>`,
-    after(el) {
-      const x = $('#indet', el);
-      if (x) x.indeterminate = true;
-    },
+    demo: live('demo'),
+    states: live('states'),
     do: ['let the whole label be the target'],
     dont: ['act the moment it is ticked; that is a switch'],
     keys: [['Space', 'ticks it']],
@@ -406,7 +382,13 @@ export default [
       'mixed state uses <code>indeterminate</code>, which reads as “mixed”',
     ],
     tokens: ['--edge', '--accent', '--on-accent', '--r-xs'],
+    live: { demo: CheckboxDemo, states: CheckboxStates },
+    code: [
+      ['CheckboxDemo.svelte', CheckboxDemoSource],
+      ['CheckboxStates.svelte', CheckboxStatesSource],
+    ],
   },
+
   {
     group: I,
     id: 'radio-group',
@@ -435,12 +417,7 @@ export default [
     id: 'switch',
     title: 'switch',
     lede: 'a setting that takes effect the moment it flips.',
-    demo: `
-<div class="on-surface" style="width:min(360px,100%); display:grid; gap:14px">
-  <div class="field" data-inline><label class="label" for="s1">animate session faces</label><input type="checkbox" role="switch" class="switch" id="s1" checked></div>
-  <div class="field" data-inline><label class="label" for="s2">collapse traces</label><input type="checkbox" role="switch" class="switch" id="s2"></div>
-  <div class="field" data-inline><label class="label" for="s3">send usage to discord</label><input type="checkbox" role="switch" class="switch" id="s3" disabled></div>
-</div>`,
+    demo: live('demo'),
     do: ['apply at once, with no save button'],
     dont: [
       'ask for confirmation after it flips; use a checkbox in a form instead',
@@ -451,7 +428,10 @@ export default [
       'the off track has a 3:1 edge and a knob, so off is never invisible',
     ],
     tokens: ['--field', '--edge', '--accent', '--muted'],
+    live: { demo: SwitchDemo },
+    code: [['SwitchDemo.svelte', SwitchDemoSource]],
   },
+
   {
     group: I,
     id: 'slider',

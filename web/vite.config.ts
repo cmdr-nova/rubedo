@@ -10,6 +10,7 @@ import {
   type Plugin,
   type ProxyOptions,
   type Rolldown,
+  type UserConfig,
 } from 'vite';
 import { writeSitePolicy } from './scripts/site-policy.mjs';
 import { FRAME_SANDBOX, FRAME_SHELL } from './src/lib/artifact-frame';
@@ -302,9 +303,33 @@ function gatewayPage(): Plugin {
   };
 }
 
+// The design guide (web/design): its own page, built from the client's parts
+// and styles with fixture data, to a folder that opens from any static host.
+function designGuide(): UserConfig {
+  return {
+    root: fileURLToPath(new URL('./design', import.meta.url)),
+    base: './',
+    plugins: [trimBundle(), svelte(), firstPaint()],
+    resolve: {
+      alias: {
+        '#albedo-iroh-web': fileURLToPath(
+          new URL('./src/lib/iroh-unavailable.ts', import.meta.url),
+        ),
+      },
+    },
+    build: {
+      target: 'es2022',
+      outDir: fileURLToPath(new URL('./dist-design', import.meta.url)),
+      emptyOutDir: true,
+      reportCompressedSize: false,
+    },
+  };
+}
+
 // Only the dev server talks to a daemon, so a build (in the Nix sandbox, say)
 // never needs daemon.json.
 export default defineConfig(({ command, mode }) => {
+  if (mode === 'design') return designGuide();
   // `vite --mode site` serves the page as a static host would, with no
   // daemon behind it, to work on pairing. A build is the same either way.
   const gateway = command === 'serve' && mode !== 'site';

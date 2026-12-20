@@ -12,5 +12,11 @@
     "skipLibCheck": true,
     "types": ["vite/client", "node"]
   },
-  "include": ["src/**/*.ts", "src/**/*.svelte", "vite.config.ts"]
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.svelte",
+    "design/**/*.ts",
+    "design/**/*.svelte",
+    "vite.config.ts"
+  ]
 }

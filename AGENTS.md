@@ -35,16 +35,17 @@ detached processes before reporting completion.
 
 ## Build UI from the design system
 
-The web client has a design system: a reference you can open in
-[`web/design`](web/design/index.html) and the parts in
-[`web/src/lib/ui/parts`](web/src/lib/ui/parts) that implement it. Start each UI
-change there and compose screens from the parts. When a screen needs something
-new, add it to the system as a reusable part first, then build the screen from
-it. The [design system page](robot-docs/design-system.md) shows how.
+The web client has a design system: the parts in
+[`web/src/lib/ui/parts`](web/src/lib/ui/parts) and a guide in
+[`web/design`](web/design/index.html) that shows them. Start each UI change
+there and compose screens from the parts. When a screen needs something new, add
+it to the system as a reusable part first, then build the screen from it. The
+[design system page](robot-docs/design-system.md) shows how.
 
-The reference is a separate static copy, so it drifts unless you update it.
-When you change how a part or a screen looks or behaves in `web/src`, make the
-same change in `web/design` in the same commit, and check both side by side.
+The guide's examples import the client's own parts and screens with fixture
+data, so changing a part changes its page, and `npm --prefix web run check`
+fails when a change breaks the guide. A new part gets a guide page in the same
+commit.
 
 ## Inspect UI changes
 

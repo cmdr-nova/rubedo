@@ -1,4 +1,5 @@
-import { theme, presets, applyCurrent } from './state.js';
+import { mount, unmount } from 'svelte';
+import { theme, presets, applyCurrent, seeds } from './state.js';
 import { codeBlock, dedent, icon, esc } from './kit.js';
 import {
   enhance,
@@ -29,7 +30,7 @@ function themeControls() {
         )
         .join('') +
       (theme.preset === 'custom'
-        ? `<button class="preset" aria-pressed="true" data-preset="custom"><span class="dots" aria-hidden="true"><i style="background:${theme.custom[theme.mode].accent}"></i></span>yours</button>`
+        ? `<button class="preset" aria-pressed="true" data-preset="custom"><span class="dots" aria-hidden="true"><i style="background:${seeds().accent}"></i></span>yours</button>`
         : '');
   };
   draw();
@@ -122,10 +123,12 @@ function componentPage(p) {
     next = order[i + 1];
   const g = groups.find((x) => x.id === p.group);
   let h = `<header class="doc-head"><h1>${p.title}</h1><p class="lede">${p.lede}</p>${p.tags ? `<div class="tags">${p.tags.map((t) => `<span class="badge">${t}</span>`).join('')}</div>` : ''}</header>`;
-  // a part is shown where it lives in albedo: controls that float on the board, or inside a window
-  const home = ['inputs', 'content', 'conversation'].includes(p.group)
-    ? 'data-home="window"'
-    : '';
+  // a part is shown where it lives in albedo: controls that float on the board, or inside a window.
+  // a live conversation example brings its own window, so it sits on the board.
+  const inWindow =
+    ['inputs', 'content'].includes(p.group) ||
+    (p.group === 'conversation' && !p.live);
+  const home = inWindow ? 'data-home="window"' : '';
   if (p.demo)
     h += `<h2 class="sr-only">example</h2><div class="stage" ${home} ${p.stage || ''}>${p.demo}</div>`;
   if (p.body) h += p.body;
@@ -149,10 +152,22 @@ function componentPage(p) {
       .join('')}</tbody></table></div>`;
   if (p.a11y)
     h += `<h2>for everyone</h2><ul class="a11y-list">${p.a11y.map((x) => `<li>${icon('accessibility')}<span>${x}</span></li>`).join('')}</ul>`;
-  if (p.tokens || (p.demo && p.source !== false))
-    h += `<details class="source"><summary>${icon('code')}${p.demo && p.source !== false ? 'markup and tokens' : 'tokens'}</summary>${p.tokens ? `<div class="tokens-used" style="margin-bottom:12px">${p.tokens.map((t) => `<code>${t}</code>`).join('')}</div>` : ''}${p.demo && p.source !== false ? codeBlock(dedent(p.sourceText || p.demo)) : ''}</details>`;
+  const markup = p.demo && p.source !== false && !p.code;
+  if (p.tokens || markup || p.code)
+    h += `<details class="source"><summary>${icon('code')}${p.code ? 'source and tokens' : markup ? 'markup and tokens' : 'tokens'}</summary>${p.tokens ? `<div class="tokens-used" style="margin-bottom:12px">${p.tokens.map((t) => `<code>${t}</code>`).join('')}</div>` : ''}${p.code ? p.code.map(([file, text]) => codeBlock(text.trim(), { file })).join('') : markup ? codeBlock(dedent(p.sourceText || p.demo)) : ''}</details>`;
   h += `<nav class="pager" aria-label="next and previous">${prev ? `<a href="${href(prev)}" rel="prev"><span>previous</span>${prev.title}</a>` : ''}${next ? `<a href="${href(next)}" rel="next"><span>next</span>${next.title}</a>` : ''}</nav>`;
   return h;
+}
+// The client's components a page shows, mounted into its data-example places
+// after the guide's own markup is wired, and taken down when it goes. A page's
+// live entry is a component, or a component and its props.
+let mounted = [];
+function mountLive(el, p) {
+  mounted = $$('[data-example]', el).map((target) => {
+    const entry = p.live[target.dataset.example];
+    const [component, props] = Array.isArray(entry) ? entry : [entry, {}];
+    return mount(component, { target, props });
+  });
 }
 let first = true;
 function route() {
@@ -160,6 +175,7 @@ function route() {
   const p = pages.find((x) => x.group === group && x.id === id) || pages[0];
   const el = $('#page');
   $$('.pane[data-open]').forEach((x) => x._close?.(false));
+  for (const component of mounted) unmount(component);
   el.innerHTML = p.render ? p.render() : componentPage(p);
   const g = groups.find((x) => x.id === p.group);
   $('#crumbs').innerHTML =
@@ -167,6 +183,7 @@ function route() {
   document.title = `${p.title} · albedo design system`;
   window.lucide?.createIcons();
   enhance(el);
+  mountLive(el, p);
   p.after?.(el);
   markCurrent();
   if (!first) {

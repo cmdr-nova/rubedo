@@ -6,21 +6,51 @@ their states, keys and focus. Building with it keeps every screen feeling like
 one app, and most new UI is a composition of parts that exist. This page shows
 where it lives, how to build with it and how to grow it.
 
-## Open the reference
+## Open the guide
 
-[`web/design`](../web/design/index.html) is the reference: every part with its
-states, keys, accessibility notes and markup, the foundations behind them, and
-flows that show parts working together (a turn, settings, pairing a device).
-Serve it and open the address it prints:
+[`web/design`](../web/design/index.html) is the guide: every part with its
+states, keys, accessibility notes and source, the foundations behind them, and
+flows that show parts working together (a turn, settings, pairing a device). Its
+examples are the client's own components, imported from
+[`ui/parts`](../web/src/lib/ui/parts) and the screens that use them (the chat,
+the composer, the rail, settings, the palette), so they cannot drift from the
+client. Serve it and open the address it prints:
 
 ```sh
-python3 -m http.server -d web/design
+npm --prefix web run dev:design
 ```
 
-The top bar switches light and dark and tries any palette. Its
-[`albedo.css`](../web/design/albedo.css) is the visual specification, and the
-parts in [`ui/parts`](../web/src/lib/ui/parts) implement it. Open the page for
-the part you are touching and keep it beside the screen you change.
+The top bar switches light and dark and tries any palette. It sets the client's
+own preferences ([`prefs.svelte.ts`](../web/src/lib/ui/prefs.svelte.ts)), so the
+guide is painted by the same theme engine and [`app.css`](../web/src/app.css) as
+the client. Open the page for the part you are touching and keep it beside the
+screen you change.
+
+`npm --prefix web run build:design` writes the guide to `web/dist-design`, a
+folder of relative paths that any static host serves.
+
+### How the guide is built
+
+- [`index.html`](../web/design/index.html) is a second Vite entry, built by
+  `vite --mode design` ([`vite.config.ts`](../web/vite.config.ts)). Its
+  navigation, prose and page structure are the plain modules beside it
+  (`shell.js`, `pages.js` and the `p-*.js` pages).
+- A page names its live examples in `live` and marks where each goes with
+  `live(name)` from [`kit.js`](../web/design/kit.js). The shell mounts them with
+  Svelte. Each is a component in [`web/design/live`](../web/design/live) that
+  imports the real part.
+- Components that read the daemon get it from
+  [`fixtures`](../web/design/fixtures):
+  [`daemon.ts`](../web/design/fixtures/daemon.ts) installs a transport through
+  the client's own seam ([`api/transport.ts`](../web/src/lib/api/transport.ts))
+  that answers from typed fixture data. Nothing leaves the page. A path no
+  fixture answers comes back 404 and is listed in `unanswered`.
+- [`static.css`](../web/design/static.css) and
+  [`docs.css`](../web/design/docs.css) draw the guide itself and the patterns
+  with no part yet. Both sit in an `@scope` that stops at a live example, so
+  they never restyle a real component.
+- `npm --prefix web run check` type-checks the live examples and fixtures
+  against the parts and the API, lints them, and builds the guide.
 
 ## Build with parts
 
@@ -56,40 +86,40 @@ Compose screens from the parts in [`ui/parts`](../web/src/lib/ui/parts):
 
 Each icon is one hand-drawn SVG in [`web/design/icons`](../web/design/icons), on
 a 24 grid with strokes only. [`web/scripts/icons.mjs`](../web/scripts/icons.mjs)
-generates the client's [`icons.ts`](../web/src/lib/ui/foundation/icons.ts) and
-the reference's `icons.js` from them. Add or change an icon there and
-regenerate:
+generates the client's [`icons.ts`](../web/src/lib/ui/foundation/icons.ts) from
+them, which the guide reads too. Add or change an icon there and regenerate:
 
 ```sh
 npm --prefix web run generate
 ```
 
-The gate runs `generate:check`, which names the command when either output is
-out of date.
+The gate runs `generate:check`, which names the command when the output is out
+of date.
 
 ## Grow the system
 
 When a screen needs something the parts do not have yet, add it to the system
 first, then build the screen from it. The next person then finds it ready.
 
-1. Find the closest page in the reference and the closest part. A new size,
-   state or option on an existing part is often all a screen needs.
-2. For a new kind of control, design it in the reference: add its rules to
-   [`albedo.css`](../web/design/albedo.css) with the roles and scales, and give
-   it a page in the matching `p-*.js` file with its states, keys and
-   accessibility notes.
-3. Build it as a part in [`ui/parts`](../web/src/lib/ui/parts) from those rules.
-   Take its state from ARIA attributes and open the file with a short comment
-   saying what it is and the one rule that matters.
+1. Find the closest page in the guide and the closest part. A new size, state or
+   option on an existing part is often all a screen needs.
+2. Build the new kind of control as a part in
+   [`ui/parts`](../web/src/lib/ui/parts) with the roles and scales. Take its
+   state from ARIA attributes and open the file with a short comment saying what
+   it is and the one rule that matters.
+3. In the same commit, give it a guide page: an example in
+   [`web/design/live`](../web/design/live) that imports the part, and a page in
+   the matching `p-*.js` file with its states, keys and accessibility notes. A
+   pattern the guide drew in its own markup moves to the part's example.
 4. Build the screen from the part.
 
-The font picker grew this way: the reference's combobox became the `Combobox`
-part, and the appearance settings compose it with a preview of each font.
+The font picker grew this way: the guide's combobox became the `Combobox` part,
+and the appearance settings compose it with a preview of each font.
 
 ## Check the screen
 
-Open the changed screen beside its reference page, in light and dark, wide and
-at phone width. Then:
+Open the changed screen beside its guide page, in light and dark, wide and at
+phone width. Then:
 
 - Paste [`audit.js`](../web/design/audit.js) into the page's console. It lists
   controls still wearing the browser's look, component styles that reach the

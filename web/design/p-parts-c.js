@@ -1,5 +1,7 @@
-import { icon as i } from './kit.js';
+import { icon as i, live } from './kit.js';
 import { $, $$, toast } from './components.js';
+import BadgeDemo from './live/BadgeDemo.svelte';
+import BadgeDemoSource from './live/BadgeDemo.svelte?raw';
 
 const C = 'content',
   S = 'status';
@@ -107,8 +109,7 @@ export default [
     id: 'badge',
     title: 'badge',
     lede: 'a small fact about something: a count, a state, a tag. never a button.',
-    demo: `
-<span class="badge">draft</span><span class="badge" data-tone="accent">new</span><span class="badge" data-tone="success">${i('check')}merged</span><span class="badge" data-tone="warning">stale</span><span class="badge" data-tone="danger"><span class="dot"></span>failed</span><span class="count" aria-label="3 unread">3</span><span class="unread" role="img" aria-label="unread"></span>`,
+    demo: live('demo'),
     do: ['say the state in words; colour only repeats it'],
     dont: ['make one pressable'],
     a11y: [
@@ -116,7 +117,10 @@ export default [
       'tone text is solved to 4.5:1 on its own tint',
     ],
     tokens: ['--field', '--success-soft', '--danger-soft', '--r-full'],
+    live: { demo: BadgeDemo },
+    code: [['BadgeDemo.svelte', BadgeDemoSource]],
   },
+
   {
     group: C,
     id: 'avatar',

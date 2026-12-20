@@ -1,61 +1,91 @@
-import { deriveTheme, applyTheme } from './theme.js';
+import { flushSync } from 'svelte';
+import { prefs, SEASONS } from '../src/lib/ui/prefs.svelte';
+import { themeVariables } from '../src/lib/ui/foundation/theme';
 
-// ─── theme: presets, mode, contrast, text size; remembered on this device ───
-// the client's seasons (prefs.svelte.ts): madoromi's iroshizuku inks, by day and by night
-export const presets = {
-  haru: {
-    name: '春 haru',
-    light: { bg: '#f6eff8', fg: '#584a5c', accent: '#6928bd' },
-    dark: { bg: '#241c26', fg: '#e1d1e7', accent: '#ddb3ff' },
-  },
-  natsu: {
-    name: '夏 natsu',
-    light: { bg: '#e9f4f8', fg: '#3b545e', accent: '#6526b9' },
-    dark: { bg: '#132227', fg: '#c0dde8', accent: '#aea8ff' },
-  },
-  aki: {
-    name: '秋 aki',
-    light: { bg: '#f8f0e9', fg: '#5d4c3c', accent: '#581ca7' },
-    dark: { bg: '#271d14', fg: '#e8d3c1', accent: '#d3a1ff' },
-  },
-  fuyu: {
-    name: '冬 fuyu',
-    light: { bg: '#f0f1f8', fg: '#4a4e63', accent: '#5e21b0' },
-    dark: { bg: '#1c1e2a', fg: '#d2d6eb', accent: '#bbb8ff' },
-  },
-};
-const saved = JSON.parse(localStorage.getItem('ds-theme') || '{}');
+// ─── theme: the client's own preferences (prefs.svelte.ts), which paint <html> ───
+// The guide reads and writes them as the settings pane does, so they carry to
+// any client this browser opens on the same host.
+const seedsOf = (p) => ({
+  bg: p.background,
+  fg: p.foreground,
+  accent: p.accent,
+});
+const FIELDS = { bg: 'background', fg: 'foreground', accent: 'accent' };
+
+export const presets = Object.fromEntries(
+  SEASONS.map((s) => [
+    s.id,
+    {
+      name: `${s.kanji} ${s.id}`,
+      light: seedsOf(s.light),
+      dark: seedsOf(s.dark),
+    },
+  ]),
+);
+
+const palette = () => prefs.palettes[prefs.resolved];
 export const theme = {
-  preset:
-    saved.preset in presets || saved.preset === 'custom'
-      ? saved.preset
-      : 'haru',
-  mode:
-    saved.mode ||
-    (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
-  contrast: saved.contrast ?? 45,
-  text: saved.text ?? 13,
-  custom: saved.custom || {
-    light: { ...presets.haru.light },
-    dark: { ...presets.haru.dark },
+  get mode() {
+    return prefs.resolved;
+  },
+  set mode(mode) {
+    prefs.theme = mode;
+  },
+  /** The season whose seeds the palette holds, or 'custom'. */
+  get preset() {
+    const p = palette();
+    const season = SEASONS.find(
+      (s) =>
+        s[prefs.resolved].background === p.background &&
+        s[prefs.resolved].foreground === p.foreground &&
+        s[prefs.resolved].accent === p.accent,
+    );
+    return season?.id ?? 'custom';
+  },
+  set preset(id) {
+    if (id in presets) prefs.season(id);
+  },
+  get contrast() {
+    return palette().contrast;
+  },
+  set contrast(value) {
+    palette().contrast = value;
+  },
+  get text() {
+    return prefs.text.ui;
+  },
+  set text(value) {
+    prefs.text = { ...prefs.text, ui: value };
   },
 };
-export function seeds(mode = theme.mode) {
-  return theme.preset === 'custom'
-    ? theme.custom[mode]
-    : presets[theme.preset][mode];
+
+export const seeds = (mode = prefs.resolved) => seedsOf(prefs.palettes[mode]);
+
+/** Sets one seed of the palette in use: bg, fg or accent. */
+export function setSeed(key, value) {
+  palette()[FIELDS[key]] = value;
 }
+
+/** Back to the default palette for the mode in use. */
+export const resetPalette = () => prefs.reset(prefs.resolved);
+
+// The roles the theme engine solved for the palette in use, keyed as the
+// colour page reads them (--accent-soft as accentSoft).
+function roles() {
+  const vars = themeVariables(palette(), prefs.resolved);
+  const t = Object.fromEntries(
+    Object.entries(vars).map(([k, v]) => [
+      k.slice(2).replace(/-(\w)/g, (_, c) => c.toUpperCase()),
+      v,
+    ]),
+  );
+  return { ...t, accentText: t.accent, info: t.accent, infoSoft: t.accentSoft };
+}
+
+/** Paints the preferences now and tells the pages; returns the roles. */
 export function applyCurrent() {
-  const root = document.documentElement;
-  root.dataset.theme = theme.mode;
-  const t = deriveTheme({
-    ...seeds(),
-    contrast: theme.contrast / 100,
-    mode: theme.mode,
-  });
-  applyTheme(root, t);
-  root.style.setProperty('--ui-scale', theme.text / 13);
-  localStorage.setItem('ds-theme', JSON.stringify(theme));
+  flushSync();
+  const t = roles();
   document.dispatchEvent(new CustomEvent('themechange', { detail: t }));
   return t;
 }
