@@ -556,6 +556,7 @@ fn turn_answer(
     state.publish,
     state.progress_delta,
   )
+  let message_id = run_id <> ":" <> int.to_string(step)
   fn(request: types.Request) {
     let prefix =
       provider_request.request_prefix(request, prefix_original, observation)
@@ -567,9 +568,7 @@ fn turn_answer(
       requests.input_chain_from_head(prefix.head_hash, request.input),
       publish,
       fn(event) {
-        case
-          view.stream_event(run_id, run_id <> ":" <> int.to_string(step), event)
-        {
+        case view.stream_event(run_id, message_id, event) {
           Some(serialized) ->
             case publish(serialized) {
               True -> types.Continue

@@ -237,22 +237,6 @@ pub fn emit(state: State(message), event: view.Event) -> State(message) {
 }
 
 fn hold(state: State(message), event: view.Event) -> State(message) {
-  let event = case event {
-    view.Text(run_id, message_id, text) ->
-      view.Text(
-        run_id,
-        active_output.namespace(state.active_output, message_id),
-        text,
-      )
-    view.Thinking(run_id, message_id, text, elapsed) ->
-      view.Thinking(
-        run_id,
-        active_output.namespace(state.active_output, message_id),
-        text,
-        elapsed,
-      )
-    _ -> event
-  }
   let now = albedo_clock.monotonic_ms()
   case state.pending_output, now - state.output_published_at >= frame_ms {
     [], True -> publish_output(State(..state, output_published_at: now), event)
@@ -296,30 +280,70 @@ pub fn flush_output(state: State(message)) -> State(message) {
 }
 
 /// Newest-first deltas, oldest first with neighbours of one message merged.
-fn merge(
+/// Each merged text is joined once, so a long backlog costs its length.
+@internal
+pub fn merge(
   newest: List(view.Event),
   merged: List(view.Event),
 ) -> List(view.Event) {
-  case newest, merged {
-    [], _ -> merged
-    [view.Text(run, id, text), ..rest], [view.Text(r, i, later), ..others]
-      if r == run && i == id
-    -> merge(rest, [view.Text(run, id, text <> later), ..others])
-    [view.Thinking(run, id, text, elapsed), ..rest],
-      [view.Thinking(r, i, later, closed), ..others]
-      if r == run && i == id
-    ->
+  case newest {
+    [] -> merged
+    [view.Text(run, id, text), ..rest] -> {
+      let #(texts, rest) = older_text(rest, run, id, [text])
+      merge(rest, [view.Text(run, id, string.concat(texts)), ..merged])
+    }
+    [view.Thinking(run, id, text, elapsed), ..rest] -> {
+      let #(texts, elapsed, rest) =
+        older_thinking(rest, run, id, [text], elapsed)
       merge(rest, [
-        view.Thinking(run, id, text <> later, option.or(closed, elapsed)),
-        ..others
+        view.Thinking(run, id, string.concat(texts), elapsed),
+        ..merged
       ])
-    [event, ..rest], _ -> merge(rest, [event, ..merged])
+    }
+    [event, ..rest] -> merge(rest, [event, ..merged])
+  }
+}
+
+/// The texts of the text deltas of message `id` right before `texts`, oldest
+/// first, and the deltas before those.
+fn older_text(
+  newest: List(view.Event),
+  run: String,
+  id: String,
+  texts: List(String),
+) -> #(List(String), List(view.Event)) {
+  case newest {
+    [view.Text(r, i, text), ..rest] if r == run && i == id ->
+      older_text(rest, run, id, [text, ..texts])
+    _ -> #(texts, newest)
+  }
+}
+
+/// `older_text` for thinking, with the latest thinking time among them.
+fn older_thinking(
+  newest: List(view.Event),
+  run: String,
+  id: String,
+  texts: List(String),
+  elapsed: Option(Int),
+) -> #(List(String), Option(Int), List(view.Event)) {
+  case newest {
+    [view.Thinking(r, i, text, earlier), ..rest] if r == run && i == id ->
+      older_thinking(
+        rest,
+        run,
+        id,
+        [text, ..texts],
+        option.or(elapsed, earlier),
+      )
+    _ -> #(texts, elapsed, newest)
   }
 }
 
 fn publish_output(state: State(message), event: view.Event) -> State(message) {
   case event {
     view.Text(run_id, message_id, text) -> {
+      let message_id = active_output.namespace(state.active_output, message_id)
       let output =
         active_output.observe(
           state.active_output,
@@ -335,6 +359,7 @@ fn publish_output(state: State(message), event: view.Event) -> State(message) {
       })
     }
     view.Thinking(run_id, message_id, text, elapsed) -> {
+      let message_id = active_output.namespace(state.active_output, message_id)
       let output =
         active_output.observe(
           state.active_output,
