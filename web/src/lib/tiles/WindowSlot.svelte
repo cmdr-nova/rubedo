@@ -44,6 +44,26 @@
   );
 
   let slot = $state<HTMLElement>();
+  let menuOpen = $state(false);
+
+  // Whether a menu inside is open, read when a trigger opens or closes. A
+  // descendant :has() on the slot would do it in CSS, but Chrome matches it
+  // again on every node a streaming reply adds, over the whole window.
+  $effect(() => {
+    const target = slot;
+    if (!target) return;
+    const read = () =>
+      (menuOpen = !!target.querySelector(
+        '[aria-haspopup][aria-expanded="true"]',
+      ));
+    read();
+    const watch = new MutationObserver(read);
+    watch.observe(target, {
+      subtree: true,
+      attributeFilter: ['aria-expanded'],
+    });
+    return () => watch.disconnect();
+  });
 
   /**
    * Selects this window when a frame inside it (an artifact's page) takes the
@@ -106,6 +126,7 @@
     class="window-slot"
     class:picked={board.picked.has(window)}
     class:selected={marked}
+    class:menu-open={menuOpen}
     data-id={window}
     data-tile={tile}
     data-type={type}
@@ -128,7 +149,7 @@
     height: 100%;
     border-radius: var(--r-xl);
   }
-  .window-slot:has(:global([aria-haspopup][aria-expanded='true'])) {
+  .window-slot.menu-open {
     z-index: var(--z-window-menu);
   }
   /* Every mark on a window (selected, picked, a flash) is drawn on the slot,

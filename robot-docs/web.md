@@ -1974,6 +1974,13 @@ The `blinkCursor` preference ("blink terminal cursor") controls xterm's
 `cursorBlink` option in [`PtyView.svelte`](../web/src/lib/views/PtyView.svelte),
 read when a terminal opens.
 
+Do not put a descendant `:has()` on an element that holds a chat. Chrome matches
+it again for every node a streamed reply adds, over the whole subtree:
+`.window-slot:has([aria-expanded='true'])` once kept the main thread saturated
+while a 200 KB code reply streamed.
+[`WindowSlot.svelte`](../web/src/lib/tiles/WindowSlot.svelte) lifts a window
+with an open menu from a `MutationObserver` on `aria-expanded` instead.
+
 A chat following the end of a running turn hides an overlay scrollbar that would
 otherwise fade in and out on every streamed update.
 [`scrollbars.ts`](../web/src/lib/ui/scrollbars.ts) distinguishes overlay
