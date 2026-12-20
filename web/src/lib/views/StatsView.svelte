@@ -12,7 +12,7 @@
     sharePercent,
     shortText,
     thinkingWords,
-  } from '../stats/recap';
+  } from '../usage/recap';
   import { countText, localOffset } from '../usage/usage';
   import BarList from '../ui/parts/BarList.svelte';
   import Button from '../ui/parts/Button.svelte';

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { StatsWindow, WindowProps } from '../board/board.svelte';
-  import { openWrapped } from '../stats/wrapped.svelte';
+  import { openWrapped } from '../usage/wrapped.svelte';
   import StatsView from '../views/StatsView.svelte';
   import WindowFrame from './WindowFrame.svelte';
 

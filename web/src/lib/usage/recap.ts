@@ -1,6 +1,6 @@
 import type { components } from '../api.gen';
-import type { ShareCardSpec } from '../ui/share-card';
-import { countText, percentOf } from '../usage/usage';
+import type { ShareCardSpec } from '../ui/parts/share-card';
+import { countText, percentOf } from './usage';
 
 // The yearly recap's words: the daemon returns facts (GET /wrapped, GET /stats)
 // and every client writes its own copy around them. These turn one year's

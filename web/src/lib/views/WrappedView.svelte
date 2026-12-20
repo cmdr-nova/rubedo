@@ -13,7 +13,7 @@
     wrappedCards,
     type Card,
     type Part,
-  } from '../stats/recap';
+  } from '../usage/recap';
   import { countText, localOffset } from '../usage/usage';
   import BarList from '../ui/parts/BarList.svelte';
   import Button from '../ui/parts/Button.svelte';
@@ -27,7 +27,7 @@
   import StoryCard from '../ui/parts/StoryCard.svelte';
 
   // A year's wrapped as a story (robot-docs/web.md#stats-and-wrapped): the
-  // daemon's facts, this client's words (stats/recap.ts). While the daemon is
+  // daemon's facts, this client's words (usage/recap.ts). While the daemon is
   // still counting it says so and asks again; the first card on screen tells
   // the daemon the year was seen, so no other client offers it.
 

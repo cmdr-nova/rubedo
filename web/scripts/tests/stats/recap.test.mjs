@@ -35,9 +35,7 @@ const {
   wrappedCards,
   wrappedSeason,
 } = await import(
-  moduleURL(
-    (await read('stats/recap.ts')).replace("'../usage/usage'", `'${usage}'`),
-  )
+  moduleURL((await read('usage/recap.ts')).replace("'./usage'", `'${usage}'`))
 );
 
 const flat = (level) => Array.from({ length: 24 }, () => level);

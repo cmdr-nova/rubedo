@@ -1,18 +1,18 @@
 <!--
-  A picture to post: a share card (ui/share-card.ts) drawn in the page's own
+  A picture to post: a share card (ui/parts/share-card.ts) drawn in the page's own
   colours, shown as a preview, with a button to save it as a PNG and one to
   copy it where the browser can put pictures on the clipboard. Nothing leaves
   the browser. The preview is an image named by `label`.
 -->
 <script lang="ts">
-  import { announce } from '../announce';
+  import { announce } from '../foundation/announce';
   import {
     SHARE_HEIGHT,
     SHARE_WIDTH,
     drawShareCard,
     shareCardPng,
     type ShareCardSpec,
-  } from '../share-card';
+  } from './share-card';
   import Button from './Button.svelte';
 
   let {

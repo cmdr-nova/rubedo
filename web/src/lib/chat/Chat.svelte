@@ -155,7 +155,7 @@
     wrappedCommand,
     type Command,
   } from '../runtime/commands';
-  import { openWrapped, recap } from '../stats/wrapped.svelte';
+  import { openWrapped, recap } from '../usage/wrapped.svelte';
   import { SideQuestions } from '../runtime/side-questions.svelte';
   import { serviceEnabled } from '../runtime/services.svelte';
   import { SessionQuestions } from '../runtime/questions.svelte';

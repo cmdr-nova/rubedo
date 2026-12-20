@@ -70,7 +70,7 @@
     offerWrapped,
     openWrapped,
     recap,
-  } from './lib/stats/wrapped.svelte';
+  } from './lib/usage/wrapped.svelte';
   import Toast from './lib/ui/parts/Toast.svelte';
 
   const RAIL_KEY = 'albedo.rail';

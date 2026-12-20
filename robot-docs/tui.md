@@ -495,7 +495,7 @@ names stay separate. `/model` can still change the model. See
 `/stats` opens the
 [stats screen](../cli/internal/tui/screens/inspect/stats/view.go) on the current
 year of the terminal's clock, and Tab switches it to all time and back. It reads
-[`daemon.GetStats`](../cli/internal/daemon/stats.go) with the terminal's UTC
+[`daemon.GetStats`](../cli/internal/daemon/history.go) with the terminal's UTC
 offset, so days, hours and years begin where the person's do. It draws headline
 tiles, turns per day as a calendar of shades (a column a week, the latest weeks
 that fit), typed messages by hour as bars and by weekday and hour as dots, then
@@ -540,7 +540,7 @@ can only shift itself, and `TestKaomojiMeasureTheSameEverywhere` keeps combining
 marks out of them. A kaomoji the daemon counted is drawn as one line without
 escapes.
 
-At startup the [workspace](../cli/internal/tui/wrapped.go) asks `GET /wrapped`
+At startup the [workspace](../cli/internal/tui/commands.go) asks `GET /wrapped`
 for the current year. When it is available, unseen and ready, and the client is
 still on the screen it opened, the player opens over it and marks the year seen
 once the first card is up, so no other client offers it again. A year still

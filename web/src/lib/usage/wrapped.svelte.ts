@@ -1,5 +1,5 @@
 import { getWrapped, statsSupported, type WrappedState } from '../api';
-import { localOffset } from '../usage/usage';
+import { localOffset } from './usage';
 import { shouldOffer, wrappedSeason } from './recap';
 
 // Where the yearly recap opens from (robot-docs/web.md#stats-and-wrapped): the

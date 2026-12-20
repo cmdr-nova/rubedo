@@ -1979,7 +1979,7 @@ stay in the usage window.
 [`WrappedView.svelte`](../web/src/lib/views/WrappedView.svelte) tells one year's
 `GET /wrapped` as a [story](../web/src/lib/ui/parts/Story.svelte) of cards. The
 daemon returns facts only. The cards' words, jokes and kaomoji live in
-[`recap.ts`](../web/src/lib/stats/recap.ts), which leaves out a card whose fact
+[`recap.ts`](../web/src/lib/usage/recap.ts), which leaves out a card whose fact
 is zero. The story ends on the finale and a last card asking about a mascot, and
 both keep a way to the stats.
 
@@ -1995,10 +1995,10 @@ The chronotype card, the finale, the share picture and the stats page show them.
 The finale and the mascot card offer a screenshot: a
 [share card](../web/src/lib/ui/parts/ShareCard.svelte), 1200 by 675 and drawn on
 a canvas in the page's own colours by
-[`share-card.ts`](../web/src/lib/ui/share-card.ts), which saves as a PNG and
-copies with its words where the browser allows. Nothing leaves the browser.
+[`share-card.ts`](../web/src/lib/ui/parts/share-card.ts), which saves as a PNG
+and copies with its words where the browser allows. Nothing leaves the browser.
 
-[`wrapped.svelte.ts`](../web/src/lib/stats/wrapped.svelte.ts) owns when it
+[`wrapped.svelte.ts`](../web/src/lib/usage/wrapped.svelte.ts) owns when it
 opens:
 
 - Once per page load, from 1 December of the client's clock and only when the

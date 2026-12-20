@@ -3,7 +3,6 @@ import foundations from './p-foundations.js';
 import partsA from './p-parts-a.js';
 import partsB from './p-parts-b.js';
 import partsC from './p-parts-c.js';
-import partsD from './p-parts-d.js';
 import conversation from './p-conversation.js';
 import flows from './p-flows.js';
 
@@ -26,7 +25,6 @@ export const pages = [
   ...partsA,
   ...partsB,
   ...partsC,
-  ...partsD,
   ...conversation,
   ...flows,
 ];

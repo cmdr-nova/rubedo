@@ -3,7 +3,7 @@
     shareSpec,
     shareSummary,
     shareText,
-  } from '../../src/lib/stats/recap';
+  } from '../../src/lib/usage/recap';
   import ShareCard from '../../src/lib/ui/parts/ShareCard.svelte';
   import { wrapped } from '../fixtures/stats';
 
