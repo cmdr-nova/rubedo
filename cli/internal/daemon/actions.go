@@ -1629,12 +1629,13 @@ func (c *ChatClient) DismissQuestions(ctx context.Context, setID string, revisio
 }
 
 type CommandResult struct {
-	Effort    *EffortResult
-	CompactAt *CompactAtResult
-	Page      *PageDocument
-	Message   string
-	Result    json.RawMessage
-	Submitted bool
+	Effort     *EffortResult
+	CompactAt  *CompactAtResult
+	LiveOutput *LiveOutputResult
+	Page       *PageDocument
+	Message    string
+	Result     json.RawMessage
+	Submitted  bool
 }
 
 func ListSessionCommands(ctx context.Context, conn *Connection, session string) ([]SessionCommand, error) {

@@ -23,6 +23,7 @@ type (
 	ReloadResult       struct{ Message, Warning string }
 	UIPreferencesPatch struct {
 		AssistantName *string `json:"assistant_name,omitempty"`
+		LiveOutput    *string `json:"live_output,omitempty"`
 		Thinking      *bool   `json:"thinking,omitempty"`
 		Tools         *bool   `json:"tools,omitempty"`
 		Pinned        *bool   `json:"pinned,omitempty"`
@@ -32,7 +33,9 @@ type (
 )
 
 type UIPreferences struct {
-	AssistantName    string
+	AssistantName string
+	// LiveOutput is the live output mode of sessions without their own.
+	LiveOutput       string
 	DismissedNotices []string
 	WebAllow         []string
 	ProxyAllow       []string
@@ -469,14 +472,14 @@ func DismissNotice(ctx context.Context, conn *Connection, id string) (UIPreferen
 }
 
 func uiPreferences(wire protocol.UISettings, etag string) UIPreferences {
-	return UIPreferences{AssistantName: value(wire.AssistantName), DismissedNotices: wire.DismissedNotices, WebAllow: wire.WebAllow, ProxyAllow: wire.ProxyAllow, Thinking: wire.Thinking, Tools: wire.Tools, ETag: etag}
+	return UIPreferences{AssistantName: value(wire.AssistantName), LiveOutput: cmp.Or(value(wire.LiveOutput), DefaultLiveOutput), DismissedNotices: wire.DismissedNotices, WebAllow: wire.WebAllow, ProxyAllow: wire.ProxyAllow, Thinking: wire.Thinking, Tools: wire.Tools, ETag: etag}
 }
 
 // PatchSessionUI pins or archives one session. Session lists carry no ETag,
 // so a caller without one has the session's current ETag read first.
 func PatchSessionUI(ctx context.Context, conn *Connection, session string, patch UIPreferencesPatch) (UIPreferences, error) {
-	if patch.AssistantName != nil || patch.Thinking != nil || patch.Tools != nil {
-		return UIPreferences{}, errors.New("thinking and tools are shared preferences")
+	if patch.AssistantName != nil || patch.LiveOutput != nil || patch.Thinking != nil || patch.Tools != nil {
+		return UIPreferences{}, errors.New("only pin and archive are session preferences")
 	}
 	if patch.ETag == "" {
 		current, err := GetSessionConfiguration(ctx, conn, session)
@@ -1751,6 +1754,80 @@ func SelectCompactAt(ctx context.Context, conn *Connection, session Session, raw
 		return CompactAtResult{ContextWindow: result.Value.ContextWindow, Message: fmt.Sprintf("Context window for this session set to %d tokens.", *window), ETag: result.ETag}, nil
 	}
 	return CompactAtResult{ContextWindow: nil, Message: "Restored the model's default context window for this session.", ETag: result.ETag}, nil
+}
+
+// DefaultLiveOutput is the live output mode while nothing chose one.
+const DefaultLiveOutput = "capped"
+
+// LiveOutputMode is one live output mode and what it does in a few words.
+type LiveOutputMode struct{ Mode, Note string }
+
+// LiveOutputModes are the live output modes in the order clients offer them.
+var LiveOutputModes = []LiveOutputMode{
+	{"stream", "every frame"},
+	{"capped", "slow preview past 200 tok/s"},
+	{"off", "replies arrive whole; tool progress stays live"},
+}
+
+// LiveOutputResult is a session's live output: Session is its own mode, empty
+// while it follows Default, the shared settings' mode.
+type LiveOutputResult struct {
+	Session, Default, ETag string
+}
+
+// Message reads as "live output: off (this session)" or
+// "live output: capped (default)".
+func (r LiveOutputResult) Message() string {
+	if r.Session != "" {
+		return "live output: " + r.Session + " (this session)"
+	}
+	return "live output: " + r.Default + " (default)"
+}
+
+// ReadLiveOutput reports the session's live output, and the shared default
+// when the session follows it.
+func ReadLiveOutput(ctx context.Context, conn *Connection, session Session) (LiveOutputResult, error) {
+	configuration, err := GetSessionConfiguration(ctx, conn, session.ID)
+	if err != nil {
+		return LiveOutputResult{}, err
+	}
+	return liveOutputResult(ctx, conn, configuration)
+}
+
+// SelectLiveOutput saves stream, capped or off as the session's live output,
+// or with default clears it so the session follows the shared settings.
+func SelectLiveOutput(ctx context.Context, conn *Connection, session Session, raw string) (LiveOutputResult, error) {
+	choice := strings.ToLower(strings.TrimSpace(raw))
+	var mode *string
+	if choice != "default" {
+		if !slices.ContainsFunc(LiveOutputModes, func(m LiveOutputMode) bool { return m.Mode == choice }) {
+			return LiveOutputResult{}, errors.New("use /live-output [stream|capped|off|default]")
+		}
+		mode = &choice
+	}
+	etag := session.ETag
+	if etag == "" {
+		configuration, err := GetSessionConfiguration(ctx, conn, session.ID)
+		if err != nil {
+			return LiveOutputResult{}, err
+		}
+		etag = configuration.ETag
+	}
+	saved, err := patchSession(ctx, conn, session.ID, etag, protocol.SessionPatch{LiveOutput: nullablePatch(mode)})
+	if err != nil {
+		return LiveOutputResult{}, err
+	}
+	return liveOutputResult(ctx, conn, saved)
+}
+
+func liveOutputResult(ctx context.Context, conn *Connection, configuration SessionConfiguration) (LiveOutputResult, error) {
+	result := LiveOutputResult{Session: value(configuration.Value.LiveOutput), ETag: configuration.ETag}
+	if result.Session != "" {
+		return result, nil
+	}
+	ui, err := GetUI(ctx, conn)
+	result.Default = ui.LiveOutput
+	return result, err
 }
 
 // ResolveSessionModel keeps a manual ID in the observed session profile, or
