@@ -530,6 +530,123 @@ func BenchmarkStreamReply(b *testing.B) {
 	}
 }
 
+// fastReply is a reply of about size bytes in one of the shapes a fast stream
+// is hardest on: short paragraphs, one paragraph of lines, one code block, or
+// a code block and then a paragraph.
+func fastReply(kind string, size int) string {
+	words := []string{"the", " quick", " brown", " fox", " jumps", " over", " lazy", " dog", "."}
+	var b strings.Builder
+	code := func(until int) {
+		b.WriteString("```go\n")
+		for i := 0; b.Len() < until; i++ {
+			fmt.Fprintf(&b, "\tvalue%d := compute(%d, \"the quick brown fox\") // line %d\n", i, i, i)
+		}
+		b.WriteString("```\n\n")
+	}
+	switch kind {
+	case "code":
+		code(size)
+	case "code then prose":
+		code(size / 2)
+	}
+	for i := 0; b.Len() < size; i++ {
+		b.WriteString(words[i%len(words)])
+		switch {
+		case kind == "paragraphs" && i%60 == 59:
+			b.WriteString("\n\n")
+		case kind != "paragraphs" && i%10 == 9:
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
+}
+
+// BenchmarkStreamFast streams an 80 KB reply at 2000 tokens a second the way
+// the daemon sends it, a 136-byte batch every 16 ms, on a virtual clock. As in
+// Bubble Tea, every message is followed by View and a frame that changed is
+// painted. It reports the CPU as a share of the stream's length, live draws a
+// second, and how long text waited to be drawn: on average and at worst.
+func BenchmarkStreamFast(b *testing.B) {
+	fixture := perfFixtureFor(b)
+	for _, kind := range []string{"paragraphs", "paragraph", "code", "code then prose"} {
+		b.Run(kind, func(b *testing.B) {
+			reply := fastReply(kind, 80_000)
+			app := perfApp(b, fixture, 200, 50, transcript.DisplayFlags{})
+			terminal := newPerfTerminal(200, 50)
+			benchmarkStreamOnce(app, fixture, terminal, perfDeltas(perfReplyText(0), 11), perfReplyText(0))
+			var lag streamLag
+			b.ResetTimer()
+			for range b.N {
+				lag = streamFast(app, fixture, terminal, reply)
+			}
+			b.StopTimer()
+			streamed := lag.length.Seconds()
+			b.ReportMetric(100*b.Elapsed().Seconds()/float64(b.N)/streamed, "cpu%")
+			b.ReportMetric(float64(lag.draws)/streamed, "draws/s")
+			b.ReportMetric(float64(lag.total.Milliseconds())/float64(lag.events), "lag-ms")
+			b.ReportMetric(float64(lag.worst.Milliseconds()), "worst-lag-ms")
+		})
+	}
+}
+
+// streamLag is what one fast stream cost its reader: how long it lasted, how
+// often the reply was drawn, and how long each batch waited for its draw.
+type streamLag struct {
+	length, total, worst time.Duration
+	draws, events        int
+}
+
+// streamFast streams reply in 16 ms batches and returns how it was drawn. The
+// client paces its draws by a virtual clock that each message sets.
+func streamFast(app *Workspace, fixture perfFixture, terminal *perfTerminal, reply string) streamLag {
+	const batch, every = 136, 16 * time.Millisecond // 2000 tokens a second
+	session, generation := app.Chat.SessionID, app.Chat.Generation
+	app.Client.Update(ChatStreamEventMsg{SessionID: session, Generation: generation, Event: perfReset(fixture)})
+	painted := ""
+	var lag streamLag
+	var drawnAt time.Duration
+	var waiting []time.Duration
+	epoch := time.Unix(0, 0)
+	app.Chat.liveDrawn = epoch
+	deliver := func(at time.Duration, msg any) {
+		app.Chat.liveNow = func() time.Time { return epoch.Add(at) }
+		before := app.Chat.liveDrawn
+		app.Client.Update(msg)
+		if app.Chat.liveDrawn.After(before) {
+			drawnAt, lag.draws = at, lag.draws+1
+			for _, arrived := range waiting {
+				lag.total += at - arrived
+				lag.worst = max(lag.worst, at-arrived)
+			}
+			waiting = waiting[:0]
+		}
+		if content := app.Client.View().Content; content != painted {
+			terminal.flush(content)
+			painted = content
+		}
+	}
+	var clock time.Duration
+	for at := 0; at < len(reply); at += batch {
+		lag.events++
+		waiting = append(waiting, clock)
+		deliver(clock, ChatStreamEventMsg{SessionID: session, Generation: generation, Event: daemon.StreamEvent{
+			Type: daemon.EventText, MessageID: "fast", Text: reply[at:min(len(reply), at+batch)],
+		}})
+		// a draw put off fires when its interval ends, if that is before the
+		// next batch
+		if due := drawnAt + app.Chat.liveInterval; app.Chat.liveDue && due < clock+every {
+			deliver(max(due, clock), ChatLiveDrawMsg{SessionID: session, Generation: generation})
+		}
+		clock += every
+	}
+	for app.Chat.liveDue {
+		clock = drawnAt + app.Chat.liveInterval
+		deliver(clock, ChatLiveDrawMsg{SessionID: session, Generation: generation})
+	}
+	lag.length = clock
+	return lag
+}
+
 // benchmarkStreamOnce starts a turn, streams the reply and settles it, and
 // returns how many times the growing reply was rendered.
 func benchmarkStreamOnce(app *Workspace, fixture perfFixture, terminal *perfTerminal, deltas []string, reply string) int {
@@ -544,7 +661,7 @@ func benchmarkStreamOnce(app *Workspace, fixture perfFixture, terminal *perfTerm
 	messageID := "stream-reply"
 	draws := 0
 	// A real stream arrives at a few hundred bytes a second, so a delta usually
-	// outlives the 33ms live interval and is drawn inline.
+	// outlives the live interval and is drawn inline.
 	const rate = 320 // bytes per second
 	var clock, next time.Duration
 	for _, delta := range deltas {

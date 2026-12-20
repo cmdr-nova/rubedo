@@ -96,6 +96,9 @@ type ChatModel struct {
 	artifactConn      *daemon.Connection
 	openBrowser       func(string)
 	statusNow         func() time.Time
+	// liveNow is the clock a growing reply's draws are paced by; nil reads
+	// the real one.
+	liveNow func() time.Time
 	// termsFor is the terms warning a message on a profile still owes, if
 	// any; terms holds termsHeld back until it is answered.
 	termsFor func(profile string) *daemon.Terms
@@ -507,7 +510,7 @@ func (m *ChatModel) handleStreamEventMsg(msg ChatStreamEventMsg) tea.Cmd {
 		shellRefresh = m.shellOutputCmd(refreshShellID)
 	}
 	var draw tea.Cmd
-	if m.onlyGrew(before, entries) && time.Since(m.liveDrawn) < m.liveInterval {
+	if m.onlyGrew(before, entries) && m.liveTime().Sub(m.liveDrawn) < m.liveInterval {
 		draw = m.drawLiveLater()
 	} else {
 		m.refreshViewportContent()
