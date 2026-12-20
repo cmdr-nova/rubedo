@@ -10,8 +10,8 @@ shared by CLI, web clients, and the Python kernel.
 - **Plugins**: `CommandPlugin`, `ClientPlugin`, `ToolPlugin` (`commands`)
 
 `CommandPlugin` declares `/model`, `/reload`, `/context`, `/compact`, `/shake`,
-`/compact-at`, `/raise-cap`, `/effort`, `/fast`, `/rename`, `/retitle` (user
-only), and `/accounts`. [`client.gleam`](src/albedo_ext_commands/client.gleam)
+`/compact-at`, `/raise-cap`, `/effort`, `/fast`, `/live-output` (user only),
+`/rename`, `/retitle` (user only), and `/accounts`. [`client.gleam`](src/albedo_ext_commands/client.gleam)
 maps client commands to typed HTTP operations rather than arbitrary
 command-execution routes:
 
@@ -19,6 +19,9 @@ command-execution routes:
   uncertain 202 admissions and await domain completion.
 - `/shake` binds `getSessionMedia` (no arguments) and `shakeSessionMedia` (with
   arguments), and models call `commands.shake`.
+- `/live-output` reads the session configuration and, with an argument
+  (`stream`, `capped`, `off`, or `default` for null), patches its `live_output`;
+  see [live output pace](../../robot-docs/sessions.md#live-output-pace).
 - `/reload personas` reloads conventional persona files through the
   [`personas`](../personas/README.md) service.
 

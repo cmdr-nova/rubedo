@@ -35,6 +35,7 @@ pub fn extension() -> extension.Extension {
         raise_cap(),
         effort(),
         fast(),
+        live_output(),
         rename(),
         command.resource(
           "/retitle",
@@ -145,6 +146,13 @@ fn fast() -> Command(Invocation) {
   command.resource(
     "/fast",
     "Toggle fast mode for this session (user only; may affect provider billing).",
+  )
+}
+
+fn live_output() -> Command(Invocation) {
+  command.resource(
+    "/live-output",
+    "Show or choose how this session's replies stream to watchers: stream, capped (a slow preview past 200 tokens a second), off (replies appear when they commit; tool progress stays live), or default to follow the settings (user only).",
   )
 }
 

@@ -108,6 +108,25 @@ pub fn commands() -> List(client.Command) {
         Some(200),
       ),
     ),
+    configuration_read("/live-output"),
+    configuration_edit(
+      "/live-output",
+      [
+        client.Field(
+          ..client.text_field("live_output", True),
+          kind: client.Choice,
+          label: "Live output",
+          choices: [
+            #(json.string("stream"), "stream"),
+            #(json.string("capped"), "capped"),
+            #(json.string("off"), "off"),
+            #(json.null(), "default"),
+          ],
+          description: "How this session's replies stream: every frame, a slow preview past 200 tokens a second, or not until they commit. default follows the settings.",
+        ),
+      ],
+      client.form_body(["live_output"]),
+    ),
     configuration_read("/effort"),
     configuration_edit(
       "/effort",
