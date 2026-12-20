@@ -1018,6 +1018,10 @@ fn daemon_route(
 
     Get, ["storage"] -> http_resources.storage(config, registry, req)
     Get, ["usage"] -> http_resources.usage_summary(registry, req)
+    Get, ["stats"] -> http_resources.stats_report(registry, req)
+    Get, ["wrapped"] -> http_resources.wrapped_state(registry, req)
+    Put, ["wrapped", year, "seen"] | Delete, ["wrapped", year, "seen"] ->
+      http_resources.wrapped_seen(registry, year, req)
     Get, ["usage", "quota"] -> http_resources.quota_latest(registry, req)
     Get, ["usage", "quota", "history"] ->
       http_resources.quota_history(config, registry, req)
@@ -1314,6 +1318,8 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
     ["server"]
     | ["storage"]
     | ["usage"]
+    | ["stats"]
+    | ["wrapped"]
     | ["usage", "quota"]
     | ["usage", "quota", "history"]
     | ["models"]
@@ -1323,6 +1329,7 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
     | ["sessions"]
     | ["events"] -> Some("GET")
     ["terminals", _] -> Some("GET, DELETE")
+    ["wrapped", _, "seen"] -> Some("PUT, DELETE")
     ["agent-enquiries", _] -> Some("GET, PUT, DELETE")
     ["settings"] -> Some("GET")
     ["settings", "providers"]
@@ -1511,6 +1518,7 @@ fn server_payload(
       "tool_progress",
       "storage_report",
       "usage_summary",
+      "stats",
       "context",
       "catalog",
       "settings",

@@ -94,6 +94,8 @@ follow [wiki authoring instructions](AGENTS.md) and
   endpoint and request translation.
 - [Quota](quota.md): account readings and polling.
 - [Usage feed](usage-feed.md): the usage-core driver and consumers.
+- [Stats and wrapped](stats.md): hourly activity counts, extension facts, and
+  the yearly recap's snapshot and kaomoji.
 - [Model facts](model-facts.md): the per-model facts table, layers, matching,
   and refresh.
 - [Cache TTL](cache-ttl.md): prompt-cache policy data and lookup.

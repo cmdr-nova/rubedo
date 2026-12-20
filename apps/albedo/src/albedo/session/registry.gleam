@@ -52,6 +52,7 @@ import albedo/transfer/moves
 import albedo/transfer/transfer as core_transfer
 import albedo/transfer/transfers
 import albedo/usage/usage
+import albedo/usage/wrapped
 import albedo_env/log
 import albedo_process/registry as keyed
 import albedo_protect
@@ -995,6 +996,19 @@ fn open_registry(
   // The backlog of a home from before the text index.
   let _drainer =
     process.spawn_unlinked(fn() { transcript_text.drain(ledger, fn() { True }) })
+  // No wrapped job survives a restart; December's starts again here.
+  let _wrapped =
+    process.spawn_unlinked(fn() {
+      case wrapped.recover(ledger) {
+        Ok(Nil) ->
+          wrapped.prepare(
+            ledger,
+            runtime.stats_sources(host),
+            albedo_clock.system_ms(),
+          )
+        Error(error) -> log.warning("wrapped recovery failed: " <> error)
+      }
+    })
   // Letters left from before a restart go out now, not a tick later.
   process.send(self, MailWaiting)
   // A parent idle on children the restart resumes waits on them.
@@ -1093,6 +1107,11 @@ fn dispatch(state: State, schedules: Bool) -> State {
           let _pruned_creation = conversation.prune_creation(db)
           forwarding.sweep(db)
           moves.collect_all(db)
+          wrapped.prepare(
+            db,
+            runtime.stats_sources(host),
+            albedo_clock.system_ms(),
+          )
           dispatch_schedules(host, registry)
         }
         False -> Nil

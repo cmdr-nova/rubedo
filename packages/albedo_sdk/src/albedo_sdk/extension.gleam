@@ -911,6 +911,13 @@ pub type Plugin {
   /// tick and delivers what it returns. The extension owns its rows, timing, and repetition.
   /// `due` receives this extension's storage handle.
   SchedulePlugin(due: fn(storage.Storage, Int) -> Result(List(Due), String))
+  /// Counts this extension reports for a window of time, for `GET /stats`
+  /// and the yearly wrapped. `facts` receives this extension's storage
+  /// handle and reads only its own tables. Every installed extension's runs,
+  /// enabled or not, since its rows still describe what was done.
+  StatsPlugin(
+    facts: fn(storage.Storage, StatsWindow) -> Result(List(StatsFact), String),
+  )
   /// Checks for the daemon's `mcp` settings group, which saves configured
   /// MCP servers across extensions.json and creds.json.
   McpServersPlugin(servers: McpServers)
@@ -966,6 +973,19 @@ pub type Due {
     next_at: Int,
     advance: fn(sqlight.Connection, Int) -> Result(Bool, String),
   )
+}
+
+/// The times a `StatsPlugin` counts between, in milliseconds since the
+/// epoch: from `since_ms`, up to but not including `until_ms`.
+pub type StatsWindow {
+  StatsWindow(since_ms: Int, until_ms: Int)
+}
+
+/// One count an extension reports for a window. `id` is stable within the
+/// extension, such as `artifacts.created`; `label` is plain text a client
+/// may show as is, such as "artifacts made".
+pub type StatsFact {
+  StatsFact(id: String, label: String, value: Int)
 }
 
 /// What the daemon asks of the extension that runs configured MCP servers.
@@ -2770,6 +2790,26 @@ pub fn schedules(
   })
 }
 
+/// The stats readers of `installed`, in its order, each with its
+/// extension's name.
+pub fn stats(
+  installed: List(Extension),
+) -> List(
+  #(String, fn(store.Store, StatsWindow) -> Result(List(StatsFact), String)),
+) {
+  extension_values(installed, fn(extension, plugin) {
+    case plugin {
+      StatsPlugin(facts) ->
+        Ok(
+          #(extension.name, fn(ledger, window) {
+            facts(storage_of(extension, ledger), window)
+          }),
+        )
+      _ -> Error(Nil)
+    }
+  })
+}
+
 /// Every enabled notes layer, in registry order.
 pub fn notes(installed: List(Extension)) -> List(compaction.Notes) {
   extension_values(installed, fn(extension, plugin) {
@@ -3679,6 +3719,7 @@ pub fn plugin_kind(plugin: Plugin) -> String {
     KeyEnvironmentPlugin(_) -> "key_environment"
     FollowPlugin(_) -> "follow"
     SchedulePlugin(_) -> "schedule"
+    StatsPlugin(_) -> "stats"
     McpServersPlugin(_) -> "mcp_servers"
     EditorMcpPlugin(..) -> "editor_mcp"
     AcpPlanPlugin(_) -> "acp_plan"

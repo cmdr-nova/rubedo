@@ -100,6 +100,18 @@ pub fn adapter() -> transfer.Adapter {
           "usage belongs to the daemon that made the calls",
         ),
         transfer.Excluded(
+          "stats_hours",
+          "activity counts belong to the daemon where the work was done",
+        ),
+        transfer.Excluded(
+          "wrapped_snapshots",
+          "a yearly recap computed from this daemon's own counts",
+        ),
+        transfer.Excluded(
+          "wrapped_seen",
+          "whether this daemon's yearly recap was shown",
+        ),
+        transfer.Excluded(
           "transcript_links",
           "the transcript row from which this daemon records first_sent_by; the target keeps its own",
         ),

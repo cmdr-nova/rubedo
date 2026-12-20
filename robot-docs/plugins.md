@@ -295,6 +295,17 @@ timing and repetition. Each `Due` carries an `advance` callback that runs in the
 posting transaction and returns `False` when another tick already advanced the
 occurrence. See [inbox rows](inbox.md#rows).
 
+### StatsPlugin
+
+`StatsPlugin` reports counts for a window of time to `GET /stats` and the yearly
+wrapped. Its `facts` callback receives the extension's storage handle and an
+`extension.StatsWindow`, from `since_ms` up to but not including `until_ms`, and
+returns `extension.StatsFact` values: an `id` stable within the extension, a
+plain `label` a client may show as is, and a count. Read only the extension's
+own tables. Core asks every installed extension, enabled or not, through
+`runtime.stats_sources`, and leaves out and logs one that fails. See
+[stats and wrapped](stats.md#extension-facts).
+
 ### Startup callbacks and returned plugins
 
 Startup callbacks run after the schema transaction commits. The host does not

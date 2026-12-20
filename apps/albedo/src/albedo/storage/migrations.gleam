@@ -7,6 +7,7 @@ import albedo/storage/migrations/session_context_blocks
 import albedo/storage/migrations/session_profiles
 import albedo/storage/migrations/session_prompts
 import albedo/storage/migrations/session_titles
+import albedo/storage/migrations/stats_hours
 import albedo/storage/migrations/transcript_classes
 import albedo/storage/migrations/transcript_kinds
 import albedo/storage/migrations/usage_hours
@@ -36,8 +37,9 @@ pub const retired: List(String) = []
 /// Upgrade image storage, classify transcript rows and record their kinds,
 /// note which profiles wrote each session's rows, move session prompts to
 /// their own table and store their context as blocks, move waiting inputs
-/// into the inbox, rename saved `extra-low` efforts to `minimal`, then index
-/// transcript text. Each step's compatibility says why.
+/// into the inbox, rename saved `extra-low` efforts to `minimal`, index
+/// transcript text, then count what was done by the hour. Each step's
+/// compatibility says why.
 fn steps() -> List(Step) {
   [
     // Rows keep references to images moved out of them.
@@ -66,6 +68,8 @@ fn steps() -> List(Step) {
     Step("effort_names", Breaking, rowless(effort_names.run)),
     // A new index, kept by triggers on the rows every build writes.
     Step("transcript_text", Additive, rowless(transcript_text.install)),
+    // A new table, filled, kept by triggers on the rows every build writes.
+    Step("stats_hours", Additive, rowless(stats_hours.run)),
   ]
 }
 

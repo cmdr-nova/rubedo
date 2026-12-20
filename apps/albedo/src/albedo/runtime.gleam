@@ -1393,6 +1393,21 @@ pub fn schedules(
   shared.read(runtime.installed).schedules
 }
 
+/// The stats readers of every installed extension, enabled or not, in
+/// registry order, each with its extension's name. A quarantined extension
+/// contributes nothing.
+pub fn stats_sources(
+  runtime: Runtime,
+) -> List(
+  #(
+    String,
+    fn(store.Store, extension.StatsWindow) ->
+      Result(List(extension.StatsFact), String),
+  ),
+) {
+  extension.stats(installed(runtime))
+}
+
 pub fn base_defaults(runtime: Runtime) -> List(String) {
   shared.read(runtime.installed).default_enabled
 }
