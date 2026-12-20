@@ -288,6 +288,80 @@ func patchSessionWithHeaders(ctx context.Context, conn *Connection, id string, h
 	return result, err
 }
 
+// DefaultLiveOutput is the live output mode while nothing chose one.
+const DefaultLiveOutput = "capped"
+
+// LiveOutputMode is one live output mode and what it does in a few words.
+type LiveOutputMode struct{ Mode, Note string }
+
+// LiveOutputModes are the live output modes in the order clients offer them.
+var LiveOutputModes = []LiveOutputMode{
+	{"stream", "every frame"},
+	{"capped", "slow preview past 200 tok/s"},
+	{"off", "replies arrive whole; tool progress stays live"},
+}
+
+// LiveOutputResult is a session's live output: Session is its own mode, empty
+// while it follows Default, the shared settings' mode.
+type LiveOutputResult struct {
+	Session, Default, ETag string
+}
+
+// Message reads as "live output: off (this session)" or
+// "live output: capped (default)".
+func (r LiveOutputResult) Message() string {
+	if r.Session != "" {
+		return "live output: " + r.Session + " (this session)"
+	}
+	return "live output: " + r.Default + " (default)"
+}
+
+// ReadLiveOutput reports the session's live output, and the shared default
+// when the session follows it.
+func ReadLiveOutput(ctx context.Context, conn *Connection, session Session) (LiveOutputResult, error) {
+	configuration, err := GetSessionConfiguration(ctx, conn, session.ID)
+	if err != nil {
+		return LiveOutputResult{}, err
+	}
+	return liveOutputResult(ctx, conn, configuration)
+}
+
+// SelectLiveOutput saves stream, capped or off as the session's live output,
+// or with default clears it so the session follows the shared settings.
+func SelectLiveOutput(ctx context.Context, conn *Connection, session Session, raw string) (LiveOutputResult, error) {
+	choice := strings.ToLower(strings.TrimSpace(raw))
+	var mode *string
+	if choice != "default" {
+		if !slices.ContainsFunc(LiveOutputModes, func(m LiveOutputMode) bool { return m.Mode == choice }) {
+			return LiveOutputResult{}, errors.New("use /live-output [stream|capped|off|default]")
+		}
+		mode = &choice
+	}
+	etag := session.ETag
+	if etag == "" {
+		configuration, err := GetSessionConfiguration(ctx, conn, session.ID)
+		if err != nil {
+			return LiveOutputResult{}, err
+		}
+		etag = configuration.ETag
+	}
+	saved, err := patchSession(ctx, conn, session.ID, etag, protocol.SessionPatch{LiveOutput: nullablePatch(mode)})
+	if err != nil {
+		return LiveOutputResult{}, err
+	}
+	return liveOutputResult(ctx, conn, saved)
+}
+
+func liveOutputResult(ctx context.Context, conn *Connection, configuration SessionConfiguration) (LiveOutputResult, error) {
+	result := LiveOutputResult{Session: value(configuration.Value.LiveOutput), ETag: configuration.ETag}
+	if result.Session != "" {
+		return result, nil
+	}
+	ui, err := GetUI(ctx, conn)
+	result.Default = ui.LiveOutput
+	return result, err
+}
+
 func RenameSession(ctx context.Context, conn *Connection, id, name, etag string) (SessionConfiguration, error) {
 	return patchSession(ctx, conn, id, etag, protocol.SessionPatch{Name: protocol.SetNullablePatch(name)})
 }
