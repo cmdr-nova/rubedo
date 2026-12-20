@@ -15,6 +15,7 @@ import (
 	"charm.land/glamour/v2/styles"
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/formatters"
+	"github.com/alecthomas/chroma/v2/lexers"
 	chromastyles "github.com/alecthomas/chroma/v2/styles"
 	"github.com/rivo/uniseg"
 )
@@ -257,14 +258,19 @@ type growingMarkdown struct {
 	// unsplit is set when a line reaches across blank lines, so the text has to
 	// be rendered in one piece.
 	unsplit bool
+	// split says the text streams in, so the block still growing is rendered
+	// in pieces too; open is how far that went.
+	split bool
+	open  openSplit
 }
 
 // grow scans text, which must extend the text scanned before, and returns the
 // rendered pieces of the blocks that finished since along with the rendering of
-// the block still growing, trimmed right the way a rendering ends. cacheTail
-// says the text is complete, so the block still growing is the text's last and
-// is kept in the piece cache. ok is false when the text cannot be told apart
-// from one piece, and the caller has to render it whole.
+// the block still growing, trimmed right the way a rendering ends. With split,
+// that rendering follows the block's settled pieces in open. cacheTail says the
+// text is complete, so the block still growing is the text's last and is kept
+// in the piece cache. ok is false when the text cannot be told apart from one
+// piece, and the caller has to render it whole.
 func (g *growingMarkdown) grow(text string, width int, cacheTail bool) (finished []string, open string, ok bool) {
 	if g.unsplit || !strings.HasPrefix(text, g.text[:g.scanned]) {
 		return nil, "", false
@@ -297,16 +303,239 @@ func (g *growingMarkdown) grow(text string, width int, cacheTail bool) (finished
 	// the scan may stop short of a line still arriving
 	g.text, g.scanned = text, scan.at
 	g.fence, g.blank = scan.fence, scan.blank
-	open, ok = markdownPiece(g.prev, text[g.blockStart:], width, cacheTail)
+	if g.split && !cacheTail {
+		open, ok = g.growOpen(text, width)
+	} else {
+		open, ok = markdownPiece(g.prev, text[g.blockStart:], width, cacheTail)
+	}
 	if !ok {
 		g.unsplit = true
 		return nil, "", false
 	}
 	open = strings.TrimRight(open, " \n")
-	if !g.started {
+	if !g.started && len(g.open.settled) == 0 {
 		open = strings.TrimLeft(open, " \n")
 	}
 	return finished, open, true
+}
+
+// openSplit is the block still growing, rendered as pieces that each end at a
+// line where rendering the lines before it and the lines after it apart gives
+// what rendering them together does: a code block cut between its lines, or a
+// paragraph between its own. settled holds the pieces up to at, and only the
+// lines from at on are rendered again on each draw.
+type openSplit struct {
+	start, at int
+	// checked is how far the block's lines were read, retry the length its
+	// lines from at reach before a cut is tried again.
+	checked, retry int
+	// fence is the line opening a code block, and closer what closes it until
+	// it has closed; prose is a paragraph's block.
+	fence, closer string
+	prose         bool
+	// blank is a blank line read, which only another block may follow.
+	blank bool
+	off   bool
+	// probe is the probe line rendered on its own.
+	probe   string
+	settled []string
+}
+
+// splitMin is how long the lines after the last cut grow before the next cut
+// is tried: each draw renders them again, and each cut renders its lines twice.
+const splitMin = 1024
+
+// Probe lines follow a cut's lines in a test render. They close what a line
+// can leave open for a later one, an emphasis, a code span, a link or a
+// comment or string a lexer reads across lines, so lines that render the same
+// with a probe after them leave nothing open there.
+const (
+	proseProbe = "x* x** x*** x_ x__ x~ x~~ ` `` ``` ```` $ \\) ](x)\n"
+	codeProbe  = "x */ *) -} ]] --> ?> %} ` \" ' \"\"\" '''\n"
+)
+
+// growOpen returns the rendering of the open block's lines since its last
+// cut, cutting again once they have grown long enough.
+func (g *growingMarkdown) growOpen(text string, width int) (string, bool) {
+	o := &g.open
+	if o.start != g.blockStart {
+		*o = openSplit{start: g.blockStart, at: g.blockStart, checked: g.blockStart}
+	}
+	o.read(text)
+	if !o.off && len(o.settled) > 0 {
+		if tail, ok := o.render(text[o.at:], width, true); ok {
+			return g.cut(text, width, tail), true
+		}
+		o.off = true
+	}
+	if o.off {
+		o.settled = nil
+	}
+	whole, ok := markdownPiece(g.prev, text[g.blockStart:], width, false)
+	if ok && !o.off {
+		whole = g.cut(text, width, whole)
+	}
+	return whole, ok
+}
+
+// read follows the block's lines that arrived since the last read, and turns
+// the split off at a line that could change how the lines before it render.
+func (o *openSplit) read(text string) {
+	limit := strings.LastIndexByte(text, '\n') + 1
+	for !o.off && o.checked < limit {
+		end := o.checked + strings.IndexByte(text[o.checked:limit], '\n') + 1
+		o.readLine(strings.TrimSuffix(text[o.checked:end], "\n"), end)
+		o.checked = end
+	}
+	// the line still arriving can change the lines before it already: the
+	// first - or = of an underline makes a paragraph a heading, and text after
+	// a code block's end is other markdown
+	if rest := strings.TrimLeft(text[limit:], " "); !o.off && o.checked > o.start && rest != "" {
+		o.off = o.fence != "" && o.closer == "" || o.prose && (rest[0] == '-' || rest[0] == '=')
+	}
+}
+
+// readLine reads the block's line ending at end.
+func (o *openSplit) readLine(line string, end int) {
+	switch {
+	case strings.ContainsRune(line, '\r'):
+		o.off = true
+	case o.checked == o.start:
+		o.begin(line, end)
+	case o.closer != "":
+		o.closer = fenceAfter(o.closer, line)
+	case strings.TrimSpace(line) == "":
+		o.blank = true
+	default:
+		// a line after the paragraph's blank line or the code block's end
+		// starts other markdown inside the same block
+		o.off = o.blank || !o.prose || !plainLine(line)
+	}
+}
+
+// begin reads the block's first line: a code block whose language names a
+// lexer or a paragraph can be split, anything else is rendered whole.
+func (o *openSplit) begin(line string, end int) {
+	trimmed := strings.TrimLeft(line, " ")
+	if len(line)-len(trimmed) > 3 {
+		o.off = true
+		return
+	}
+	if closer := fenceAfter("", line); closer != "" && (closer[0] == '`' || closer[0] == '~') {
+		info := strings.Fields(trimmed[len(closer):])
+		o.fence, o.closer, o.at = line, closer, end
+		// a code block without a lexer is lexed by guessing from its text, which
+		// can guess differently for each piece
+		o.off = len(info) == 0 || lexers.Get(info[0]) == nil
+		return
+	}
+	o.prose = true
+	o.off = !plainLine(line)
+}
+
+// cut settles the open block's lines up to its last whole line when they render
+// the same followed by a probe line as they do followed by the rest, and the
+// probe the same after them as on its own. rendered is the lines from the last
+// cut rendered, and it returns what of it is left after the cut.
+func (g *growingMarkdown) cut(text string, width int, rendered string) string {
+	o := &g.open
+	k, ok := o.cutAt(text)
+	if !ok {
+		return rendered
+	}
+	piece, ok := g.settles(text, k, width)
+	if !ok || !strings.HasPrefix(rendered, piece) {
+		o.retry = (k - o.at) * 3 / 2
+		return rendered
+	}
+	rendered = rendered[len(piece):]
+	if !g.started && len(o.settled) == 0 {
+		piece = strings.TrimLeft(piece, " \n")
+	}
+	o.settled = append(o.settled, piece)
+	o.at, o.retry = k, 0
+	return rendered
+}
+
+// cutAt is where the open block would be cut now: at its last whole line, once
+// the lines before it from the last cut are long enough.
+func (o *openSplit) cutAt(text string) (int, bool) {
+	last := strings.LastIndexByte(text, '\n')
+	if last < 0 || o.blank || o.fence == "" && !o.prose || o.fence != "" && o.closer == "" {
+		return 0, false
+	}
+	k := strings.LastIndexByte(text[:last], '\n') + 1
+	need := max(splitMin, o.retry)
+	if len(o.settled) == 0 {
+		// the first cut is the block rendered after the one before it, so the
+		// lines after it render without that block
+		need = max(1, o.retry)
+	}
+	if k <= o.at || k-o.at < need {
+		return 0, false
+	}
+	// a paragraph's lines after the cut begin a paragraph of their own
+	line := text[k:last]
+	return k, !o.prose || plainLine(line) && len(line)-len(strings.TrimLeft(line, " ")) <= 3
+}
+
+// settles returns the piece the open block's lines up to k render to, and
+// whether they render the same with the probe line after them.
+func (g *growingMarkdown) settles(text string, k, width int) (string, bool) {
+	o := &g.open
+	probe := codeProbe
+	if o.prose {
+		probe = proseProbe
+	}
+	if o.probe == "" {
+		var ok bool
+		if o.probe, ok = o.render(probe, width, false); !ok {
+			o.off = true
+			return "", false
+		}
+	}
+	probed, ok := o.render(text[o.at:k]+probe, width, false)
+	lines, settles := strings.CutSuffix(probed, o.probe)
+	if !ok || !settles || len(o.settled) > 0 {
+		return lines, ok && settles
+	}
+	// the block's first piece is rendered after the block before it
+	piece, ok := markdownPiece(g.prev, text[o.start:k], width, false)
+	if o.fence != "" {
+		piece = piece[:strings.LastIndexByte(piece, '\n')+1]
+	}
+	return piece, ok && strings.HasSuffix(piece, lines)
+}
+
+// render is lines of the open block rendered on their own: a paragraph's, or a
+// code block's rows inside its frame, with the closing row when closing says.
+func (o *openSplit) render(lines string, width int, closing bool) (string, bool) {
+	if o.fence == "" {
+		return renderMarkdown(lines, width), true
+	}
+	rendered := renderMarkdown(o.fence+"\n"+lines, width)
+	open := strings.Index(rendered, fenceOpen)
+	if open < 0 {
+		return "", false
+	}
+	body := rendered[open:]
+	from, to := strings.IndexByte(body, '\n')+1, strings.LastIndexByte(body, '\n')+1
+	if from == 0 || to < from || !strings.Contains(body[to:], fenceClose) {
+		return "", false
+	}
+	if closing {
+		return body[from:], true
+	}
+	return body[from:to], true
+}
+
+// plainLine is whether line can only go on with a paragraph's text: nothing at
+// its start could begin other markdown or underline the paragraph into a
+// heading, and no bar could make it a table's row.
+func plainLine(line string) bool {
+	trimmed := strings.TrimLeft(line, " ")
+	return trimmed != "" && !strings.ContainsRune(line, '|') &&
+		strings.IndexByte("#>-*+=_`~<$\\[:\t", trimmed[0]) < 0 && !orderedItem.MatchString(trimmed)
 }
 
 // blockScan is where splitting markdown text into top-level blocks stands: the

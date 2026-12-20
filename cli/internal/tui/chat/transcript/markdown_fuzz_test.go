@@ -97,8 +97,25 @@ func FuzzRenderMarkdown(f *testing.F) {
 			}
 		}
 
-		// 4. renderGrowing, renderCopyable, SelectedText, and HighlightSelection.
-		_ = renderGrowing(text, width)
+		// 4. A live rendering, whose open block is cut into pieces, must match
+		// renderGrowing at each step.
+		live := growingMarkdown{split: true}
+		var done strings.Builder
+		for _, at := range []int{cut, len(text)} {
+			finished, open, ok := live.grow(text[:at], effWidth, false)
+			if !ok {
+				break
+			}
+			for _, piece := range finished {
+				done.WriteString(piece)
+			}
+			got := strings.Trim(done.String()+strings.Join(live.open.settled, "")+open, " \n")
+			if want := renderGrowing(text[:at], width); got != want {
+				t.Fatalf("live render diverged at %d of %d width=%d:\ngot =%q\nwant=%q", at, len(text), width, got, want)
+			}
+		}
+
+		// 5. renderGrowing, renderCopyable, SelectedText, and HighlightSelection.
 		copyable := renderCopyable(text, width)
 		if strings.Count(copyable, "\n") != strings.Count(whole, "\n") {
 			t.Fatalf("renderCopyable changed line count: got %d want %d", strings.Count(copyable, "\n"), strings.Count(whole, "\n"))
@@ -122,7 +139,7 @@ func FuzzRenderMarkdown(f *testing.F) {
 			}
 		}
 
-		// 5. WrapOrChunkLine on single lines from the rendered output.
+		// 6. WrapOrChunkLine on single lines from the rendered output.
 		for i, line := range strings.Split(whole, "\n") {
 			wrapped := WrapOrChunkLine(line, effWidth)
 			if len(wrapped) == 0 {

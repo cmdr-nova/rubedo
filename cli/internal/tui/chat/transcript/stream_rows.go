@@ -43,13 +43,19 @@ type liveRender struct {
 	line   string
 	ink    chrome.Ink
 	blocks growingMarkdown
+	// openRows and openLine are rows and line with the first settled pieces
+	// of the open block framed on.
+	openRows []string
+	openLine string
+	settled  int
 }
 
 // reset renders the entry whole, which is what a new reply and one whose
 // rendering changed under it need.
 func (l *liveRender) reset(r Renderer, before []Entry, entry Entry, flags DisplayFlags) {
-	l.ink, l.blocks = chrome.CurrentInk, growingMarkdown{}
+	l.ink, l.blocks = chrome.CurrentInk, growingMarkdown{split: true}
 	l.rows, l.line = r.LiveHead(before, entry, flags), ""
+	l.openRows, l.settled = nil, 0
 	l.shown = l.rows
 	if !l.grow(r, entry, flags) {
 		// text that cannot be split into blocks is rendered in one piece
@@ -71,17 +77,34 @@ func (l *liveRender) grow(r Renderer, entry Entry, flags DisplayFlags) bool {
 	if !ok {
 		return false
 	}
-	for _, piece := range finished {
-		l.line += piece
-		at := strings.LastIndexByte(l.line, '\n')
+	settled := l.blocks.open.settled
+	if len(finished) > 0 || len(settled) < l.settled {
+		// the open block's pieces finished with it, or it is rendered whole now
+		l.openRows, l.settled = nil, 0
+	}
+	l.rows, l.line = framePieces(r, entry, faint, l.rows, l.line, finished)
+	if l.openRows == nil {
+		l.openRows, l.openLine = l.rows, l.line
+	}
+	l.openRows, l.openLine = framePieces(r, entry, faint, l.openRows, l.openLine, settled[l.settled:])
+	l.settled = len(settled)
+	l.shown = r.LiveBody(l.openRows, entry, l.openLine+open, faint)
+	return true
+}
+
+// framePieces adds the rows pieces complete to rows, and returns them with the
+// line still arriving after them.
+func framePieces(r Renderer, entry Entry, faint bool, rows []string, line string, pieces []string) ([]string, string) {
+	for _, piece := range pieces {
+		line += piece
+		at := strings.LastIndexByte(line, '\n')
 		if at < 0 {
 			continue
 		}
-		l.rows = r.LiveBody(l.rows, entry, l.line[:at], faint)
-		l.line = l.line[at+1:]
+		rows = r.LiveBody(rows, entry, line[:at], faint)
+		line = line[at+1:]
 	}
-	l.shown = r.LiveBody(l.rows, entry, l.line+open, faint)
-	return true
+	return rows, line
 }
 
 // pendingRows are your messages the daemon has not echoed yet, greyed out at

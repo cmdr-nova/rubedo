@@ -45,6 +45,64 @@ var liveSampleReply = strings.Join([]string{
 	"",
 }, "\n")
 
+// longBlock repeats lines until they reach size, so the block they make is
+// long enough to be cut while it grows.
+func longBlock(size int, lines ...string) string {
+	var b strings.Builder
+	for i := 0; b.Len() < size; i++ {
+		b.WriteString(lines[i%len(lines)])
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// liveLongReplies are blocks long enough to be rendered in pieces as they
+// grow, with what can reach from one of their lines into later ones.
+var liveLongReplies = []struct{ name, body string }{
+	{name: "long code", body: "intro\n\n```go\n" + longBlock(2400,
+		"func main() {",
+		"\tvalue := compute(1, \"the quick brown fox\") // a comment",
+		"\tquery := `select *",
+		"\t\tfrom rows",
+		"\t\twhere id = 1",
+		"\t\tand name = 'x'",
+		"\t\tand kind = 'y'",
+		"\t\torder by id`",
+		"\t/* a comment",
+		"\t   across",
+		"\t   several",
+		"\t   more",
+		"\t   lines */",
+		"\treturn",
+		"}",
+	) + "```\n\nafter the code"},
+	{name: "long python", body: "```python\n" + longBlock(2400,
+		"def f(x):",
+		"    \"\"\"a docstring",
+		"    across",
+		"    several",
+		"    more",
+		"    lines",
+		"    than",
+		"    most\"\"\"",
+		"    return x * 2  # double",
+	) + "```\n"},
+	{name: "long paragraph", body: "intro\n\n" + longBlock(2400,
+		"the quick brown fox jumps over the lazy dog with `inline code` in it",
+		"a line with **bold that reaches",
+		"into the next line",
+		"and the one after** and *emphasis* too",
+		"then `a code span",
+		"over lines` and",
+		"and a [link that",
+		"wraps](https://example.com) across lines, then 2 * 3 = 6",
+	) + "\nafter the paragraph"},
+	{name: "paragraph into heading", body: longBlock(1500, "a line of a paragraph that turns into a heading") + "---\n\nafter"},
+	{name: "paragraph into table", body: longBlock(1500, "a line of a paragraph above a table") + "| a | b |\n| --- | --- |\n| 1 | 2 |\n"},
+	{name: "paragraph into list", body: longBlock(1500, "a line of a paragraph above a list") + "- one\n- two\n"},
+	{name: "unknown language", body: "```\n" + longBlock(1100, "plain lines with no language") + "```\n"},
+}
+
 // liveDeltas cuts text into the uneven pieces a provider streams.
 func liveDeltas(text string, size int) []string {
 	var deltas []string
@@ -59,16 +117,43 @@ func liveDeltas(text string, size int) []string {
 	return deltas
 }
 
+// liveKind is an entry that grows as it streams: a reply, or a thought shown.
+type liveKind struct {
+	name  string
+	event daemon.EventType
+	entry EntryKind
+	flags DisplayFlags
+}
+
+var (
+	liveReply   = liveKind{name: "reply", event: daemon.EventText, entry: EntryAssistant}
+	liveThought = liveKind{name: "thought", event: daemon.EventThinking, entry: EntryThinking, flags: DisplayFlags{Thinking: true}}
+)
+
+// streamLive streams deltas, checks each draw against a whole render,
+// and returns the live renderer it ends with and the most pieces an open block
+// was cut into.
+func streamLive(t *testing.T, kind liveKind, deltas []string, width int) (*liveRender, int) {
+	t.Helper()
+	var state State
+	history := state.Apply(daemon.StreamEvent{Type: daemon.EventUser, Text: "write it out", Source: "chat"}, "albedo")
+	renderer, cuts := Renderer{bodyWidth: width}, 0
+	for i, delta := range deltas {
+		state.Apply(daemon.StreamEvent{Type: kind.event, Text: delta, MessageID: "live-1"}, "albedo")
+		entry, _ := state.ActiveEntry("albedo")
+		want, _ := renderer.Block(history, entry, kind.flags)
+		var rows []string
+		renderer, rows = renderer.RenderLive(history, entry, kind.flags, i > 0)
+		cuts = max(cuts, len(renderer.live.blocks.open.settled))
+		if !slices.Equal(rows, want) {
+			t.Fatalf("delta %d (%q): live rows differ from a whole render\n got %q\nwant %q", i, delta, rows, want)
+		}
+	}
+	return renderer.live, cuts
+}
+
 func TestLiveRowsMatchAWholeRender(t *testing.T) {
-	for _, kind := range []struct {
-		name  string
-		event daemon.EventType
-		entry EntryKind
-		flags DisplayFlags
-	}{
-		{name: "reply", event: daemon.EventText, entry: EntryAssistant},
-		{name: "thought", event: daemon.EventThinking, entry: EntryThinking, flags: DisplayFlags{Thinking: true}},
-	} {
+	for _, kind := range []liveKind{liveReply, liveThought} {
 		for _, text := range []struct{ name, body string }{
 			// a line reaching across blank lines keeps the reply whole, which
 			// falls back to rendering it every draw
@@ -77,24 +162,11 @@ func TestLiveRowsMatchAWholeRender(t *testing.T) {
 		} {
 			for _, width := range []int{36, 96} {
 				t.Run(kind.name+"/"+text.name, func(t *testing.T) {
-					var state State
-					history := state.Apply(daemon.StreamEvent{Type: daemon.EventUser, Text: "write it out", Source: "chat"}, "albedo")
-					renderer := Renderer{bodyWidth: width}
 					body := text.body
 					if kind.entry == EntryThinking {
 						body = "considering\n\n" + body
 					}
-					for i, delta := range liveDeltas(body, 7) {
-						state.Apply(daemon.StreamEvent{Type: kind.event, Text: delta, MessageID: "live-1"}, "albedo")
-						entry, _ := state.ActiveEntry("albedo")
-						want, _ := renderer.Block(history, entry, kind.flags)
-						var rows []string
-						renderer, rows = renderer.RenderLive(history, entry, kind.flags, i > 0)
-						if !slices.Equal(rows, want) {
-							t.Fatalf("delta %d (%q): live rows differ from a whole render\n got %q\nwant %q", i, delta, rows, want)
-						}
-					}
-					live := renderer.live
+					live, _ := streamLive(t, kind, liveDeltas(body, 7), width)
 					if live == nil || len(live.rows) == 0 {
 						t.Fatalf("nothing was kept between draws: %+v", live)
 					}
@@ -104,6 +176,26 @@ func TestLiveRowsMatchAWholeRender(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// A long block is cut into pieces as it grows, and the pieces still have to
+// show what rendering it whole does, up to its last byte.
+func TestLiveRowsMatchAWholeRenderWhileCut(t *testing.T) {
+	for _, text := range liveLongReplies {
+		for _, width := range []int{36, 96} {
+			t.Run(text.name, func(t *testing.T) {
+				end := len(text.body) - 24
+				deltas := append(liveDeltas(text.body[:end], 31), strings.Split(text.body[end:], "")...)
+				kind := liveReply
+				if text.name == "long code" && width == 36 {
+					kind = liveThought
+				}
+				if _, cuts := streamLive(t, kind, deltas, width); strings.HasPrefix(text.name, "long") && cuts == 0 {
+					t.Fatal("the long block was never cut, so every draw rendered all of it")
+				}
+			})
 		}
 	}
 }
