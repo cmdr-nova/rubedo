@@ -6,17 +6,23 @@ import functools
 import os
 import sys
 from pathlib import Path
-from typing import override
+from typing import Literal, override
 lazy import shutil
 
 from albedo_api import RETAIN, OutputCapture
 
 NICENESS = 10
 
+# How a job is scheduled: "low" yields to the person at the machine; "normal"
+# runs as the kernel does, for timing-sensitive work.
+type Priority = Literal["low", "normal"]
+PRIORITIES: tuple[Priority, ...] = ("low", "normal")
+
 
 @functools.cache
 def _taskpolicy() -> str | None:
-    # macOS runs utility-QoS work below the interface, so a busy swarm yields.
+    # macOS runs utility-QoS work below the interface, so a busy swarm yields,
+    # but it also coarsens the work's timers: a 4 ms sleep takes about 15.
     return shutil.which("taskpolicy") if sys.platform == "darwin" else None
 
 
@@ -209,11 +215,14 @@ async def spawn(
     stdin: Data | None,
     outlet: Outlet,
     feed: Feed | None,
+    priority: Priority = "low",
 ) -> Command:
-    """Start argv at a lower priority than the person at the machine, with
-    stdin fed from text, bytes, a file, or another job. stdout and stderr
-    are captured together; only stdout is piped to readers."""
-    if (policy := _taskpolicy()) is not None:
+    """Start argv, at a lower priority than the person at the machine unless
+    `priority` is "normal", with stdin fed from text, bytes, a file, or
+    another job. stdout and stderr are captured together; only stdout is
+    piped to readers."""
+    low = priority == "low"
+    if low and (policy := _taskpolicy()) is not None:
         argv = [policy, "-c", "utility", *argv]
     with contextlib.ExitStack() as stack:
         file = (
@@ -234,7 +243,7 @@ async def spawn(
             cwd=cwd,
             env=env,
             start_new_session=True,
-            preexec_fn=_lower_priority,
+            preexec_fn=_lower_priority if low else None,
         )
     pipe = process.transport.get_pipe_transport(0)
     if isinstance(pipe, asyncio.WriteTransport):

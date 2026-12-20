@@ -80,6 +80,28 @@ def test_a_reader_that_stops_ends_the_writer() -> None:
         assert done["value"] == "('y\\ny\\n', True)"
 
 
+def test_only_a_low_priority_job_yields_and_a_pipe_stage_keeps_its_priority() -> None:
+    with RunKernel() as case:
+        done = case.cell(
+            "import os, sys\n"
+            "probe = 'import os, sys; sys.stdin.read(); "
+            "print(os.getpriority(os.PRIO_PROCESS, 0))'\n"
+            "kernel = os.getpriority(os.PRIO_PROCESS, 0)\n"
+            "low = await run(sys.executable, '-c', probe, stdin='').text()\n"
+            "normal = await run(sys.executable, '-c', probe, stdin='', "
+            "priority='normal').text()\n"
+            "piped = await run(sys.executable, '-c', 'print()', priority='normal')"
+            ".pipe(sys.executable, '-c', probe).text()\n"
+            "try:\n"
+            "    run(sys.executable, '-c', '', priority='high')\n"
+            "    refused = False\n"
+            "except ValueError:\n"
+            "    refused = True\n"
+            "(int(low) > kernel, int(normal) == kernel, int(piped) == kernel, refused)"
+        )
+        assert done["value"] == "(True, True, True, True)"
+
+
 def test_a_pipe_stage_keeps_the_deadline_of_the_job_it_reads() -> None:
     with RunKernel() as case:
         done = case.cell(

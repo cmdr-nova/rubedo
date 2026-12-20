@@ -55,7 +55,15 @@ from albedo_api import (
 )
 from albedo_output import JobOutput, plain, read_window
 from albedo_plugins import run_shell, run_shims
-lazy from albedo_plugins.run_process import Command, Data, Feed, Outlet, spawn
+lazy from albedo_plugins.run_process import (
+    PRIORITIES,
+    Command,
+    Data,
+    Feed,
+    Outlet,
+    Priority,
+    spawn,
+)
 
 
 class _JobBook:
@@ -272,8 +280,10 @@ class Job(JobOutput):
         traced: bool = True,
         service: bool = False,
         hooked: hook.Call | None = None,
+        priority: Priority = "low",
     ) -> None:
         self.service = service  # expected to run on; its end is not what we wait for
+        self.priority: Priority = priority
         self.traced = traced  # a plugin's own job is not the session's to list
         self.source: Job | None = (
             stdin if isinstance(stdin, Job) else None
@@ -335,6 +345,7 @@ class Job(JobOutput):
             stdin=stdin,
             outlet=self.outlet,
             feed=feed,
+            priority=self.priority,
         )
 
     def _reader(self) -> Feed:
@@ -361,14 +372,23 @@ class Job(JobOutput):
         cwd: str | os.PathLike[str] | None = None,
         env: dict[str, object] | None = None,
         timeout: float | None = None,
+        priority: Priority | None = None,
     ) -> Job:
         """Start a program reading this job's stdout, like a shell `|`:
         run("git", "log").pipe("rg", "fix"). Only stdout is piped; this job's
         own output still joins its stderr to stdout. Returns the reader's
-        handle, which keeps this job's timeout unless given its own. Await
-        stage_outcomes() on the returned handle to check every stage."""
-        timeout = self.timeout if timeout is None else timeout
-        return run(program, *args, cwd=cwd, env=env, stdin=self, timeout=timeout)
+        handle, which keeps this job's timeout and priority unless given its
+        own. Await stage_outcomes() on the returned handle to check every
+        stage."""
+        return run(
+            program,
+            *args,
+            cwd=cwd,
+            env=env,
+            stdin=self,
+            timeout=self.timeout if timeout is None else timeout,
+            priority=self.priority if priority is None else priority,
+        )
 
     @property
     @override
@@ -1140,11 +1160,16 @@ def run(
     stdin: Data | Job | None = None,
     timeout: float = 300,
     service: bool = False,
+    priority: Priority = "low",
 ) -> Job:
     """Start one program, without a shell, and return its handle immediately:
     run("go", "test", "./...", cwd="cli"). It starts at once, at low priority.
     The timeout, in seconds and at most a day, counts wall time after the
     program starts.
+
+    On macOS low priority coarsens the program's timers, so a 4 ms sleep
+    takes about 15. Pass priority="normal" to time or benchmark something:
+    it runs at the kernel's own priority.
 
     `env` adds to the kernel's environment. `stdin` is text or bytes to feed
     the program, a path to read, or another job, whose stdout streams in like
@@ -1206,6 +1231,7 @@ def run(
         stdin=stdin,
         service=service,
         hooked=hooked,
+        priority=priority,
     )
 
 
@@ -1219,8 +1245,11 @@ def start(
     traced: bool = True,
     service: bool = False,
     hooked: hook.Call | None = None,
+    priority: Priority = "low",
 ) -> Job:
     """A job for argv as given, for run() and for plugins' own supervised work."""
+    if priority not in PRIORITIES:
+        raise ValueError(f"priority is 'low' or 'normal', not {priority!r}")
     if len(_STATE.book.active) >= ACTIVE_LIMIT:
         raise RuntimeError(f"{ACTIVE_LIMIT} jobs are active; await or stop one first")
     return Job(
@@ -1232,6 +1261,7 @@ def start(
         traced=traced,
         service=service,
         hooked=hooked,
+        priority=priority,
     )
 
 
