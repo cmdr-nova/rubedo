@@ -114,6 +114,7 @@ func init() {
 		tuishots.State{Name: "messages-counting", View: playerShot("messages", 6, nil)},
 		tuishots.State{Name: "model-growing", View: playerShot("model", 12, nil)},
 		tuishots.State{Name: "finale-confetti", View: playerShot("finale", 24, nil)},
+		tuishots.State{Name: "finale-copied", View: playerShot("finale", settled, func(p *Player) { p.copiedUntil = p.clock + 1 })},
 		tuishots.State{Name: "paused", View: playerShot("streak", settled, func(p *Player) { p.paused = true })},
 		tuishots.State{Name: "waiting", View: func(width, height int) string {
 			p := NewPlayer(nil, 2026)

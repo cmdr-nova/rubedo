@@ -250,7 +250,11 @@ func hoursSection(r daemon.StatsReport, width int) []string {
 	peak := peakHour(r.Hours)
 	out := []string{heading("when you write", chronotypeOf(r.Hours).name, width)}
 	out = append(out, histogram(r.Hours, width, 4)...)
-	return append(out, chrome.DefaultStyles.Faint.Render("busiest at "+hourName(peak)+" · "+grouped(sum(r.Hours))+" messages"))
+	out = append(out, chrome.DefaultStyles.Faint.Render("busiest at "+hourName(peak)+" · "+grouped(sum(r.Hours))+" messages"))
+	if earned := badges(r); len(earned) > 0 {
+		out = append(out, chrome.DefaultStyles.Faint.Render("also: ")+chrome.DefaultStyles.Muted.Render(badgeNames(earned)))
+	}
+	return out
 }
 
 func weekSection(r daemon.StatsReport, width int) []string {

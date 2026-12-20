@@ -192,12 +192,20 @@ func chronotypeCard(r daemon.StatsReport) card {
 			quiet = hour
 		}
 	}
-	line := kind.tagline + ". you wrote the most at " + em(hourName(peakHour(r.Hours))) + " and the least at " + em(hourName(quiet)) + ". favourite day: " + em(favouriteWeekday(r.Punchcard)) + "."
+	line := kind.line + ". you wrote the most at " + em(hourName(peakHour(r.Hours))) + " and the least at " + em(hourName(quiet)) + ". favourite day: " + em(favouriteWeekday(r.Punchcard)) + "."
 	if kind == lighthouse {
-		line = kind.tagline + ". no hour of the day got fewer than " + em(grouped(r.Hours[quiet])) + " messages. peak: " + em(hourName(peakHour(r.Hours))) + ". favourite day: " + em(favouriteWeekday(r.Punchcard)) + "."
+		line = kind.line + ". no hour of the day got fewer than " + em(grouped(r.Hours[quiet])) + " messages. peak: " + em(hourName(peakHour(r.Hours))) + ". favourite day: " + em(favouriteWeekday(r.Punchcard)) + "."
+	}
+	lines := []string{line}
+	if earned := badges(r); len(earned) > 0 {
+		also := []string{"also: " + em(badgeNames(earned))}
+		for _, b := range earned {
+			also = append(also, chrome.DefaultStyles.Muted.Render(b.line)+" "+chrome.BrandInk(0.85).Render(b.face))
+		}
+		lines = append(lines, strings.Join(also, "\n"))
 	}
 	return card{
-		name: "chronotype", kicker: "your chronotype", figure: words(kind.name), lines: []string{line},
+		name: "chronotype", kicker: "your chronotype", figure: words(kind.name), lines: lines,
 		visual: func(width, _ int) []string { return punchcard(r.Punchcard, width) },
 		faces:  []string{kind.face},
 	}
@@ -302,8 +310,12 @@ func kaomojiCard(k daemon.WrappedKaomojiTally) card {
 
 func finaleCard(r daemon.StatsReport, year int64) card {
 	t := r.Totals
+	var lines []string
+	if earned := badges(r); len(earned) > 0 {
+		lines = []string{"also: " + em(badgeNames(earned))}
+	}
 	return card{
-		name: "finale", kicker: fmt.Sprintf("%d, wrapped", year), figure: words("thank you for building with me"),
+		name: "finale", kicker: fmt.Sprintf("%d, wrapped", year), figure: words("thank you for building with me"), lines: lines,
 		visual: func(width, _ int) []string {
 			return tileGrid([]tile{
 				{grouped(t.TypedMessages), "messages"},
@@ -332,4 +344,26 @@ func mascotCard() card {
 		},
 		faces: []string{"(⁄ ⁄•⁄ω⁄•⁄ ⁄)"},
 	}
+}
+
+// summary is the year in a few plain lines to paste somewhere, leaving out
+// what the year had none of.
+func summary(state daemon.WrappedState) string {
+	r := *state.Report
+	t := r.Totals
+	lines := []string{
+		fmt.Sprintf("albedo wrapped %d", state.Year),
+		grouped(t.TypedMessages) + " messages · " + short(t.OutputTokens) + " tokens written",
+	}
+	lines = append(lines, grouped(t.LongestStreakDays)+"-day streak · "+chronotypeOf(r.Hours).name)
+	if earned := badges(r); len(earned) > 0 {
+		lines = append(lines, "also: "+badgeNames(earned))
+	}
+	if len(r.Models) > 0 {
+		lines = append(lines, "model of the year: "+r.Models[0].Model)
+	}
+	if k := state.Kaomoji; k != nil && len(k.Top) > 0 {
+		lines = append(lines, "kaomoji of the year: "+kaomojiText(k.Top[0].Kaomoji))
+	}
+	return strings.Join(append(lines, "made with albedo ✧"), "\n")
 }

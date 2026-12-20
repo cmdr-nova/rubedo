@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalclient"
 	"albedo/cli/internal/tui/screens/screenstate"
 
 	tea "charm.land/bubbletea/v2"
@@ -25,6 +26,9 @@ const (
 	pollEvery = 2 * time.Second
 	pollLimit = 150
 )
+
+// copiedFor is how long the footer says the summary was copied.
+const copiedFor = 2 * time.Second
 
 // defaultSeconds is how long a card plays when it does not say.
 const defaultSeconds = 8
@@ -55,7 +59,9 @@ type Player struct {
 	at, frame, clock int
 	polls            int
 	year             int
-	paused           bool
+	// copiedUntil is the clock the footer stops saying the summary was copied.
+	copiedUntil int
+	paused      bool
 }
 
 // NewPlayer opens /wrapped on a year and reads it.
@@ -201,10 +207,15 @@ func (p *Player) show(i int) {
 }
 
 // last reports whether the card on screen is one of the two that end the
-// story, which offer /stats and a replay.
+// story, which offer /stats, a replay and the summary to copy.
 func (p *Player) last() bool { return p.playing() && p.at >= len(p.cards)-2 }
 
 func (p *Player) key(key string) tea.Cmd {
+	if p.last() {
+		if cmd, ok := p.endingKey(key); ok {
+			return cmd
+		}
+	}
 	switch key {
 	case "esc", "q", "ctrl+c":
 		return func() tea.Msg { return CloseMsg{} }
@@ -214,19 +225,7 @@ func (p *Player) key(key string) tea.Cmd {
 			p.Generation = screenstate.NextGeneration()
 			return tea.Batch(p.loadCmd(p.Generation), p.tickCmd())
 		}
-		if p.last() {
-			p.show(0)
-		}
-	case "s":
-		if p.last() {
-			return p.openStats()
-		}
-	case "enter":
-		if p.playing() && p.at == len(p.cards)-1 {
-			return p.openStats()
-		}
-		p.show(p.at + 1)
-	case "right", "l", "space":
+	case "enter", "right", "l", "space":
 		p.show(p.at + 1)
 	case "left", "h":
 		p.show(p.at - 1)
@@ -234,6 +233,22 @@ func (p *Player) key(key string) tea.Cmd {
 		p.paused = !p.paused
 	}
 	return nil
+}
+
+// endingKey is what the two cards that end the story do with a key: open
+// /stats, copy the summary or replay, and enter on the last opens /stats.
+func (p *Player) endingKey(key string) (tea.Cmd, bool) {
+	switch {
+	case key == "s", key == "enter" && p.at == len(p.cards)-1:
+		return p.openStats(), true
+	case key == "c":
+		p.copiedUntil = p.clock + framesIn(copiedFor)
+		return terminalclient.CopyText(summary(*p.state)), true
+	case key == "r":
+		p.show(0)
+		return nil, true
+	}
+	return nil, false
 }
 
 func (p *Player) openStats() tea.Cmd {

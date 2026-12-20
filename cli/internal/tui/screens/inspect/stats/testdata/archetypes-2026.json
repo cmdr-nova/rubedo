@@ -1,0 +1,497 @@
+{
+  "year": 2026,
+  "totals": {
+    "sessions": 1392,
+    "typed_messages": 5944,
+    "turns_completed": 15437,
+    "turns_failed": 458,
+    "turns_interrupted": 400,
+    "turns_abandoned": 67,
+    "stops": 105,
+    "cells": 150414,
+    "tool_calls": 151357,
+    "subagents": 917,
+    "subagent_parents": 121,
+    "max_agent_depth": 3,
+    "thought_ms": 612091230,
+    "active_days": 75,
+    "longest_streak_days": 59,
+    "provider_calls": 161958,
+    "provider_errors": 1739,
+    "input_tokens": 48980347146,
+    "cached_input_tokens": 48079224822,
+    "output_tokens": 99688903,
+    "reasoning_tokens": 8494152
+  },
+  "days": [
+    {
+      "date": "2026-09-21",
+      "turns": 0,
+      "typed_messages": 4
+    },
+    {
+      "date": "2026-09-22",
+      "turns": 0,
+      "typed_messages": 98
+    },
+    {
+      "date": "2026-09-23",
+      "turns": 0,
+      "typed_messages": 45
+    },
+    {
+      "date": "2026-09-24",
+      "turns": 0,
+      "typed_messages": 34
+    },
+    {
+      "date": "2026-09-25",
+      "turns": 0,
+      "typed_messages": 53
+    },
+    {
+      "date": "2026-09-26",
+      "turns": 0,
+      "typed_messages": 53
+    },
+    {
+      "date": "2026-09-27",
+      "turns": 0,
+      "typed_messages": 89
+    },
+    {
+      "date": "2026-09-28",
+      "turns": 0,
+      "typed_messages": 87
+    },
+    {
+      "date": "2026-09-29",
+      "turns": 0,
+      "typed_messages": 57
+    },
+    {
+      "date": "2026-09-30",
+      "turns": 0,
+      "typed_messages": 104
+    },
+    {
+      "date": "2026-10-01",
+      "turns": 0,
+      "typed_messages": 98
+    },
+    {
+      "date": "2026-10-02",
+      "turns": 0,
+      "typed_messages": 44
+    },
+    {
+      "date": "2026-10-03",
+      "turns": 159,
+      "typed_messages": 234
+    },
+    {
+      "date": "2026-10-04",
+      "turns": 126,
+      "typed_messages": 82
+    },
+    {
+      "date": "2026-10-05",
+      "turns": 320,
+      "typed_messages": 162
+    },
+    {
+      "date": "2026-10-06",
+      "turns": 200,
+      "typed_messages": 132
+    },
+    {
+      "date": "2026-10-07",
+      "turns": 365,
+      "typed_messages": 195
+    },
+    {
+      "date": "2026-10-08",
+      "turns": 510,
+      "typed_messages": 248
+    },
+    {
+      "date": "2026-10-09",
+      "turns": 120,
+      "typed_messages": 71
+    },
+    {
+      "date": "2026-10-10",
+      "turns": 244,
+      "typed_messages": 91
+    },
+    {
+      "date": "2026-10-11",
+      "turns": 73,
+      "typed_messages": 46
+    },
+    {
+      "date": "2026-10-12",
+      "turns": 97,
+      "typed_messages": 74
+    },
+    {
+      "date": "2026-10-13",
+      "turns": 500,
+      "typed_messages": 114
+    },
+    {
+      "date": "2026-10-14",
+      "turns": 395,
+      "typed_messages": 190
+    },
+    {
+      "date": "2026-10-15",
+      "turns": 226,
+      "typed_messages": 95
+    },
+    {
+      "date": "2026-10-16",
+      "turns": 452,
+      "typed_messages": 156
+    },
+    {
+      "date": "2026-10-17",
+      "turns": 352,
+      "typed_messages": 119
+    },
+    {
+      "date": "2026-10-18",
+      "turns": 214,
+      "typed_messages": 89
+    },
+    {
+      "date": "2026-10-19",
+      "turns": 120,
+      "typed_messages": 110
+    },
+    {
+      "date": "2026-10-20",
+      "turns": 173,
+      "typed_messages": 27
+    },
+    {
+      "date": "2026-10-21",
+      "turns": 317,
+      "typed_messages": 123
+    },
+    {
+      "date": "2026-10-22",
+      "turns": 113,
+      "typed_messages": 51
+    },
+    {
+      "date": "2026-10-23",
+      "turns": 330,
+      "typed_messages": 106
+    },
+    {
+      "date": "2026-10-24",
+      "turns": 238,
+      "typed_messages": 61
+    },
+    {
+      "date": "2026-10-25",
+      "turns": 90,
+      "typed_messages": 27
+    },
+    {
+      "date": "2026-10-26",
+      "turns": 122,
+      "typed_messages": 19
+    },
+    {
+      "date": "2026-10-27",
+      "turns": 466,
+      "typed_messages": 98
+    },
+    {
+      "date": "2026-10-28",
+      "turns": 303,
+      "typed_messages": 73
+    },
+    {
+      "date": "2026-10-29",
+      "turns": 580,
+      "typed_messages": 65
+    },
+    {
+      "date": "2026-10-30",
+      "turns": 715,
+      "typed_messages": 138
+    },
+    {
+      "date": "2026-10-31",
+      "turns": 294,
+      "typed_messages": 46
+    },
+    {
+      "date": "2026-11-01",
+      "turns": 579,
+      "typed_messages": 150
+    },
+    {
+      "date": "2026-11-02",
+      "turns": 684,
+      "typed_messages": 213
+    },
+    {
+      "date": "2026-11-03",
+      "turns": 450,
+      "typed_messages": 94
+    },
+    {
+      "date": "2026-11-04",
+      "turns": 406,
+      "typed_messages": 92
+    },
+    {
+      "date": "2026-11-05",
+      "turns": 902,
+      "typed_messages": 155
+    },
+    {
+      "date": "2026-11-06",
+      "turns": 201,
+      "typed_messages": 21
+    },
+    {
+      "date": "2026-11-07",
+      "turns": 221,
+      "typed_messages": 44
+    },
+    {
+      "date": "2026-11-08",
+      "turns": 36,
+      "typed_messages": 31
+    },
+    {
+      "date": "2026-11-09",
+      "turns": 11,
+      "typed_messages": 8
+    },
+    {
+      "date": "2026-11-10",
+      "turns": 35,
+      "typed_messages": 27
+    },
+    {
+      "date": "2026-11-11",
+      "turns": 41,
+      "typed_messages": 18
+    },
+    {
+      "date": "2026-11-12",
+      "turns": 199,
+      "typed_messages": 49
+    },
+    {
+      "date": "2026-11-13",
+      "turns": 454,
+      "typed_messages": 62
+    },
+    {
+      "date": "2026-11-14",
+      "turns": 98,
+      "typed_messages": 53
+    },
+    {
+      "date": "2026-11-15",
+      "turns": 90,
+      "typed_messages": 67
+    },
+    {
+      "date": "2026-11-16",
+      "turns": 139,
+      "typed_messages": 24
+    },
+    {
+      "date": "2026-11-17",
+      "turns": 40,
+      "typed_messages": 37
+    },
+    {
+      "date": "2026-11-18",
+      "turns": 551,
+      "typed_messages": 120
+    },
+    {
+      "date": "2026-11-19",
+      "turns": 306,
+      "typed_messages": 54
+    },
+    {
+      "date": "2026-11-20",
+      "turns": 116,
+      "typed_messages": 24
+    },
+    {
+      "date": "2026-11-21",
+      "turns": 1,
+      "typed_messages": 1
+    },
+    {
+      "date": "2026-11-22",
+      "turns": 63,
+      "typed_messages": 20
+    },
+    {
+      "date": "2026-11-23",
+      "turns": 54,
+      "typed_messages": 37
+    },
+    {
+      "date": "2026-11-24",
+      "turns": 23,
+      "typed_messages": 15
+    },
+    {
+      "date": "2026-11-25",
+      "turns": 2,
+      "typed_messages": 2
+    },
+    {
+      "date": "2026-11-26",
+      "turns": 49,
+      "typed_messages": 21
+    },
+    {
+      "date": "2026-11-27",
+      "turns": 2,
+      "typed_messages": 2
+    },
+    {
+      "date": "2026-11-28",
+      "turns": 25,
+      "typed_messages": 29
+    },
+    {
+      "date": "2026-11-29",
+      "turns": 83,
+      "typed_messages": 78
+    },
+    {
+      "date": "2026-11-30",
+      "turns": 1,
+      "typed_messages": 1
+    },
+    {
+      "date": "2026-12-02",
+      "turns": 13,
+      "typed_messages": 12
+    },
+    {
+      "date": "2026-12-03",
+      "turns": 56,
+      "typed_messages": 48
+    },
+    {
+      "date": "2026-12-04",
+      "turns": 355,
+      "typed_messages": 85
+    },
+    {
+      "date": "2026-12-05",
+      "turns": 233,
+      "typed_messages": 49
+    },
+    {
+      "date": "2026-12-06",
+      "turns": 510,
+      "typed_messages": 101
+    },
+    {
+      "date": "2026-12-07",
+      "turns": 133,
+      "typed_messages": 22
+    },
+    {
+      "date": "2026-12-09",
+      "turns": 62,
+      "typed_messages": 4
+    },
+    {
+      "date": "2026-12-10",
+      "turns": 11,
+      "typed_messages": 1
+    },
+    {
+      "date": "2026-12-12",
+      "turns": 51,
+      "typed_messages": 15
+    },
+    {
+      "date": "2026-12-13",
+      "turns": 202,
+      "typed_messages": 33
+    },
+    {
+      "date": "2026-12-14",
+      "turns": 313,
+      "typed_messages": 93
+    },
+    {
+      "date": "2026-12-15",
+      "turns": 3,
+      "typed_messages": 1
+    },
+    {
+      "date": "2026-12-17",
+      "turns": 61,
+      "typed_messages": 45
+    },
+    {
+      "date": "2026-12-18",
+      "turns": 9,
+      "typed_messages": 4
+    },
+    {
+      "date": "2026-12-19",
+      "turns": 191,
+      "typed_messages": 50
+    },
+    {
+      "date": "2026-12-20",
+      "turns": 83,
+      "typed_messages": 24
+    }
+  ],
+  "hours": [
+    307, 238, 223, 260, 277, 278, 263, 199, 232, 198, 190, 172, 253, 220, 202,
+    257, 355, 290, 313, 323, 244, 252, 198, 200
+  ],
+  "punchcard": [
+    [
+      43, 39, 27, 16, 10, 50, 42, 54, 54, 36, 21, 6, 41, 33, 20, 34, 58, 42, 53,
+      64, 41, 19, 14, 37
+    ],
+    [
+      30, 22, 23, 46, 24, 34, 22, 9, 22, 32, 34, 30, 27, 6, 28, 58, 63, 29, 22,
+      20, 11, 39, 24, 45
+    ],
+    [
+      83, 64, 49, 66, 60, 43, 46, 17, 3, 13, 11, 25, 51, 38, 16, 46, 45, 30, 66,
+      70, 39, 48, 27, 22
+    ],
+    [
+      26, 21, 25, 41, 35, 37, 17, 17, 28, 22, 25, 42, 25, 38, 65, 45, 73, 71,
+      72, 59, 65, 42, 55, 18
+    ],
+    [
+      54, 27, 28, 32, 21, 39, 16, 35, 25, 52, 41, 20, 18, 17, 10, 41, 62, 45,
+      22, 48, 23, 48, 34, 8
+    ],
+    [
+      25, 49, 40, 43, 79, 26, 44, 11, 20, 21, 42, 42, 61, 41, 28, 21, 26, 18,
+      21, 17, 37, 41, 42, 50
+    ],
+    [
+      46, 16, 31, 16, 48, 49, 76, 56, 80, 22, 16, 7, 30, 47, 35, 12, 28, 55, 57,
+      45, 28, 15, 2, 20
+    ]
+  ]
+}

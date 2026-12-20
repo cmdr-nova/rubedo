@@ -1,12 +1,16 @@
 package stats
 
 import (
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/terminalclient/chrome"
+	"albedo/cli/internal/testutil"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -21,24 +25,128 @@ func TestChronotypeReadsTheHoursSomeoneWritesIn(t *testing.T) {
 		}
 		return hours
 	}
-	owl, bird, sun := flat(1), flat(1), flat(1)
-	for hour := range 6 {
-		owl[hour] = 20
+	with := func(hours []int64, at map[int]int64) []int64 {
+		for hour, v := range at {
+			hours[hour] = v
+		}
+		return hours
 	}
-	bird[8], sun[15] = 40, 40
+	// 23 hours of 117 and one of 69 make a mean of 115, whose 60% is 69.
+	atSixty, underSixty := with(flat(117), map[int]int64{12: 69}), with(flat(117), map[int]int64{12: 68})
+	// 300 of 1,200 before 6am is a quarter exactly, 301 of 1,201 is more.
+	quarter := with(flat(0), map[int]int64{0: 50, 4: 50, 5: 200, 15: 900})
+	overQuarter := with(flat(0), map[int]int64{0: 51, 4: 50, 5: 200, 15: 900})
 	for name, test := range map[string]struct {
 		hours []int64
-		want  chronotype
+		want  archetype
 	}{
-		"no hour far below the mean": {flat(10), lighthouse},
-		"a third of it before 6am":   {owl, nightOwl},
-		"busiest at 8am":             {bird, earlyBird},
-		"busiest at 3pm":             {sun, sunbeam},
-		"nothing typed at all":       {flat(0), sunbeam},
+		"the quietest hour exactly 60% of the mean": {atSixty, lighthouse},
+		"the quietest hour under 60% of the mean":   {underSixty, nightOwl}, // six even hours before 6am are a quarter and a bit
+		"busiest at 2am":                        {with(flat(1), map[int]int64{2: 40}), philosopher},
+		"busiest at 4am":                        {with(flat(1), map[int]int64{4: 40}), nightOwl},
+		"a quarter exactly before 6am":          {quarter, sunbeam},
+		"more than a quarter before 6am":        {overQuarter, nightOwl},
+		"busiest at 8am":                        {with(flat(1), map[int]int64{8: 40}), earlyBird},
+		"busiest at 3pm":                        {with(flat(1), map[int]int64{15: 40}), sunbeam},
+		"nothing typed, so busiest at midnight": {flat(0), earlyBird},
 	} {
 		if got := chronotypeOf(test.hours); got != test.want {
 			t.Errorf("%s: %s, want %s", name, got.name, test.want.name)
 		}
+	}
+}
+
+// rhythmYear is a year counting active days, one listed day for each of
+// turns from 1 November, typed on Mondays only.
+func rhythmYear(active int, turns ...int64) daemon.StatsReport {
+	r := daemon.StatsReport{Punchcard: make([][]int64, 7)}
+	for day := range r.Punchcard {
+		r.Punchcard[day] = make([]int64, 24)
+	}
+	r.Punchcard[0][10] = 100
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	for i, n := range turns {
+		r.Days = append(r.Days, daemon.StatsDay{Date: start.AddDate(0, 0, i).Format(daemon.StatsDateLayout), Turns: n})
+	}
+	r.Totals.ActiveDays = int64(active)
+	return r
+}
+
+func repeat(n int, v int64) []int64 { return slices.Repeat([]int64{v}, n) }
+
+func TestRhythmReadsTheShapeOfTheDays(t *testing.T) {
+	name := func(r daemon.StatsReport) string {
+		if rhythm, ok := rhythmOf(r); ok {
+			return rhythm.name
+		}
+		return "none"
+	}
+	weekend := func(share int64) daemon.StatsReport {
+		r := rhythmYear(20, repeat(20, 10)...)
+		r.Punchcard[0][10], r.Punchcard[5][10], r.Punchcard[6][10] = 100-share, share/2, share-share/2
+		return r
+	}
+	// Twenty active days: the busiest two hold 40% when they have 60 of 150.
+	sprint := func(top int64) daemon.StatsReport {
+		return rhythmYear(20, append([]int64{top / 2, top - top/2}, repeat(18, 5)...)...)
+	}
+	// Fifteen active days over twenty: 75% exactly.
+	gaps := func(active int) daemon.StatsReport {
+		turns := repeat(20, 0)
+		for i := range active {
+			turns[i*20/active] = 3
+		}
+		return rhythmYear(14, turns...)
+	}
+	for _, test := range []struct {
+		report daemon.StatsReport
+		name   string
+		want   string
+	}{
+		{weekend(40), "40% on the weekend", "the weekend warrior"},
+		{weekend(39), "39% on the weekend, every day alike", "the steady stream"},
+		{sprint(60), "the busiest tenth holds 40% of the turns", "the sprinter"},
+		{sprint(59), "the busiest tenth holds less than 40%", "the steady stream"},
+		{gaps(15), "active on 75% of the days", "the steady stream"},
+		{gaps(14), "active on 70% of the days", "none"},
+		{rhythmYear(13, repeat(20, 10)...), "13 active days", "none"},
+		{rhythmYear(14, repeat(20, 10)...), "14 active days", "the steady stream"},
+	} {
+		if got := name(test.report); got != test.want {
+			t.Errorf("%s: %s, want %s", test.name, got, test.want)
+		}
+	}
+}
+
+func TestTheConductorStartsAsManyAgentsAsSessions(t *testing.T) {
+	for _, test := range []struct {
+		sessions, subagents int64
+		want                bool
+	}{
+		{20, 10, true},
+		{20, 9, false},
+		{1, 1, true},
+		{0, 0, false},
+	} {
+		r := daemon.StatsReport{Totals: daemon.StatsTotals{Sessions: test.sessions, Subagents: test.subagents}}
+		if got := slices.Contains(badges(r), conductor); got != test.want {
+			t.Errorf("%d subagents of %d sessions: conductor %v, want %v", test.subagents, test.sessions, got, test.want)
+		}
+	}
+}
+
+// What one person's daemon counted of 2026 earns a lighthouse, a steady
+// stream and a conductor; the web client pins the same numbers.
+func TestARealYearEarnsItsArchetypes(t *testing.T) {
+	var r daemon.StatsReport
+	if err := json.Unmarshal(testutil.ReadFile(t, "testdata/archetypes-2026.json"), &r); err != nil {
+		t.Fatal(err)
+	}
+	if got := chronotypeOf(r.Hours); got != lighthouse {
+		t.Errorf("chronotype %s, want the lighthouse", got.name)
+	}
+	if got := badgeNames(badges(r)); got != "the steady stream · the conductor" {
+		t.Errorf("badges %q", got)
 	}
 }
 
@@ -181,7 +289,7 @@ func TestKaomojiMeasureTheSameEverywhere(t *testing.T) {
 	for _, c := range story(fixtureWrapped()) {
 		faces = append(faces, c.faces...)
 	}
-	for _, kind := range []chronotype{lighthouse, nightOwl, earlyBird, sunbeam} {
+	for _, kind := range []archetype{lighthouse, philosopher, nightOwl, earlyBird, sunbeam, weekendWarrior, sprinter, steadyStream, conductor} {
 		faces = append(faces, kind.face)
 	}
 	p := NewPlayer(nil, 2026)
@@ -229,5 +337,42 @@ func TestStatsKeepsEachScopesReadAndDropsStaleReplies(t *testing.T) {
 	m, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	if report, ok := m.report(); cmd != nil || !ok || report.Totals.Sessions != year.Totals.Sessions || m.Loading {
 		t.Fatal("switching back did not show the year read before at once")
+	}
+}
+
+// The last two cards copy the year as plain lines and say so; the others
+// copy nothing.
+func TestTheEndingCopiesASummaryOfTheYear(t *testing.T) {
+	p := player()
+	if _, cmd := p.Update(tea.KeyPressMsg{Code: 'c', Text: "c"}); cmd != nil {
+		t.Fatal("c copied from the middle of the story")
+	}
+	p.show(len(p.cards) - 2)
+	p, cmd := p.Update(tea.KeyPressMsg{Code: 'c', Text: "c"})
+	if cmd == nil || !strings.Contains(p.footer(footerOf, 100), "copied ♡") {
+		t.Fatal("c on the finale did not copy and say so")
+	}
+	want := strings.Join([]string{
+		"albedo wrapped 2026",
+		"7,207 messages · 99.6m tokens written",
+		"59-day streak · the lighthouse",
+		"also: the steady stream · the conductor",
+		"model of the year: claude-opus-5-5",
+		"kaomoji of the year: (˶ᵔ ᵕ ᵔ˶)",
+		"made with albedo ✧",
+	}, "\n")
+	if got := summary(*p.state); got != want {
+		t.Fatalf("summary\n%s\nwant\n%s", got, want)
+	}
+	quiet := fixtureWrapped()
+	quiet.Report.Models, quiet.Kaomoji = nil, nil
+	if got := summary(quiet); strings.Contains(got, "of the year") {
+		t.Fatalf("a year without models or kaomoji names one:\n%s", got)
+	}
+	for range framesIn(copiedFor) {
+		p, _ = p.Update(frameMsg{Gen: p.Generation})
+	}
+	if strings.Contains(p.footer(footerOf, 100), "copied") {
+		t.Fatal("the footer kept saying copied")
 	}
 }

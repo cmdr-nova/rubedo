@@ -511,10 +511,26 @@ year before in any other month. Each card plays for a few seconds behind a
 progress line, its figure counts up and its lines come in one after another. → ,
 Space or Enter go on, ← goes back, P pauses, Esc or Q closes, and a click on the
 left third of the screen goes back. The finale lets S open `/stats` and R
-replay. The last card asks about a mascot and links `@albedo.sh` with an OSC 8
+replay, and on it and the last card C copies a few plain lines of the year
+through `terminalclient.CopyText`, which the footer confirms with `copied ♡`.
+The last card asks about a mascot and links `@albedo.sh` with an OSC 8
 hyperlink, and Enter there opens `/stats`. While the daemon counts a year with
 no snapshot yet, a waiting card shows and the player asks again every two
 seconds. A previous snapshot plays while the daemon counts again.
+
+The [facts](../cli/internal/tui/screens/inspect/stats/facts.go) give the year a
+chronotype and up to two badges, and the web client follows the same rules. From
+typed messages by hour, first match winning: the lighthouse (no hour under 60%
+of the mean), the 3am philosopher (busiest at 1, 2 or 3am), the night owl (more
+than a quarter before 6am), the early bird (busiest before 11am) and the
+sunbeam. From at least 14 active days, one rhythm, first match winning: the
+weekend warrior (at least 40% typed on Saturday and Sunday), the sprinter (the
+busiest tenth of active days, at least one, holds at least 40% of the turns) and
+the steady stream (active on at least 75% of the days from the first listed to
+the last). The conductor started at least as many subagents as other sessions.
+Shares are compared in whole numbers, so a boundary lands the same way in every
+client. The chronotype heads its card with the badges under it, and the badges
+also show on the finale, in the copied summary and under the hours on `/stats`.
 
 The daemon sends facts and the
 [cards](../cli/internal/tui/screens/inspect/stats/cards.go) put them in albedo's

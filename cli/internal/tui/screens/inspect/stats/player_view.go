@@ -231,9 +231,9 @@ func (p *Player) footer(render chrome.FooterRenderer, width int) string {
 	var hints []chrome.Hint
 	switch p.at {
 	case len(p.cards) - 1:
-		hints = []chrome.Hint{{Key: "enter", Does: "open /stats"}, {Key: "left", Does: "back"}, {Key: "r", Does: "replay"}, closeHint}
+		hints = []chrome.Hint{{Key: "enter", Does: "open /stats"}, {Key: "c", Does: "copy summary"}, {Key: "left", Does: "back"}, {Key: "r", Does: "replay"}, closeHint}
 	case len(p.cards) - 2:
-		hints = []chrome.Hint{{Key: "right", Does: "one more"}, {Key: "s", Does: "open /stats"}, {Key: "r", Does: "replay"}, closeHint}
+		hints = []chrome.Hint{{Key: "right", Does: "one more"}, {Key: "s", Does: "open /stats"}, {Key: "c", Does: "copy summary"}, {Key: "r", Does: "replay"}, closeHint}
 	default:
 		pause := "pause"
 		if p.paused {
@@ -242,7 +242,10 @@ func (p *Player) footer(render chrome.FooterRenderer, width int) string {
 		hints = []chrome.Hint{{Key: "right", Does: "next"}, {Key: "left", Does: "back"}, {Key: "p", Does: pause}, closeHint}
 	}
 	status := strconv.Itoa(p.at+1) + " of " + strconv.Itoa(len(p.cards))
-	if p.paused {
+	switch {
+	case p.clock < p.copiedUntil:
+		status = "copied ♡"
+	case p.paused:
 		status += " · paused"
 	}
 	return render(width, hints, chrome.DefaultStyles.Faint.Render(status), false)
