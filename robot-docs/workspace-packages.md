@@ -231,8 +231,10 @@ Two packages implement albedo's outbound HTTP client and SSE parser:
   request says `Connection: close`. For a fresh POST to a server that may take
   time to generate its response, `open_once_with_timeouts` sets separate
   connection and response-header timeouts. Use `receive_until` to enforce one
-  deadline across the headers and body. A response header that is not UTF-8
-  makes the response malformed, an error rather than a crash.
+  deadline across the headers and body, and `receive_gathered` to hold a fast
+  body's socket passive briefly so one read takes several packets. A response
+  header that is not UTF-8 makes the response malformed, an error rather than a
+  crash.
   - [`albedo_http/buffered`](../packages/albedo_http/src/albedo_http/buffered.gleam)
     reads a whole response via `send` under the same `Options`. A direct route
     without a guard goes through OTP's httpc, IPv6 first, with verified TLS from

@@ -805,6 +805,29 @@ pub fn receive_within(
   }
 }
 
+/// `receive_within`, first holding a body's bytes until `until_ms`
+/// (monotonic), so a fast stream's packets arrive as one read instead of one
+/// wake each. A connection still reading its head reads as before.
+pub fn receive_gathered(
+  connection: Connection,
+  timeout_ms: Int,
+  until_ms: Int,
+) -> Result(Message, Error) {
+  let hold = until_ms - albedo_clock.monotonic_ms()
+  case connection.owner == process.self() && hold > 0, load(connection.ref) {
+    True, Some(State(phase: ReadingBody(frame, buffer), ..) as state) -> {
+      let bytes =
+        socket.gather(state.transport, state.socket, hold, active_count)
+      store(
+        connection.ref,
+        State(..state, phase: ReadingBody(frame, <<buffer:bits, bytes:bits>>)),
+      )
+      receive_within(connection, timeout_ms)
+    }
+    _, _ -> receive_within(connection, timeout_ms)
+  }
+}
+
 /// Receive headers or bytes before an absolute monotonic deadline. Partial
 /// HTTP headers/chunk framing cannot restart this budget. Existing relative
 /// receive APIs keep their current behavior.

@@ -225,6 +225,17 @@ receive functions. The provider pump applies the idle timeout to every read
 after the first-event deadline. See [workspace packages](workspace-packages.md)
 for its interface.
 
+A provider that writes one event per packet costs the daemon a socket read, a
+scheduler wake, and a parse per event, which at 2000 tokens a second is most of
+what streaming costs. While a stream is fast, its events coming under a
+millisecond apart or several to a read, the pump reads with
+`albedo_http.receive_gathered`: the socket goes passive for a millisecond and
+one read takes everything that arrived. macOS stretches so short a timer to
+about 3 ms (7 at most), which is what a fast stream's text waits; a quiet
+stream's first bytes are still read the moment they come. The pump then tells
+its caller the events of one read once, neighbouring deltas of one stream
+merged, so the session hears one delta per read rather than one per event.
+
 The
 [openai extension](../extensions/openai/src/albedo_ext_openai/extension.gleam)
 identifies a turn or title request to an OpenAI-compatible endpoint with

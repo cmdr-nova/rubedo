@@ -50,6 +50,17 @@ pub fn send(
   |> answer
 }
 
+/// Holds the socket's bytes for `hold` ms, then answers what came: the data
+/// it already sent, then what it holds. The socket is left delivering up to
+/// `count` messages again; a close or error stays queued for `await`.
+@external(erlang, "albedo_http_ffi", "gather")
+pub fn gather(
+  transport: Transport,
+  socket: Socket,
+  hold: Int,
+  count: Int,
+) -> BitArray
+
 /// Delivers up to `count` messages before the socket goes passive.
 pub fn active(
   transport: Transport,

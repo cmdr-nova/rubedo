@@ -24,6 +24,8 @@ pub type Mode {
   /// returns rather than racing an acceptor.
   HeaderProbe
   CloseDelimited
+  /// Sends a whole close-delimited body, then closes.
+  CloseEnds
   ChunkedTrickle
   ContentLength
   KeepAlive
@@ -489,6 +491,13 @@ fn respond(socket: Connection, mode: Mode, reports: Reports) -> Nil {
           "HTTP/1.0 200 OK\r\ncontent-type: application/octet-stream\r\n\r\n",
         >>)
       wait_for_close(socket, reports)
+    }
+    CloseEnds, _ -> {
+      let assert Ok(Nil) = send(socket, <<"HTTP/1.0 200 OK\r\n\r\n">>)
+      // nolint: albedo_test_sleep -- The body follows the head in a later read.
+      process.sleep(20)
+      let assert Ok(Nil) = send(socket, <<"hello world, all">>)
+      close(socket)
     }
     _, _ -> {
       let assert Ok(Nil) = send(socket, length_response)

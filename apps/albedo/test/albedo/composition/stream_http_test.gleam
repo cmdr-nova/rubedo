@@ -30,6 +30,8 @@ type Fixture {
 type Mode {
   Pings
   Silent
+  /// A whole Responses stream in one write: three text deltas, then done.
+  Burst
 }
 
 fn start() -> Fixture {
@@ -68,7 +70,31 @@ fn serve(mode: Mode, listener: tcp.Socket) -> Nil {
         >>)
       ping(socket)
     }
+    Burst -> {
+      let events =
+        string.concat([
+          delta("hello"),
+          delta(" there"),
+          delta(", you"),
+          "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"id\":\"m\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello there, you\"}]}]}}\n\n",
+        ])
+      let assert Ok(Nil) =
+        tcp.send(socket, <<
+          "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n",
+          "content-length: ",
+          int.to_string(string.code_unit_size(events)):utf8,
+          "\r\n\r\n",
+          events:utf8,
+        >>)
+      process.sleep_forever()
+    }
   }
+}
+
+fn delta(text: String) -> String {
+  "data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\""
+  <> text
+  <> "\"}\n\n"
 }
 
 /// The request's head; the requests sent here have empty bodies.
@@ -205,6 +231,39 @@ pub fn silence_before_the_headers_times_out_awaiting_headers_test() -> Nil {
   outcome |> should.equal(Error(types.Timeout(types.AwaitingHeaders, 300)))
   let assert Error(types.Timeout(phase, _)) = outcome
   types.accepted(phase) |> should.be_false
+}
+
+/// The deltas one read carries reach the callback as one, so a fast
+/// stream's session hears a delta per read, not per event.
+pub fn the_deltas_of_one_read_arrive_merged_test() -> Nil {
+  let fixture = start_silent(Burst)
+  use <- albedo_protect.finally(after: fn() { stop(fixture) })
+  let seen = process.new_subject()
+  let assert Ok(_) =
+    albedo_openai.exchange(
+      albedo_openai.Exchange(
+        url(fixture),
+        [],
+        string_tree.new(),
+        timeout_ms: 2000,
+        first_event_timeout_ms: None,
+        max_event_bytes: 65_536,
+        require_event_stream: True,
+        refusal: refusal.openai,
+      ),
+      direct(),
+      reducer.reducer(types.Responses),
+      fn(event) {
+        case event {
+          types.TextDelta(..) -> process.send(seen, event)
+          _ -> Nil
+        }
+        types.Continue
+      },
+    )
+  process.receive(seen, 0)
+  |> should.equal(Ok(types.TextDelta(0, 0, "hello there, you")))
+  process.receive(seen, 0) |> should.equal(Error(Nil))
 }
 
 fn prepare_transport() -> Nil {

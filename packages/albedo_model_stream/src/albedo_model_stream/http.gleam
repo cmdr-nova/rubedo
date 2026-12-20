@@ -204,6 +204,8 @@ fn handle_headers(
         reducer,
         Thinking(0, sent, None),
         on_event,
+        sent,
+        False,
       )
       |> result.map(Some)
   }
@@ -218,8 +220,10 @@ fn pump(
   reducer: Reducer,
   thinking: Thinking,
   on_event: fn(types.Event) -> types.Control,
+  read: Int,
+  fast: Bool,
 ) -> Result(types.Turn, types.Error) {
-  use message <- result.try(receive(connection, wait, phase))
+  use message <- result.try(receive_body(connection, wait, phase, fast))
   case message {
     albedo_http.Data(bytes, final) -> {
       let now = albedo_clock.monotonic_ms()
@@ -240,6 +244,8 @@ fn pump(
         Some(turn), _ -> Ok(timed(turn, thinking, now))
         None, True ->
           finish_stream(wire, parser, reducer, thinking, now, on_event)
+        // A stream is fast while its events come under a millisecond apart,
+        // or several to a read.
         None, False ->
           pump(
             connection,
@@ -250,6 +256,9 @@ fn pump(
             reducer,
             thinking,
             on_event,
+            now,
+            phase == types.Streaming
+              && { now - read <= 1 || list.length(frames) > 1 },
           )
       }
     }
@@ -281,6 +290,9 @@ fn finish_stream(
   |> result.map(timed(_, thinking, now))
 }
 
+/// Reduces one read's frames and tells `on_event` their events once, the
+/// neighbouring deltas of one stream merged: a read that gathered several
+/// deltas reaches the session as one.
 fn deliver(
   wire: Wire(parser, frame),
   reducer: Reducer,
@@ -289,20 +301,53 @@ fn deliver(
   frames: List(frame),
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(#(Reducer, Thinking, Option(types.Turn)), types.Error) {
+  use #(reducer, held, turn) <- result.try(reduce(wire, reducer, frames, []))
+  let events = list.reverse(held)
+  use _ <- result.try(notify(events, on_event))
+  let thinking =
+    list.fold(events, thinking, fn(t, event) { think(t, event, now) })
+  Ok(#(reducer, thinking, turn))
+}
+
+/// The frames' events, newest first and merged, up to a frame that settles
+/// the turn.
+fn reduce(
+  wire: Wire(parser, frame),
+  reducer: Reducer,
+  frames: List(frame),
+  held: List(types.Event),
+) -> Result(#(Reducer, List(types.Event), Option(types.Turn)), types.Error) {
   case frames {
-    [] -> Ok(#(reducer, thinking, None))
+    [] -> Ok(#(reducer, held, None))
     [frame, ..rest] -> {
       use payload <- result.try(wire.payload(frame))
       use #(reducer, updates, turn) <- result.try(reducer.feed(payload))
       use _ <- result.try(settle(wire.settle, turn))
-      use _ <- result.try(notify(updates, on_event))
-      let thinking =
-        list.fold(updates, thinking, fn(t, event) { think(t, event, now) })
+      let held = list.fold(updates, held, merge)
       case turn {
-        Some(_) -> Ok(#(reducer, thinking, turn))
-        None -> deliver(wire, reducer, thinking, now, rest, on_event)
+        Some(_) -> Ok(#(reducer, held, turn))
+        None -> reduce(wire, reducer, rest, held)
       }
     }
+  }
+}
+
+/// `event` after the newest held one, joined to it when both are deltas of
+/// one stream.
+fn merge(held: List(types.Event), event: types.Event) -> List(types.Event) {
+  case held, event {
+    [types.TextDelta(o, c, earlier), ..rest], types.TextDelta(oi, ci, text)
+      if o == oi && c == ci
+    -> [types.TextDelta(o, c, earlier <> text), ..rest]
+    [types.ThinkingDelta(earlier), ..rest], types.ThinkingDelta(text) -> [
+      types.ThinkingDelta(earlier <> text),
+      ..rest
+    ]
+    [types.ArgumentsDelta(o, name, earlier), ..rest],
+      types.ArgumentsDelta(oi, n, text)
+      if o == oi && name == n
+    -> [types.ArgumentsDelta(o, name, earlier <> text), ..rest]
+    _, _ -> [event, ..held]
   }
 }
 
@@ -383,6 +428,30 @@ fn elapsed(thinking: Thinking, now: Int) -> Int {
 /// headers and first event must meet, and the budget that deadline came from.
 type Wait {
   Wait(idle_ms: Int, first_event: Option(#(Int, Int)))
+}
+
+/// How long a fast stream's next read waits so it takes several events at
+/// once. macOS stretches a short timer, so 1 ms comes to about 3 (7 at most).
+const gather_ms = 1
+
+/// `receive` for a stream's body. A `fast` stream gathers its next read; a
+/// quiet stream's first bytes are read the moment they come.
+fn receive_body(
+  connection: albedo_http.Connection,
+  wait: Wait,
+  phase: types.TimeoutPhase,
+  fast: Bool,
+) -> Result(albedo_http.Message, types.Error) {
+  case fast {
+    True ->
+      albedo_http.receive_gathered(
+        connection,
+        wait.idle_ms,
+        albedo_clock.monotonic_ms() + gather_ms,
+      )
+      |> result.map_error(transport_error(_, phase, wait.idle_ms))
+    False -> receive(connection, wait, phase)
+  }
 }
 
 /// The next message, within what is left of the first-event deadline while

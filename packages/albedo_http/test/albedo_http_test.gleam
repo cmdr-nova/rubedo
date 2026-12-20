@@ -4,13 +4,15 @@
 //// also observe refusal before connection acquisition and the exact signed
 //// bytes.
 
+import albedo_clock
 import albedo_http
 import albedo_http/body as request_body
 import albedo_http/framing
 import albedo_http/route
 import albedo_http/test_server.{
-  type Fixture, ChunkedTrickle, CloseAfterHeaders, CloseDelimited, ContentLength,
-  DropSecond, HeaderProbe, KeepAlive, LateEnd, SilentBody, SilentHead, SlowEnd,
+  type Fixture, ChunkedTrickle, CloseAfterHeaders, CloseDelimited, CloseEnds,
+  ContentLength, DropSecond, HeaderProbe, KeepAlive, LateEnd, SilentBody,
+  SilentHead, SlowEnd,
 }
 import albedo_http/tls
 import gleam/bit_array
@@ -340,6 +342,69 @@ pub fn https_verifies_the_server_certificate_test() -> Nil {
   test_server.stop(trusted)
   first |> should.equal(Ok(<<"hello world, all">>))
   second |> should.equal(Ok(<<"hello world, all">>))
+}
+
+/// A body trickled a byte a millisecond comes back in a few gathered reads,
+/// each holding everything that arrived during its wait.
+pub fn a_gathered_read_takes_what_trickled_in_test() -> Nil {
+  let fixture = test_server.start(ChunkedTrickle)
+  let assert Ok(connection) =
+    opened(albedo_http.options(), test_server.url(fixture), 5)
+  let assert Ok(albedo_http.Headers(200, _, False)) =
+    albedo_http.receive(connection)
+  let #(read, reads) = gathered(connection, <<>>, 0)
+  albedo_http.close(connection)
+  test_server.stop(fixture)
+  read |> should.equal(Ok(<<"hello world, all">>))
+  // About 60 bytes of chunk framing at a millisecond each.
+  assert reads <= 8
+}
+
+/// A server that closes while the socket is held still ends a close-delimited
+/// body, over TCP and TLS.
+pub fn a_close_during_a_gathered_read_ends_the_body_test() -> Nil {
+  let plain = test_server.start(CloseEnds)
+  let assert Ok(connection) =
+    opened(albedo_http.options(), test_server.url(plain), 5)
+  let assert Ok(albedo_http.Headers(200, _, False)) =
+    albedo_http.receive(connection)
+  gathered(connection, <<>>, 0).0
+  |> should.equal(Ok(<<"hello world, all">>))
+  albedo_http.close(connection)
+  test_server.stop(plain)
+
+  let secure = test_server.start_tls(CloseEnds)
+  let assert Ok(connection) =
+    opened(trusting(secure), test_server.url(secure), 5)
+  let assert Ok(albedo_http.Headers(200, _, False)) =
+    albedo_http.receive(connection)
+  gathered(connection, <<>>, 0).0
+  |> should.equal(Ok(<<"hello world, all">>))
+  albedo_http.close(connection)
+  test_server.stop(secure)
+}
+
+/// The body read through gathered reads that each wait 30 ms, and how many
+/// reads that took.
+fn gathered(
+  connection: albedo_http.Connection,
+  read: BitArray,
+  reads: Int,
+) -> #(Result(BitArray, albedo_http.Error), Int) {
+  let until = albedo_clock.monotonic_ms() + 30
+  case albedo_http.receive_gathered(connection, 5000, until) {
+    Ok(albedo_http.Data(bytes, True)) -> #(
+      Ok(bit_array.append(read, bytes)),
+      reads + 1,
+    )
+    Ok(albedo_http.Data(bytes, False)) ->
+      gathered(connection, bit_array.append(read, bytes), reads + 1)
+    Ok(albedo_http.Headers(..)) -> #(
+      Error(albedo_http.TransportError("headers again")),
+      reads,
+    )
+    Error(error) -> #(Error(error), reads)
+  }
 }
 
 /// Options that trust only the CA `fixture`'s certificate chains to.
