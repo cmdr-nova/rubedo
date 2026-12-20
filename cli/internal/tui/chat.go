@@ -75,8 +75,9 @@ type burstRowsKey struct {
 	epoch    int
 }
 
-// liveFrame is the shortest wait between two renderings of a growing reply.
-const liveFrame = 120 * time.Millisecond
+// liveFrame is the shortest wait between two renderings of a growing reply:
+// 20 a second, where painting the frame costs more than rendering what arrived.
+const liveFrame = 50 * time.Millisecond
 
 type ChatModel struct {
 	openingPreview   []transcript.Entry
