@@ -192,3 +192,54 @@ def test_a_kernel_browser_streams_to_a_viewer_and_takes_input() -> None:
                     break
             view.close()
             assert browser.browsers(session) == []
+
+
+def mouse(view: ViewSocket) -> None:
+    view.send(
+        type="mouse",
+        event="move",
+        x=10,
+        y=20,
+        button="none",
+        buttons=0,
+        clickCount=0,
+        modifiers=0,
+        deltaX=0,
+        deltaY=0,
+    )
+
+
+def test_a_viewers_input_keeps_an_idle_spawned_browser_until_it_stops() -> None:
+    browser = Browser()
+    with Provider(browser) as provider, Albedo(provider) as app:
+        browser.app, browser.provider = app, provider
+        session = app.session()
+        browser.cell(
+            session,
+            "b = await browser.spawn(idle_timeout=4)\n"
+            "p = await b.new_page()\n"
+            f"await p.goto({PAGE!r})\n",
+        )
+        [listed] = browser.browsers(session)
+        with contextlib.closing(
+            ViewSocket(app, f"/extensions/browser/view/{session}/{listed['id']}")
+        ) as view:
+            kind, ready = view.receive()
+            assert (kind, ready["type"]) == ("text", "ready"), ready
+            # The kernel waits without touching the browser while a person
+            # moves the mouse, until well past the limit of the kernel's own use.
+            mouse(view)
+            browser.cell(session, "await asyncio.sleep(3)")
+            mouse(view)
+            result = browser.cell(
+                session, "await asyncio.sleep(2.5)\nprint(b.is_closing)"
+            )
+            assert result["output"].strip() == "False", result
+            # Then nobody: the kernel closes it and the view hears so.
+            while True:
+                kind, message = view.receive()
+                if kind == "text" and message["type"] == "closed":
+                    break
+        assert browser.browsers(session) == []
+        result = browser.cell(session, "print(b.closed_because)")
+        assert "without use" in result["output"], result

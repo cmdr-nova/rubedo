@@ -1,10 +1,13 @@
 """One reader owns the socket. It never awaits a consumer or user callback."""
 
 import asyncio
+import contextlib
+import contextvars
 import json
 import math
+import time
 from collections import deque
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Generator, Mapping
 from dataclasses import dataclass
 from typing import Any, Never, Protocol, SupportsIndex, TypedDict, overload, override
 
@@ -23,6 +26,10 @@ type FrozenJSON = frozendict[str, Any]  # noqa: AL021  # dynamic CDP JSON payloa
 DEFAULT_MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 DEFAULT_EVENT_CAPACITY = 256
 DEFAULT_EVENT_MAX_BYTES = 2 * 1024 * 1024
+
+# Set in the reader, so tasks it starts from events (an iframe's setup, say)
+# are not taken for someone using the browser.
+_FROM_EVENTS = contextvars.ContextVar("browser_from_events", default=False)
 
 
 @overload
@@ -138,7 +145,8 @@ class Subscription:
         positive(timeout, "timeout")
         try:
             async with asyncio.timeout(timeout):
-                return await self._next_matching(where)
+                with self.connection.using():
+                    return await self._next_matching(where)
         except TimeoutError as exc:
             raise WaitTimeout(
                 "No matching event before the deadline.", method=self.method
@@ -178,6 +186,8 @@ class Connection:
         self._subscriptions: set[Subscription] = set()
         self._closed: ConnectionLost | None = None
         self._on_event = on_event
+        self._in_use = 0
+        self._last_used = time.monotonic()
         self._reader = asyncio.create_task(self._read(), name="browser-cdp-reader")
 
     @classmethod
@@ -218,6 +228,26 @@ class Connection:
     @property
     def close_error(self) -> ConnectionLost | None:
         return self._closed
+
+    @contextlib.contextmanager
+    def using(self) -> Generator[None]:
+        """Marks a command or wait as use of the browser, unless events started it."""
+        if _FROM_EVENTS.get():
+            yield
+            return
+        self._in_use += 1
+        self._last_used = time.monotonic()
+        try:
+            yield
+        finally:
+            self._in_use -= 1
+            self._last_used = time.monotonic()
+
+    def idle_seconds(self) -> float:
+        """Seconds since the last command or wait ended, 0 while one runs."""
+        if self._in_use:
+            return 0.0
+        return time.monotonic() - self._last_used
 
     def unsubscribe(self, sub: Subscription) -> None:
         self._subscriptions.discard(sub)
@@ -288,10 +318,11 @@ class Connection:
         self._pending[request_id] = _PendingCommand(session_id, future)
         sent = False
         try:
-            async with asyncio.timeout(duration):
-                sent = True
-                await self.socket.send(encoded)
-                reply = await future
+            with self.using():
+                async with asyncio.timeout(duration):
+                    sent = True
+                    await self.socket.send(encoded)
+                    reply = await future
         except TimeoutError as exc:
             raise CommandTimeout(
                 "CDP command exceeded its deadline; it was not replayed.",
@@ -385,6 +416,7 @@ class Connection:
         return ConnectionLost(message, **details)
 
     async def _read(self) -> None:
+        _FROM_EVENTS.set(True)
         try:
             while True:
                 raw = await self.socket.recv_bytes()

@@ -32,6 +32,36 @@ reattaches published kernels, so their browsers reappear without a turn.
 [`service.gleam`](../extensions/browser/src/albedo_ext_browser/service.gleam)
 serves the routes below and relays one view per WebSocket connection.
 
+## Idle close
+
+By default, browsers started with `browser.spawn()` close after five idle
+minutes. Set `idle_timeout` in seconds to change that interval.
+[`close_when_idle`](../python/albedo_plugins/browser/session.py) runs as one
+task per spawned browser on the kernel's event loop, which keeps running between
+cells. A browser from `browser.connect()` is never closed this way, and
+`spawn(idle_timeout=None)` turns it off.
+
+Use is either of these:
+
+- A command or wait the kernel runs on the browser's connection.
+  [`Connection.using`](../python/albedo_plugins/browser/transport.py) marks each
+  CDP command and each `Subscription.next`, and `page.wait_for` and
+  `page.wait_for_change` hold it for their whole wait, so a long wait with polls
+  further apart than the limit still counts. Commands started by CDP events,
+  such as an iframe's setup, run in the reader's context and are not use, so a
+  page that keeps loading frames does not hold its browser open.
+- A person's input in the browser's web view. The relay stamps the registry with
+  the daemon's monotonic time, at most once a second, when it forwards `mouse`,
+  `key`, `text`, `navigate`, `history` or `reload`. The view's own traffic
+  (`ack`, `ping`, `resize`, `target`) and an open view nobody touches are not
+  use. Once the kernel has been idle for the limit, it asks `browser.activity`
+  how long ago that input was.
+
+A daemon that does not answer `browser.activity` keeps the browser, and the
+kernel asks again a minute later. A daemon restart forgets the stamps, so input
+from just before a restart does not count. After an idle close, the page and
+browser calls name the reason instead of a lost connection.
+
 ## Routes
 
 | Route                                                    | Answer                                             |
@@ -135,10 +165,10 @@ input commands. The daemon does not police which client may type.
 ## Tests
 
 [`extensions/browser/test/albedo_ext_browser/registry_test.gleam`](../extensions/browser/test/albedo_ext_browser/registry_test.gleam)
-keeps, lists, and forgets browsers through the registry's own calls, and checks
-the eight-browser limit. It is the regression for a registry whose subject the
-caller owned: every call then landed in the caller's mailbox and went
-unanswered.
+keeps, lists, and forgets browsers through the registry's own calls, checks the
+eight-browser limit, and keeps a viewer's input only while its browser is
+registered. It is the regression for a registry whose subject the caller owned:
+every call then landed in the caller's mailbox and went unanswered.
 
 [`test/harness/browser/browser_view_test.py`](../test/harness/browser/browser_view_test.py)
 runs the helper against an installed headless Chrome. It checks the `ready`
@@ -149,10 +179,19 @@ the browser reports it gone, and that closing the helper's stdin exits it. Its
 peer that sends the first frame in the same write as the reply that starts the
 screencast, and checks that `ready` still comes first and the frame follows.
 
+[`test/harness/browser/browser_idle_test.py`](../test/harness/browser/browser_idle_test.py)
+checks with a fake clock that a command or wait is use and a command an event
+started is not, that the idle task waits for both the kernel and a viewer and
+keeps the browser while the daemon does not answer, and, against an installed
+headless Chrome, that a wait polling further apart than the limit holds the
+browser open and that it then closes, removes its profile and names the reason.
+
 [`extensions/browser/e2e/browser_view_test.py`](../extensions/browser/e2e/browser_view_test.py)
 covers the wiring that exists only in the assembled daemon: a cell's
 `browser.spawn()` registers, the list never shows the endpoint, the WebSocket
 relay streams frames and carries a click and text into the page, the daemon
 refuses a command outside its list, and a browser killed under the kernel is
 dropped from the list before a viewer that hangs up on `closed` could leave it
-behind.
+behind. It also checks that a viewer's mouse keeps an idle spawned browser open
+past the kernel's own idle limit, and that the browser closes once that input
+stops.

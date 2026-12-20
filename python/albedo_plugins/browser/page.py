@@ -103,6 +103,7 @@ class _PageBrowser(Protocol):
 
     endpoint: str
     cdp: CDPSession
+    closed_because: str | None
 
     @property
     def connection(self) -> Connection: ...
@@ -349,6 +350,8 @@ class Page:
         ]
 
     def _check(self) -> None:
+        if self.browser.closed_because is not None:
+            raise ConnectionLost(self.browser.closed_because)
         if self._destroyed:
             raise TargetGone(
                 "The original tab is closed; reattachment cannot recreate it.",
@@ -419,6 +422,8 @@ class Page:
 
     def _validate_reattach(self, max_message_bytes: int | None) -> bool:
         """Return True if already attached, else validate preconditions or raise."""
+        if self.browser.closed_because is not None:
+            raise ConnectionLost(self.browser.closed_because)
         if self._destroyed:
             raise TargetGone(
                 "The original tab is closed; no replacement was created.",
@@ -1084,13 +1089,15 @@ class Page:
             )
         last_coverage: list[JSON] = []
         try:
-            async with asyncio.timeout(timeout):
-                return await self._poll_semantic(
-                    interval=interval,
-                    state=state,
-                    query=query,
-                    last_coverage=last_coverage,
-                )
+            # A long interval sends nothing between polls; the wait is still use.
+            with self.browser.connection.using():
+                async with asyncio.timeout(timeout):
+                    return await self._poll_semantic(
+                        interval=interval,
+                        state=state,
+                        query=query,
+                        last_coverage=last_coverage,
+                    )
         except TimeoutError as exc:
             raise WaitTimeout(
                 "Semantic condition was not met.",
@@ -1148,8 +1155,9 @@ class Page:
                     return fraction
 
         try:
-            async with asyncio.timeout(timeout):
-                fraction = await poll()
+            with self.browser.connection.using():
+                async with asyncio.timeout(timeout):
+                    fraction = await poll()
         except TimeoutError as exc:
             raise WaitTimeout(
                 detector.shortfall(), region=region, timeout=timeout

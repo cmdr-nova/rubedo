@@ -73,4 +73,6 @@ const instructions =
   <> " await page.evaluate(source) accepts expressions, zero-argument functions, or statement bodies such as 'localStorage.clear(); return 1'."
   <> " The person can watch and drive the browser live from a window in albedo web, so keep it open across cells while you browse"
   <> " (reuse b and page in later cells rather than spawning a new one each time), and await b.close() only when you are done browsing."
+  <> " A spawned browser closes itself after 5 minutes with no call on it and no input from the person in its view;"
+  <> " spawn(idle_timeout=None) keeps it, idle_timeout=seconds changes the limit."
   <> " Failures raise BrowserError."

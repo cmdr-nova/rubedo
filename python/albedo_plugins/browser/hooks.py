@@ -1,6 +1,7 @@
 """Kernel callbacks the browser modules read once something imports them."""
 
 import asyncio
+import math
 import weakref
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractContextManager, nullcontext
@@ -13,6 +14,10 @@ from albedo_api import HostError
 
 class _Viewable(Protocol):
     endpoint: str
+    view_id: str | None
+
+
+class _Watched(Protocol):
     view_id: str | None
 
 
@@ -97,6 +102,31 @@ async def register_again() -> None:
         arguments = _announced.get(view_id)
         if arguments is not None and browser.view_id == view_id:
             await _announce(arguments)
+
+
+async def input_age(browser: _Watched) -> float:
+    """Seconds since a person last gave input in this browser's view.
+
+    Infinite when nobody has, or nobody can: a browser the daemon never took
+    has no view. Raises HostError, OSError, RuntimeError or TimeoutError when
+    the daemon does not answer, and ValueError when it answers something else,
+    so a caller can tell unknown from never.
+    """
+    call = host
+    view_id = browser.view_id
+    if call is None or view_id is None:
+        return math.inf
+    reply = await asyncio.wait_for(
+        call("browser.activity", {"id": view_id}), CALL_TIMEOUT
+    )
+    if not isinstance(reply, dict) or "input_ms_ago" not in reply:
+        raise ValueError(f"browser.activity answered {reply!r}")
+    ago = reply["input_ms_ago"]
+    if ago is None:
+        return math.inf
+    if isinstance(ago, bool) or not isinstance(ago, int) or ago < 0:
+        raise ValueError(f"browser.activity answered {reply!r}")
+    return ago / 1000
 
 
 async def unregister(browser: _Viewable) -> None:

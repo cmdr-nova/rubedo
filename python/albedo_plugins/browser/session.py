@@ -10,6 +10,7 @@ from typing import Never, Protocol, SupportsIndex, Unpack, override
 from urllib.parse import SplitResult, urlsplit, urlunsplit
 lazy import urllib.request  # One GET at connect time; not worth every kernel's boot.
 
+from albedo_api import HostError
 from albedo_plugins.browser import hooks
 from albedo_plugins.browser.cleanup import finish_cleanup
 from albedo_plugins.browser.errors import (
@@ -61,6 +62,9 @@ class Browser:
         self._contexts: set[str] = set()
         self._owner = owner
         self._close_task: asyncio.Task[None] | None = None
+        self._idle_task: asyncio.Task[None] | None = None
+        # Why the browser closed when its owner did not ask, for later errors.
+        self.closed_because: str | None = None
 
     @property
     def connection(self) -> Connection:
@@ -226,6 +230,8 @@ class Browser:
         through its tab, and on activation this handle follows the prerendered page:
         page.target_id changes.
         """
+        if self.closed_because is not None:
+            raise ConnectionLost(self.closed_because)
         params: JSON = {"url": "about:blank"}
         if context_id is not None:
             params["browserContextId"] = context_id
@@ -321,6 +327,17 @@ class Browser:
         """Owned profile path, or None; only temporary profiles are deleted on close."""
         return self._owner.profile if self._owner else None
 
+    def close_when_idle(self, seconds: float) -> None:
+        """Close this spawned browser after seconds with nobody using it."""
+        with hooks.unobserved():
+            self._idle_task = asyncio.create_task(
+                close_when_idle(self, seconds), name="browser-idle"
+            )
+
+    async def close_idle(self, reason: str) -> None:
+        self.closed_because = reason
+        await self.close()
+
     async def _close(self) -> None:
         async with self._lifecycle_lock:
             await self._close_locked()
@@ -346,6 +363,9 @@ class Browser:
         Attached browsers are never terminated. Idempotent, including concurrent
         close calls. Cancellation propagates after bounded cleanup completes.
         """
+        idle_task = self._idle_task
+        if idle_task is not None and idle_task is not asyncio.current_task():
+            idle_task.cancel()
         if self._close_task is None or (
             self._close_task.done()
             and (
@@ -369,6 +389,56 @@ class Browser:
         raise TypeError(
             "Live browsers cannot be saved; save endpoint and page.descriptor()."
         )
+
+
+# How long to wait before asking a daemon that did not answer again. Until it
+# answers, a person may be using the view, so the browser stays.
+RETRY_SECONDS = 60
+
+
+class _Use(Protocol):
+    def idle_seconds(self) -> float: ...
+
+
+class _Owned(Protocol):
+    view_id: str | None
+
+    @property
+    def connection(self) -> _Use: ...
+    @property
+    def is_closing(self) -> bool: ...
+    async def close_idle(self, reason: str) -> None: ...
+
+
+async def close_when_idle(browser: _Owned, seconds: float) -> None:
+    """Close a browser spawn() started once nobody has used it for seconds.
+
+    Use is a command or wait the kernel runs on the browser's connection
+    (`Connection.using`), or a person's input in its view in the web client,
+    which the daemon stamps (robot-docs/browser-view.md). CDP events, the
+    view's frames and its keepalives are not use.
+    """
+    while not browser.is_closing:
+        left = seconds - browser.connection.idle_seconds()
+        if left > 0:
+            await asyncio.sleep(left)
+            continue
+        try:
+            watched = await hooks.input_age(browser)
+        except HostError, OSError, RuntimeError, TimeoutError, ValueError:
+            await asyncio.sleep(min(RETRY_SECONDS, seconds))
+            continue
+        # The kernel may have used the browser while the daemon answered.
+        left = seconds - min(watched, browser.connection.idle_seconds())
+        if left > 0:
+            await asyncio.sleep(left)
+            continue
+        with contextlib.suppress(BrowserError, OSError):
+            await browser.close_idle(
+                f"spawn() closed this browser after {seconds:g} s without use; "
+                "start another with browser.spawn()."
+            )
+        return
 
 
 async def _discover_ws_url(

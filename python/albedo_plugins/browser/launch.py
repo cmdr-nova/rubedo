@@ -27,6 +27,8 @@ _LOCK = ".albedo-browser-launch.lock"
 # One strong reference per live owned process, including deliberately disconnected ones.
 # A normal interpreter exit gets a best-effort cleanup. SIGKILL cannot run atexit.
 _LIVE: set[OwnedChrome] = set()
+# How long a spawned browser nobody uses stays open (session.close_when_idle).
+IDLE_SECONDS = 300
 
 
 def _platform_chrome_candidates() -> list[Path]:
@@ -471,10 +473,16 @@ atexit.register(_cleanup_at_exit)
 
 
 async def _finalize_spawn(
-    owner: OwnedChrome, browser: Browser, *, headless: bool
+    owner: OwnedChrome,
+    browser: Browser,
+    *,
+    headless: bool,
+    idle_timeout: float | None,
 ) -> Browser:
     owner.require_running("Chrome exited during CDP initialization.")
     await hooks.register(browser, owned=True, headless=headless)
+    if idle_timeout is not None:
+        browser.close_when_idle(idle_timeout)
     return browser
 
 
@@ -535,6 +543,7 @@ async def spawn(
     sandbox: bool = True,
     timeout: float = 20,
     max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES,
+    idle_timeout: float | None = IDLE_SECONDS,
 ) -> Browser:
     """Start a dedicated Chrome/Chromium and return a connected, process-owning Browser.
 
@@ -551,7 +560,13 @@ async def spawn(
     timeout bounds startup and CDP initialization; bounded cleanup may take extra
     time. Exceptions include a diagnostic log tail. Cancelled startup is cleaned
     up before cancellation propagates; actions are never retried.
+
+    The browser closes itself after idle_timeout seconds in which no command
+    or wait ran on it and nobody gave input in its web view; None keeps it
+    until close.
     """
+    if idle_timeout is not None:
+        positive(idle_timeout, "idle_timeout")
     _validate_spawn_options(
         timeout=timeout,
         headless=headless,
@@ -572,7 +587,9 @@ async def spawn(
                 _view=False,
                 _owner=owner,
             )
-            return await _finalize_spawn(owner, browser, headless=headless)
+            return await _finalize_spawn(
+                owner, browser, headless=headless, idle_timeout=idle_timeout
+            )
     except BaseException as exc:
         tail, code = owner.startup_diagnostics()
         await _cleanup_failed_spawn(exc, owner, browser)

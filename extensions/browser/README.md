@@ -23,7 +23,10 @@ provides CDP browser automation across four areas:
   seconds), `screenshot` (which attaches to the cell), and `evaluate`.
 
 Browser handles expose `close` to end the CDP connection and any spawned browser
-process. The [launcher](../../python/albedo_plugins/browser/launch.py),
+process. A spawned browser
+[closes itself](../../robot-docs/browser-view.md#idle-close) after five minutes
+in which the kernel made no call on it and nobody gave input in its web view.
+The [launcher](../../python/albedo_plugins/browser/launch.py),
 [session](../../python/albedo_plugins/browser/session.py) and
 [page](../../python/albedo_plugins/browser/page.py) share
 [cancellation handling](../../python/albedo_plugins/browser/cleanup.py) so a
