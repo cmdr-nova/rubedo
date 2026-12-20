@@ -118,7 +118,7 @@ pub fn revoking_a_session_removes_only_its_spills_and_draft_test() -> Nil {
   let projection =
     active_output.new(home, "deleted", "generation")
     |> active_output.observe("run", "m", Text, "draft text", None)
-    |> active_output.flush_text
+    |> active_output.flush_blocks
   let _ = projection
   assert active_output_store.load_draft(home, "deleted") != None
   active_output_store.revoke(home, "deleted")
@@ -183,14 +183,14 @@ pub fn recovery_reads_a_spilled_tail_past_an_unreadable_neighbour_test() -> Nil 
     active_output.new(home, "session", "generation")
     |> active_output.observe("run", "m", Text, large(), None)
     |> active_output.observe("run", "m", Text, tail, None)
-    |> active_output.flush_text
+    |> active_output.flush_blocks
   let _ =
     write_file(home <> "/active-output/" <> string.repeat("0", 32) <> ".meta", <<
       131,
       "bad",
     >>)
   let recovered = active_output.recover(home, "session", 0)
-  assert recovered.text == large() <> tail
+  assert recovered.segments == [#(Text, large() <> tail)]
   active_output.finish_recovery(home, "session", recovered.ids)
   assert files(home, ".data") == []
   scratch.cleanup(home)

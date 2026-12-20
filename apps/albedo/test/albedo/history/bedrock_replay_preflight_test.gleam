@@ -237,8 +237,6 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
     output_timer: None,
     output_published_at: 0,
     publish_output: Nil,
-    draft_timer: None,
-    flush_draft: Nil,
     landed: fn(_) { Nil },
     writing: 0,
     captures: [],

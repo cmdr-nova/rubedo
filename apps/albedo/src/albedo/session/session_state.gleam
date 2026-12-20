@@ -190,8 +190,6 @@ pub type State(message) {
     output_timer: Option(process.Timer),
     output_published_at: Int,
     publish_output: message,
-    draft_timer: Option(process.Timer),
-    flush_draft: message,
     /// Wraps what goes on after a write `write_then` queued.
     landed: fn(fn(State(message)) -> State(message)) -> message,
     /// Writes `write_then` queued whose `landed` step has not run yet, and
@@ -219,9 +217,6 @@ pub fn write_then(
 
 /// Deltas reach a client at most once a frame; a terminal draws no faster.
 const frame_ms = 16
-
-/// How long unflushed text deltas wait before writing a recovery draft.
-const draft_ms = 1000
 
 /// Streaming clients are woken as each event is published. A text or thinking
 /// delta after a quiet frame goes out at once; later ones wait for the frame
@@ -334,7 +329,7 @@ fn publish_output(state: State(message), event: view.Event) -> State(message) {
           text,
           None,
         )
-      let state = arm_draft(State(..state, active_output: output))
+      let state = State(..state, active_output: output)
       list.fold(chunks(text), announce_status(state), fn(state, text) {
         publish(state, view.Text(run_id, message_id, text))
       })
@@ -380,21 +375,6 @@ fn chunks(text: String) -> List(String) {
   }
 }
 
-fn arm_draft(state: State(message)) -> State(message) {
-  case state.draft_timer, active_output.draft_dirty(state.active_output) {
-    None, True ->
-      State(
-        ..state,
-        draft_timer: Some(albedo_clock.send_after(
-          state.self,
-          draft_ms,
-          state.flush_draft,
-        )),
-      )
-    _, _ -> state
-  }
-}
-
 fn scalar_chunks(
   scalars: List(UtfCodepoint),
   acc: List(String),
@@ -407,6 +387,13 @@ fn scalar_chunks(
         ..acc
       ])
   }
+}
+
+/// The block streaming in ended while the response goes on, as when a call's
+/// arguments start: what it streamed goes to the crash-recovery draft.
+pub fn end_block(state: State(message)) -> State(message) {
+  let state = flush_output(state)
+  State(..state, active_output: active_output.flush_blocks(state.active_output))
 }
 
 /// A status transition is observed at the same owner boundary as the event

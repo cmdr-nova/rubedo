@@ -20,7 +20,6 @@ import albedo_sdk/projection
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/transcript
-import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -679,14 +678,11 @@ fn publish_committed(
   // This runs only after a durable commit; a failed projection read cannot
   // leave its provisional prefix beside the already committed history.
   let state = case replace_live {
-    True -> {
-      let _cancelled = option.map(state.draft_timer, process.cancel_timer)
+    True ->
       session_state.State(
         ..state,
-        draft_timer: None,
         active_output: active_output.retire(state.active_output),
       )
-    }
     False -> state
   }
   case boundary {

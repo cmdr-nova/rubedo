@@ -1,6 +1,7 @@
 //// Spill files and recovery drafts under `<home>/active-output`: one
 //// append-only `.data` file and `.meta` lease per spilled segment, a
-//// `draft-<session>.json` for inline text, and `usage.etf` under a 1 GiB cap.
+//// `draft-<session>.json` for inline segments, and `usage.etf` under a 1 GiB
+//// cap.
 ////
 //// `.meta` files and `usage.etf` are Erlang external terms. `owner` is stored
 //// as an encoded term so dead distributed node atoms never trip `safe`
@@ -78,9 +79,9 @@ pub type SegmentOrigin {
   )
 }
 
-/// Inline text segment persisted in a session recovery draft.
+/// Inline segment persisted in a session recovery draft.
 pub type DraftSegment {
-  DraftSegment(message_id: String, order: Int, text: String)
+  DraftSegment(message_id: String, order: Int, kind: OutputKind, text: String)
 }
 
 /// Per-session recovery draft stored under `<home>/active-output`.
@@ -461,6 +462,7 @@ pub fn save_draft(
               json.object([
                 #("message_id", json.string(segment.message_id)),
                 #("order", json.int(segment.order)),
+                #("kind", json.string(kind_name(segment.kind))),
                 #("text", json.string(segment.text)),
               ])
             }),
@@ -863,8 +865,16 @@ fn decode_draft(bytes: BitArray) -> Option(Draft) {
       decode.list({
         use message_id <- decode.field("message_id", decode.string)
         use order <- decode.field("order", decode.int)
+        // Drafts written before thinking was kept hold only text.
+        use kind <- decode.optional_field("kind", Text, {
+          use name <- decode.then(decode.string)
+          case parse_kind(name) {
+            Ok(kind) -> decode.success(kind)
+            Error(Nil) -> decode.failure(Text, "OutputKind")
+          }
+        })
         use text <- decode.field("text", decode.string)
-        decode.success(DraftSegment(message_id, order, text))
+        decode.success(DraftSegment(message_id, order, kind, text))
       }),
     )
     decode.success(Draft(run_id, high_water, segments))

@@ -37,6 +37,7 @@ pub fn tool_progress_delta(
   use <- bool.lazy_guard(when: !turn.live(state.activity, run_id), return: fn() {
     session_shared.answer(state, reply, False)
   })
+  let state = session_state.end_block(state)
   let was_enabled = tool_progress_state.enabled(state.tool_progress)
   let had_calls = tool_progress_state.has_calls(state.tool_progress)
   let tool_progress_state.Update(progress, snapshot, invalidates_progress) =

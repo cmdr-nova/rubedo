@@ -2,7 +2,7 @@
 
 import albedo/refusal.{type Refusal}
 import albedo/storage/active_output_store.{
-  type DraftSegment, type OutputKind, Draft, DraftSegment, SegmentOrigin, Text,
+  type DraftSegment, type OutputKind, Draft, DraftSegment, SegmentOrigin,
 }
 import gleam/bool
 import gleam/dict
@@ -86,18 +86,13 @@ pub fn set_high_water(projection: Projection, high_water: Int) -> Projection {
   Projection(..projection, high_water: high_water)
 }
 
-/// Whether `projection` has unflushed text deltas waiting for a draft write.
-pub fn draft_dirty(projection: Projection) -> Bool {
-  projection.draft_dirty
-}
-
 /// Refreshes an active inline recovery draft when `high_water` advances
 /// without retiring the in-flight response.
 pub fn refresh_draft(projection: Projection, high_water: Int) -> Projection {
   let projection = set_high_water(projection, high_water)
   case projection.draft_written {
     False -> projection
-    True -> flush_text(Projection(..projection, draft_dirty: True))
+    True -> flush_blocks(Projection(..projection, draft_dirty: True))
   }
 }
 
@@ -117,6 +112,8 @@ pub fn kinds(projection: Projection) -> List(#(String, OutputKind)) {
 }
 
 /// Storage failures make backfill unavailable; provider execution still commits.
+/// A delta for a new segment ends the block before it, whose text then goes
+/// to the recovery draft.
 pub fn observe(
   projection: Projection,
   run_id: String,
@@ -125,6 +122,10 @@ pub fn observe(
   text: String,
   elapsed_ms: Option(Int),
 ) -> Projection {
+  let projection = case list.last(projection.segments) {
+    Ok(segment) if segment.message_id == message_id -> projection
+    _ -> flush_blocks(projection)
+  }
   case projection.failure {
     Some(reason) ->
       failed_segment(projection, run_id, message_id, kind, elapsed_ms, reason)
@@ -195,7 +196,7 @@ fn observe_active(
         Error(_) -> projection.next_order + 1
         Ok(_) -> projection.next_order
       },
-      draft_dirty: projection.draft_dirty || { kind == Text && text != "" },
+      draft_dirty: projection.draft_dirty || text != "",
       encoded: case existing {
         Error(_) -> projection.encoded + 2
         Ok(_) -> projection.encoded
@@ -208,15 +209,7 @@ fn observe_active(
     elapsed_ms,
   ))
   let segments = replace_segment(existing, base, segment)
-  let next = Projection(..base, segments: segments)
-  case next.pending >= 16_384 {
-    True ->
-      case flush(next) {
-        Ok(flushed) -> Ok(flushed)
-        Error(reason) -> Ok(Projection(..next, failure: Some(reason)))
-      }
-    False -> Ok(next)
-  }
+  Ok(Projection(..base, segments: segments))
 }
 
 fn replace_segment(
@@ -327,7 +320,7 @@ fn spill_segment(
       segment.kind,
       segment.order,
       projection.high_water,
-      segment.kind == Text,
+      True,
     ),
   ))
   case
@@ -465,17 +458,18 @@ fn read_whole(
   }
 }
 
-/// Flushes pending spilled `text` bytes and inline `text` segments for crash
-/// recovery; leaves `thinking` segments in memory until the 64 KiB cap.
-pub fn flush_text(projection: Projection) -> Projection {
+/// Writes what streamed since the last flush, once a block ends: inline
+/// segments to the crash-recovery draft, spilled ones to their files. Nothing
+/// reaches the disk while a block streams.
+pub fn flush_blocks(projection: Projection) -> Projection {
   case projection.draft_dirty, projection.run_id {
     False, _ | _, None -> projection
     True, Some(run_id) -> {
-      let #(segments, flushed_bytes, inline_texts) =
+      let #(segments, flushed_bytes, inline) =
         list.fold(projection.segments, #([], 0, []), fn(acc, segment) {
-          flush_text_segment(projection.home, acc, segment)
+          flush_segment(projection.home, acc, segment)
         })
-      let draft_written = sync_draft(projection, run_id, inline_texts)
+      let draft_written = sync_draft(projection, run_id, inline)
       Projection(
         ..projection,
         segments: list.reverse(segments),
@@ -487,14 +481,14 @@ pub fn flush_text(projection: Projection) -> Projection {
   }
 }
 
-fn flush_text_segment(
+fn flush_segment(
   home: String,
   acc: #(List(Segment), Int, List(DraftSegment)),
   segment: Segment,
 ) -> #(List(Segment), Int, List(DraftSegment)) {
   let #(rev_segments, flushed, inline) = acc
-  case segment.kind == Text, segment.content_id {
-    True, Some(content_id) if segment.pending != "" ->
+  case segment.content_id {
+    Some(content_id) if segment.pending != "" ->
       case
         active_output_store.append(
           home,
@@ -510,11 +504,16 @@ fn flush_text_segment(
         )
         Error(_) -> #([segment, ..rev_segments], flushed, inline)
       }
-    True, None if segment.text != "" -> #([segment, ..rev_segments], flushed, [
-      DraftSegment(segment.message_id, segment.order, segment.text),
+    None if segment.text != "" -> #([segment, ..rev_segments], flushed, [
+      DraftSegment(
+        segment.message_id,
+        segment.order,
+        segment.kind,
+        segment.text,
+      ),
       ..inline
     ])
-    _, _ -> #([segment, ..rev_segments], flushed, inline)
+    _ -> #([segment, ..rev_segments], flushed, inline)
   }
 }
 
@@ -542,12 +541,18 @@ fn sync_draft(
   }
 }
 
-/// Unretired text recovered from disk for one session at `high_water`.
+/// Unretired output recovered from disk for one session at `high_water`: each
+/// segment's kind and text, in arrival order.
 pub type CrashRecovery {
-  CrashRecovery(run_id: String, text: String, ids: List(String))
+  CrashRecovery(
+    run_id: String,
+    segments: List(#(OutputKind, String)),
+    ids: List(String),
+  )
 }
 
-/// Loads and merges inline draft and spilled `text` segments matching `high_water`.
+/// Loads and merges the inline draft and spilled segments matching
+/// `high_water`.
 pub fn recover(
   home: String,
   session: String,
@@ -562,42 +567,40 @@ pub fn recover(
   let spill_segments =
     active_output_store.list_session_metas(home, session)
     |> list.filter_map(fn(meta) {
-      case
-        meta.recoverable
-        && meta.kind == Some(Text)
-        && meta.high_water == high_water
-      {
-        False -> Error(Nil)
-        True ->
+      case meta.recoverable && meta.high_water == high_water, meta.kind {
+        True, Some(kind) ->
           Ok(#(
             meta.id,
             meta.run_id,
             meta.message_id,
-            meta.order,
-            active_output_store.read_all(home, meta.id),
+            #(meta.order, kind, active_output_store.read_all(home, meta.id)),
           ))
+        _, _ -> Error(Nil)
       }
     })
   let run_id = case draft_run, spill_segments {
-    "", [#(_, id, _, _, _), ..] -> id
+    "", [#(_, id, _, _), ..] -> id
     id, _ -> id
   }
   let ids = list.map(spill_segments, fn(item) { item.0 })
   let by_id =
     list.fold(draft_segments, dict.new(), fn(acc, segment) {
-      dict.insert(acc, segment.message_id, #(segment.order, segment.text))
+      dict.insert(acc, segment.message_id, #(
+        segment.order,
+        segment.kind,
+        segment.text,
+      ))
     })
   let by_id =
     list.fold(spill_segments, by_id, fn(acc, item) {
-      dict.insert(acc, item.2, #(item.3, item.4))
+      dict.insert(acc, item.2, item.3)
     })
-  let text =
+  let segments =
     by_id
     |> dict.values
     |> list.sort(fn(a, b) { int.compare(a.0, b.0) })
-    |> list.map(fn(item) { item.1 })
-    |> string.concat
-  CrashRecovery(run_id, text, ids)
+    |> list.map(fn(item) { #(item.1, item.2) })
+  CrashRecovery(run_id, segments, ids)
 }
 
 /// Releases recovery artifacts for `session` after recovery finishes or is unneeded.

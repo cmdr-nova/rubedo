@@ -383,8 +383,6 @@ pub type Message {
   ProgressFlush(Int)
   /// The frame's held text and thinking deltas are due.
   PublishOutput
-  /// Unflushed text deltas are due for crash-recovery draft persistence.
-  FlushDraft
   /// A debounced background Python state checkpoint is due.
   CheckpointKernel(Int)
   /// The background Python state checkpoint completed.
@@ -907,8 +905,6 @@ fn initialise_session(
       output_timer: None,
       output_published_at: albedo_clock.monotonic_ms(),
       publish_output: PublishOutput,
-      draft_timer: None,
-      flush_draft: FlushDraft,
       landed: Landed,
       writing: 0,
       captures: [],
@@ -2451,14 +2447,6 @@ fn handle(
       actor.continue(session_state.flush_output(
         session_state.State(..state, output_timer: None),
       ))
-    FlushDraft ->
-      actor.continue(
-        session_state.State(
-          ..state,
-          draft_timer: None,
-          active_output: active_output.flush_text(state.active_output),
-        ),
-      )
     CheckpointKernel(token) ->
       session_kernel_ops.handle_checkpoint_kernel(state, token, Checkpointed)
     Checkpointed -> session_kernel_ops.handle_checkpointed(state)

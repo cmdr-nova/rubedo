@@ -127,8 +127,9 @@ pub fn remember(
   }
 }
 
-/// Recovers any unretired provisional text for `info.id` at `high_water`
-/// into the transcript, clearing recovery files only once the commit lands.
+/// Recovers the text and thinking a crashed response had written down for
+/// `info.id` at `high_water` into the transcript, clearing recovery files only
+/// once the commit lands.
 pub fn recover_crashed(
   ledger: store.Store,
   home: String,
@@ -136,36 +137,35 @@ pub fn recover_crashed(
   high_water: Int,
 ) -> Bool {
   let found = active_output.recover(home, info.id, high_water)
-  case found.text {
-    "" -> {
+  let segments =
+    list.map(found.segments, fn(segment) { #(segment.0, segment.1, None) })
+  case partial(segments) {
+    Ok([]) -> {
       active_output.finish_recovery(home, info.id, found.ids)
       False
     }
-    text ->
-      case partial([#(active_output_store.Text, text, None)]) {
+    Error(reason) -> {
+      log.warning("crash output recovery skipped: " <> reason)
+      False
+    }
+    Ok(inputs) ->
+      case
+        conversation.commit_from(
+          ledger,
+          info.id,
+          inputs,
+          info.stage,
+          Some(info.provider),
+        )
+      {
+        Ok(_) -> {
+          active_output.finish_recovery(home, info.id, found.ids)
+          True
+        }
         Error(reason) -> {
-          log.warning("crash output recovery skipped: " <> reason)
+          log.warning("crash output recovery failed: " <> reason)
           False
         }
-        Ok(inputs) ->
-          case
-            conversation.commit_from(
-              ledger,
-              info.id,
-              inputs,
-              info.stage,
-              Some(info.provider),
-            )
-          {
-            Ok(_) -> {
-              active_output.finish_recovery(home, info.id, found.ids)
-              True
-            }
-            Error(reason) -> {
-              log.warning("crash output recovery failed: " <> reason)
-              False
-            }
-          }
       }
   }
 }

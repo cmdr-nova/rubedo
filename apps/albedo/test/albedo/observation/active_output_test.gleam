@@ -3,12 +3,13 @@
 //// unfinished segment in arrival order with its complete prefix, inline
 //// while text and thinking together stay within 64 KiB of encoded JSON, and
 //// in a spill file past that. A retry or retirement drops the attempt's
-//// output, and a flushed text draft recovers after a crash in segment order.
+//// output, and flushed blocks recover after a crash in segment order, each
+//// with its kind.
 ////
 //// The defects are text lost or doubled when a segment spills mid-delta,
 //// the encoded size counted in raw bytes (escapes and control characters
-//// are larger once encoded), a segment reused after a retry, thinking text
-//// in the crash draft, an unflushed tail lost, and the inline budget
+//// are larger once encoded), a segment reused after a retry, a segment
+//// recovered as the wrong kind, an unflushed tail lost, and the inline budget
 //// exceeded. The end-to-end suite reached a few of these through a fake
 //// provider; the projection runs in process on a temporary home.
 
@@ -26,10 +27,10 @@ import qcheck.{type Generator}
 type Op {
   /// A delta for message `message`; messages 0 and 2 are text, 1 thinking.
   Observe(run: Int, message: Int, chunk: String)
-  FlushText
+  FlushBlocks
   /// Read the capture back and compare it with the model.
   Check
-  /// Flush the text draft, then recover it as a restarted daemon would.
+  /// Flush the blocks, then recover them as a restarted daemon would.
   Recover
   Retry
   Retire
@@ -92,7 +93,7 @@ fn op() -> Generator(Op) {
       ),
     ),
     [
-      #(2, qcheck.constant(FlushText)),
+      #(2, qcheck.constant(FlushBlocks)),
       #(3, qcheck.constant(Check)),
       #(2, qcheck.constant(Recover)),
       #(1, qcheck.constant(Retry)),
@@ -155,20 +156,21 @@ fn step(
       }
       #(projection, model)
     }
-    FlushText -> #(active_output.flush_text(projection), model)
+    FlushBlocks -> #(active_output.flush_blocks(projection), model)
     Check -> {
       check(projection, model)
       #(projection, model)
     }
     Recover -> {
-      let projection = active_output.flush_text(projection)
+      let projection = active_output.flush_blocks(projection)
       let recovered = active_output.recover(home, "session", 0)
-      let text =
-        model
-        |> list.filter(fn(segment) { segment.1 == Text })
-        |> list.map(fn(segment) { segment.2 })
-        |> string.concat
-      assert recovered.text == text
+      assert recovered.segments
+        == list.filter_map(model, fn(segment) {
+          case segment.2 {
+            "" -> Error(Nil)
+            text -> Ok(#(segment.1, text))
+          }
+        })
       #(projection, model)
     }
     Retry -> #(active_output.retry(projection), [])
@@ -198,6 +200,33 @@ fn check(projection: active_output.Projection, model: Model) -> Nil {
   assert list.map(snapshots, fn(snapshot) { snapshot.bytes })
     == list.map(model, fn(segment) { string.code_unit_size(segment.2) })
   Nil
+}
+
+/// A block reaches the disk once the next one starts, never while it streams,
+/// spilled or inline.
+pub fn a_block_is_written_once_the_next_block_starts_test() -> Nil {
+  let home = scratch.directory("runtime-workspace-")
+  let thinking = string.repeat("weighing ", 8000)
+  let projection =
+    active_output.new(home, "session", "generation")
+    |> active_output.observe("run", "m0", Thinking, thinking, None)
+    |> active_output.observe("run", "m0", Thinking, " still", None)
+  // The thinking spilled when it outgrew the inline budget; what came after
+  // waits for the block to end.
+  assert active_output.recover(home, "session", 0).segments
+    == [#(Thinking, thinking)]
+  let projection =
+    projection
+    |> active_output.observe("run", "m1", Text, "first ", None)
+    |> active_output.observe("run", "m1", Text, "answer", None)
+  assert active_output.recover(home, "session", 0).segments
+    == [#(Thinking, thinking <> " still")]
+  let projection =
+    active_output.observe(projection, "run", "m2", Thinking, "hm", None)
+  assert active_output.recover(home, "session", 0).segments
+    == [#(Thinking, thinking <> " still"), #(Text, "first answer")]
+  let _ = active_output.retire(projection)
+  scratch.cleanup(home)
 }
 
 /// The inline budget is 64 KiB of encoded JSON string, quotes included: a

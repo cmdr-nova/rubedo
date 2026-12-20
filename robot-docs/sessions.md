@@ -160,16 +160,21 @@ Turn completion and salvage have separate paths in
 [`active_output.gleam`](../apps/albedo/src/albedo/observation/active_output.gleam)
 and
 [`active_output_store.gleam`](../apps/albedo/src/albedo/storage/active_output_store.gleam)
-flush provisional `text` output every second without eagerly flushing `thinking`
-deltas. Output writes go to `$ALBEDO_HOME/active-output/draft-<session>.json`
-while inline, and to `.meta` and `.data` files once spilled past 64 KiB.
+keep a block of provisional text or thinking in memory while it streams and
+write it once it ends: when the next block starts or a call's arguments begin.
+Nothing reaches the disk per delta, to spare the drive. Inline blocks go to
+`$ALBEDO_HOME/active-output/draft-<session>.json`. A segment that outgrows the
+64 KiB inline budget spills once to `.meta` and `.data` files, and its later
+bytes are appended when the block ends or a capture needs them. The commit at
+the end of each response is the durable record, so a daemon crash loses only the
+block that was still streaming.
 
 When loading a non-idle session,
 [`session_salvage.recover_crashed`](../apps/albedo/src/albedo/session/session_salvage.gleam)
-commits any recovered text matching the transcript's current `high_water` as an
-unfinished assistant row within the 15-minute `lease_ms` retention window.
-Persistence and recovery can fail, so callers must handle the returned results
-rather than infer success from a requested transition.
+commits any recovered text and thinking matching the transcript's current
+`high_water` as an unfinished assistant row within the 15-minute `lease_ms`
+retention window. Persistence and recovery can fail, so callers must handle the
+returned results rather than infer success from a requested transition.
 
 ### Status phase and safety halts
 
