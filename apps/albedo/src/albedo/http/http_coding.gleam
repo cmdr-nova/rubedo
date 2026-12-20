@@ -1,7 +1,7 @@
 //// zstd content coding for daemon HTTP bodies, on OTP 29's `zstd`. A
 //// response is compressed when its request's Accept-Encoding admits zstd; a
 //// request body may arrive compressed once the client has seen the
-//// `zstd_requests` capability.
+//// `zstd_requests` capability. Proxy relay routes also take gzip bodies.
 
 import albedo_web/accept
 import gleam/bool
@@ -28,10 +28,35 @@ fn accepts_zstd(header: String) -> Bool {
 @external(erlang, "albedo_http_api", "zstd_compress")
 fn compress(data: BytesTree) -> BytesTree
 
-/// A zstd request body, or Error unless it is one frame that declares a
-/// decoded size of at most `limit` and decodes to exactly that.
+pub type Coding {
+  Zstd
+  Gzip
+}
+
+pub type DecodeError {
+  TooLarge
+  Malformed
+}
+
+/// Decodes a request body within `limit` bytes. A zstd body must be one frame
+/// that declares its decoded size and decodes to exactly that. A gzip body is
+/// one or more whole members.
+pub fn decode(
+  data: BitArray,
+  coding: Coding,
+  limit: Int,
+) -> Result(BitArray, DecodeError) {
+  case coding {
+    Zstd -> zstd_decompress(data, limit)
+    Gzip -> gzip_decompress(data, limit)
+  }
+}
+
 @external(erlang, "albedo_http_api", "zstd_decompress")
-pub fn decompress(data: BitArray, limit: Int) -> Result(BitArray, Nil)
+fn zstd_decompress(data: BitArray, limit: Int) -> Result(BitArray, DecodeError)
+
+@external(erlang, "albedo_http_api", "gzip_decompress")
+fn gzip_decompress(data: BitArray, limit: Int) -> Result(BitArray, DecodeError)
 
 /// Whether the request's Accept-Encoding admits zstd.
 fn accepts(req: Request(a)) -> Bool {

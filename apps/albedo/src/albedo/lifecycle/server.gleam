@@ -671,38 +671,69 @@ fn admitted(
       |> response.set_header("www-authenticate", "Bearer")
     },
   )
-  let encodings =
-    list.filter(req.headers, fn(header) {
-      string.lowercase(header.0) == "content-encoding"
-    })
-  // Ok(True) when the body arrives zstd-compressed.
-  let compressed = case admission, encodings {
-    extension.RelayAdmission(..), _ | _, [] -> Ok(False)
-    _, [#(_, encoding)] ->
-      case string.lowercase(string.trim(encoding)) {
-        "identity" -> Ok(False)
-        "zstd" -> Ok(True)
-        _ -> Error(Nil)
-      }
-    _, _ -> Error(Nil)
+  let coding = content_coding(req.headers, admission)
+  // A relay's plain bodies keep their own limit. Coded ones are held to the
+  // daemon's input limit too, which bounds the decoded size.
+  let limit = case admission, coding {
+    extension.RelayAdmission(body_limit:, ..), Ok(Some(_))
+    | extension.RelayAdmission(body_limit:, ..), Error(_)
+    -> int.min(body_limit, http_api.input_body_limit)
+    _, _ -> admission.body_limit
   }
-  case compressed, parse_body_length(req.headers, admission.body_limit) {
-    Error(_), _ -> refuse(refusal.failure(refusal.UnsupportedEncoding))
+  case coding, parse_body_length(req.headers, limit) {
+    Error(accepted), _ -> {
+      unread(admission, req, declared_length(req.headers), limit)
+      refuse(refusal.failure(refusal.UnsupportedEncoding))
+      |> response.set_header("accept-encoding", accepted)
+    }
     Ok(_), Error(BodyTooLarge) -> {
-      unread(admission, req, declared_length(req.headers))
+      unread(admission, req, declared_length(req.headers), limit)
       refuse(body_length_failure(BodyTooLarge))
     }
     Ok(_), Error(reason) -> refuse(body_length_failure(reason))
-    Ok(compressed), Ok(length) ->
-      admitted_body(admission, req, compressed, length, refuse, next)
+    Ok(coding), Ok(length) ->
+      admitted_body(admission, req, coding, length, limit, refuse, next)
+  }
+}
+
+/// Relay routes take gzip as well as zstd. The error carries the codings a
+/// refusal advertises.
+fn content_coding(
+  headers: List(#(String, String)),
+  admission: extension.Admission,
+) -> Result(Option(http_coding.Coding), String) {
+  let relay = case admission {
+    extension.RelayAdmission(..) -> True
+    extension.Admission(..) -> False
+  }
+  let encodings =
+    list.filter(headers, fn(header) {
+      string.lowercase(header.0) == "content-encoding"
+    })
+  let coding = case encodings {
+    [] -> Ok(None)
+    [#(_, encoding)] ->
+      case string.lowercase(trim_ows(encoding)), relay {
+        "identity", _ -> Ok(None)
+        "zstd", _ -> Ok(Some(http_coding.Zstd))
+        "gzip", True | "x-gzip", True -> Ok(Some(http_coding.Gzip))
+        _, _ -> Error(Nil)
+      }
+    _ -> Error(Nil)
+  }
+  use Nil <- result.map_error(coding)
+  case relay {
+    True -> "gzip, zstd"
+    False -> "zstd"
   }
 }
 
 fn admitted_body(
   admission: extension.Admission,
   req: request.Request(mist.Connection),
-  compressed: Bool,
+  coding: Option(http_coding.Coding),
   length: Option(Int),
+  limit: Int,
   refuse: fn(sdk_http_api.Failure) -> response.Response(mist.ResponseData),
   next: fn(request.Request(BitArray)) -> response.Response(mist.ResponseData),
 ) -> response.Response(mist.ResponseData) {
@@ -715,20 +746,26 @@ fn admitted_body(
       |> http_api.read_fixed(length)
     None -> {
       use _ <- result.try(mist.stream(req))
-      http_api.read_chunked(req.body, admission.body_limit)
+      http_api.read_chunked(req.body, limit)
     }
   }
   case read {
     Ok(http_api.Body(bytes: body, pipelined:)) -> {
       let size = bit_array.byte_size(body)
-      let answer = case length, compressed {
+      let answer = case length, coding {
         Some(length), _ if size != length ->
           refuse(sdk_http_api.invalid("invalid request body"))
-        _, False -> next(request.set_body(req, body))
-        _, True ->
-          case http_coding.decompress(body, admission.body_limit) {
-            Ok(body) -> next(request.set_body(req, body))
-            Error(_) ->
+        _, None -> next(request.set_body(req, body))
+        _, Some(coding) ->
+          case http_coding.decode(body, coding, limit), admission {
+            Ok(body), _ -> next(decoded(req, body))
+            Error(http_coding.TooLarge), extension.RelayAdmission(..) ->
+              refuse(refusal.failure(refusal.RequestBodyTooLarge))
+            Error(http_coding.Malformed), extension.RelayAdmission(..) ->
+              refuse(sdk_http_api.invalid(
+                "request body does not decode in its content encoding",
+              ))
+            Error(_), extension.Admission(..) ->
               refuse(sdk_http_api.invalid(
                 "request body does not decode within its limit",
               ))
@@ -744,23 +781,39 @@ fn admitted_body(
     Error(mist.MalformedBody) ->
       refuse(sdk_http_api.invalid("invalid request body"))
     Error(mist.ExcessBody) -> {
-      unread(admission, req, None)
+      unread(admission, req, None, limit)
       refuse(refusal.failure(refusal.RequestBodyTooLarge))
     }
   }
 }
 
-/// Discards the rest of an oversized body sent to a relay route, so a client
-/// that writes its whole body before it reads, as most API clients do, reads
-/// the 413 rather than a reset connection. Other routes close unread.
+/// Frames the decoded body as plain so nothing past ingress decodes it again.
+fn decoded(
+  req: request.Request(mist.Connection),
+  body: BitArray,
+) -> request.Request(BitArray) {
+  let headers =
+    list.filter(req.headers, fn(header) {
+      string.lowercase(header.0) != "content-encoding"
+    })
+  request.Request(..req, headers:, body:)
+  |> request.set_header(
+    "content-length",
+    int.to_string(bit_array.byte_size(body)),
+  )
+}
+
+/// Discards up to four times `limit` of an oversized relay body so a client
+/// that writes before it reads sees the refusal. Other routes close unread.
 fn unread(
   admission: extension.Admission,
   req: request.Request(mist.Connection),
   remaining: Option(Int),
+  limit: Int,
 ) -> Nil {
   case admission {
-    extension.RelayAdmission(body_limit:, ..) ->
-      http_api.discard(req.body, remaining, 4 * body_limit)
+    extension.RelayAdmission(..) ->
+      http_api.discard(req.body, remaining, 4 * limit)
     extension.Admission(..) -> Nil
   }
 }

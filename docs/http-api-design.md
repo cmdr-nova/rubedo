@@ -182,11 +182,11 @@ does not process pipelined requests. If extra bytes arrive behind a request, the
 daemon answers that request with `Connection: close` and discards the trailing
 bytes unread so the client resends them on a new connection.
 
-`zstd` is the only supported content coding. The daemon compresses JSON or text
-responses of at least 1 KiB when `Accept-Encoding` admits `zstd`. It never
-compresses a streamed body. Limits and `ETag` values describe the decoded
-representation, and compressed responses add `Vary: Accept-Encoding`. Image
-resources are never compressed.
+`zstd` is the daemon's content coding, and only proxy request bodies may also
+use `gzip` (below). The daemon compresses JSON or text responses of at least 1
+KiB when `Accept-Encoding` admits `zstd`. It never compresses a streamed body.
+Limits and `ETag` values describe the decoded representation, and compressed
+responses add `Vary: Accept-Encoding`. Image resources are never compressed.
 
 Frames use a 64 KiB window (`windowLog 16` in `albedo_http_api`) instead of
 level 1's 512 KiB default. That window size bounds the memory a client's decoder
@@ -195,8 +195,11 @@ must hold.
 When `GET /server` lists the `zstd_requests` capability, a request body may use
 `Content-Encoding: zstd`. The body must be a single frame that declares its
 decoded size, and that size must fit the route's limit. Any other `zstd` request
-returns `400`. The CLI compresses bodies of 16 KiB or more, and a paired
-browser's bindings request `zstd` responses and decode them. See
+returns `400`, and any other coding `415` with `Accept-Encoding` naming what the
+route takes. The proxy's relay routes also take `gzip` (or `x-gzip`) of one or
+more whole members, and hold a coded body to 100,200,000 bytes coded and
+decoded. The CLI compresses bodies of 16 KiB or more, and a paired browser's
+bindings request `zstd` responses and decode them. See
 [Paired browser](../robot-docs/web.md#paired-browser).
 
 Lists return `{ "items": [], "next": null }`. `next` is an opaque continuation

@@ -19,7 +19,8 @@ info:
     JSON and text responses of at least 1 KiB use Content-Encoding zstd when
     Accept-Encoding admits it; limits and ETags apply to the decoded
     representation. When capabilities include zstd_requests, a request body may
-    use Content-Encoding zstd as one frame that declares its decoded size.
+    use Content-Encoding zstd as one frame that declares its decoded size; proxy
+    relay routes also take gzip (or x-gzip).
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 externalDocs:
   description: Behavior, ownership, feature coverage and verification.
