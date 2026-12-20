@@ -96,7 +96,9 @@ Compose screens from the parts in [`ui/parts`](../web/src/lib/ui/parts):
 - For a story: [`Story`](../web/src/lib/ui/parts/Story.svelte) with
   [`StoryCard`](../web/src/lib/ui/parts/StoryCard.svelte),
   [`CountUp`](../web/src/lib/ui/parts/CountUp.svelte) and
-  [`Confetti`](../web/src/lib/ui/parts/Confetti.svelte).
+  [`Confetti`](../web/src/lib/ui/parts/Confetti.svelte), and
+  [`ShareCard`](../web/src/lib/ui/parts/ShareCard.svelte) for a picture of it to
+  post.
 
 ## Draw icons
 

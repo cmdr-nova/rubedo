@@ -88,6 +88,7 @@ const BarList = await component('ui/parts/BarList.svelte');
 const CountUp = await component('ui/parts/CountUp.svelte');
 const Toast = await component('ui/parts/Toast.svelte');
 const Punchcard = await component('ui/parts/Punchcard.svelte');
+const ShareCard = await component('ui/parts/ShareCard.svelte');
 
 const set = {
   id: 'set',
@@ -301,4 +302,20 @@ test('a toast is a status, a failure an alert, and its close button is named', (
     props: { title: 'failed', tone: 'danger', ondismiss: () => {} },
   }).body;
   assert.match(bad, /role="alert"/);
+});
+
+test('a share card preview is one image named by what it shows, and saving is a button', () => {
+  const html = render(ShareCard, {
+    props: {
+      spec: { kicker: 'k', title: '2026', figures: [], mark: 'm' },
+      label: 'albedo wrapped 2026. messages typed: 7,207',
+      filename: 'a.png',
+    },
+  }).body;
+  assert.match(
+    html,
+    /<div class="preview[^"]*" role="img" aria-label="albedo wrapped 2026\. messages typed: 7,207">/,
+  );
+  assert.match(html, /<canvas[^>]* aria-hidden="true"/);
+  assert.match(html, /<button[^>]*>[\s\S]*save picture/);
 });

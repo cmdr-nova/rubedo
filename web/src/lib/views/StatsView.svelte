@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ApiError, getStats, type StatsReport } from '../api';
   import {
+    badges,
     chronotype,
     dayWords,
     favouriteTool,
@@ -91,6 +92,7 @@
       : null;
   });
   const type = $derived(report ? chronotype(report.hours) : null);
+  const earned = $derived(report ? badges(report) : []);
   const peak = $derived(report ? peakHour(report.hours) : null);
   const others = $derived(
     report?.tools.filter((tool) => tool.name !== 'python') ?? [],
@@ -222,6 +224,16 @@
             when you write <span class="aside">{type.name}</span>
           </h3>
           <p class="context">{type.blurb}. busiest at {hourWords(peak)}.</p>
+          {#if earned.length}
+            <ul class="badges">
+              {#each earned as badge (badge.id)}
+                <li>
+                  <b>also {badge.name}</b>
+                  <span>{badge.blurb} {badge.kaomoji}</span>
+                </li>
+              {/each}
+            </ul>
+          {/if}
           <HourBars
             hours={report.hours}
             label="typed messages by hour; busiest at {hourWords(peak)}"
@@ -411,6 +423,29 @@
     .columns {
       grid-template-columns: minmax(0, 1fr);
     }
+  }
+  .badges {
+    display: grid;
+    gap: var(--space-3);
+    margin: 0 0 var(--space-6);
+    padding: 0;
+    list-style: none;
+  }
+  .badges li {
+    display: grid;
+    gap: var(--space-1);
+    padding: var(--space-4) var(--space-5);
+    background: var(--accent-soft);
+    border-radius: var(--r-md);
+  }
+  .badges b {
+    color: var(--accent-text);
+    font-size: calc(var(--type-md) * var(--canvas-scale));
+    font-weight: var(--weight-strong);
+  }
+  .badges span {
+    color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .gap {
     height: var(--space-6);

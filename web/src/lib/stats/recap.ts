@@ -1,4 +1,5 @@
 import type { components } from '../api.gen';
+import type { ShareCardSpec } from '../ui/share-card';
 import { countText, percentOf } from '../usage/usage';
 
 // The yearly recap's words: the daemon returns facts (GET /wrapped, GET /stats)
@@ -33,7 +34,7 @@ export interface Card {
 
 /** A year's chronotype, from the hours of the day the person typed in. */
 export interface Chronotype {
-  id: 'lighthouse' | 'night-owl' | 'early-bird' | 'sunbeam';
+  id: 'lighthouse' | 'philosopher' | 'night-owl' | 'early-bird' | 'sunbeam';
   name: string;
   blurb: string;
   kaomoji: string;
@@ -113,16 +114,17 @@ export function folderName(path: string): string {
 }
 
 /**
- * Which of four the hours make the person: a lighthouse when no hour falls
- * under 60% of the mean, a night owl when more than a quarter is between
- * midnight and 6am, an early bird when the busiest hour is before 11am, and
- * otherwise a sunbeam.
+ * Which one the hours make the person, first match wins: a lighthouse when no
+ * hour falls under 60% of the mean, a 3am philosopher when the busiest hour is
+ * 1, 2 or 3am, a night owl when more than a quarter is between midnight and
+ * 6am, an early bird when the busiest hour is before 11am, otherwise a
+ * sunbeam. The shares are compared in whole numbers, so a boundary is exact.
  */
 export function chronotype(hours: number[]): Chronotype {
   const total = sum(hours);
-  const mean = total / 24;
   const peak = hours.indexOf(Math.max(...hours));
-  if (total > 0 && hours.length === 24 && Math.min(...hours) >= 0.6 * mean)
+  // 60% of the mean of 24 hours is a fortieth of the total.
+  if (total > 0 && hours.length === 24 && Math.min(...hours) * 40 >= total)
     return {
       id: 'lighthouse',
       name: 'the lighthouse',
@@ -130,7 +132,14 @@ export function chronotype(hours: number[]): Chronotype {
         'no hour of the day went dark. any hour, any tide, the light was on',
       kaomoji: '✧(˶ᵔ ᵕ ᵔ˶)✧',
     };
-  if (total > 0 && sum(hours.slice(0, 6)) / total > 0.25)
+  if (total > 0 && peak >= 1 && peak <= 3)
+    return {
+      id: 'philosopher',
+      name: 'the 3am philosopher',
+      blurb: 'the big questions only come out after 1am',
+      kaomoji: '(｡-ω-)zzz?',
+    };
+  if (total > 0 && sum(hours.slice(0, 6)) * 4 > total)
     return {
       id: 'night-owl',
       name: 'the night owl',
@@ -150,6 +159,95 @@ export function chronotype(hours: number[]): Chronotype {
     blurb: 'a daytime builder through and through',
     kaomoji: '☀(◕‿◕)',
   };
+}
+
+/** A second thing a year makes the person, beside the chronotype. */
+export interface Badge {
+  id: 'weekend-warrior' | 'sprinter' | 'steady-stream' | 'conductor';
+  name: string;
+  blurb: string;
+  kaomoji: string;
+}
+
+const DAY_MS_UTC = 86_400_000;
+
+/**
+ * How the days went, first match wins, and only over 14 active days or more:
+ * a weekend warrior when saturday and sunday hold 40% of typed messages, a
+ * sprinter when the busiest tenth of active days (at least one) holds 40% of
+ * turns, a steady stream when 75% of the days from the first listed to the
+ * last were active. Null when none holds.
+ */
+export function rhythm(report: Report): Badge | null {
+  if (report.totals.active_days < 14) return null;
+  const typed = sum(report.punchcard.map(sum));
+  const weekend = sum(report.punchcard.slice(5, 7).map(sum));
+  if (typed > 0 && weekend * 5 >= typed * 2)
+    return {
+      id: 'weekend-warrior',
+      name: 'the weekend warrior',
+      blurb: 'saturdays are for shipping',
+      kaomoji: 'ᕦ(ò_óˇ)ᕤ',
+    };
+  const turns = report.days.map((day) => day.turns).sort((a, b) => b - a);
+  const all = sum(turns);
+  const busiest = sum(
+    turns.slice(0, Math.max(1, Math.round(turns.length / 10))),
+  );
+  if (all > 0 && busiest * 5 >= all * 2)
+    return {
+      id: 'sprinter',
+      name: 'the sprinter',
+      blurb: 'huge bursts, then a breather',
+      kaomoji: 'ε=ε=ε=┌(;・_・)┘',
+    };
+  const first = report.days[0]?.date;
+  const last = report.days.at(-1)?.date;
+  if (first && last) {
+    const span =
+      (Date.parse(`${last}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) /
+        DAY_MS_UTC +
+      1;
+    if (report.days.length * 4 >= span * 3)
+      return {
+        id: 'steady-stream',
+        name: 'the steady stream',
+        blurb: 'a little every day, the way rivers carve canyons',
+        kaomoji: '(˘･_･˘)~♪',
+      };
+  }
+  return null;
+}
+
+/** The conductor: at least one subagent for every session the person started. */
+export function conductor(report: Report): Badge | null {
+  const { subagents, sessions } = report.totals;
+  return subagents >= Math.max(1, sessions - subagents)
+    ? {
+        id: 'conductor',
+        name: 'the conductor',
+        blurb: 'an orchestra of subagents, and you holding the baton',
+        kaomoji: '♪～(￣、￣ )ノ',
+      }
+    : null;
+}
+
+/** The badges a year earns beside its chronotype, the rhythm first. */
+export function badges(report: Report): Badge[] {
+  return [rhythm(report), conductor(report)].filter(
+    (badge): badge is Badge => badge !== null,
+  );
+}
+
+/** "also: the steady stream · the conductor", or null with no badge. */
+export function alsoLine(earned: Badge[]): Part[] | null {
+  if (!earned.length) return null;
+  return [
+    'also: ',
+    ...earned.flatMap((badge, at): Part[] =>
+      at ? [' · ', { strong: badge.name }] : [{ strong: badge.name }],
+    ),
+  ];
 }
 
 /** The busiest hour of the day, or null with nothing typed. */
@@ -199,6 +297,102 @@ export const wrappedSeason = (now: Date): boolean => now.getMonth() === 11;
 
 function extensionFact(report: Report, id: string): number {
   return report.extension_facts.find((fact) => fact.id === id)?.value ?? 0;
+}
+
+/** What the shareable picture of a year says: the facts worth posting. */
+export interface ShareSummary {
+  year: number;
+  figures: { label: string; value: string }[];
+  chronotype: Chronotype | null;
+  badges: Badge[];
+  kaomoji: { face: string; label: string } | null;
+  /** The whole picture in words, for its alt text. */
+  alt: string;
+}
+
+/** The shareable summary of a counted year, or null before it is counted. */
+export function shareSummary(state: Wrapped): ShareSummary | null {
+  const report = state.report;
+  if (!report) return null;
+  const totals = report.totals;
+  const figures = [
+    { label: 'messages typed', value: figure(totals.typed_messages) },
+    { label: 'tokens written', value: shortText(totals.output_tokens) },
+    {
+      label: 'longest streak',
+      value: plural(totals.longest_streak_days, 'day'),
+    },
+  ];
+  const top = report.models[0];
+  if (top) figures.push({ label: 'model of the year', value: top.model });
+  const type = report.hours.some((count) => count > 0)
+    ? chronotype(report.hours)
+    : null;
+  const face = state.kaomoji?.top[0];
+  const kaomoji = face
+    ? {
+        face: face.kaomoji,
+        label: `kaomoji of the year · ${plural(face.count, 'time')}`,
+      }
+    : null;
+  const earned = badges(report);
+  const alt = [
+    `albedo wrapped ${state.year}`,
+    ...figures.map((entry) => `${entry.label}: ${entry.value}`),
+    type ? `chronotype: ${type.name}` : '',
+    earned.length
+      ? `also ${earned.map((badge) => badge.name).join(' and ')}`
+      : '',
+    kaomoji ? `kaomoji of the year: ${kaomoji.face}` : '',
+  ]
+    .filter(Boolean)
+    .join('. ');
+  return {
+    year: state.year,
+    figures,
+    chronotype: type,
+    badges: earned,
+    kaomoji,
+    alt,
+  };
+}
+
+/** The summary as a share card: the figures, the chronotype and its badges, the kaomoji. */
+export function shareSpec(summary: ShareSummary): ShareCardSpec {
+  return {
+    kicker: '✧ albedo wrapped',
+    title: String(summary.year),
+    lead: summary.chronotype ?? undefined,
+    tags: summary.badges.map((badge) => badge.name),
+    badge: summary.kaomoji ?? undefined,
+    figures: summary.figures,
+    mark: 'made with albedo ✧',
+  };
+}
+
+/** The summary as words to paste beside the picture, ending on the handle. */
+export function shareText(summary: ShareSummary): string {
+  const named = (label: string) =>
+    summary.figures.find((entry) => entry.label === label)?.value;
+  const counts = [
+    `${named('messages typed')} messages typed`,
+    `${named('tokens written')} tokens written`,
+    `longest streak: ${named('longest streak')}`,
+  ];
+  const model = named('model of the year');
+  const type = summary.chronotype
+    ? [summary.chronotype.name, ...summary.badges.map((badge) => badge.name)]
+    : summary.badges.map((badge) => badge.name);
+  return [
+    `my ${summary.year} with albedo ✧`,
+    counts.join(' · '),
+    model ? `model of the year: ${model}` : '',
+    type.length ? type.join(' · ') : '',
+    summary.kaomoji ? `kaomoji of the year: ${summary.kaomoji.face}` : '',
+    MASCOT_HANDLE,
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 /** The story of one year, card by card; a card with nothing to say is left out. */
@@ -351,14 +545,24 @@ export function wrappedCards(state: Wrapped): Card[] {
       );
     if (peak !== null) line.push('peak: ', { strong: hourWords(peak) }, '. ');
     if (weekday) line.push('favourite day: ', { strong: weekday }, '.');
+    const earned = badges(report);
+    const also = alsoLine(earned);
     cards.push({
       id: 'chronotype',
       kicker: 'your chronotype',
       headline: { words: type.name },
-      lines: [line],
+      lines: also
+        ? [
+            line,
+            also,
+            ...earned.map((badge): Part[] => [
+              `${badge.blurb}. ${badge.kaomoji}`,
+            ]),
+          ]
+        : [line],
       kaomoji: type.kaomoji,
       tone: ['peer', 'accent'],
-      seconds: 8,
+      seconds: 8 + 2 * earned.length,
     });
   }
 
@@ -516,7 +720,7 @@ export function wrappedCards(state: Wrapped): Card[] {
     id: 'finale',
     kicker: `${year}, wrapped`,
     headline: { words: 'thank you for building with me' },
-    lines: [],
+    lines: [alsoLine(badges(report))].filter((line) => line !== null),
     kaomoji: `see you in ${year + 1} (っ˘ω˘ς )♡`,
     tone: ['you', 'accent'],
     seconds: 10,

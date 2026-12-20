@@ -85,7 +85,7 @@
   .headline[data-size='display'] {
     font-size: calc(var(--type-display) * var(--ui-scale));
   }
-  @container story-card (min-width: 420px) {
+  @container story-card (min-width: 360px) {
     .headline[data-size='fit'] {
       font-size: calc(var(--type-display) * var(--ui-scale));
     }

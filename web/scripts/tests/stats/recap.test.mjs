@@ -17,7 +17,12 @@ const read = async (path) =>
   );
 const usage = moduleURL(await read('usage/usage.ts'));
 const {
+  badges,
   chronotype,
+  conductor,
+  rhythm,
+  shareSummary,
+  shareText,
   dayWords,
   favouriteTool,
   favouriteWeekday,
@@ -115,6 +120,164 @@ test('the chronotype rules are tried in order: lighthouse, night owl, early bird
   day[15] = 40;
   assert.equal(chronotype(day).id, 'sunbeam');
   assert.equal(chronotype(flat(0)).id, 'sunbeam');
+});
+
+// A day of hours, midnight first, with `set` overriding some of them.
+const day = (base, set = {}) =>
+  Array.from({ length: 24 }, (_, hour) => set[hour] ?? base);
+const sum = (values) => values.reduce((total, value) => total + value, 0);
+
+test('a lighthouse is no hour under 60% of the mean, exactly at it included', () => {
+  // 240 in all, so 60% of the mean is 6; the 14 at 3pm keeps every later rule away.
+  const even = day(10, { 12: 6, 15: 14 });
+  assert.equal(sum(even), 240);
+  assert.equal(chronotype(even).id, 'lighthouse');
+  const under = day(10, { 12: 5, 15: 15 });
+  assert.equal(sum(under), 240);
+  assert.equal(chronotype(under).id, 'sunbeam');
+});
+
+test('the 3am philosopher peaks at 1, 2 or 3am, and comes before the night owl', () => {
+  for (const peak of [1, 2, 3])
+    assert.equal(chronotype(day(2, { [peak]: 40 })).id, 'philosopher');
+  assert.equal(chronotype(day(2, { 0: 40 })).id, 'night-owl');
+  assert.equal(chronotype(day(2, { 4: 40 })).id, 'night-owl');
+  // A lighthouse whose busiest hour is 2am stays a lighthouse.
+  assert.equal(chronotype(day(10, { 2: 12 })).id, 'lighthouse');
+});
+
+test('a night owl needs more than a quarter of messages before 6am', () => {
+  const quarter = day(10, { 12: 0, 15: 20 });
+  assert.equal(sum(quarter.slice(0, 6)) * 4, sum(quarter));
+  assert.equal(chronotype(quarter).id, 'sunbeam');
+  assert.equal(chronotype(day(10, { 4: 11, 12: 0, 15: 20 })).id, 'night-owl');
+});
+
+const dates = (count, step = 1, from = '2026-10-01') =>
+  Array.from({ length: count }, (_, at) =>
+    new Date(Date.parse(`${from}T00:00:00Z`) + at * step * 86_400_000)
+      .toISOString()
+      .slice(0, 10),
+  );
+function rhythmic({ active = 20, punchcard, turns, days } = {}) {
+  const listed = days ?? dates(turns?.length ?? active, 2);
+  return report(
+    { active_days: active },
+    {
+      punchcard: punchcard ?? Array.from({ length: 7 }, () => day(1)),
+      days: listed.map((date, at) => ({
+        date,
+        turns: turns?.[at] ?? 5,
+        typed_messages: 1,
+      })),
+    },
+  );
+}
+const weekdays = (weekday, weekend) => [
+  ...Array.from({ length: 5 }, () => day(0, { 9: weekday })),
+  day(0, { 9: weekend }),
+  day(0, { 9: weekend }),
+];
+
+test('no rhythm under 14 active days, and one at 14', () => {
+  const warrior = weekdays(12, 30);
+  assert.equal(rhythm(rhythmic({ active: 13, punchcard: warrior })), null);
+  assert.equal(
+    rhythm(rhythmic({ active: 14, punchcard: warrior })).id,
+    'weekend-warrior',
+  );
+});
+
+test('a weekend warrior types at least 40% on saturday and sunday', () => {
+  // 60 on weekdays and 40 at the weekend: exactly 40%.
+  assert.equal(
+    rhythm(rhythmic({ punchcard: weekdays(12, 20) })).id,
+    'weekend-warrior',
+  );
+  // 61 and 39: under, and the evenly spread days make no other rhythm.
+  const under = weekdays(12, 20);
+  under[0][9] = 13;
+  under[6][9] = 19;
+  assert.deepEqual(
+    [sum(under.slice(0, 5).map(sum)), sum(under.slice(5).map(sum))],
+    [61, 39],
+  );
+  assert.equal(rhythm(rhythmic({ punchcard: under })), null);
+});
+
+test('a sprinter holds 40% of turns in the busiest tenth of active days', () => {
+  // 20 days: the busiest two hold 80 of 200.
+  const sprint = [40, 40, ...Array(12).fill(7), ...Array(6).fill(6)];
+  assert.equal(sum(sprint), 200);
+  assert.equal(rhythm(rhythmic({ turns: sprint })).id, 'sprinter');
+  // 79 of 199 is just under.
+  const short = [40, 39, ...Array(12).fill(7), ...Array(6).fill(6)];
+  assert.equal(rhythm(rhythmic({ turns: short })), null);
+  // At least one day, however few there are.
+  assert.equal(rhythm(rhythmic({ turns: [9, 1, 1, 1, 1] })).id, 'sprinter');
+});
+
+test('a steady stream is active on 75% of the days from first to last', () => {
+  // 15 active days across a span of 20, then of 21.
+  const span = (length) => [...dates(14), dates(length).at(-1)];
+  assert.equal(
+    rhythm(rhythmic({ active: 15, days: span(20) })).id,
+    'steady-stream',
+  );
+  assert.equal(rhythm(rhythmic({ active: 15, days: span(21) })), null);
+});
+
+test('a conductor has at least one subagent for every session of their own', () => {
+  const ratio = (sessions, subagents) =>
+    conductor(report({ sessions, subagents }))?.id ?? null;
+  assert.equal(ratio(10, 5), 'conductor');
+  assert.equal(ratio(9, 4), null);
+  assert.equal(ratio(0, 0), null);
+  assert.equal(ratio(1, 1), 'conductor');
+});
+
+test('ana’s 2026 is a lighthouse, a steady stream and a conductor', async () => {
+  const real = JSON.parse(
+    await readFile(new URL('./stats-2026.json', import.meta.url), 'utf8'),
+  );
+  const year = report(real.totals, {
+    hours: real.hours,
+    punchcard: real.punchcard,
+    days: real.days,
+  });
+  assert.equal(chronotype(year.hours).id, 'lighthouse');
+  assert.deepEqual(
+    badges(year).map((badge) => badge.id),
+    ['steady-stream', 'conductor'],
+  );
+});
+
+test('the share picture and its words carry the year, the figures and the badges', () => {
+  const summary = shareSummary(
+    wrapped({
+      report: report({ sessions: 10, subagents: 6 }),
+      kaomoji: {
+        total: 9,
+        distinct: 2,
+        top: [{ kaomoji: '(˶ᵔ ᵕ ᵔ˶)', count: 7 }],
+      },
+    }),
+  );
+  assert.deepEqual(
+    summary.figures.map((entry) => entry.label),
+    ['messages typed', 'tokens written', 'longest streak', 'model of the year'],
+  );
+  assert.deepEqual(
+    summary.badges.map((badge) => badge.id),
+    ['conductor'],
+  );
+  assert.match(summary.alt, /also the conductor/);
+  const text = shareText(summary);
+  assert.match(text, /^my 2026 with albedo ✧\n/);
+  assert.match(text, /the lighthouse · the conductor/);
+  assert.match(text, /kaomoji of the year: \(˶ᵔ ᵕ ᵔ˶\)/);
+  assert.match(text, /@albedo\.sh$/);
+  assert.equal(shareSummary(wrapped({ report: null })), null);
 });
 
 test('days, hours, paths and sizes are written the way the cards say them', () => {

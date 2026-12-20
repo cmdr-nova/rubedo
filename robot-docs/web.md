@@ -1983,6 +1983,21 @@ daemon returns facts only. The cards' words, jokes and kaomoji live in
 is zero. The story ends on the finale and a last card asking about a mascot, and
 both keep a way to the stats.
 
+`recap.ts` also names the year, by the same rules as the terminal:
+
+- One chronotype from the hours typed in, first match wins: the lighthouse, the
+  3am philosopher, the night owl, the early bird, the sunbeam.
+- At most one rhythm badge, only over 14 active days: the weekend warrior, the
+  sprinter or the steady stream.
+- The conductor badge, for at least one subagent per session the person started.
+
+The chronotype card, the finale, the share picture and the stats page show them.
+The finale and the mascot card offer a screenshot: a
+[share card](../web/src/lib/ui/parts/ShareCard.svelte), 1200 by 675 and drawn on
+a canvas in the page's own colours by
+[`share-card.ts`](../web/src/lib/ui/share-card.ts), which saves as a PNG and
+copies with its words where the browser allows. Nothing leaves the browser.
+
 [`wrapped.svelte.ts`](../web/src/lib/stats/wrapped.svelte.ts) owns when it
 opens:
 

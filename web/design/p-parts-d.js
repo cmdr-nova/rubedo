@@ -11,6 +11,8 @@ import PunchcardDemo from './live/PunchcardDemo.svelte';
 import PunchcardDemoSource from './live/PunchcardDemo.svelte?raw';
 import StatTileDemo from './live/StatTileDemo.svelte';
 import StatTileDemoSource from './live/StatTileDemo.svelte?raw';
+import ShareCardDemo from './live/ShareCardDemo.svelte';
+import ShareCardDemoSource from './live/ShareCardDemo.svelte?raw';
 import StoryDemo from './live/StoryDemo.svelte';
 import StoryDemoSource from './live/StoryDemo.svelte?raw';
 
@@ -168,5 +170,28 @@ export default [
     tokens: ['--type-display', '--surface', '--accent', '--face'],
     live: { demo: StoryDemo },
     code: [['StoryDemo.svelte', StoryDemoSource]],
+  },
+  {
+    group: S,
+    id: 'share-card',
+    title: 'share card',
+    lede: 'a picture to post, 1200 by 675: a few figures in the page’s own colours, drawn in the browser, saved as a png or copied.',
+    demo: live('demo'),
+    do: [
+      'put four figures on it at most, and the one thing worth bragging about big',
+      'copy words beside the picture, so a paste into a text field still says it',
+    ],
+    dont: [
+      'load a font or picture from the network for it; it must work offline',
+    ],
+    keys: [['Tab', 'reaches save and copy']],
+    a11y: [
+      'the preview is an image named by <code>label</code>, which says every figure on it',
+      'save and copy say what happened once, politely',
+      'copy shows only where the browser has a clipboard; it falls back to the words when pictures cannot go on it',
+    ],
+    tokens: ['--surface', '--raised', '--accent', '--accent-soft', '--you'],
+    live: { demo: ShareCardDemo },
+    code: [['ShareCardDemo.svelte', ShareCardDemoSource]],
   },
 ];

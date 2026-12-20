@@ -6,6 +6,9 @@
     chronotype,
     figure,
     homePath,
+    shareSpec,
+    shareSummary,
+    shareText,
     shortText,
     wrappedCards,
     type Card,
@@ -15,6 +18,8 @@
   import BarList from '../ui/parts/BarList.svelte';
   import Button from '../ui/parts/Button.svelte';
   import Confetti from '../ui/parts/Confetti.svelte';
+  import Dialog from '../ui/parts/Dialog.svelte';
+  import ShareCard from '../ui/parts/ShareCard.svelte';
   import CountUp from '../ui/parts/CountUp.svelte';
   import Punchcard from '../ui/parts/Punchcard.svelte';
   import StatTile from '../ui/parts/StatTile.svelte';
@@ -46,6 +51,7 @@
   let paused = $state(false);
   let burst = $state(0);
   let marked = false;
+  let sharing = $state(false);
 
   async function read(signal?: AbortSignal) {
     try {
@@ -69,6 +75,7 @@
 
   const cards = $derived(wrapped ? wrappedCards(wrapped) : []);
   const report = $derived(wrapped?.report ?? null);
+  const summary = $derived(wrapped ? shareSummary(wrapped) : null);
 
   function shown(at: number) {
     if (!marked) {
@@ -128,6 +135,9 @@
       onclick={onstats}
     >
       see all stats
+    </Button>
+    <Button icon="image" onclick={() => ((sharing = true), (paused = true))}>
+      screenshot
     </Button>
     <Button icon="repeat" onclick={replay}>replay</Button>
   </div>
@@ -262,6 +272,33 @@
       {/snippet}
     </Story>
     <Confetti {burst} />
+    {#if sharing && summary}
+      <Dialog
+        width="720px"
+        dismissible
+        oncancel={() => (sharing = false)}
+        aria-labelledby="wrapped-share-title"
+      >
+        {#snippet header()}
+          <h2 id="wrapped-share-title">your {year}, in one picture</h2>
+          <p>
+            made right here in the browser, ready for bluesky. nothing is sent
+            anywhere.
+          </p>
+        {/snippet}
+        <ShareCard
+          spec={shareSpec(summary)}
+          label={summary.alt}
+          filename="albedo-wrapped-{year}.png"
+          text={shareText(summary)}
+        />
+        {#snippet footer()}
+          <Button variant="ghost" onclick={() => (sharing = false)}>
+            close
+          </Button>
+        {/snippet}
+      </Dialog>
+    {/if}
   {:else if failure || wrapped?.status === 'failed'}
     <div class="waiting" role="alert">
       <p class="face" aria-hidden="true">(｡•︿•｡)</p>
