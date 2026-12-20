@@ -92,9 +92,6 @@
   });
   const type = $derived(report ? chronotype(report.hours) : null);
   const peak = $derived(report ? peakHour(report.hours) : null);
-  const calls = $derived(
-    report?.models.reduce((sum, model) => sum + model.calls, 0) ?? 0,
-  );
   const others = $derived(
     report?.tools.filter((tool) => tool.name !== 'python') ?? [],
   );
@@ -247,7 +244,7 @@
               label: model.model,
               value: model.calls,
               text: model.calls.toLocaleString(),
-              note: `${sharePercent(model.calls, calls) ?? 0}% · ${countText(model.output_tokens)} tokens written`,
+              note: `${sharePercent(model.calls, totals.provider_calls) ?? 0}% · ${countText(model.output_tokens)} tokens written`,
             }))}
           />
         </section>

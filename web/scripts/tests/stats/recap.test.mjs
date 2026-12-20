@@ -221,6 +221,23 @@ test('the jokes are made of the numbers', () => {
   assert.deepEqual(cache.headline, { count: 90, style: 'percent' });
   const streak = cards.find((card) => card.id === 'streak');
   assert.match(words(streak), /what happened on november 5\?/);
+  // A model's share is of every provider call, as the terminal says it.
+  const model = cards.find((card) => card.id === 'model');
+  assert.equal(words(model), 'every single call. a loyal year.');
+  const opus = wrappedCards(
+    wrapped({
+      report: report(
+        { provider_calls: 161_712 },
+        {
+          models: [
+            { model: 'claude-opus-5-5', calls: 95_537, output_tokens: 1 },
+            { model: 'gpt-6.1-sol', calls: 12_231, output_tokens: 1 },
+          ],
+        },
+      ),
+    }),
+  ).find((card) => card.id === 'model');
+  assert.match(words(opus), /^59\.1% of every call/);
   const home = cards.find((card) => card.id === 'home');
   assert.match(words(home), /very meta/);
   // Every card wears a kaomoji, and every word is lowercase.

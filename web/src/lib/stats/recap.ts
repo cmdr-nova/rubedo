@@ -314,21 +314,21 @@ export function wrappedCards(state: Wrapped): Card[] {
 
   const top = report.models[0];
   if (top && top.calls > 0) {
-    const share = sharePercent(
-      top.calls,
-      sum(report.models.map((m) => m.calls)),
-    );
+    // Of every provider call, as the terminal says it, not of the models listed.
+    const share = sharePercent(top.calls, totals.provider_calls);
     cards.push({
       id: 'model',
       kicker: 'model of the year',
       headline: { words: top.model },
       lines: [
-        report.models.length > 1
-          ? [
+        share === null || share >= 100
+          ? ['every single call. a loyal year.']
+          : [
               { strong: `${share}%` },
-              ' of every call went its way. the runners up:',
-            ]
-          : ['every single call. a loyal year.'],
+              report.models.length > 1
+                ? ' of every call went its way. the runners up:'
+                : ' of every call went its way.',
+            ],
       ],
       kaomoji: '(˘▾˘)~♪',
       tone: ['accent', 'subagent'],
