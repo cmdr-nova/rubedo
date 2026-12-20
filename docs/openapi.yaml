@@ -2151,13 +2151,13 @@ paths:
       tags:
         - usage
       description:
-        'Facts only: clients write their own words around them. Counts come
-        from hourly aggregates kept by insert triggers and from the session
-        rows, so a read costs the same however long the history is; nothing
-        here scans transcript payloads. Typed messages are the person''s own
-        messages in sessions without a parent: scheduled prompts, letters,
-        notes and agent tasks are not counted. Hours and days follow
-        `utc_offset_minutes`. Requires capability `stats: 1`.'
+        "Facts only: clients write their own words around them. Counts come from
+        hourly aggregates kept by insert triggers and from the session rows, so
+        a read costs the same however long the history is; nothing here scans
+        transcript payloads. Typed messages are the person's own messages in
+        sessions without a parent: scheduled prompts, letters, notes and agent
+        tasks are not counted. Hours and days follow `utc_offset_minutes`.
+        Requires capability `stats: 1`."
       parameters:
         - name: year
           in: query
@@ -2208,15 +2208,15 @@ paths:
       tags:
         - usage
       description:
-        'The report is a stored snapshot that a background job computes,
-        because the kaomoji count reads every assistant message of the year.
-        The first read of a year, or a read whose snapshot is more than a day
-        old or was made for another `utc_offset_minutes`, starts that job and
-        answers with the old snapshot or `status: computing`. A client polls
-        until `status` is `ready`. A year is `available` from 1 December of
-        that year in the client''s clock, once it has at least 14 active days;
-        a client shows it unprompted only when it is available and not `seen`.
-        Requires capability `stats: 1`.'
+        "The report is a stored snapshot that a background job computes, because
+        the kaomoji count reads every assistant message of the year. The first
+        read of a year, or a read whose snapshot is more than a day old or was
+        made for another `utc_offset_minutes`, starts that job and answers with
+        the old snapshot or `status: computing`. A client polls until `status`
+        is `ready`. A year is `available` from 1 December of that year in the
+        client's clock, once it has at least 14 active days; a client shows it
+        unprompted only when it is available and not `seen`. Requires capability
+        `stats: 1`."
       parameters:
         - name: year
           in: query
@@ -14668,7 +14668,30 @@ components:
           type: integer
           minimum: 0
           description: Reasoning tokens where the provider reports them.
-      required: [sessions, typed_messages, turns_completed, turns_failed, turns_interrupted, turns_abandoned, stops, cells, tool_calls, subagents, subagent_parents, max_agent_depth, thought_ms, active_days, longest_streak_days, provider_calls, provider_errors, input_tokens, cached_input_tokens, output_tokens, reasoning_tokens]
+      required:
+        [
+          sessions,
+          typed_messages,
+          turns_completed,
+          turns_failed,
+          turns_interrupted,
+          turns_abandoned,
+          stops,
+          cells,
+          tool_calls,
+          subagents,
+          subagent_parents,
+          max_agent_depth,
+          thought_ms,
+          active_days,
+          longest_streak_days,
+          provider_calls,
+          provider_errors,
+          input_tokens,
+          cached_input_tokens,
+          output_tokens,
+          reasoning_tokens,
+        ]
       additionalProperties: false
     StatsDay:
       type: object
@@ -14759,7 +14782,8 @@ components:
     StatsExtensionFact:
       type: object
       description:
-        A count an extension reports for the window through its stats contribution.
+        A count an extension reports for the window through its stats
+        contribution.
       properties:
         extension:
           type: string
@@ -14817,7 +14841,8 @@ components:
           type: array
           minItems: 24
           maxItems: 24
-          description: Typed messages by the client's hour of day, midnight first.
+          description:
+            Typed messages by the client's hour of day, midnight first.
           items:
             type: integer
             minimum: 0
@@ -14856,7 +14881,8 @@ components:
         longest_sessions:
           type: array
           maxItems: 5
-          description: Sessions created in the window with the most transcript rows.
+          description:
+            Sessions created in the window with the most transcript rows.
           items:
             $ref: '#/components/schemas/StatsSession'
         extension_facts:
@@ -14864,7 +14890,24 @@ components:
           maxItems: 50
           items:
             $ref: '#/components/schemas/StatsExtensionFact'
-      required: [generated_at, utc_offset_minutes, year, first_activity_at, totals, longest_streak, busiest_day, days, hours, punchcard, models, workspaces, tools, longest_sessions, extension_facts]
+      required:
+        [
+          generated_at,
+          utc_offset_minutes,
+          year,
+          first_activity_at,
+          totals,
+          longest_streak,
+          busiest_day,
+          days,
+          hours,
+          punchcard,
+          models,
+          workspaces,
+          tools,
+          longest_sessions,
+          extension_facts,
+        ]
       additionalProperties: false
     WrappedKaomoji:
       type: object
@@ -14911,8 +14954,8 @@ components:
         available:
           type: boolean
           description:
-            'Whether the year may be offered unprompted: from 1 December of it
-            in the client''s clock, with at least 14 active days.'
+            "Whether the year may be offered unprompted: from 1 December of it
+            in the client's clock, with at least 14 active days."
         seen:
           type: boolean
         seen_at:
@@ -14935,7 +14978,18 @@ components:
           anyOf:
             - $ref: '#/components/schemas/SafeReason'
             - type: 'null'
-      required: [year, status, available, seen, seen_at, computed_at, report, kaomoji, failure]
+      required:
+        [
+          year,
+          status,
+          available,
+          seen,
+          seen_at,
+          computed_at,
+          report,
+          kaomoji,
+          failure,
+        ]
       additionalProperties: false
     StorageSession:
       type: object
