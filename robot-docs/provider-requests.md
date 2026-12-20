@@ -330,7 +330,7 @@ uncompressed so payloads do not buffer together in memory. The client does not
 check for a `content-encoding` the caller set, so each wire leaves such a body
 plain itself.
 
-Only routes known to accept a coding use it:
+Without an opt-in, only these routes use a coding:
 
 | Route                                                                                                                                     | Coding | Evidence                                                                                                                                                                             |
 | ----------------------------------------------------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -344,6 +344,14 @@ token count, and custom bases. A server that compresses its answers or
 advertises `Accept-Encoding` has not shown that it decodes request bodies, so
 neither counts as evidence. A profile whose `headers` set `content-encoding`
 sends the OpenAI and Fireworks routes a plain body under that header.
+
+An OpenAI-compatible or Anthropic API profile can opt a base URL in with
+`requestEncodings` (see the
+[OpenAI-compatible provider's settings](../extensions/openai/README.md#profile-settings)).
+Only model requests to that exact base are coded. A rotation to another key
+account's endpoint and every token count send plain bodies. Albedo's proxy
+accepts `gzip` and `zstd` request bodies at its front and on its relay routes
+(see the [proxy README](../extensions/proxy/README.md)).
 
 The coordinator owns the attempt processes, their cleanup, socket handoff, and
 connection selection policy. Each attempt dials, upgrades to TLS, and checks an

@@ -8,6 +8,7 @@ import albedo_model as types
 import albedo_models_dev as models
 import albedo_openai
 import albedo_openai/headers
+import albedo_openai/request_coding
 import albedo_sdk/anthropic_files as files
 import albedo_sdk/extension
 import albedo_sdk/key_accounts
@@ -125,6 +126,7 @@ fn resolve(
   use header_templates <- result.try(
     headers.validate(config.headers, ["anthropic-version", "anthropic-beta"]),
   )
+  use codings <- result.try(request_coding.parse(config.request_encodings))
   let store = case config.images.upload {
     True -> Some(files.Store(context.home, "anthropic-api"))
     False -> None
@@ -143,6 +145,7 @@ fn resolve(
       context.keys,
       store,
       profile_headers,
+      codings,
     )
   use connection <- result.map(pool.current())
   let upstream = key_accounts.upstream(pool, connection, explain)
@@ -178,6 +181,7 @@ fn pool(
   keys: KeyEnvironment,
   store: Option(files.Store),
   profile_headers: fn() -> List(#(String, String)),
+  codings: request_coding.Codings,
 ) -> rotation.Pool(key_accounts.Connection) {
   let account_profile =
     key_accounts.Profile(home, "anthropic-api", profile, keys)
@@ -203,7 +207,8 @@ fn pool(
       Ok(albedo_openai.client(types.ChatCompletions, endpoint, key))
     },
     fn(client, request, on_event) {
-      wire.stream(store, client, request, profile_headers(), on_event)
+      let coding = request_coding.lookup(codings, client.base_url)
+      wire.stream(store, client, request, profile_headers(), coding, on_event)
     },
   )
 }
@@ -218,10 +223,14 @@ fn explain(error: types.Error) -> Option(String) {
   }
 }
 
-/// A profile's settings: how it sends pictures, and any extra HTTP headers it
-/// adds to each request.
+/// A profile's settings: pictures, extra HTTP headers, and the body coding for
+/// each base URL (`requestEncodings`).
 pub type Config {
-  Config(images: Images, headers: dict.Dict(String, String))
+  Config(
+    images: Images,
+    headers: dict.Dict(String, String),
+    request_encodings: dict.Dict(String, String),
+  )
 }
 
 /// How a profile sends pictures: the longest edge it sends, and whether it
@@ -244,9 +253,15 @@ pub fn config_decoder() -> decode.Decoder(Config) {
     None,
     decode.optional(decode.dict(decode.string, decode.string)),
   )
+  use request_encodings <- decode.optional_field(
+    "requestEncodings",
+    None,
+    decode.optional(decode.dict(decode.string, decode.string)),
+  )
   decode.success(Config(
     images: Images(option.unwrap(edge, types.anthropic_images.max_edge), upload),
     headers: option.unwrap(extra_headers, dict.new()),
+    request_encodings: option.unwrap(request_encodings, dict.new()),
   ))
 }
 

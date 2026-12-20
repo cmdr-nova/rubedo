@@ -3,7 +3,9 @@ import albedo_http/body as request_body
 import albedo_model as types
 import albedo_openai
 import albedo_openai/request as wire
+import albedo_openai/request_coding
 import gleam/bit_array
+import gleam/dict
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
@@ -20,7 +22,11 @@ pub fn a_gzipped_body_decodes_to_the_plain_request_with_its_tool_calls_test() ->
   let request = tool_request()
   let assert Ok(plain) = wire.encode(types.Responses, request)
   let client = albedo_openai.client(types.Responses, fireworks, "")
-  let assert Ok(body) = extension.encoder(client, [])(types.Responses, request)
+  let assert Ok(body) =
+    extension.encoder(client, [], request_coding.none())(
+      types.Responses,
+      request,
+    )
   let assert #(Some("gzip"), sent) = request_body.encode(body)
   let assert Ok(sent) = request_body.materialize(sent)
   assert gunzip(sent) == bit_array.from_string(string_tree.to_string(plain))
@@ -54,10 +60,41 @@ pub fn a_profile_content_encoding_keeps_its_own_body_test() -> Nil {
   assert coding(types.Responses, base, [#(name, "identity")]) == None
 }
 
+pub fn a_base_url_opted_in_gets_its_coding_on_either_protocol_test() -> Nil {
+  let proxy = "http://127.0.0.1:8080/v1"
+  use protocol <- list.each([types.Responses, types.ChatCompletions])
+  assert opted(protocol, proxy, [#(proxy, "zstd")], []) == Some("zstd")
+  assert opted(protocol, proxy, [#(proxy <> "/", "gzip")], []) == Some("gzip")
+  assert opted(protocol, "http://127.0.0.1:8081/v1", [#(proxy, "zstd")], [])
+    == None
+}
+
+pub fn an_opted_in_coding_replaces_the_known_one_test() -> Nil {
+  assert opted(types.Responses, fireworks, [#(fireworks, "zstd")], [])
+    == Some("zstd")
+}
+
+pub fn a_profile_content_encoding_wins_over_an_opted_in_coding_test() -> Nil {
+  let proxy = "http://127.0.0.1:8080/v1"
+  assert opted(types.ChatCompletions, proxy, [#(proxy, "zstd")], [
+      #("Content-Encoding", "identity"),
+    ])
+    == None
+}
+
 pub fn openai_responses_keep_zstd_test() -> Nil {
   assert coding(types.Responses, "https://api.openai.com/v1", [])
     == Some("zstd")
   assert coding(types.ChatCompletions, "https://api.openai.com/v1", []) == None
+}
+
+pub fn config_decoder_reads_request_encodings_test() -> Nil {
+  let raw = "{\"requestEncodings\":{\"http://127.0.0.1:8080/v1\":\"zstd\"}}"
+  let assert Ok(config) = json.parse(raw, extension.config_decoder())
+  assert config.request_encodings
+    == dict.from_list([#("http://127.0.0.1:8080/v1", "zstd")])
+  let assert Ok(missing) = json.parse("{}", extension.config_decoder())
+  assert missing.request_encodings == dict.new()
 }
 
 fn coding(
@@ -65,9 +102,20 @@ fn coding(
   base_url: String,
   custom: List(#(String, String)),
 ) -> option.Option(String) {
+  opted(protocol, base_url, [], custom)
+}
+
+fn opted(
+  protocol: types.Protocol,
+  base_url: String,
+  saved: List(#(String, String)),
+  custom: List(#(String, String)),
+) -> option.Option(String) {
+  let assert Ok(codings) = request_coding.parse(dict.from_list(saved))
   let client = albedo_openai.client(protocol, base_url, "")
   let request = albedo_openai.request("m", [types.User("hi")])
-  let assert Ok(body) = extension.encoder(client, custom)(protocol, request)
+  let assert Ok(body) =
+    extension.encoder(client, custom, codings)(protocol, request)
   request_body.encode(body).0
 }
 

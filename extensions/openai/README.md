@@ -39,6 +39,17 @@ In `config.json`, an `"openai"` profile accepts:
   non-printable and non-ASCII characters (including CR, LF, and control
   characters) are stripped from substituted values and any header left empty is
   omitted.
+- `requestEncodings`: optional map from a base URL to `zstd` or `gzip`, shared
+  with the [Anthropic API extension](../anthropic_api/README.md) through
+  [`albedo_openai/request_coding`](../../packages/albedo_openai/src/albedo_openai/request_coding.gleam).
+  Model requests to that exact base URL, trailing slashes aside, go out with
+  that coding on either protocol. Each key account's own endpoint is looked up,
+  which codes a rotation only for the bases listed. Token counts stay plain. A
+  `content-encoding` in `headers` sends a plain body, and an entry replaces the
+  coding a [known endpoint](../../robot-docs/provider-requests.md#transport)
+  gets. Two keys naming one base, or another coding, refuse the profile. Set an
+  entry only for a server you know decodes that coding. Albedo's own
+  [proxy](../proxy/README.md) takes `gzip` and `zstd`.
 
 For example, to tell a gateway which session each request belongs to:
 

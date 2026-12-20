@@ -9,6 +9,7 @@ import albedo_model as types
 import albedo_model/cost
 import albedo_openai
 import albedo_openai/catalog
+import albedo_openai/request_coding.{type Coding}
 import albedo_sdk/anthropic_files as files
 import albedo_sdk/network_context
 import albedo_sdk/profiles as configuration
@@ -45,12 +46,15 @@ fn list_controls(value: String) -> Bool {
 /// Sends `request`. With a `store`, its pictures go up through the
 /// gateway's Files API once and by file id after; a refusal that names a
 /// file id purges the cache, so the next request sends them inline.
-/// `profile_headers` is the profile's own headers for this request.
+/// `profile_headers` are the profile's own headers for this request. A
+/// content-encoding among them overrides `coding`, the body coding chosen for
+/// this base URL.
 pub fn stream(
   store: Option(files.Store),
   client: albedo_openai.Client,
   request: types.Request,
   profile_headers: List(#(String, String)),
+  coding: Option(Coding),
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
   let uploaded = case store {
@@ -72,6 +76,7 @@ pub fn stream(
     types.Request(..request, options:),
     uploaded,
     profile_headers,
+    coding,
   ))
   let exchange = case store {
     Some(store) ->
@@ -125,6 +130,7 @@ fn encode(
   request: types.Request,
   uploaded: messages.Uploaded,
   profile_headers: List(#(String, String)),
+  coding: Option(Coding),
 ) -> Result(#(Option(types.Thread), albedo_openai.Exchange), types.Error) {
   use _ <- result.try(albedo_openai.validate_client(client))
   use <- bool.guard(
@@ -144,6 +150,10 @@ fn encode(
     |> list.append(fields)
     |> json.object
     |> json.to_string_tree
+  let body = case coding, request_coding.sets_encoding(profile_headers) {
+    Some(coding), False -> request_coding.encode(coding, body)
+    _, _ -> body
+  }
   Ok(#(
     mode,
     albedo_openai.Exchange(

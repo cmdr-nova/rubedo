@@ -38,7 +38,8 @@ const config =
   "{\"active\": \"a\", \"unrelated\": {\"kept\": true}, \"providers\": {
     \"a\": {\"extension\": \"openai\", \"model\": \"m\",
       \"baseUrl\": \"http://127.0.0.1:1/v1\", \"protocol\": \"chat_completions\",
-      \"accountId\": \"k1\"},
+      \"accountId\": \"k1\", \"requestEncodings\": {
+        \"http://127.0.0.1:1/v1\": \"zstd\"}},
     \"b\": {\"extension\": \"bedrock\", \"model\": \"f\",
       \"protocol\": \"chat_completions\", \"apiKey\": \"legacy-key\"}}}"
 
@@ -359,8 +360,8 @@ fn check_other_groups(
 }
 
 /// What no candidate touches survives every accepted patch: profile a's
-/// endpoint and account, the key account it uses, and the sections of
-/// extensions.json besides the caps.
+/// endpoint, account and request codings, the key account it uses, and the
+/// sections of extensions.json besides the caps.
 fn survivors(home: String, described: String) -> Nil {
   assert field(
       home,
@@ -378,6 +379,14 @@ fn survivors(home: String, described: String) -> Nil {
     )
     == Ok("k1")
     as { "profile a lost its account: " <> described }
+  assert field(
+      home,
+      "config.json",
+      ["providers", "a", "requestEncodings"],
+      decode.dict(decode.string, decode.string),
+    )
+    == Ok(dict.from_list([#("http://127.0.0.1:1/v1", "zstd")]))
+    as { "profile a lost its request codings: " <> described }
   assert field(
       home,
       "creds.json",

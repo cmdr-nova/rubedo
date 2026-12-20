@@ -60,7 +60,7 @@ pub fn uploaded_pictures_go_by_file_id_test() -> Nil {
       types.defaults,
     )
   let assert Ok(_) =
-    wire.stream(store, client, request, [], fn(_) { types.Continue })
+    wire.stream(store, client, request, [], None, fn(_) { types.Continue })
   let assert Ok(#("/v1/files", upload)) = process.receive(seen, 10_000)
   assert string.contains(upload, "filename=\"image.png\"")
   let assert Ok(#("/v1/messages", first)) = process.receive(seen, 10_000)
@@ -68,12 +68,12 @@ pub fn uploaded_pictures_go_by_file_id_test() -> Nil {
   assert !string.contains(first, png)
   // The next request reuses the upload.
   let assert Ok(_) =
-    wire.stream(store, client, request, [], fn(_) { types.Continue })
+    wire.stream(store, client, request, [], None, fn(_) { types.Continue })
   let assert Ok(#("/v1/messages", second)) = process.receive(seen, 10_000)
   assert string.contains(second, "\"file_id\":\"file_gw\"")
   // Without the setting the picture goes inline and nothing is uploaded.
   let assert Ok(_) =
-    wire.stream(None, client, request, [], fn(_) { types.Continue })
+    wire.stream(None, client, request, [], None, fn(_) { types.Continue })
   let assert Ok(#("/v1/messages", inline)) = process.receive(seen, 10_000)
   assert string.contains(inline, png)
   Nil
@@ -99,7 +99,7 @@ fn check_thread_replay(status: Int, refusal: String) -> Nil {
   let events = process.new_subject()
   let request = thread_request()
   let assert Ok(turn) =
-    wire.stream(None, client, request, [], fn(event) {
+    wire.stream(None, client, request, [], None, fn(event) {
       process.send(events, event)
       types.Continue
     })
@@ -169,10 +169,17 @@ fn check_unthreaded_replay(
   let request = thread_request()
   let options = types.Options(..request.options, thread: Some(mode))
   let assert Ok(turn) =
-    wire.stream(None, client, types.Request(..request, options:), [], fn(event) {
-      process.send(events, event)
-      types.Continue
-    })
+    wire.stream(
+      None,
+      client,
+      types.Request(..request, options:),
+      [],
+      None,
+      fn(event) {
+        process.send(events, event)
+        types.Continue
+      },
+    )
   // The plain reply still has an id, but no thread holds it.
   assert turn.response_id == Some("msg_1")
   assert turn.thread == None
@@ -219,9 +226,14 @@ fn check_unthreaded_replay(
   assert thread == Some(types.StartThread)
   let options = types.Options(..request.options, thread:)
   let assert Ok(turn) =
-    wire.stream(None, client, types.Request(..request, options:), [], fn(_) {
-      types.Continue
-    })
+    wire.stream(
+      None,
+      client,
+      types.Request(..request, options:),
+      [],
+      None,
+      fn(_) { types.Continue },
+    )
   assert turn.thread == Some("msg_1")
   let assert Ok(again) = process.receive(seen, 0)
   assert process.receive(seen, 0) == Error(Nil)
@@ -244,7 +256,7 @@ pub fn an_unrelated_messages_404_is_not_replayed_test() -> Nil {
   ])
   let events = process.new_subject()
   let assert Error(types.Refused(_, Some(404), "unknown model")) =
-    wire.stream(None, client, thread_request(), [], fn(event) {
+    wire.stream(None, client, thread_request(), [], None, fn(event) {
       process.send(events, event)
       types.Continue
     })

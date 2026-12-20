@@ -60,6 +60,14 @@ Header names may not reuse the names Albedo sets for this extension
 `{session_name}` follows renames, and on threaded Messages requests the profile
 headers go beside the generated `anthropic-beta`.
 
+`config.json` also accepts `requestEncodings`, a map from a base URL to `zstd`
+or `gzip` that works as in the
+[OpenAI-compatible provider's settings](../openai/README.md#profile-settings).
+`/messages` requests to that base go out coded, unless `headers` set a
+`content-encoding`. Token counts, Files API uploads and a request carrying a
+stored picture inline stay plain. The extension codes nothing without an entry,
+the official `https://api.anthropic.com` included.
+
 For example, to tag a gateway's usage by session:
 
 ```json

@@ -4,7 +4,6 @@ import albedo_bytes/digest
 import albedo_ext_openai/accounts
 import albedo_ext_openai/fast
 import albedo_file
-import albedo_http/body as request_body
 import albedo_model as types
 import albedo_model/cost
 import albedo_model/refusal
@@ -14,6 +13,7 @@ import albedo_openai/catalog as model_catalog
 import albedo_openai/count
 import albedo_openai/headers
 import albedo_openai/request as wire
+import albedo_openai/request_coding
 import albedo_openai/stream as reducer
 import albedo_sdk/extension
 import albedo_sdk/key_accounts
@@ -40,7 +40,11 @@ import gleam/string_tree.{type StringTree}
 import gleam/uri
 
 pub type Config {
-  Config(image_edge: Int, headers: dict.Dict(String, String))
+  Config(
+    image_edge: Int,
+    headers: dict.Dict(String, String),
+    request_encodings: dict.Dict(String, String),
+  )
 }
 
 pub fn extension() -> extension.Extension {
@@ -140,6 +144,7 @@ fn resolve(
     use extra_headers <- result.try(
       headers.validate(config.headers, ["user-agent", "session-id"]),
     )
+    use codings <- result.try(request_coding.parse(config.request_encodings))
     let pool =
       pool_mode(
         context.home,
@@ -149,6 +154,7 @@ fn resolve(
         context.fast,
         context.keys,
         extra_headers,
+        codings,
         fn() { lookup_session_name(context.storage, context.session) },
       )
     use connection <- result.map(pool.current())
@@ -249,6 +255,7 @@ fn fast_mode(context: extension.ModelContext) -> extension.FastMode {
       context.fast,
       context.keys,
       [],
+      request_coding.none(),
       fn() { "" },
     )
   use connection <- key_accounts.fast_mode(
@@ -272,7 +279,17 @@ pub fn pool(
   protocol: types.Protocol,
   keys: KeyEnvironment,
 ) -> rotation.Pool(key_accounts.Connection) {
-  pool_mode(home, profile, session, protocol, False, keys, [], fn() { "" })
+  pool_mode(
+    home,
+    profile,
+    session,
+    protocol,
+    False,
+    keys,
+    [],
+    request_coding.none(),
+    fn() { "" },
+  )
 }
 
 /// A compatible profile polls the feed its endpoint host names, with the key
@@ -336,6 +353,7 @@ fn pool_mode(
   fast_enabled: Bool,
   keys: KeyEnvironment,
   extra_headers: List(headers.Header),
+  codings: request_coding.Codings,
   session_name: fn() -> String,
 ) -> rotation.Pool(key_accounts.Connection) {
   let account_profile = key_accounts.Profile(home, "openai", profile, keys)
@@ -372,7 +390,7 @@ fn pool_mode(
       use exchange <- result.try(albedo_openai.encode_request(
         client,
         request,
-        encoder(client, custom),
+        encoder(client, custom, codings),
       ))
       albedo_openai.exchange(
         albedo_openai.Exchange(
@@ -421,28 +439,34 @@ fn is_ascii_alnum_code(value: Int) -> Bool {
 /// The user agent of every request this extension sends.
 const user_agent = "albedo"
 
-/// Fireworks accepts gzip but rejects the zstd bodies OpenAI accepts. A
-/// profile that sets its own content-encoding gets its body as it is.
+/// The body coding of a model request: none when profile headers set a
+/// content-encoding, else the profile's coding for this base URL, else the
+/// known endpoint's. Fireworks accepts gzip but rejects the zstd bodies OpenAI
+/// accepts.
 pub fn encoder(
   client: albedo_openai.Client,
   custom: List(#(String, String)),
+  codings: request_coding.Codings,
 ) -> fn(types.Protocol, types.Request) -> Result(StringTree, types.Error) {
-  let encoded =
-    list.any(custom, fn(header) {
-      string.lowercase(header.0) == "content-encoding"
-    })
-  case
-    client.protocol == types.Responses && !encoded,
+  let known = case
+    client.protocol,
     fast.canonical(client.base_url),
     fireworks(client.base_url)
   {
-    True, True, _ -> fn(protocol, request) {
-      wire.encode(protocol, request) |> result.map(request_body.zstd)
+    types.Responses, True, _ -> Some(request_coding.Zstd)
+    types.Responses, False, True -> Some(request_coding.Gzip)
+    _, _, _ -> None
+  }
+  let coding = case request_coding.sets_encoding(custom) {
+    True -> None
+    False -> request_coding.lookup(codings, client.base_url) |> option.or(known)
+  }
+  case coding {
+    Some(coding) -> fn(protocol, request) {
+      wire.encode(protocol, request)
+      |> result.map(request_coding.encode(coding, _))
     }
-    True, False, True -> fn(protocol, request) {
-      wire.encode(protocol, request) |> result.map(request_body.gzip)
-    }
-    _, _, _ -> wire.encode
+    None -> wire.encode
   }
 }
 
@@ -477,9 +501,15 @@ pub fn config_decoder() -> decode.Decoder(Config) {
     None,
     decode.optional(decode.dict(decode.string, decode.string)),
   )
+  use request_encodings <- decode.optional_field(
+    "requestEncodings",
+    None,
+    decode.optional(decode.dict(decode.string, decode.string)),
+  )
   decode.success(Config(
     option.unwrap(image_edge, types.max_image_edge),
     option.unwrap(extra_headers, dict.new()),
+    option.unwrap(request_encodings, dict.new()),
   ))
 }
 
