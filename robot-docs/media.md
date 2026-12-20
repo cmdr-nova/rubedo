@@ -213,7 +213,7 @@ behind a running turn can together exceed the budget.
 
 A history can still hold more than the budget after switching to a wire with a
 smaller budget, switching to a model sent larger copies or originals, or losing
-`ffmpeg`. In that state, `types.within_clip_budget` keeps a request's clips
+`ffmpeg`. In that state, `types.within_request_budget` keeps a request's clips
 newest first within the budget, replacing older ones with
 `[N clip(s) omitted: newer clips fill this request's media budget]`. While the
 history remains over budget, every new clip is refused so each request trims the
@@ -221,11 +221,24 @@ same way and its prefix stays cached. `runtime`'s wrapper applies
 `readable_input` to each message, swaps attachments for copies, then applies the
 trim.
 
-Pictures have no budget of their own, only their edge and per-image bounds. A
-body refused by a provider as too large is compacted and resent just as a prompt
-past the context window is ([compaction](compaction.md#request-preparation)).
-For example, Claude behind Vertex accepts 30 MB per request, which a session of
-screenshots passes before its context window.
+Pictures have no byte budget of their own, only their edge and per-image bounds,
+and the count in `types.ImageLimits.max_images` when the wire or the model facts
+state one (the stricter wins). The same trim, in the same pass, keeps the newest
+pictures up to that count, counting user pictures, tool result pictures and
+compaction frames alike, and newest last within one message. Each message that
+loses older pictures gets
+`[N image(s) omitted: newer images fill this request's image limit]`. A tool
+result keeps its call ID and its text, and the transcript keeps every picture,
+so a model with a larger count sees them again. Pictures are not refused on
+arrival, so once a history passes the count each new picture slides the window
+by one and breaks the cached prefix at the oldest picture. A text-only model's
+`max_images` of 0 is handled by `readable_input`'s own note instead.
+
+A body refused by a provider as too large is compacted and resent just as a
+prompt past the context window is
+([compaction](compaction.md#request-preparation)). For example, Claude behind
+Vertex accepts 30 MB per request, which a session of screenshots passes before
+its context window.
 
 ### Copies a model takes in
 
@@ -241,7 +254,9 @@ whether `types.ImageLimits.frame_rate` can request a video frame rate.
 profile's extension, the endpoint's host, and the model, dropping `maxFps` when
 the wire cannot send a rate. A model matched by no entry receives its clips
 whole and prices them by their size. Everything downstream reads the fidelity
-from `ImageLimits`.
+from `ImageLimits`. `maxImages` is looked up on its own: the first matching
+entry that states it lowers `types.ImageLimits.max_images`, and a section that
+holds only `maxImages` does not hide the fidelity of an entry below it.
 
 A `media` section names each part and leaves out what the model does not have:
 
@@ -261,6 +276,7 @@ A `media` section names each part and leaves out what the model does not have:
 - `maxFps` specifies the fastest rate a request may ask the model to sample a
   video at.
 - `tokens` specifies what a second of audio and a video frame cost.
+- `maxImages` specifies how many pictures one request may carry, at least 1.
 
 The shipped entries are:
 
@@ -269,6 +285,11 @@ The shipped entries are:
 | `gemini-2`     | `gemini-2*` models | Any audio as mono 16 kHz MP3 at 32 kbps | H.264 MP4 at the request's frame rate or 1, within 768 px, with 16 kHz sound | 32 a second, 258 a frame      |
 | `gemini`       | `gemini-*` models  | As `gemini-2`                           | As `gemini-2`                                                                | 32 a second, 66 a frame       |
 | `audio-copies` | Every other model  | WAV as mono 24 kHz MP3 at 64 kbps       | None                                                                         | None, so priced by their size |
+
+The `fireworks` entry matches the host `api.fireworks.ai` for every profile and
+model and holds only `maxImages: 120`. Fireworks' Responses API accepted 120
+pictures and refused 121 with a 400 that does not name the cause (measured
+2026-12-21).
 
 Both Gemini entries take a `maxFps` of 24, which is the bound Google Cloud's
 reference gives `videoMetadata.fps`. Their sources appear in the entries'

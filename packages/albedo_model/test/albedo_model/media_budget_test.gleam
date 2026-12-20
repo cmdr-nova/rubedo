@@ -1,6 +1,6 @@
-//// A history over its clip budget keeps the newest clips that fit, every
-//// picture, and none past the per-clip cap, each dropped clip named in a
-//// note; trimming again changes nothing. The property replays generated
+//// A history over its clip budget keeps the newest clips that fit, the
+//// newest pictures within the count, and no clip past the per-clip cap, each
+//// dropped one named in a note; trimming again changes nothing. The property replays generated
 //// histories against a newest-first greedy model; the examples fix the
 //// boundary and the cap's wording.
 
@@ -35,7 +35,7 @@ fn picture() -> types.Image {
 pub fn a_clip_past_the_wires_cap_is_left_out_test() -> Nil {
   let limits = types.ImageLimits(..types.any_images, max_clip_bytes: 20_000_000)
   let assert [types.UserImage(text, [kept])] =
-    types.within_clip_budget(
+    types.within_request_budget(
       [types.UserImage("both", [clip("a"), picture()])],
       limits,
     )
@@ -158,22 +158,25 @@ fn limits_generator() -> qcheck.Generator(types.ImageLimits) {
   use budget <- qcheck.bind(
     pick([0, 5 * mib, 13 * mib, types.request_clip_budget]),
   )
-  use cap <- qcheck.map(pick([10 * mib, types.max_clip_bytes]))
+  use cap <- qcheck.bind(pick([10 * mib, types.max_clip_bytes]))
+  use max_images <- qcheck.map(pick([None, Some(1), Some(2), Some(5)]))
   types.ImageLimits(
     ..types.any_images,
+    max_images:,
     clip_budget: budget,
     max_clip_bytes: cap,
   )
 }
 
-/// The trim worked out newest first: a picture stays, a clip past the cap
-/// goes, and a clip stays while it still fits what newer clips left.
+/// The trim worked out newest first: a picture stays while newer ones leave
+/// room in the count, a clip past the cap goes, and a clip stays while it
+/// still fits what newer clips left.
 fn model(
   inputs: List(types.Input),
   limits: types.ImageLimits,
 ) -> List(types.Input) {
   let #(_, trimmed) =
-    list.fold(list.reverse(inputs), #(0, []), fn(acc, input) {
+    list.fold(list.reverse(inputs), #(#(0, 0), []), fn(acc, input) {
       let #(spent, done) = acc
       case input {
         types.UserImage(text, images) -> {
@@ -201,27 +204,45 @@ fn model(
 
 fn trim_images(
   images: List(types.Image),
-  spent: Int,
+  spent: #(Int, Int),
   limits: types.ImageLimits,
-) -> #(Int, List(types.Image), String) {
-  let #(spent, kept, large, dropped) =
-    list.fold(list.reverse(images), #(spent, [], 0, 0), fn(acc, image) {
-      let #(spent, kept, large, dropped) = acc
+) -> #(#(Int, Int), List(types.Image), String) {
+  let #(spent, kept, large, dropped, pictures) =
+    list.fold(list.reverse(images), #(spent, [], 0, 0, 0), fn(acc, image) {
+      let #(#(bytes_spent, shown) as spent, kept, large, dropped, pictures) =
+        acc
       let #(mime_type, _, _, bytes) = types.image_meta(image)
       case mime_type {
-        "image/png" -> #(spent, [image, ..kept], large, dropped)
+        "image/png" ->
+          case limits.max_images {
+            Some(most) if shown >= most -> #(
+              spent,
+              kept,
+              large,
+              dropped,
+              pictures + 1,
+            )
+            _ -> #(
+              #(bytes_spent, shown + 1),
+              [image, ..kept],
+              large,
+              dropped,
+              pictures,
+            )
+          }
         _ ->
           case bytes > limits.max_clip_bytes {
-            True -> #(spent, kept, large + 1, dropped)
+            True -> #(spent, kept, large + 1, dropped, pictures)
             False ->
-              case spent + types.image_size(image) <= limits.clip_budget {
+              case bytes_spent + types.image_size(image) <= limits.clip_budget {
                 True -> #(
-                  spent + types.image_size(image),
+                  #(bytes_spent + types.image_size(image), shown),
                   [image, ..kept],
                   large,
                   dropped,
+                  pictures,
                 )
-                False -> #(spent, kept, large, dropped + 1)
+                False -> #(spent, kept, large, dropped + 1, pictures)
               }
           }
       }
@@ -229,17 +250,24 @@ fn trim_images(
   let note =
     note(
       large,
+      "clip(s)",
       "this model takes clips of at most "
         <> types.mebibytes(limits.max_clip_bytes),
     )
-    <> note(dropped, "newer clips fill this request's media budget")
+    <> note(dropped, "clip(s)", "newer clips fill this request's media budget")
+    <> note(
+      pictures,
+      "image(s)",
+      "newer images fill this request's image limit",
+    )
   #(spent, kept, note)
 }
 
-fn note(count: Int, why: String) -> String {
+fn note(count: Int, what: String, why: String) -> String {
   case count {
     0 -> ""
-    _ -> "\n[" <> int.to_string(count) <> " clip(s) omitted: " <> why <> "]"
+    _ ->
+      "\n[" <> int.to_string(count) <> " " <> what <> " omitted: " <> why <> "]"
   }
 }
 
@@ -256,6 +284,16 @@ fn kept_clip_bytes(inputs: List(types.Input)) -> Int {
   |> list.fold(0, fn(sum, image) { sum + types.image_size(image) })
 }
 
+fn kept_pictures(inputs: List(types.Input)) -> Int {
+  list.flat_map(inputs, fn(input) {
+    case input {
+      types.UserImage(_, images) | types.ToolOutput(_, _, images) -> images
+      _ -> []
+    }
+  })
+  |> list.count(fn(image) { types.media_kind(image) == types.Picture })
+}
+
 pub fn a_trimmed_history_keeps_the_newest_clips_that_fit_test() -> Nil {
   let cases =
     qcheck.tuple2(
@@ -264,10 +302,14 @@ pub fn a_trimmed_history_keeps_the_newest_clips_that_fit_test() -> Nil {
     )
   use #(rows, limits) <- albedo_property.run(300, cases)
   let inputs = list.index_map(rows, input)
-  let trimmed = types.within_clip_budget(inputs, limits)
+  let trimmed = types.within_request_budget(inputs, limits)
   trimmed |> should_equal(model(inputs, limits))
   { kept_clip_bytes(trimmed) <= limits.clip_budget } |> should_equal(True)
-  types.within_clip_budget(trimmed, limits) |> should_equal(trimmed)
+  case limits.max_images {
+    Some(most) -> { kept_pictures(trimmed) <= most } |> should_equal(True)
+    None -> kept_pictures(trimmed) |> should_equal(kept_pictures(inputs))
+  }
+  types.within_request_budget(trimmed, limits) |> should_equal(trimmed)
 }
 
 fn should_equal(a: a, b: a) -> Nil {

@@ -2027,11 +2027,19 @@ pub fn upstream(
       )
     False -> upstream
   }
+  let facts =
+    media_facts.lookup(
+      provider,
+      upstream.endpoint,
+      model,
+      upstream.images.frame_rate,
+    )
   let upstream =
     extension.Upstream(
       ..upstream,
       images: types.ImageLimits(
         ..upstream.images,
+        max_images: stricter(upstream.images.max_images, facts.max_images),
         media: read_media(
           info,
           upstream.images.media,
@@ -2045,12 +2053,7 @@ pub fn upstream(
           upstream.images.max_clip_bytes,
           types.max_clip_bytes,
         ),
-        fidelity: media_facts.fidelity(
-          provider,
-          upstream.endpoint,
-          model,
-          upstream.images.frame_rate,
-        ),
+        fidelity: facts.fidelity,
       ),
     )
   let upstream = case edge {
@@ -2065,6 +2068,13 @@ pub fn upstream(
       )
   }
   readable_requests(upstream, ledger(runtime))
+}
+
+fn stricter(wire: Option(Int), facts: Option(Int)) -> Option(Int) {
+  case wire, facts {
+    Some(wire), Some(facts) -> Some(int.min(wire, facts))
+    None, count | count, None -> count
+  }
 }
 
 /// a model missing from the catalog keeps its last clip types, not none.
@@ -2100,7 +2110,8 @@ fn media_read() -> memo.Memo(List(String)) {
 /// longer than a model can stay out of the catalog.
 const media_read_ms = 604_800_000
 
-/// admission keeps history within the clip budget. this trim is only a backstop.
+/// admission keeps history within the clip budget, so for clips this trim is
+/// only a backstop. it is what holds a request to the model's picture count.
 fn readable_requests(
   upstream: extension.Upstream,
   ledger: store.Store,
@@ -2111,7 +2122,7 @@ fn readable_requests(
       request.input
       |> list.map(types.readable_input(limits, _))
       |> media_copies.apply(ledger, limits, _)
-      |> types.within_clip_budget(limits)
+      |> types.within_request_budget(limits)
     types.Request(..request, input:)
   }
   extension.Upstream(

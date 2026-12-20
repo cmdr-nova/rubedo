@@ -91,6 +91,19 @@ pub fn first(
   |> option.from_result
 }
 
+/// Every one of `entries` whose match covers the request, in table order.
+pub fn matching(
+  entries: List(entry),
+  match: fn(entry) -> Match,
+  extension: String,
+  host: String,
+  model: String,
+) -> List(entry) {
+  list.filter(entries, fn(entry) {
+    matches(match(entry), extension, host, model)
+  })
+}
+
 /// A whole number above 0; `expected` says what it counts.
 pub fn positive(expected: String) -> decode.Decoder(Int) {
   decode.int

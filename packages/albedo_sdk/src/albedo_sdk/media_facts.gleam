@@ -1,54 +1,81 @@
 //// What each model takes in of a clip: the copies it is sent instead of a
 //// long clip, the fastest rate it samples a video at, and the tokens a
-//// second of audio and a video frame cost. They are the `media` section of
-//// `model_facts`, which owns the layers, merging, and matching. The wire
-//// keeps the clip types it carries and whether it can send a frame rate.
+//// second of audio and a video frame cost; and how many pictures one request
+//// may carry. They are the `media` section of `model_facts`, which owns the
+//// layers, merging, and matching. The wire keeps the clip types it carries
+//// and whether it can send a frame rate.
 
 import albedo_model as types
 import albedo_sdk/model_facts
 import gleam/dynamic/decode
 import gleam/int
-import gleam/option.{None, Some}
+import gleam/list
+import gleam/option.{type Option, None, Some}
 
 pub type Entry {
   Entry(
     id: String,
     layer: String,
     match: model_facts.Match,
-    fidelity: types.Fidelity,
+    fidelity: Option(types.Fidelity),
+    max_images: Option(Int),
   )
+}
+
+pub type Facts {
+  Facts(fidelity: types.Fidelity, max_images: Option(Int))
 }
 
 fn table() -> model_facts.Table(Entry) {
   model_facts.section("media", entry_decoder())
 }
 
-/// The fidelity of the first matching entry, without its frame-rate bound
-/// when the wire cannot send a rate. A model no entry matches is sent its
-/// clips whole and priced by their size.
-pub fn fidelity(
+/// The fidelity of the first matching entry that states one, without its
+/// frame-rate bound when the wire cannot send a rate, and the picture count
+/// of the first that states `maxImages`. An entry that states only the count
+/// leaves fidelity to the entries below it. A model no entry matches is sent
+/// its clips whole, priced by their size, and held to the wire's count.
+pub fn lookup(
   extension: String,
   endpoint: String,
   model: String,
   frame_rate: Bool,
-) -> types.Fidelity {
+) -> Facts {
   model_facts.refresh()
-  let found =
-    model_facts.first(
-      table().entries,
+  facts(table().entries, extension, endpoint, model, frame_rate)
+}
+
+pub fn facts(
+  entries: List(Entry),
+  extension: String,
+  endpoint: String,
+  model: String,
+  frame_rate: Bool,
+) -> Facts {
+  let matching =
+    model_facts.matching(
+      entries,
       fn(entry) { entry.match },
       extension,
       model_facts.host(endpoint),
       model,
     )
-  case found, frame_rate {
-    None, _ -> types.full_fidelity
-    Some(entry), True -> entry.fidelity
-    Some(entry), False -> types.Fidelity(..entry.fidelity, max_fps: None)
+  let found =
+    list.find_map(matching, fn(entry) { option.to_result(entry.fidelity, Nil) })
+  let fidelity = case found, frame_rate {
+    Error(Nil), _ -> types.full_fidelity
+    Ok(fidelity), True -> fidelity
+    Ok(fidelity), False -> types.Fidelity(..fidelity, max_fps: None)
   }
+  let max_images =
+    list.find_map(matching, fn(entry) {
+      option.to_result(entry.max_images, Nil)
+    })
+    |> option.from_result
+  Facts(fidelity:, max_images:)
 }
 
-fn entry_decoder() -> decode.Decoder(Entry) {
+pub fn entry_decoder() -> decode.Decoder(Entry) {
   use id <- decode.field("id", decode.string)
   use layer <- decode.field("layer", decode.string)
   use match <- decode.optional_field(
@@ -56,8 +83,22 @@ fn entry_decoder() -> decode.Decoder(Entry) {
     model_facts.anything,
     model_facts.match_decoder(),
   )
-  use fidelity <- decode.field("media", fidelity_decoder())
-  decode.success(Entry(id, layer, match, fidelity))
+  use #(fidelity, max_images) <- decode.field("media", media_decoder())
+  decode.success(Entry(id, layer, match, fidelity, max_images))
+}
+
+/// a section holding only `maxImages` states no fidelity.
+fn media_decoder() -> decode.Decoder(#(Option(types.Fidelity), Option(Int))) {
+  use fidelity <- decode.then(fidelity_decoder())
+  use max_images <- decode.optional_field(
+    "maxImages",
+    None,
+    decode.optional(model_facts.positive("a picture count")),
+  )
+  case max_images, fidelity == types.full_fidelity {
+    Some(_), True -> decode.success(#(None, max_images))
+    _, _ -> decode.success(#(Some(fidelity), max_images))
+  }
 }
 
 fn fidelity_decoder() -> decode.Decoder(types.Fidelity) {

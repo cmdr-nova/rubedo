@@ -310,14 +310,15 @@ fn sampled(most: Option(Float), image: Image) -> #(Image, String) {
 
 /// clips are refused on arrival. this trims only a history already over the
 /// budget, after a switch to a smaller one, to larger copies or originals, or
-/// with ffmpeg gone. a clip past the per-clip cap goes too.
-pub fn within_clip_budget(
+/// with ffmpeg gone. a clip past the per-clip cap goes too. pictures past
+/// `max_images` go oldest first; the transcript keeps them all.
+pub fn within_request_budget(
   inputs: List(Input),
   limits: ImageLimits,
 ) -> List(Input) {
   inputs
   |> list.reverse
-  |> list.map_fold(0, fn(spent, input) {
+  |> list.map_fold(Spent(0, 0), fn(spent, input) {
     case input {
       UserImage(text, images) ->
         case budgeted(limits, spent, images) {
@@ -337,49 +338,71 @@ pub fn within_clip_budget(
   |> list.reverse
 }
 
+type Spent {
+  Spent(clip_bytes: Int, pictures: Int)
+}
+
+type Trim {
+  Trim(spent: Spent, kept: List(Image), large: Int, clips: Int, pictures: Int)
+}
+
 fn budgeted(
   limits: ImageLimits,
-  spent: Int,
+  spent: Spent,
   images: List(Image),
-) -> #(Int, List(Image), String) {
-  let #(spent, kept, large, dropped) =
-    list.fold(list.reverse(images), #(spent, [], 0, 0), fn(acc, image) {
-      let #(spent, kept, large, dropped) = acc
+) -> #(Spent, List(Image), String) {
+  let trim =
+    list.fold(list.reverse(images), Trim(spent, [], 0, 0, 0), fn(trim, image) {
+      let Trim(spent:, kept:, ..) = trim
       let size = image_size(image)
       case media_kind(image) {
-        Picture -> #(spent, [image, ..kept], large, dropped)
-        _ if image.bytes > limits.max_clip_bytes -> #(
-          spent,
-          kept,
-          large + 1,
-          dropped,
-        )
-        _ if spent + size <= limits.clip_budget -> #(
-          spent + size,
-          [image, ..kept],
-          large,
-          dropped,
-        )
-        _ -> #(spent, kept, large, dropped + 1)
+        Picture ->
+          case limits.max_images {
+            Some(most) if spent.pictures >= most ->
+              Trim(..trim, pictures: trim.pictures + 1)
+            _ ->
+              Trim(
+                ..trim,
+                spent: Spent(..spent, pictures: spent.pictures + 1),
+                kept: [image, ..kept],
+              )
+          }
+        _ if image.bytes > limits.max_clip_bytes ->
+          Trim(..trim, large: trim.large + 1)
+        _ if spent.clip_bytes + size <= limits.clip_budget ->
+          Trim(
+            ..trim,
+            spent: Spent(..spent, clip_bytes: spent.clip_bytes + size),
+            kept: [image, ..kept],
+          )
+        _ -> Trim(..trim, clips: trim.clips + 1)
       }
     })
-  let large_note = case large {
+  let note =
+    omitted(
+      trim.large,
+      "clip(s)",
+      "this model takes clips of at most " <> mebibytes(limits.max_clip_bytes),
+    )
+    <> omitted(
+      trim.clips,
+      "clip(s)",
+      "newer clips fill this request's media budget",
+    )
+    <> omitted(
+      trim.pictures,
+      "image(s)",
+      "newer images fill this request's image limit",
+    )
+  #(trim.spent, trim.kept, note)
+}
+
+fn omitted(count: Int, what: String, why: String) -> String {
+  case count {
     0 -> ""
     _ ->
-      "\n["
-      <> int.to_string(large)
-      <> " clip(s) omitted: this model takes clips of at most "
-      <> mebibytes(limits.max_clip_bytes)
-      <> "]"
+      "\n[" <> int.to_string(count) <> " " <> what <> " omitted: " <> why <> "]"
   }
-  let note = case dropped {
-    0 -> ""
-    _ ->
-      "\n["
-      <> int.to_string(dropped)
-      <> " clip(s) omitted: newer clips fill this request's media budget]"
-  }
-  #(spent, kept, large_note <> note)
 }
 
 pub fn clip_budget_refusal(

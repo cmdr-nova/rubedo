@@ -11,7 +11,8 @@ host, and model, and carries one or more sections:
   [`context_limits`](../packages/albedo_sdk/src/albedo_sdk/context_limits.gleam).
   See [context windows](#context-windows).
 - `media` holds the copies a model receives of a long clip, the fastest frame
-  rate it samples, and what a clip costs, read by
+  rate it samples, what a clip costs, and how many pictures a request may carry,
+  read by
   [`media_facts`](../packages/albedo_sdk/src/albedo_sdk/media_facts.gleam). See
   [copies a model takes in](media.md#copies-a-model-takes-in).
 
@@ -35,8 +36,10 @@ run of characters, and an absent field matches anything.
 
 A lookup takes the first entry in table order that matches and carries the
 section it wants. An entry with only a `context` section never shadows a `cache`
-entry below it. List specific entries before general ones. An entry whose
-section fails to decode is reported on standard error and left out of that
+entry below it. Within `media`, a section that holds only `maxImages` never
+shadows the fidelity of an entry below it, and one without `maxImages` never
+shadows a count below it. List specific entries before general ones. An entry
+whose section fails to decode is reported on standard error and left out of that
 section's lookups.
 
 ## Layers
@@ -81,7 +84,7 @@ before this table is read in its place with the same fields, and a URL it names
 that serves the old cache table still works.
 
 Reading the cache section (`cache_ttl.table`) or a model's media facts
-(`media_facts.fidelity`) starts a background refresh of a stale copy. Context
+(`media_facts.lookup`) starts a background refresh of a stale copy. Context
 lookups do not, since every catalog answer makes one. `model_facts.reload` (run
 by `/reload`) fetches the copy immediately and reports any failure. A failed
 fetch keeps the previous copy. A fetched body is committed only when it is valid

@@ -1,6 +1,8 @@
 //// A route's model facts come from the provider that serves it, whatever
 //// order the catalogs load in, and compaction weighs the images that route
-//// sends rather than asking a catalog again.
+//// sends rather than asking a catalog again. A picture count from the model
+//// facts holds every request the route streams, the stricter of it and the
+//// wire's winning, and only the outbound copy loses pictures.
 
 import albedo/composition/extensions
 import albedo/runtime
@@ -10,6 +12,8 @@ import albedo_model as types
 import albedo_sdk/compaction
 import albedo_sdk/extension
 import gleam/bool
+import gleam/erlang/process
+import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
@@ -67,6 +71,113 @@ pub fn snapcompact_folds_for_the_images_its_route_sends_test() -> Nil {
   runtime.stop(host)
 }
 
+const fireworks = "https://api.fireworks.ai/inference/v1"
+
+fn picture(label: String) -> types.Image {
+  let assert Ok(image) =
+    types.stored_image("image/png", label, 1024, fn() { Error(Nil) }, 8, 8, 700)
+  image
+}
+
+fn pictures(prefix: String, count: Int) -> List(types.Image) {
+  int.range(count, 0, [], fn(images, at) {
+    [picture(prefix <> int.to_string(at)), ..images]
+  })
+}
+
+/// 4 archive frames, 116 pictures across user turns, and a tool result
+/// carrying 2: 122 pictures, newest last.
+fn crowded() -> List(types.Input) {
+  let frames =
+    list.map(pictures("frame", 4), fn(frame) { types.UserImage("", [frame]) })
+  let said =
+    list.sized_chunk(pictures("user", 116), 4)
+    |> list.map(types.UserImage("look", _))
+  list.flatten([
+    frames,
+    said,
+    [types.ToolOutput("call-1", "shot", pictures("tool", 2))],
+  ])
+}
+
+fn carried(inputs: List(types.Input)) -> List(types.Image) {
+  list.flat_map(inputs, fn(input) {
+    case input {
+      types.UserImage(_, images) | types.ToolOutput(_, _, images) -> images
+      _ -> []
+    }
+  })
+}
+
+fn streamed(
+  endpoint: String,
+  images: types.ImageLimits,
+  inputs: List(types.Input),
+) -> List(types.Input) {
+  let seen = process.new_subject()
+  let #(host, upstream) =
+    bound([serving(endpoint, images, process.send(seen, _))])
+  let request = types.Request(model, None, inputs, [], None, types.defaults)
+  let _ = upstream.stream(request, fn(_) { types.Continue })
+  let assert Ok(sent) = process.receive(seen, 1000)
+  runtime.stop(host)
+  sent
+}
+
+pub fn a_fireworks_request_keeps_its_newest_120_pictures_test() -> Nil {
+  let source = crowded()
+  let sent = streamed(fireworks, types.any_images, source)
+  assert list.length(carried(sent)) == 120
+  assert list.drop(carried(source), 2) == carried(sent)
+  let note =
+    "\n[1 image(s) omitted: newer images fill this request's image limit]"
+  let assert [types.User(first), types.User(second), ..rest] = sent
+  assert first == note
+  assert second == note
+  assert rest == list.drop(source, 2)
+  assert list.length(carried(source)) == 122
+}
+
+pub fn a_request_at_the_count_is_sent_unchanged_test() -> Nil {
+  let source = list.drop(crowded(), 2)
+  assert streamed(fireworks, types.any_images, source) == source
+}
+
+pub fn the_newest_pictures_of_one_tool_result_stay_test() -> Nil {
+  let said =
+    list.sized_chunk(pictures("user", 117), 9)
+    |> list.map(types.UserImage("look", _))
+  let source = [
+    types.ToolOutput("call-1", "shots", pictures("batch", 6)),
+    ..said
+  ]
+  let sent = streamed(fireworks, types.any_images, source)
+  assert list.length(carried(sent)) == 120
+  let assert [types.ToolOutput("call-1", output, batch), ..rest] = sent
+  assert batch == list.drop(pictures("batch", 6), 3)
+  assert output
+    == "shots\n[3 image(s) omitted: newer images fill this request's image limit]"
+  assert rest == said
+}
+
+pub fn the_stricter_count_wins_and_others_stay_unbounded_test() -> Nil {
+  let #(host, upstream) =
+    bound([serving(fireworks, types.any_images, fn(_) { Nil })])
+  assert upstream.images.max_images == Some(120)
+  runtime.stop(host)
+  let source = crowded()
+  let anthropic = types.ImageLimits(..types.any_images, max_images: Some(100))
+  assert list.length(carried(streamed(fireworks, anthropic, source))) == 100
+  let looser = types.ImageLimits(..types.any_images, max_images: Some(500))
+  assert list.length(carried(streamed(fireworks, looser, source))) == 120
+  assert streamed("https://fixture.invalid", types.any_images, source) == source
+  let text_only = types.ImageLimits(..types.any_images, max_images: Some(0))
+  let sent = streamed(fireworks, text_only, source)
+  assert carried(sent) == []
+  let assert [types.User(first), ..] = sent
+  assert first == "\n[1 image(s) omitted: this model reads text only]"
+}
+
 /// The upstream `runtime.upstream` binds for a profile of the fixture
 /// provider, with `catalogs` loaded in that order.
 fn bound(
@@ -103,6 +214,14 @@ fn generic() -> extension.Extension {
 
 /// A provider whose own catalog says its model reads images.
 fn provider() -> extension.Extension {
+  serving("https://fixture.invalid", types.any_images, fn(_) { Nil })
+}
+
+fn serving(
+  endpoint: String,
+  images: types.ImageLimits,
+  sent: fn(List(types.Input)) -> Nil,
+) -> extension.Extension {
   let own = catalog("fixture-provider", ["text", "image"])
   extension.Extension(..own, plugins: [
     extension.ModelProviderPlugin(extension.ModelProvider(
@@ -111,13 +230,16 @@ fn provider() -> extension.Extension {
         use <- bool.guard(context.provider != own.name, None)
         Some(
           Ok(extension.Upstream(
-            endpoint: "https://fixture.invalid",
+            endpoint:,
             protocol: types.Responses,
-            stream: fn(_, _) { Error(types.Cancelled) },
+            stream: fn(request: types.Request, _) {
+              sent(request.input)
+              Error(types.Cancelled)
+            },
             explain: fn(_) { None },
             account: fn() { None },
             cache_marks: fn(_) { [] },
-            images: types.any_images,
+            images:,
             output: extension.NoCeiling,
             resolved_effort: None,
             model_info: None,
