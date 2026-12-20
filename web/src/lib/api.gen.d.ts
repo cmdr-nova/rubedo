@@ -4020,6 +4020,11 @@ export interface components {
                 [key: string]: number | null;
             };
         };
+        /**
+         * @description How a reply's text and thinking reach watchers while it streams. stream publishes every 16 ms frame. capped does too, but a reply faster than about 200 tokens a second is published about once a second until it drops under about 150. off publishes no text or thinking deltas; the reply appears when it commits. Tool progress stays live in every mode.
+         * @enum {string}
+         */
+        LiveOutput: "stream" | "capped" | "off";
         UISettings: {
             /** @description Sender label shared by web and terminal chats. Empty uses albedo. */
             assistant_name?: string;
@@ -4030,6 +4035,8 @@ export interface components {
             web_allow?: string[];
             /** @description Networks `albedo proxy` serves to besides this machine, as CIDR or an address whose trailing zero octets stand for any (10.0.0.0 is 10.0.0.0/8). A bare unspecified address (0.0.0.0) is refused; 0.0.0.0/0 or ::/0 allows every client. */
             proxy_allow?: string[];
+            /** @description The live output mode of sessions that do not choose their own. capped when never set. */
+            live_output?: components["schemas"]["LiveOutput"];
         };
         UISettingsPatch: {
             /** @description Sender label shared by web and terminal chats. Empty uses albedo. */
@@ -4041,6 +4048,8 @@ export interface components {
             web_allow?: string[];
             /** @description Networks `albedo proxy` serves to besides this machine, as CIDR or an address whose trailing zero octets stand for any (10.0.0.0 is 10.0.0.0/8). A bare unspecified address (0.0.0.0) is refused; 0.0.0.0/0 or ::/0 allows every client. */
             proxy_allow?: string[];
+            /** @description The live output mode of sessions that do not choose their own. capped when never set. */
+            live_output?: components["schemas"]["LiveOutput"];
         };
         DeclaredSetting: {
             /** @description The key in the section of extensions.json. */
@@ -4646,6 +4655,8 @@ export interface components {
             cyber_access?: "daybreak_blue" | null;
             /** @description Tokens this session compacts against instead of the model's catalogued window. Null uses the model's window. */
             context_window?: number | null;
+            /** @description This session's live output mode. Null follows the live_output of the ui settings. */
+            live_output?: components["schemas"]["LiveOutput"] | null;
             preferences: {
                 pinned: boolean;
                 pin_order: components["schemas"]["Counter"] | null;
@@ -4688,6 +4699,8 @@ export interface components {
             cyber_access?: "daybreak_blue" | null;
             /** @description Tokens this session compacts against instead of the model's catalogued window. Null uses the model's window. */
             context_window?: number | null;
+            /** @description Choose this session's live output mode; takes effect at its next streamed delta, also mid-turn. Null follows the live_output of the ui settings. */
+            live_output?: components["schemas"]["LiveOutput"] | null;
             preferences?: components["schemas"]["PreferencePatch"];
             selection?: components["schemas"]["SelectionPatch"];
             /** @description Replace or clear resolved prompt values; omission preserves them. */
