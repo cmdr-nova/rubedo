@@ -235,7 +235,7 @@ func (m *Model) hints() []chrome.Hint {
 		case selected && kind == "request":
 			hints = append(hints, chrome.Hint{Key: "enter", Does: "allow"}, chrome.Hint{Key: "ctrl+x", Does: "dismiss"})
 		case selected && kind == "allowed":
-			hints = append(hints, chrome.Hint{Key: "ctrl+d", Does: "remove"})
+			hints = append(hints, chrome.Hint{Key: "space", Does: "DMs"}, chrome.Hint{Key: "ctrl+t", Does: "instructions"}, chrome.Hint{Key: "ctrl+d", Does: "remove"})
 		}
 		return append(hints, chrome.Hint{Key: "ctrl+o", Does: "add person"}, chrome.Hint{Key: "tab", Does: "channels"}, chrome.Hint{Key: "ctrl+l", Does: "copy invite"}, chrome.Hint{Key: "ctrl+e", Does: "edit bot"}, chrome.Hint{Key: "ctrl+r", Does: "refresh"}, chrome.Hint{Key: "esc", Does: "back"})
 	case m.Open != "":
@@ -407,22 +407,22 @@ func channelDetails(g daemon.DiscordGuild, category string, c daemon.DiscordChan
 	return append(lines, widgets.PaneNote("Press space to cycle through off, end of turn, and after tool call. Press ctrl+t to toggle mentions-only. Threads use their channel's settings. Messages from other bots follow the same rules.", width)...)
 }
 
-// dmEntries are you, the people you allowed, and the people asking.
+// dmEntries are you, the people you listed, and the people asking.
 func (m *Model) dmEntries() []widgets.ListRow {
 	owner := m.DMs.Owner
 	rows := []widgets.ListRow{{
 		Key: "owner:" + owner.UserID, Section: "you", Name: cmp.Or(owner.Name, "you"), Desc: owner.UserID,
-		Tag:    chrome.DefaultStyles.Faint.Render("always allowed"),
+		Tag:    chrome.DefaultStyles.Faint.Render("always " + switches(owner)),
 		Detail: func(width int) []string { return m.personDetails("owner", owner.UserID, width) },
 	}}
-	now := m.now()
 	for _, p := range m.DMs.Allowed {
 		rows = append(rows, widgets.ListRow{
-			Key: "allowed:" + p.UserID, Section: "allowed", Name: cmp.Or(p.Name, p.UserID), Desc: p.UserID,
-			Tag:    chrome.DefaultStyles.Faint.Render("added " + ago(now, p.AddedAt)),
+			Key: "allowed:" + p.UserID, Section: "people", Name: cmp.Or(p.Name, p.UserID), Desc: p.UserID,
+			Tag:    chrome.DefaultStyles.Faint.Render(switches(p)),
 			Detail: func(width int) []string { return m.personDetails("allowed", p.UserID, width) },
 		})
 	}
+	now := m.now()
 	for _, r := range m.DMs.Requests {
 		rows = append(rows, widgets.ListRow{
 			Key: "request:" + r.UserID, Section: "wants to DM you", Name: "@" + r.Username, Desc: `"` + r.Preview + `"`,
@@ -441,17 +441,19 @@ func (m *Model) personDetails(kind, user string, width int) []string {
 	case "owner":
 		lines := widgets.PaneTitle(cmp.Or(m.DMs.Owner.Name, "you"), "bot owner", width)
 		lines = append(lines, widgets.FactRows("user id", user, width)...)
-		return append(append(lines, ""), widgets.PaneNote("Your DMs reach the session after its current tool call. Change your ID with ctrl+e.", width)...)
+		lines = append(lines, widgets.FactRows("DMs", "always on", width)...)
+		return append(lines, widgets.FactRows("instructions", "always on", width)...)
 	case "allowed":
 		i := slices.IndexFunc(m.DMs.Allowed, func(p daemon.DiscordPerson) bool { return p.UserID == user })
 		if i < 0 {
 			return nil
 		}
 		p := m.DMs.Allowed[i]
-		lines := widgets.PaneTitle(cmp.Or(p.Name, p.UserID), "allowed to DM the session", width)
+		lines := widgets.PaneTitle(cmp.Or(p.Name, p.UserID), switches(p), width)
 		lines = append(lines, widgets.FactRows("user id", p.UserID, width)...)
 		lines = append(lines, widgets.FactRows("added", ago(now, p.AddedAt), width)...)
-		return append(append(lines, ""), widgets.PaneNote("Their DMs reach the session after its current tool call. ctrl+x removes them.", width)...)
+		lines = append(lines, widgets.FactRows("DMs", chrome.OnOff(p.DM), width)...)
+		return append(lines, widgets.FactRows("instructions", chrome.OnOff(p.Instructions), width)...)
 	}
 	i := slices.IndexFunc(m.DMs.Requests, func(r daemon.DiscordRequest) bool { return r.UserID == user })
 	if i < 0 {
@@ -466,6 +468,18 @@ func (m *Model) personDetails(kind, user string, width int) []string {
 		lines = append(lines, "  "+l)
 	}
 	return append(append(lines, ""), widgets.PaneNote("Refused DMs never reach the session. enter allows them from now on; ctrl+x dismisses.", width)...)
+}
+
+// switches names what a person may do: DM the bot, give it instructions, or
+// both.
+func switches(p daemon.DiscordPerson) string {
+	switch {
+	case p.DM && p.Instructions:
+		return "DMs · instructions"
+	case p.Instructions:
+		return "instructions"
+	}
+	return "DMs"
 }
 
 // dmReach says who may DM a bot besides its owner.

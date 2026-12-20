@@ -25,7 +25,7 @@ import (
 
 // Model is the Discord screen: every session's bot grouped by
 // session with its live state, and for the open bot the channels it reads
-// and the people who may DM it. Bots connect on their own time, so the
+// and the people who may DM it or give it instructions. Bots connect on their own time, so the
 // screen polls while it is open.
 type Model struct {
 	widgets.ListView
@@ -757,6 +757,10 @@ func (m *Model) dmKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			})
 		}
 		return *m, nil
+	case "space", "ctrl+t":
+		if selected && kind == "allowed" {
+			return m.toggle(user, msg.String() == "ctrl+t")
+		}
 	case "ctrl+x", "ctrl+d":
 		switch {
 		case selected && kind == "request" && msg.String() == "ctrl+x":
@@ -765,12 +769,42 @@ func (m *Model) dmKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			})
 		case selected && kind == "allowed":
 			m.Error = ""
-			m.confirm.Ask("remove", user, "remove", "They will no longer reach the session by DM. Remove "+row.Name+"?")
+			m.confirm.Ask("remove", user, "remove", "Remove "+row.Name+"?")
 		}
 		return *m, nil
 	}
 	cmd := m.inner.UpdateList(msg)
 	return *m, cmd
+}
+
+// toggle flips a person's DMs, or with instructions their instructions,
+// keeping one of the two on: taking both away is removing them.
+func (m *Model) toggle(user string, instructions bool) (Model, tea.Cmd) {
+	i := slices.IndexFunc(m.DMs.Allowed, func(p daemon.DiscordPerson) bool { return p.UserID == user })
+	if i < 0 {
+		return *m, nil
+	}
+	p := m.DMs.Allowed[i]
+	var access daemon.DiscordAccess
+	if instructions {
+		p.Instructions = !p.Instructions
+		access.Instructions = new(p.Instructions)
+	} else {
+		p.DM = !p.DM
+		access.DM = new(p.DM)
+	}
+	if !p.DM && !p.Instructions {
+		m.Error, m.Notice = "One of DMs and instructions stays on. ctrl+x removes them.", ""
+		return *m, nil
+	}
+	m.DMs.Allowed = slices.Clone(m.DMs.Allowed)
+	m.DMs.Allowed[i] = p
+	m.setInner()
+	bot := m.Open
+	return m.begin("", true, func(ctx context.Context, conn *daemon.Connection) (*daemon.DiscordBot, error) {
+		_, err := daemon.SetDiscordPerson(ctx, conn, bot, user, p.Name, access)
+		return done(err)
+	})
 }
 
 // channel finds a listed channel and its server.

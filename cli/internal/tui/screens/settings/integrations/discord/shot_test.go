@@ -45,8 +45,11 @@ var galleryGuilds = []daemon.DiscordGuild{{ID: "g1", Name: "albedo lab", Channel
 }}}
 
 var galleryDMs = daemon.DiscordDMs{
-	Owner:    daemon.DiscordPerson{UserID: "80351110224678912", Name: "ana"},
-	Allowed:  []daemon.DiscordPerson{{UserID: "90351110224678913", Name: "niri", AddedAt: galleryNow.Add(-50 * time.Hour).UnixMilli()}},
+	Owner: daemon.DiscordPerson{UserID: "80351110224678912", Name: "ana", DM: true, Instructions: true},
+	Allowed: []daemon.DiscordPerson{
+		{UserID: "90351110224678913", Name: "niri", AddedAt: galleryNow.Add(-50 * time.Hour).UnixMilli(), DM: true},
+		{UserID: "90351110224678915", Name: "dawn", AddedAt: galleryNow.Add(-3 * time.Hour).UnixMilli(), DM: true, Instructions: true},
+	},
 	Requests: []daemon.DiscordRequest{{UserID: "70351110224678914", Username: "kestrel", Preview: "hey! is this ana's albedo? mine wants to compare notes on the build", Count: 2, LastAt: galleryNow.Add(-7 * time.Minute).UnixMilli()}},
 }
 
@@ -137,7 +140,10 @@ func init() {
 			return m.View()
 		}},
 		tuishots.State{Name: "dms", View: discordOpenShot(tab)},
-		tuishots.State{Name: "dms-request", View: discordOpenShot(tab, down, down)},
+		tuishots.State{Name: "dms-request", View: discordOpenShot(tab, down, down, down)},
+		tuishots.State{Name: "dms-instructor", View: discordOpenShot(tab, down, down)},
+		tuishots.State{Name: "dms-instructions-on", View: discordOpenShot(tab, down, ctrl('t'))},
+		tuishots.State{Name: "dms-last-switch", View: discordOpenShot(tab, down, space)},
 		tuishots.State{Name: "dms-confirm-remove", View: discordOpenShot(tab, down, ctrl('d'))},
 		tuishots.State{Name: "dms-add", View: discordOpenShot(tab, ctrl('o'))},
 		tuishots.State{Name: "conflict-list", View: func(w, h int) string {
