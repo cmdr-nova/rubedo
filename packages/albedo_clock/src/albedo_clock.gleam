@@ -6,6 +6,8 @@
 
 import albedo_protect
 import gleam/bool
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process
 import gleam/int
@@ -108,6 +110,16 @@ pub fn send_after(
 ) -> process.Timer {
   process.send_after(subject, delay_ms(milliseconds), message)
 }
+
+/// Whether `timer` has yet to fire and was not cancelled.
+pub fn pending(timer: process.Timer) -> Bool {
+  decode.run(read_timer(timer), decode.int) |> result.is_ok
+}
+
+/// The milliseconds left on `timer`, or `false` once it fired or was
+/// cancelled.
+@external(erlang, "erlang", "read_timer")
+fn read_timer(timer: process.Timer) -> Dynamic
 
 pub fn sleep(milliseconds: Int) -> Nil {
   process.sleep(delay_ms(milliseconds))

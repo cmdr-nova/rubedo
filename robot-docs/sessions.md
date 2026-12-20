@@ -110,15 +110,21 @@ the session's own choice (`session_state.live_output`, saved in the `sessions`
 row's `live_output` column) or the home's default from the `ui` settings group.
 [`output_pace`](../apps/albedo/src/albedo/observation/output_pace.gleam)
 measures each streaming block, a reply's thinking or one of its text parts, and
-returns the interval and whether the block is published at all.
+returns the interval and whether the block is published at all. It counts the
+bytes after the first delta still in its one-second window over the time since
+that delta, so a steady stream measures its own rate rather than one delta more.
+A retry reuses the run and message ids, so `session_progress` starts the pace
+afresh at a `Retry`.
 
 The mode is read at every delta, so a configuration patch or a settings save
-takes effect mid-turn without a restart. A block that began under `off` stays
-unpublished until it ends, because a watcher that missed its start cannot append
-to it. Under every mode, `flush_output` still folds each held delta into the
-[active output](#active-output-and-crash-salvage), so captures, salvage and the
-commit read the whole block. Tool progress and every other event publish as
-before.
+takes effect mid-turn without a restart. Once a block has had a delta under
+`off` it stays unpublished until it ends, because a watcher that missed part of
+it cannot append to it. The frame timer's `PublishOutput` goes through
+`session_state.publish_due`, which ignores a message from a timer cancelled too
+late while a newer one is armed. Under every mode, `flush_output` still folds
+each held delta into the [active output](#active-output-and-crash-salvage), so
+captures, salvage and the commit read the whole block. Tool progress and every
+other event publish as before.
 
 ## Loaded sessions and unloading
 

@@ -86,31 +86,47 @@ pub fn the_end_of_a_preview_publishes_what_it_held_test() -> Nil {
   assert !output_pace.changed(early, fast)
 }
 
-/// A steady reply under 150 tokens a second never turns slow; one over 200
-/// is slow once a second of it has arrived.
+/// A steady reply at 170 tokens a second, 68 bytes every 100 ms, is not a
+/// preview: its first two hundred milliseconds hold three deltas.
+pub fn a_reply_just_under_the_cap_streams_every_frame_test() -> Nil {
+  let pace = feed(output_pace.new(), Capped, 0, 100, 68, 30)
+  assert !output_pace.slow(pace)
+}
+
+/// A steady reply at 200 tokens a second or less is never slow, at any delta;
+/// one over 200 is slow once a second of it has arrived.
 pub fn a_steady_reply_is_judged_by_its_rate_test_() -> albedo_property.Timed {
   use <- albedo_property.within(60)
-  use #(every, target) <- albedo_property.run(
+  use #(every, target, from) <- albedo_property.run(
     300,
-    qcheck.tuple2(
-      qcheck.bounded_int(1, 100),
-      qcheck.from_generators(qcheck.bounded_int(50, 540), [
-        qcheck.bounded_int(1000, 8000),
+    qcheck.tuple3(
+      qcheck.bounded_int(1, 400),
+      qcheck.from_generators(qcheck.bounded_int(50, 800), [
+        qcheck.bounded_int(801, 8000),
       ]),
+      qcheck.bounded_int(0, 99),
     ),
   )
   let bytes = int.max(1, target * every / 1000)
   let rate = bytes * 1000 / every
-  let pace = feed(output_pace.new(), Capped, 0, every, bytes, 1500 / every + 1)
-  case rate {
-    rate if rate > 900 -> {
-      assert output_pace.slow(pace)
-      Nil
-    }
-    rate if rate < 550 -> {
-      assert !output_pace.slow(pace)
-      Nil
-    }
-    _ -> Nil
-  }
+  let last =
+    int.range(
+      from: 0,
+      to: 1500 / every + 1,
+      with: output_pace.new(),
+      run: fn(pace, index) {
+        let pace =
+          output_pace.observe(
+            pace,
+            Capped,
+            "r",
+            "m",
+            from + index * every,
+            bytes,
+          )
+        assert rate > 800 || !output_pace.slow(pace)
+        pace
+      },
+    )
+  assert rate <= 800 || output_pace.slow(last)
 }

@@ -1,20 +1,24 @@
 //// What a session publishes of a streaming reply under each live output mode
 //// (`session_state.emit`): under `off` watchers see no text or thinking, yet
 //// the active output, which crash salvage and commits read, holds all of it;
-//// a session's own choice beats the home's default.
+//// a session's own choice beats the home's default. A retry is paced afresh,
+//// and a frame timer that fired after it was replaced publishes nothing.
 
 import albedo/history/conversation
 import albedo/observation/active_output
 import albedo/observation/event_buffer
 import albedo/observation/events as view
 import albedo/runtime
+import albedo/session/session_progress
 import albedo/session/session_state
 import albedo/settings/live_output
 import albedo/support/scratch
 import albedo/support/session_state_fixture
+import albedo_clock
 import albedo_model as types
 import albedo_sdk/session_info
 import gleam/dynamic/decode
+import gleam/erlang/process
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -122,4 +126,46 @@ pub fn off_keeps_publishing_other_events_test() -> Nil {
     session_state.emit(state, view.Text("run", "m", "word"))
     |> session_state.emit(view.Note("origin", "a note"))
   assert state.sequence > before
+}
+
+/// An attempt that failed while its block was unpublished leaves the retry
+/// to stream under the session's choice now, though it reuses the ids.
+pub fn a_retried_reply_is_paced_afresh_test() -> Nil {
+  use state <- with_state(Some(live_output.Off), live_output.Off)
+  let state = session_state.emit(state, view.Text("run", "m:0:0", "lost "))
+  let state =
+    session_state.State(..state, live_output: Some(live_output.Stream))
+    |> session_progress.publish_active(view.Retry("run", 2, "overloaded", 0))
+  let state =
+    ["again ", "again "]
+    |> list.fold(state, fn(state, text) {
+      session_state.emit(state, view.Text("run", "m:0:0", text))
+    })
+    |> session_state.flush_output
+  assert published(state) == #("again again ", "")
+}
+
+/// A frame timer cancelled too late still sends its message; the deltas wait
+/// for the timer armed after it.
+pub fn a_late_frame_timer_leaves_the_armed_one_its_deltas_test() -> Nil {
+  use state <- with_state(Some(live_output.Stream), live_output.Stream)
+  let armed = albedo_clock.send_after(state.self, 60_000, Nil)
+  let held =
+    session_state.State(
+      ..state,
+      pending_output: [view.Text("run", "m:0:0", "held")],
+      output_timer: Some(armed),
+    )
+  let late = session_state.publish_due(held)
+  assert published(late) == #("", "")
+  assert late.output_timer == Some(armed)
+  process.cancel_timer(armed)
+  let fired = albedo_clock.send_after(state.self, 0, Nil)
+  let assert Ok(Nil) = process.receive(state.self, 1000)
+  let due =
+    session_state.publish_due(
+      session_state.State(..late, output_timer: Some(fired)),
+    )
+  assert published(due) == #("held", "")
+  assert due.output_timer == None
 }

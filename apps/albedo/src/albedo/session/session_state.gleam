@@ -293,6 +293,19 @@ fn pace_of(
   }
 }
 
+/// The frame timer fired: publish the held deltas, unless the timer that sent
+/// this was cancelled too late and a newer one is armed for them.
+pub fn publish_due(state: State(message)) -> State(message) {
+  case state.output_timer {
+    Some(timer) ->
+      case albedo_clock.pending(timer) {
+        True -> state
+        False -> flush_output(State(..state, output_timer: None))
+      }
+    None -> flush_output(state)
+  }
+}
+
 /// Publish the deltas held for the frame, consecutive ones of the same kind
 /// and message merged. Call it before anything that reads or retires the
 /// active output.

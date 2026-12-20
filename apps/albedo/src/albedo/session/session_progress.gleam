@@ -5,6 +5,7 @@ import albedo/history/conversation
 import albedo/observation/active_output
 import albedo/observation/context_snapshot
 import albedo/observation/events as view
+import albedo/observation/output_pace
 import albedo/observation/tool_progress as tool_progress_state
 import albedo/runtime
 import albedo/runtime/catalog as session_catalog
@@ -384,14 +385,15 @@ pub fn publish_active(
   event: view.Event,
 ) -> State(message) {
   case event {
-    // A retry starts new message identities; deltas of the failed attempt
-    // are published under the old ones first.
+    // A retry starts new message identities, paced afresh; deltas of the
+    // failed attempt are published under the old ones first.
     view.Retry(..) -> {
       let state = session_state.flush_output(state)
       session_state.emit(
         session_state.State(
           ..state,
           active_output: active_output.retry(state.active_output),
+          output_pace: output_pace.new(),
         ),
         event,
       )

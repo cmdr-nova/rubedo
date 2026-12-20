@@ -178,9 +178,9 @@ The interval follows the session's live output mode: the configuration's
   second. It then holds deltas for a second, a slow preview, until the block
   drops under about 150 tokens a second.
 - `off` publishes no text or thinking events. The reply appears when its
-  `message` event commits it, and tool progress stays live. A block that began
-  under `off` stays unpublished after a switch to another mode; the next block
-  streams.
+  `message` event commits it, and tool progress stays live. A block that had a
+  delta under `off` stays unpublished after a switch to another mode; the next
+  block, or a retry, streams.
 
 A reset snapshot's `active_output` holds the whole unfinished block under every
 mode.

@@ -2450,10 +2450,7 @@ fn handle(
         ProgressFlush,
       )
     ProgressFlush(token) -> session_progress.tool_progress_flush(state, token)
-    PublishOutput ->
-      actor.continue(session_state.flush_output(
-        session_state.State(..state, output_timer: None),
-      ))
+    PublishOutput -> actor.continue(session_state.publish_due(state))
     CheckpointKernel(token) ->
       session_kernel_ops.handle_checkpoint_kernel(state, token, Checkpointed)
     Checkpointed -> session_kernel_ops.handle_checkpointed(state)
