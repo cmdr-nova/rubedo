@@ -422,9 +422,12 @@
   }
   .search > :global(.input-group) {
     flex: 1;
+    /* the placeholder has to fit beside the key and filter button */
+    gap: var(--space-2);
+    padding-inline: 8px 2px;
   }
   .search:focus-within kbd {
-    visibility: hidden;
+    display: none;
   }
   .chips-wrap {
     margin-bottom: var(--space-2);
