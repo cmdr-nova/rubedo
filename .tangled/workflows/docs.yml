@@ -29,20 +29,26 @@ cache:
 steps:
   - name: check, build, and deploy docs site
     command: |
-      # A failed check or build must not reach the deploy below.
+      # A failed check or build must not reach the deploy below. No branch
+      # calls `exit`: the runner's login shell then reads /etc/bash_logout,
+      # which fails under `set -u`.
       set -eu
       if ! test/ci-paths-changed.sh \
         docs/ site/ ':(glob)extensions/*/guide.md' scripts/api-reference.py \
         test/checks/docs_drift.py .tangled/workflows/docs.yml; then
         echo "no docs or site changes; skipping build and deploy"
-        exit 0
+      else
+        nix shell --inputs-from . nixpkgs#python315 -c python3 test/checks/docs_drift.py
+        # The build runs scripts/api-reference.py, which needs Python 3.14 or later.
+        nix shell --inputs-from . nixpkgs#nodejs nixpkgs#python315 -c sh -eu -c '
+          npm --prefix site ci --no-audit --no-fund
+          npm --prefix site run build
+        '
+        if [ "$TANGLED_REF_NAME" != main ]; then
+          echo "not main: nothing deployed"
+        elif [ -z "${WISPCTL_APP_PASSWORD:-}" ]; then
+          echo "no WISPCTL_APP_PASSWORD secret: nothing deployed"
+        else
+          nix shell --inputs-from . nixpkgs#nodejs -c npx --yes wispctl@2.1.2 deploy okami.mom --path site/dist --site albedo --yes --password "$WISPCTL_APP_PASSWORD"
+        fi
       fi
-      nix shell --inputs-from . nixpkgs#python315 -c python3 test/checks/docs_drift.py
-      # The build runs scripts/api-reference.py, which needs Python 3.14 or later.
-      nix shell --inputs-from . nixpkgs#nodejs nixpkgs#python315 -c sh -eu -c '
-        npm --prefix site ci --no-audit --no-fund
-        npm --prefix site run build
-      '
-      if [ "$TANGLED_REF_NAME" != main ]; then echo "not main: nothing deployed"; exit 0; fi
-      if [ -z "${WISPCTL_APP_PASSWORD:-}" ]; then echo "no WISPCTL_APP_PASSWORD secret: nothing deployed"; exit 0; fi
-      nix shell --inputs-from . nixpkgs#nodejs -c npx --yes wispctl@2.1.2 deploy okami.mom --path site/dist --site albedo --yes --password "$WISPCTL_APP_PASSWORD"
