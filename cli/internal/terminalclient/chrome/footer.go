@@ -1,7 +1,9 @@
 package chrome
 
 import (
+	"slices"
 	"strings"
+	"sync"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -21,8 +23,36 @@ type FooterSpan struct {
 	Start, End int
 }
 
+// footerLayout is the last footer laid out and what it was laid out from: a
+// screen asks for the same footer with every frame, and laying one out styles
+// each hint several times over.
+var footerLayout struct {
+	sync.Mutex
+
+	ink    Ink
+	width  int
+	hints  []Hint
+	status string
+	urgent bool
+	line   string
+	spans  []FooterSpan
+}
+
 // LayoutFooter measures the bindings chosen for the final row.
 func LayoutFooter(width int, hints []Hint, status string, urgent bool) (string, []FooterSpan) {
+	last := &footerLayout
+	last.Lock()
+	defer last.Unlock()
+	if last.hints == nil || last.ink != CurrentInk || last.width != width || last.status != status ||
+		last.urgent != urgent || !slices.Equal(last.hints, hints) {
+		last.line, last.spans = layoutFooter(width, hints, status, urgent)
+		last.ink, last.width, last.status, last.urgent = CurrentInk, width, status, urgent
+		last.hints = append(make([]Hint, 0, len(hints)), hints...)
+	}
+	return last.line, slices.Clone(last.spans)
+}
+
+func layoutFooter(width int, hints []Hint, status string, urgent bool) (string, []FooterSpan) {
 	if len(hints) == 0 {
 		return StatusRows(width, status), nil
 	}
