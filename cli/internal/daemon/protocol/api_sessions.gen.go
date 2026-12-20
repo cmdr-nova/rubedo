@@ -624,8 +624,11 @@ type SessionConfiguration struct {
 	Fast bool `json:"fast"`
 
 	// ID Opaque identity. Never infer a resource type or route from its contents.
-	ID    ID  `json:"id"`
-	Model *ID `json:"model" nullable:"true"`
+	ID ID `json:"id"`
+
+	// LiveOutput This session's live output mode. Null follows the live_output of the ui settings.
+	LiveOutput *LiveOutput `json:"live_output,omitempty" nullable:"true"`
+	Model      *ID         `json:"model" nullable:"true"`
 
 	// Name Explicit name. Null shows the automatic title for a root, or the family name for a child; the session representation carries the displayed name.
 	Name        *string `json:"name" nullable:"true"`
@@ -752,6 +755,9 @@ type SessionPatch struct {
 
 	// Fast Enable provider fast mode; enabling requires a supported capability and may affect billing.
 	Fast PatchField[bool] `json:"fast,omitempty"`
+
+	// LiveOutput Choose this session's live output mode; takes effect at its next streamed delta, also mid-turn. Null follows the live_output of the ui settings.
+	LiveOutput NullablePatchField[LiveOutput] `json:"live_output,omitempty" nullable:"true"`
 
 	// Model Opaque identity. Never infer a resource type or route from its contents.
 	Model       PatchField[ID]              `json:"model,omitempty"`

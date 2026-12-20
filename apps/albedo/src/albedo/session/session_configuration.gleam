@@ -5,6 +5,7 @@ import albedo/generated/sql/composition/selection_sql
 import albedo/generated/sql/session/session_configuration_sql
 import albedo/refusal.{type Refusal}
 import albedo/session/family
+import albedo/settings/live_output
 import albedo/storage/operations
 import albedo/storage/session_prompts
 import albedo/usage/usage
@@ -54,6 +55,8 @@ pub type Configuration {
     selection: Selection,
     prompts: Option(prompts.Metadata),
     assistant_name: Option(String),
+    /// The session's own live output mode; None follows the home's default.
+    live_output: Option(live_output.Mode),
   )
 }
 
@@ -88,6 +91,7 @@ pub type Patch {
     catalog_revision: Option(String),
     prompts: Option(Option(prompts.PromptSet)),
     assistant_name: Option(Option(String)),
+    live_output: Option(Option(live_output.Mode)),
   )
 }
 
@@ -170,6 +174,7 @@ pub fn apply(current: Configuration, patch: Patch) -> Configuration {
       Some(Some(value)) -> Some(prompts.metadata(value))
     },
     assistant_name: option.unwrap(patch.assistant_name, current.assistant_name),
+    live_output: option.unwrap(patch.live_output, current.live_output),
     selection: Selection(
       apply_choices(current.selection.extensions, patch.selection.extensions),
       apply_choices(current.selection.skills, patch.selection.skills),
@@ -321,6 +326,7 @@ fn save_configuration_in(
     fast: bool_int(candidate.fast),
     cyber_access: candidate.cyber_access,
     context_window: candidate.context_window,
+    live_output: option.map(candidate.live_output, live_output.name),
     pinned: bool_int(pinned),
     pin_order: pin_order,
     archived: bool_int(candidate.preferences.archived),
@@ -605,6 +611,7 @@ pub fn read_in(
       let context_window = row.context_window
       let fast = row.fast != 0
       let cyber_access = row.cyber_access
+      let chosen_output = live_output.chosen(row.live_output)
       Configuration(
         id,
         option.then(name, clean_name),
@@ -622,10 +629,27 @@ pub fn read_in(
         selection,
         selected_prompts,
         assistant_name,
+        chosen_output,
       )
     }),
   )
   |> albedo_sqlite.first(missing: "session not found")
+}
+
+/// The session's own live output mode, None when it follows the default.
+pub fn live_output(
+  ledger: store.Store,
+  id: String,
+) -> Result(Option(live_output.Mode), String) {
+  store.reading(ledger, fn(connection) {
+    session_configuration_sql.live_output(db: connection, id: id)
+  })
+  |> result.map(fn(rows) {
+    list.first(rows)
+    |> option.from_result
+    |> option.flatten
+    |> live_output.chosen
+  })
 }
 
 /// Records the window a new session compacts against.

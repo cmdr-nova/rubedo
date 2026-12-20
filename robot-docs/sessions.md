@@ -99,6 +99,27 @@ response budget produces `snapshot_too_large`. A stopped session has no next
 batch. Consumers must handle resets and stream failures rather than assume every
 event remains replayable.
 
+### Live output pace
+
+[`session_state.emit`](../apps/albedo/src/albedo/session/session_state.gleam)
+holds text and thinking deltas and publishes them merged, as
+[HTTP streams](../docs/http-streams.md#live-text-and-thinking) describe. How
+long it holds them follows the session's live output mode,
+[`live_output.effective`](../apps/albedo/src/albedo/settings/live_output.gleam):
+the session's own choice (`session_state.live_output`, saved in the `sessions`
+row's `live_output` column) or the home's default from the `ui` settings group.
+[`output_pace`](../apps/albedo/src/albedo/observation/output_pace.gleam)
+measures each streaming block, a reply's thinking or one of its text parts, and
+returns the interval and whether the block is published at all.
+
+The mode is read at every delta, so a configuration patch or a settings save
+takes effect mid-turn without a restart. A block that began under `off` stays
+unpublished until it ends, because a watcher that missed its start cannot append
+to it. Under every mode, `flush_output` still folds each held delta into the
+[active output](#active-output-and-crash-salvage), so captures, salvage and the
+commit read the whole block. Tool progress and every other event publish as
+before.
+
 ## Loaded sessions and unloading
 
 The session actor can prepare a composition without a kernel and request a

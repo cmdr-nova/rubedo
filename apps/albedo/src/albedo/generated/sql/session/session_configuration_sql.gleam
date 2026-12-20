@@ -156,6 +156,19 @@ pub fn insert_selection_choice(
   )
 }
 
+/// Generated from src/albedo/session/session_configuration/sql/live_output.sql
+pub fn live_output(
+  db db: sqlight.Connection,
+  id id: String,
+) -> Result(List(Option(String)), String) {
+  albedo_sqlite.rows(
+    "SELECT live_output FROM sessions WHERE id=?",
+    on: db,
+    with: [sqlight.text(id)],
+    expecting: decode.field(0, decode.optional(decode.string), decode.success),
+  )
+}
+
 /// Generated from src/albedo/session/session_configuration/sql/move_pin.sql
 pub type MovePinRow {
   MovePinRow(pin: String, row_order: Int)
@@ -214,6 +227,7 @@ pub type ReadInRow {
     context_window: Option(Int),
     fast: Int,
     cyber_access: Option(String),
+    live_output: Option(String),
   )
 }
 
@@ -223,7 +237,7 @@ pub fn read_in(
   id id: String,
 ) -> Result(List(ReadInRow), String) {
   albedo_sqlite.rows(
-    "SELECT name AS name, title AS automatic_name, COALESCE(desired_workspace,cwd) AS workspace, COALESCE(provider,'') AS provider, model AS model, effort AS effort, config_revision AS revision, pinned AS pinned, pin_order AS pin_order, archived AS archived, opens AS opens, context_window AS context_window, fast AS fast, cyber_access AS cyber_access FROM sessions WHERE id=?",
+    "SELECT name AS name, title AS automatic_name, COALESCE(desired_workspace,cwd) AS workspace, COALESCE(provider,'') AS provider, model AS model, effort AS effort, config_revision AS revision, pinned AS pinned, pin_order AS pin_order, archived AS archived, opens AS opens, context_window AS context_window, fast AS fast, cyber_access AS cyber_access, live_output AS live_output FROM sessions WHERE id=?",
     on: db,
     with: [sqlight.text(id)],
     expecting: {
@@ -241,6 +255,7 @@ pub fn read_in(
       use context_window <- decode.field(11, decode.optional(decode.int))
       use fast <- decode.field(12, decode.int)
       use cyber_access <- decode.field(13, decode.optional(decode.string))
+      use live_output <- decode.field(14, decode.optional(decode.string))
       decode.success(ReadInRow(
         name:,
         automatic_name:,
@@ -256,6 +271,7 @@ pub fn read_in(
         context_window:,
         fast:,
         cyber_access:,
+        live_output:,
       ))
     },
   )
@@ -292,13 +308,14 @@ pub fn save_configuration(
   fast fast: Int,
   cyber_access cyber_access: Option(String),
   context_window context_window: Option(Int),
+  live_output live_output: Option(String),
   pinned pinned: Int,
   pin_order pin_order: Option(Int),
   archived archived: Int,
   session session: String,
 ) -> Result(Nil, String) {
   albedo_sqlite.run(
-    "UPDATE sessions SET name=@name,provider=@provider,model=@model,protocol=@protocol,effort=@effort,fast=@fast,cyber_access=@cyber_access,context_window=@context_window,pinned=@pinned,pin_order=@pin_order,archived=@archived,config_revision=config_revision+1 WHERE id=@session",
+    "UPDATE sessions SET name=@name,provider=@provider,model=@model,protocol=@protocol,effort=@effort,fast=@fast,cyber_access=@cyber_access,context_window=@context_window,live_output=@live_output,pinned=@pinned,pin_order=@pin_order,archived=@archived,config_revision=config_revision+1 WHERE id=@session",
     on: db,
     with: [
       sqlight.nullable(sqlight.text, name),
@@ -309,6 +326,7 @@ pub fn save_configuration(
       sqlight.int(fast),
       sqlight.nullable(sqlight.text, cyber_access),
       sqlight.nullable(sqlight.int, context_window),
+      sqlight.nullable(sqlight.text, live_output),
       sqlight.int(pinned),
       sqlight.nullable(sqlight.int, pin_order),
       sqlight.int(archived),
@@ -379,6 +397,10 @@ pub fn upgrade_sessions(
         #(
           "cyber_access",
           "ALTER TABLE sessions ADD COLUMN cyber_access TEXT CHECK(cyber_access IS NULL OR cyber_access = 'daybreak_blue');",
+        ),
+        #(
+          "live_output",
+          "ALTER TABLE sessions ADD COLUMN live_output TEXT CHECK(live_output IS NULL OR live_output IN ('stream','capped','off'));",
         ),
       ]),
     )

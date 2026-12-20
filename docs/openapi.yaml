@@ -13743,6 +13743,15 @@ components:
         known model window caps the saved value. Null clears it. Only
         raised_caps and compact_at are writable.
       additionalProperties: false
+    LiveOutput:
+      type: string
+      enum: [stream, capped, off]
+      description: >-
+        How a reply's text and thinking reach watchers while it streams. stream
+        publishes every 16 ms frame. capped does too, but a reply faster than
+        about 200 tokens a second is published about once a second until it
+        drops under about 150. off publishes no text or thinking deltas; the
+        reply appears when it commits. Tool progress stays live in every mode.
     UISettings:
       type: object
       properties:
@@ -13785,6 +13794,11 @@ components:
             minLength: 1
             maxLength: 64
           maxItems: 64
+        live_output:
+          $ref: '#/components/schemas/LiveOutput'
+          description:
+            The live output mode of sessions that do not choose their own.
+            capped when never set.
       required: [thinking, tools, dismissed_notices]
       additionalProperties: false
     UISettingsPatch:
@@ -13829,6 +13843,11 @@ components:
             minLength: 1
             maxLength: 64
           maxItems: 64
+        live_output:
+          $ref: '#/components/schemas/LiveOutput'
+          description:
+            The live output mode of sessions that do not choose their own.
+            capped when never set.
       additionalProperties: false
     DeclaredSetting:
       type: object
@@ -15232,6 +15251,13 @@ components:
               minimum: 1
               maximum: 100000000
             - type: 'null'
+        live_output:
+          description:
+            This session's live output mode. Null follows the live_output of the
+            ui settings.
+          anyOf:
+            - $ref: '#/components/schemas/LiveOutput'
+            - type: 'null'
         preferences:
           type: object
           properties:
@@ -15335,6 +15361,14 @@ components:
             - type: integer
               minimum: 1
               maximum: 100000000
+            - type: 'null'
+        live_output:
+          description:
+            Choose this session's live output mode; takes effect at its next
+            streamed delta, also mid-turn. Null follows the live_output of the
+            ui settings.
+          anyOf:
+            - $ref: '#/components/schemas/LiveOutput'
             - type: 'null'
         preferences:
           $ref: '#/components/schemas/PreferencePatch'

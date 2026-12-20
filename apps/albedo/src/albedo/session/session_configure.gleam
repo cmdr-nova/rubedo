@@ -391,6 +391,7 @@ fn apply_saved_configuration(
         cyber_access: saved.cyber_access,
       ),
       history: history,
+      live_output: saved.live_output,
       safety_halted: case
         model_changed || saved.cyber_access != state.info.cyber_access
       {
@@ -501,6 +502,7 @@ fn request_patch(
       catalog_revision: None,
       prompts: None,
       assistant_name: None,
+      live_output: None,
     )
   let expected = config.Version(current.revision, current.family.revision)
   let busy = is_session_busy(state)

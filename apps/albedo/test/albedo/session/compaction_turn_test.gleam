@@ -88,6 +88,7 @@ fn choose_coding_lcm(harness: h.Harness) -> Nil {
         catalog_revision: None,
         prompts: None,
         assistant_name: None,
+        live_output: None,
       ),
       None,
     )

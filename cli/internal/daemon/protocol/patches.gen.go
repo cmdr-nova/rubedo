@@ -385,6 +385,9 @@ func (p SessionPatch) MarshalJSON() ([]byte, error) {
 	if p.Fast.present {
 		fields["fast"] = p.Fast
 	}
+	if p.LiveOutput.present {
+		fields["live_output"] = p.LiveOutput
+	}
 	if p.Model.present {
 		fields["model"] = p.Model
 	}
@@ -415,6 +418,9 @@ func (p UISettingsPatch) MarshalJSON() ([]byte, error) {
 	}
 	if p.DismissedNotices.present {
 		fields["dismissed_notices"] = p.DismissedNotices
+	}
+	if p.LiveOutput.present {
+		fields["live_output"] = p.LiveOutput
 	}
 	if p.ProxyAllow.present {
 		fields["proxy_allow"] = p.ProxyAllow

@@ -3,6 +3,7 @@
 //// reports. Each case runs on its own disposable home, with no daemon.
 
 import albedo/settings/composition
+import albedo/settings/live_output
 import albedo/settings/settings
 import albedo_env
 import albedo_ext_mcp
@@ -76,6 +77,8 @@ pub fn malformed_patches_answer_their_refusal_test() -> Nil {
   [
     Case("ui", "{\"tools\": 1}", invalid),
     Case("ui", "{\"web_allow\": \"a\"}", invalid),
+    Case("ui", "{\"live_output\": \"fast\"}", invalid),
+    Case("ui", "{\"live_output\": null}", invalid),
     Case("ui", "[1]", invalid),
     Case("models", "{\"raised_caps\": [1]}", unpublished),
     Case("models", "{\"raised_caps\": {\"m\": 1}, \"compact_at\": 3}", invalid),
@@ -232,6 +235,24 @@ pub fn a_server_that_fails_its_check_is_refused_for_its_kind_test() -> Nil {
   )
   settings.observe_group(home, "mcp", [], Some(servers(home)))
   |> should_equal(before)
+}
+
+/// A home that never chose reads `capped`; a saved choice reads back, and the
+/// default sessions follow is what the patch saved.
+pub fn live_output_reads_capped_until_chosen_test() -> Nil {
+  use home <- with_home
+  let mode = fn() {
+    let assert Ok(settings.GroupSnapshot(value, _)) =
+      settings.observe_group(home, "ui", [], None)
+    let assert Ok(mode) =
+      json.parse(value, decode.at(["live_output"], decode.string))
+    mode
+  }
+  mode() |> should.equal("capped")
+  let assert Ok(etag) = etag(home, "ui")
+  let assert Ok(_) = patch(home, "ui", etag, "{\"live_output\": \"off\"}")
+  mode() |> should.equal("off")
+  live_output.default(home) |> should.equal(live_output.Off)
 }
 
 pub fn socket_servers_round_trip_and_switch_transports_test() -> Nil {

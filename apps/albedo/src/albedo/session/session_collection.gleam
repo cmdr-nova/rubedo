@@ -8,6 +8,7 @@ import albedo/refusal.{type Refusal}
 import albedo/session/family
 import albedo/session/session_configuration
 import albedo/session/session_lookup
+import albedo/settings/live_output
 import albedo/storage/mail
 import albedo/storage/session_prompts
 import albedo/workspace/worktree
@@ -271,6 +272,7 @@ fn build_item(
       selection,
       selected_prompts,
       assistant_name,
+      live_output.chosen(row.live_output),
     )
   let preview =
     conversation.Preview(

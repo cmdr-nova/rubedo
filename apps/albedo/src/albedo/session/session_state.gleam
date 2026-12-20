@@ -11,12 +11,14 @@ import albedo/observation/bus
 import albedo/observation/context_snapshot
 import albedo/observation/event_buffer
 import albedo/observation/events as view
+import albedo/observation/output_pace
 import albedo/observation/tool_progress
 import albedo/runtime
 import albedo/runtime/admission
 import albedo/session/session_activity
 import albedo/session/side_question
 import albedo/session/turn.{type Submission}
+import albedo/settings/live_output
 import albedo/storage/active_output_store
 import albedo/storage/mail
 import albedo/storage/operations
@@ -26,6 +28,7 @@ import albedo_model as types
 import albedo_sdk/queue
 import albedo_sdk/store
 import albedo_sdk/transcript
+import gleam/bool
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/int
@@ -183,6 +186,12 @@ pub type State(message) {
     kernel_changed: message,
     /// The pending sidebar timer, armed only while a client watches.
     glance_timer: Option(process.Timer),
+    /// The session's own live output mode, or None to follow the home's
+    /// default (`live_output.effective`).
+    live_output: Option(live_output.Mode),
+    /// How fast the reply streaming now arrives, which sets how long its
+    /// deltas are held and whether they are published at all.
+    output_pace: output_pace.Pace,
     /// Text and thinking deltas held for the end of the frame, newest first,
     /// the timer that publishes them, when output was last published, and
     /// the actor's own message that publishes them.
@@ -215,13 +224,12 @@ pub fn write_then(
   State(..state, writing: state.writing + 1)
 }
 
-/// Deltas reach a client at most once a frame; a terminal draws no faster.
-const frame_ms = 16
-
 /// Streaming clients are woken as each event is published. A text or thinking
-/// delta after a quiet frame goes out at once; later ones wait for the frame
-/// to end and go out merged. Every other event publishes the waiting deltas
-/// first, so the stream keeps its order.
+/// delta after a quiet interval goes out at once; later ones wait for the
+/// interval to end and go out merged. The interval is a frame, or a second
+/// for a reply too fast to read or one not published (`output_pace`). Every
+/// other event publishes the waiting deltas first, so the stream keeps its
+/// order.
 pub fn emit(state: State(message), event: view.Event) -> State(message) {
   case event {
     // Internal worker signals never receive public stream sequence numbers.
@@ -238,7 +246,20 @@ pub fn emit(state: State(message), event: view.Event) -> State(message) {
 
 fn hold(state: State(message), event: view.Event) -> State(message) {
   let now = albedo_clock.monotonic_ms()
-  case state.pending_output, now - state.output_published_at >= frame_ms {
+  let pace =
+    pace_of(
+      state.output_pace,
+      live_output.effective(state.home, state.live_output),
+      event,
+      now,
+    )
+  let state = case output_pace.changed(state.output_pace, pace) {
+    True -> flush_output(state)
+    False -> state
+  }
+  let state = State(..state, output_pace: pace)
+  let interval = output_pace.interval(pace)
+  case state.pending_output, now - state.output_published_at >= interval {
     [], True -> publish_output(State(..state, output_published_at: now), event)
     pending, _ -> {
       let timer = case state.output_timer {
@@ -246,7 +267,7 @@ fn hold(state: State(message), event: view.Event) -> State(message) {
         None ->
           albedo_clock.send_after(
             state.self,
-            int.max(0, state.output_published_at + frame_ms - now),
+            int.max(0, state.output_published_at + interval - now),
             state.publish_output,
           )
       }
@@ -256,6 +277,19 @@ fn hold(state: State(message), event: view.Event) -> State(message) {
         output_timer: Some(timer),
       )
     }
+  }
+}
+
+fn pace_of(
+  pace: output_pace.Pace,
+  mode: live_output.Mode,
+  event: view.Event,
+  now: Int,
+) -> output_pace.Pace {
+  case event {
+    view.Text(run, id, text) | view.Thinking(run, id, text, _) ->
+      output_pace.observe(pace, mode, run, id, now, string.code_unit_size(text))
+    _ -> pace
   }
 }
 
@@ -353,8 +387,9 @@ fn publish_output(state: State(message), event: view.Event) -> State(message) {
           text,
           None,
         )
-      let state = State(..state, active_output: output)
-      list.fold(chunks(text), announce_status(state), fn(state, text) {
+      let state = announce_status(State(..state, active_output: output))
+      use <- bool.guard(output_pace.silent(state.output_pace), state)
+      list.fold(chunks(text), state, fn(state, text) {
         publish(state, view.Text(run_id, message_id, text))
       })
     }
@@ -369,23 +404,22 @@ fn publish_output(state: State(message), event: view.Event) -> State(message) {
           text,
           elapsed,
         )
+      let state = announce_status(State(..state, active_output: output))
+      use <- bool.guard(output_pace.silent(state.output_pace), state)
       let pieces = chunks(text)
       let last = list.length(pieces) - 1
       pieces
       |> list.index_map(fn(text, index) { #(index, text) })
-      |> list.fold(
-        announce_status(State(..state, active_output: output)),
-        fn(state, piece) {
-          let #(index, text) = piece
-          publish(
-            state,
-            view.Thinking(run_id, message_id, text, case index == last {
-              True -> elapsed
-              False -> None
-            }),
-          )
-        },
-      )
+      |> list.fold(state, fn(state, piece) {
+        let #(index, text) = piece
+        publish(
+          state,
+          view.Thinking(run_id, message_id, text, case index == last {
+            True -> elapsed
+            False -> None
+          }),
+        )
+      })
     }
     _ -> publish(state, event)
   }

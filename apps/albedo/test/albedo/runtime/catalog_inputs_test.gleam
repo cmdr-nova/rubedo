@@ -48,6 +48,7 @@ fn bind(
         catalog_revision: None,
         prompts: Some(value),
         assistant_name: Some(assistant_name),
+        live_output: None,
       ),
       None,
     )

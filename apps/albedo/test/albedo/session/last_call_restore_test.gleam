@@ -149,6 +149,7 @@ pub fn a_model_changed_after_the_call_restores_nothing_test_() -> albedo_propert
         catalog_revision: None,
         prompts: None,
         assistant_name: None,
+        live_output: None,
       ),
       None,
     )

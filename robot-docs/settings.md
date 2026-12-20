@@ -9,6 +9,15 @@ use SQL-backed configuration. See [commands](commands.md) for command access and
 The `ui` group persists `assistant_name` in `picker.json`. An empty or absent
 name displays as `albedo` in chat.
 
+The `ui` group's `live_output` is the home's default
+[live output pace](sessions.md#live-output-pace): `stream`, `capped`, or `off`,
+read as `capped` when absent. Other values are `400 invalid_request`.
+[`settings.patch_group`](../apps/albedo/src/albedo/settings/settings.gleam) pins
+a saved value in memory (`live_output.saved_default`), where sessions read it at
+each delta, so a save reaches running sessions at once. A session's
+configuration `live_output` overrides it, and null follows it. That override
+changes without an idle session, a change note, or a history boundary.
+
 ## HTTP resources
 
 [`settings/settings.gleam`](../apps/albedo/src/albedo/settings/settings.gleam)

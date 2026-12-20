@@ -257,6 +257,7 @@ fn patch(
         catalog_revision: None,
         prompts: value,
         assistant_name: name,
+        live_output: None,
       ),
       None,
     )

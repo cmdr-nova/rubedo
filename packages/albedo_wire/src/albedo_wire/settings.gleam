@@ -1476,6 +1476,7 @@ pub type UISettings {
     dismissed_notices: List(common.ID),
     web_allow: option.Option(List(String)),
     proxy_allow: option.Option(List(String)),
+    live_output: option.Option(common.LiveOutput),
   )
 }
 
@@ -1494,6 +1495,11 @@ pub fn encode_ui_settings(value: UISettings) -> json.Json {
     albedo_wire.optional("proxy_allow", value.proxy_allow, fn(item) {
       json.array(item, json.string)
     }),
+    albedo_wire.optional(
+      "live_output",
+      value.live_output,
+      common.encode_live_output,
+    ),
   ])
 }
 
@@ -1506,6 +1512,7 @@ pub type UISettingsPatch {
     dismissed_notices: option.Option(List(common.ID)),
     web_allow: option.Option(List(String)),
     proxy_allow: option.Option(List(String)),
+    live_output: option.Option(common.LiveOutput),
   )
 }
 
@@ -1518,6 +1525,7 @@ pub fn ui_settings_patch_decoder() -> decode.Decoder(UISettingsPatch) {
       "dismissed_notices",
       "web_allow",
       "proxy_allow",
+      "live_output",
     ],
     {
       use assistant_name <- decode.optional_field(
@@ -1572,6 +1580,11 @@ pub fn ui_settings_patch_decoder() -> decode.Decoder(UISettingsPatch) {
           option.Some,
         ),
       )
+      use live_output <- decode.optional_field(
+        "live_output",
+        option.None,
+        decode.map(common.live_output_decoder(), option.Some),
+      )
       decode.success(UISettingsPatch(
         assistant_name: assistant_name,
         thinking: thinking,
@@ -1579,6 +1592,7 @@ pub fn ui_settings_patch_decoder() -> decode.Decoder(UISettingsPatch) {
         dismissed_notices: dismissed_notices,
         web_allow: web_allow,
         proxy_allow: proxy_allow,
+        live_output: live_output,
       ))
     },
   )

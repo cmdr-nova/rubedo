@@ -3,6 +3,7 @@
 
 import albedo/http/http_api
 import albedo/session/session_configuration
+import albedo/settings/live_output
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/prompts
 import albedo_web/etag
@@ -49,6 +50,7 @@ const no_edits =
     catalog_revision: None,
     prompts: None,
     assistant_name: None,
+    live_output: None,
   )
 
 pub fn attachment_scope(change: Change) -> AttachmentScope {
@@ -173,6 +175,7 @@ pub fn change(
       "family_revision",
       "prompts",
       "assistant_name",
+      "live_output",
     ],
     decode.dynamic,
   ))
@@ -211,6 +214,7 @@ pub fn change(
           "catalog_revision",
           "prompts",
           "assistant_name",
+          "live_output",
         ],
         {
           use name <- decode.then(optional_edit(
@@ -280,6 +284,10 @@ pub fn change(
             "assistant_name",
             decode.optional(sdk_http_api.bounded_string(128, False)),
           ))
+          use chosen_output <- decode.then(optional_edit(
+            "live_output",
+            decode.optional(live_output.decoder()),
+          ))
           decode.success(
             Edit(session_configuration.Patch(
               name,
@@ -296,6 +304,7 @@ pub fn change(
               catalog_revision,
               prompt_values,
               assistant_name,
+              chosen_output,
             )),
           )
         },
@@ -339,6 +348,13 @@ pub fn encode(value: session_configuration.Configuration) -> json.Json {
     #("fast", json.bool(value.fast)),
     #("cyber_access", json.nullable(value.cyber_access, json.string)),
     #("context_window", json.nullable(value.context_window, json.int)),
+    #(
+      "live_output",
+      json.nullable(
+        option.map(value.live_output, live_output.name),
+        json.string,
+      ),
+    ),
     #("preferences", preferences(value.preferences, False)),
     #("selection", selection(value.selection)),
     #("revision", json.string(revision(value))),

@@ -161,6 +161,30 @@ variants. [Human shell commands](http-sessions.md#human-shell-commands) and
 [side questions](http-sessions.md#side-questions) explain their identities and
 reconciliation rules.
 
+### Live text and thinking
+
+The session publishes the first text or thinking delta after a quiet interval at
+once and holds later ones, merging consecutive deltas of one block into one
+event when the interval ends. Any other event publishes the held deltas first,
+so order is kept. The transport also merges the deltas of one provider read, so
+a client counts neither events nor deltas as tokens.
+
+The interval follows the session's live output mode: the configuration's
+`live_output`, or the `ui` settings' `live_output` when that is null.
+
+- `stream` holds deltas for one 16 ms frame.
+- `capped`, the default, does the same until a block streams faster than about
+  200 tokens a second, measured as about 4 bytes a token over the block's last
+  second. It then holds deltas for a second, a slow preview, until the block
+  drops under about 150 tokens a second.
+- `off` publishes no text or thinking events. The reply appears when its
+  `message` event commits it, and tool progress stays live. A block that began
+  under `off` stays unpublished after a switch to another mode; the next block
+  streams.
+
+A reset snapshot's `active_output` holds the whole unfinished block under every
+mode.
+
 ### Provisional output and family mail
 
 Assistant text and reasoning are provisional until committed. Clients reconcile

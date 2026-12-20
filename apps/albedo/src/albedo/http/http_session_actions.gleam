@@ -285,6 +285,7 @@ pub fn fast_mode(
               catalog_revision: None,
               prompts: None,
               assistant_name: None,
+              live_output: None,
             ),
             None,
           )

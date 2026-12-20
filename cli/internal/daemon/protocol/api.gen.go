@@ -368,6 +368,9 @@ type KernelJob struct {
 	StartedAt Counter `json:"started_at"`
 }
 
+// LiveOutput How a reply's text and thinking reach watchers while it streams. stream publishes every 16 ms frame. capped does too, but a reply faster than about 200 tokens a second is published about once a second until it drops under about 150. off publishes no text or thinking deltas; the reply appears when it commits. Tool progress stays live in every mode.
+type LiveOutput = string
+
 // NewSessionIntent defines model for NewSessionIntent.
 type NewSessionIntent struct {
 	// AssistantName Display-safe assistant identity, independent of prompt content.

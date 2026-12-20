@@ -411,6 +411,7 @@ fn configure(
         catalog_revision: None,
         prompts: None,
         assistant_name: None,
+        live_output: None,
       ),
       None,
     )

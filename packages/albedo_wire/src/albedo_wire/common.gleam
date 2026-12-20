@@ -685,6 +685,44 @@ pub fn value_source_source_decoder() -> decode.Decoder(ValueSourceSource) {
   }
 }
 
+/// How a reply's text and thinking reach watchers while it streams. stream publishes every 16 ms frame. capped does too, but a reply faster than about 200 tokens a second is published about once a second until it drops under about 150. off publishes no text or thinking deltas; the reply appears when it commits. Tool progress stays live in every mode.
+///
+/// The `LiveOutput` schema.
+pub type LiveOutput {
+  LiveOutputStream
+  LiveOutputCapped
+  LiveOutputOff
+}
+
+pub fn live_output_to_string(value: LiveOutput) -> String {
+  case value {
+    LiveOutputStream -> "stream"
+    LiveOutputCapped -> "capped"
+    LiveOutputOff -> "off"
+  }
+}
+
+pub fn live_output_from_string(value: String) -> Result(LiveOutput, Nil) {
+  case value {
+    "stream" -> Ok(LiveOutputStream)
+    "capped" -> Ok(LiveOutputCapped)
+    "off" -> Ok(LiveOutputOff)
+    _ -> Error(Nil)
+  }
+}
+
+pub fn encode_live_output(value: LiveOutput) -> json.Json {
+  json.string(live_output_to_string(value))
+}
+
+pub fn live_output_decoder() -> decode.Decoder(LiveOutput) {
+  use value <- decode.then(decode.string)
+  case live_output_from_string(value) {
+    Ok(found) -> decode.success(found)
+    Error(Nil) -> decode.failure(LiveOutputStream, "LiveOutput")
+  }
+}
+
 /// The `NewSessionIntent` schema.
 pub type NewSessionIntent {
   NewSessionIntent(
