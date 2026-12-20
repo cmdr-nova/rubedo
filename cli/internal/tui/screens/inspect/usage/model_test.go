@@ -21,7 +21,9 @@ import (
 	"albedo/cli/internal/terminalclient/widgets"
 
 	"albedo/cli/internal/daemon"
+
 	"albedo/cli/internal/testutil/testwire"
+	"albedo/cli/internal/tui/screens/screenstate"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -309,14 +311,14 @@ func TestUsageFailedRefreshKeepsTheRowsAndSaysHowOldTheyAre(t *testing.T) {
 	at := time.Date(2026, 10, 25, 18, 0, 0, 0, time.UTC)
 	m := usageScreen(t, usageAnswer(at, 0, []daemon.UsageDay{usageFrom(25, 2, 20, 2)}, nil), usageAnswer(at, 0, []daemon.UsageDay{usageFrom(24, 1, 10, 1), usageFrom(25, 2, 20, 2)}, nil))
 	dial := &url.Error{Op: "Get", URL: "http://127.0.0.1:4318/usage?days=1", Err: errors.New("dial tcp 127.0.0.1:4318: connect: connection refused")}
-	m, _ = m.Update(usageLoadedMsg{Gen: m.Generation, Err: usageError{dial}})
+	m, _ = m.Update(usageLoadedMsg{Gen: m.Generation, Err: screenstate.ReadError{Cause: dial}})
 	view := ansi.Strip(m.View())
 	// The header says how old the rows are and the footer why they could not be
 	// refreshed, which leaves the footer its row for every hint.
 	if !strings.Contains(strings.SplitN(view, "\n", 2)[0], "as of 18:00") {
 		t.Fatalf("the header does not say how old the rows are:\n%s", view)
 	}
-	for _, want := range []string{usageUnreachable, "retry"} {
+	for _, want := range []string{screenstate.Unreachable, "retry"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("the failed refresh's screen lacks %q:\n%s", want, view)
 		}

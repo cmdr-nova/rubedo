@@ -10,6 +10,8 @@ import (
 
 	"albedo/cli/internal/daemon"
 
+	"albedo/cli/internal/tui/screens/screenstate"
+
 	"albedo/cli/internal/testutil/tuishots"
 
 	tea "charm.land/bubbletea/v2"
@@ -157,7 +159,7 @@ func init() {
 		// A refresh that failed with the last good read still on screen.
 		tuishots.State{Name: "failed-refresh", View: func(width, height int) string {
 			m := usageModel(width, height)
-			m, _ = m.Update(usageLoadedMsg{Gen: m.Generation, Err: usageError{&url.Error{
+			m, _ = m.Update(usageLoadedMsg{Gen: m.Generation, Err: screenstate.ReadError{Cause: &url.Error{
 				Op:  "Get",
 				URL: "http://127.0.0.1:4318/usage?days=1",
 				Err: errors.New("dial tcp 127.0.0.1:4318: connect: connection refused"),
