@@ -49,6 +49,8 @@ type Message {
   Listing(session: String, reply: Subject(List(Public)))
   Lookup(session: String, id: String, reply: Subject(Result(String, Nil)))
   Sessions(reply: Subject(List(String)))
+  Touch(session: String, id: String, at: Int)
+  LastInput(session: String, id: String, reply: Subject(Option(Int)))
 }
 
 pub opaque type Registry {
@@ -56,7 +58,12 @@ pub opaque type Registry {
 }
 
 type State {
-  State(by_session: Dict(String, List(Record)))
+  State(
+    by_session: Dict(String, List(Record)),
+    /// When a person last gave input in each browser's view, in monotonic ms,
+    /// by session and browser id.
+    inputs: Dict(#(String, String), Int),
+  )
 }
 
 /// The daemon's registry, owned by the extension's startup for its lifetime.
@@ -70,7 +77,7 @@ pub fn start() -> Result(Registry, Nil) {
     network_context.spawn_unlinked(fn() {
       let subject = process.new_subject()
       process.send(ready, Ok(subject))
-      loop(State(dict.new()), subject)
+      loop(State(dict.new(), dict.new()), subject)
     })
   case
     process.new_selector()
@@ -142,6 +149,26 @@ pub fn endpoint(
   }
 }
 
+/// Notes a person's input in a browser's view at `at`, monotonic ms, so the
+/// kernel does not close a browser someone is driving.
+pub fn touch(registry: Registry, session: String, id: String, at: Int) -> Nil {
+  let Registry(subject) = registry
+  process.send(subject, Touch(session, id, at))
+  Nil
+}
+
+/// When a person last gave input in a browser's view, in monotonic ms, or
+/// `Unavailable` when the registry does not answer, which is not "never".
+pub fn last_input(
+  registry: Registry,
+  session: String,
+  id: String,
+) -> Result(Option(Int), Error) {
+  let Registry(subject) = registry
+  actor_call.try_call(subject, 2000, fn(reply) { LastInput(session, id, reply) })
+  |> result.replace_error(Unavailable)
+}
+
 /// A refusal's code and sentence for the kernel's host call.
 pub fn describe(error: Error) -> #(String, String) {
   case error {
@@ -166,6 +193,19 @@ fn handle(state: State, message: Message) -> State {
     Register(session, record, reply) ->
       register_record(state, session, record, reply)
     Unregister(session, id) -> forget_record(state, session, id)
+    Touch(session, id, at) ->
+      case held(state, session, id) {
+        True ->
+          State(..state, inputs: dict.insert(state.inputs, #(session, id), at))
+        False -> state
+      }
+    LastInput(session, id, reply) -> {
+      process.send(
+        reply,
+        dict.get(state.inputs, #(session, id)) |> option.from_result,
+      )
+      state
+    }
     Sessions(reply) -> {
       process.send(reply, dict.keys(state.by_session))
       state
@@ -207,7 +247,10 @@ fn register_record(
     }
     False -> {
       process.send(reply, Ok(Nil))
-      State(dict.insert(state.by_session, session, [record, ..held]))
+      State(
+        ..state,
+        by_session: dict.insert(state.by_session, session, [record, ..held]),
+      )
     }
   }
 }
@@ -217,10 +260,17 @@ fn forget_record(state: State, session: String, id: String) -> State {
     dict.get(state.by_session, session)
     |> result.unwrap([])
     |> list.filter(fn(item) { item.id != id })
+  let inputs = dict.delete(state.inputs, #(session, id))
   // A session with nothing left is forgotten, so the table holds only
   // sessions with a browser rather than every session that ever had one.
   case kept {
-    [] -> State(dict.delete(state.by_session, session))
-    _ -> State(dict.insert(state.by_session, session, kept))
+    [] -> State(dict.delete(state.by_session, session), inputs)
+    _ -> State(dict.insert(state.by_session, session, kept), inputs)
   }
+}
+
+fn held(state: State, session: String, id: String) -> Bool {
+  dict.get(state.by_session, session)
+  |> result.unwrap([])
+  |> list.any(fn(item) { item.id == id })
 }

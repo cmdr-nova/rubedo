@@ -4,7 +4,7 @@
 
 import albedo_ext_browser/registry
 import gleam/list
-import gleam/option.{Some}
+import gleam/option.{None, Some}
 import gleeunit/should
 
 fn record(id: String, at: Int) -> registry.Record {
@@ -56,6 +56,24 @@ pub fn a_full_session_refuses_and_an_old_id_is_replaced_test() -> Nil {
   // registers again after a reload is not refused.
   table_register(table, "s", record("a", 5))
   should.equal(table |> registry.browsers("s") |> list.length, 8)
+}
+
+pub fn a_viewers_input_is_kept_only_while_its_browser_is_test() -> Nil {
+  let assert Ok(table) = registry.start()
+  // Input for a browser nobody registered is not kept.
+  registry.touch(table, "s", "a", 10)
+  should.equal(registry.last_input(table, "s", "a"), Ok(None))
+  table_register(table, "s", record("a", 1))
+  should.equal(registry.last_input(table, "s", "a"), Ok(None))
+  registry.touch(table, "s", "a", 20)
+  should.equal(registry.last_input(table, "s", "a"), Ok(Some(20)))
+  // Registering the same id again, after a reattach, keeps it.
+  table_register(table, "s", record("a", 2))
+  should.equal(registry.last_input(table, "s", "a"), Ok(Some(20)))
+  should.equal(registry.last_input(table, "other", "a"), Ok(None))
+  registry.unregister(table, "s", "a")
+  table_register(table, "s", record("a", 3))
+  should.equal(registry.last_input(table, "s", "a"), Ok(None))
 }
 
 fn table_register(

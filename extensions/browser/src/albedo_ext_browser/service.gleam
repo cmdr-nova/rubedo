@@ -31,6 +31,14 @@ import gleam/result
 import gleam/string
 import mist
 
+/// Client commands only a person's hand sends. The view sends `ack`, `ping`,
+/// `resize` and `target` on its own (frames, keepalives, layout, following a
+/// tab), so those and an open view do not keep an idle spawned browser open.
+const input_commands = ["mouse", "key", "text", "navigate", "history", "reload"]
+
+/// How often a viewer's input reaches the registry, at most.
+const touch_interval_ms = 1000
+
 /// The largest client command the relay forwards.
 const command_limit = 65_536
 
@@ -167,6 +175,8 @@ type State {
     endpoint: String,
     subject: Subject(Event),
     port: Option(Port),
+    /// When this viewer's input last reached the registry, monotonic ms.
+    touched: Option(Int),
   )
 }
 
@@ -185,6 +195,7 @@ fn init(
       endpoint: "",
       subject:,
       port: None,
+      touched: None,
     ),
     Some(process.new_selector() |> process.select(startup)),
   )
@@ -296,12 +307,15 @@ fn handle_client_text(
   connection: mist.WebsocketConnection,
 ) -> mist.Next(State, Event) {
   case client_command(text) {
-    Ok(Nil) -> {
+    Ok(kind) -> {
       case state.port {
         Some(port) -> albedo_ports.command(port, bit_array.from_string(text))
         None -> Nil
       }
-      mist.continue(state)
+      case list.contains(input_commands, kind) {
+        True -> mist.continue(touch(state))
+        False -> mist.continue(state)
+      }
     }
     Error(detail) -> {
       let _sent = send_error(connection, detail)
@@ -394,7 +408,21 @@ fn kind_decoder() -> decode.Decoder(String) {
   decode.success(kind)
 }
 
-fn client_command(text: String) -> Result(Nil, String) {
+/// Stamps a person's input in the registry, at most once per
+/// `touch_interval_ms`, since a dragged mouse sends many commands a second.
+fn touch(state: State) -> State {
+  let now = albedo_clock.monotonic_ms()
+  case state.registry, state.touched {
+    Some(_), Some(at) if now - at < touch_interval_ms -> state
+    Some(registry), _ -> {
+      registry.touch(registry, state.session, state.browser, now)
+      State(..state, touched: Some(now))
+    }
+    None, _ -> state
+  }
+}
+
+fn client_command(text: String) -> Result(String, String) {
   use <- bool.guard(
     when: string.code_unit_size(text) > command_limit,
     return: Error("a browser command is at most 64 KiB"),
@@ -402,7 +430,7 @@ fn client_command(text: String) -> Result(Nil, String) {
   case json.parse(text, kind_decoder()) {
     Ok(kind) ->
       case list.contains(client_commands, kind) {
-        True -> Ok(Nil)
+        True -> Ok(kind)
         False -> Error("unsupported browser command: " <> take(kind, 32))
       }
     Error(_) -> Error("a browser command is a JSON object with a type")

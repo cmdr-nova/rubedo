@@ -88,6 +88,23 @@ fn dispatch(
       registry.unregister(registry, session, id)
       Ok(json.null())
     }
+    // How long ago a person last gave input in the browser's view, so the
+    // kernel closes an idle spawned browser only when nobody drives it.
+    "browser.activity" -> {
+      use id <- result.try(rpc.args(
+        args,
+        ["id"],
+        id_decoder(),
+        Invalid("invalid browser id"),
+      ))
+      use last <- result.try(
+        registry.last_input(registry, session, id)
+        |> result.map_error(Registry),
+      )
+      let ago =
+        option.map(last, fn(at) { int.max(0, albedo_clock.monotonic_ms() - at) })
+      Ok(json.object([#("input_ms_ago", json.nullable(ago, json.int))]))
+    }
     _ -> Error(Invalid("unsupported browser method"))
   }
 }
