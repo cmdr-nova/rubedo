@@ -38,6 +38,8 @@ const (
 	Settings
 	PersonaPicker
 	PersonasPage
+	Stats
+	Wrapped
 	RouteCount
 )
 

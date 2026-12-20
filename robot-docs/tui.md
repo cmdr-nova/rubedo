@@ -490,6 +490,48 @@ names stay separate. `/model` can still change the model. See
 [persona contracts](../extensions/personas/README.md) and the
 [wide and narrow gallery](../cli/internal/tui/screens/pickers/personas/shot_test.go).
 
+## Stats and wrapped
+
+`/stats` opens the
+[stats screen](../cli/internal/tui/screens/inspect/stats/view.go) on the current
+year of the terminal's clock, and Tab switches it to all time and back. It reads
+[`daemon.GetStats`](../cli/internal/daemon/stats.go) with the terminal's UTC
+offset, so days, hours and years begin where the person's do. It draws headline
+tiles, turns per day as a calendar of shades (a column a week, the latest weeks
+that fit), typed messages by hour as bars and by weekday and hour as dots, then
+models, workspaces, tools beyond python, the longest sessions, a few highlights
+and the extensions' own facts. From 104 columns the sections pair up side by
+side. The page scrolls with the arrows, Page Up and Page Down. A scope read once
+shows again at once, and Ctrl+R reads it again.
+
+`/wrapped` plays a year's recap as story cards in the
+[player](../cli/internal/tui/screens/inspect/stats/player.go): December replays
+the current year, any other month the year before. Each card plays for a few
+seconds behind a progress line, its figure counts up and its lines come in one
+after another. → , Space or Enter go on, ← goes back, P pauses, Esc or Q closes,
+and a click on the left third of the screen goes back. The finale lets S open
+`/stats` and R replay. The last card asks about a mascot and links `@albedo.sh`
+with an OSC 8 hyperlink, and Enter there opens `/stats`. While the daemon counts
+a year with no snapshot yet, a waiting card shows and the player asks again
+every two seconds. A previous snapshot plays while the daemon counts again.
+
+The daemon sends facts and the
+[cards](../cli/internal/tui/screens/inspect/stats/cards.go) put them in albedo's
+words: lowercase, a kaomoji on every card, and a card left out when the year has
+nothing for it. Each kaomoji sits on its own line, so an ambiguous-width glyph
+can only shift itself, and `TestKaomojiMeasureTheSameEverywhere` keeps combining
+marks out of them. A kaomoji the daemon counted is drawn as one line without
+escapes.
+
+At startup the [workspace](../cli/internal/tui/wrapped.go) asks `GET /wrapped`
+for the current year. When it is available, unseen and ready, and the client is
+still on the screen it opened, the player opens over it and marks the year seen
+once the first card is up, so no other client offers it again. A year still
+being counted is asked for again every five seconds, and once ready the chat
+gets a notice (`your 2026 wrapped is ready ✧ /wrapped`) instead of the player. A
+daemon without the `stats` capability is never asked, and the command menu
+leaves `/stats` and `/wrapped` out.
+
 ## Screens and tests
 
 Each settings screen owns its model, rendering, and gallery fixtures. The

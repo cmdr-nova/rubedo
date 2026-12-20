@@ -532,6 +532,10 @@ func (m *Workspace) handleBuiltInScreenCommand(name string) (tea.Cmd, bool) {
 		return m.openQuota(), true
 	case "/usage":
 		return m.openUsage(), true
+	case "/stats":
+		return m.openStats(0), true
+	case "/wrapped":
+		return m.openWrapped(), true
 	case "/context":
 		return m.openContextInspector(), true
 	}

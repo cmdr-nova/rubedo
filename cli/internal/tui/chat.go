@@ -717,6 +717,11 @@ type ChatOpenQuotaMsg struct{}
 
 type ChatOpenUsageMsg struct{}
 
+type (
+	ChatOpenStatsMsg   struct{}
+	ChatOpenWrappedMsg struct{}
+)
+
 type ChatOpenContextInspectorMsg struct{}
 
 type ChatOpenPageMsg struct {
@@ -921,6 +926,9 @@ func (m *ChatModel) attachWorkspace(conn *daemon.Connection, browser func(string
 	m.Notices, m.graphemes = slices.Clone(notices), graphemes
 	m.pendingUsers = slices.Clone(pending.users)
 	m.pendingContinuations = maps.Clone(pending.continuations)
+	if !daemon.StatsSupported(conn) {
+		m.CommandMenu.Hide("/stats", "/wrapped")
+	}
 }
 
 func (m *ChatModel) savedIntents() (pendingSessionIntents, bool) {

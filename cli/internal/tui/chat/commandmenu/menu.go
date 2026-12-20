@@ -34,6 +34,8 @@ var AppCommands = []ChatCommand{
 	{Name: "/ttl", Description: "show provider cache policy"},
 	{Name: "/quota", Description: "show recorded provider quota"},
 	{Name: "/usage", Description: "show provider usage today and by day"},
+	{Name: "/stats", Description: "see what we've done together, this year or all time"},
+	{Name: "/wrapped", Description: "replay the year's albedo wrapped"},
 	{Name: "/requests", Description: "show diagnostics for provider requests"},
 	{Name: "/raise-cap", Description: "raise or restore the model context cap"},
 	{Name: "/effort", Description: "choose reasoning effort"},
@@ -69,9 +71,11 @@ type Model struct {
 	// choiceNotes describe a command's argument choices one by one, in place
 	// of the argument's description.
 	choiceNotes map[string]map[string]string
-	catalog     []daemon.SessionCommand
-	dismissed   menuDismissal
-	selected    int
+	// hidden are app commands the daemon cannot serve.
+	hidden    map[string]bool
+	catalog   []daemon.SessionCommand
+	dismissed menuDismissal
+	selected  int
 }
 
 // menuDismissal is the popup Escape closed: the draft, and the cursor when the
@@ -91,6 +95,16 @@ func dismissalAt(input string, cursor int) menuDismissal {
 
 func New() Model {
 	return Model{}
+}
+
+// Hide leaves app commands out of the menu, for a daemon without them.
+func (m *Model) Hide(names ...string) {
+	if m.hidden == nil {
+		m.hidden = map[string]bool{}
+	}
+	for _, name := range names {
+		m.hidden[name] = true
+	}
 }
 
 // SetCatalog replaces the session's available commands.
@@ -220,7 +234,7 @@ func appendArgumentChoices(argument daemon.CommandArgument, notes map[string]str
 }
 
 func (m *Model) commandMatches(input string) []ChatCommand {
-	all := slices.Clone(AppCommands)
+	all := slices.DeleteFunc(slices.Clone(AppCommands), func(c ChatCommand) bool { return m.hidden[c.Name] })
 	for _, cmd := range m.catalog {
 		all = append(all, ChatCommand{
 			Name:        cmd.Name,
