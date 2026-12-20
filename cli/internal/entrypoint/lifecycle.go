@@ -118,7 +118,9 @@ func (connector *connector) warnRunningService(view localdaemon.ServiceView) {
 }
 
 func (connector *connector) startAndCheckService(ctx context.Context) (*daemon.Connection, bool, error) {
-	connection, err := connector.startService(ctx)
+	launchCtx, done := connector.launching(ctx, "starting")
+	connection, err := connector.startService(launchCtx)
+	done()
 	if _, changed := errors.AsType[*localdaemon.ServicePolicyChangedError](err); changed {
 		return nil, true, nil
 	}
@@ -141,7 +143,9 @@ func waitServiceTransition(ctx context.Context) error {
 func (connector *connector) connectDirect(ctx context.Context, found localdaemon.Discovery) (*daemon.Connection, error) {
 	var err error
 	if found.Kind != localdaemon.Running {
-		connector.chosen, err = checkedConnection(localdaemon.Launch(ctx, connector.options))
+		launchCtx, done := connector.launching(ctx, "starting")
+		connector.chosen, err = checkedConnection(localdaemon.Launch(launchCtx, connector.options))
+		done()
 		return connector.chosen, err
 	}
 	// An unknown protocol cannot safely authorize the shutdown operation.
@@ -160,7 +164,9 @@ func (connector *connector) connectDirect(ctx context.Context, found localdaemon
 		}
 		if restart {
 			var conn *daemon.Connection
-			conn, err = checkedConnection(localdaemon.Upgrade(ctx, connector.options, found.Snapshot))
+			launchCtx, done := connector.launching(ctx, "restarting")
+			conn, err = checkedConnection(localdaemon.Upgrade(launchCtx, connector.options, found.Snapshot))
+			done()
 			if err == nil {
 				// A gateway reconnects to the new daemon by itself, but it
 				// keeps its own binary; replace one from the old build too.
@@ -173,8 +179,19 @@ func (connector *connector) connectDirect(ctx context.Context, found localdaemon
 			return conn, err
 		}
 	}
-	connector.chosen, err = checkedConnection(localdaemon.AttachOrLaunch(ctx, connector.options, found.Snapshot))
+	launchCtx, done := connector.launching(ctx, "starting")
+	connector.chosen, err = checkedConnection(localdaemon.AttachOrLaunch(launchCtx, connector.options, found.Snapshot))
+	done()
 	return connector.chosen, err
+}
+
+// launching shows the terminal's launch line while a start runs under the
+// returned context, except to an editor reading ACP, and done clears it.
+func (connector *connector) launching(ctx context.Context, verb string) (context.Context, func()) {
+	if connector.acpMode {
+		return ctx, func() {}
+	}
+	return connector.term.ShowLaunch(ctx, verb)
 }
 
 func (connector *connector) Existing(ctx context.Context) (*daemon.Connection, error) {

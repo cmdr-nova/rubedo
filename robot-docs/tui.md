@@ -81,6 +81,22 @@ handling.
   close the menu. The shortcuts and session filter menus use the terminal's
   default background. Dialogs accept clicks on their action hints.
 
+## Starting the daemon
+
+While the CLI waits for a daemon it started, the
+[launch line](../cli/internal/terminal/launch.go) shows one status line on a
+terminal's stderr, redrawn in place behind a twinkling star and cleared once the
+daemon answers or the start fails.
+[`localdaemon`](../cli/internal/localdaemon/startup_status.go) reads the lines
+this start adds to `daemon.log`: Gleam's `Compiling` lines, counted because
+Gleam prints no total
+(`✦ starting albedo · recompiling gleam · albedo_ext_web_search (63)`), then the
+daemon's `startup:` phases in plain words, such as `opening storage`. After the
+restart question it says `restarting albedo`, first with
+`stopping the running daemon`. A launch that attaches within 300 ms draws
+nothing, and a stderr that is not a terminal or an editor's ACP session gets no
+line. Anything else written to stderr meanwhile clears the line first.
+
 ## Terminal session restore
 
 On terminals that advertise

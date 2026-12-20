@@ -228,6 +228,7 @@ func LockLauncher(ctx context.Context, home string) (*os.File, error) {
 // log begins, taken before the start was submitted.
 func AwaitManaged(ctx context.Context, home string, dead daemon.ConnectionSnapshot, mark LogStart) (*daemon.Connection, error) {
 	progress := watchStartupFrom(home, mark)
+	progress.reportTo(ctx)
 	for {
 		view, err := ObserveService(ctx, home)
 		if err != nil {
@@ -489,6 +490,7 @@ func (stuck *LaunchdSpawnStuckError) Error() string {
 // this start's log begins, taken before any bootstrap or kickstart.
 func AwaitLaunchd(ctx context.Context, home string, initial loginservice.Observation, submitted bool, mark LogStart) (*daemon.Connection, error) {
 	progress := watchStartupFrom(home, mark)
+	progress.reportTo(ctx)
 	baseline := initial.Launchd
 	if baseline != nil && !baseline.Loaded {
 		baseline = nil

@@ -331,11 +331,34 @@ type startupProgress struct {
 	lastCheck    time.Time
 	logInfo      os.FileInfo
 	// now is the clock the stall budget reads; nil is the wall clock.
-	now     func() time.Time
+	now func() time.Time
+	// status, when the caller asked for it, reads what the daemon logs into
+	// a StartupStatus.
+	status  *statusFollower
 	logPath string
 	logSize int64
 	// logStart is the log's size when startup began.
 	logStart int64
+}
+
+// followStatus reads what the log gained since the last check into the
+// status, from the new log's start after a rotation.
+func (progress *startupProgress) followStatus(rotated bool) {
+	if progress.status == nil {
+		return
+	}
+	if rotated {
+		progress.status.rewind(progress.logStart)
+	}
+	progress.status.follow(progress.logPath, progress.logSize)
+}
+
+// reportTo has the checks report what the daemon logs from startup on to the
+// caller of ctx.
+func (progress *startupProgress) reportTo(ctx context.Context) {
+	if ctx.Value(startupStatusKey{}) != nil {
+		progress.status = &statusFollower{ctx: ctx, offset: min(progress.logStart, progress.logSize)}
+	}
 }
 
 func (progress *startupProgress) clock() time.Time {
@@ -427,7 +450,8 @@ func (progress *startupProgress) stalled() bool {
 	}
 	progress.lastCheck = now
 	if info, err := os.Stat(progress.logPath); err == nil {
-		if progress.logInfo != nil && !os.SameFile(progress.logInfo, info) {
+		rotated := progress.logInfo != nil && !os.SameFile(progress.logInfo, info)
+		if rotated {
 			progress.logStart = rotatedLogStart(progress.logPath)
 			progress.lastProgress = progress.lastCheck
 		}
@@ -436,6 +460,7 @@ func (progress *startupProgress) stalled() bool {
 			progress.lastProgress = progress.lastCheck
 		}
 		progress.logSize = info.Size()
+		progress.followStatus(rotated)
 	}
 	return now.Sub(progress.lastProgress) >= startupDelay(startupIdleTimeout)
 }
@@ -578,6 +603,7 @@ func stopApprovedForUpgrade(ctx context.Context, home string, approved daemon.Co
 	if discovery.Server.Protocol != daemon.ProtocolVersion {
 		return &daemon.CompatibilityError{Version: discovery.Server.Protocol}
 	}
+	reportStartup(ctx, StartupStatus{Phase: "stopping the running daemon"})
 	connection := daemon.NewConnection(discovery.Snapshot, nil)
 	stopErr := daemon.StopDaemon(ctx, connection, false)
 	connection.HTTPClient().CloseIdleConnections()
@@ -638,6 +664,7 @@ func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions, dea
 func awaitLocalStartup(ctx, parent context.Context, options LocalOptions, dead daemon.ConnectionSnapshot, logPath string, logStart int64, exited <-chan error) (*daemon.Connection, error) {
 	contended := false
 	progress := watchStartup(options.HomeDir, &logStart)
+	progress.reportTo(ctx)
 	for {
 		discovery, err := Discover(ctx, options.HomeDir)
 		if err == nil && discovery.Kind == Running {

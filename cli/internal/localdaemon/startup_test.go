@@ -569,3 +569,53 @@ func TestServiceRefusalCarriesThisStartsLog(t *testing.T) {
 		t.Fatal("an ordinary failure was reported as a refusal")
 	}
 }
+
+// A launcher waiting for a daemon reports Gleam's packages as it compiles them,
+// counted, then the daemon's startup phases in plain words, from this start's
+// lines only, a line written in two parts read once it is whole.
+func TestStartupReportsWhatTheDaemonLogs(t *testing.T) {
+	home := t.TempDir()
+	log := filepath.Join(home, "daemon.log")
+	if err := os.WriteFile(log, []byte("  Compiling an_earlier_start\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mark := MarkLogStart(home)
+	var seen []StartupStatus
+	ctx := WithStartupStatus(t.Context(), func(s StartupStatus) { seen = append(seen, s) })
+	progress := watchStartupFrom(home, mark)
+	progress.reportTo(ctx)
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := root.OpenFile("daemon.log", os.O_APPEND|os.O_WRONLY, 0o600)
+	_ = root.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	now := time.Unix(1_000_000, 0)
+	progress.now = func() time.Time { return now }
+	write := func(text string) {
+		if _, err := file.WriteString(text); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Second)
+		progress.stalled()
+	}
+	write("  Compiling gleam_stdlib\n\x1b[32m  Compiling\x1b[0m albedo_ext_web_sea")
+	write("rch\n   Compiled in 24.07s\n    Running albedo.main\n")
+	write("startup: opening storage and installing extensions\n")
+	write("startup: migrating sessions\nsome other line\n")
+	write("startup: starting services\n")
+	want := []StartupStatus{
+		{Compiling: "gleam_stdlib", Compiled: 1},
+		{Compiling: "albedo_ext_web_search", Compiled: 2},
+		{Compiling: "albedo_ext_web_search", Compiled: 2, Phase: "opening storage"},
+		{Compiling: "albedo_ext_web_search", Compiled: 2, Phase: "migrating sessions"},
+		{Compiling: "albedo_ext_web_search", Compiled: 2, Phase: "starting services"},
+	}
+	if fmt.Sprint(seen) != fmt.Sprint(want) {
+		t.Fatalf("reported\n%v\nwant\n%v", seen, want)
+	}
+}
