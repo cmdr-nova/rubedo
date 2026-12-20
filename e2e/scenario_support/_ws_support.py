@@ -276,9 +276,9 @@ class EventSocket(WebSocketClient):
             command["tail"] = tail
         self.send_json(**command)
 
-    def follow_sessions(self, key: str, scope: str = "all") -> None:
+    def follow_sessions(self, key: str) -> None:
         """Follow the session list."""
-        self.send_json(key=key, type="sessions", scope=scope)
+        self.send_json(key=key, type="sessions")
 
     def next_batch(self, key: str, timeout: float | None = None) -> Any:
         """The next batch for ``key``, or None once its follow ends or the
