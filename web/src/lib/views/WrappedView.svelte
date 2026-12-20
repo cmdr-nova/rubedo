@@ -6,6 +6,9 @@
     chronotype,
     figure,
     homePath,
+    progressPercent,
+    progressShare,
+    progressWords,
     shareSpec,
     shareSummary,
     shareText,
@@ -21,6 +24,7 @@
   import Dialog from '../ui/parts/Dialog.svelte';
   import ShareCard from '../ui/parts/ShareCard.svelte';
   import CountUp from '../ui/parts/CountUp.svelte';
+  import ProgressBar from '../ui/parts/ProgressBar.svelte';
   import Punchcard from '../ui/parts/Punchcard.svelte';
   import StatTile from '../ui/parts/StatTile.svelte';
   import Story from '../ui/parts/Story.svelte';
@@ -28,8 +32,9 @@
 
   // A year's wrapped as a story (robot-docs/web.md#stats-and-wrapped): the
   // daemon's facts, this client's words (usage/recap.ts). While the daemon is
-  // still counting it says so and asks again; the first card on screen tells
-  // the daemon the year was seen, so no other client offers it.
+  // still counting, a loading card shows how far it has got and asks again
+  // until the story can start; the first card on screen tells the daemon the
+  // year was seen, so no other client offers it.
 
   let {
     year,
@@ -62,11 +67,11 @@
     }
   }
 
-  // Ask until it is counted: at once without a state, then every few seconds.
+  // Ask until it is counted: at once without a state, then every two seconds.
   $effect(() => {
     if (wrapped && wrapped.status !== 'computing') return;
     const controller = new AbortController();
-    const timer = setTimeout(() => read(controller.signal), wrapped ? 4000 : 0);
+    const timer = setTimeout(() => read(controller.signal), wrapped ? 2000 : 0);
     return () => {
       clearTimeout(timer);
       controller.abort();
@@ -76,6 +81,8 @@
   const cards = $derived(wrapped ? wrappedCards(wrapped) : []);
   const report = $derived(wrapped?.report ?? null);
   const summary = $derived(wrapped ? shareSummary(wrapped) : null);
+  const progress = $derived(wrapped?.progress ?? null);
+  const share = $derived(progressShare(progress));
 
   function shown(at: number) {
     if (!marked) {
@@ -315,14 +322,32 @@
       </div>
     </div>
   {:else}
-    <div class="waiting" role="status">
-      <p class="face" aria-hidden="true">(˘ω˘)…</p>
-      <p>counting {year}, kaomoji and all.</p>
+    <div class="waiting">
+      <p class="face" aria-hidden="true">(˘ω˘)</p>
+      <p class="title">gathering your {year}…</p>
+      <div class="loading">
+        <ProgressBar
+          value={share}
+          label="gathering {year}"
+          valuetext={share === null
+            ? progressWords(progress, year)
+            : `${progressPercent(share)}, ${progressWords(progress, year)}`}
+        />
+        <p class="quiet phase">
+          <span role="status">{progressWords(progress, year)}</span>
+          {#if share !== null}<span aria-hidden="true">
+              {progressPercent(share)}
+            </span>{/if}
+        </p>
+      </div>
       <p class="quiet">
-        this takes a little while the first time. it opens here when it’s done.
+        the first time takes a little while. the story starts here when it’s
+        ready.
       </p>
       <div class="row">
-        <Button variant="ghost" onclick={onclose}>close</Button>
+        <Button variant="ghost" onclick={onclose}>
+          skip<kbd aria-hidden="true">esc</kbd>
+        </Button>
       </div>
     </div>
   {/if}
@@ -414,5 +439,29 @@
   .quiet {
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--ui-scale));
+  }
+  .title {
+    font-size: calc(var(--type-xl) * var(--ui-scale));
+    font-weight: var(--weight-strong);
+  }
+  .loading {
+    display: grid;
+    gap: var(--space-3);
+    width: min(100%, 320px);
+    margin-block: var(--space-2);
+  }
+  .waiting .phase {
+    display: flex;
+    gap: var(--space-4);
+    justify-content: space-between;
+    max-width: none;
+    font-variant-numeric: tabular-nums;
+    text-align: left;
+  }
+  /* Esc means nothing without a keyboard; the button says skip on its own. */
+  @media (hover: none) and (pointer: coarse) {
+    .waiting kbd {
+      display: none;
+    }
   }
 </style>

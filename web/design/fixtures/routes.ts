@@ -2,7 +2,7 @@
 // API, so a change to what the client reads fails the guide's check.
 import type { components } from '../../src/lib/api.gen';
 import { histories, listed, queued, questions, sessions } from './data';
-import { stats, wrapped } from './stats';
+import { statsNow, wrappedNow } from './stats';
 
 type Schema = components['schemas'];
 type Route = [
@@ -196,8 +196,8 @@ const routes: Route[] = [
   ['GET', /^\/settings\/mcp$/, () => mcp],
   ['GET', /^\/settings\/extension_settings$/, () => declared],
   ['GET', /^\/server\/iroh\/browsers$/, () => paired],
-  ['GET', /^\/stats$/, () => stats],
-  ['GET', /^\/wrapped$/, () => wrapped],
+  ['GET', /^\/stats$/, statsNow],
+  ['GET', /^\/wrapped$/, wrappedNow],
   ['PUT', /^\/wrapped\/\d+\/seen$/, () => null],
   [
     'GET',

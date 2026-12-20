@@ -279,14 +279,54 @@ export function thinkingWords(ms: number): string {
     : `${Math.max(1, Math.round(ms / 60_000))} minutes`;
 }
 
-/** Whether a year's wrapped may open by itself: offered, nobody has seen it, and counted. */
+/**
+ * Whether a year's wrapped may open by itself as a story: offered, nobody has
+ * seen it, and counted, or counting again with yesterday's snapshot to play.
+ */
 export function shouldOffer(state: Wrapped): boolean {
   return (
     state.available &&
     !state.seen &&
-    state.status === 'ready' &&
+    state.status !== 'failed' &&
     state.report !== null
   );
+}
+
+/**
+ * What the page does with this year's wrapped after a read. On a page nobody
+ * has touched it opens the `story`, or the `loading` card while the first count
+ * runs; on one they have, it offers the story in a `toast` or will `wait` for
+ * it. Otherwise it should `stop` asking.
+ */
+export function offerStep(
+  state: Wrapped,
+  touched: boolean,
+): 'story' | 'loading' | 'toast' | 'wait' | 'stop' {
+  if (shouldOffer(state)) return touched ? 'toast' : 'story';
+  if (!state.available || state.seen || state.status !== 'computing')
+    return 'stop';
+  return touched ? 'wait' : 'loading';
+}
+
+type Progress = components['schemas']['WrappedProgress'];
+
+/** How much of a phase is done, from 0 to 1, or null before it knows its total. */
+export function progressShare(progress: Progress | null): number | null {
+  if (!progress || progress.total <= 0) return null;
+  return Math.min(1, progress.done / progress.total);
+}
+
+/** A share of a phase as a whole percent, rounded down so it says 100 only when done. */
+export const progressPercent = (share: number): string =>
+  `${Math.floor(share * 100)}%`;
+
+/** What the daemon is doing, as the loading card says it. */
+export function progressWords(progress: Progress | null, year: number): string {
+  if (progress?.phase === 'gathering')
+    return 'reading older history for the hourly counts';
+  if (progress?.phase === 'counting')
+    return `counting kaomoji in ${year}’s messages`;
+  return 'getting started';
 }
 
 /**

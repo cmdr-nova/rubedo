@@ -1974,7 +1974,10 @@ first frame without a spinner.
 for a calendar year of the page's clock or all time. It opens as a `stats`
 window on the board, or in the phone's [sheet](../web/src/lib/ViewSheet.svelte),
 from the palette or `/stats` in a composer. Usage by day and provider limits
-stay in the usage window.
+stay in the usage window. While the report's `progress` is set, the daemon is
+still gathering older history and the totals are partial: a line under the
+heading says "still gathering older history · 63%", and the view reads again
+every 3 seconds until `progress` is null.
 
 [`WrappedView.svelte`](../web/src/lib/views/WrappedView.svelte) tells one year's
 `GET /wrapped` as a [story](../web/src/lib/ui/parts/Story.svelte) of cards. The
@@ -2005,11 +2008,20 @@ opens:
   daemon reports the `stats` capability, the page reads this year's wrapped. It
   does not ask earlier, because the first read of a year starts the daemon's
   count.
-- When the year is `available`, not `seen` and `ready`, it opens over the page
-  in [`WrappedOverlay.svelte`](../web/src/lib/WrappedOverlay.svelte).
-- While the daemon is `computing`, the page asks again every 10 seconds. Ready
-  within three minutes of loading, before any key press or click, the story
-  still opens; otherwise a toast offers it instead of taking the screen.
+- When the year is `available`, not `seen` and has a `report` (`ready`, or
+  `computing` again with the previous snapshot), the story opens over the page
+  in [`WrappedOverlay.svelte`](../web/src/lib/WrappedOverlay.svelte), as long as
+  nobody has pressed a key or clicked since the page loaded. After a key press
+  or click, a toast ("your 2026 wrapped is ready ✧") offers it instead.
+- When it is `computing` with no `report`, an untouched page opens the overlay
+  at once on a loading card: "gathering your 2026…", a
+  [progress bar](../web/src/lib/ui/parts/ProgressBar.svelte) from `progress`,
+  the phase in words ("reading older history for the hourly counts" while
+  `gathering`, "counting kaomoji in 2026’s messages" while `counting`) and a
+  skip button that Esc also presses. The card asks every 2 seconds and rolls
+  into the story when the year is ready. With the overlay closed, the page asks
+  every 10 seconds and offers the counted year in the toast, so skipping the
+  card leads there. `offerStep` in `recap.ts` holds the decision.
 - The story records the year as seen when its first card shows
   (`PUT /wrapped/{year}/seen`), so the terminal and other pages stop offering
   it.
@@ -2018,7 +2030,8 @@ opens:
 `/wrapped` are client commands in
 [`commands.ts`](../web/src/lib/runtime/commands.ts) that never reach the
 session. With reduced motion, the story's cards fade without moving, numbers
-appear without counting and the confetti stays away.
+appear without counting, the confetti stays away and the loading card's bar
+steps instead of easing.
 
 ## Motion and streaming costs
 

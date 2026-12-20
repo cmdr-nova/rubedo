@@ -9,6 +9,8 @@
     homePath,
     hourWords,
     peakHour,
+    progressPercent,
+    progressShare,
     sharePercent,
     shortText,
     thinkingWords,
@@ -24,7 +26,9 @@
 
   // The year-round dashboard (robot-docs/web.md#stats-and-wrapped): what the
   // daemon remembers doing in a calendar year of this page's clock, or all
-  // time. Tokens by day and limits stay in usage & limits.
+  // time. Tokens by day and limits stay in usage & limits. While the daemon
+  // still gathers older history the totals are partial; it says so and reads
+  // again every few seconds until they are whole.
 
   let {
     onwrapped,
@@ -39,6 +43,7 @@
   let failure = $state<{ old: boolean; text: string } | null>(null);
   let loading = $state(true);
   let firstYear = $state(thisYear);
+  let round = $state(0);
 
   const year = $derived(span === 'all' ? null : Number(span));
   const spans = $derived([
@@ -54,6 +59,7 @@
 
   $effect(() => {
     const asked = year;
+    void round;
     const controller = new AbortController();
     loading = true;
     getStats(asked, localOffset(), controller.signal)
@@ -76,6 +82,13 @@
         if (!controller.signal.aborted) loading = false;
       });
     return () => controller.abort();
+  });
+
+  // Partial counts: read again until the daemon has gathered everything.
+  $effect(() => {
+    if (!report?.progress) return;
+    const timer = setTimeout(() => round++, 3000);
+    return () => clearTimeout(timer);
   });
 
   const totals = $derived(report?.totals ?? null);
@@ -143,6 +156,17 @@
         {since ? `since ${since} · ` : ''}everything this daemon remembers, in
         this page’s days and hours
       </p>
+      {#if report.progress}
+        {@const share = progressShare(report.progress)}
+        <p class="gathering">
+          <span class="face" aria-hidden="true">(˘ω˘)</span>
+          <span role="status">
+            still gathering older history
+          </span>{#if share !== null}<span class="percent" aria-hidden="true">
+              · {progressPercent(share)}
+            </span>{/if}
+        </p>
+      {/if}
       <div class="tiles">
         <StatTile
           value={figure(totals.sessions)}
@@ -401,6 +425,22 @@
     color: var(--muted);
     font-size: calc(var(--type-sm) * var(--canvas-scale));
     line-height: 1.4;
+  }
+  .gathering {
+    width: fit-content;
+    margin: calc(-1 * var(--space-3)) 0 var(--space-5);
+    padding: var(--space-2) var(--space-4);
+    color: var(--accent-text);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    font-variant-numeric: tabular-nums;
+    background: var(--accent-soft);
+    border-radius: var(--r-full);
+  }
+  .gathering .face {
+    margin-inline-end: var(--space-3);
+  }
+  .gathering .percent {
+    margin-inline-start: var(--space-2);
   }
   .quiet {
     margin: var(--space-8) 0;

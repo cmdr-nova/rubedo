@@ -29,6 +29,10 @@ const {
   folderName,
   homePath,
   hourWords,
+  offerStep,
+  progressPercent,
+  progressShare,
+  progressWords,
   shortText,
   shouldOffer,
   thinkingWords,
@@ -98,6 +102,7 @@ const wrapped = (extra = {}) => ({
   report: report(),
   kaomoji: null,
   failure: null,
+  progress: null,
   ...extra,
 });
 
@@ -309,14 +314,52 @@ test('favourites skip python and empty rows', () => {
   assert.equal(favouriteWeekday(card), 'wednesday');
 });
 
-test('a year opens by itself only when offered, unseen and counted', () => {
+test('a year opens by itself only when offered, unseen and with a snapshot', () => {
   assert.equal(shouldOffer(wrapped()), true);
   assert.equal(shouldOffer(wrapped({ seen: true })), false);
   assert.equal(shouldOffer(wrapped({ available: false })), false);
-  assert.equal(shouldOffer(wrapped({ status: 'computing' })), false);
+  // Counting again, yesterday's snapshot plays at once.
+  assert.equal(shouldOffer(wrapped({ status: 'computing' })), true);
+  assert.equal(shouldOffer(wrapped({ status: 'failed' })), false);
   assert.equal(shouldOffer(wrapped({ report: null })), false);
   assert.equal(wrappedSeason(new Date(2026, 11, 1)), true);
   assert.equal(wrappedSeason(new Date(2026, 10, 30, 23, 59)), false);
+});
+
+test('an untouched page opens the year while it counts; a touched one waits for the toast', () => {
+  const counting = wrapped({
+    status: 'computing',
+    report: null,
+    progress: { phase: 'gathering', done: 10, total: 40 },
+  });
+  assert.equal(offerStep(wrapped(), false), 'story');
+  assert.equal(offerStep(wrapped(), true), 'toast');
+  assert.equal(offerStep(counting, false), 'loading');
+  assert.equal(offerStep(counting, true), 'wait');
+  // Counting again with yesterday's snapshot, that one plays.
+  assert.equal(offerStep({ ...counting, report: report() }, false), 'story');
+  assert.equal(offerStep({ ...counting, seen: true }, false), 'stop');
+  assert.equal(offerStep({ ...counting, available: false }, false), 'stop');
+  assert.equal(offerStep(wrapped({ status: 'failed' }), false), 'stop');
+});
+
+test('the loading card says the phase in words and never rounds up to done', () => {
+  const at = (phase, done, total) => ({ phase, done, total });
+  assert.equal(progressShare(null), null);
+  assert.equal(progressShare(at('gathering', 0, 0)), null);
+  assert.equal(progressShare(at('counting', 30, 40)), 0.75);
+  assert.equal(progressShare(at('counting', 50, 40)), 1);
+  assert.equal(progressPercent(0.999), '99%');
+  assert.equal(progressPercent(0.634), '63%');
+  assert.equal(
+    progressWords(at('gathering', 1, 2), 2026),
+    'reading older history for the hourly counts',
+  );
+  assert.equal(
+    progressWords(at('counting', 1, 2), 2026),
+    'counting kaomoji in 2026’s messages',
+  );
+  assert.equal(progressWords(null, 2026), 'getting started');
 });
 
 test('the story leaves out cards with nothing to say and always ends on the question', () => {

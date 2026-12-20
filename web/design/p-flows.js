@@ -77,7 +77,8 @@ export default [
     lede: 'a year, or all time, at a glance',
     render:
       () => `<header class="doc-head"><h1>stats</h1><p class="lede">what the daemon remembers doing, for a year of this page’s clock or all time: tiles, a calendar, the hours, rankings. the parts from stats &amp; stories, together.</p></header>
-    ${live('demo')}`,
+    ${live('demo')}
+    <p>after the upgrade that added the hourly counts, the daemon reads older history once in the background. until it is done the totals are partial, the page says how far it has got, and it reads again every few seconds. “gather again” plays it.</p>`,
     live: { demo: StatsScene },
   },
   {
@@ -87,7 +88,8 @@ export default [
     lede: 'the year as a story',
     render:
       () => `<header class="doc-head"><h1>wrapped</h1><p class="lede">once a year, from 1 december, the year as a story: the daemon’s facts in albedo’s words, a kaomoji on every card, confetti at the end and one last question.</p></header>
-    <div class="stage">${live('demo')}</div>`,
+    <div class="stage">${live('demo')}</div>
+    <p>opened before the year is counted for the first time, a loading card says what the daemon is doing and how far it has got, then rolls into the story. skip, or esc, goes back to the page, and a toast offers the story once it is ready. “count again” plays one.</p>`,
     live: { demo: WrappedScene },
   },
   {

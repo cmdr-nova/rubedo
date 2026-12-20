@@ -598,6 +598,7 @@ export const stats: Schema['StatsReport'] = {
       value: 34,
     },
   ],
+  progress: null,
 };
 
 export const wrapped: Schema['WrappedState'] = {
@@ -635,4 +636,50 @@ export const wrapped: Schema['WrappedState'] = {
     ],
   },
   failure: null,
+  progress: null,
 };
+
+// A first count after an upgrade, played out from when a scene starts it:
+// gathering older history, then counting kaomoji, then ready.
+const GATHERING = { ms: 16_000, rows: 182_400 };
+const COUNTING = { ms: 8_000, rows: 9_310 };
+let begun: number | null = null;
+
+/** Starts the count again from nothing. */
+export function startCounting() {
+  begun = Date.now();
+}
+
+/** How far the played-out count has got, or null once it is done or never started. */
+function counting(): Schema['WrappedProgress'] | null {
+  if (begun === null) return null;
+  const spent = Date.now() - begun;
+  const phase = spent < GATHERING.ms ? GATHERING : COUNTING;
+  const into = phase === GATHERING ? spent : spent - GATHERING.ms;
+  if (into >= phase.ms) return null;
+  return {
+    phase: phase === GATHERING ? 'gathering' : 'counting',
+    done: Math.round((phase.rows * into) / phase.ms),
+    total: phase.rows,
+  };
+}
+
+/** What /stats answers: partial while the count gathers. */
+export function statsNow(): Schema['StatsReport'] {
+  const progress = counting();
+  return progress?.phase === 'gathering' ? { ...stats, progress } : stats;
+}
+
+/** What /wrapped answers: computing while the count runs. */
+export function wrappedNow(): Schema['WrappedState'] {
+  const progress = counting();
+  if (!progress) return wrapped;
+  return {
+    ...wrapped,
+    status: 'computing',
+    computed_at: null,
+    report: null,
+    kaomoji: null,
+    progress,
+  };
+}
