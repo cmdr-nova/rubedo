@@ -17,6 +17,7 @@ import albedo_sdk/session_info
 import albedo_sqlite
 
 import albedo_clock
+import albedo_process
 import albedo_process/actor_call
 import albedo_sdk/startup
 import albedo_sdk/storage
@@ -44,6 +45,7 @@ import albedo/session/session_provider
 import albedo/storage/mail
 import albedo/storage/migrations
 import albedo/storage/migrations/backup as snapshot
+import albedo/storage/migrations/stats_hours
 import albedo/storage/operations
 import albedo/storage/state_expiry
 import albedo/storage/transcript_text
@@ -996,6 +998,12 @@ fn open_registry(
   // The backlog of a home from before the text index.
   let _drainer =
     process.spawn_unlinked(fn() { transcript_text.drain(ledger, fn() { True }) })
+  // The hourly counts of a home from before them; the wrapped job waits on it.
+  let gatherer = process.spawn_unlinked(fn() { stats_hours.drain(ledger) })
+  let _registered =
+    store.stop_before_close(ledger, fn() {
+      albedo_process.unlink_and_kill(gatherer)
+    })
   // No wrapped job survives a restart; December's starts again here.
   let _wrapped =
     process.spawn_unlinked(fn() {

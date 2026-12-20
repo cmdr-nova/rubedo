@@ -3,6 +3,9 @@
 //// snapshot made for another clock, counts a face outside the year or in a
 //// message the model did not write, offers a year before December or one
 //// with too few active days, or lets a second "seen" move the first time.
+//// While the backfill still counts older history, a defect computes the
+//// snapshot from partial counts, hides a year that has its days, or answers
+//// without saying what the job waits on.
 
 import albedo/runtime
 import albedo/session/registry
@@ -24,9 +27,20 @@ import sqlight
 const day_ms = 86_400_000
 
 fn with_ledger(body: fn(store.Store) -> Nil) -> Nil {
+  use ledger <- with_history(fn(_) { Nil })
+  body(ledger)
+}
+
+/// A home whose rows from `history` were written before the upgrade, so they
+/// wait for the backfill.
+fn with_history(
+  history: fn(store.Store) -> Nil,
+  body: fn(store.Store) -> Nil,
+) -> Nil {
   let assert Ok(host) = runtime.start(":memory:")
   let ledger = runtime.ledger(host)
   let assert Ok(_) = registry.initialise_core(ledger)
+  history(ledger)
   let assert Ok(Nil) = stats_hours.run(ledger)
   body(ledger)
   runtime.stop(host)
@@ -183,6 +197,54 @@ pub fn seen_keeps_its_first_time_until_cleared_test() -> Nil {
   let assert Ok(cleared) =
     wrapped.state(ledger, stats.no_contributions, on(12, 10, 0), 2026, 0)
   assert !cleared.seen && cleared.seen_at == None
+}
+
+pub fn a_year_waits_for_the_backfill_and_is_offered_meanwhile_test() -> Nil {
+  use ledger <- with_history(fn(ledger) {
+    session(ledger, "s")
+    list.each(int_range(20), fn(day) {
+      turn(ledger, "t" <> int.to_string(day), on(2, 1, 0) + day * day_ms)
+    })
+  })
+  let now = on(12, 2, 0)
+  // Twenty turns and their session wait.
+  let gathering =
+    Some(wire.WrappedProgress(wire.WrappedProgressPhaseGathering, 0, 21))
+  let assert Ok(first) =
+    wrapped.state(ledger, stats.no_contributions, now, 2026, 0)
+  assert first.available
+  assert first.status == wire.WrappedStateStatusComputing
+  assert first.progress == gathering
+  let assert Ok(partial) =
+    stats.report(ledger, stats.no_contributions, now, Some(2026), 0)
+  assert partial.progress == gathering
+  // The job does not count from the partial totals.
+  let assert Error(Nil) =
+    poll.until(300, 20, fn() {
+      let assert Ok(state) =
+        wrapped.state(ledger, stats.no_contributions, now, 2026, 0)
+      case state.status, state.progress == gathering {
+        wire.WrappedStateStatusComputing, True -> Error(Nil)
+        _, _ -> Ok(Nil)
+      }
+    })
+  gather_all(ledger)
+  let state = ready(ledger, stats.no_contributions, now, 0)
+  assert state.progress == None
+  let assert Some(report) = state.report
+  assert report.totals.active_days == 20
+  assert report.progress == None
+  let assert Ok(whole) =
+    stats.report(ledger, stats.no_contributions, now, Some(2026), 0)
+  assert whole.progress == None
+}
+
+fn gather_all(ledger: store.Store) -> Nil {
+  case stats_hours.gather(ledger, fn(_) { 7 }) {
+    Ok(Some(_)) -> gather_all(ledger)
+    Ok(None) -> Nil
+    Error(reason) -> panic as reason
+  }
 }
 
 fn int_range(count: Int) -> List(Int) {

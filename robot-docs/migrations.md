@@ -210,8 +210,11 @@ these core upgrades in order, each declared with its compatibility (see
 11. transcript text, which creates the
     [text index](agent-sessions.md#messages-and-resources) with every row
     waiting for it
-12. stats-hour, which backfills the [hourly activity counts](stats.md) and
-    installs the triggers that keep them
+12. stats-hour, which installs the triggers that keep the
+    [hourly activity counts](stats.md) and marks the existing rows as waiting. A
+    background drainer counts them after startup in short transactions that
+    record how far they got (see [backfill](stats.md#backfill)), so a long
+    history does not hold startup
 
 Each migration result is checked, so an error stops the sequence.
 [Account migration](../packages/albedo_sdk/src/albedo_sdk/account_migration.gleam)
@@ -455,7 +458,7 @@ refusal protects only rollbacks to builds that include it.
 | `pending_inputs_inbox`                                                                 | core       | Breaking      | Moves waiting inputs out of `pending_inputs`, and later inputs never go there.                   |
 | `effort_names`                                                                         | core       | Breaking      | Rewrites saved `extra-low` effort names to `minimal`.                                            |
 | `transcript_text`                                                                      | core       | Additive      | A new index, kept by triggers on rows every build writes.                                        |
-| `stats_hours`                                                                          | core       | Additive      | A new table, filled once and kept by triggers on rows every build writes.                        |
+| `stats_hours`                                                                          | core       | Additive      | A new table kept by triggers; an older build reads it, but leaves the waiting rows uncounted.    |
 | `cell_images`                                                                          | kernel     | Breaking      | Cell outputs keep references to images moved into `images`.                                      |
 | `coding_lcm_name`                                                                      | coding-lcm | Breaking      | Renames the `lcm` extension in settings and session choices.                                     |
 | `lcm_row_references`                                                                   | lcm-memory | Additive      | Moves a range's foreign first row to the session's next own row; older builds read it as before. |

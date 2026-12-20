@@ -104,6 +104,10 @@ pub fn adapter() -> transfer.Adapter {
           "activity counts belong to the daemon where the work was done",
         ),
         transfer.Excluded(
+          "stats_backfill",
+          "how far this daemon has counted its own history into stats_hours",
+        ),
+        transfer.Excluded(
           "wrapped_snapshots",
           "a yearly recap computed from this daemon's own counts",
         ),

@@ -1,6 +1,7 @@
 //// Process helpers: naming a process for observation, naming a callback
 //// without its environment, collecting a process's garbage once what it
-//// holds grows, and starting or stopping linked workers cleanly.
+//// holds grows, lowering a background job's priority, and starting or
+//// stopping linked workers cleanly.
 
 import albedo_protect
 import gleam/bool
@@ -56,6 +57,25 @@ pub fn unlink_and_kill(pid: process.Pid) -> Nil {
 pub fn kill_self() -> Nil {
   process.kill(process.self())
 }
+
+/// Runs the calling process at low priority from now on, so a background job
+/// yields its scheduler to every request.
+pub fn lower_priority() -> Nil {
+  let _previous = process_flag(Priority, Low)
+  Nil
+}
+
+type PriorityFlag {
+  Priority
+}
+
+type Priority {
+  Low
+}
+
+// It answers the previous priority, which may be any level.
+@external(erlang, "erlang", "process_flag")
+fn process_flag(flag: PriorityFlag, value: Priority) -> Dynamic
 
 /// Starts a linked worker with `spawn`, waiting up to `timeout_ms` for it to
 /// create and hand back its typed subject before running `run`. If the worker

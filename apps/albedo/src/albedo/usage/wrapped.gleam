@@ -4,9 +4,12 @@
 //// of the year. A read starts the job when the year has no snapshot for the
 //// client's clock or the one it has is more than a day old; the daemon also
 //// starts it on its own through December, so the first client to ask usually
-//// finds it ready. See robot-docs/stats.md.
+//// finds it ready. The job waits for the backfill of older history first,
+//// and a read says which of the two it is waiting on and how far it has got.
+//// See robot-docs/stats.md.
 
 import albedo/generated/sql/usage/wrapped_sql
+import albedo/storage/migrations/stats_hours
 import albedo/usage/kaomoji
 import albedo/usage/stats.{type Contributions}
 import albedo_clock
@@ -19,7 +22,6 @@ import albedo_sdk/transcript_codec as codec
 import albedo_sqlite
 import albedo_wire/common
 import albedo_wire/usage as wire
-import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
@@ -48,6 +50,12 @@ const scan_rows = 256
 /// to requests: about a second per hundred thousand rows.
 const scan_pause_ms = 2
 
+/// The scan records how far it has got once per this many rows.
+const progress_rows = 4096
+
+/// How often the job looks whether the backfill has finished.
+const gathering_poll_ms = 500
+
 const most_kaomoji = 10
 
 /// The wrapped state of `year` for a client whose clock is `offset_minutes`
@@ -69,6 +77,7 @@ pub fn state(
     |> result.map(list.first),
   )
   use active <- result.try(stats.active_days(ledger, year, offset_minutes))
+  use gathering <- result.try(store.reading(ledger, stats_hours.progress))
   let status = case row {
     Ok(row) -> status(row, now_ms, year, offset_minutes)
     Error(Nil) -> Stale
@@ -106,8 +115,34 @@ pub fn state(
           Some(common.SafeReason(code: "wrapped_failed", detail: detail))
         _ -> None
       },
+      progress: case status {
+        Computing | Stale -> Some(progress(gathering, snapshot))
+        Ready | Failed(_) -> None
+      },
     ),
   )
+}
+
+/// What a computing job waits on: the backfill while it runs, then its own
+/// scan, whose total is 0 until the job has counted the rows.
+fn progress(
+  gathering: option.Option(stats_hours.Gathering),
+  snapshot: option.Option(wrapped_sql.SnapshotRow),
+) -> wire.WrappedProgress {
+  case
+    gathering,
+    option.map(snapshot, fn(row) { #(row.job_done, row.job_total) })
+  {
+    Some(gathering), _ ->
+      wire.WrappedProgress(
+        wire.WrappedProgressPhaseGathering,
+        gathering.done,
+        gathering.total,
+      )
+    None, Some(#(Some(done), Some(total))) ->
+      wire.WrappedProgress(wire.WrappedProgressPhaseCounting, done, total)
+    None, _ -> wire.WrappedProgress(wire.WrappedProgressPhaseCounting, 0, 0)
+  }
 }
 
 /// Records that `year`'s wrapped was shown. The first call keeps its time.
@@ -233,9 +268,30 @@ fn compute(
   year: Int,
   offset_minutes: Int,
 ) -> Nil {
-  let _previous = process_flag(Priority, Low)
+  albedo_process.lower_priority()
   let computed =
     albedo_protect.guarded(fn() {
+      // The report's counts are whole only once the backfill is done.
+      use _ <- result.try(await_gathering(ledger))
+      use total <- result.try(
+        store.reading(ledger, wrapped_sql.count_rows)
+        |> albedo_sqlite.first(missing: "transcript unreadable"),
+      )
+      let record = fn(done) {
+        let recorded =
+          store.writing(ledger, wrapped_sql.record_progress(
+            db: _,
+            done: int.min(done, total),
+            total:,
+            year:,
+            started:,
+          ))
+        case recorded {
+          Ok(Nil) -> Nil
+          Error(reason) -> log.warning("wrapped progress: " <> reason)
+        }
+      }
+      record(0)
       use report <- result.try(stats.report(
         ledger,
         contributions,
@@ -246,6 +302,7 @@ fn compute(
       use tally <- result.map(tally(
         ledger,
         stats.window(Some(year), offset_minutes),
+        record,
       ))
       #(report, tally)
     })
@@ -280,18 +337,32 @@ fn compute(
   }
 }
 
+/// Waits until the backfill has counted every older row.
+fn await_gathering(ledger: store.Store) -> Result(Nil, String) {
+  use gathering <- result.try(store.reading(ledger, stats_hours.progress))
+  case gathering {
+    None -> Ok(Nil)
+    Some(_) -> {
+      albedo_clock.sleep(gathering_poll_ms)
+      await_gathering(ledger)
+    }
+  }
+}
+
 /// The kaomoji of every assistant message written in `window`, reading the
-/// transcript in order a batch of rows at a time.
+/// transcript in order a batch of rows at a time and passing `record` the
+/// rows read so far every `progress_rows`.
 fn tally(
   ledger: store.Store,
   window: stats.Window,
+  record: fn(Int) -> Nil,
 ) -> Result(wire.WrappedKaomojiTally, String) {
   use last <- result.try(
     store.reading(ledger, wrapped_sql.last_seq)
     |> albedo_sqlite.first(missing: "transcript unreadable"),
   )
   use counted <- result.map(case last {
-    Some(last) -> scan(ledger, window, 0, last, kaomoji.new())
+    Some(last) -> scan(ledger, window, Scan(0, 0, last, record), kaomoji.new())
     None -> Ok(kaomoji.new())
   })
   wire.WrappedKaomojiTally(
@@ -304,11 +375,16 @@ fn tally(
   )
 }
 
+/// Where the scan is: the last row it read, how many it has read, the row it
+/// stops at, and where it records how far it has got.
+type Scan {
+  Scan(after: Int, done: Int, last: Int, record: fn(Int) -> Nil)
+}
+
 fn scan(
   ledger: store.Store,
   window: stats.Window,
-  after: Int,
-  last: Int,
+  at: Scan,
   counted: kaomoji.Tally,
 ) -> Result(kaomoji.Tally, String) {
   use rows <- result.try(
@@ -316,8 +392,8 @@ fn scan(
       db: _,
       since: window.since,
       until: window.until,
-      after:,
-      last:,
+      after: at.after,
+      last: at.last,
       limit: scan_rows,
     )),
   )
@@ -339,8 +415,13 @@ fn scan(
     })
   case list.last(rows) {
     Ok(row) -> {
+      let done = at.done + list.length(rows)
+      case done / progress_rows > at.done / progress_rows {
+        True -> at.record(done)
+        False -> Nil
+      }
       albedo_clock.sleep(scan_pause_ms)
-      scan(ledger, window, row.seq, last, counted)
+      scan(ledger, window, Scan(..at, after: row.seq, done:), counted)
     }
     Error(Nil) -> Ok(counted)
   }
@@ -350,19 +431,6 @@ fn scan(
 fn december_first(year: Int, offset_minutes: Int) -> Int {
   stats.days_from_civil(year, 12, 1) * day_ms - offset_minutes * 60_000
 }
-
-type PriorityFlag {
-  Priority
-}
-
-type Priority {
-  Low
-}
-
-// No Gleam library sets a process's scheduling priority. It answers the
-// previous one, which may be any level.
-@external(erlang, "erlang", "process_flag")
-fn process_flag(flag: PriorityFlag, value: Priority) -> Dynamic
 
 // Snapshots are stored as the JSON the API sends. A snapshot that no longer
 // decodes, say after the schema gained a field, reads as none, and the next
@@ -456,6 +524,9 @@ fn report_decoder() -> decode.Decoder(wire.StatsReport) {
     tools:,
     longest_sessions:,
     extension_facts:,
+    // The job stores a report only once the backfill is done, and older
+    // builds stored none of this field.
+    progress: None,
   ))
 }
 

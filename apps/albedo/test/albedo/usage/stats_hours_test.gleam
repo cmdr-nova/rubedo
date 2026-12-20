@@ -6,6 +6,9 @@
 //// person's, a row a fork copied from before its session was created counted
 //// again, an imported session's work counted as done here, a turn's ending
 //// counted at insert and again at its update, and an hour bucketed wrongly.
+//// The backfill runs in small chunks between the later writes and across
+//// restarts, so a trigger that counts a row the backfill still has to reach,
+//// or a chunk that counts a row twice, shows up too.
 
 import albedo/runtime
 import albedo/session/registry
@@ -47,8 +50,17 @@ type Op {
   Cell(session: Int, hour: Int)
 }
 
+/// `gathers` are the chunk sizes the backfill takes between the writes after
+/// the upgrade, 0 for none, and `restart_at` the write before which the
+/// daemon starts again.
 type Case {
-  Case(sessions: List(Session), ops: List(Op), upgrade_at: Int)
+  Case(
+    sessions: List(Session),
+    ops: List(Op),
+    upgrade_at: Int,
+    gathers: List(Int),
+    restart_at: Int,
+  )
 }
 
 fn pick(values: List(a)) -> qcheck.Generator(a) {
@@ -98,8 +110,13 @@ fn case_generator() -> qcheck.Generator(Case) {
     op_generator(count),
     qcheck.bounded_int(0, 30),
   ))
-  use upgrade_at <- qcheck.map(qcheck.bounded_int(0, list.length(ops)))
-  Case(sessions, ops, upgrade_at)
+  use upgrade_at <- qcheck.bind(qcheck.bounded_int(0, list.length(ops)))
+  use gathers <- qcheck.bind(qcheck.generic_list(
+    qcheck.bounded_int(0, 3),
+    qcheck.bounded_int(0, 30),
+  ))
+  use restart_at <- qcheck.map(qcheck.bounded_int(0, list.length(ops)))
+  Case(sessions, ops, upgrade_at, gathers, restart_at)
 }
 
 // The model ------------------------------------------------------------------
@@ -231,6 +248,7 @@ fn reset(ledger: store.Store) -> Nil {
       "DELETE FROM session_family",
       "DELETE FROM sessions",
       "DELETE FROM stats_hours",
+      "DELETE FROM stats_backfill",
     ],
     write(ledger, _, []),
   )
@@ -396,6 +414,18 @@ fn counted(ledger: store.Store) -> Dict(Key, Int) {
   dict.from_list(rows)
 }
 
+/// Runs the backfill to its end in chunks of two rows, as a restart would.
+fn gather_all(ledger: store.Store) -> Nil {
+  case stats_hours.gather(ledger, fn(_) { 2 }) {
+    Ok(Some(_)) -> gather_all(ledger)
+    Ok(None) -> {
+      let assert Ok(None) = store.query(ledger, stats_hours.progress)
+      Nil
+    }
+    Error(reason) -> panic as reason
+  }
+}
+
 fn run_case(ledger: store.Store, case_: Case) -> Nil {
   reset(ledger)
   list.index_map(case_.sessions, fn(session, index) { #(index, session) })
@@ -423,7 +453,24 @@ fn run_case(ledger: store.Store, case_: Case) -> Nil {
     _ -> Nil
   }
   let _turns =
-    list.fold(after, turns, fn(turns, op) { apply(ledger, op, turns) })
+    list.index_fold(after, turns, fn(turns, op, index) {
+      case index + case_.upgrade_at == case_.restart_at {
+        True -> {
+          let assert Ok(Nil) = stats_hours.run(ledger)
+          Nil
+        }
+        False -> Nil
+      }
+      case list.drop(case_.gathers, index) {
+        [rows, ..] if rows > 0 -> {
+          let assert Ok(_) = stats_hours.gather(ledger, fn(_) { rows })
+          Nil
+        }
+        _ -> Nil
+      }
+      apply(ledger, op, turns)
+    })
+  gather_all(ledger)
   let expected = model(case_)
   let actual = counted(ledger)
   case actual == expected {
@@ -449,4 +496,103 @@ pub fn the_hourly_counts_match_the_rows_test_() -> albedo_property.Timed {
     run_case(ledger, case_)
   }
   runtime.stop(host)
+}
+
+/// A history written before the upgrade, and writes that follow it.
+fn fixed_case() -> Case {
+  Case(
+    sessions: [Session(False, False, 0, "/a"), Session(True, False, 1, "/b")],
+    ops: [
+      Said(0, 1, False),
+      Thought(0, 2, 100),
+      Call(0, 3, "python"),
+      Turn(1, 5, "completed"),
+      Turn(0, 4, "running"),
+      Cell(0, 6),
+      Stop(0, 7),
+      Said(1, 8, False),
+      // The running turn waits for the backfill when it ends.
+      Finish(1, "failed"),
+      Said(0, 9, False),
+      Turn(0, 10, "completed"),
+    ],
+    upgrade_at: 8,
+    gathers: [],
+    restart_at: 0,
+  )
+}
+
+/// Writes the case's sessions and its rows from before the upgrade, then
+/// upgrades, and returns the writes that follow.
+fn upgrade(ledger: store.Store, case_: Case) -> #(List(Op), Int) {
+  reset(ledger)
+  list.index_map(case_.sessions, fn(session, index) {
+    create(ledger, index, session)
+  })
+  let #(before, after) = list.split(case_.ops, case_.upgrade_at)
+  let turns = list.fold(before, 0, fn(turns, op) { apply(ledger, op, turns) })
+  let assert Ok(Nil) = stats_hours.run(ledger)
+  #(after, turns)
+}
+
+fn with_core(body: fn(store.Store) -> Nil) -> Nil {
+  let assert Ok(host) = runtime.start(":memory:")
+  let ledger = runtime.ledger(host)
+  let assert Ok(_) = registry.initialise_core(ledger)
+  body(ledger)
+  runtime.stop(host)
+}
+
+/// A chunk that fails rolls back whole, so a crash between chunks or inside
+/// one loses no row and counts none twice once the next start resumes.
+pub fn a_crash_mid_backfill_resumes_without_counting_twice_test() -> Nil {
+  use ledger <- with_core
+  let case_ = fixed_case()
+  let #(after, turns) = upgrade(ledger, case_)
+  let assert Ok(Some(gathering)) = store.query(ledger, stats_hours.progress)
+  assert gathering.done == 0 && gathering.total > 0
+  let assert Ok(Some(_)) = stats_hours.gather(ledger, fn(_) { 1 })
+  let partial = counted(ledger)
+  write(
+    ledger,
+    "CREATE TRIGGER crash BEFORE UPDATE ON stats_backfill BEGIN SELECT RAISE(ABORT, 'crash'); END",
+    [],
+  )
+  let assert Error(_) = stats_hours.gather(ledger, fn(_) { 2 })
+  assert counted(ledger) == partial
+  let assert Ok(Some(after_crash)) = store.query(ledger, stats_hours.progress)
+  assert after_crash.done == 1
+  write(ledger, "DROP TRIGGER crash", [])
+  // The next start finds the backfill where the last chunk left it.
+  let assert Ok(Nil) = stats_hours.run(ledger)
+  let _turns =
+    list.fold(after, turns, fn(turns, op) { apply(ledger, op, turns) })
+  gather_all(ledger)
+  assert counted(ledger) == model(case_)
+}
+
+/// A home an older build backfilled in one blocking transaction has
+/// unguarded triggers and no watermarks. It is whole: nothing waits, and the
+/// guarded triggers that replace the old ones count what follows once.
+pub fn a_home_backfilled_by_an_older_build_stays_whole_test() -> Nil {
+  use ledger <- with_core
+  let case_ = fixed_case()
+  let #(after, turns) = upgrade(ledger, case_)
+  gather_all(ledger)
+  let whole = counted(ledger)
+  list.each(
+    [
+      "DELETE FROM stats_backfill",
+      "DROP TRIGGER transcript_stats",
+      "CREATE TRIGGER transcript_stats AFTER INSERT ON transcript WHEN 0 BEGIN SELECT 1; END",
+    ],
+    write(ledger, _, []),
+  )
+  let assert Ok(Nil) = stats_hours.run(ledger)
+  let assert Ok(None) = store.query(ledger, stats_hours.progress)
+  let assert Ok(None) = stats_hours.gather(ledger, fn(_) { 100 })
+  assert counted(ledger) == whole
+  let _turns =
+    list.fold(after, turns, fn(turns, op) { apply(ledger, op, turns) })
+  assert counted(ledger) == model(case_)
 }

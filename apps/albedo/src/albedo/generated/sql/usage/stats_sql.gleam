@@ -1,5 +1,6 @@
 import albedo_sqlite
 import albedo_sqlite/marmot_script
+import albedo_sqlite/schema
 import gleam/dynamic/decode
 import gleam/option.{type Option}
 import sqlight
@@ -126,6 +127,27 @@ fn slot_row_decoder() -> decode.Decoder(SlotRow) {
   decode.success(SlotRow(weekday:, hour:, typed:))
 }
 
+/// Generated from src/albedo/usage/stats/sql/add_wrapped_progress.sql
+pub fn add_wrapped_progress(
+  db db: sqlight.Connection,
+) -> Result(List(String), String) {
+  let #(table, additions) =
+    marmot_script.additions(
+      "src/albedo/usage/stats/sql/add_wrapped_progress.sql",
+      #("wrapped_snapshots", [
+        #(
+          "job_done",
+          "ALTER TABLE wrapped_snapshots ADD COLUMN job_done INTEGER;",
+        ),
+        #(
+          "job_total",
+          "ALTER TABLE wrapped_snapshots ADD COLUMN job_total INTEGER;",
+        ),
+      ]),
+    )
+  schema.add_columns(on: db, table:, additions:)
+}
+
 /// Generated from src/albedo/usage/stats/sql/agents.sql
 pub fn agents(
   db db: sqlight.Connection,
@@ -145,7 +167,7 @@ pub fn create_stats_tables(db db: sqlight.Connection) -> Result(Nil, String) {
   albedo_sqlite.exec(
     marmot_script.source(
       "src/albedo/usage/stats/sql/create_stats_tables.sql",
-      "CREATE TABLE IF NOT EXISTS stats_hours(hour_ms INTEGER NOT NULL,kind TEXT NOT NULL,name TEXT NOT NULL,count INTEGER NOT NULL,PRIMARY KEY(hour_ms,kind,name)) WITHOUT ROWID;\nCREATE TABLE IF NOT EXISTS wrapped_snapshots(year INTEGER PRIMARY KEY,utc_offset_minutes INTEGER NOT NULL DEFAULT 0,computed_at INTEGER,report TEXT,kaomoji TEXT,job_offset INTEGER,job_started_at INTEGER,failed_at INTEGER,failure TEXT);\nCREATE TABLE IF NOT EXISTS wrapped_seen(year INTEGER PRIMARY KEY,seen_at INTEGER NOT NULL);",
+      "CREATE TABLE IF NOT EXISTS stats_hours(hour_ms INTEGER NOT NULL,kind TEXT NOT NULL,name TEXT NOT NULL,count INTEGER NOT NULL,PRIMARY KEY(hour_ms,kind,name)) WITHOUT ROWID;\nCREATE TABLE IF NOT EXISTS wrapped_snapshots(year INTEGER PRIMARY KEY,utc_offset_minutes INTEGER NOT NULL DEFAULT 0,computed_at INTEGER,report TEXT,kaomoji TEXT,job_offset INTEGER,job_started_at INTEGER,failed_at INTEGER,failure TEXT);\nCREATE TABLE IF NOT EXISTS wrapped_seen(year INTEGER PRIMARY KEY,seen_at INTEGER NOT NULL);\nCREATE TABLE IF NOT EXISTS stats_backfill(source TEXT PRIMARY KEY,counted_through INTEGER NOT NULL,watermark INTEGER NOT NULL,done INTEGER NOT NULL,total INTEGER NOT NULL);",
     ),
     on: db,
   )
@@ -263,6 +285,21 @@ pub fn tools(
     on: db,
     with: [sqlight.int(since), sqlight.int(until), sqlight.int(page_size)],
     expecting: name_row_decoder(),
+  )
+}
+
+/// Generated from src/albedo/usage/stats/sql/turn_days.sql
+pub fn turn_days(
+  db db: sqlight.Connection,
+  offset_ms offset_ms: Int,
+  since since: Int,
+  until until: Int,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "SELECT COUNT(DISTINCT (i.started_at / 3600000 * 3600000 + @offset_ms) / 86400000) FROM input_turns i JOIN sessions s ON s.id = i.session AND s.stage <> 'importing' WHERE i.started_at / 3600000 * 3600000 >= @since AND i.started_at / 3600000 * 3600000 < @until",
+    on: db,
+    with: [sqlight.int(offset_ms), sqlight.int(since), sqlight.int(until)],
+    expecting: decode.field(0, decode.int, decode.success),
   )
 }
 

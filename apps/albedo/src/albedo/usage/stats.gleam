@@ -4,9 +4,11 @@
 //// `migrations/stats_hours` installs) and `usage_hours`, and from the
 //// session and family rows, so a report costs the same however long the
 //// history is and never reads a transcript payload. Extensions add their own
-//// counts through their stats contribution.
+//// counts through their stats contribution. While the backfill is still
+//// counting older history, a report says how far it has got.
 
 import albedo/generated/sql/usage/stats_sql
+import albedo/storage/migrations/stats_hours
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_env/log
@@ -92,27 +94,35 @@ pub fn current_year(now_ms: Int, offset_minutes: Int) -> Int {
   civil_from_days(floor_days(now_ms + offset_minutes * 60_000)).0
 }
 
-/// How many days of the client's `year` had a turn.
+/// How many days of the client's `year` had a turn. While the backfill is
+/// still counting older history they are read from the turns themselves.
 pub fn active_days(
   ledger: store.Store,
   year: Int,
   offset_minutes: Int,
 ) -> Result(Int, String) {
   let Window(since, until) = window(Some(year), offset_minutes)
-  store.reading(ledger, stats_sql.days(
-    db: _,
-    offset_ms: offset_minutes * 60_000,
-    since:,
-    until:,
-  ))
-  |> result.map(list.count(_, fn(row) { row.turns > 0 }))
+  let offset_ms = offset_minutes * 60_000
+  store.snapshot(ledger, fn(db) {
+    use gathering <- result.try(stats_hours.progress(db))
+    case gathering {
+      Some(_) ->
+        stats_sql.turn_days(db:, offset_ms:, since:, until:)
+        |> albedo_sqlite.first(missing: "turns unreadable")
+      None ->
+        stats_sql.days(db:, offset_ms:, since:, until:)
+        |> result.map(list.count(_, fn(row) { row.turns > 0 }))
+    }
+  })
 }
 
 /// The report for `year`, or all time, as of `now_ms`. Hours are UTC, so a
 /// half-hour zone puts the hour that straddles its midnight in the earlier
 /// day. Tools are reported by the names the extensions give them, so the
 /// recorded names of one tool count together. An extension whose reader
-/// fails is left out and logged.
+/// fails is left out and logged. While the backfill is still counting older
+/// history the totals miss what it has not reached, and `progress` says how
+/// far it has got.
 pub fn report(
   ledger: store.Store,
   contributions: Contributions,
@@ -219,6 +229,13 @@ pub fn report(
       contributions.facts,
       extension.StatsWindow(since, until),
     ),
+    progress: option.map(read.gathering, fn(gathering) {
+      wire.WrappedProgress(
+        phase: wire.WrappedProgressPhaseGathering,
+        done: gathering.done,
+        total: gathering.total,
+      )
+    }),
   ))
 }
 
@@ -235,6 +252,7 @@ type Read {
     agents: stats_sql.AgentsRow,
     sessions: List(stats_sql.SessionRow),
     first_turn: Option(Int),
+    gathering: Option(stats_hours.Gathering),
   )
 }
 
@@ -283,6 +301,7 @@ fn read(
     stats_sql.first_turn(db:)
     |> albedo_sqlite.first(missing: "turns unreadable"),
   )
+  use gathering <- result.try(stats_hours.progress(db))
   Ok(Read(
     kinds: list.map(kinds, fn(row) { #(#(row.kind, row.name), row.count) })
       |> dict.from_list,
@@ -295,6 +314,7 @@ fn read(
     agents:,
     sessions:,
     first_turn:,
+    gathering:,
   ))
 }
 

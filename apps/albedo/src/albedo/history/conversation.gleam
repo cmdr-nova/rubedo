@@ -514,6 +514,7 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
         use _ <- result.try(requests_sql.create_schema(db:))
         use _ <- result.try(usage_hours_sql.create_usage_hours(db:))
         use _ <- result.try(stats_sql.create_stats_tables(db:))
+        use _ <- result.try(stats_sql.add_wrapped_progress(db:))
         use _ <- result.try(operations_sql.create_schema(db:))
         use _ <- result.try(conversation_sql.create_history_metadata(db:))
         use _ <- result.try(operations.recover_compactions_in(db))

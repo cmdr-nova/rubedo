@@ -15,6 +15,8 @@ pub type SnapshotRow {
     job_started_at: Option(Int),
     failed_at: Option(Int),
     failure: Option(String),
+    job_done: Option(Int),
+    job_total: Option(Int),
   )
 }
 
@@ -33,6 +35,8 @@ fn snapshot_row_decoder() -> decode.Decoder(SnapshotRow) {
   use job_started_at <- decode.field(5, decode.optional(decode.int))
   use failed_at <- decode.field(6, decode.optional(decode.int))
   use failure <- decode.field(7, decode.optional(decode.string))
+  use job_done <- decode.field(8, decode.optional(decode.int))
+  use job_total <- decode.field(9, decode.optional(decode.int))
   decode.success(SnapshotRow(
     utc_offset_minutes:,
     computed_at:,
@@ -42,6 +46,8 @@ fn snapshot_row_decoder() -> decode.Decoder(SnapshotRow) {
     job_started_at:,
     failed_at:,
     failure:,
+    job_done:,
+    job_total:,
   ))
 }
 
@@ -83,7 +89,7 @@ pub fn claim(
   expired expired: Int,
 ) -> Result(List(Int), String) {
   albedo_sqlite.rows(
-    "INSERT INTO wrapped_snapshots(year, job_offset, job_started_at) VALUES(@year, @offset, @now) ON CONFLICT(year) DO UPDATE SET job_offset = excluded.job_offset, job_started_at = excluded.job_started_at WHERE wrapped_snapshots.job_started_at IS NULL OR wrapped_snapshots.job_started_at < @expired RETURNING year",
+    "INSERT INTO wrapped_snapshots(year, job_offset, job_started_at) VALUES(@year, @offset, @now) ON CONFLICT(year) DO UPDATE SET job_offset = excluded.job_offset, job_started_at = excluded.job_started_at, job_done = NULL, job_total = NULL WHERE wrapped_snapshots.job_started_at IS NULL OR wrapped_snapshots.job_started_at < @expired RETURNING year",
     on: db,
     with: [
       sqlight.int(year),
@@ -107,6 +113,16 @@ pub fn clear_seen(
   )
 }
 
+/// Generated from src/albedo/usage/wrapped/sql/count_rows.sql
+pub fn count_rows(db db: sqlight.Connection) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "SELECT COUNT(*) FROM transcript",
+    on: db,
+    with: [],
+    expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
 /// Generated from src/albedo/usage/wrapped/sql/fail.sql
 pub fn fail(
   db db: sqlight.Connection,
@@ -116,7 +132,7 @@ pub fn fail(
   started started: Int,
 ) -> Result(Nil, String) {
   albedo_sqlite.run(
-    "UPDATE wrapped_snapshots SET job_started_at = NULL, failed_at = @now, failure = @failure WHERE year = @year AND job_started_at = @started",
+    "UPDATE wrapped_snapshots SET job_started_at = NULL, job_done = NULL, job_total = NULL, failed_at = @now, failure = @failure WHERE year = @year AND job_started_at = @started",
     on: db,
     with: [
       sqlight.int(now),
@@ -138,7 +154,7 @@ pub fn finish(
   started started: Int,
 ) -> Result(Nil, String) {
   albedo_sqlite.run(
-    "UPDATE wrapped_snapshots SET utc_offset_minutes = @offset, computed_at = @now, report = @report, kaomoji = @kaomoji, job_offset = NULL, job_started_at = NULL, failed_at = NULL, failure = NULL WHERE year = @year AND job_started_at = @started",
+    "UPDATE wrapped_snapshots SET utc_offset_minutes = @offset, computed_at = @now, report = @report, kaomoji = @kaomoji, job_offset = NULL, job_started_at = NULL, job_done = NULL, job_total = NULL, failed_at = NULL, failure = NULL WHERE year = @year AND job_started_at = @started",
     on: db,
     with: [
       sqlight.int(offset),
@@ -176,10 +192,30 @@ pub fn mark_seen(
   )
 }
 
+/// Generated from src/albedo/usage/wrapped/sql/record_progress.sql
+pub fn record_progress(
+  db db: sqlight.Connection,
+  done done: Int,
+  total total: Int,
+  year year: Int,
+  started started: Int,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "UPDATE wrapped_snapshots SET job_done = @done, job_total = @total WHERE year = @year AND job_started_at = @started",
+    on: db,
+    with: [
+      sqlight.int(done),
+      sqlight.int(total),
+      sqlight.int(year),
+      sqlight.int(started),
+    ],
+  )
+}
+
 /// Generated from src/albedo/usage/wrapped/sql/release_jobs.sql
 pub fn release_jobs(db db: sqlight.Connection) -> Result(Nil, String) {
   albedo_sqlite.run(
-    "UPDATE wrapped_snapshots SET job_started_at = NULL WHERE job_started_at IS NOT NULL",
+    "UPDATE wrapped_snapshots SET job_started_at = NULL, job_done = NULL, job_total = NULL WHERE job_started_at IS NOT NULL",
     on: db,
     with: [],
   )
@@ -204,7 +240,7 @@ pub fn snapshot(
   year year: Int,
 ) -> Result(List(SnapshotRow), String) {
   albedo_sqlite.rows(
-    "SELECT utc_offset_minutes, computed_at, report, kaomoji, job_offset, job_started_at, failed_at, failure FROM wrapped_snapshots WHERE year = @year",
+    "SELECT utc_offset_minutes, computed_at, report, kaomoji, job_offset, job_started_at, failed_at, failure, job_done, job_total FROM wrapped_snapshots WHERE year = @year",
     on: db,
     with: [sqlight.int(year)],
     expecting: snapshot_row_decoder(),

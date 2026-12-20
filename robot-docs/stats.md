@@ -18,16 +18,15 @@ around them.
 - [`usage/kaomoji.gleam`](../apps/albedo/src/albedo/usage/kaomoji.gleam)
   recognises kaomoji in assistant text and tallies them.
 - [`migrations/stats_hours.gleam`](../apps/albedo/src/albedo/storage/migrations/stats_hours.gleam)
-  backfills the hourly counts once and installs the triggers that keep them.
+  installs the triggers that keep the hourly counts and backfills older history
+  in the background.
 - [`http_resources.gleam`](../apps/albedo/src/albedo/http/http_resources.gleam)
   parses the parameters and encodes the generated `albedo_wire` records.
 
 ## Hourly counts
 
 A report never reads the transcript. It reads `stats_hours`, one row per UTC
-hour, kind and name, which triggers keep as rows are written. The `stats_hours`
-migration fills it from the existing rows and installs the triggers in one
-transaction. The triggers' presence marks it done.
+hour, kind and name, which triggers keep as rows are written.
 
 | Kind      | Name      | Counted from                                                 |
 | --------- | --------- | ------------------------------------------------------------ |
@@ -61,6 +60,41 @@ The report reads provider totals and models from `usage_hours`, subagents from
 Hours are UTC, so a half-hour zone puts the hour that straddles its midnight in
 the earlier day, as `GET /usage` does. Days, the punchcard and streaks follow
 `utc_offset_minutes`. A streak counts consecutive days with a turn.
+
+### Backfill
+
+The `stats_hours` migration keeps startup fast. In one transaction it records a
+watermark for each source table in `stats_backfill`, the largest row id that
+exists, and installs the triggers. Each trigger skips a row whose id lies
+between its table's `counted_through` and watermark, so a row counts either
+through its trigger or through the backfill, never both. That covers a turn that
+ends after the upgrade but before the backfill reaches it: the backfill counts
+it with its final state.
+
+After `startup: starting services`, the registry starts `stats_hours.drain` at
+low priority. It counts the waiting rows in chunks, `input_turns`, `sessions`,
+`cells`, `transcript_calls` then `transcript`. One chunk is one write
+transaction that adds the chunk's counts and advances `counted_through` and
+`done`, so a crash keeps or loses the chunk whole and the next start resumes
+where the last committed chunk ended. Each table's first chunk is 200 rows. Its
+later chunks are sized from the last one's store time to hold the store for
+about 25 ms, growing at most by half each time, with a 5 ms pause between
+chunks. When nothing waits, the drainer logs at debug level
+`stats: counted older history in <n> chunks, <ms> ms, longest <ms> ms`.
+
+The migration tells three homes apart by the `transcript_stats` trigger:
+
+- A home without the trigger marks every existing row as waiting.
+- A home with an unguarded trigger was backfilled in one blocking transaction by
+  an earlier build. It is already whole. Its triggers are replaced, and nothing
+  waits.
+- A home with the guarded trigger is left alone, so a restart keeps the
+  backfill's place.
+
+While rows wait, `GET /stats` answers with the partial totals and `progress`
+`{phase: gathering, done, total}`, counting source rows. `total` is the row
+count when the migration ran. `progress` is null once every row is counted. A
+session deleted before the backfill reaches it loses its uncounted rows.
 
 ## Tool names
 
@@ -107,11 +141,20 @@ tally, the offset they were computed for, and the running job's claim.
 
 The claim is one `INSERT ... ON CONFLICT` on the writer, so concurrent reads
 start one job. The job runs at low process priority and registers with
-`store.stop_before_close`. It builds the report, then reads every transcript row
-in `seq` order, 256 at a time with a 2 ms pause between reads, and decodes the
-assistant text of rows of the year that are no older than their session. Tool
-results are skipped undecoded by their packed `tool_output` tag. A snapshot that
-no longer decodes reads as none and is computed again.
+`store.stop_before_close`. It first waits for the [backfill](#backfill),
+checking every 500 ms, so a snapshot never holds partial counts. Then it counts
+the transcript rows, builds the report, and reads every transcript row in `seq`
+order, 256 at a time with a 2 ms pause between reads. It decodes the assistant
+text of rows of the year that are no older than their session. Tool results are
+skipped undecoded by their packed `tool_output` tag. A snapshot that no longer
+decodes reads as none and is computed again.
+
+While the status is `computing`, `progress` says what the job waits on:
+`gathering` with the backfill's rows while the backfill runs, then `counting`
+with the rows the scan has read of the transcript's total. The job records its
+count in `wrapped_snapshots.job_done` and `job_total` every 4096 rows. `total`
+is 0 until the job has counted the rows. `progress` is null when the status is
+`ready` or `failed`.
 
 No job survives a restart, so the registry clears every claim at startup. From 1
 December in the daemon's local clock, startup and each schedule tick call
@@ -119,8 +162,11 @@ December in the daemon's local clock, startup and each schedule tick call
 and so keeps its snapshot fresh.
 
 A year is `available` from 1 December in the client's clock, once it has 14 days
-with a turn. `wrapped_seen` keeps the first time a client marked it seen. `PUT`
-keeps that time and `DELETE` clears it.
+with a turn. While the backfill runs, the days are read from `input_turns`
+directly, bucketed by hour as `stats_hours` buckets them, so a client knows
+during gathering whether to open the loading card. `wrapped_seen` keeps the
+first time a client marked it seen. `PUT` keeps that time and `DELETE` clears
+it.
 
 ## Kaomoji
 
@@ -136,9 +182,12 @@ home's messages.
 ## Tests
 
 - [`stats_hours_test`](../apps/albedo/test/albedo/usage/stats_hours_test.gleam)
-  compares the counts, part backfilled and part kept by triggers, with a model
-  of the rules above.
+  compares the counts, part backfilled in small chunks between later writes and
+  restarts and part kept by triggers, with a model of the rules above. It also
+  resumes after a chunk that fails mid-transaction and keeps a home an older
+  build backfilled whole.
 - [`stats_test`](../apps/albedo/test/albedo/usage/stats_test.gleam) checks the
   year window, days, streaks and punchcard against Erlang's calendar.
 - [`wrapped_test`](../apps/albedo/test/albedo/usage/wrapped_test.gleam) covers
-  the job, stale offsets, availability and the seen flag.
+  the job, stale offsets, availability and the seen flag, and a year whose job
+  waits for the backfill while it is already offered.
