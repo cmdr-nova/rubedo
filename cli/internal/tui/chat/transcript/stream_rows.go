@@ -78,6 +78,11 @@ func (l *liveRender) grow(r Renderer, entry Entry, flags DisplayFlags) bool {
 		return false
 	}
 	settled := l.blocks.open.settled
+	if carried := l.blocks.carried; carried > 0 && carried == l.settled {
+		// the open block finished, and its first pieces are framed already
+		l.rows, l.line, finished = l.openRows, l.openLine, finished[carried:]
+		l.openRows, l.settled = nil, 0
+	}
 	if len(finished) > 0 || len(settled) < l.settled {
 		// the open block's pieces finished with it, or it is rendered whole now
 		l.openRows, l.settled = nil, 0

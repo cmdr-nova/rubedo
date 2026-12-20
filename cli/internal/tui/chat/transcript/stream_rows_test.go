@@ -97,6 +97,14 @@ var liveLongReplies = []struct{ name, body string }{
 		"and a [link that",
 		"wraps](https://example.com) across lines, then 2 * 3 = 6",
 	) + "\nafter the paragraph"},
+	{name: "long code then more", body: "```go\n" + longBlock(2000, "\tvalue := compute(1, 2) // a line") +
+		"```\n\nthe paragraph after the code block, which is long enough to arrive in parts\n" +
+		"and has a second line\n\n- then a list\n- of two\n\n```sh\necho done\n```\nright after a fence\n\nthe end"},
+	{name: "long code then a heading", body: "```go\n" + longBlock(1500, "\tvalue := compute(1, 2)") + "```\n\n# a heading\n\n> a quote"},
+	{name: "long code then a table", body: "```go\n" + longBlock(1500, "\tvalue := compute(1, 2)") + "```\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n"},
+	{name: "long paragraph then a list", body: longBlock(1500, "a line of a paragraph") + "\n1. one\n2. two\n\n> a quote\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n"},
+	{name: "long paragraph then more", body: longBlock(2000, "a line of a long paragraph with *some* emphasis") +
+		"\n```go\nfunc main() {}\n```\n\n# a heading\n\nand a last paragraph"},
 	{name: "paragraph into heading", body: longBlock(1500, "a line of a paragraph that turns into a heading") + "---\n\nafter"},
 	{name: "paragraph into table", body: longBlock(1500, "a line of a paragraph above a table") + "| a | b |\n| --- | --- |\n| 1 | 2 |\n"},
 	{name: "paragraph into list", body: longBlock(1500, "a line of a paragraph above a list") + "- one\n- two\n"},
