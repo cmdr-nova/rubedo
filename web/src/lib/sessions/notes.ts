@@ -53,6 +53,7 @@ export function windowName(board: Board, window: string): string {
   if (node.kind === 'closed') return 'a closed window';
   if (node.kind === 'settings') return 'the settings window';
   if (node.kind === 'usage') return 'the usage window';
+  if (node.kind === 'stats') return 'the stats window';
   const sid = node.sessionId;
   const name =
     (sid ? sessions.byId.get(sid)?.name : undefined) || 'untitled session';

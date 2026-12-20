@@ -1,7 +1,12 @@
 <script lang="ts">
-  import UsageView from './views/UsageView.svelte';
+  import type { Snippet } from 'svelte';
   import Button from './ui/parts/Button.svelte';
-  let { onclose }: { onclose: () => void } = $props();
+  // A view filling the bottom of a phone, which has no board to open it on.
+  let {
+    title,
+    onclose,
+    children,
+  }: { title: string; onclose: () => void; children: Snippet } = $props();
   let dialog: HTMLDialogElement;
   $effect(() => {
     dialog.showModal();
@@ -9,18 +14,18 @@
   });
 </script>
 
-<dialog bind:this={dialog} aria-labelledby="usage-sheet-title" {onclose}>
+<dialog bind:this={dialog} aria-label={title} {onclose}>
   <header>
-    <h2 id="usage-sheet-title">usage &amp; limits</h2>
+    <h2>{title}</h2>
     <Button
       variant="ghost"
       icon="x"
-      label="close usage details"
+      label="close {title}"
       class="close"
       onclick={() => dialog.close()}
     />
   </header>
-  <UsageView />
+  {@render children()}
 </dialog>
 
 <style>

@@ -94,6 +94,7 @@ import {
   placedNodeOf,
   popped,
   SIZE,
+  STATS,
   stepped,
   summarizeWindow,
   tileOf,
@@ -540,6 +541,10 @@ export class Board {
 
   openUsage() {
     this.#open({ id: 'usage', type: 'usage', data: {} }, USAGE.width);
+  }
+
+  openStats() {
+    this.#open({ id: 'stats', type: 'stats', data: {} }, STATS.width);
   }
 
   openSettings() {

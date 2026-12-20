@@ -104,6 +104,10 @@ export type UsageWindow = Of<
   'usage',
   { sessionId?: undefined; parent?: undefined; zoom?: number }
 >;
+export type StatsWindow = Of<
+  'stats',
+  { sessionId?: undefined; parent?: undefined; zoom?: number }
+>;
 /** The tree of child agents under a root session. */
 export type AgentsWindow = Of<
   'agents',
@@ -175,6 +179,7 @@ export type Window =
   | AgentsWindow
   | ExtensionsWindow
   | UsageWindow
+  | StatsWindow
   | ArtifactWindow
   | DisplayWindow
   | ChipWindow
@@ -244,6 +249,7 @@ export const TRACE = { width: 940 };
 export const BROWSER = { width: 760 };
 export const AGENTS = { width: 760 };
 export const USAGE = { width: 900 };
+export const STATS = { width: 1020 };
 /** Below this zoom a window's text is too small to read, so the view does not zoom out past it on its own. */
 export const READABLE = 0.6;
 
@@ -421,6 +427,7 @@ export function adoptedWidth(window: Exclude<Window, NoteWindow>): number {
     trace: TRACE.width,
     agents: AGENTS.width,
     usage: USAGE.width,
+    stats: STATS.width,
     review: 640,
     terminal: 640,
     command: 640,
@@ -435,8 +442,9 @@ export type WindowSummary =
   | { kind: 'closed' }
   | { kind: 'settings' }
   | { kind: 'usage' }
+  | { kind: 'stats' }
   | {
-      kind: Exclude<WindowType, 'note' | 'settings' | 'usage'>;
+      kind: Exclude<WindowType, 'note' | 'settings' | 'usage' | 'stats'>;
       sessionId?: string;
       artifact?: string;
       title?: string;
@@ -447,7 +455,11 @@ export type WindowSummary =
 
 export function summarizeWindow(node: Window | undefined): WindowSummary {
   if (!node || node.type === 'note') return { kind: 'closed' };
-  if (node.type === 'settings' || node.type === 'usage')
+  if (
+    node.type === 'settings' ||
+    node.type === 'usage' ||
+    node.type === 'stats'
+  )
     return { kind: node.type };
   return {
     kind: node.type,

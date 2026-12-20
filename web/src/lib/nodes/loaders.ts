@@ -25,6 +25,7 @@ export const loaders: {
   agents: lazy(() => import('./AgentsNode.svelte')),
   extensions: lazy(() => import('./ExtensionsNode.svelte')),
   usage: lazy(() => import('./UsageNode.svelte')),
+  stats: lazy(() => import('./StatsNode.svelte')),
   artifact: lazy(() => import('./ArtifactNode.svelte')),
   display: lazy(() => import('./DisplayNode.svelte')),
   pty: lazy(() => import('./PtyNode.svelte')),

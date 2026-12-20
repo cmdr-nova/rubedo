@@ -81,6 +81,40 @@ export const btwCommand: Command = {
   delivery: 'input',
 };
 
+/** /stats, which the client runs itself: it opens the stats window, or the sheet on a phone. */
+export const statsCommand: Command = {
+  id: 'web:stats',
+  command_id: 'web:stats',
+  slash_name: '/stats',
+  description: 'what albedo and you did together, this year or all time',
+  arguments: [],
+  caller_permissions: ['human'],
+  delivery: 'input',
+};
+
+/** /wrapped, which the client runs itself: it replays a year's wrapped, this one by default. */
+export const wrappedCommand: Command = {
+  id: 'web:wrapped',
+  command_id: 'web:wrapped',
+  slash_name: '/wrapped',
+  description: 'replay the year as a story',
+  arguments: [
+    {
+      name: 'year',
+      label: 'year',
+      type: 'integer',
+      required: false,
+      default: null,
+      choices: [],
+      minimum: 2000,
+      maximum: null,
+      description: 'which year; this one by default',
+    },
+  ],
+  caller_permissions: ['human'],
+  delivery: 'input',
+};
+
 /** Human commands from the loaded composition, or native declarations before its first load. */
 export async function catalogue(
   sessionId: string,

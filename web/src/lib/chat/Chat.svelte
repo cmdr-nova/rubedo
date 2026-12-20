@@ -83,6 +83,7 @@
     moveWorkspace,
     readMove,
     sideQuestionsSupported,
+    statsSupported,
     submitShellCommand,
     uuidv7,
     type HistoryEntry,
@@ -150,8 +151,11 @@
     catalogue,
     cdCommand,
     invoke,
+    statsCommand,
+    wrappedCommand,
     type Command,
   } from '../runtime/commands';
+  import { openWrapped, recap } from '../stats/wrapped.svelte';
   import { SideQuestions } from '../runtime/side-questions.svelte';
   import { serviceEnabled } from '../runtime/services.svelte';
   import { SessionQuestions } from '../runtime/questions.svelte';
@@ -1298,7 +1302,13 @@
     null,
   );
   let refreshCommands = $state<() => void>(() => {});
-  const offered = $derived([...commands, cdCommand, btwCommand]);
+  const offered = $derived([
+    ...commands,
+    cdCommand,
+    btwCommand,
+    statsCommand,
+    wrappedCommand,
+  ]);
   $effect(() => {
     const id = sessionId;
     const controller = new AbortController();
@@ -1380,6 +1390,8 @@
     answer = null;
     if (chosen === btwCommand) return btw(rest);
     if (chosen === cdCommand) return cd(rest);
+    if (chosen === statsCommand || chosen === wrappedCommand)
+      return recapCommand(chosen, rest);
     if (chosen.slash_name === '/questions') {
       await userQuestions.refresh(true);
       return;
@@ -1406,6 +1418,20 @@
         failed: true,
       };
     }
+  }
+
+  // /stats and /wrapped as the client runs them: views of the whole daemon,
+  // opened over the board, never inputs to this session.
+  async function recapCommand(chosen: Command, rest: string) {
+    const fail = (text: string) =>
+      (answer = { name: chosen.slash_name, text, failed: true });
+    if (!(await statsSupported()))
+      return fail('this daemon is too old for stats; update it and try again');
+    if (chosen === statsCommand) return recap.openStats();
+    const year = rest ? Number(rest) : new Date().getFullYear();
+    if (!Number.isInteger(year) || year < 2000)
+      return fail(`${rest} is not a year`);
+    openWrapped(year);
   }
 
   // /btw as the client runs it: the question goes to the side-question

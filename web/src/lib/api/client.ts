@@ -322,21 +322,35 @@ export function uuidv7(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-let sideQuestionsSupport: Promise<boolean> | undefined;
+let capabilities: Promise<Record<string, number>> | undefined;
 
-/** Whether the daemon offers side questions (`side_questions` capability); read once per page. */
-export function sideQuestionsSupported(): Promise<boolean> {
-  return (sideQuestionsSupport ??= apiClient
+/** The daemon's capabilities, read once per page; a failed read is tried again next time. */
+function readCapabilities(): Promise<Record<string, number>> {
+  return (capabilities ??= apiClient
     .GET('/server')
     .then(unwrap)
     .then(
-      (server) => (server.capabilities.side_questions ?? 0) >= 2,
-      () => {
-        sideQuestionsSupport = undefined;
-        return false;
+      (server) => server.capabilities,
+      (error) => {
+        capabilities = undefined;
+        throw error;
       },
     ));
 }
+
+/** Whether the daemon's `name` capability is at least `version`; false when it cannot be read. */
+function supports(name: string, version: number): Promise<boolean> {
+  return readCapabilities().then(
+    (found) => (found[name] ?? 0) >= version,
+    () => false,
+  );
+}
+
+/** Whether the daemon offers side questions (`side_questions` capability). */
+export const sideQuestionsSupported = () => supports('side_questions', 2);
+
+/** Whether the daemon offers `/stats` and `/wrapped` (`stats` capability). */
+export const statsSupported = () => supports('stats', 1);
 
 /** The API digest the daemon reports, or null when it predates the field. */
 export async function readApiDigest(

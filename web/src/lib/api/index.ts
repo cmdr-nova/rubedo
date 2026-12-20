@@ -9,6 +9,7 @@ export {
   sendRaw,
   setSessionFollowActive,
   sideQuestionsSupported,
+  statsSupported,
   unwrap,
   uuidv7,
   type Fetch,
@@ -22,3 +23,4 @@ export * from './auth';
 export * from './integrations';
 export * from './pairing';
 export * from './settings';
+export * from './stats';

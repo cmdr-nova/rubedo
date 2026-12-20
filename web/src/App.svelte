@@ -57,11 +57,21 @@
   const focusChat = lazy(() => import('./lib/FocusChat.svelte'));
   const settingsDialog = lazy(() => import('./lib/SettingsDialog.svelte'));
   const usageMenu = lazy(() => import('./lib/UsageMenu.svelte'));
-  const usageSheet = lazy(() => import('./lib/UsageSheet.svelte'));
+  const viewSheet = lazy(() => import('./lib/ViewSheet.svelte'));
+  const usageView = lazy(() => import('./lib/views/UsageView.svelte'));
+  const statsView = lazy(() => import('./lib/views/StatsView.svelte'));
+  const wrappedOverlay = lazy(() => import('./lib/WrappedOverlay.svelte'));
   const newSession = lazy(() => import('./lib/NewSession.svelte'));
   import { deleteArtifact, listArtifacts, type Artifact } from './lib/api';
   import { artifacts } from './lib/runtime/artifacts.svelte';
   import * as popouts from './lib/board/popouts.svelte';
+  import {
+    closeWrapped,
+    offerWrapped,
+    openWrapped,
+    recap,
+  } from './lib/stats/wrapped.svelte';
+  import Toast from './lib/ui/parts/Toast.svelte';
 
   const RAIL_KEY = 'albedo.rail';
   // On a touch screen with little room (a tablet held upright) the sessions
@@ -130,6 +140,21 @@
     if (layout.phone) usageSheetOpen = true;
     else boards.board?.openUsage();
   }
+  /** What the daemon remembers doing: a window of its own, or the phone's sheet. */
+  let statsSheetOpen = $state(false);
+  function openStats() {
+    closeWrapped();
+    if (layout.phone) statsSheetOpen = true;
+    else boards.board?.openStats();
+  }
+  recap.openStats = openStats;
+  // Once a page load, as soon as the daemon answers: this year's wrapped, if it is its season.
+  let offered = false;
+  $effect(() => {
+    if (sessions.link !== 'online' || offered) return;
+    offered = true;
+    void offerWrapped();
+  });
   /** The pane under the (?): the about card, or the keys. */
   let help = $state<'about' | 'keys' | null>(null);
   let newOpen = $state(false);
@@ -642,6 +667,18 @@
       label: 'open',
       detail: 'what the provider calls used, and what is left of each limit',
       run: openUsage,
+    },
+    {
+      category: 'stats',
+      label: 'open',
+      detail: 'what albedo and you did together, this year or all time',
+      run: openStats,
+    },
+    {
+      category: 'stats',
+      label: 'replay wrapped',
+      detail: `${new Date().getFullYear()}, as a story`,
+      run: () => openWrapped(),
     },
     {
       category: 'theme',
@@ -1488,9 +1525,43 @@
 {/if}
 
 {#if usageSheetOpen}
-  {#await usageSheet() then UsageSheet}<UsageSheet
+  {#await Promise.all( [viewSheet(), usageView()] ) then [ViewSheet, UsageView]}<ViewSheet
+      title="usage & limits"
       onclose={() => (usageSheetOpen = false)}
+    >
+      <UsageView />
+    </ViewSheet>{/await}
+{/if}
+
+{#if statsSheetOpen}
+  {#await Promise.all( [viewSheet(), statsView()] ) then [ViewSheet, StatsView]}<ViewSheet
+      title="stats"
+      onclose={() => (statsSheetOpen = false)}
+    >
+      <StatsView
+        onwrapped={(year) => ((statsSheetOpen = false), openWrapped(year))}
+      />
+    </ViewSheet>{/await}
+{/if}
+
+{#if recap.wrapped}
+  {#await wrappedOverlay() then WrappedOverlay}<WrappedOverlay
+      year={recap.wrapped.year}
+      state={recap.wrapped.state}
+      onclose={closeWrapped}
+      onstats={openStats}
     />{/await}
+{/if}
+
+{#if recap.ready !== null}
+  {@const year = recap.ready}
+  <Toast
+    icon="sparkles"
+    title="your {year} wrapped is ready ✧"
+    desc="a little look back at the year, whenever you like"
+    action={{ label: 'open', run: () => openWrapped(year) }}
+    ondismiss={() => (recap.ready = null)}
+  />
 {/if}
 
 {#if newOpen}

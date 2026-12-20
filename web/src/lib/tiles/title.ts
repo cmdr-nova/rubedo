@@ -22,6 +22,8 @@ export function windowTitle(window: Shown): string {
       return 'settings';
     case 'usage':
       return 'usage & limits';
+    case 'stats':
+      return 'stats';
     case 'session':
       return name;
     case 'command':

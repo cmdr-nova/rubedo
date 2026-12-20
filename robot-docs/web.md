@@ -1968,6 +1968,42 @@ updates and `/settings`, `/auth`, or `/reload` writes.
 `peekProfiles` and `peekModels` so the model picker renders cached rows on its
 first frame without a spinner.
 
+## Stats and wrapped
+
+[`StatsView.svelte`](../web/src/lib/views/StatsView.svelte) draws `GET /stats`
+for a calendar year of the page's clock or all time. It opens as a `stats`
+window on the board, or in the phone's [sheet](../web/src/lib/ViewSheet.svelte),
+from the palette or `/stats` in a composer. Usage by day and provider limits
+stay in the usage window.
+
+[`WrappedView.svelte`](../web/src/lib/views/WrappedView.svelte) tells one year's
+`GET /wrapped` as a [story](../web/src/lib/ui/parts/Story.svelte) of cards. The
+daemon returns facts only. The cards' words, jokes and kaomoji live in
+[`recap.ts`](../web/src/lib/stats/recap.ts), which leaves out a card whose fact
+is zero. The story ends on the finale and a last card asking about a mascot, and
+both keep a way to the stats.
+
+[`wrapped.svelte.ts`](../web/src/lib/stats/wrapped.svelte.ts) owns when it
+opens:
+
+- Once per page load, from 1 December of the client's clock and only when the
+  daemon reports the `stats` capability, the page reads this year's wrapped. It
+  does not ask earlier, because the first read of a year starts the daemon's
+  count.
+- When the year is `available`, not `seen` and `ready`, it opens over the page
+  in [`WrappedOverlay.svelte`](../web/src/lib/WrappedOverlay.svelte).
+- While the daemon is `computing`, the page asks again every 30 seconds and
+  offers the ready story with a toast instead of taking the screen.
+- The story records the year as seen when its first card shows
+  (`PUT /wrapped/{year}/seen`), so the terminal and other pages stop offering
+  it.
+
+`/wrapped [year]` and the palette replay a year at any time. `/stats` and
+`/wrapped` are client commands in
+[`commands.ts`](../web/src/lib/runtime/commands.ts) that never reach the
+session. With reduced motion, the story's cards fade without moving, numbers
+appear without counting and the confetti stays away.
+
 ## Motion and streaming costs
 
 A busy session's face, [`LiveFace.svelte`](../web/src/lib/LiveFace.svelte),
@@ -2169,7 +2205,9 @@ behind those codes.
 size as one step multiplied by the region's scale,
 `calc(var(--type-sm) * var(--ui-scale))` for chrome or `* var(--canvas-scale)`
 inside canvas windows. [`type.ts`](../web/src/lib/ui/foundation/type.ts) sets
-both scales from the text size settings.
+both scales from the text size settings. One display size, `--type-display` at
+48px, is kept for the headline figures of [wrapped](#stats-and-wrapped) and
+nothing else, so its font instance exists only while the story shows.
 
 Because the browser retains a font instance for each system font size and weight
 for the life of the page (about 1 MB each on macOS), do not add sizes between

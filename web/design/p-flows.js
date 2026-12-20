@@ -3,6 +3,8 @@ import { $, $$, toast, calendar } from './components.js';
 import SettingsScene from './live/SettingsScene.svelte';
 import PaletteScene from './live/PaletteScene.svelte';
 import TurnScene from './live/TurnScene.svelte';
+import StatsScene from './live/StatsScene.svelte';
+import WrappedScene from './live/WrappedScene.svelte';
 
 const F = 'flows';
 function turnPage() {
@@ -67,6 +69,26 @@ export default [
       );
     },
     live: { palette: PaletteScene },
+  },
+  {
+    group: F,
+    id: 'stats',
+    title: 'stats',
+    lede: 'a year, or all time, at a glance',
+    render:
+      () => `<header class="doc-head"><h1>stats</h1><p class="lede">what the daemon remembers doing, for a year of this page’s clock or all time: tiles, a calendar, the hours, rankings. the parts from stats &amp; stories, together.</p></header>
+    ${live('demo')}`,
+    live: { demo: StatsScene },
+  },
+  {
+    group: F,
+    id: 'wrapped',
+    title: 'wrapped',
+    lede: 'the year as a story',
+    render:
+      () => `<header class="doc-head"><h1>wrapped</h1><p class="lede">once a year, from 1 december, the year as a story: the daemon’s facts in albedo’s words, a kaomoji on every card, confetti at the end and one last question.</p></header>
+    <div class="stage">${live('demo')}</div>`,
+    live: { demo: WrappedScene },
   },
   {
     group: F,
