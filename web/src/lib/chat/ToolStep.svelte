@@ -158,7 +158,8 @@
       {:else}<Icon name="check" />{/if}
     </span>
     <span class="name">{name}</span>
-    {#if status !== 'done'}<span class="word">{status}</span>{/if}
+    {#if status !== 'done'}<span class="word">{status}</span>
+    {:else}<span class="sr-only">done</span>{/if}
     <span class="summary">{summary}</span>
     {#if took}<span class="took">{took}</span>{/if}
   </button>

@@ -32,22 +32,65 @@
   );
   const isLast = $derived(idx >= total - 1);
 
+  // Answering moves on to the next question; the last one sends the set.
+  function answer(event: SubmitEvent) {
+    event.preventDefault();
+    if (!set) return;
+    if (isLast) void questions.submit(set);
+    else questions.activeIdx = idx + 1;
+  }
+
+  // ⌘↵ sends the whole set, before a field inside can take the key.
+  function sendKey(event: KeyboardEvent) {
+    if (!set || event.key !== 'Enter' || !(event.metaKey || event.ctrlKey))
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    void questions.submit(set);
+  }
+
+  // ↑ ↓ walk the options and then the "something else" field, wrapping. A
+  // single choice takes the option it lands on, as radios do.
+  function move(form: HTMLFormElement, from: HTMLInputElement, by: number) {
+    if (!set || !current) return;
+    const stops = [
+      ...form.querySelectorAll<HTMLInputElement>('.opt-list input'),
+    ];
+    const at = (stops.indexOf(from) + by + stops.length) % stops.length;
+    const option = at < current.options.length ? at : -1;
+    const picked =
+      dr.selected.includes(option) && (current.multi || !dr.useCustom);
+    if (option >= 0 && !current.multi && !picked)
+      questions.pickOption(set.id, current, option);
+    stops[at]?.focus();
+  }
+
   function keydown(event: KeyboardEvent) {
     if (!set || !current) return;
-    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-      event.preventDefault();
-      event.stopPropagation();
-      void questions.submit(set);
-      return;
-    }
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
       questions.collapsed = true;
       return;
     }
-    const tag = (event.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    const form = event.currentTarget as HTMLFormElement;
+    const target = event.target as HTMLElement;
+    if (target instanceof HTMLInputElement && target.closest('.opt-list')) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        move(form, target, event.key === 'ArrowDown' ? 1 : -1);
+        return;
+      }
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault();
+        form.requestSubmit();
+        return;
+      }
+    }
+    if (
+      target.matches('textarea, input:not([type="radio"], [type="checkbox"])')
+    )
+      return;
     if (/^[1-9]$/.test(event.key) && current.options.length > 0) {
       const pick = Number(event.key) - 1;
       if (pick < current.options.length) {
@@ -86,7 +129,13 @@
     </button>
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions (keyboard shortcuts scoped to the question dock) -->
-    <section class="q-card" aria-label={heading} onkeydown={keydown}>
+    <form
+      class="q-card"
+      aria-label={heading}
+      onkeydowncapture={sendKey}
+      onkeydown={keydown}
+      onsubmit={answer}
+    >
       <header class="q-head">
         <Icon name="message-circle-question" />
         <span class="q-title">{heading}</span>
@@ -140,71 +189,80 @@
       {/if}
 
       <div class="q-body nowheel holds-wheel">
-        <p class="q-prompt">{current.question}</p>
-        {#if current.options.length === 0}
-          <Textarea
-            rows={2}
-            aria-label={current.question}
-            placeholder={current.placeholder || 'Your answer…'}
-            value={dr.custom}
-            disabled={questions.submitting}
-            oninput={(e) =>
-              questions.setCustom(
-                set.id,
-                current,
-                (e.currentTarget as HTMLTextAreaElement).value,
-              )}
-          />
-        {:else}
-          <div class="opt-list">
-            {#each current.options as opt, oIdx (oIdx)}
-              {@const chosen =
-                dr.selected.includes(oIdx) && (current.multi || !dr.useCustom)}
-              {@const isRec = current.recommended.includes(oIdx)}
-              <button
-                type="button"
-                class="opt-row"
-                class:chosen
-                disabled={questions.submitting}
-                onclick={() => questions.pickOption(set.id, current, oIdx)}
-              >
-                <span class="opt-ctrl" class:multi={current.multi}></span>
-                <span class="opt-main">
-                  <span class="opt-top">
-                    <span class="opt-label">{opt.label}</span>
-                    {#if isRec}
-                      <Badge tone="accent">recommended</Badge>
+        <fieldset class="q-fields">
+          <legend class="q-prompt">{current.question}</legend>
+          {#if current.options.length === 0}
+            <Textarea
+              rows={2}
+              aria-label={current.question}
+              placeholder={current.placeholder || 'Your answer…'}
+              value={dr.custom}
+              disabled={questions.submitting}
+              oninput={(e) =>
+                questions.setCustom(
+                  set.id,
+                  current,
+                  (e.currentTarget as HTMLTextAreaElement).value,
+                )}
+            />
+          {:else}
+            <div class="opt-list">
+              {#each current.options as opt, oIdx (oIdx)}
+                {@const chosen =
+                  dr.selected.includes(oIdx) &&
+                  (current.multi || !dr.useCustom)}
+                {@const isRec = current.recommended.includes(oIdx)}
+                <label class="opt-row" class:chosen>
+                  <input
+                    type={current.multi ? 'checkbox' : 'radio'}
+                    class="opt-ctrl"
+                    class:multi={current.multi}
+                    name="{set.id}:{current.id}"
+                    checked={chosen}
+                    disabled={questions.submitting}
+                    onclick={() => questions.pickOption(set.id, current, oIdx)}
+                  />
+                  <span class="opt-main">
+                    <span class="opt-top">
+                      <span class="opt-label">{opt.label}</span>
+                      {#if isRec}
+                        <Badge tone="accent">recommended</Badge>
+                      {/if}
+                    </span>
+                    {#if opt.description}
+                      <span class="opt-desc">{opt.description}</span>
                     {/if}
                   </span>
-                  {#if opt.description}
-                    <span class="opt-desc">{opt.description}</span>
-                  {/if}
-                </span>
-                {#if oIdx < 9}<kbd class="key" aria-hidden="true">
-                    {oIdx + 1}
-                  </kbd>{/if}
-              </button>
-            {/each}
+                  {#if oIdx < 9}<kbd class="key" aria-hidden="true">
+                      {oIdx + 1}
+                    </kbd>{/if}
+                </label>
+              {/each}
 
-            <div class="custom-row" class:chosen={customChosen}>
-              <span class="opt-ctrl" class:multi={current.multi}></span>
-              <Input
-                data-custom={current.id}
-                aria-label="something else"
-                value={dr.custom}
-                disabled={questions.submitting}
-                placeholder={current.placeholder || 'Something else…'}
-                onfocus={() => questions.activateCustom(set.id, current)}
-                oninput={(e) =>
-                  questions.setCustom(
-                    set.id,
-                    current,
-                    (e.currentTarget as HTMLInputElement).value,
-                  )}
-              />
+              <div class="custom-row" class:chosen={customChosen}>
+                <span
+                  class="opt-ctrl"
+                  class:multi={current.multi}
+                  aria-hidden="true"
+                ></span>
+                <Input
+                  data-custom={current.id}
+                  aria-label="something else"
+                  value={dr.custom}
+                  disabled={questions.submitting}
+                  placeholder={current.placeholder || 'Something else…'}
+                  onfocus={() => questions.activateCustom(set.id, current)}
+                  oninput={(e) =>
+                    questions.setCustom(
+                      set.id,
+                      current,
+                      (e.currentTarget as HTMLInputElement).value,
+                    )}
+                />
+              </div>
             </div>
-          </div>
-        {/if}
+          {/if}
+        </fieldset>
 
         {#if questions.error}
           <p class="q-error" role="alert">{questions.error}</p>
@@ -248,7 +306,7 @@
           <kbd class="send-key" aria-hidden="true">⌘↵</kbd>
         </Button>
       </footer>
-    </section>
+    </form>
   {/if}
 {/if}
 
@@ -422,8 +480,18 @@
     padding: 4px;
     overflow-y: auto;
   }
+  .q-fields {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  /* The legend sits outside the fieldset's flow, so it carries the body's
+     gap below it as well as its own. */
   .q-prompt {
-    margin: 0 0 var(--space-3);
+    width: 100%;
+    margin: 0 0 calc(2 * var(--space-3));
+    padding: 0;
     color: var(--text);
     font-size: calc(var(--type-lg) * var(--canvas-scale));
     font-weight: var(--weight-medium);
@@ -454,9 +522,14 @@
   .opt-row {
     cursor: pointer;
   }
-  .opt-row:disabled {
+  .opt-row:has(:disabled) {
     opacity: 0.5;
     cursor: not-allowed;
+  }
+  /* The radio takes the focus; the whole choice shows the ring. */
+  .opt-row:has(:focus-visible) {
+    outline: var(--ring);
+    outline-offset: var(--ring-offset);
   }
   .opt-row.chosen,
   .custom-row.chosen {
@@ -472,12 +545,14 @@
   }
   /* A radio, or a box for a question that takes several answers. */
   .opt-ctrl {
+    appearance: none;
     display: inline-grid;
     flex: none;
     place-items: center;
     width: 16px;
     height: 16px;
-    margin-top: 1.5px;
+    margin: 1.5px 0 0;
+    cursor: inherit;
     background: var(--raised);
     border-radius: 50%;
     box-shadow: inset 0 0 0 1.5px var(--edge);
@@ -487,6 +562,9 @@
   }
   .custom-row .opt-ctrl {
     margin-top: 0;
+  }
+  .opt-ctrl:focus-visible {
+    outline: none;
   }
   .opt-ctrl.multi {
     border-radius: var(--r-xs);

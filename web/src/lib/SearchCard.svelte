@@ -72,6 +72,9 @@
           {placeholder}
           spellcheck="false"
           autocomplete="off"
+          role="combobox"
+          aria-expanded="true"
+          aria-autocomplete="list"
           aria-label={ariaLabel || placeholder}
           aria-controls={ariaControls}
           aria-activedescendant={ariaActivedescendant}

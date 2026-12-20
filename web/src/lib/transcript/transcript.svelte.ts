@@ -76,6 +76,8 @@ export type Block =
       speaker?: string;
       plate: boolean;
       phase: HistoryEntry['phase'];
+      /** When the entry was written; a reply still streaming has none. */
+      at?: number;
     }
   | { kind: 'thinking'; key: string; text: string; ms: number | null }
   | {
@@ -1682,6 +1684,7 @@ export class Transcript {
                 : 'albedo',
             plate: speaker !== 'albedo',
             phase: entry.phase ?? null,
+            at: at(entry),
           });
           speaker = 'albedo';
           turn.answered = true;

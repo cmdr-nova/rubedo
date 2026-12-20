@@ -14,6 +14,7 @@
   // moves, and a tick only changes which one has a colour: no layout and no
   // new layers, only a repaint of the face. Changing its text or visibility
   // instead costs the whole page a layout or a relayering twice a second.
+  // A screen reader hears an image named for the mood, never the frames.
   let {
     session,
     label = false,
@@ -43,16 +44,16 @@
 </script>
 
 {#if session}
-  <span class="live" bind:this={root} title={mood}>
-    {#if label}<span class="word">{mood}</span>{/if}
+  <span class="live" bind:this={root} role="img" aria-label={mood} title={mood}>
+    {#if label}<span class="word" aria-hidden="true">{mood}</span>{/if}
     <span
       class="face kaomoji"
       class:speedy={session.fast && hasFastAnimation(mood)}
+      aria-hidden="true"
     >
       {#each set as frame, index (index)}<span
           class="frame"
           class:now={index === now}
-          aria-hidden={index !== now}
         >
           {frame}
         </span>{/each}

@@ -277,6 +277,9 @@
         class="counts"
         onclick={review}
         title="show these changes in the review"
+        aria-label="review the changes: {summary.added} {summary.added === 1
+          ? 'line'
+          : 'lines'} added, {summary.removed} removed"
       >
         <span class="added">+{summary.added}</span>
         <span class="removed">−{summary.removed}</span>

@@ -437,6 +437,18 @@
     copied = key;
     setTimeout(() => copied === key && (copied = null), 1400);
   }
+
+  /** Who wrote a reply, as its name plate says. */
+  function replier(speaker: string | undefined): string {
+    const own = chatName.name.trim() || 'albedo';
+    return speaker === 'albedo'
+      ? own
+      : (speaker ?? session?.assistant_name ?? own);
+  }
+  /** A message's name for screen readers: who wrote it, and when if known. */
+  function byline(who: string, at: number | undefined): string {
+    return at ? `${who} · ${stamp(at)}` : who;
+  }
   // The turn whose reply the pointer is over, by the key of its sign-off row,
   // which shows its actions (trace, copy) for the whole reply and not just
   // while the row itself is under the pointer. Found in the page when the
@@ -1668,11 +1680,20 @@
       </span>
     </header>
   {/if}
+  <!-- To a screen reader this is a log: a turn is read when it ends, and only
+       while the log follows the end, since rows the list draws as you scroll
+       back are not news. It takes focus so the keys scroll it. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex (the keys scroll a focused log) -->
   <div
     class="scroller nowheel"
     class:following={pinned && running && overlayScrollbars}
     bind:this={scroller}
     onscroll={scrolled}
+    role="log"
+    aria-label="messages"
+    aria-live={pinned ? 'polite' : 'off'}
+    aria-busy={running}
+    tabindex="0"
   >
     {#if !settled && !transcript.error}
       <!-- Shaped like the end of a typical chat, as measured at phone width:
@@ -1736,6 +1757,8 @@
                 group.images.indexOf(picture) + 1}
               <div
                 class="user"
+                role="article"
+                aria-label={byline(senderLabel ?? 'you', group.at)}
                 class:incoming={agentRole !== null}
                 class:subagent={agentRole === 'subagent'}
                 class:other-agent={agentRole === 'agent'}
@@ -1754,7 +1777,11 @@
                         name="git-fork"
                         size={12}
                         class="subagent"
-                      />{/if}<span
+                      />{/if}{#if agentRole}<span class="sr-only">
+                        mail from {agentRole === 'subagent'
+                          ? 'a subagent'
+                          : 'another agent'},
+                      </span>{/if}<span
                       class:you={!senderLabel}
                       class:subagent={agentRole === 'subagent'}
                       class:other-agent={agentRole === 'agent'}
@@ -1892,15 +1919,13 @@
             {:else if group.kind === 'assistant'}
               <div
                 class="assistant"
+                role="article"
+                aria-label={byline(replier(group.speaker), group.at)}
                 data-entry={group.key}
                 data-block={group.key}
               >
                 {#if group.plate}<span class="plate agent">
-                    {group.speaker === 'albedo'
-                      ? chatName.name.trim() || 'albedo'
-                      : (group.speaker ??
-                        session?.assistant_name ??
-                        (chatName.name.trim() || 'albedo'))}
+                    {replier(group.speaker)}
                   </span>{/if}
                 <Markdown
                   text={group.text}
@@ -1951,7 +1976,11 @@
                 data-end={group.key}
                 data-block={group.key}
               >
-                <span class="face kaomoji" title={group.mood}>
+                <span
+                  class="face kaomoji"
+                  title={group.mood}
+                  aria-hidden="true"
+                >
                   {face(group.mood, group.seed)}
                 </span>
                 {#if metaText}
@@ -2701,6 +2730,10 @@
      frames a second; following the end, there is nothing to show. */
   .scroller.following {
     scrollbar-width: none;
+  }
+  /* The window clips what falls outside it, so the ring sits inside. */
+  .scroller:focus-visible {
+    outline-offset: -2px;
   }
   /* The chat's reading size; what the thread holds sizes from it. */
   .thread {

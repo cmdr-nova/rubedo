@@ -253,10 +253,10 @@
     </div>
   {/if}
 
-  <nav>
+  <nav aria-label="sessions">
     {#if needs.length}
       <h3>needs you<span class="count">{needs.length}</span></h3>
-      <div class="needs">
+      <div class="needs" role="group" aria-label="needs you">
         {#each needs as { session, need } (session.id)}
           <Ask
             {session}
@@ -271,7 +271,7 @@
     {/if}
     {#each sections as section (section.label)}
       <h3>{section.label}<span class="count">{section.rows.length}</span></h3>
-      <div class="rows">
+      <div class="rows" role="group" aria-label={section.label}>
         {#each section.rows as session (session.id)}{@render row(
             session,
           )}{/each}
@@ -288,7 +288,7 @@
         </span>
       </button>
       {#if showArchived || query || filter.effective.archived}
-        <div class="rows">
+        <div class="rows" role="group" aria-label="archived">
           {#each archived as session (session.id)}{@render row(session)}{/each}
         </div>
       {/if}

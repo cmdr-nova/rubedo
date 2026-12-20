@@ -158,7 +158,7 @@ export default [
     ],
     a11y: [
       'a form with a <code>fieldset</code> and <code>legend</code>; options are real radios',
-      'the answer replaces it as a status line you can change',
+      'once sent, the dock closes; a settled answer cannot be changed',
     ],
     tokens: ['--field', '--accent', '--raised', '--r-xl'],
     live: { demo: QuestionScene },
@@ -226,7 +226,7 @@ export default [
     id: 'composer',
     isNew: true,
     title: 'composer',
-    lede: 'where you write to albedo: words, attachments, the model and how hard it thinks, and how full the context is. send becomes stop while albedo works.',
+    lede: 'where you write to albedo: words, attachments, the model and how hard it thinks, and how full the context is. stop joins send while albedo works.',
     demo: live('demo'),
     do: ['keep the model and context in sight while writing'],
     dont: ['send on Enter while an IME is composing'],
@@ -236,7 +236,7 @@ export default [
       ['Esc', 'while albedo works, stops it (in the app)'],
     ],
     a11y: [
-      'the field is named; send and stop swap their names, not just their icons',
+      'the field is named; stop and send are two buttons, each named in words',
       'the context ring has a name and a tooltip with the numbers',
     ],
     tokens: ['--raised', '--edge', '--focus', '--r-xl'],

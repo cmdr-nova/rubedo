@@ -295,7 +295,7 @@ ${sessionMenu('cm1')}`,
       ['Esc', 'close, back where you were'],
     ],
     a11y: [
-      'a modal dialog with a combobox and a grouped listbox',
+      'a modal dialog with a combobox and a listbox; each option starts with its category',
       'matched letters are marked in the accent and in weight',
     ],
     tokens: ['--raised', '--overlay', '--line'],

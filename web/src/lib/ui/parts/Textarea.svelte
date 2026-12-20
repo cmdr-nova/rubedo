@@ -2,7 +2,8 @@
   A field for more than a line. It grows with its text up to 40% of the
   window, then scrolls; it starts three lines high, or one line as tall as an
   Input with `compact`. Wire it from a Field's control snippet like an Input.
-  `mono` is for code, json and prompts.
+  `mono` is for code, json and prompts. ⌘↵ or Ctrl+↵ submits its form, unless
+  the consumer's onkeydown handled the key.
 -->
 <script lang="ts">
   import type { HTMLTextareaAttributes } from 'svelte/elements';
@@ -18,8 +19,20 @@
     compact = false,
     element = $bindable(),
     class: className = '',
+    onkeydown,
     ...rest
   }: Props = $props();
+
+  function keydown(
+    event: KeyboardEvent & { currentTarget: HTMLTextAreaElement },
+  ) {
+    onkeydown?.(event);
+    if (event.defaultPrevented || event.isComposing || event.key !== 'Enter')
+      return;
+    if (!(event.metaKey || event.ctrlKey) || !event.currentTarget.form) return;
+    event.preventDefault();
+    event.currentTarget.form.requestSubmit();
+  }
 </script>
 
 <textarea
@@ -27,6 +40,7 @@
   class="textarea {className}"
   data-mono={mono || undefined}
   data-compact={compact || undefined}
+  onkeydown={keydown}
   bind:value
   bind:this={element}></textarea>
 

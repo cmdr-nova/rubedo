@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { announce } from '../ui/announce';
   import { markdownView, renderDocument } from '../ui/markdown';
 
   // `streaming` is a reply still arriving: unfinished emphasis, links and
@@ -33,6 +34,27 @@
 
   $effect(() => {
     if (element && changed) return renderDocument(element, text, changed);
+  });
+
+  // Words writes "Copied" on a code block's button once the clipboard has
+  // the code; a screen reader is told as well.
+  function copied(event: MouseEvent) {
+    const button = (event.target as Element | null)?.closest(
+      'button[data-code-action="copy"]',
+    );
+    if (!button) return;
+    const watch = new MutationObserver(() => {
+      if (button.textContent !== 'Copied') return;
+      watch.disconnect();
+      announce('copied');
+    });
+    watch.observe(button, { childList: true, characterData: true });
+    setTimeout(() => watch.disconnect(), 2000);
+  }
+  $effect(() => {
+    const root = element;
+    root?.addEventListener('click', copied);
+    return () => root?.removeEventListener('click', copied);
   });
 </script>
 

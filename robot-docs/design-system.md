@@ -51,6 +51,10 @@ folder of relative paths that any static host serves.
   they never restyle a real component.
 - `npm --prefix web run check` type-checks the live examples and fixtures
   against the parts and the API, lints them, and builds the guide.
+- A page's accessibility notes are the spec for the components it shows. When a
+  note and a component disagree, fix the component.
+  [`a11y.test.mjs`](../web/scripts/tests/ui/a11y.test.mjs) renders those
+  components and checks the roles and names the notes promise.
 
 ## Build with parts
 
@@ -63,7 +67,8 @@ Compose screens from the parts in [`ui/parts`](../web/src/lib/ui/parts):
   and an error, wired with `aria-describedby`.
 - [`Input`](../web/src/lib/ui/parts/Input.svelte),
   [`Textarea`](../web/src/lib/ui/parts/Textarea.svelte) (with a one-line
-  `compact` size), [`Select`](../web/src/lib/ui/parts/Select.svelte) and
+  `compact` size, and ⌘↵ submitting its form),
+  [`Select`](../web/src/lib/ui/parts/Select.svelte) and
   [`InputGroup`](../web/src/lib/ui/parts/InputGroup.svelte) for a field with an
   icon, an addon or a button inside.
 - [`Combobox`](../web/src/lib/ui/parts/Combobox.svelte): a field that suggests,
@@ -196,7 +201,10 @@ faint light edge instead, because a dark shadow does not show there.
   end hangs into the padding by its own inset (`--inset` on a button), so its
   ink lines up with the container's other content.
 - Use 16px icons beside words and 14px in small controls. Give an icon-only
-  control an accessible name.
+  control an accessible name. Words a picture already says to the eye go to
+  screen readers in a `.sr-only` span ([`app.css`](../web/src/app.css)), and an
+  answer nothing on screen reads out, such as a copy, goes through
+  [`announce`](../web/src/lib/ui/announce.ts).
 - Keep what the keyboard opens many times a day, such as the command palette,
   instant. Enter with `--ease-out` and leave in about half the time. Under
   `prefers-reduced-motion`, keep fades and drop movement.

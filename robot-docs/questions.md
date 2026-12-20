@@ -115,9 +115,14 @@ scroll the transcript.
 
 [The web dock](../web/src/lib/chat/QuestionDock.svelte) sits above the composer
 and draws from the store in
-[`questions.svelte.ts`](../web/src/lib/runtime/questions.svelte.ts). Both
-clients send `{selected, custom}` objects and the revision they read. Both keep
-the last sets they read when a refresh fails.
+[`questions.svelte.ts`](../web/src/lib/runtime/questions.svelte.ts). It is a
+form, and each question a fieldset named by its legend, with radios for one
+answer and checkboxes for several. Digits pick options, and ↑ and ↓ walk the
+options and the field for the person's own answer, taking a single choice as
+they land on it. Enter moves to the next question and sends from the last.
+Ctrl+Enter or ⌘↵ sends from anywhere, and Escape folds the dock. Both clients
+send `{selected, custom}` objects and the revision they read. Both keep the last
+sets they read when a refresh fails.
 
 A set can also settle where a client hears no notice, as on a Discord card. The
 answer still arrives as the person's message, so each client reads the open sets

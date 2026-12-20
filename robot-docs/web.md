@@ -1388,6 +1388,13 @@ scroll measurements to jump to the end.
 [`virtual-list.test.mjs`](../web/scripts/tests/chat/virtual-list.test.mjs)
 checks the `placeVirtualRows` placement invariant directly.
 
+To a screen reader the chat list is a log named "messages", and each message is
+an article named by its sender and time. The log is `aria-busy` while the
+session runs, so a turn is read when it ends rather than word by word. It is
+polite only while it follows the end; rows the virtual list draws as the reader
+scrolls back are not news, so the log is quiet until the reader returns. The
+list takes focus, so the arrow and page keys scroll it.
+
 [`QueuePanel.svelte`](../web/src/lib/chat/QueuePanel.svelte) appears above the
 composer while items wait in the session's [inbox](inbox.md). It lists pending
 items in the order the session will read them and drops, reorders, or clears
@@ -1958,7 +1965,8 @@ compositing layer.
 
 The `animateFaces` browser preference ("animate session faces") and
 `prefers-reduced-motion: reduce` hold every face on its first frame and stop the
-clock. Offscreen faces and hidden tabs pause the clock too.
+clock. Offscreen faces and hidden tabs pause the clock too. A screen reader
+hears the face as an image named for its mood, never its frames.
 
 The `blinkCursor` preference ("blink terminal cursor") controls xterm's
 `cursorBlink` option in [`PtyView.svelte`](../web/src/lib/views/PtyView.svelte),
