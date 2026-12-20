@@ -2947,8 +2947,11 @@ fn command_op(
       })
       |> result.map_error(command.Other)
     // Catalog fetches read no session state, so they stay off the actor.
+    // An agent profile's offers are asked again too: they are kept until
+    // replaced, so an agent's new model would otherwise stay unlisted.
     command.ReloadCatalogs ->
       runtime.reload_catalogs(host, id)
+      |> result.map(list.append(_, session_provider.reask_agents(host, home)))
       |> result.map(command.CatalogsReloaded)
       |> result.map_error(command.Other)
     command.Accounts ->

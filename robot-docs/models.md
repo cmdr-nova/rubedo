@@ -280,6 +280,12 @@ runs through an agent.
   levels the agent listed for that model (`offers.efforts`). A model the agent
   listed no levels for keeps all of them.
 
+A recorded offer is kept until a newer report replaces it, so `/reload` (and
+`/reload models`) asks every agent profile again
+(`session_provider.reask_agents`), one after another, each within `ask_wait_ms`
+and without a sign-in. An agent that fails or does not answer keeps its previous
+record, and the reload's notice names it as `agent <profile>`.
+
 `agent.models` is optional and written by hand. Nothing asks a person for it. It
 is what a picker lists while the agent cannot be asked: its program is missing,
 it is not signed in, or it did not answer in time.
