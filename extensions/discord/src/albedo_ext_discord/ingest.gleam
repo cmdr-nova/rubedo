@@ -892,8 +892,8 @@ fn store_letter(
     )
     |> result.map(fn(met) { met.number }),
   )
-  use reply <- result.try(case message.is_dm, message.reply_to {
-    False, Some(target) ->
+  use reply <- result.try(case message.reply_to {
+    Some(target) ->
       refs.message(
         connection,
         bot,
@@ -904,7 +904,7 @@ fn store_letter(
         None,
       )
       |> result.map(fn(met) { Some(met.number) })
-    _, _ -> Ok(None)
+    None -> Ok(None)
   })
   store_event_letter(
     db,

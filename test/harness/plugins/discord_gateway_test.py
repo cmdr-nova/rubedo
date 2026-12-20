@@ -488,10 +488,13 @@ def test_dm_arrives_as_a_dm() -> None:
         bot.online()
         gateway.fake.wait_for_gateway()
         channel = gateway.fake.dm_channel(ALICE["id"])
-        gateway.fake.post(channel, "psst", author=ALICE)
+        first = gateway.fake.post(channel, "psst", author=ALICE)
         message = bot.message()
         assert message["is_dm"]
         assert message["guild_id"] is None
+        assert message["reply_to"] is None
+        gateway.fake.post(channel, "again", author=ALICE, reply_to=first)
+        assert bot.message()["reply_to"] == first
 
 
 def test_typing_after_a_message_is_forwarded_unless_it_is_the_bots_own() -> None:

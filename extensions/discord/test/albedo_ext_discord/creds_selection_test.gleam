@@ -48,6 +48,7 @@ import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/result
 import gleam/set
+import gleam/string
 import qcheck
 import sqlight
 
@@ -873,6 +874,86 @@ pub fn selection_and_standing_gating_property_test_() -> albedo_property.Timed {
 
   check_ingest_gate(fix, bot, want)
   check_manager_gate(fix, bot, want, state_box)
+}
+
+/// A reply names the message it answers in a DM as in a channel, and
+/// replying to an instructor's message gives the reply no standing.
+pub fn a_reply_names_its_target_in_dms_and_channels_test() -> Nil {
+  use fix <- with_store(
+    TestTablesConfig(defaults: ["discord"], standing: fn() {
+      Some(Standing(importing: False, moved: False))
+    }),
+  )
+  let assert Ok(bot) =
+    ledger.create_at(fix.db, fix.home, session, "reply-bot", tok_a, owner_id)
+  let friend = "100000000000000003"
+  let assert Ok(_) =
+    ledger.set_person(
+      fix.db,
+      bot.id,
+      friend,
+      None,
+      ledger.Access(dm: Some(True), instructions: Some(False)),
+    )
+  let assert Ok(Nil) =
+    ledger.set_channel(
+      fix.db,
+      bot.id,
+      ledger.Channel(
+        channel_id: "200000000000000009",
+        guild_id: Some("200000000000000008"),
+        guild_name: Some("Guild"),
+        channel_name: Some("general"),
+        delivery: "turn",
+        mentions_only: False,
+      ),
+    )
+  let deliver = fn(message) {
+    let _ = fix.inbox.take()
+    let assert Ok(True) =
+      ingest.with_memory_at(
+        fix.db,
+        fix.home,
+        fix.inbox.inbox,
+        bot.id,
+        Some(app_a),
+        message,
+        0,
+        None,
+        Some(tok_a),
+      )
+    let assert [Posted(text), ..] = fix.inbox.take()
+    text
+  }
+  let first = deliver(dm_message("600000000000000001", owner_id, "hi"))
+  assert string.starts_with(first, "[discord instructor dm · ")
+  assert !string.contains(first, "reply to")
+  let answer =
+    deliver(
+      ingest.Message(
+        ..dm_message("600000000000000002", owner_id, "this one"),
+        reply_to: Some("600000000000000001"),
+      ),
+    )
+  assert string.contains(answer, "· message 2 · reply to 1 · ")
+  let channel = fn(id, author, reply_to) {
+    ingest.Message(
+      ..dm_message(id, author, "in general"),
+      channel_id: "200000000000000009",
+      guild_id: Some("200000000000000008"),
+      guild_name: Some("Guild"),
+      channel_name: Some("general"),
+      is_dm: False,
+      reply_to:,
+    )
+  }
+  let said = deliver(channel("600000000000000003", owner_id, None))
+  assert string.starts_with(said, "[discord instructor #general in Guild · ")
+  assert !string.contains(said, "reply to")
+  let quoted =
+    deliver(channel("600000000000000004", friend, Some("600000000000000003")))
+  assert string.starts_with(quoted, "[discord #general in Guild · ")
+  assert string.contains(quoted, "· message 2 · reply to 1 · ")
 }
 
 fn standing_actor(
