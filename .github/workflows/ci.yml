@@ -144,7 +144,9 @@ jobs:
             apps/albedo/build
             packages/*/build
             extensions/*/build
-          key: gleam-${{ matrix.group.name }}-${{ runner.os }}-${{ hashFiles('**/manifest.toml', 'flake.lock') }}-${{ github.sha }}
+          key:
+            gleam-${{ matrix.group.name }}-${{ runner.os }}-${{
+            hashFiles('**/manifest.toml', 'flake.lock') }}-${{ github.sha }}
           restore-keys: |
             gleam-${{ matrix.group.name }}-${{ runner.os }}-${{ hashFiles('**/manifest.toml', 'flake.lock') }}-
       - name: let Chrome sandbox itself
