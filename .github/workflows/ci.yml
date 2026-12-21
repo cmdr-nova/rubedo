@@ -41,17 +41,23 @@ jobs:
           fetch-depth: 0
       - uses: DeterminateSystems/nix-installer-action@main
       - uses: DeterminateSystems/magic-nix-cache-action@main
+        with:
+          use-flakehub: false
       - name: check commit messages
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
+          # GitHub merges PRs with merge commits, which Tangled never makes;
+          # cog skips those. On a PR, check the PR's own head, not the
+          # synthetic merge ref checkout uses.
           git config user.name >/dev/null || git config user.name "github-ci[bot]"
           git config user.email >/dev/null || git config user.email "github-ci[bot]@users.noreply.github.com"
-          head_sha="$(git rev-parse HEAD)"
+          head_sha="$HEAD_SHA"
           if [ -n "${BASE:-}" ] && git cat-file -e "${BASE}^{commit}" 2>/dev/null \
             && base_sha=$(git merge-base "$BASE" "$head_sha") \
             && [ "$base_sha" != "$head_sha" ]; then
-            nix shell --inputs-from . nixpkgs#cocogitto -c cog check "${base_sha}..${head_sha}"
+            nix shell --inputs-from . nixpkgs#cocogitto -c cog check --ignore-merge-commits "${base_sha}..${head_sha}"
           else
             git log -1 --format=%B "$head_sha" | nix shell --inputs-from . nixpkgs#cocogitto -c cog verify --file -
           fi
@@ -71,6 +77,8 @@ jobs:
           fetch-depth: 0
       - uses: DeterminateSystems/nix-installer-action@main
       - uses: DeterminateSystems/magic-nix-cache-action@main
+        with:
+          use-flakehub: false
       - name: compliance checks
         run: nix develop .#ci-tests -c test/quick.sh compliance
       - name: unit suites
@@ -83,6 +91,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
       - uses: DeterminateSystems/magic-nix-cache-action@main
+        with:
+          use-flakehub: false
       - name: build albedo
         run: nix build -L --print-out-paths .#albedo
 
@@ -94,5 +104,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
       - uses: DeterminateSystems/magic-nix-cache-action@main
+        with:
+          use-flakehub: false
       - name: build albedo
         run: nix build -L --print-out-paths .#albedo
