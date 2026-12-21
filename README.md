@@ -11,6 +11,11 @@ How Rubedo differs from upstream:
   as a persona's, the system prompt starts with that text. Upstream always puts
   its coding-agent line first and the persona under it. See
   [prompt context](robot-docs/context.md).
+- **Longer tool docs are served on demand.** The MCP Events, channels and
+  resources instructions and the python tool's notes on cell repair, output
+  paging, media limits and shell output (about 6,000 characters together) no
+  longer ride in every prompt. The prompt names them, and `mcp.guide(topic)` or
+  `cells.guide(topic)` in the kernel returns each text whole.
 - **Mac builds skip the Linux renderers.** On macOS, the Nix package leaves out
   the static `albedo-render` builds for remote Linux hosts, which need a cross
   gcc and rustc that no binary cache carries. To render on a remote Linux host

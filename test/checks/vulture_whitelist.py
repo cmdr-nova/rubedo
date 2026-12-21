@@ -90,6 +90,7 @@ def _framework_and_api_symbols(
         # Model-facing kernel bindings, checked by the API documentation scenario.
         albedo_cells.Output.read_shell,
         albedo_cells.Cells.last_id,
+        albedo_cells.Cells.guide,
         # Model-facing plugin APIs and handles
         agents.Agent.siblings,
         agents.Agent.switch,
@@ -138,6 +139,7 @@ def _framework_and_api_symbols(
         lcm.Lcm.expand,
         macos_messages.PLATFORMS,
         mail.Mail.submit,
+        mcp.Mcp.guide,
         mcp.Events.set_filter,
         mcp.Events.clear_filter,
         mcp.Events.subscriptions,

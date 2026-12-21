@@ -68,7 +68,10 @@ for name in members + ["id", "command", "exit_code", "duration", "timed_out"]:
     needed.append([f"job.{name}", rf"\bjob\.{name}\b"])
 # The modules the kernel set up, as the daemon passed them (albedo_cells.open_link).
 loaded = json.loads(sys.argv[3] if sys.argv[1:2] == ["--run"] else sys.argv[1])
-print(json.dumps({"needed": needed, "loaded": loaded}))
+# Rubedo: the docs the prompt points to and the model reads on demand.
+guides = [mcp.guide(t) for t in sys.modules["albedo_plugins.mcp"].GUIDES]
+guides += [cells.guide(t) for t in sys.modules[type(cells).__module__].GUIDES]
+print(json.dumps({"needed": needed, "loaded": loaded, "guides": guides}))
 """
 
 
@@ -175,7 +178,6 @@ def test_every_public_call_is_named_for_the_model() -> None:
         app.idle(session, timeout=60)
         requests = [entry["request"] for entry in provider.requests[before:]]
         assert len(requests) == 2, requests
-        given = json.dumps(requests[0])
         probe = json.loads(
             cell_output(
                 next(
@@ -186,6 +188,9 @@ def test_every_public_call_is_named_for_the_model() -> None:
             )
         )
 
+        # Rubedo serves some docs from mcp.guide() and cells.guide(), which
+        # the prompt names: what those return counts as told.
+        given = json.dumps(requests[0]) + "\n".join(probe["guides"])
         unloaded = sorted(set(shipped_bindings()) - set(probe["loaded"]))
         assert unloaded == [], "shipped bindings that no extension loaded"
         missing = [
