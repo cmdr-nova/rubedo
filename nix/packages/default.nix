@@ -24,7 +24,15 @@
         x86_64 = static linux;
         aarch64 = linux.pkgsCross.aarch64-multiplatform.pkgsMusl.callPackage ./render.nix {static = true;};
       };
-    renderRemoteDir = pkgs.runCommand "albedo-render-remote" {} ''
+    # Rubedo: on macOS, skip the static Linux renderers. Building them needs a
+    # cross gcc and rustc that no cache carries; without them, rendering on a
+    # remote Linux host is unavailable unless ALBEDO_RENDER_REMOTE points at a
+    # directory holding linux-<arch>/albedo-render.
+    renderRemoteDir =
+      if pkgs.stdenv.hostPlatform.isDarwin
+      then pkgs.runCommand "albedo-render-remote" {} "mkdir -p $out"
+      else renderRemoteLinux;
+    renderRemoteLinux = pkgs.runCommand "albedo-render-remote" {} ''
       mkdir -p $out/linux-x86_64 $out/linux-aarch64
       ln -s ${renderRemote.x86_64}/bin/albedo-render $out/linux-x86_64/albedo-render
       ln -s ${renderRemote.aarch64}/bin/albedo-render $out/linux-aarch64/albedo-render
