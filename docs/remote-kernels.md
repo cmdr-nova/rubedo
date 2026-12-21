@@ -42,7 +42,9 @@ it over SSH. That binary supports x86-64 and ARM64 hosts on Linux and macOS. The
 remote `uv` creates the kernel environment and installs the locked dependencies.
 On Linux hosts Albedo also stages a static `albedo-render` at
 `~/.albedo-remote/bin/albedo-render`; `view_code` and `view_diff` use it there.
-The upload is compressed with `zstd` or `gzip` when available.
+In Rubedo, a package built on macOS does not include these renderers: set
+`ALBEDO_RENDER_REMOTE` to a directory holding `linux-<arch>/albedo-render` to
+stage one. The upload is compressed with `zstd` or `gzip` when available.
 
 Albedo uses the host's `python3` (checking `PATH`, Nix system and profile paths,
 and existing Nix store `python3` paths on NixOS) if it is Python 3.15 or newer.

@@ -1,29 +1,40 @@
 # Rubedo
 
-Rubedo is a fork of [Albedo](https://tangled.org/okami.mom/albedo) by okami.mom,
-tuned to run a persistent companion persona (Shana) instead of a coding agent.
-Everything below the line is upstream's README and still describes how Albedo
-works, except where the differences here say otherwise. Rubedo stays under
-Albedo's AGPL-3.0 license; see [LICENSE](LICENSE) and [AUTHORS.md](AUTHORS.md).
+Rubedo is a fork of [Albedo](https://tangled.org/okami.mom/albedo) kept for
+Shana, a long-term companion persona, rather than for coding. In alchemy, rubedo
+is the red stage that comes after albedo. Everything below this section is
+upstream's README and describes Albedo as its authors wrote it.
 
-- Home: [github.com/cmdr-nova/rubedo](https://github.com/cmdr-nova/rubedo),
-  mirrored to [tangled.org/valerie.bsky.mkultra.monster/rubedo](https://tangled.org/valerie.bsky.mkultra.monster/rubedo).
-  Open issues on GitHub.
-- Upstream changes come in from `okami.mom/albedo` through an `upstream` remote.
+How Rubedo differs from upstream:
 
-## How Rubedo differs from Albedo
+- **A persona's prompt leads.** When a session has an explicit main prompt, such
+  as a persona's, the system prompt starts with that text. Upstream always puts
+  its coding-agent line first and the persona under it. See
+  [prompt context](robot-docs/context.md).
+- **Mac builds skip the Linux renderers.** On macOS, the Nix package leaves out
+  the static `albedo-render` builds for remote Linux hosts, which need a cross
+  gcc and rustc that no binary cache carries. To render on a remote Linux host
+  from a Mac, point `ALBEDO_RENDER_REMOTE` at a directory holding
+  `linux-<arch>/albedo-render`. Linux builds are unchanged.
+- **Mirroring.**
+  [github.com/cmdr-nova/rubedo](https://github.com/cmdr-nova/rubedo) is the main
+  repository. A GitHub Action mirrors `main` to
+  [tangled.org/valerie.bsky.mkultra.monster/rubedo](https://tangled.org/valerie.bsky.mkultra.monster/rubedo).
+  Changes from upstream come in through an `upstream` remote.
+- **GitHub workflows.** `.github/workflows/` holds Rubedo's own CI (hygiene,
+  unit suites and the package build) and the Tangled mirror. The
+  `.tangled/workflows` pipelines are upstream's.
 
-| Change | Where | Why |
-| --- | --- | --- |
-| A persona's main prompt replaces the built-in "You are a coding agent... Run tests" line instead of sitting under it | `apps/albedo/src/albedo/runtime/preparation.gleam` | A companion persona should be the first thing the model reads |
-| macOS builds skip the static Linux renderers (`albedo-render-remote` is empty there) | `nix/packages/default.nix` | They need a cross gcc and rustc that no binary cache has, about an hour of compiling. Set `ALBEDO_RENDER_REMOTE` to a directory with `linux-<arch>/albedo-render` to render on a remote Linux host |
-| GitHub Actions: Tangled mirror, plus hygiene, unit suites and package build | `.github/workflows/` | GitHub is the main home; the `.tangled/workflows` pipelines are upstream's |
+Each change to how Rubedo behaves gets listed here.
 
-Install from this fork with
-`nix profile install --accept-flake-config git+https://github.com/cmdr-nova/rubedo`
-(or a local checkout path).
+Install Rubedo from a checkout:
 
----
+```sh
+git clone git@github.com:cmdr-nova/rubedo.git
+nix profile install --accept-flake-config "git+file://$PWD/rubedo"
+```
+
+Rubedo stays under upstream's license; see [License](#license).
 
 # Overview (pre-alpha)
 
