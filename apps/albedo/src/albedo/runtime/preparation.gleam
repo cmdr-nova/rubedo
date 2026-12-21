@@ -152,18 +152,9 @@ fn composition_prompts(
   let system = option.then(prompt_set, fn(value) { value.system })
   let policy = option.then(prompt_set, fn(value) { value.compaction })
   case system {
-    Some(text) ->
-      Ok(#(
-        Some(
-          base_instructions
-          <> case string.starts_with(text, "\n") {
-            True -> text
-            False -> "\n" <> text
-          },
-        ),
-        None,
-        policy,
-      ))
+    // An explicit main prompt, such as a persona's, is the whole base: the
+    // coding-agent line is a default, not a frame every prompt sits inside.
+    Some(text) -> Ok(#(Some(text), None, policy))
     None -> {
       let home = instruction_files.home()
       use replacement <- result.try(instruction_files.named(

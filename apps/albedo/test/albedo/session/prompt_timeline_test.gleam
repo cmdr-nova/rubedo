@@ -147,6 +147,10 @@ fn run_turn(s: State) -> State {
     assert string.contains(sent, marker(n)) == { s.current.system == Some(n) }
   })
   assert string.contains(sent, system_file) == { s.current.system == None }
+  case s.current.system {
+    Some(n) -> assert string.starts_with(sent, marker(n))
+    None -> Nil
+  }
   State(..s, turns: s.turns + 1)
 }
 

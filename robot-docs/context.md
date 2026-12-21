@@ -64,7 +64,9 @@ extension and tool instructions, and workspace conventions. Assistant display
 identity is separate configuration. Neither a prompt source label nor a filename
 becomes an identity instruction automatically.
 
-A value with main `system` text replaces the customizable legacy prompt path.
+A value with main `system` text replaces the customizable legacy prompt path
+and the default coding-agent base line: the session's system prompt starts with
+that text.
 That session does not load `SYSTEM.md` or `APPEND_SYSTEM.md`. A compaction-only
 value, an identity-only change, or no prompt override keeps normal legacy
 loading and source invalidation. Clearing the main override restores that path.
