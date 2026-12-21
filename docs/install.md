@@ -1,5 +1,8 @@
 # Install
 
+> **Rubedo:** the commands on this page install upstream Albedo, not Rubedo. To
+> install Rubedo, see the Rubedo section of the [README](../README.md).
+
 Albedo is pre-alpha and runs on Linux and macOS. The Nix package includes the
 daemon, the clients, Python for the kernel, and headless Chrome for the agent's
 browser tools.
