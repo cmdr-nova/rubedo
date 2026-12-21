@@ -1186,6 +1186,15 @@ pub fn instructions(prepared: Prepared) -> String {
   string.concat(prepared.instructions)
 }
 
+/// The first block of the session's instructions: its persona's main prompt,
+/// or the base instructions without one. A chat-only request sends only this.
+pub fn persona_instructions(prepared: Prepared) -> String {
+  case prepared.instructions {
+    [head, ..] -> head
+    [] -> ""
+  }
+}
+
 /// Asks every hook this session composed about one step of its turn.
 pub fn hook(prepared: Prepared, event: hook.Event) -> hook.Answer {
   hook.ask(

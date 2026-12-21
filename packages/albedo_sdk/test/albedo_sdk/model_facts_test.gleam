@@ -7,6 +7,7 @@
 
 import albedo_property
 import albedo_sdk/cache_ttl
+import albedo_sdk/chat_mode
 import albedo_sdk/context_limits
 import albedo_sdk/model_facts
 import gleam/dict
@@ -192,6 +193,41 @@ pub fn entries_in_the_old_table_shapes_read_as_their_section_test() -> Nil {
     )
   list.map(context.entries, fn(e) { #(e.id, e.context_tokens, e.note) })
   |> should.equal([#("old-context", 100_000, "kept")])
+}
+
+pub fn a_chat_entry_marks_its_model_tool_free_and_leaves_others_alone_test() -> Nil {
+  let assert Ok(layer) =
+    object([
+      #(
+        "entries",
+        dynamic.list([
+          object([
+            #("id", dynamic.string("public-chat")),
+            #("match", object([#("model", dynamic.string("shana-public"))])),
+            #("chat", object([#("tools", dynamic.bool(False))])),
+          ]),
+          object([
+            #("id", dynamic.string("window")),
+            #("context", object([#("tokens", dynamic.int(40_000))])),
+          ]),
+        ]),
+      ),
+    ])
+    |> model_facts.validate_layer
+  let chat =
+    model_facts.decode_section(
+      model_facts.merge_layers([#("local", layer)]),
+      "chat",
+      chat_mode.entry_decoder(),
+      [],
+    )
+  list.map(chat.entries, fn(e) { #(e.id, e.tools) })
+  |> should.equal([#("public-chat", False)])
+  model_facts.first(chat.entries, fn(e) { e.match }, "", "", "shana-public")
+  |> option.map(fn(e) { e.id })
+  |> should.equal(Some("public-chat"))
+  model_facts.first(chat.entries, fn(e) { e.match }, "", "", "shana")
+  |> should.equal(None)
 }
 
 // Generated layers ------------------------------------------------------------

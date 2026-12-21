@@ -27,6 +27,7 @@ import albedo_clock
 import albedo_model as types
 import albedo_model/size
 import albedo_sdk/cache_ttl
+import albedo_sdk/chat_mode
 import albedo_sdk/compaction
 import albedo_sdk/extension
 import albedo_sdk/hook
@@ -417,9 +418,12 @@ fn respond(
       state.effort,
       state.prepared,
       state.upstream.images,
-      provider_request.prompt_for(
-        provider_request.settled(state.pin, original, history),
-        state.prepared,
+      chat_or(
+        state,
+        provider_request.prompt_for(
+          provider_request.settled(state.pin, original, history),
+          state.prepared,
+        ),
       ),
       original_entries,
       prepared,
@@ -875,7 +879,7 @@ fn force_compact(
   }
   state.report_pin(Some(evicted))
   let prompt = case changed {
-    True -> provider_request.kernel_prompt(state.prepared)
+    True -> chat_or(state, provider_request.kernel_prompt(state.prepared))
     False -> request_prompt(state)
   }
   // A forced compaction keeps the default options; an ordinary turn sets effort.
@@ -1810,7 +1814,16 @@ pub fn backoff(delay_ms: Int) -> Nil {
 }
 
 fn request_prompt(state: Loop) -> Prompt {
-  provider_request.prompt_for(state.pin, state.prepared)
+  chat_or(state, provider_request.prompt_for(state.pin, state.prepared))
+}
+
+/// Rubedo: the chat-only prompt when `model-facts.json` marks this model as
+/// one that takes no tools (`chat_mode`), else `prompt`.
+fn chat_or(state: Loop, prompt: Prompt) -> Prompt {
+  case chat_mode.tools_off(state.upstream.endpoint, state.model) {
+    True -> provider_request.chat_prompt(state.prepared)
+    False -> prompt
+  }
 }
 
 /// The request this loop state implies for one prepared history: its model,

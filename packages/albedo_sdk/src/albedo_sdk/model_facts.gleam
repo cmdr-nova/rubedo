@@ -1,7 +1,7 @@
 //// Albedo's own facts about models that the catalogs lack, in one table
 //// matched by provider extension, endpoint host, and model. An entry carries
 //// one or more sections: `cache` read by `cache_ttl`, `context` by
-//// `context_limits`, and `media` by `media_facts`.
+//// `context_limits`, `media` by `media_facts`, and `chat` by `chat_mode`.
 ////
 //// Layers merge by id, later ones winning: the shipped
 //// `priv/model-facts.json`, a remote copy refreshed in the background, the
@@ -56,7 +56,7 @@ pub type Table(entry) {
   Table(entries: List(entry), layers: List(Layer))
 }
 
-const sections = ["cache", "context", "media"]
+const sections = ["cache", "chat", "context", "media"]
 
 /// The fields an entry in the cache-ttl.json shape keeps in its policy.
 const cache_fields = ["policy", "clock", "tiers", "read", "survival"]

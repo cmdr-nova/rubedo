@@ -16,6 +16,11 @@ How Rubedo differs from upstream:
   paging, media limits and shell output (about 6,000 characters together) no
   longer ride in every prompt. The prompt names them, and `mcp.guide(topic)` or
   `cells.guide(topic)` in the kernel returns each text whole.
+- **Chat-only models.** A `model-facts.json` entry with
+  `"chat": {"tools": false}` sends its model only the persona, memory notes and
+  conversation, with no tool definitions or tool instructions, for small local
+  models on a CPU. See
+  [chat-only models](robot-docs/model-facts.md#chat-only-models).
 - **Mac builds skip the Linux renderers.** On macOS, the Nix package leaves out
   the static `albedo-render` builds for remote Linux hosts, which need a cross
   gcc and rustc that no binary cache carries. To render on a remote Linux host

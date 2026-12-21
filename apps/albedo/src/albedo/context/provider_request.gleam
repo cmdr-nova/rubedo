@@ -20,10 +20,15 @@ import gleam/result
 import gleam/string
 
 /// What a request says before the conversation: the system prompt, how many
-/// of its leading bytes every session shares, and the turns that open the
-/// conversation.
+/// of its leading bytes every session shares, the turns that open the
+/// conversation, and whether the request carries the session's tools.
 pub type Prompt {
-  Prompt(instructions: String, shared: Int, opening: List(types.Input))
+  Prompt(
+    instructions: String,
+    shared: Int,
+    opening: List(types.Input),
+    tools: Bool,
+  )
 }
 
 const notes_prompt =
@@ -59,7 +64,19 @@ fn prompt_of(
     instructions <> context_text(blocks),
     string.code_unit_size(instructions),
     opening,
+    True,
   )
+}
+
+/// Rubedo: the prompt of a chat-only model (`chat_mode`): the session's
+/// persona or base instructions and its memory notes, without tool
+/// instructions, extension context or tools. A pin is not kept: the request
+/// is rebuilt from the session as it stands.
+pub fn chat_prompt(kernel: runtime.Prepared) -> Prompt {
+  let head = runtime.persona_instructions(kernel)
+  let notes =
+    list.filter(runtime.context(kernel), fn(block) { block.name == "memory" })
+  Prompt(..prompt_of(head, notes), tools: False)
 }
 
 /// The prompt's text, as compaction counts it against the window.
@@ -211,7 +228,10 @@ fn rendered_request(
     model,
     Some(instructions),
     tool_results.pair(history),
-    runtime.tools(kernel),
+    case prompt.tools {
+      True -> runtime.tools(kernel)
+      False -> []
+    },
     None,
     types.Options(
       ..types.defaults,
