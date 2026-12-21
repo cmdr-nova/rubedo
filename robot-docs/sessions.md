@@ -261,6 +261,11 @@ the provider sends the lowest level the model accepts), bounded output, and a
 30-second deadline. Failed initial requests are not retried, so the
 latest-message fallback remains until someone names the session.
 
+Rubedo: a session on a chat-only model (a model-facts `chat` entry with
+`"tools": false`, see [model facts](model-facts.md#chat-only-models)) makes no
+initial or resumed title request, so a short chat turn is one model request, not
+two. `/retitle` still asks that model for one.
+
 `/retitle` uses `POST /sessions/{id}/title-generation` with `{}` and no required
 `If-Match`. Admission does not change the configuration revision. A successful
 regeneration sets the person's name, whereas failure leaves it unchanged and

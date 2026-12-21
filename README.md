@@ -29,7 +29,8 @@ How Rubedo differs from upstream:
 - **Chat-only models.** A `model-facts.json` entry with
   `"chat": {"tools": false}` sends its model only the persona, memory notes and
   conversation, with no tool definitions or tool instructions, for small local
-  models on a CPU. See
+  models on a CPU. Such a session also writes no automatic title, so a turn is
+  one model request. See
   [chat-only models](robot-docs/model-facts.md#chat-only-models).
 - **Mac builds skip the Linux renderers.** On macOS, the Nix package leaves out
   the static `albedo-render` builds for remote Linux hosts, which need a cross

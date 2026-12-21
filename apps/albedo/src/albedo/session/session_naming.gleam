@@ -24,11 +24,13 @@ import albedo_clock
 import albedo_model as types
 import albedo_openai
 import albedo_protect
+import albedo_sdk/chat_mode
 import albedo_sdk/command
 import albedo_sdk/history
 import albedo_sdk/message_content
 import albedo_sdk/storage
 import albedo_sdk/store
+import gleam/bool
 import gleam/erlang/process
 import gleam/int
 import gleam/json
@@ -430,6 +432,10 @@ fn generate(
     None -> context(ledger, info.id)
   })
   use route <- result.try(session_provider.route(host, home, info, None))
+  use <- bool.guard(
+    when: automatic_off(initial_text, route),
+    return: Error("a chat-only model names no session by itself"),
+  )
   let input =
     json.to_string(
       json.object([
@@ -476,6 +482,16 @@ fn generate(
     )
   })
   |> result.map(scalars.take(_, longest))
+}
+
+/// Rubedo: a chat-only model (`chat_mode`) gets no automatic title, which
+/// would be a second request beside every first answer; `/retitle` still asks.
+fn automatic_off(
+  initial_text: Option(String),
+  route: session_provider.Route,
+) -> Bool {
+  option.is_some(initial_text)
+  && chat_mode.tools_off(route.upstream.endpoint, route.model)
 }
 
 fn context(ledger: store.Store, session: String) -> Result(String, String) {
