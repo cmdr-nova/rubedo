@@ -154,7 +154,8 @@ Ollama. A request to a matched model carries the session's persona main prompt
 conversation. It leaves out the tool definitions, the tool and binding
 instructions and the extension context, and it does not keep a pinned prompt.
 The session itself is unchanged: switching it to another model brings the tools
-back on the next request.
+back on the next request. A session on a chat-only model also skips its
+automatic title request ([generated titles](sessions.md#generated-titles)).
 
 The request path knows the endpoint and the model but not the extension that
 serves them, so a `chat` entry matches on `host` and `model` only. An entry that
