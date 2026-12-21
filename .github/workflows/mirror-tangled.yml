@@ -1,0 +1,45 @@
+# Mirrors main to Val's Tangled fork after every push.
+# Needs the TANGLED_MIRROR_KEY secret: a private SSH key whose public half is
+# listed under tangled.org -> Settings -> Keys. Optional TANGLED_REMOTE variable
+# overrides the destination.
+name: mirror to tangled
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: mirror-tangled
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Push main to Tangled
+        env:
+          KEY: ${{ secrets.TANGLED_MIRROR_KEY }}
+          REMOTE: ${{ vars.TANGLED_REMOTE || 'git@tangled.org:valerie.bsky.mkultra.monster/albedo' }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEY" ]; then
+            echo "::error::TANGLED_MIRROR_KEY secret is not set"
+            exit 1
+          fi
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/tangled
+          chmod 600 ~/.ssh/tangled
+          host="${REMOTE#*@}"; host="${host%%:*}"
+          ssh-keyscan -t ed25519,rsa "$host" >> ~/.ssh/known_hosts 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/tangled -o IdentitiesOnly=yes"
+          # No --force: if Tangled has commits GitHub lacks, fail loudly instead
+          # of overwriting them.
+          git push "$REMOTE" HEAD:refs/heads/main
+          git push "$REMOTE" --tags
