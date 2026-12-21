@@ -19,8 +19,8 @@ How Rubedo differs from upstream:
 - **`rubedo` commands.** The package installs `rubedo`, `rubedo-tui`,
   `rubedo-web`, `rubedo-acp` and `rubedo-server` beside the `albedo` ones. Both
   names run the same programs, so `rubedo --persona shana` and
-  `albedo --persona shana` do the same thing. The config directory
-  (`~/.albedo`) and the `ALBEDO_*` environment variables keep upstream's names.
+  `albedo --persona shana` do the same thing. The config directory (`~/.albedo`)
+  and the `ALBEDO_*` environment variables keep upstream's names.
 - **Mirroring.**
   [github.com/cmdr-nova/rubedo](https://github.com/cmdr-nova/rubedo) is the main
   repository. A GitHub Action mirrors `main` to
