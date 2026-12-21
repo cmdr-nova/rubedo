@@ -107,8 +107,12 @@ jobs:
             suites: packages
           - name: harness
             suites: harness
+          - name: go
+            suites: go lint-rules apigen
           - name: rest
-            suites: rust go lint-rules apigen contracts photon web web-check
+            suites: rust contracts photon web web-check
+          - name: compliance
+            suites: ''
             compliance: true
     name: tests (${{ matrix.group.name }})
     env:
@@ -158,6 +162,7 @@ jobs:
         if: matrix.group.compliance
         run: nix develop .#ci-tests -c test/quick.sh compliance
       - name: unit suites (${{ matrix.group.suites }})
+        if: matrix.group.suites != ''
         run: nix develop .#ci-tests -c ./test.sh ${{ matrix.group.suites }}
 
   package-linux:
