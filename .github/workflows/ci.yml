@@ -63,9 +63,54 @@ jobs:
       - name: hygiene checks
         run: nix develop .#ci-checks -c test/quick.sh hygiene
 
+  # Pull requests that touch only docs, Markdown or workflows skip the unit
+  # suites and the package build: nothing they change runs there. Pushes to
+  # main and manual runs always run everything.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "${{ github.event_name }}" != pull_request ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          changed=$(git diff --name-only "$(git merge-base "$BASE" "$HEAD_SHA")" "$HEAD_SHA")
+          printf '%s\n' "$changed"
+          code=$(printf '%s\n' "$changed" | grep -Ev \
+            '(\.md$|^docs/|^robot-docs/|^site/|^\.github/workflows/mirror-tangled\.yml$|^LICENSE$)' \
+            | grep -c . || true)
+          if [ "$code" -gt 0 ]; then echo "code=true"; else echo "code=false"; fi >> "$GITHUB_OUTPUT"
+
+  # The unit suites, split so the slow ones run side by side instead of one
+  # after another on a single runner.
   tests:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        group:
+          - name: gleam
+            suites: gleam
+          - name: packages
+            suites: packages
+          - name: harness
+            suites: harness
+          - name: rest
+            suites: rust go lint-rules apigen contracts photon web web-check
+            compliance: true
+    name: tests (${{ matrix.group.name }})
     env:
       TMPDIR: /dev/shm
       ALBEDO_TEST_TMP: /dev/shm/albedo-tests
@@ -88,17 +133,34 @@ jobs:
       - uses: DeterminateSystems/magic-nix-cache-action@main
         with:
           use-flakehub: false
+      - name: restore Gleam builds
+        # Gleam rebuilds only what changed, so last run's build output saves
+        # most of the compile time. Each run saves its own copy.
+        if: matrix.group.name == 'gleam' || matrix.group.name == 'packages'
+        uses: actions/cache@v4
+        with:
+          path: |
+            build
+            apps/albedo/build
+            packages/*/build
+            extensions/*/build
+          key: gleam-${{ matrix.group.name }}-${{ runner.os }}-${{ hashFiles('**/manifest.toml', 'flake.lock') }}-${{ github.sha }}
+          restore-keys: |
+            gleam-${{ matrix.group.name }}-${{ runner.os }}-${{ hashFiles('**/manifest.toml', 'flake.lock') }}-
       - name: let Chrome sandbox itself
         # Ubuntu 24.04 runners forbid unprivileged user namespaces through
         # AppArmor, so Chrome's sandbox dies before CDP comes up and every
         # browser test fails. Tangled's runners allow them.
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: compliance checks
+        if: matrix.group.compliance
         run: nix develop .#ci-tests -c test/quick.sh compliance
-      - name: unit suites
-        run: nix develop .#ci-tests -c ./test.sh --full units
+      - name: unit suites (${{ matrix.group.suites }})
+        run: nix develop .#ci-tests -c ./test.sh ${{ matrix.group.suites }}
 
   package-linux:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
