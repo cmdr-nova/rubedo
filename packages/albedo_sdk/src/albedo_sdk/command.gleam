@@ -719,7 +719,20 @@ pub fn context_block(commands: List(Command(context))) -> String {
     list.partition(commands, fn(command) {
       option.is_some(command.skill_activation)
     })
-  let rows = list.map(others, format_command_row(_, methods))
+  // Rubedo: the model cannot run a user-only command, so it gets only the
+  // names (to suggest one to the user); commands.catalog() still describes
+  // every command in full.
+  let #(callable, user_only) =
+    list.partition(others, fn(command) { command.model_callable })
+  let rows = list.map(callable, format_command_row(_, methods))
+  let rows = case user_only {
+    [] -> rows
+    _ ->
+      list.append(rows, [
+        "  user only, so ask the user to run one between turns (commands.catalog() describes each): "
+        <> string.join(list.map(user_only, usage), ", "),
+      ])
+  }
   // The skills context describes each skill; naming its method is enough.
   let rows = case skills {
     [] -> rows
@@ -750,11 +763,12 @@ fn format_command_row(
   command: Command(context),
   methods: Dict(String, String),
 ) -> String {
-  let availability = case command.model_callable {
-    True -> " (method: " <> method_for(methods, command) <> ")"
-    False -> " (user only)"
-  }
-  "  " <> usage(command) <> availability <> ": " <> command.description
+  "  "
+  <> usage(command)
+  <> " (method: "
+  <> method_for(methods, command)
+  <> "): "
+  <> command.description
 }
 
 /// Answer one `commands.*` kernel route call over one materialized command
