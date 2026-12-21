@@ -14,6 +14,7 @@ import gleam/erlang/process
 import gleam/json
 import gleam/option.{None, Some}
 import gleam/result
+import gleam/string
 import gleeunit/should
 import qcheck
 
@@ -256,4 +257,26 @@ pub fn bind_forwards_invocation_invalidate_and_state_test() -> Nil {
   assert value == json.string("ok")
   assert process.receive(invalidated, 0)
     == Ok(#(["/sessions/s1"], ["s1"], False))
+}
+
+pub fn context_block_names_user_only_commands_without_describing_them_test() -> Nil {
+  let block =
+    command.context_block([
+      demo(),
+      Command(
+        "/secret-knob",
+        "A long description the model never needs",
+        [Argument("level", "how far", True, [])],
+        False,
+        False,
+        False,
+        None,
+        fn(_, _, _) { Ok(Data(json.string(""))) },
+      ),
+    ])
+  assert string.contains(block, "  /demo [arguments] (method: demo): Demo")
+  assert string.contains(block, "user only")
+  assert string.contains(block, "/secret-knob <level>")
+  assert !string.contains(block, "A long description the model never needs")
+  assert !string.contains(block, "(user only)")
 }

@@ -16,6 +16,10 @@ How Rubedo differs from upstream:
   paging, media limits and shell output (about 6,000 characters together) no
   longer ride in every prompt. The prompt names them, and `mcp.guide(topic)` or
   `cells.guide(topic)` in the kernel returns each text whole.
+- **User-only commands are listed by name.** The model cannot run `/reload`,
+  `/compact`, `/fast` and the other user-only commands, so its session-commands
+  block names them on one line (so it can still suggest one) instead of
+  describing each. `commands.catalog()` still describes every command in full.
 - **Mac builds skip the Linux renderers.** On macOS, the Nix package leaves out
   the static `albedo-render` builds for remote Linux hosts, which need a cross
   gcc and rustc that no binary cache carries. To render on a remote Linux host
