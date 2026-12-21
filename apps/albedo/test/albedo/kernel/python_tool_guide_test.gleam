@@ -7,7 +7,7 @@ import albedo/kernel/python_tool
 import gleam/list
 import gleam/string
 
-pub fn guides_stay_out_of_the_prompt_test() {
+pub fn guides_stay_out_of_the_prompt_test() -> Nil {
   assert string.contains(python_tool.instructions, "cells.guide(topic)")
   [
     #("cells", python_tool.cells_guide),
