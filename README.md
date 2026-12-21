@@ -1,3 +1,30 @@
+# Rubedo
+
+Rubedo is a fork of [Albedo](https://tangled.org/okami.mom/albedo) by okami.mom,
+tuned to run a persistent companion persona (Shana) instead of a coding agent.
+Everything below the line is upstream's README and still describes how Albedo
+works, except where the differences here say otherwise. Rubedo stays under
+Albedo's AGPL-3.0 license; see [LICENSE](LICENSE) and [AUTHORS.md](AUTHORS.md).
+
+- Home: [github.com/cmdr-nova/rubedo](https://github.com/cmdr-nova/rubedo),
+  mirrored to [tangled.org/valerie.bsky.mkultra.monster/rubedo](https://tangled.org/valerie.bsky.mkultra.monster/rubedo).
+  Open issues on GitHub.
+- Upstream changes come in from `okami.mom/albedo` through an `upstream` remote.
+
+## How Rubedo differs from Albedo
+
+| Change | Where | Why |
+| --- | --- | --- |
+| A persona's main prompt replaces the built-in "You are a coding agent... Run tests" line instead of sitting under it | `apps/albedo/src/albedo/runtime/preparation.gleam` | A companion persona should be the first thing the model reads |
+| macOS builds skip the static Linux renderers (`albedo-render-remote` is empty there) | `nix/packages/default.nix` | They need a cross gcc and rustc that no binary cache has, about an hour of compiling. Set `ALBEDO_RENDER_REMOTE` to a directory with `linux-<arch>/albedo-render` to render on a remote Linux host |
+| GitHub Actions: Tangled mirror, plus hygiene, unit suites and package build | `.github/workflows/` | GitHub is the main home; the `.tangled/workflows` pipelines are upstream's |
+
+Install from this fork with
+`nix profile install --accept-flake-config git+https://github.com/cmdr-nova/rubedo`
+(or a local checkout path).
+
+---
+
 # Overview (pre-alpha)
 
 ![albedo in a terminal](docs/screenshot.png)
