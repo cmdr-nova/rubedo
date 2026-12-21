@@ -1,0 +1,118 @@
+# Opens (or refreshes) a pull request that brings okami.mom's new Albedo
+# commits into Rubedo, once a week or on demand. The upstream-sync branch is
+# main with upstream merged in, so CI tests Rubedo's patches on top of the new
+# upstream code. When the merge conflicts, the branch holds upstream as it is
+# and the pull request shows the conflicts to resolve by hand.
+#
+# Needs Settings -> Actions -> General -> "Allow GitHub Actions to create and
+# approve pull requests". A pull request opened with the workflow token does
+# not start CI by itself, so this workflow dispatches ci.yml on the branch.
+# Optional UPSTREAM_REMOTE variable overrides the upstream URL.
+name: upstream sync
+
+on:
+  schedule:
+    - cron: '17 9 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      UPSTREAM:
+        ${{ vars.UPSTREAM_REMOTE || 'https://tangled.org/okami.mom/albedo' }}
+      BRANCH: upstream-sync
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Fetch upstream
+        id: fetch
+        run: |
+          for attempt in 1 2 3; do
+            git fetch --no-tags "$UPSTREAM" main && break
+            [ "$attempt" = 3 ] && exit 1
+            sleep $((attempt * 20))
+          done
+          upstream=$(git rev-parse FETCH_HEAD)
+          new=$(git rev-list --count HEAD..FETCH_HEAD)
+          echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+          echo "$new new upstream commit(s), upstream main at $upstream"
+      - name: Build the sync branch
+        id: merge
+        if: steps.fetch.outputs.new != '0'
+        env:
+          UPSTREAM_SHA: ${{ steps.fetch.outputs.upstream }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898+github-actions[bot]@users.noreply.github.com'
+          # Leave the branch alone once someone has added their own commits
+          # to it (a conflict resolution, say): a forced refresh would lose them.
+          if git fetch --no-tags origin "refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" 2> /dev/null; then
+            own=$(git rev-list --no-commit-header --format='%ce' "origin/$BRANCH" ^HEAD ^"$UPSTREAM_SHA" \
+              | grep -vc 'github-actions\[bot\]' || true)
+            if [ "$own" -gt 0 ]; then
+              echo "$BRANCH has $own commit(s) of someone's own; not refreshing it"
+              echo "kept=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "kept=false" >> "$GITHUB_OUTPUT"
+          git switch -C "$BRANCH"
+          if git merge --no-edit -m "Merge upstream Albedo ${UPSTREAM_SHA:0:7}" "$UPSTREAM_SHA"; then
+            echo "conflicts=false" >> "$GITHUB_OUTPUT"
+          else
+            git merge --abort
+            git reset --hard "$UPSTREAM_SHA"
+            echo "conflicts=true" >> "$GITHUB_OUTPUT"
+          fi
+          git push --force origin "HEAD:refs/heads/$BRANCH"
+      - name: Open or update the pull request
+        if: steps.fetch.outputs.new != '0' && steps.merge.outputs.kept != 'true'
+        env:
+          NEW: ${{ steps.fetch.outputs.new }}
+          UPSTREAM_SHA: ${{ steps.fetch.outputs.upstream }}
+          CONFLICTS: ${{ steps.merge.outputs.conflicts }}
+          REPO: ${{ github.repository }}
+        run: |
+          {
+            echo "Brings $NEW new commit(s) from upstream Albedo ($UPSTREAM, main at \`${UPSTREAM_SHA:0:7}\`) into Rubedo."
+            echo
+            if [ "$CONFLICTS" = true ]; then
+              echo "The merge with main **conflicts**: this branch holds upstream as it is, so resolve the conflicts here before merging."
+            else
+              echo "The branch is main with upstream merged in, so CI tests Rubedo's changes on top of the new upstream code."
+            fi
+            echo
+            echo "Upstream commits:"
+            echo
+            git log --no-merges --format='- %h %s' "origin/main..$UPSTREAM_SHA" | head -100
+            echo
+            echo "Check the README's \"How Rubedo differs\" list still holds before merging."
+          } > body.md
+          number=$(gh api "repos/$REPO/pulls?head=${REPO%%/*}:$BRANCH&state=open" --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh api -X PATCH "repos/$REPO/pulls/$number" -F body=@body.md > /dev/null
+            echo "Updated pull request #$number"
+          else
+            gh api "repos/$REPO/pulls" -f title="Sync upstream Albedo (${UPSTREAM_SHA:0:7})" \
+              -f head="$BRANCH" -f base=main -F body=@body.md --jq '"Opened pull request #\(.number)"'
+          fi
+      - name: Run CI on the branch
+        if:
+          steps.merge.outputs.kept == 'false' && steps.merge.outputs.conflicts
+          == 'false'
+        run: gh workflow run ci.yml --ref "$BRANCH"

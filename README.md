@@ -20,6 +20,12 @@ How Rubedo differs from upstream:
   `/compact`, `/fast` and the other user-only commands, so its session-commands
   block names them on one line (so it can still suggest one) instead of
   describing each. `commands.catalog()` still describes every command in full.
+- **Upstream arrives as a weekly pull request.** Every Monday,
+  `.github/workflows/upstream-sync.yml` merges okami.mom's new Albedo commits
+  into a copy of main on the `upstream-sync` branch, opens or refreshes a pull
+  request for it and runs CI there. A conflicting merge shows up in the pull
+  request to be resolved by hand, and a branch someone has added commits to is
+  never overwritten.
 - **Mac builds skip the Linux renderers.** On macOS, the Nix package leaves out
   the static `albedo-render` builds for remote Linux hosts, which need a cross
   gcc and rustc that no binary cache carries. To render on a remote Linux host
