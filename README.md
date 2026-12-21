@@ -1,3 +1,36 @@
+# Rubedo
+
+Rubedo is a fork of [Albedo](https://tangled.org/okami.mom/albedo) kept for
+Shana, a long-term companion persona, rather than for coding. In alchemy, rubedo
+is the red stage that comes after albedo. Everything below this section is
+upstream's README and describes Albedo as its authors wrote it.
+
+How Rubedo differs from upstream:
+
+- **A persona's prompt leads.** When a session has an explicit main prompt, such
+  as a persona's, the system prompt starts with that text. Upstream always puts
+  its coding-agent line first and the persona under it. See
+  [prompt context](robot-docs/context.md).
+- **Mac builds skip the Linux renderers.** On macOS, the Nix package leaves out
+  the static `albedo-render` builds for remote Linux hosts, which need a cross
+  gcc and rustc that no binary cache carries. To render on a remote Linux host
+  from a Mac, point `ALBEDO_RENDER_REMOTE` at a directory holding
+  `linux-<arch>/albedo-render`. Linux builds are unchanged.
+- **Mirroring.**
+  [github.com/cmdr-nova/rubedo](https://github.com/cmdr-nova/rubedo) is the main
+  repository. A GitHub Action mirrors `main` to
+  [tangled.org/valerie.bsky.mkultra.monster/rubedo](https://tangled.org/valerie.bsky.mkultra.monster/rubedo).
+  Changes from upstream come in through an `upstream` remote.
+
+Install Rubedo from a checkout:
+
+```sh
+git clone git@github.com:cmdr-nova/rubedo.git
+nix profile install --accept-flake-config "git+file://$PWD/rubedo"
+```
+
+Rubedo stays under upstream's license; see [License](#license).
+
 # Overview (pre-alpha)
 
 ![albedo in a terminal](docs/screenshot.png)
