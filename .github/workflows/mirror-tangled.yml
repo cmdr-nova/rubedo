@@ -1,4 +1,4 @@
-# Mirrors main to Val's Tangled fork after every push.
+# Mirrors main to Val's Tangled repo after every push.
 # Needs the TANGLED_MIRROR_KEY secret: a private SSH key whose public half is
 # listed under tangled.org -> Settings -> Keys. Optional TANGLED_REMOTE variable
 # overrides the destination.
@@ -26,7 +26,7 @@ jobs:
       - name: Push main to Tangled
         env:
           KEY: ${{ secrets.TANGLED_MIRROR_KEY }}
-          REMOTE: ${{ vars.TANGLED_REMOTE || 'git@tangled.org:valerie.bsky.mkultra.monster/albedo' }}
+          REMOTE: ${{ vars.TANGLED_REMOTE || 'git@tangled.org:valerie.bsky.mkultra.monster/rubedo' }}
         run: |
           set -euo pipefail
           if [ -z "$KEY" ]; then
