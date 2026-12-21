@@ -405,6 +405,53 @@ class CellsRuntime:
     cell_traceback: Callable[[BaseException], str]
 
 
+# Rubedo: the parts of the python tool's text that only some turns need. The
+# prompt names them (albedo/kernel/python_tool.gleam instructions), and
+# cells.guide(topic) returns each: word for word the matching *_guide constant
+# there, which test/harness/cells/cells_guide_test.py checks.
+GUIDES: dict[str, str] = {
+    "cells": (
+        "cells.read/info/trace and cells.run (saved-source repair) are async; "
+        "output.read and output.list are synchronous, and awaiting them also "
+        "works. cells.last_id is the id of the copy the latest cells.run saved, "
+        "even when that run raised, and await cells.list(limit=20) lists this "
+        "session's cells newest first with their status and first line, even "
+        "after their output has rolled out. output.read(id, offset=0, "
+        "limit=4000) reads a page of a cell's or job's retained output (at most "
+        "65536 bytes); offset and limit may be positional. Pass the returned "
+        "string's next_offset as offset for the next page. An unchanged offset "
+        "means there are no more bytes to read yet. output.list() names every "
+        "retained channel, which is also how to find earlier cells: cells, "
+        "background jobs, and 'native' for bytes written to fd 1/2 while no cell "
+        "was running. Failed cells are retained: await cells.read(id) for "
+        "bounded source, await cells.info(id) for its status (ok, error, "
+        "interrupted, started, saved) without source, await cells.trace(id) for "
+        "recorded activity and file changes (traces can omit effects)."
+    ),
+    "media": (
+        "show_media(source, *sources) is the default way to return PNG, JPEG, or "
+        "WebP images and audio or video clips (WAV, MP3, AAC, FLAC, Ogg, MP4, "
+        "WebM; a clip type the model does not read raises) as bytes or file "
+        "paths with this cell's result; show_image is the same function. "
+        "show_media(video, fps=N) asks the model to sample this call's videos at "
+        "N frames a second, where the model takes a rate; elsewhere, and for a "
+        "picture or audio, fps raises. At most 4 attach per cell: images 5 MiB "
+        "together, clips up to 20 MiB each and 40 MiB together. Overflow that "
+        "fits an empty cell is saved, and the returned Text names each path: use "
+        "show_media(path) in another cell. A single image over 5 MiB raises; "
+        "downscale or crop it."
+    ),
+    "shell": (
+        "await output.read_shell(command_id, offset=0, limit=4000) reads "
+        "retained output from a human's ! shell command in this session without "
+        "executing anything. It returns {text, next_offset}; follow next_offset "
+        "until null. Offsets are sanitized UTF-8 bytes; limit is 4–65536, pages "
+        "never split a codepoint, and capture retains at most 16 MiB. This "
+        "differs from output.read for kernel cells/jobs."
+    ),
+}
+
+
 class Cells:
     """Immutable saved source. Repairs never automatically repeat side effects."""
 
@@ -412,6 +459,19 @@ class Cells:
 
     def __init__(self, runtime: CellsRuntime) -> None:
         self._runtime = runtime
+
+    def guide(self, topic: str | None = None) -> str:
+        """The python tool's longer docs, which the prompt leaves out until
+        they are needed: 'cells', 'media' or 'shell'. With no topic, the
+        topics."""
+        if topic is None:
+            return "cells.guide(topic) topics: " + ", ".join(GUIDES)
+        try:
+            return GUIDES[topic]
+        except KeyError:
+            raise ValueError(
+                f"no cells guide named {topic!r}; topics: {', '.join(GUIDES)}"
+            ) from None
 
     async def _check_draft(
         self, id: str, pairs: Sequence[tuple[str, str]]
