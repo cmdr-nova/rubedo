@@ -21,6 +21,11 @@ How Rubedo differs from upstream:
   repository. A GitHub Action mirrors `main` to
   [tangled.org/valerie.bsky.mkultra.monster/rubedo](https://tangled.org/valerie.bsky.mkultra.monster/rubedo).
   Changes from upstream come in through an `upstream` remote.
+- **GitHub workflows.** `.github/workflows/` holds Rubedo's own CI (hygiene,
+  unit suites and the package build) and the Tangled mirror. The
+  `.tangled/workflows` pipelines are upstream's.
+
+Each change to how Rubedo behaves gets listed here.
 
 Install Rubedo from a checkout:
 
