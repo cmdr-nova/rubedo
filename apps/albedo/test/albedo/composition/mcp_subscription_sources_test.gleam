@@ -552,6 +552,9 @@ pub fn editor_subscriptions_join_only_a_session_with_editor_servers_test() -> Ni
       assert list.contains(routes, name)
     },
   )
+  // Rubedo: the prompt carries the guide pointer, and the three texts only
+  // through mcp.guide(topic) in the kernel.
+  assert string.contains(managed.instructions, mcp.guide_instructions)
   list.each(
     [
       mcp.event_instructions,
@@ -559,7 +562,7 @@ pub fn editor_subscriptions_join_only_a_session_with_editor_servers_test() -> Ni
       mcp.resource_instructions,
     ],
     fn(text) {
-      assert string.contains(managed.instructions, text)
+      assert !string.contains(managed.instructions, text)
     },
   )
   assert managed.shared_python_modules == ["mcp"]
