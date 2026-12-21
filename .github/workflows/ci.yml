@@ -1,0 +1,98 @@
+# GitHub port of the upstream Tangled pipelines (.tangled/workflows): hygiene
+# (checks.yml), compliance + unit suites (tests.yml) and the Linux package
+# build (nix.yml). The end-to-end, perf, docs and release pipelines stay
+# Tangled-only. A macOS build of the package runs on demand, since macOS
+# minutes cost 10x on a private repo.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: Also build the package on macOS (Apple silicon)
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  NIX_CONFIG: |
+    experimental-features = nix-command flakes
+    accept-flake-config = true
+    extra-substituters = https://albedo.cachix.org?priority=30 https://tg.cachix.org?priority=30
+    extra-trusted-public-keys = albedo.cachix.org-1:IS9j0mxv++EvWfedcgFRTQFBUBL+H/ahWy0LzK67qJ0= tg.cachix.org-1:e2ux5xNOJcVN2s4iA0+Q1Ptc50scVTx63EDRr8S6B+Q=
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: check commit messages
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git config user.name >/dev/null || git config user.name "github-ci[bot]"
+          git config user.email >/dev/null || git config user.email "github-ci[bot]@users.noreply.github.com"
+          head_sha="$(git rev-parse HEAD)"
+          if [ -n "${BASE:-}" ] && git cat-file -e "${BASE}^{commit}" 2>/dev/null \
+            && base_sha=$(git merge-base "$BASE" "$head_sha") \
+            && [ "$base_sha" != "$head_sha" ]; then
+            nix shell --inputs-from . nixpkgs#cocogitto -c cog check "${base_sha}..${head_sha}"
+          else
+            git log -1 --format=%B "$head_sha" | nix shell --inputs-from . nixpkgs#cocogitto -c cog verify --file -
+          fi
+      - name: hygiene checks
+        run: nix develop .#ci-checks -c test/quick.sh hygiene
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      TMPDIR: /dev/shm
+      ALBEDO_TEST_TMP: /dev/shm/albedo-tests
+      GOFLAGS: -count=1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: compliance checks
+        run: nix develop .#ci-tests -c test/quick.sh compliance
+      - name: unit suites
+        run: nix develop .#ci-tests -c ./test.sh --full units
+
+  package-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: build albedo
+        run: nix build -L --print-out-paths .#albedo
+
+  package-macos:
+    if: github.event_name == 'workflow_dispatch' && inputs.macos
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: build albedo
+        run: nix build -L --print-out-paths .#albedo
