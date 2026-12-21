@@ -26,7 +26,9 @@ jobs:
       - name: Push main to Tangled
         env:
           KEY: ${{ secrets.TANGLED_MIRROR_KEY }}
-          REMOTE: ${{ vars.TANGLED_REMOTE || 'git@tangled.org:valerie.bsky.mkultra.monster/rubedo' }}
+          REMOTE:
+            ${{ vars.TANGLED_REMOTE ||
+            'git@tangled.org:valerie.bsky.mkultra.monster/rubedo' }}
         run: |
           set -euo pipefail
           if [ -z "$KEY" ]; then
