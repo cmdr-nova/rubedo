@@ -185,8 +185,11 @@ def test_text_outside_ascii_still_crosses() -> None:
 def test_a_frame_nested_past_the_reader_is_refused_as_invalid() -> None:
     """A host reply holding deeply nested data is valid JSON the daemon
     writes, but Python's reader recurses on it. Its RecursionError would
-    escape the session, which handles only the errors of a bad stream."""
-    depth = 100_000
+    escape the session, which handles only the errors of a bad stream.
+    The depth stays under MAX_FRAME but past what any thread stack holds:
+    Python 3.15 bounds the reader by the C stack, so a big stack (as on
+    GitHub's runners) parses 100,000 levels without a RecursionError."""
+    depth = 3_000_000
     data = b'{"seq":1,"ack":0,"frame":{"type":"reply","id":"r","value":'
     data += b'{"ok":true,"value":' + b"[" * depth + b"]" * depth + b"}}}"
     stream = io.BytesIO(struct.pack(">I", len(data)) + data)

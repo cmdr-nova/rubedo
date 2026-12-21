@@ -65,7 +65,7 @@ jobs:
 
   tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
     env:
       TMPDIR: /dev/shm
       ALBEDO_TEST_TMP: /dev/shm/albedo-tests
@@ -88,6 +88,11 @@ jobs:
       - uses: DeterminateSystems/magic-nix-cache-action@main
         with:
           use-flakehub: false
+      - name: let Chrome sandbox itself
+        # Ubuntu 24.04 runners forbid unprivileged user namespaces through
+        # AppArmor, so Chrome's sandbox dies before CDP comes up and every
+        # browser test fails. Tangled's runners allow them.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: compliance checks
         run: nix develop .#ci-tests -c test/quick.sh compliance
       - name: unit suites
