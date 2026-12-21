@@ -26,6 +26,11 @@ How Rubedo differs from upstream:
   request for it and runs CI there. A conflicting merge shows up in the pull
   request to be resolved by hand, and a branch someone has added commits to is
   never overwritten.
+- **Chat-only models.** A `model-facts.json` entry with
+  `"chat": {"tools": false}` sends its model only the persona, memory notes and
+  conversation, with no tool definitions or tool instructions, for small local
+  models on a CPU. See
+  [chat-only models](robot-docs/model-facts.md#chat-only-models).
 - **Mac builds skip the Linux renderers.** On macOS, the Nix package leaves out
   the static `albedo-render` builds for remote Linux hosts, which need a cross
   gcc and rustc that no binary cache carries. To render on a remote Linux host

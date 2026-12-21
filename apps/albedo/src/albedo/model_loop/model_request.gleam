@@ -468,7 +468,7 @@ pub fn separate_summary(
       Some(types.Medium),
       prepared,
       images,
-      Prompt(instructions, 0, []),
+      Prompt(instructions, 0, [], True),
       rendered,
       history,
     )

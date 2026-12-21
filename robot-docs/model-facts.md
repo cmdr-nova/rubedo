@@ -15,6 +15,9 @@ host, and model, and carries one or more sections:
   read by
   [`media_facts`](../packages/albedo_sdk/src/albedo_sdk/media_facts.gleam). See
   [copies a model takes in](media.md#copies-a-model-takes-in).
+- `chat` (Rubedo) holds `tools`, read by
+  [`chat_mode`](../packages/albedo_sdk/src/albedo_sdk/chat_mode.gleam). See
+  [chat-only models](#chat-only-models).
 
 [`model_facts`](../packages/albedo_sdk/src/albedo_sdk/model_facts.gleam) owns
 the layers, the merge, matching, and the remote copy. Each section's module owns
@@ -140,3 +143,27 @@ may set it too, mid-turn, with the same parsing and bounds.
 - [Audio and video input](media.md)
 - [Models](models.md)
 - [Change guidance](contributing.md)
+
+## Chat-only models
+
+An entry whose `chat` section says `"tools": false` makes its model chat-only.
+Rubedo added this for small local models that cannot drive the python tool and
+read every prompt token on a CPU, such as a public companion persona served by
+Ollama. A request to a matched model carries the session's persona main prompt
+(or the base instructions without a persona), its memory notes and the
+conversation. It leaves out the tool definitions, the tool and binding
+instructions and the extension context, and it does not keep a pinned prompt.
+The session itself is unchanged: switching it to another model brings the tools
+back on the next request.
+
+The request path knows the endpoint and the model but not the extension that
+serves them, so a `chat` entry matches on `host` and `model` only. An entry that
+names an `extension` never matches.
+
+```json
+{
+  "id": "shana-public-chat",
+  "match": { "model": "shana-public" },
+  "chat": { "tools": false }
+}
+```
