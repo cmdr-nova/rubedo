@@ -19,6 +19,7 @@ permissions:
 jobs:
   mirror:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,18 +38,15 @@ jobs:
           printf '%s\n' "$KEY" > ~/.ssh/tangled
           chmod 600 ~/.ssh/tangled
           host="${REMOTE#*@}"; host="${host%%:*}"
-          # Tangled can be slow to answer; keyscan's default 5 s timeout
-          # gave up before a push even started.
-          for try in 1 2 3 4; do
-            if ssh-keyscan -T 30 -t ed25519,rsa "$host" >> ~/.ssh/known_hosts 2>/dev/null \
-              && [ -s ~/.ssh/known_hosts ]; then
-              break
-            fi
-            echo "keyscan of $host failed (try $try), retrying"
-            sleep $((try * 15))
-          done
-          [ -s ~/.ssh/known_hosts ] || { echo "::error::no host key for $host"; exit 1; }
-          export GIT_SSH_COMMAND="ssh -i ~/.ssh/tangled -o IdentitiesOnly=yes -o ConnectTimeout=60"
+          # Pinned host key: keyscan from GitHub's runners sometimes gets
+          # nothing back, and the runner's existing known_hosts hid that.
+          # Tangled serves only ed25519. Update this line if Tangled rotates it.
+          if [ "$host" = tangled.org ]; then
+            echo "tangled.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII2UShEm/FFPmYZUizaPnIqOJuynoCQpcLhl5PPHd02n" >> ~/.ssh/known_hosts
+          else
+            ssh-keyscan -T 30 -t ed25519 "$host" >> ~/.ssh/known_hosts
+          fi
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/tangled -o IdentitiesOnly=yes -o ConnectTimeout=60 -o StrictHostKeyChecking=yes"
           # No --force: if Tangled has commits GitHub lacks, fail loudly instead
           # of overwriting them.
           for try in 1 2 3; do
