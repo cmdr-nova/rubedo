@@ -1820,10 +1820,11 @@ fn request_prompt(state: Loop) -> Prompt {
 /// Rubedo: the chat-only prompt when `model-facts.json` marks this model as
 /// one that takes no tools (`chat_mode`), else `prompt`.
 fn chat_or(state: Loop, prompt: Prompt) -> Prompt {
-  case chat_mode.tools_off(state.upstream.endpoint, state.model) {
-    True -> provider_request.chat_prompt(state.prepared)
-    False -> prompt
-  }
+  use <- bool.lazy_guard(
+    when: chat_mode.tools_off(state.upstream.endpoint, state.model),
+    return: fn() { provider_request.chat_prompt(state.prepared) },
+  )
+  prompt
 }
 
 /// The request this loop state implies for one prepared history: its model,
