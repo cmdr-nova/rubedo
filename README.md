@@ -16,6 +16,12 @@ How Rubedo differs from upstream:
   paging, media limits and shell output (about 6,000 characters together) no
   longer ride in every prompt. The prompt names them, and `mcp.guide(topic)` or
   `cells.guide(topic)` in the kernel returns each text whole.
+- **Upstream arrives as a weekly pull request.** Every Monday,
+  `.github/workflows/upstream-sync.yml` merges okami.mom's new Albedo commits
+  into a copy of main on the `upstream-sync` branch, opens or refreshes a pull
+  request for it and runs CI there. A conflicting merge shows up in the pull
+  request to be resolved by hand, and a branch someone has added commits to is
+  never overwritten.
 - **Mac builds skip the Linux renderers.** On macOS, the Nix package leaves out
   the static `albedo-render` builds for remote Linux hosts, which need a cross
   gcc and rustc that no binary cache carries. To render on a remote Linux host
