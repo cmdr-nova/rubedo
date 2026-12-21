@@ -16,6 +16,11 @@ How Rubedo differs from upstream:
   gcc and rustc that no binary cache carries. To render on a remote Linux host
   from a Mac, point `ALBEDO_RENDER_REMOTE` at a directory holding
   `linux-<arch>/albedo-render`. Linux builds are unchanged.
+- **`rubedo` commands.** The package installs `rubedo`, `rubedo-tui`,
+  `rubedo-web`, `rubedo-acp` and `rubedo-server` beside the `albedo` ones. Both
+  names run the same programs, so `rubedo --persona shana` and
+  `albedo --persona shana` do the same thing. The config directory
+  (`~/.albedo`) and the `ALBEDO_*` environment variables keep upstream's names.
 - **Mirroring.**
   [github.com/cmdr-nova/rubedo](https://github.com/cmdr-nova/rubedo) is the main
   repository. A GitHub Action mirrors `main` to
