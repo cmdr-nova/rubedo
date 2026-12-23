@@ -15,11 +15,15 @@ type PromptOptions struct {
 	Prompt, SessionID, Workspace, Model, Persona string
 	Timeout                                      time.Duration
 	ContextWindow                                int64 // tokens the session compacts against; zero keeps its window
+	Ephemeral                                    bool  // delete only the newly created session after this invocation
 }
 type PromptResult struct{ SessionID, Answer string }
 
 // RunPrompt waits for the reply to this invocation's turn. Zero timeout is unlimited.
-func (s *Service) RunPrompt(ctx context.Context, options PromptOptions) (PromptResult, error) {
+func (s *Service) RunPrompt(ctx context.Context, options PromptOptions) (result PromptResult, failure error) {
+	if options.Ephemeral && options.SessionID != "" {
+		return PromptResult{}, errors.New("--ephemeral applies only when creating a new session")
+	}
 	if options.SessionID != "" && options.Persona != "" {
 		return PromptResult{}, errors.New("--persona applies only when creating a new session")
 	}
@@ -41,12 +45,32 @@ func (s *Service) RunPrompt(ctx context.Context, options PromptOptions) (PromptR
 		return PromptResult{}, err
 	}
 
+	if options.Ephemeral {
+		defer func() {
+			if err := cleanupPromptSession(ctx, conn, sessionID); err != nil {
+				failure = errors.Join(failure, err)
+			}
+		}()
+	}
+
 	client := daemon.NewChatClient(conn, sessionID)
 	answer, err := awaitReply(ctx, client, options.Prompt)
 	if err != nil {
 		return PromptResult{}, wrapPromptError(ctx, err, options.Timeout, sessionID)
 	}
 	return PromptResult{SessionID: sessionID, Answer: answer}, nil
+}
+
+// The daemon owns deletion. Use the exact ID from the successful creation,
+// not a session-list diff, and never delete a subtree or an existing session.
+// Cancellation of this invocation must not cancel its cleanup request.
+func cleanupPromptSession(ctx context.Context, conn *daemon.Connection, id string) error {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	if err := deleteSession(cleanupCtx, conn, id); err != nil {
+		return fmt.Errorf("ephemeral cleanup unconfirmed for session %s: %w", id, err)
+	}
+	return nil
 }
 
 func resolvePromptModel(ctx context.Context, conn *daemon.Connection, model string) (modelChoice, error) {
