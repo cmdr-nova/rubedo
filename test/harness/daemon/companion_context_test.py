@@ -1,6 +1,9 @@
 """Provider history and approved memories must not cross trust boundaries."""
 
 import ast
+import hmac
+import json
+import os
 import sqlite3
 from contextlib import closing
 from datetime import date
@@ -11,6 +14,7 @@ import federated_activity
 import pytest
 from companion_context import (
     ApprovedSummary,
+    AvatarRequestVerifier,
     ContextScope,
     active_guest_friends,
     approve,
@@ -19,6 +23,7 @@ from companion_context import (
     owner_scope,
     private_activity,
     private_summaries,
+    read_peer_snapshot,
     scoped_owner_paths,
 )
 from federated_activity import Friend
@@ -231,3 +236,41 @@ def test_deployed_companion_helpers_support_python_312() -> None:
     for module in (companion_context, federated_activity):
         source = Path(module.__file__).read_text()
         ast.parse(source, feature_version=(3, 12))
+
+
+def test_avatar_request_authentication_and_replay() -> None:
+    key = b"k" * 32
+    verifier = AvatarRequestVerifier(key)
+    body = b'{"sender":"owner","channel":"im"}'
+    nonce = "a" * 32
+    timestamp = "1000"
+    signed = (
+        b"rubedo-owner-grid-v1\n"
+        + timestamp.encode()
+        + b"\n"
+        + nonce.encode()
+        + b"\n"
+        + body
+    )
+    signature = hmac.digest(key, signed, "sha256").hex()
+    assert not verifier.verify(body + b" ", timestamp, nonce, signature, now=1000)
+    assert not verifier.verify(body, timestamp, nonce, "0" * 64, now=1000)
+    assert not verifier.verify(body, timestamp, nonce, signature, now=1031)
+    assert verifier.verify(body, timestamp, nonce, signature, now=1000)
+    assert not verifier.verify(body, timestamp, nonce, signature, now=1001)
+
+
+def test_peer_snapshot_is_bounded_and_fresh(tmp_path: Path) -> None:
+    file = tmp_path / "snapshot"
+    file.write_text(json.dumps({"issued": 1000, "context": "Only metadata"}))
+    file.chmod(0o640)
+    assert (
+        read_peer_snapshot(file, now=1090, trusted_uid=os.geteuid()) == "Only metadata"
+    )
+    assert not read_peer_snapshot(file, now=1091, trusted_uid=os.geteuid())
+    assert not read_peer_snapshot(file, now=999, trusted_uid=os.geteuid())
+    file.chmod(0o666)
+    assert not read_peer_snapshot(file, now=1000, trusted_uid=os.geteuid())
+    link = tmp_path / "link"
+    link.symlink_to(file)
+    assert not read_peer_snapshot(link, now=1000, trusted_uid=os.geteuid())

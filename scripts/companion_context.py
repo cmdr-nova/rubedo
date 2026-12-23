@@ -1,6 +1,7 @@
 """Trusted caller boundary for companion history and owner-approved summaries."""
 
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -12,6 +13,7 @@ from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from pathlib import Path
+from threading import Lock
 from typing import Literal
 
 from federated_activity import Friend, project, render
@@ -305,6 +307,77 @@ def owner_prompt(
         return ""
     # No raw guest or peer transcript enters this prompt.
     return "\n".join(part for part in (facts, *summaries) if part)
+
+
+class AvatarRequestVerifier:
+    """Authenticate the trusted local avatar adapter; never trust a supplied UUID."""
+
+    def __init__(self, key: bytes) -> None:
+        if len(key) != 32:
+            raise ValueError("invalid avatar authentication key")
+        self._key = key
+        self._seen: dict[str, int] = {}
+        self._lock = Lock()
+
+    def verify(
+        self, body: bytes, timestamp: str, nonce: str, signature: str, *, now: int
+    ) -> bool:
+        """Validate the exact body, clock window and unique nonce before owner use."""
+        if (
+            len(body) > 131_072
+            or not re.fullmatch(r"[0-9]{1,12}", timestamp)
+            or not re.fullmatch(r"[0-9a-f]{32}", nonce)
+            or not re.fullmatch(r"[0-9a-f]{64}", signature)
+        ):
+            return False
+        issued = int(timestamp)
+        if abs(now - issued) > 30:
+            return False
+        message = (
+            b"rubedo-owner-grid-v1\n"
+            + timestamp.encode()
+            + b"\n"
+            + nonce.encode()
+            + b"\n"
+            + body
+        )
+        expected = hmac.digest(self._key, message, "sha256").hex()
+        if not hmac.compare_digest(expected, signature):
+            return False
+        with self._lock:
+            self._seen = {
+                key: expiry for key, expiry in self._seen.items() if expiry >= now
+            }
+            if nonce in self._seen or len(self._seen) >= 256:
+                return False
+            self._seen[nonce] = issued + 30
+        return True
+
+
+def read_peer_snapshot(path: Path, *, now: int, trusted_uid: int = 0) -> str:
+    """Read bounded, short-lived metadata from the trusted exporter, not its ledger."""
+    try:
+        meta = path.lstat()
+        if (
+            not stat.S_ISREG(meta.st_mode)
+            or meta.st_uid != trusted_uid
+            or stat.S_IMODE(meta.st_mode) != 0o640
+            or meta.st_size > 4096
+        ):
+            return ""
+        data = json.loads(path.read_bytes())
+        if type(data) is not dict or set(data) != {"issued", "context"}:
+            return ""
+        if (
+            type(data["issued"]) is not int
+            or not 0 <= now - data["issued"] <= 90
+            or type(data["context"]) is not str
+            or len(data["context"]) > 640
+        ):
+            return ""
+        return data["context"]
+    except _CONTEXT_ERRORS:
+        return ""
 
 
 def _main(args: list[str]) -> int:

@@ -129,8 +129,11 @@ The authoritative guest gate can be queried through `active_guest_friends` with
 exact owner-configured identities and topics; expired or revoked leases are
 omitted. `owner_prompt` assembles the bounded projection only for an
 authenticated local text-only turn; callers must check authorization before use
-and omit the projection on error. Federation-bearing responses must not be
-written to shared logs, generic memory indexes or public reply caches.
+and omit the projection on error. An avatar bridge must authenticate the exact
+owner-IM body with a fresh nonce and HMAC before it trusts an owner UUID. A
+low-privilege broker may read a root-owned, short-lived metadata snapshot only,
+not the raw peer ledger. Federation-bearing responses must not be written to
+shared logs, generic memory indexes or public reply caches.
 
 ## Local API
 
