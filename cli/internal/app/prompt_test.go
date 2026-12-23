@@ -188,3 +188,43 @@ func TestPromptCancellationReportsSharedWorkAndCleanupFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestEphemeralRejectsExistingSession(t *testing.T) {
+	_, err := (&Service{}).RunPrompt(t.Context(), PromptOptions{SessionID: "existing", Ephemeral: true})
+	if err == nil || !strings.Contains(err.Error(), "only when creating a new session") {
+		t.Fatalf("existing-session cleanup was not rejected: %v", err)
+	}
+}
+
+func TestEphemeralCleanupUsesExactLeafEvenAfterCancellation(t *testing.T) {
+	const id = "019c1234-5678-7000-8000-0000000000ab"
+	configuration := testwire.Configuration(id)
+	deleted := make(chan string, 1)
+	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/sessions/"+id+"/configuration":
+			w.Header().Set("ETag", configuration["etag"].(string))
+			_ = json.NewEncoder(w).Encode(configuration["value"])
+		case r.Method == http.MethodDelete && r.URL.Path == "/sessions/"+id:
+			if r.URL.Query().Get("scope") != "leaf" || r.Header.Get("If-Match") != configuration["etag"] {
+				t.Errorf("unconditional or non-leaf deletion: %s", r.URL)
+			}
+			deleted <- r.URL.Path
+			_ = json.NewEncoder(w).Encode(map[string]any{"deleted_count": 1, "deleted_ids": []string{id}, "remaining_count": 0, "remaining": []any{}, "state": "complete", "truncated": false})
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+			testwire.WriteProblem(w, http.StatusNotFound, "resource_not_found", "unknown route")
+		}
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := cleanupPromptSession(ctx, promptTestConnection(server), id); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-deleted:
+	default:
+		t.Fatal("session was not deleted")
+	}
+}
