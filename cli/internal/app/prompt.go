@@ -47,8 +47,8 @@ func (s *Service) RunPrompt(ctx context.Context, options PromptOptions) (result 
 
 	if options.Ephemeral {
 		defer func() {
-			if err := cleanupPromptSession(ctx, conn, sessionID); err != nil {
-				failure = errors.Join(failure, err)
+			if cleanupErr := cleanupPromptSession(ctx, conn, sessionID); cleanupErr != nil {
+				failure = errors.Join(failure, cleanupErr)
 			}
 		}()
 	}
