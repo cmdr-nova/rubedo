@@ -99,6 +99,25 @@ posting prompt, guest session, or credentialed tool instruction. The adapter
 neither grants access nor routes messages, and is not automatically wired into
 the daemon; the companion's private owner-chat integration is separate.
 
+### Private companion history and approved summaries
+
+The opt-in helper [`companion_context.py`](../scripts/companion_context.py)
+partitions state and history paths by authenticated audience, lane, actual
+provider and text-only versus tool-enabled mode. Never migrate unclassified
+history into a remote-provider or public scope. The host adapter must select
+paths before reading any history, earlier context or quoted replies, and must
+repeat that selection after provider fallback. Omit unclassified quotes and
+earlier context. Private activity and approved summaries are available only for
+authenticated owner-local text-only turns.
+
+The owner-side adapter may persist individually confirmed, bounded,
+owner-authored summaries using the private owner-only approval directory. No
+transcript is copied and no model is called. Records are content-addressed and
+checked on read; only currently authorized exact identities and topics are
+eligible. Guests cannot approve their own text; the caller must authenticate the
+owner before writing and independently recheck revocation before reading. The
+helper is deliberately not a network endpoint or a live companion integration.
+
 ## Local API
 
 The session request handler in

@@ -42,6 +42,7 @@ import albedo/session/command_state
 import albedo/session/inbox
 import albedo/session/registry.{type Config, type Message, Config, Shutdown}
 import albedo/session/session_control
+import albedo/session/session_policy
 import albedo/settings/settings
 import albedo/storage/active_output_store
 import albedo/transfer/moves
@@ -162,7 +163,10 @@ fn start(
   }
   // A name, not a pid: handlers keep reaching the registry across restarts.
   runtime.resume_kernels(host, registry.rewarm(process.named_subject(name), _))
-  resume_transfers(config, host, name)
+  case session_policy.restricted_home() {
+    True -> Nil
+    False -> resume_transfers(config, host, name)
+  }
   let registry = process.named_subject(name)
   let instance_id = http_api.instance_id()
   let iroh_name = process.new_name("albedo_iroh")
@@ -207,14 +211,27 @@ fn start(
     ),
   )
   use agent_target <- result.try(resolve_port(0))
-  use agent_port <- result.try(bind_listener(
-    "agent bridge on 127.0.0.1:",
-    agent_target,
-    bind_attempts,
-    listener.Bounded(intake_restarts, stop_agent_bridge),
-    http_agent_mcp.route,
-  ))
-  iroh.supervise(config.home, port, iroh_name, boundary.iroh_ingress)
+  use agent_port <- result.try(
+    bind_listener(
+      "agent bridge on 127.0.0.1:",
+      agent_target,
+      bind_attempts,
+      listener.Bounded(intake_restarts, stop_agent_bridge),
+      fn(req) {
+        case session_policy.restricted_home() {
+          True -> ingress_refusal(refusal.RestrictedHome)
+          False -> http_agent_mcp.route(req)
+        }
+      },
+    ),
+  )
+  case session_policy.restricted_home() {
+    True -> Nil
+    False -> {
+      iroh.supervise(config.home, port, iroh_name, boundary.iroh_ingress)
+      Nil
+    }
+  }
   startup.finished("services", services_began)
   webhook_intake.publish(intake_port)
   bridge.publish(agent_port)
@@ -427,6 +444,15 @@ fn handle_request(
   let path = request.path_segments(req)
   let peer = request.get_header(req, http_iroh.signer_header)
   let daemon_bearer = sdk_http_api.bearer(req) == Ok(config.token)
+  use <- bool.lazy_guard(
+    when: session_policy.restricted_home()
+      && {
+      peer != Error(Nil)
+      || origin_headers != []
+      || !session_policy.native_route(req.method, path)
+    },
+    return: fn() { ingress_refusal(refusal.RestrictedHome) },
+  )
   case path, peer, origin_headers {
     ["server", "iroh", ..], _, [_, ..] | _, Ok(_), [_, ..] ->
       http_iroh.forbidden()
@@ -1275,6 +1301,18 @@ pub fn main() -> Nil {
       // nolint: avoid_panic -- Fatal daemon boot refusal when home lock fails unexpectedly.
       panic as error.message
     }
+  }
+  // Bind the persistent policy while the private home lock is held, before
+  // any storage, provider, or listener can admit work.
+  case
+    session_policy.bind_home(
+      home,
+      option.is_some(albedo_env.lookup("RUBEDO_RESTRICTED_HOME_INIT")),
+    )
+  {
+    Ok(True) -> albedo_env.set("RUBEDO_RESTRICTED_HOME_ACTIVE", "1")
+    Ok(False) -> Nil
+    Error(reason) -> lifecycle.refuse_storage(reason)
   }
   // Capture the shipment identity before code paths move into the home cache.
   let _digest = startup.measure("build digest", build_identity.build_digest)

@@ -15,6 +15,7 @@ import albedo/runtime
 import albedo/runtime/catalog as session_catalog
 import albedo/session
 import albedo/session/registry.{type Config, type Message}
+import albedo/session/session_policy
 import albedo/session/turn
 import albedo/storage/mail
 import albedo/storage/operations
@@ -52,6 +53,12 @@ pub fn input(
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
     use input <- result.try(http_api.input(req))
+    use _ <- result.try(case session_policy.restricted_home(), input {
+      False, _
+      | True, http_api.MessageInput(images: [], pastes: [], files: [], ..)
+      -> Ok(Nil)
+      True, _ -> Error(refusal.failure(refusal.RestrictedHome))
+    })
     let #(kind, client) = case input {
       http_api.MessageInput(client_id: client, ..) -> #(
         operations.Message,

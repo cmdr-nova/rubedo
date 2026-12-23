@@ -29,6 +29,7 @@ include = [
   "packages/albedo_file/priv/contained_read.py",
   "scripts/api-reference.py",
   "scripts/federated_activity.py",
+  "scripts/companion_context.py",
   "cli/test/e2e/login_service_stub.py",
   "extensions/mcp/test/albedo_ext_mcp/channel_server.py",
   "pyproject.toml",
@@ -295,6 +296,7 @@ include = [
   "packages/albedo_file/priv/contained_read.py",
   "scripts/api-reference.py",
   "scripts/federated_activity.py",
+  "scripts/companion_context.py",
   "cli/test/e2e/login_service_stub.py",
   "extensions/mcp/test/albedo_ext_mcp/channel_server.py",
 ]
@@ -337,6 +339,7 @@ paths = [
   "packages/albedo_file/priv/contained_read.py",
   "scripts/api-reference.py",
   "scripts/federated_activity.py",
+  "scripts/companion_context.py",
   "cli/test/e2e/login_service_stub.py",
 ]
 exclude = ["python/.venv", "extensions/*/build"]

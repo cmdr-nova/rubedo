@@ -1,9 +1,12 @@
 /// Concurrent ownership of one home conflicts with the one-daemon E2E harness.
 import albedo/lifecycle/server
+import albedo/session/session_policy
 import albedo/support/poll
 import albedo/support/scratch
 import albedo_clock
+import albedo_protect
 import gleam/erlang/process
+import gleam/http.{Get, Patch, Post, Put}
 import gleam/int
 import gleam/result
 import gleeunit/should
@@ -46,4 +49,31 @@ fn claim_eventually(home: String, deadline: Int) -> Result(Nil, Nil) {
       _ -> Error(Nil)
     }
   })
+}
+
+pub fn restricted_home_seal_survives_restart_and_refuses_existing_storage_test() -> Nil {
+  let #(root, _, home) = scratch.fixture()
+  use <- albedo_protect.finally(after: fn() { scratch.cleanup(root) })
+  assert session_policy.bind_home(home, False) == Ok(False)
+  assert session_policy.bind_home(home, True) == Ok(True)
+  assert session_policy.bind_home(home, False) == Ok(True)
+  let _ = scratch.write(home, "rubedo-restricted-home", "bad")
+  let assert Error(_) = session_policy.bind_home(home, False)
+  let _ = scratch.write(root, "albedo.sqlite", "existing")
+  let assert Error(_) = session_policy.bind_home(root, True)
+}
+
+pub fn restricted_home_exposes_only_text_session_routes_test() -> Nil {
+  assert session_policy.native_route(Put, ["sessions", "s", "inputs", "i"])
+  assert session_policy.native_route(Get, ["sessions", "s", "configuration"])
+  assert !session_policy.native_route(Patch, ["sessions", "s", "configuration"])
+  assert !session_policy.native_route(Post, ["sessions", "s", "move"])
+  assert !session_policy.native_route(Put, [
+    "sessions",
+    "s",
+    "shell-commands",
+    "c",
+  ])
+  assert !session_policy.native_route(Put, ["sessions", "s", "acp-attachment"])
+  assert !session_policy.native_route(Get, ["extensions", "example"])
 }

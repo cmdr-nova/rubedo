@@ -24,6 +24,7 @@ import albedo/runtime/state as runtime_state
 import albedo/runtime/tools as runtime_tools
 import albedo/session/inbox
 import albedo/session/session_configuration
+import albedo/session/session_policy
 import albedo/settings/core_settings
 import albedo/storage/core_store
 import albedo/usage/stats
@@ -1655,9 +1656,14 @@ pub fn agent_launch(
   profile: configuration.Provider,
 ) -> Result(Option(extension.AgentLaunch), String) {
   use selected <- result.try(enabled_for(runtime, session))
-  case extension.agent_launch(selected, profile.extension) {
-    None -> Ok(None)
-    Some(launch) -> launch(profile) |> result.map(Some)
+  case
+    extension.agent_launch(selected, profile.extension),
+    session_policy.restricted_home()
+  {
+    None, _ -> Ok(None)
+    Some(_), True ->
+      Error("external agents are forbidden in a restricted companion home")
+    Some(launch), False -> launch(profile) |> result.map(Some)
   }
 }
 

@@ -176,6 +176,20 @@ A guest daemon still needs an isolated home, workspaces, credentials,
 extensions, network policy, and a restricted authenticated broker. Do not enable
 the setting on a privileged companion daemon that needs tools.
 
+### Permanently restricted daemon home
+
+Set `RUBEDO_RESTRICTED_HOME_INIT` only when initializing a fresh dedicated
+daemon home. A durable marker is created under the home lock and subsequent
+starts enforce the restriction without that variable. Existing session databases
+cannot be retroactively sealed by this option. The sealed home admits only basic
+text-session routes and refuses tool dispatch, external agents, transfers, shell
+routes and non-text input. Use an authenticated, restricted local broker,
+private home and OS-level isolation; hooks, extensions and provider
+configuration remain trusted deployment inputs. Never reuse a privileged home,
+expose the daemon directly or downgrade a sealed home to a binary that does not
+enforce its marker. Mixed privileged and restricted sessions within one home are
+not supported.
+
 The request path knows the endpoint and the model but not the extension that
 serves them, so a `chat` entry matches on `host` and `model` only. An entry that
 names an `extension` never matches.
