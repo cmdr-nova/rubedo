@@ -13,6 +13,7 @@ import albedo/refusal.{type Refusal}
 import albedo/runtime
 import albedo/session/session_configuration as config
 import albedo/session/session_configure
+import albedo/session/session_policy
 import albedo/session/session_provider
 import albedo/session/session_run
 import albedo/session/session_state.{type State, State, TitleJob}
@@ -24,7 +25,6 @@ import albedo_clock
 import albedo_model as types
 import albedo_openai
 import albedo_protect
-import albedo_sdk/chat_mode
 import albedo_sdk/command
 import albedo_sdk/history
 import albedo_sdk/message_content
@@ -491,7 +491,7 @@ fn automatic_off(
   route: session_provider.Route,
 ) -> Bool {
   option.is_some(initial_text)
-  && chat_mode.tools_off(route.upstream.endpoint, route.model)
+  && session_policy.model_tools_off(route.upstream.endpoint, route.model)
 }
 
 fn context(ledger: store.Store, session: String) -> Result(String, String) {

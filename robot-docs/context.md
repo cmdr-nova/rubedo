@@ -78,6 +78,27 @@ composition and releases the old prompt pin for the next request. Stored legacy
 persona snapshots retain their former effective identity instructions and
 historical assistant labels.
 
+## Companion federation activity
+
+The optional [`federated_activity.py`](../scripts/federated_activity.py) adapter
+projects a bounded history of confirmed conversation days from the companion's
+existing persistent federation ledgers. It opens the ledger read-only and
+selects aggregate metadata, not transcript text. Private peer activity requires
+both a received and a sent turn on the same day. Guest activity requires the
+exact owner-selected identity, target companion and topic in the existing
+friendship ledger. Duplicate turns on one day count once. The windows are 90
+days for private peers and 30 days for guests, or the source retention if it is
+shorter. No additional inference, memory database or background task is needed.
+
+The trusted owner-side caller supplies at most eight exact scopes and local
+display labels. It must recheck its own authorization and revocation policy
+before calling, use only trusted local labels, and omit the projection on read
+failure. Use the rendered dates and counts only as data in an authenticated
+private owner conversation. Do not attach them to a shared persona, public
+posting prompt, guest session, or credentialed tool instruction. The adapter
+neither grants access nor routes messages, and is not automatically wired into
+the daemon; the companion's private owner-chat integration is separate.
+
 ## Local API
 
 The session request handler in

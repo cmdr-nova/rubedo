@@ -19,6 +19,7 @@ import albedo/observation/stream_trace
 import albedo/runtime
 import albedo/runtime/clip_cost
 import albedo/runtime/state as runtime_state
+import albedo/session/session_policy
 import albedo/session/turn
 import albedo/storage/requests
 import albedo/usage/cache_fade
@@ -27,7 +28,6 @@ import albedo_clock
 import albedo_model as types
 import albedo_model/size
 import albedo_sdk/cache_ttl
-import albedo_sdk/chat_mode
 import albedo_sdk/compaction
 import albedo_sdk/extension
 import albedo_sdk/hook
@@ -463,6 +463,30 @@ fn respond(
   use called <- result.try(retry_empty_turn(state, request, answered, answer))
   use Called(attempt, row, turn, sent) <- go_on(state, id, inputs, step, called)
   let completed_usage = completion_usage(state, sent, row, turn, request)
+  // A provider can emit a call even when the request advertised no tools.
+  // Refuse before storing an unmatched call or entering the tool dispatcher.
+  // Keep the provider usage and first-sender accounting for the refused reply.
+  use <- bool.lazy_guard(
+    when: request.tools == [] && turn.tool_calls != [],
+    return: fn() {
+      use _ <- result.try(
+        plain(state.commit(
+          [],
+          session_info.Idle,
+          None,
+          None,
+          conversation.Follow(
+            row,
+            Some(completed_usage),
+            None,
+            sent_rows(state, history_entries),
+            [],
+          ),
+        )),
+      )
+      Error(RunFailed("provider attempted a tool call in a tool-free request"))
+    },
+  )
   let replay = list.map(turn.output, types.Replay)
   // The request row learns the seq of the row it produced, and the session
   // its usage, in the response's own commit.
@@ -1817,11 +1841,10 @@ fn request_prompt(state: Loop) -> Prompt {
   chat_or(state, provider_request.prompt_for(state.pin, state.prepared))
 }
 
-/// Rubedo: the chat-only prompt when `model-facts.json` marks this model as
-/// one that takes no tools (`chat_mode`), else `prompt`.
+/// Rubedo: the chat-only prompt when the daemon or model denies tools.
 fn chat_or(state: Loop, prompt: Prompt) -> Prompt {
   use <- bool.lazy_guard(
-    when: chat_mode.tools_off(state.upstream.endpoint, state.model),
+    when: session_policy.model_tools_off(state.upstream.endpoint, state.model),
     return: fn() { provider_request.chat_prompt(state.prepared) },
   )
   prompt
