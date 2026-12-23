@@ -20,6 +20,8 @@ _SLUG = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 _MAX_APPROVALS = 64
 _MAX_SUMMARY = 240
 _MAX_RECORD_BYTES = 2048
+_CONTEXT_ERRORS = (OSError, ValueError, TypeError, sqlite3.Error)
+_PATH_ERRORS = (OSError, ValueError)
 
 
 @dataclass(frozen=True)
@@ -299,7 +301,7 @@ def owner_prompt(
         summaries = private_summaries(
             approvals, friends, target=target, today=today, scope=scope
         )
-    except OSError, ValueError, TypeError, sqlite3.Error:
+    except _CONTEXT_ERRORS:
         return ""
     # No raw guest or peer transcript enters this prompt.
     return "\n".join(part for part in (facts, *summaries) if part)
@@ -319,7 +321,7 @@ def _main(args: list[str]) -> int:
     assert scope is not None
     try:
         paths = scoped_owner_paths(Path(args[1]), scope)
-    except OSError, ValueError:
+    except _PATH_ERRORS:
         return 1
     print(paths.history)
     print(paths.state)

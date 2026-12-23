@@ -1,10 +1,13 @@
 """Provider history and approved memories must not cross trust boundaries."""
 
+import ast
 import sqlite3
 from contextlib import closing
 from datetime import date
 from pathlib import Path
 
+import companion_context
+import federated_activity
 import pytest
 from companion_context import (
     ApprovedSummary,
@@ -222,3 +225,9 @@ def test_active_guest_lease_and_owner_context(tmp_path: Path) -> None:
         connection.execute("UPDATE peers SET status = 'revoked'")
         connection.commit()
     assert prompt(local, active_guest_friends(gate, (friend,), now=199)) == ""
+
+
+def test_deployed_companion_helpers_support_python_312() -> None:
+    for module in (companion_context, federated_activity):
+        source = Path(module.__file__).read_text()
+        ast.parse(source, feature_version=(3, 12))
