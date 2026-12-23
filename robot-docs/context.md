@@ -116,7 +116,21 @@ transcript is copied and no model is called. Records are content-addressed and
 checked on read; only currently authorized exact identities and topics are
 eligible. Guests cannot approve their own text; the caller must authenticate the
 owner before writing and independently recheck revocation before reading. The
-helper is deliberately not a network endpoint or a live companion integration.
+helper is deliberately not a network endpoint. The trusted host caller can use
+`owner_scope` and `scoped_owner_paths` to resolve the actual provider at each
+attempt. Only explicitly authenticated private owner calls may use those paths;
+other callers retain their existing per-person storage. Recognized self-hosted
+Ollama routes are distinct from Claude and unknown providers. The shell `paths`
+subcommand is not an authenticator: it must be run only after the trusted caller
+establishes the owner, privacy, lane, actual provider and tool mode. Use private
+files (0600) and do not copy legacy files.
+
+The authoritative guest gate can be queried through `active_guest_friends` with
+exact owner-configured identities and topics; expired or revoked leases are
+omitted. `owner_prompt` assembles the bounded projection only for an
+authenticated local text-only turn; callers must check authorization before use
+and omit the projection on error. Federation-bearing responses must not be
+written to shared logs, generic memory indexes or public reply caches.
 
 ## Local API
 

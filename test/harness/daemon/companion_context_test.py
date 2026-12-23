@@ -1,5 +1,7 @@
 """Provider history and approved memories must not cross trust boundaries."""
 
+import sqlite3
+from contextlib import closing
 from datetime import date
 from pathlib import Path
 
@@ -7,10 +9,14 @@ import pytest
 from companion_context import (
     ApprovedSummary,
     ContextScope,
+    active_guest_friends,
     approve,
     history_paths,
+    owner_prompt,
+    owner_scope,
     private_activity,
     private_summaries,
+    scoped_owner_paths,
 )
 from federated_activity import Friend
 
@@ -112,3 +118,107 @@ def test_invalid_scope_and_approval_permissions(tmp_path: Path) -> None:
             directory,
             ApprovedSummary("agent", "peer", "identity", None, "2026-12-23", "Note"),
         )
+
+
+def test_private_owner_routing_is_provider_and_mode_isolated(tmp_path: Path) -> None:
+    def scope(
+        provider: str,
+        *,
+        private: bool = True,
+        authenticated: bool = True,
+        text_only: bool = True,
+    ) -> ContextScope | None:
+        return owner_scope(
+            authenticated=authenticated,
+            private=private,
+            lane="telegram",
+            provider=provider,
+            text_only=text_only,
+        )
+
+    assert scope("grid-ollama", authenticated=False) is None
+    assert scope("mac-ollama", private=False) is None
+    grid, mac, cloud, tools, unknown = (
+        scope("grid-ollama"),
+        scope("mac-ollama"),
+        scope("claude"),
+        scope("mac-ollama", text_only=False),
+        scope("unknown"),
+    )
+    directory = tmp_path / "scoped"
+    assert grid and mac and cloud and tools and unknown
+    paths = [
+        scoped_owner_paths(directory, item)
+        for item in (grid, mac, cloud, tools, unknown)
+    ]
+    assert len({item.history for item in paths}) == len(paths)
+    assert private_activity("approved", grid) == "approved"
+    assert private_activity("approved", mac) == "approved"
+    for item in (cloud, tools, unknown):
+        assert private_activity("approved", item) == ""
+    paths[0].history.touch(mode=0o600)
+    paths[0].history.write_text("private")
+    assert all(not item.history.exists() for item in paths[1:])
+    paths[1].history.symlink_to(paths[0].history)
+    with pytest.raises(PermissionError):
+        scoped_owner_paths(directory, mac)
+
+
+def test_active_guest_lease_and_owner_context(tmp_path: Path) -> None:
+    gate = tmp_path / "gate.sqlite"
+    identity = "a" * 64
+    with closing(sqlite3.connect(gate)) as connection:
+        connection.execute(
+            "CREATE TABLE peers (id TEXT, topic TEXT, status TEXT, expires INTEGER)"
+        )
+        connection.execute(
+            "INSERT INTO peers VALUES (?, ?, ?, ?)",
+            (identity, "creative", "approved", 200),
+        )
+        connection.execute(
+            "CREATE TABLE friendship_memory (peer TEXT, target TEXT, topic TEXT, "
+            "remembered INTEGER, guest TEXT, reply TEXT)"
+        )
+        connection.execute(
+            "INSERT INTO friendship_memory VALUES (?, ?, ?, ?, ?, ?)",
+            (identity, "agent", "creative", 1797984000, "RAW GUEST", "RAW REPLY"),
+        )
+        connection.commit()
+    friend = Friend("guest", identity, "Friend", "creative")
+    assert active_guest_friends(gate, (friend,), now=199) == (friend,)
+    assert active_guest_friends(gate, (friend,), now=200) == ()
+    assert (
+        active_guest_friends(
+            gate, (Friend("guest", identity, "Friend", "wrong"),), now=199
+        )
+        == ()
+    )
+    directory = tmp_path / "approved"
+    directory.mkdir(mode=0o700)
+    approve(
+        directory,
+        ApprovedSummary(
+            "agent", "guest", identity, "creative", "2026-12-23", "Discussed art."
+        ),
+    )
+    local = ContextScope("owner-local", "telegram", "grid-ollama", True)
+    remote = ContextScope("owner-remote", "telegram", "claude", True)
+
+    def prompt(scope: ContextScope, friends: tuple[Friend, ...]) -> str:
+        return owner_prompt(
+            scope,
+            friends,
+            target="agent",
+            today=date(2026, 12, 23),
+            peer_ledger=gate,
+            guest_ledger=gate,
+            approvals=directory,
+        )
+
+    assert "Discussed art." in prompt(local, (friend,))
+    assert "RAW" not in prompt(local, (friend,))
+    assert prompt(remote, (friend,)) == ""
+    with closing(sqlite3.connect(gate)) as connection:
+        connection.execute("UPDATE peers SET status = 'revoked'")
+        connection.commit()
+    assert prompt(local, active_guest_friends(gate, (friend,), now=199)) == ""

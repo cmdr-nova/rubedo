@@ -4,14 +4,17 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import stat
+import sys
 import tempfile
+from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Literal
 
-from federated_activity import Friend
+from federated_activity import Friend, project, render
 
 _SLUG = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 _MAX_APPROVALS = 64
@@ -192,3 +195,136 @@ def private_activity(
     if scope.audience != "owner-local" or not scope.text_only:
         return ""
     return activity[:2048]
+
+
+def owner_scope(
+    *,
+    authenticated: bool,
+    private: bool,
+    lane: str,
+    provider: str,
+    text_only: bool,
+) -> ContextScope | None:
+    """Classify an actual turn, using only trusted caller and routing metadata.
+
+    Unauthenticated or public callers keep their existing per-person storage.
+    Unknown providers are never treated as an owner-local provider.
+    """
+    if not authenticated or not private:
+        return None
+    audience: Literal["owner-local", "owner-remote"] = (
+        "owner-local" if provider in {"grid-ollama", "mac-ollama"} else "owner-remote"
+    )
+    return ContextScope(audience, lane, provider, text_only)
+
+
+def scoped_owner_paths(directory: Path, scope: ContextScope) -> HistoryPaths:
+    """Only use a private owner directory, never legacy context or state files."""
+    if scope.audience == "public":
+        raise ValueError("public history belongs to the existing per-person adapter")
+    directory.mkdir(mode=0o700, exist_ok=True)
+    _owner_directory(directory)
+    paths = history_paths(directory, scope)
+    for path in (paths.history, paths.state):
+        try:
+            metadata = path.lstat()
+        except FileNotFoundError:
+            continue
+        if (
+            not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_uid != os.geteuid()
+            or stat.S_IMODE(metadata.st_mode) != 0o600
+        ):
+            raise PermissionError("invalid owner history file")
+    return paths
+
+
+def active_guest_friends(
+    directory: Path,
+    friends: tuple[Friend, ...],
+    *,
+    now: int,
+) -> tuple[Friend, ...]:
+    """Read exact active guest leases from the authoritative gate, never its text."""
+    if len(friends) > 8:
+        raise ValueError("too many approved friend scopes")
+    with closing(
+        sqlite3.connect(
+            directory.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.2
+        )
+    ) as connection:
+        return tuple(
+            friend
+            for friend in friends
+            if friend.kind == "guest"
+            and friend.topic is not None
+            and re.fullmatch(r"[a-f0-9]{64}", friend.identity)
+            and connection.execute(
+                "SELECT 1 FROM peers WHERE id = ? AND topic = ? "
+                "AND status = 'approved' AND expires > ?",
+                (friend.identity, friend.topic, now),
+            ).fetchone()
+            is not None
+        )
+
+
+def owner_prompt(
+    scope: ContextScope,
+    friends: tuple[Friend, ...],
+    *,
+    target: str,
+    today: date,
+    peer_ledger: Path,
+    guest_ledger: Path,
+    approvals: Path,
+) -> str:
+    """Assemble owner-only metadata and individually approved summaries.
+
+    The trusted caller must check exact current peer permission or guest leases
+    before supplying friends, and scope the resulting reply as private data.
+    Never log this projection or its resulting reply to shared memory.
+    """
+    if scope.audience != "owner-local" or not scope.text_only or not friends:
+        return ""
+    try:
+        facts = render(
+            project(
+                friends,
+                agent=target,
+                today=today,
+                peer_ledger=peer_ledger,
+                guest_ledger=guest_ledger,
+            )
+        )
+        summaries = private_summaries(
+            approvals, friends, target=target, today=today, scope=scope
+        )
+    except OSError, ValueError, TypeError, sqlite3.Error:
+        return ""
+    # No raw guest or peer transcript enters this prompt.
+    return "\n".join(part for part in (facts, *summaries) if part)
+
+
+def _main(args: list[str]) -> int:
+    """Narrow shell adapter; caller owns authentication and actual provider routing."""
+    if len(args) != 5 or args[0] != "paths" or args[4] not in {"text", "tools"}:
+        return 2
+    scope = owner_scope(
+        authenticated=True,
+        private=True,
+        lane=args[2],
+        provider=args[3],
+        text_only=args[4] == "text",
+    )
+    assert scope is not None
+    try:
+        paths = scoped_owner_paths(Path(args[1]), scope)
+    except OSError, ValueError:
+        return 1
+    print(paths.history)
+    print(paths.state)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_main(sys.argv[1:]))

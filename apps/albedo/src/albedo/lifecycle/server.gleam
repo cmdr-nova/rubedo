@@ -431,6 +431,20 @@ fn route(
   }
 }
 
+fn restricted_ingress(
+  req: request.Request(mist.Connection),
+  path: List(String),
+  peer: Result(String, Nil),
+  origin_headers: List(#(String, String)),
+) -> Bool {
+  session_policy.restricted_home()
+  && {
+    peer != Error(Nil)
+    || origin_headers != []
+    || !session_policy.native_route(req.method, path)
+  }
+}
+
 fn handle_request(
   config: Config,
   registry: Subject(Message),
@@ -445,12 +459,7 @@ fn handle_request(
   let peer = request.get_header(req, http_iroh.signer_header)
   let daemon_bearer = sdk_http_api.bearer(req) == Ok(config.token)
   use <- bool.lazy_guard(
-    when: session_policy.restricted_home()
-      && {
-      peer != Error(Nil)
-      || origin_headers != []
-      || !session_policy.native_route(req.method, path)
-    },
+    when: restricted_ingress(req, path, peer, origin_headers),
     return: fn() { ingress_refusal(refusal.RestrictedHome) },
   )
   case path, peer, origin_headers {

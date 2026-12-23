@@ -61,6 +61,7 @@ pub fn restricted_home_seal_survives_restart_and_refuses_existing_storage_test()
   let assert Error(_) = session_policy.bind_home(home, False)
   let _ = scratch.write(root, "albedo.sqlite", "existing")
   let assert Error(_) = session_policy.bind_home(root, True)
+  Nil
 }
 
 pub fn restricted_home_exposes_only_text_session_routes_test() -> Nil {
