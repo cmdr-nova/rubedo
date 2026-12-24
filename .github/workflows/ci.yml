@@ -1,7 +1,7 @@
 # GitHub port of the upstream Tangled pipelines (.tangled/workflows): hygiene
 # (checks.yml), compliance + unit suites (tests.yml) and the Linux package
 # build (nix.yml). The end-to-end, perf, docs and release pipelines stay
-# Tangled-only. A macOS build of the package runs on demand only.
+# Tangled-only. macOS package builds run on demand or for the companion rollout.
 name: ci
 
 on:
@@ -172,6 +172,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: free runner disk
         # Hosted runners ship ~14 GB free; the dev shells and unit suites
         # need more. Drop preinstalled toolchains this repo never uses.
@@ -187,17 +189,109 @@ jobs:
         with:
           use-flakehub: false
       - name: build albedo
-        run: nix build -L --print-out-paths .#albedo
+        id: package
+        run: |
+          out=$(nix build -L --no-link --print-out-paths .#albedo)
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+      - name: export verified companion closure
+        if: >-
+          github.event_name == 'workflow_dispatch' || (github.event_name ==
+          'pull_request' &&
+           github.event.pull_request.head.repo.full_name == github.repository &&
+           github.head_ref == 'companion/session-lifecycle')
+        env:
+          OUT: ${{ steps.package.outputs.out }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          # The package build and suites test the checked-out tree. Refuse to
+          # label an artifact as the PR head if its tree differs.
+          test "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "$SOURCE_SHA^{tree}")"
+          test -d "$OUT"
+          nix-store --verify-path "$OUT"
+          mkdir -p "$RUNNER_TEMP/rubedo-artifact"
+          cd "$RUNNER_TEMP/rubedo-artifact"
+          nix-store --query --requisites "$OUT" > closure.paths
+          # Store paths cannot contain whitespace; include the complete closure.
+          nix-store --export $(cat closure.paths) | gzip -1 > closure.nix.gz
+          printf '%s\n' "$SOURCE_SHA" > source-revision
+          printf '%s\n' "$OUT" > store-path
+          printf '%s\n' "$(nix eval --impure --raw --expr builtins.currentSystem)" > platform
+          shasum -a 256 closure.nix.gz closure.paths source-revision store-path platform > SHA256SUMS
+      - name: upload companion closure
+        if: >-
+          github.event_name == 'workflow_dispatch' || (github.event_name ==
+          'pull_request' &&
+           github.event.pull_request.head.repo.full_name == github.repository &&
+           github.head_ref == 'companion/session-lifecycle')
+        uses: actions/upload-artifact@v4
+        with:
+          name:
+            rubedo-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{
+            github.run_attempt }}
+          path: ${{ runner.temp }}/rubedo-artifact/
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
 
   package-macos:
-    if: github.event_name == 'workflow_dispatch' && inputs.macos
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.macos) ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.head_ref == 'companion/session-lifecycle')
     runs-on: macos-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: DeterminateSystems/nix-installer-action@main
       - uses: DeterminateSystems/magic-nix-cache-action@main
         with:
           use-flakehub: false
       - name: build albedo
-        run: nix build -L --print-out-paths .#albedo
+        id: package
+        run: |
+          out=$(nix build -L --no-link --print-out-paths .#albedo)
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+      - name: export verified companion closure
+        if: >-
+          github.event_name == 'workflow_dispatch' || (github.event_name ==
+          'pull_request' &&
+           github.event.pull_request.head.repo.full_name == github.repository &&
+           github.head_ref == 'companion/session-lifecycle')
+        env:
+          OUT: ${{ steps.package.outputs.out }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          # The package build and suites test the checked-out tree. Refuse to
+          # label an artifact as the PR head if its tree differs.
+          test "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "$SOURCE_SHA^{tree}")"
+          test -d "$OUT"
+          nix-store --verify-path "$OUT"
+          mkdir -p "$RUNNER_TEMP/rubedo-artifact"
+          cd "$RUNNER_TEMP/rubedo-artifact"
+          nix-store --query --requisites "$OUT" > closure.paths
+          # Store paths cannot contain whitespace; include the complete closure.
+          nix-store --export $(cat closure.paths) | gzip -1 > closure.nix.gz
+          printf '%s\n' "$SOURCE_SHA" > source-revision
+          printf '%s\n' "$OUT" > store-path
+          printf '%s\n' "$(nix eval --impure --raw --expr builtins.currentSystem)" > platform
+          shasum -a 256 closure.nix.gz closure.paths source-revision store-path platform > SHA256SUMS
+      - name: upload companion closure
+        if: >-
+          github.event_name == 'workflow_dispatch' || (github.event_name ==
+          'pull_request' &&
+           github.event.pull_request.head.repo.full_name == github.repository &&
+           github.head_ref == 'companion/session-lifecycle')
+        uses: actions/upload-artifact@v4
+        with:
+          name:
+            rubedo-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{
+            github.run_attempt }}
+          path: ${{ runner.temp }}/rubedo-artifact/
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
