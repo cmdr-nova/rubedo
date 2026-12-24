@@ -145,6 +145,21 @@ require a separately tested host adapter. Leave release production disabled
 until the owner provisions its distinct signing key and reviews the first
 artifact. Enabling both package builds increases CI time and storage.
 
+For the initial signed artifact, provision the signing key in the protected
+environment and enable the repository variable before a reviewed main-branch
+push. A manually dispatched workflow or PR run cannot create the deployment
+manifest. Check that both package jobs and the final manifest job succeed on
+that exact main revision. A successful workflow with skipped signing is not a
+signed release.
+
+Verify the downloaded closure ZIP and the inner `SHA256SUMS`, platform,
+`source-revision`, `store-path` and `closure.paths` before any Nix import. Use a
+disposable profile and private daemon home for the first import and smoke test.
+Keep the existing profile generation available for rollback. The release
+controller's observation mode must not restart the live daemon or channels. Do
+not enable promotion until the grid and macOS adapters have independently
+demonstrated admission draining and rollback without restoring live databases.
+
 ## Related pages
 
 - [All topics](README.md)
