@@ -78,6 +78,63 @@ composition and releases the old prompt pin for the next request. Stored legacy
 persona snapshots retain their former effective identity instructions and
 historical assistant labels.
 
+## Companion federation activity
+
+The optional [`federated_activity.py`](../scripts/federated_activity.py) adapter
+projects a bounded history of confirmed conversation days from the companion's
+existing persistent federation ledgers. It opens the ledger read-only and
+selects aggregate metadata, not transcript text. Private peer activity requires
+both a received and a sent turn on the same day. Guest activity requires the
+exact owner-selected identity, target companion and topic in the existing
+friendship ledger. Duplicate turns on one day count once. The windows are 90
+days for private peers and 30 days for guests, or the source retention if it is
+shorter. No additional inference, memory database or background task is needed.
+
+The trusted owner-side caller supplies at most eight exact scopes and local
+display labels. It must recheck its own authorization and revocation policy
+before calling, use only trusted local labels, and omit the projection on read
+failure. Use the rendered dates and counts only as data in an authenticated
+private owner conversation. Do not attach them to a shared persona, public
+posting prompt, guest session, or credentialed tool instruction. The adapter
+neither grants access nor routes messages, and is not automatically wired into
+the daemon; the companion's private owner-chat integration is separate.
+
+### Private companion history and approved summaries
+
+The opt-in helper [`companion_context.py`](../scripts/companion_context.py)
+partitions state and history paths by authenticated audience, lane, actual
+provider and text-only versus tool-enabled mode. Never migrate unclassified
+history into a remote-provider or public scope. The host adapter must select
+paths before reading any history, earlier context or quoted replies, and must
+repeat that selection after provider fallback. Omit unclassified quotes and
+earlier context. Private activity and approved summaries are available only for
+authenticated owner-local text-only turns.
+
+The owner-side adapter may persist individually confirmed, bounded,
+owner-authored summaries using the private owner-only approval directory. No
+transcript is copied and no model is called. Records are content-addressed and
+checked on read; only currently authorized exact identities and topics are
+eligible. Guests cannot approve their own text; the caller must authenticate the
+owner before writing and independently recheck revocation before reading. The
+helper is deliberately not a network endpoint. The trusted host caller can use
+`owner_scope` and `scoped_owner_paths` to resolve the actual provider at each
+attempt. Only explicitly authenticated private owner calls may use those paths;
+other callers retain their existing per-person storage. Recognized self-hosted
+Ollama routes are distinct from Claude and unknown providers. The shell `paths`
+subcommand is not an authenticator: it must be run only after the trusted caller
+establishes the owner, privacy, lane, actual provider and tool mode. Use private
+files (0600) and do not copy legacy files.
+
+The authoritative guest gate can be queried through `active_guest_friends` with
+exact owner-configured identities and topics; expired or revoked leases are
+omitted. `owner_prompt` assembles the bounded projection only for an
+authenticated local text-only turn; callers must check authorization before use
+and omit the projection on error. An avatar bridge must authenticate the exact
+owner-IM body with a fresh nonce and HMAC before it trusts an owner UUID. A
+low-privilege broker may read a root-owned, short-lived metadata snapshot only,
+not the raw peer ledger. Federation-bearing responses must not be written to
+shared logs, generic memory indexes or public reply caches.
+
 ## Local API
 
 The session request handler in

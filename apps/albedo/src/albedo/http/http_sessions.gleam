@@ -23,6 +23,7 @@ import albedo/session/child_models
 import albedo/session/registry.{type Config, type Message}
 import albedo/session/session/creation as session_creation
 import albedo/session/session_lookup
+import albedo/session/session_policy
 import albedo/session/side_question
 import albedo/storage/operations
 import albedo/storage/requests
@@ -199,6 +200,11 @@ pub fn create(
     use _ <- result.try(http_api.json_parameters(req, []))
     use _ <- result.try(sdk_http_api.require_creation(req))
     use submitted <- result.try(http_api.creation(req))
+    use _ <- result.try(case session_policy.restricted_home(), submitted {
+      False, _ | True, session_creation.NewSession(cyber_access: None, ..) ->
+        Ok(Nil)
+      True, _ -> Error(refusal.failure(refusal.RestrictedHome))
+    })
     use host <- result.try(
       registry.host(registry) |> result.map_error(refusal.failure),
     )

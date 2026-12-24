@@ -28,6 +28,8 @@ include = [
   "perf/**/*.py",
   "packages/albedo_file/priv/contained_read.py",
   "scripts/api-reference.py",
+  "scripts/federated_activity.py",
+  "scripts/companion_context.py",
   "cli/test/e2e/login_service_stub.py",
   "extensions/mcp/test/albedo_ext_mcp/channel_server.py",
   "pyproject.toml",
@@ -238,6 +240,7 @@ addopts = [
   "-ra",
 ]
 pythonpath = [
+  "scripts",
   "python",
   "python/bindings/session",
   "python/bindings/execution",
@@ -269,6 +272,7 @@ python-version = "3.15"
 # The tests use Linux-only calls, such as os.pidfd_open, behind a skip.
 python-platform = "linux"
 extra-paths = [
+  "scripts",
   "python",
   "python/bindings/session",
   "python/bindings/execution",
@@ -291,6 +295,8 @@ include = [
   "perf",
   "packages/albedo_file/priv/contained_read.py",
   "scripts/api-reference.py",
+  "scripts/federated_activity.py",
+  "scripts/companion_context.py",
   "cli/test/e2e/login_service_stub.py",
   "extensions/mcp/test/albedo_ext_mcp/channel_server.py",
 ]
@@ -332,6 +338,8 @@ paths = [
   "perf",
   "packages/albedo_file/priv/contained_read.py",
   "scripts/api-reference.py",
+  "scripts/federated_activity.py",
+  "scripts/companion_context.py",
   "cli/test/e2e/login_service_stub.py",
 ]
 exclude = ["python/.venv", "extensions/*/build"]

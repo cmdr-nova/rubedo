@@ -11,8 +11,11 @@ import albedo/model_loop/repetition
 import albedo/observation/events as view
 import albedo/runtime
 import albedo/session/session_fixture
+import albedo/session/session_policy
 import albedo/session/turn
+import albedo_env
 import albedo_model as types
+import albedo_protect
 import albedo_sdk/extension
 import albedo_sdk/hook
 import albedo_sdk/transcript
@@ -86,6 +89,33 @@ pub fn a_request_that_fails_before_it_answers_announces_nothing_test() -> Nil {
   assert log == []
 }
 
+pub fn a_tool_free_request_refuses_an_unsolicited_call_test() -> Nil {
+  let name = "RUBEDO_MODEL_TOOLS_OFF"
+  let previous = albedo_env.lookup(name)
+  use <- albedo_protect.finally(after: fn() {
+    case previous {
+      None -> albedo_env.unset(name)
+      Some(value) -> albedo_env.set(name, value)
+    }
+  })
+  albedo_env.set(name, "")
+  assert session_policy.model_tools_off("fixture", "model")
+  assert session_policy.model_tools_off("second-provider", "different-model")
+  let assert #(Error(reason), log) =
+    run([
+      Request(False, [], Ok(tool_turn("forbidden"))),
+      Request(
+        False,
+        [types.TextDelta(0, 0, "unexpected")],
+        Ok(text_turn("unexpected")),
+      ),
+    ])
+  assert reason == "provider attempted a tool call in a tool-free request"
+  assert log == ["responding"]
+  let assert #(Ok(_), log) = run([Request(False, [], Ok(text_turn("safe")))])
+  assert log == ["responding"]
+}
+
 fn run(
   script: List(Request),
 ) -> #(Result(Option(String), String), List(String)) {
@@ -117,7 +147,7 @@ fn option_text(
 ) -> Result(Option(String), String) {
   case result {
     Ok(text) -> Ok(text)
-    Error(_) -> Error("failed")
+    Error(failure) -> Error(loop.failure_message(failure))
   }
 }
 

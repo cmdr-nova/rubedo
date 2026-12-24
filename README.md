@@ -160,6 +160,7 @@ Run `albedo` to open the terminal interface, or use `--prompt` to print a reply:
 
 ```sh
 albedo -p "Explain this project"
+rubedo -p "A one-off conversation" --persona shana --ephemeral
 albedo --prompt "Run the checks" --session SESSION_ID --timeout 10m
 albedo resume SESSION_ID
 albedo sessions --json

@@ -69,6 +69,23 @@ ACP cancellation has an additional attachment authorization check at the actor
 transition. See [ACP](acp.md) and
 [`acp_session.authorize_cancellation`](../apps/albedo/src/albedo/acp/acp_session.gleam).
 
+## One-off CLI session cleanup
+
+`rubedo --prompt ... --ephemeral` creates a new session and asks the daemon to
+delete that exact leaf with its current configuration validator after the
+invocation finishes, including handled interruption. It cannot be combined with
+`--session`. The CLI reports an unconfirmed cleanup as an error with the session
+identity rather than guessing from a collection listing. Existing sessions and
+child trees are not selected for deletion.
+
+This is an opt-in lifecycle convenience, not a security policy or a
+non-persistence guarantee: a hard process kill, uncertain creation, daemon
+unavailability, or conditional deletion refusal can leave a session behind. It
+neither disables tools nor prevents provider retention or other enabled
+extensions from receiving data. Keep existing chat-only model and isolated
+workspace restrictions in place. Daemon-owned expiration and immutable session
+policies require separate admission and recovery contracts.
+
 ## Attached files
 
 [`http_sessions.input`](../apps/albedo/src/albedo/http/http_sessions.gleam)

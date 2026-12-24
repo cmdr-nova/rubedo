@@ -190,6 +190,7 @@ type rootPromptFlags struct {
 	cyberAccess string
 	persona     string
 	timeout     time.Duration
+	ephemeral   bool
 }
 
 func NewRoot(deps Dependencies) *cobra.Command {
@@ -200,6 +201,7 @@ func NewRoot(deps Dependencies) *cobra.Command {
 	root.AddCommand(dispatch("acp", "serve Agent Client Protocol over stdio"), dispatch("web", "serve the browser client"), dispatch("tui", "open the terminal client"))
 	root.Flags().StringVarP(&flags.prompt, "prompt", "p", "", "send a prompt and print the reply. Starts a session in the current folder unless you pass --session.")
 	root.Flags().StringVarP(&flags.session, "session", "s", "", "send the prompt to an existing session")
+	root.Flags().BoolVar(&flags.ephemeral, "ephemeral", false, "delete the newly created prompt session on return; requires --prompt")
 	root.Flags().StringVarP(&flags.model, "model", "m", "", "model id or provider/model; requires --prompt")
 	root.Flags().StringVar(&flags.persona, "persona", "", "persona id for a new session; requires --prompt")
 	root.Flags().StringVar(&flags.cyberAccess, "cyber-access", "", "standard uses the normal session access mode. daybreak_blue requires an eligible account and model. Requires --prompt.")
@@ -245,6 +247,7 @@ func runRootCommand(cmd *cobra.Command, deps Dependencies, flags rootPromptFlags
 		CyberAccess:   access.value,
 		Timeout:       flags.timeout,
 		ContextWindow: window,
+		Ephemeral:     flags.ephemeral,
 	})
 	if err != nil {
 		return err
@@ -254,7 +257,7 @@ func runRootCommand(cmd *cobra.Command, deps Dependencies, flags rootPromptFlags
 }
 
 func rejectPromptOnlyFlags(cmd *cobra.Command) error {
-	for _, name := range []string{"session", "model", "persona", "timeout", "context-window", "cyber-access"} {
+	for _, name := range []string{"session", "model", "persona", "timeout", "context-window", "cyber-access", "ephemeral"} {
 		if cmd.Flags().Changed(name) {
 			return fmt.Errorf("--%s requires --prompt", name)
 		}

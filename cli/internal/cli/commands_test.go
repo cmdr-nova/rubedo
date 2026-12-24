@@ -74,6 +74,8 @@ func TestConcurrentExecutionsKeepTerminalStreams(t *testing.T) {
 func TestCyberAccessFlagsRejectBeforeConnection(t *testing.T) {
 	for _, args := range [][]string{
 		{"--cyber-access=daybreak_blue"},
+		{"--ephemeral"},
+		{"--prompt=x", "--session=existing", "--ephemeral"},
 		{"--prompt=x", "--cyber-access=daybreak_red"},
 		{"--prompt=x", "--cyber-access="},
 		{"--prompt=x", "--cyber-access=blue"},
