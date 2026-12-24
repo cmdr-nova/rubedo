@@ -170,6 +170,9 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    outputs:
+      artifact-id: ${{ steps.release-upload.outputs.artifact-id }}
+      artifact-digest: ${{ steps.release-upload.outputs.artifact-digest }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -195,6 +198,8 @@ jobs:
           echo "out=$out" >> "$GITHUB_OUTPUT"
       - name: export verified companion closure
         if: >-
+          (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          vars.DAEMON_RELEASE_ENABLED == '1') ||
           github.event_name == 'workflow_dispatch' || (github.event_name ==
           'pull_request' &&
            github.event.pull_request.head.repo.full_name == github.repository &&
@@ -217,9 +222,13 @@ jobs:
           printf '%s\n' "$SOURCE_SHA" > source-revision
           printf '%s\n' "$OUT" > store-path
           printf '%s\n' "$(nix eval --impure --raw --expr builtins.currentSystem)" > platform
+          if test "$GITHUB_EVENT_NAME" = push; then test "$(cat platform)" = x86_64-linux; fi
           shasum -a 256 closure.nix.gz closure.paths source-revision store-path platform > SHA256SUMS
       - name: upload companion closure
+        id: release-upload
         if: >-
+          (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          vars.DAEMON_RELEASE_ENABLED == '1') ||
           github.event_name == 'workflow_dispatch' || (github.event_name ==
           'pull_request' &&
            github.event.pull_request.head.repo.full_name == github.repository &&
@@ -230,18 +239,23 @@ jobs:
             rubedo-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{
             github.run_attempt }}
           path: ${{ runner.temp }}/rubedo-artifact/
-          retention-days: 7
+          retention-days: 30
           compression-level: 0
           if-no-files-found: error
 
   package-macos:
     if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          vars.DAEMON_RELEASE_ENABLED == '1') ||
       (github.event_name == 'workflow_dispatch' && inputs.macos) ||
       (github.event_name == 'pull_request' &&
        github.event.pull_request.head.repo.full_name == github.repository &&
        github.head_ref == 'companion/session-lifecycle')
     runs-on: macos-latest
     timeout-minutes: 120
+    outputs:
+      artifact-id: ${{ steps.release-upload.outputs.artifact-id }}
+      artifact-digest: ${{ steps.release-upload.outputs.artifact-digest }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -257,6 +271,8 @@ jobs:
           echo "out=$out" >> "$GITHUB_OUTPUT"
       - name: export verified companion closure
         if: >-
+          (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          vars.DAEMON_RELEASE_ENABLED == '1') ||
           github.event_name == 'workflow_dispatch' || (github.event_name ==
           'pull_request' &&
            github.event.pull_request.head.repo.full_name == github.repository &&
@@ -279,9 +295,13 @@ jobs:
           printf '%s\n' "$SOURCE_SHA" > source-revision
           printf '%s\n' "$OUT" > store-path
           printf '%s\n' "$(nix eval --impure --raw --expr builtins.currentSystem)" > platform
+          if test "$GITHUB_EVENT_NAME" = push; then test "$(cat platform)" = aarch64-darwin; fi
           shasum -a 256 closure.nix.gz closure.paths source-revision store-path platform > SHA256SUMS
       - name: upload companion closure
+        id: release-upload
         if: >-
+          (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          vars.DAEMON_RELEASE_ENABLED == '1') ||
           github.event_name == 'workflow_dispatch' || (github.event_name ==
           'pull_request' &&
            github.event.pull_request.head.repo.full_name == github.repository &&
@@ -292,6 +312,71 @@ jobs:
             rubedo-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{
             github.run_attempt }}
           path: ${{ runner.temp }}/rubedo-artifact/
-          retention-days: 7
+          retention-days: 30
           compression-level: 0
+          if-no-files-found: error
+
+  release-manifest:
+    needs: [checks, changes, tests, package-linux, package-macos]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository == 'cmdr-nova/rubedo' && vars.DAEMON_RELEASE_ENABLED == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: daemon-release
+    permissions:
+      contents: read
+    steps:
+      # No checkout, artifact execution, repository scripts or signing secrets
+      # in the test/build jobs. Only the fixed manifest is signed here.
+      - name: Sign manifest after every required CI job succeeds
+        id: sign
+        env:
+          SIGNING_KEY: ${{ secrets.DAEMON_RELEASE_SIGNING_KEY }}
+          SOURCE: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          LINUX_ID: ${{ needs.package-linux.outputs.artifact-id }}
+          LINUX_DIGEST: ${{ needs.package-linux.outputs.artifact-digest }}
+          MAC_ID: ${{ needs.package-macos.outputs.artifact-id }}
+          MAC_DIGEST: ${{ needs.package-macos.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "Release signing not configured; no deployable manifest published."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          umask 077
+          mkdir -p "$RUNNER_TEMP/release-manifest"
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          unset SIGNING_KEY
+          export MANIFEST="$RUNNER_TEMP/release-manifest/release.json"
+          python3 - <<'PYMANIFEST'
+          import json, os, re, time
+          from pathlib import Path
+          def artifact(platform, ident, digest):
+              assert re.fullmatch(r"[1-9][0-9]*", ident)
+              assert re.fullmatch(r"[a-f0-9]{64}", digest)
+              return {"platform": platform, "artifact_id": int(ident), "sha256": digest}
+          sha = os.environ["SOURCE"]
+          assert re.fullmatch(r"[a-f0-9]{40}", sha)
+          data = {"v": 1, "repo": os.environ["REPOSITORY"], "commit": sha,
+                  "run_id": int(os.environ["RUN_ID"]), "attempt": int(os.environ["ATTEMPT"]),
+                  "created": int(time.time()), "artifacts": [artifact("x86_64-linux", os.environ["LINUX_ID"], os.environ["LINUX_DIGEST"]),
+                                             artifact("aarch64-darwin", os.environ["MAC_ID"], os.environ["MAC_DIGEST"])]}
+          Path(os.environ["MANIFEST"]).write_text(json.dumps(data, sort_keys=True, separators=(",", ":")) + "\n")
+          PYMANIFEST
+          ssh-keygen -Y sign -f "$key" -n daemon-release-v1 "$MANIFEST"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Upload signed release manifest
+        if: steps.sign.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: daemon-release-manifest-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-manifest/
+          retention-days: 30
           if-no-files-found: error
