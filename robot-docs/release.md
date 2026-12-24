@@ -124,6 +124,27 @@ test execution.
 the tag. The workflow skips that step for manual runs. Bucket policy and
 deployed infrastructure are outside this repository's evidence.
 
+## Opt-in GitHub companion release manifests
+
+[GitHub CI](../.github/workflows/ci.yml) can export the tested Linux and Apple
+silicon Nix closures on pushes to main when the repository variable
+`DAEMON_RELEASE_ENABLED` is `1`. Existing PR and manual companion artifact
+exports are unchanged and cannot publish a deployable manifest. The final
+`release-manifest` job depends on the hygiene checks, all test suites and both
+package jobs. It signs a bounded JSON manifest containing the exact repository,
+source revision, run ID, run attempt, platform, artifact ID and artifact digest
+with the separate `DAEMON_RELEASE_SIGNING_KEY` secret in the `daemon-release`
+environment. Missing signing configuration publishes no signed manifest. The
+signer job does not check out or execute candidate code.
+
+The external owner-managed release controller verifies the complete main-push CI
+run, pinned signing public key, manifest and downloaded artifact digest. This
+workflow does not deploy packages, access private daemon state or provision host
+credentials. Local profile and channel cutover, health checks and rollback
+require a separately tested host adapter. Leave release production disabled
+until the owner provisions its distinct signing key and reviews the first
+artifact. Enabling both package builds increases CI time and storage.
+
 ## Related pages
 
 - [All topics](README.md)
