@@ -199,9 +199,8 @@ jobs:
       - name: export verified companion closure
         if: >-
           (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-          vars.DAEMON_RELEASE_ENABLED == '1') ||
-          github.event_name == 'workflow_dispatch' || (github.event_name ==
-          'pull_request' &&
+          vars.DAEMON_RELEASE_ENABLED == '1') || github.event_name ==
+          'workflow_dispatch' || (github.event_name == 'pull_request' &&
            github.event.pull_request.head.repo.full_name == github.repository &&
            github.head_ref == 'companion/session-lifecycle')
         env:
@@ -228,9 +227,8 @@ jobs:
         id: release-upload
         if: >-
           (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-          vars.DAEMON_RELEASE_ENABLED == '1') ||
-          github.event_name == 'workflow_dispatch' || (github.event_name ==
-          'pull_request' &&
+          vars.DAEMON_RELEASE_ENABLED == '1') || github.event_name ==
+          'workflow_dispatch' || (github.event_name == 'pull_request' &&
            github.event.pull_request.head.repo.full_name == github.repository &&
            github.head_ref == 'companion/session-lifecycle')
         uses: actions/upload-artifact@v4
@@ -272,9 +270,8 @@ jobs:
       - name: export verified companion closure
         if: >-
           (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-          vars.DAEMON_RELEASE_ENABLED == '1') ||
-          github.event_name == 'workflow_dispatch' || (github.event_name ==
-          'pull_request' &&
+          vars.DAEMON_RELEASE_ENABLED == '1') || github.event_name ==
+          'workflow_dispatch' || (github.event_name == 'pull_request' &&
            github.event.pull_request.head.repo.full_name == github.repository &&
            github.head_ref == 'companion/session-lifecycle')
         env:
@@ -301,9 +298,8 @@ jobs:
         id: release-upload
         if: >-
           (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-          vars.DAEMON_RELEASE_ENABLED == '1') ||
-          github.event_name == 'workflow_dispatch' || (github.event_name ==
-          'pull_request' &&
+          vars.DAEMON_RELEASE_ENABLED == '1') || github.event_name ==
+          'workflow_dispatch' || (github.event_name == 'pull_request' &&
            github.event.pull_request.head.repo.full_name == github.repository &&
            github.head_ref == 'companion/session-lifecycle')
         uses: actions/upload-artifact@v4
@@ -320,7 +316,8 @@ jobs:
     needs: [checks, changes, tests, package-linux, package-macos]
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      github.repository == 'cmdr-nova/rubedo' && vars.DAEMON_RELEASE_ENABLED == '1'
+      github.repository == 'cmdr-nova/rubedo' && vars.DAEMON_RELEASE_ENABLED ==
+      '1'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: daemon-release
@@ -376,7 +373,9 @@ jobs:
         if: steps.sign.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: daemon-release-manifest-${{ github.run_id }}-${{ github.run_attempt }}
+          name:
+            daemon-release-manifest-${{ github.run_id }}-${{ github.run_attempt
+            }}
           path: ${{ runner.temp }}/release-manifest/
           retention-days: 30
           if-no-files-found: error
