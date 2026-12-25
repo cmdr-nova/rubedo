@@ -83,7 +83,7 @@ pub fn spawn_unlinked(run: fn() -> value) -> process.Pid {
   process.spawn_unlinked(carried(run))
 }
 
-  /// Spawn a finite external job, acquiring its lease before the process exists.
+/// Spawn a finite external job, acquiring its lease before the process exists.
 pub fn spawn_tracked(
   kind: String,
   run: fn() -> Bool,

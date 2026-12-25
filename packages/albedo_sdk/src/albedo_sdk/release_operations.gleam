@@ -26,8 +26,10 @@ pub fn with_parent(lease: Lease, run: fn() -> a) -> a
 /// Atomically acquire before spawning, then hand ownership to the linked
 /// worker before its callback can start. False means an uncertain effect.
 @external(erlang, "albedo_release_operations", "spawn_tracked")
-pub fn spawn_tracked(kind: String, run: fn() -> Bool) ->
-  Result(process.Pid, String)
+pub fn spawn_tracked(
+  kind: String,
+  run: fn() -> Bool,
+) -> Result(process.Pid, String)
 
 /// Enabled, marker mode, active, uncertain, durable, tracked drained, counts.
 @external(erlang, "albedo_release_operations", "status")
@@ -39,19 +41,19 @@ pub fn carried(run: fn() -> a) -> fn() -> a
 
 /// Gate a synchronous operation; thrown callbacks latch uncertainty.
 @external(erlang, "albedo_release_operations", "run")
-pub fn run(
-  kind: String,
-  invoke: fn() -> #(a, Bool),
-  reject: fn() -> a,
-) -> a
+pub fn run(kind: String, invoke: fn() -> #(a, Bool), reject: fn() -> a) -> a
 
 /// Result errors may follow an external effect, so conservatively latch.
 pub fn run_result(
   kind: String,
   invoke: fn() -> Result(a, String),
 ) -> Result(a, String) {
-  run(kind, fn() {
-    let outcome = invoke()
-    #(outcome, result.is_ok(outcome))
-  }, fn() { Error("release operation admission closed or unavailable") })
+  run(
+    kind,
+    fn() {
+      let outcome = invoke()
+      #(outcome, result.is_ok(outcome))
+    },
+    fn() { Error("release operation admission closed or unavailable") },
+  )
 }

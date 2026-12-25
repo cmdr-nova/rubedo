@@ -12,8 +12,10 @@
 -define(DIRTY, <<"active-or-uncertain\n">>).
 
 paths() ->
-    {os:getenv("ALBEDO_RELEASE_OPERATIONS_FILE", ""),
-        os:getenv("ALBEDO_RELEASE_OPERATIONS_STATE_FILE", "")}.
+    {
+        os:getenv("ALBEDO_RELEASE_OPERATIONS_FILE", ""),
+        os:getenv("ALBEDO_RELEASE_OPERATIONS_STATE_FILE", "")
+    }.
 
 start() ->
     case paths() of
@@ -56,7 +58,8 @@ finish({lease, Pid, Ref}, Confirmed) ->
 with_parent(Lease, Run) ->
     Old = get(?PARENT),
     put(?PARENT, Lease),
-    try Run()
+    try
+        Run()
     after
         case Old of
             undefined -> erase(?PARENT);
@@ -70,7 +73,8 @@ carried(Run) ->
 
 run(Kind, Invoke, Reject) ->
     case acquire(Kind) of
-        {error, _} -> Reject();
+        {error, _} ->
+            Reject();
         {ok, Lease} ->
             try with_parent(Lease, Invoke) of
                 {Outcome, Confirmed} ->
@@ -100,7 +104,8 @@ spawn_tracked(Kind, Run) ->
                                     erlang:raise(Class, Reason, Stack)
                             end
                         end);
-                    abort -> ok
+                    abort ->
+                        ok
                 after 5000 -> ok
                 end
             end),
@@ -113,7 +118,8 @@ spawn_tracked(Kind, Run) ->
                     finish(Lease, false),
                     {error, <<"release operation handoff unavailable">>}
             end;
-        {error, _} = Error -> Error
+        {error, _} = Error ->
+            Error
     end.
 
 status() ->
@@ -126,45 +132,74 @@ status_on(Pid) ->
     safe_call(Pid, status, {true, <<"unavailable">>, 0, true, false, false, []}).
 
 safe_call(Pid, Request, Fallback) ->
-    try gen_server:call(Pid, Request, 5000)
-    catch exit:_ -> Fallback
+    try
+        gen_server:call(Pid, Request, 5000)
+    catch
+        exit:_ -> Fallback
     end.
 
 init({Marker, Journal}) ->
     %% An unavailable or previously dirty journal is never reset by startup.
-    Base = #{marker => Marker, journal => Journal, fd => undefined, identity => undefined,
-        leases => #{}, dirty => true, uncertain => true, durable => false},
+    Base = #{
+        marker => Marker,
+        journal => Journal,
+        fd => undefined,
+        identity => undefined,
+        leases => #{},
+        dirty => true,
+        uncertain => true,
+        durable => false
+    },
     case journal_identity(Journal) of
         {ok, Identity} ->
             case file:open(Journal, [read, write, raw, binary]) of
                 {ok, Fd} ->
                     Clean = file:pread(Fd, 0, 128) =:= {ok, ?CLEAN},
                     Dirty = file:pread(Fd, 0, 128) =:= {ok, ?DIRTY},
-                    State = Base#{fd := Fd, identity := Identity,
-                        dirty := not Clean, uncertain := not Clean, durable := Clean orelse Dirty},
+                    State = Base#{
+                        fd := Fd,
+                        identity := Identity,
+                        dirty := not Clean,
+                        uncertain := not Clean,
+                        durable := Clean orelse Dirty
+                    },
                     {ok, validate(State)};
-                _ -> {ok, Base}
+                _ ->
+                    {ok, Base}
             end;
-        _ -> {ok, Base}
+        _ ->
+            {ok, Base}
     end.
 
 journal_identity(Path) ->
     case file:read_link_info(Path) of
-        {ok, #file_info{type = regular, links = 1, mode = Mode, inode = I,
-            major_device = Dev, minor_device = Minor}} when Mode band 8#077 =:= 0 ->
+        {ok, #file_info{
+            type = regular,
+            links = 1,
+            mode = Mode,
+            inode = I,
+            major_device = Dev,
+            minor_device = Minor
+        }} when Mode band 8#077 =:= 0 ->
             {ok, {Dev, Minor, I}};
-        _ -> error
+        _ ->
+            error
     end.
 
 validate(#{durable := true, journal := Journal, identity := Identity} = State) ->
     case journal_identity(Journal) of
         {ok, Identity} ->
-            Expected = case maps:get(dirty, State) of true -> ?DIRTY; false -> ?CLEAN end,
+            Expected =
+                case maps:get(dirty, State) of
+                    true -> ?DIRTY;
+                    false -> ?CLEAN
+                end,
             case file:pread(maps:get(fd, State), 0, 128) of
                 {ok, Expected} -> State;
                 _ -> State#{durable := false, uncertain := true}
             end;
-        _ -> State#{durable := false, uncertain := true}
+        _ ->
+            State#{durable := false, uncertain := true}
     end;
 validate(State) ->
     State.
@@ -177,7 +212,8 @@ mode(Path) ->
                 {ok, <<"closed\n">>} -> <<"closed">>;
                 _ -> <<"unavailable">>
             end;
-        _ -> <<"unavailable">>
+        _ ->
+            <<"unavailable">>
     end.
 
 kind(<<"tool">>) -> <<"tool">>;
@@ -191,7 +227,8 @@ kind(_) -> <<"other">>.
 
 parent_active({lease, Pid, Ref}, Leases) when Pid =:= self() ->
     maps:is_key(Ref, Leases);
-parent_active(_, _) -> false.
+parent_active(_, _) ->
+    false.
 
 admitted(<<"open">>, _, _) -> true;
 admitted(<<"closed">>, Parent, Leases) -> parent_active(Parent, Leases);
@@ -200,16 +237,20 @@ admitted(_, _, _) -> false.
 handle_call({acquire, Kind, Parent}, {Owner, _}, State0) ->
     State = validate(State0),
     Leases = maps:get(leases, State),
-    case maps:get(durable, State) andalso
-        admitted(mode(maps:get(marker, State)), Parent, Leases) of
+    case
+        maps:get(durable, State) andalso
+            admitted(mode(maps:get(marker, State)), Parent, Leases)
+    of
         true ->
             case mark_dirty(State) of
                 #{durable := true} = DirtyState ->
                     Ref = make_ref(),
                     Monitor = erlang:monitor(process, Owner),
-                    {reply, {ok, {lease, self(), Ref}},
-                        DirtyState#{leases := Leases#{Ref => {Owner, Monitor, kind(Kind)}}}};
-                Failed -> {reply, {error, <<"release operation journal unavailable">>}, Failed}
+                    {reply, {ok, {lease, self(), Ref}}, DirtyState#{
+                        leases := Leases#{Ref => {Owner, Monitor, kind(Kind)}}
+                    }};
+                Failed ->
+                    {reply, {error, <<"release operation journal unavailable">>}, Failed}
             end;
         false ->
             {reply, {error, <<"release operation admission closed or unavailable">>}, State}
@@ -220,16 +261,20 @@ handle_call({handoff, Ref, Worker}, {Owner, _}, #{leases := Leases} = State) ->
             NewMonitor = erlang:monitor(process, Worker),
             erlang:demonitor(OldMonitor, [flush]),
             {reply, ok, State#{leases := Leases#{Ref => {Worker, NewMonitor, Kind}}}};
-        _ -> {reply, failed, State}
+        _ ->
+            {reply, failed, State}
     end;
 handle_call({finish, Ref, Confirmed}, {Owner, _}, #{leases := Leases} = State) ->
     case maps:find(Ref, Leases) of
         {ok, {Owner, Monitor, _}} ->
             erlang:demonitor(Monitor, [flush]),
-            Next = State#{leases := maps:remove(Ref, Leases),
-                uncertain := maps:get(uncertain, State) orelse Confirmed =/= true},
+            Next = State#{
+                leases := maps:remove(Ref, Leases),
+                uncertain := maps:get(uncertain, State) orelse Confirmed =/= true
+            },
             {reply, ok, settle(Next)};
-        _ -> {reply, failed, State}
+        _ ->
+            {reply, failed, State}
     end;
 handle_call(status, _From, State0) ->
     State = validate(State0),
@@ -239,10 +284,15 @@ handle_call(status, _From, State0) ->
     Durable = maps:get(durable, State),
     Active = maps:size(Leases),
     Drained = Mode =:= <<"closed">> andalso Active =:= 0 andalso not Uncertain andalso Durable,
-    Counts = maps:fold(fun(_, {_, _, Kind}, Acc) ->
-        maps:update_with(Kind, fun(N) -> N + 1 end, 1, Acc)
-    end, #{}, Leases),
-    {reply, {true, Mode, Active, Uncertain, Durable, Drained, lists:sort(maps:to_list(Counts))}, State};
+    Counts = maps:fold(
+        fun(_, {_, _, Kind}, Acc) ->
+            maps:update_with(Kind, fun(N) -> N + 1 end, 1, Acc)
+        end,
+        #{},
+        Leases
+    ),
+    {reply, {true, Mode, Active, Uncertain, Durable, Drained, lists:sort(maps:to_list(Counts))},
+        State};
 handle_call(_, _, State) ->
     {reply, failed, State}.
 
@@ -254,13 +304,15 @@ handle_info({'DOWN', Monitor, process, _, _}, #{leases := Leases} = State) ->
         true -> {noreply, State};
         false -> {noreply, State#{leases := Remaining, uncertain := true}}
     end;
-handle_info(_, State) -> {noreply, State}.
+handle_info(_, State) ->
+    {noreply, State}.
 
 mark_dirty(#{dirty := true} = State) -> State;
 mark_dirty(State) -> persist(?DIRTY, true, State).
 
-settle(#{leases := Leases, uncertain := false, durable := true} = State)
-    when map_size(Leases) =:= 0 ->
+settle(#{leases := Leases, uncertain := false, durable := true} = State) when
+    map_size(Leases) =:= 0
+->
     persist(?CLEAN, false, validate(State));
 settle(State) ->
     validate(State).
@@ -276,13 +328,17 @@ persist(Bytes, Dirty, #{durable := true, fd := Fd} = State) ->
                                 ok -> validate(State#{dirty := Dirty});
                                 _ -> failed(State)
                             end;
-                        _ -> failed(State)
+                        _ ->
+                            failed(State)
                     end;
-                _ -> failed(State)
+                _ ->
+                    failed(State)
             end;
-        _ -> failed(State)
+        _ ->
+            failed(State)
     end;
-persist(_, _, State) -> failed(State).
+persist(_, _, State) ->
+    failed(State).
 
 failed(State) ->
     State#{durable := false, uncertain := true}.

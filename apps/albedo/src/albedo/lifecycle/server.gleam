@@ -470,7 +470,8 @@ fn release_status(
 }
 
 fn release_operations_status() -> json.Json {
-  let #(enabled, mode, active, uncertain, durable, drained, counts) = release_operations.status()
+  let #(enabled, mode, active, uncertain, durable, drained, counts) =
+    release_operations.status()
   json.object([
     #("enabled", json.bool(enabled)),
     #("mode", json.string(mode)),
@@ -479,9 +480,10 @@ fn release_operations_status() -> json.Json {
     #("durable", json.bool(durable)),
     #("tracked_drained", json.bool(drained)),
     #("extension_job_coverage_complete", json.bool(False)),
-    #("counts", json.object(list.map(counts, fn(count) {
-      #(count.0, json.int(count.1))
-    }))),
+    #(
+      "counts",
+      json.object(list.map(counts, fn(count) { #(count.0, json.int(count.1)) })),
+    ),
   ])
 }
 

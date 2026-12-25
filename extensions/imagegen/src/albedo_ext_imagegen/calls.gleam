@@ -876,12 +876,13 @@ fn execute(
   let work = run.work
   let worker =
     network_context.spawn(fn() {
-      let reply = release_operations.run_result("imagegen", fn() {
-        case albedo_protect.attempt(work) {
-          Ok(reply) -> reply
-          Error(_) -> uncertain("request worker failed")
-        }
-      })
+      let reply =
+        release_operations.run_result("imagegen", fn() {
+          case albedo_protect.attempt(work) {
+            Ok(reply) -> reply
+            Error(_) -> uncertain("request worker failed")
+          }
+        })
       process.send(results, reply)
     })
   let worker_monitor = process.monitor(worker)

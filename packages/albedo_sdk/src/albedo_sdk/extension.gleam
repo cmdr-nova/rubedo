@@ -122,14 +122,18 @@ pub fn invoke(
   context: Context,
   arguments: String,
 ) -> Result(Output, Failure) {
-  release_operations.run("tool", fn() {
-    let outcome = invoke_unfenced(tool, context, arguments)
-    let confirmed = case outcome {
-      Ok(output) -> !output.failed
-      Error(_) -> False
-    }
-    #(outcome, confirmed)
-  }, fn() { Error(Refused("release operation admission closed or unavailable")) })
+  release_operations.run(
+    "tool",
+    fn() {
+      let outcome = invoke_unfenced(tool, context, arguments)
+      let confirmed = case outcome {
+        Ok(output) -> !output.failed
+        Error(_) -> False
+      }
+      #(outcome, confirmed)
+    },
+    fn() { Error(Refused("release operation admission closed or unavailable")) },
+  )
 }
 
 fn invoke_unfenced(

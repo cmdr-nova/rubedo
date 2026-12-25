@@ -675,10 +675,23 @@ fn send_call(
   timeout: Int,
   progress: Option(Reporting),
 ) -> Result(Dynamic, Failure) {
-  release_operations.run("mcp", fn() {
-    let outcome = send_call_unfenced(client, method, params, parameters, extensions, timeout, progress)
-    #(outcome, result.is_ok(outcome))
-  }, fn() { Error(Lost("release operation admission closed or unavailable")) })
+  release_operations.run(
+    "mcp",
+    fn() {
+      let outcome =
+        send_call_unfenced(
+          client,
+          method,
+          params,
+          parameters,
+          extensions,
+          timeout,
+          progress,
+        )
+      #(outcome, result.is_ok(outcome))
+    },
+    fn() { Error(Lost("release operation admission closed or unavailable")) },
+  )
 }
 
 fn send_call_unfenced(

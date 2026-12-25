@@ -2,8 +2,11 @@
 -export([exercise/0]).
 
 exercise() ->
-    Dir = filename:join("/tmp", "albedo-release-operations-" ++
-        integer_to_list(erlang:unique_integer([positive])) ++ "-" ++ os:getpid()),
+    Dir = filename:join(
+        "/tmp",
+        "albedo-release-operations-" ++
+            integer_to_list(erlang:unique_integer([positive])) ++ "-" ++ os:getpid()
+    ),
     ok = file:make_dir(Dir),
     Marker = filename:join(Dir, "marker"),
     Journal = filename:join(Dir, "journal"),
@@ -30,9 +33,14 @@ exercise() ->
         Worker = spawn(fun() ->
             {ok, _} = albedo_release_operations:acquire_on(Gate, <<"honcho">>, undefined),
             Me ! acquired,
-            receive never -> ok end
+            receive
+                never -> ok
+            end
         end),
-        receive acquired -> ok after 1000 -> error(worker_not_started) end,
+        receive
+            acquired -> ok
+        after 1000 -> error(worker_not_started)
+        end,
         exit(Worker, kill),
         wait_uncertain(Gate, 100),
         ok = gen_server:stop(Gate),
@@ -58,9 +66,13 @@ exercise() ->
         file:del_dir(Dir)
     end.
 
-wait_uncertain(_, 0) -> error(worker_not_latched);
+wait_uncertain(_, 0) ->
+    error(worker_not_latched);
 wait_uncertain(Gate, Attempts) ->
     case albedo_release_operations:status_on(Gate) of
-        {true, <<"open">>, 0, true, true, false, []} -> ok;
-        _ -> timer:sleep(10), wait_uncertain(Gate, Attempts - 1)
+        {true, <<"open">>, 0, true, true, false, []} ->
+            ok;
+        _ ->
+            timer:sleep(10),
+            wait_uncertain(Gate, Attempts - 1)
     end.
