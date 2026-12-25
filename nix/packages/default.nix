@@ -61,7 +61,7 @@
     };
     # Hosted builders can produce different bytes for the same local inputs.
     # Scope the leaves before shipment seals them and the wrappers select them.
-    hostedMac = identity:
+    hostedRelease = identity:
       assert builtins.match "[0-9a-f]{40}-[1-9][0-9]*-[1-9][0-9]*" identity != null; let
         scope = package: package.overrideAttrs {RUBEDO_HOSTED_RELEASE = identity;};
         leaves = {
@@ -145,9 +145,13 @@
         touch "$out"
       '';
   in {
-    legacyPackages = pkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "aarch64-darwin") {
-      inherit hostedMac;
-    };
+    legacyPackages =
+      pkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "aarch64-darwin") {
+        hostedMac = hostedRelease;
+      }
+      // pkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
+        hostedLinux = hostedRelease;
+      };
     packages =
       {
         inherit chrome-headless-shell complexipy render usageCore albedo tg daemon;
