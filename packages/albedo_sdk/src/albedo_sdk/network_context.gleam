@@ -8,6 +8,7 @@ import albedo_model_stream/http
 import albedo_process/local
 import albedo_sdk/host_resources
 import albedo_sdk/network.{type Service}
+import albedo_sdk/release_operations
 import gleam/erlang/process
 import gleam/int
 import gleam/option.{type Option, None, Some}
@@ -62,14 +63,14 @@ pub fn routed(
   run: fn() -> Result(value, String),
 ) -> Result(value, String) {
   use route <- result.try(network.resolve(service))
-  with_route(route, run)
+  release_operations.run_result("extension", fn() { with_route(route, run) })
 }
 
 /// `run` under the caller's current route, for a process the caller spawns.
 /// It is also the `carry` for `albedo_process/parallel.map_carrying`.
 pub fn carried(run: fn() -> value) -> fn() -> value {
   let route = current()
-  fn() { with_route(route, run) }
+  release_operations.carried(fn() { with_route(route, run) })
 }
 
 /// Spawn a linked process running `run` under the caller's current route.
@@ -80,4 +81,13 @@ pub fn spawn(run: fn() -> value) -> process.Pid {
 /// Spawn an unlinked process running `run` under the caller's current route.
 pub fn spawn_unlinked(run: fn() -> value) -> process.Pid {
   process.spawn_unlinked(carried(run))
+}
+
+  /// Spawn a finite external job, acquiring its lease before the process exists.
+pub fn spawn_tracked(
+  kind: String,
+  run: fn() -> Bool,
+) -> Result(process.Pid, String) {
+  let route = current()
+  release_operations.spawn_tracked(kind, fn() { with_route(route, run) })
 }
