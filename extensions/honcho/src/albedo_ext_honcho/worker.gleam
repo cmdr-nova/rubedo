@@ -299,12 +299,7 @@ fn dispatch(
       let done = state.done
       case
         network_context.spawn_tracked("honcho", fn() {
-          let outcome = run_key(access, allowed, reply, key)
-          process.send(done, #(key, process.self(), outcome))
-          case outcome {
-            Ok(Later(_)) | Error(_) -> False
-            Ok(_) -> True
-          }
+          run_delivery_attempt(access, allowed, reply, key, done)
         })
       {
         Ok(pid) -> {
@@ -321,6 +316,21 @@ fn dispatch(
       }
     }
     _, _ -> state
+  }
+}
+
+fn run_delivery_attempt(
+  access: ledger.Access,
+  allowed: discord.Allowed,
+  reply: discord.Reply,
+  key: Key,
+  done: Subject(#(Key, Pid, Result(Next, String))),
+) -> Bool {
+  let outcome = run_key(access, allowed, reply, key)
+  process.send(done, #(key, process.self(), outcome))
+  case outcome {
+    Ok(Later(_)) | Error(_) -> False
+    Ok(_) -> True
   }
 }
 
