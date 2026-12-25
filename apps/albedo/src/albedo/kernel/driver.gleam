@@ -2380,35 +2380,41 @@ fn receive_host_call(id: String, frame: Dynamic, state: State) -> State {
     )
   {
     driver_wire.IgnoreHostCall -> state
-    driver_wire.RunHostCall(method, args, replayable) -> {
-      case release_operations.acquire("host-call") {
-        Error(_) ->
-          host_reply(
-            id,
-            wire.failed_reply(
-              "unavailable",
-              "release operation admission closed",
-            ),
-            state,
-          )
-        Ok(lease) -> {
-          let parent = ticks(process.self())
-          let host = state.host
-          // The driver retains ownership until the reply is durably recorded.
-          process.spawn_unlinked(fn() {
-            let reply =
-              release_operations.with_parent(lease, fn() {
-                driver_codec.host_call(host, method, args)
-              })
-            process.send(parent, HostReply(id, reply))
-          })
-          let call = PendingCall(state.in_seq, replayable, lease)
-          State(..state, calls: dict.insert(state.calls, id, call))
-        }
-      }
-    }
+    driver_wire.RunHostCall(method, args, replayable) ->
+      start_host_call(state, id, method, args, replayable)
     driver_wire.FailHostCall(code, message) ->
       host_reply(id, wire.failed_reply(code, message), state)
+  }
+}
+
+fn start_host_call(
+  state: State,
+  id: String,
+  method: String,
+  args: Dynamic,
+  replayable: Bool,
+) -> State {
+  case release_operations.acquire("host-call") {
+    Error(_) ->
+      host_reply(
+        id,
+        wire.failed_reply("unavailable", "release operation admission closed"),
+        state,
+      )
+    Ok(lease) -> {
+      let parent = ticks(process.self())
+      let host = state.host
+      // The driver retains ownership until the reply is durably recorded.
+      process.spawn_unlinked(fn() {
+        let reply =
+          release_operations.with_parent(lease, fn() {
+            driver_codec.host_call(host, method, args)
+          })
+        process.send(parent, HostReply(id, reply))
+      })
+      let call = PendingCall(state.in_seq, replayable, lease)
+      State(..state, calls: dict.insert(state.calls, id, call))
+    }
   }
 }
 
