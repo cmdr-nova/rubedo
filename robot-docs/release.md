@@ -162,20 +162,19 @@ demonstrated admission draining and rollback without restoring live databases.
 
 ## Local Apple-silicon source authorization
 
-For the separately managed MacBook Update Agent, a protected main-push job
-may sign a source-only authorization in namespace
-`daemon-release-macos-source-v1` after the hygiene, change detection, all Linux
-tests and Linux packaging succeed. It pins the commit, CI run/attempt and
-Linux artifact metadata. This is **not** a release manifest and does not
-change the normal two-platform signed release gate. The independent host
-controller checks the completed exact main run and permits a native build
-only if the hosted macOS package was cancelled before any steps ran and the
-normal manifest was skipped; actual or ambiguous native failures block it.
-The host builds in an isolated non-admin account, verifies the local closure
-and records a host-local receipt. No self-hosted Actions runner, signing
-secret on the Mac, cross-host package authority or automatic installation
-is authorized by this receipt. Native runtime promotion and rollback require
-separate host-specific verification.
+For the separately managed MacBook Update Agent, a protected main-push job may
+sign a source-only authorization in namespace `daemon-release-macos-source-v1`
+after the hygiene, change detection, all Linux tests and Linux packaging
+succeed. It pins the commit, CI run/attempt and Linux artifact metadata. This is
+**not** a release manifest and does not change the normal two-platform signed
+release gate. The independent host controller checks the completed exact main
+run and permits a native build only if the hosted macOS package was cancelled
+before any steps ran and the normal manifest was skipped; actual or ambiguous
+native failures block it. The host builds in an isolated non-admin account,
+verifies the local closure and records a host-local receipt. No self-hosted
+Actions runner, signing secret on the Mac, cross-host package authority or
+automatic installation is authorized by this receipt. Native runtime promotion
+and rollback require separate host-specific verification.
 
 ## Related pages
 
