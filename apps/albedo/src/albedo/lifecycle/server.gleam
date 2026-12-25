@@ -1,6 +1,7 @@
 import albedo/accounts/quota
 import albedo/acp/acp_attachments
 import albedo/acp_client/bridge
+import albedo/commands/terminals
 import albedo/composition/extensions
 import albedo/generated/sql/lifecycle/server_sql
 import albedo/http/api_digest
@@ -455,12 +456,33 @@ fn release_status(
           #("active_handlers", json.int(active)),
           #("uncertain", json.bool(uncertain)),
           #("background", release_background(registry)),
+          #("runtime", release_runtime(registry)),
+          #("terminals", release_terminals()),
           #("quiescence_proven", json.bool(False)),
         ]),
       )
       |> response.set_header("cache-control", "no-store")
       |> response.set_header("connection", "close")
     }
+  }
+}
+
+fn release_runtime(registry: Subject(Message)) -> json.Json {
+  case registry.host(registry) {
+    Error(_) -> json.null()
+    Ok(host) -> runtime.release_inventory(host) |> result.unwrap(json.null())
+  }
+}
+
+fn release_terminals() -> json.Json {
+  case terminals.release_count() {
+    Ok(None) -> json.object([#("manager_present", json.bool(False))])
+    Ok(Some(count)) ->
+      json.object([
+        #("manager_present", json.bool(True)),
+        #("tracked_workers", json.int(count)),
+      ])
+    Error(_) -> json.null()
   }
 }
 

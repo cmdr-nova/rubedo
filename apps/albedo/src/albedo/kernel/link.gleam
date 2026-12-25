@@ -366,8 +366,13 @@ pub fn forget_lost(
 
 /// Every recorded kernel, oldest first: what a starting daemon reattaches.
 pub fn all(storage: store.Store) -> List(Record) {
-  store.reading(storage, link_sql.all)
+  all_checked(storage)
   |> result.unwrap([])
+}
+
+/// A release observer must distinguish an empty ledger from a failed read.
+pub fn all_checked(storage: store.Store) -> Result(List(Record), String) {
+  store.reading(storage, link_sql.all)
 }
 
 /// Forget whatever kernel the session had: its row, its outbox, and its

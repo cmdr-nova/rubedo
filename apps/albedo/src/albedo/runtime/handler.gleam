@@ -19,6 +19,7 @@ import gleam/bool
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
@@ -276,6 +277,10 @@ fn refuse_observation(message: runtime_state.Message, reason: String) -> Bool {
       True
     }
     runtime_state.ObserveLoaded(_, reply) -> {
+      process.send(reply, Error(reason))
+      True
+    }
+    runtime_state.ReleaseInventory(reply) -> {
       process.send(reply, Error(reason))
       True
     }
@@ -574,6 +579,10 @@ fn serve(
       process.send(reply, admission.snapshot(state.admission))
       continue(state)
     }
+    runtime_state.ReleaseInventory(reply) -> {
+      process.send(reply, Ok(release_inventory(state)))
+      continue(state)
+    }
     runtime_state.AdmissionStopped ->
       actor.stop_abnormal("runtime admission owner stopped")
     runtime_state.Submitted(..) | runtime_state.CancelSubmitted(..) ->
@@ -588,6 +597,70 @@ fn serve(
     runtime_state.Abandoned(request, reason) ->
       continue(boot.abandoned(state, request, reason) |> boot.boot_next)
   }
+}
+
+/// Read cached kernel facts without starting, reattaching or stopping one.
+fn release_inventory(state: runtime_state.State) -> #(List(String), json.Json) {
+  let entries = dict.to_list(state.sessions)
+  let observations =
+    list.map(entries, fn(entry) {
+      let kernel = entry.1.kernel
+      #(python.live_work(kernel), python.observation(kernel))
+    })
+  let unknown =
+    list.count(observations, fn(entry) {
+      case entry {
+        #(Ok(_), Ok(observed)) -> !observed.linked
+        _ -> True
+      }
+    })
+  let live_work =
+    list.fold(observations, 0, fn(total, entry) {
+      total + result.unwrap(entry.0, 0)
+    })
+  let busy =
+    list.count(observations, fn(entry) {
+      case entry.1 {
+        Ok(observed) -> observed.busy
+        Error(_) -> False
+      }
+    })
+  let remote_jobs =
+    list.fold(observations, 0, fn(total, entry) {
+      case entry.1 {
+        Ok(observed) -> total + observed.awaited_remote_jobs
+        Error(_) -> total
+      }
+    })
+  #(
+    dict.keys(state.sessions),
+    json.object([
+      #("held_kernels", json.int(list.length(entries))),
+      #("unknown_kernel_observations", json.int(unknown)),
+      #("known_live_cells_and_jobs", json.int(live_work)),
+      #("busy_kernels", json.int(busy)),
+      #("known_awaited_remote_jobs", json.int(remote_jobs)),
+      #("booting", json.int(dict.size(state.booting))),
+      #("waiting", json.int(list.length(state.waiting))),
+      #("preparing", json.int(dict.size(state.preparing))),
+      #("active_workers", json.int(runtime_state.active(state))),
+      #("active_stop_workers", json.int(runtime_state.active_stops(state))),
+      #("failed_stop_sessions", json.int(dict.size(state.failed_stops))),
+      #("stopping_sessions", json.int(dict.size(state.stopping))),
+      #("deferred_sessions", json.int(dict.size(state.deferred))),
+      #("spares", json.int(list.length(state.spares))),
+      #("warming_spares", json.int(dict.size(state.warming))),
+      #("retired_spares", json.int(list.length(state.retired_spares))),
+      #("unconfirmed_spares", json.int(state.unconfirmed_spares)),
+      #(
+        "admission",
+        json.object(
+          dict.to_list(admission.stats(state.admission))
+          |> list.map(fn(entry) { #(entry.0, json.int(entry.1)) }),
+        ),
+      ),
+    ]),
+  )
 }
 
 fn spare_stopped(

@@ -202,6 +202,28 @@ pub fn held_kernels(runtime: Runtime) -> List(#(String, Session)) {
   )
 }
 
+/// Compare the runtime-owned kernels with every durable record, including
+/// detached and local records. An unreadable ledger is an unknown inventory.
+pub fn release_inventory(runtime: Runtime) -> Result(json.Json, String) {
+  use #(held_ids, active) <- result.try(ask(
+    runtime,
+    5000,
+    runtime_state.ReleaseInventory,
+    "release inventory",
+  ))
+  use recorded <- result.try(link.all_checked(runtime.ledger))
+  let unattached =
+    list.count(recorded, fn(record) { !list.contains(held_ids, record.session) })
+  Ok(
+    json.object([
+      #("actor", active),
+      #("recorded_kernels", json.int(list.length(recorded))),
+      #("unattached_records", json.int(unattached)),
+      #("extension_job_coverage_complete", json.bool(False)),
+    ]),
+  )
+}
+
 /// Desired discovery and retained commands are independent observations. A
 /// failed desired read cannot erase the composition the owner actually loaded.
 pub fn observe_catalog(

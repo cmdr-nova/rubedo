@@ -23,6 +23,7 @@ import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference.{type Reference}
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -470,6 +471,7 @@ pub type Message {
   Submitted(admission.Ticket, Message)
   CancelSubmitted(admission.Ticket)
   AdmissionSnapshot(Subject(String))
+  ReleaseInventory(Subject(Result(#(List(String), json.Json), String)))
   AdmissionStopped
   /// The session's prepared composition, booting no kernel.
   Prepare(String, String, fn(Result(Prepared, python.Error)) -> Nil)
