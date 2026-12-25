@@ -23,6 +23,7 @@ import albedo_ext_mcp/client_protocol.{
 import albedo_ext_mcp/client_subscriptions.{
   type ResourceNotice, type Step, type Subscriptions,
 }
+import albedo_ext_mcp/held_operations
 import albedo_ext_mcp/held_requests
 import albedo_ext_mcp/http
 import albedo_ext_mcp/jsonrpc.{type Incoming, type Rejection}
@@ -294,14 +295,6 @@ type Listener {
   Waiting(failures: Int)
 }
 
-type HeldOperation {
-  HeldOperation(
-    lease: release_operations.Lease,
-    streaming: Bool,
-    confirmed: Bool,
-  )
-}
-
 type State {
   State(
     subject: Subject(Message),
@@ -329,7 +322,7 @@ type State {
     /// Requests held open.
     held: held_requests.Holds(Failure),
     /// Owned by this transport actor, independently of the listener.
-    held_operations: Dict(Int, HeldOperation),
+    held_operations: held_operations.Holds,
     /// The generation and timer of the latest resource rewatch backoff.
     rewatch_generation: Int,
     rewatch_timer: Option(process.Timer),
@@ -699,11 +692,7 @@ fn send_call(
           timeout,
           progress,
         )
-      let confirmed = case outcome {
-        Ok(value) -> operation_receipt.terminal(value, client.modern)
-        Error(_) -> False
-      }
-      #(outcome, confirmed)
+      #(outcome, operation_receipt.confirmed(outcome, client.modern))
     },
     fn() { Error(Lost("release operation admission closed or unavailable")) },
   )
@@ -897,7 +886,7 @@ fn run(
           owner_monitors: owner_monitors,
           posts: client_posts.new(),
           held: held_requests.new(),
-          held_operations: dict.new(),
+          held_operations: held_operations.new(),
           rewatch_generation: 0,
           rewatch_timer: None,
           withheld:,
@@ -1473,15 +1462,8 @@ fn hold_request(
   notify: fn(Streamed) -> Nil,
   reply: Subject(Result(Int, Failure)),
 ) -> Result(State, StartError) {
-  case release_operations.acquire("mcp-stream") {
-    Error(_) -> {
-      process.send(
-        reply,
-        Error(Lost("release operation admission closed or unavailable")),
-      )
-      Ok(state)
-    }
-    Ok(lease) ->
+  held_operations.admit(
+    fn(lease) {
       start_held(
         state,
         method,
@@ -1493,7 +1475,15 @@ fn hold_request(
         reply,
         lease,
       )
-  }
+    },
+    fn() {
+      process.send(
+        reply,
+        Error(Lost("release operation admission closed or unavailable")),
+      )
+      Ok(state)
+    },
+  )
 }
 
 fn start_held(
@@ -1525,12 +1515,16 @@ fn start_held(
   let worker =
     stream(state, how, headers, intake.notice_bytes, StreamEnded(id, _))
   let held = held_requests.add(state.held, id, notify, worker, intake)
-  let operation = HeldOperation(lease, option.is_some(worker), False)
   let state =
     State(
       ..state,
       held:,
-      held_operations: dict.insert(state.held_operations, id, operation),
+      held_operations: held_operations.add(
+        state.held_operations,
+        id,
+        lease,
+        option.is_some(worker),
+      ),
     )
   case worker {
     Some(_) -> Ok(state)
@@ -1548,7 +1542,11 @@ fn cancel_held(
   let #(held, released) = held_requests.release(state.held, id)
   let state = State(..state, held:)
   // A local cancellation is not proof of remote completion.
-  let state = finish_held_operation(state, id, False)
+  let state =
+    State(
+      ..state,
+      held_operations: held_operations.finish(state.held_operations, id, False),
+    )
   case released {
     held_requests.Streaming(worker) -> {
       held_requests.end_worker(worker)
@@ -1571,54 +1569,16 @@ fn held_ended(
     http.StreamSessionGone -> Error(lost("the MCP server ended the session"))
     _ -> {
       let outcome = Error(told(state, Lost(held_requests.ended_reason(end))))
-      let confirmed = case dict.get(state.held_operations, id) {
-        Ok(operation) -> operation.confirmed && end == http.Closed
-        Error(_) -> False
-      }
-      let state = finish_held_operation(state, id, confirmed)
+      let state =
+        State(
+          ..state,
+          held_operations: held_operations.stream_ended(
+            state.held_operations,
+            id,
+            end == http.Closed,
+          ),
+        )
       Ok(State(..state, held: held_requests.finish(state.held, id, outcome)))
-    }
-  }
-}
-
-/// A channelled result can settle a lease; HTTP also requires a terminal
-/// stream end, which follows the worker's response message.
-fn held_response(
-  state: State,
-  id: Int,
-  outcome: Result(Dynamic, Failure),
-) -> State {
-  let confirmed = case outcome {
-    Ok(value) -> {
-      let modern = case state.era {
-        Some(Modern(_)) -> True
-        _ -> False
-      }
-      operation_receipt.terminal(value, modern)
-    }
-    Error(_) -> False
-  }
-  case dict.get(state.held_operations, id) {
-    Ok(operation) if operation.streaming ->
-      State(
-        ..state,
-        held_operations: dict.insert(
-          state.held_operations,
-          id,
-          HeldOperation(..operation, confirmed:),
-        ),
-      )
-    Ok(_) -> finish_held_operation(state, id, confirmed)
-    Error(_) -> state
-  }
-}
-
-fn finish_held_operation(state: State, id: Int, confirmed: Bool) -> State {
-  case dict.get(state.held_operations, id) {
-    Error(_) -> state
-    Ok(operation) -> {
-      release_operations.finish(operation.lease, confirmed)
-      State(..state, held_operations: dict.delete(state.held_operations, id))
     }
   }
 }
@@ -1773,7 +1733,16 @@ fn receive_response(
   case dict.get(state.pending, id) {
     Error(Nil) -> {
       let answer = completed(state, outcome)
-      let state = held_response(state, id, answer)
+      let state =
+        State(
+          ..state,
+          held_operations: held_operations.response(
+            state.held_operations,
+            id,
+            answer,
+            state.era,
+          ),
+        )
       let held = held_requests.finish(state.held, id, answer)
       client_subscriptions.answered(state.subscriptions, id, outcome)
       |> advance(State(..state, held:), _)
@@ -2226,9 +2195,7 @@ fn lost(reason: String) -> StartError {
 fn shut(state: State, failure: StartError) -> Nil {
   let lost = told(state, Lost(failure.reason))
   held_requests.shut(state.held, Error(lost))
-  dict.each(state.held_operations, fn(_, operation) {
-    release_operations.finish(operation.lease, False)
-  })
+  held_operations.shut(state.held_operations)
   case state.listener {
     Listening(worker, _) -> albedo_process.unlink_and_kill(worker)
     _ -> Nil

@@ -19,3 +19,10 @@ pub fn terminal(value: Dynamic, modern: Bool) -> Bool {
       }
   }
 }
+
+pub fn confirmed(outcome: Result(Dynamic, failure), modern: Bool) -> Bool {
+  case outcome {
+    Ok(value) -> terminal(value, modern)
+    Error(_) -> False
+  }
+}
