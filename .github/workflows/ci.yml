@@ -60,15 +60,17 @@ jobs:
           else
             git log -1 --format=%B "$head_sha" | nix shell --inputs-from . nixpkgs#cocogitto -c cog verify --file -
           fi
-      - name: check hosted Mac paths without building
+      - name: check hosted release paths without building
         run: |
-          nix eval --raw .#legacyPackages.aarch64-darwin.hostedMac --apply '
-            make: let
-              first = make "${{ github.sha }}-1-1";
-              retry = make "${{ github.sha }}-1-2";
-              paths = p: map (x: x.outPath) [ p.render p.usageCore p.daemon p.web p ];
-            in assert builtins.all (x: !(builtins.elem x (paths first))) (paths retry);
-              retry.drvPath' > /dev/null
+          for target in aarch64-darwin.hostedMac x86_64-linux.hostedLinux; do
+            nix eval --raw ".#legacyPackages.$target" --apply '
+              make: let
+                first = make "${{ github.sha }}-1-1";
+                retry = make "${{ github.sha }}-1-2";
+                paths = p: map (x: x.outPath) [ p.render p.usageCore p.daemon p.web p ];
+              in assert builtins.all (x: !(builtins.elem x (paths first))) (paths retry);
+                retry.drvPath' > /dev/null
+          done
       - name: hygiene checks
         run: nix develop .#ci-checks -c test/quick.sh hygiene
 
@@ -203,7 +205,14 @@ jobs:
       - name: build albedo
         id: package
         run: |
-          out=$(nix build -L --no-link --print-out-paths .#albedo)
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          identity="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          [[ "$identity" =~ ^[0-9a-f]{40}-[1-9][0-9]*-[1-9][0-9]*$ ]]
+          drv=$(nix eval --raw .#legacyPackages.x86_64-linux.hostedLinux \
+            --apply "make: (make \"$identity\").drvPath")
+          test -f "$drv"
+          out=$(nix build -L --no-link --print-out-paths "$drv^out")
           echo "out=$out" >> "$GITHUB_OUTPUT"
       - name: export verified companion closure
         if: >-
