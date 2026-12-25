@@ -19,6 +19,7 @@ import albedo_ext_mcp/identity
 import albedo_ext_mcp/origin
 import albedo_ext_mcp/preparation
 import albedo_ext_mcp/progress
+import albedo_ext_mcp/queue_inventory
 import albedo_ext_mcp/resources_listing
 import albedo_ext_mcp/resources_manager
 import albedo_ext_mcp/resources_rpc
@@ -973,6 +974,10 @@ fn start_listeners(
             // the one that runs. Without it, a worker reads a replaced
             // editor server at its next pass.
             fn(manager) {
+              let _inventory =
+                peers.register(host.peers, peers.release_queue("mcp"), fn() {
+                  queue_inventory.snapshot(db, manager)
+                })
               let _registered =
                 peers.register(
                   host.peers,

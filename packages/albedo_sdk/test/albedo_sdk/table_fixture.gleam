@@ -36,6 +36,7 @@ pub fn tables() -> core_tables.Tables {
     ),
     transcript: core_tables.Transcript(
       snapshot: unused_two,
+      upper_bounds: unused_two,
       source_stats: unused_three,
       latest_user_seq: unused_four,
       rows_before: unused_three,

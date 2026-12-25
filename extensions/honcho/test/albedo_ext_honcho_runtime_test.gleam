@@ -320,6 +320,9 @@ fn open_test_store(
       ),
       transcript: core_tables.Transcript(
         snapshot: fn(_, session) { Ok(transcript.Snapshot(session, upper, 0)) },
+        upper_bounds: fn(_, sessions) {
+          Ok(list.map(sessions, fn(session) { #(session, upper) }))
+        },
         source_stats: honcho_test_support.unused_three,
         latest_user_seq: honcho_test_support.unused_four,
         rows_before: honcho_test_support.unused_three,
@@ -953,18 +956,51 @@ pub fn slow_http_on_session_a_does_not_block_session_b_test() -> Nil {
   stop_server()
 }
 
+pub fn uncaptured_transcript_boundaries_are_counted_before_delivery_test() -> Nil {
+  use _home <- with_scratch_home
+  let ledger = open_test_store(fn(_) { Some(Standing(False, False)) }, True, 5)
+  let db = declare_honcho(ledger)
+  let assert Ok(_) = delivery.initialise(db)
+  seed_session(ledger, "s-gap")
+  let assert Ok(_) =
+    store.writing(ledger, fn(conn) {
+      use _ <- result.try(sql.bind(
+        conn,
+        "s-gap",
+        "test",
+        "endpoint",
+        "ws",
+        "human",
+        "assistant",
+        "remote",
+        3,
+        0,
+      ))
+      sql.backfill(conn, "s-gap")
+    })
+  let assert Ok(counts) = queue_inventory.durable_counts(db)
+  assert list.key_find(counts, "outbox_parts") == Ok(0)
+  assert list.key_find(counts, "uncaptured_tail_bindings") == Ok(1)
+  assert list.key_find(counts, "uncaptured_backfill_bindings") == Ok(1)
+  assert list.key_find(counts, "cursor_ahead_bindings") == Ok(0)
+  assert store.close(ledger) == Ok(Nil)
+}
+
 fn check_held_queue_inventory(
   db: storage.Storage,
   manager: worker.Manager,
 ) -> Nil {
   let assert Ok(snapshot) = queue_inventory.snapshot(db, manager)
-  assert snapshot.activity.running == 1
-  assert !snapshot.activity.recovering
+  let assert Some(activity) = snapshot.activity
+  assert activity.running == 1
+  assert !activity.recovering
   assert !snapshot.coverage_complete
   assert list.key_find(snapshot.durable_counts, "outbox_parts") == Ok(1)
   assert list.key_find(snapshot.durable_counts, "attempted_outbox_parts")
     == Ok(1)
   assert list.key_find(snapshot.durable_counts, "discord_jobs") == Ok(0)
+  assert list.key_find(snapshot.durable_counts, "uncaptured_tail_bindings")
+    == Ok(0)
 }
 
 fn enqueue_delivery(

@@ -1,11 +1,13 @@
 import albedo_ext_schedule/generated/sql/ledger_sql
 import albedo_ext_schedule/generated/sql/migrations/revision_sql
 import albedo_ext_schedule/ledger
+import albedo_ext_schedule/queue_inventory
 import albedo_sdk/client_api
 import albedo_sdk/command.{Argument, Command, Data}
 import albedo_sdk/extension
 import albedo_sdk/migration
 import albedo_sdk/page
+import albedo_sdk/peers
 import albedo_sdk/service as http_service
 import albedo_sdk/storage
 import gleam/http
@@ -26,6 +28,13 @@ pub fn extension() -> extension.Extension {
     "Durable session prompts, recurring reminders, and idle heartbeats.",
     [],
     [
+      extension.StartupPlugin(fn(host) {
+        let _registered =
+          peers.register(host.peers, peers.release_queue("schedule"), fn() {
+            queue_inventory.snapshot(host.storage)
+          })
+        Ok([])
+      }),
       extension.TransferPlugin(transfer.adapter()),
       extension.ClientPlugin([
         client_api.Command(
@@ -195,4 +204,4 @@ fn parse(
 }
 
 /// The host capabilities this extension uses: it announces schedule changes.
-const uses = [capability.Invalidate]
+const uses = [capability.Invalidate, capability.Providers]

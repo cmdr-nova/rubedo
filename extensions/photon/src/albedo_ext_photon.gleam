@@ -2,6 +2,7 @@ import albedo_ext_photon/config
 import albedo_ext_photon/delivery
 import albedo_ext_photon/ledger
 import albedo_ext_photon/manager
+import albedo_ext_photon/queue_inventory
 import albedo_ext_photon/staging
 import albedo_ext_photon/status
 import albedo_ext_photon/transfer
@@ -10,6 +11,7 @@ import albedo_sdk/capability
 import albedo_sdk/extension
 import albedo_sdk/helper_port
 import albedo_sdk/host
+import albedo_sdk/peers
 import albedo_sdk/rpc
 import albedo_sdk/storage
 import albedo_sdk/supervisor_owner
@@ -29,6 +31,7 @@ const uses = [
   capability.Selection,
   capability.Inbox,
   capability.Correspondence,
+  capability.Providers,
 ]
 
 pub fn extension() -> extension.Extension {
@@ -50,6 +53,10 @@ pub fn extension() -> extension.Extension {
 
 fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
   let gateway = manager.new()
+  let _registered =
+    peers.register(host.peers, peers.release_queue("photon"), fn() {
+      queue_inventory.snapshot(host.storage, gateway)
+    })
   use _ <- result.map(
     supervisor_owner.start(
       storage.owner(host.storage),

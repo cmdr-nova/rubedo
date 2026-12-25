@@ -145,6 +145,9 @@ pub type Transcript {
     /// The session's transcript and continuation append boundaries; the
     /// error `could not capture history boundary` when none is read.
     snapshot: fn(Connection, String) -> Result(Snapshot, String),
+    /// One upper sequence for every supplied session, including empty histories.
+    upper_bounds: fn(Connection, List(String)) ->
+      Result(List(#(String, Int)), String),
     /// User and image-fit rows through the snapshot's bound, counted from
     /// the last covered sequence (the third argument).
     source_stats: fn(Connection, Snapshot, Int) -> Result(SourceStats, String),

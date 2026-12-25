@@ -419,6 +419,49 @@ pub fn reattach(
   )
 }
 
+/// Generated from src/albedo_ext_mcp/events/sql/release_counts.sql
+pub type ReleaseCountsRow {
+  ReleaseCountsRow(
+    event_subscriptions: Int,
+    pending_batches: Int,
+    due_polls: Int,
+    paused_events: Int,
+    truncated_events: Int,
+    channel_subscriptions: Int,
+    resource_subscriptions: Int,
+  )
+}
+
+/// Generated from src/albedo_ext_mcp/events/sql/release_counts.sql
+pub fn release_counts(
+  db db: sqlight.Connection,
+  now now: Int,
+) -> Result(List(ReleaseCountsRow), String) {
+  albedo_sqlite.rows(
+    "SELECT (SELECT COUNT(*) FROM mcp_event_subscriptions)+(SELECT COUNT(*) FROM mcp_editor_event_subscriptions) AS event_subscriptions, (SELECT COUNT(*) FROM mcp_event_subscriptions WHERE pending IS NOT NULL)+(SELECT COUNT(*) FROM mcp_editor_event_subscriptions WHERE pending IS NOT NULL) AS pending_batches, (SELECT COUNT(*) FROM mcp_event_subscriptions WHERE status='active' AND next_at<=@now)+(SELECT COUNT(*) FROM mcp_editor_event_subscriptions WHERE status='active' AND next_at<=@now) AS due_polls, (SELECT COUNT(*) FROM mcp_event_subscriptions WHERE status='paused')+(SELECT COUNT(*) FROM mcp_editor_event_subscriptions WHERE status='paused') AS paused_events, (SELECT COUNT(*) FROM mcp_event_subscriptions WHERE truncated!=0)+(SELECT COUNT(*) FROM mcp_editor_event_subscriptions WHERE truncated!=0) AS truncated_events, (SELECT COUNT(*) FROM mcp_channel_subscriptions)+(SELECT COUNT(*) FROM mcp_editor_channel_subscriptions) AS channel_subscriptions, (SELECT COUNT(*) FROM mcp_resource_subscriptions)+(SELECT COUNT(*) FROM mcp_editor_resource_subscriptions) AS resource_subscriptions",
+    on: db,
+    with: [sqlight.int(now)],
+    expecting: {
+      use event_subscriptions <- decode.field(0, decode.int)
+      use pending_batches <- decode.field(1, decode.int)
+      use due_polls <- decode.field(2, decode.int)
+      use paused_events <- decode.field(3, decode.int)
+      use truncated_events <- decode.field(4, decode.int)
+      use channel_subscriptions <- decode.field(5, decode.int)
+      use resource_subscriptions <- decode.field(6, decode.int)
+      decode.success(ReleaseCountsRow(
+        event_subscriptions:,
+        pending_batches:,
+        due_polls:,
+        paused_events:,
+        truncated_events:,
+        channel_subscriptions:,
+        resource_subscriptions:,
+      ))
+    },
+  )
+}
+
 /// Generated from src/albedo_ext_mcp/events/sql/remove.sql
 pub fn remove(
   db db: sqlight.Connection,

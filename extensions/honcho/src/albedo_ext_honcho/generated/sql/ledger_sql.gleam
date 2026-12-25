@@ -666,6 +666,39 @@ pub fn release_counts(
   )
 }
 
+/// Generated from src/albedo_ext_honcho/ledger/sql/release_cursors.sql
+pub type ReleaseCursorsRow {
+  ReleaseCursorsRow(
+    session: String,
+    cursor: Int,
+    start_seq: Int,
+    backfill_cursor: Int,
+  )
+}
+
+/// Generated from src/albedo_ext_honcho/ledger/sql/release_cursors.sql
+pub fn release_cursors(
+  db db: sqlight.Connection,
+) -> Result(List(ReleaseCursorsRow), String) {
+  albedo_sqlite.rows(
+    "SELECT session,cursor,start_seq,backfill_cursor FROM honcho_bindings ORDER BY session",
+    on: db,
+    with: [],
+    expecting: {
+      use session <- decode.field(0, decode.string)
+      use cursor <- decode.field(1, decode.int)
+      use start_seq <- decode.field(2, decode.int)
+      use backfill_cursor <- decode.field(3, decode.int)
+      decode.success(ReleaseCursorsRow(
+        session:,
+        cursor:,
+        start_seq:,
+        backfill_cursor:,
+      ))
+    },
+  )
+}
+
 /// Generated from src/albedo_ext_honcho/ledger/sql/remove.sql
 pub fn remove(
   db db: sqlight.Connection,
