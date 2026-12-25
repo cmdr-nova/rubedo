@@ -30,6 +30,7 @@ import albedo/kernel/link
 import albedo/kernel/migrations/cell_images
 import albedo/lifecycle/drain
 import albedo/lifecycle/maintenance
+import albedo/lifecycle/release_admission
 import albedo/observation/bus
 import albedo/refusal.{type Refusal}
 import albedo/runtime
@@ -176,6 +177,23 @@ pub type Message {
   /// or not the drain finished.
   Shutdown(stop_kernels: Bool, deadline_ms: Int)
   ReadHealth(Subject(Result(Nil, String)))
+  ReadReleaseActivity(Subject(Result(ReleaseActivity, Refusal)))
+}
+
+/// Conservative activity inventory; loaded workers are not proof of idle jobs.
+pub type ReleaseActivity {
+  ReleaseActivity(
+    background_configured: Bool,
+    background_accepting: Bool,
+    scheduler_active: Bool,
+    maintenance_active: Bool,
+    mail_notification_pending: Bool,
+    loaded_workers: Int,
+    running_workers: Int,
+    resumable_or_importing_sessions: Int,
+    mail_recipients: Int,
+    queued_mail_rows: Int,
+  )
 }
 
 type State {
@@ -236,6 +254,10 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
     }
     ReadHealth(reply) -> {
       process.send(reply, Ok(Nil))
+      actor.continue(state)
+    }
+    ReadReleaseActivity(reply) -> {
+      process.send(reply, observe_release_activity(state))
       actor.continue(state)
     }
     Create(cwd, provider, model, reply) ->
@@ -469,9 +491,9 @@ fn handle_schedule_tick(state: State) -> actor.Next(State, a) {
 }
 
 fn handle_mail_waiting(state: State) -> actor.Next(State, a) {
-  case state.scheduling {
-    Some(_) -> actor.continue(State(..state, mail_waiting: True))
-    None -> actor.continue(dispatch(state, False))
+  case state.scheduling, release_admission.background_open() {
+    Some(_), _ | _, False -> actor.continue(State(..state, mail_waiting: True))
+    None, True -> actor.continue(dispatch(state, False))
   }
 }
 
@@ -541,6 +563,7 @@ fn handle_session_worker_down(
 }
 
 fn start_sweep(state: State) -> State {
+  use <- bool.guard(!release_admission.background_open(), state)
   case state.maintenance {
     Some(_) -> state
     None -> {
@@ -619,6 +642,8 @@ fn refuse(state: State, message: Message) -> Nil {
     Created(_, _, reply) ->
       process.send(reply, Error(refusal.DaemonShuttingDown))
     ReadHealth(reply) -> process.send(reply, Error(closed_health(state.stage)))
+    ReadReleaseActivity(reply) ->
+      process.send(reply, Error(refusal.DaemonShuttingDown))
     Create(_, _, _, reply) -> process.send(reply, Error(closed))
     Lookup(_, reply) -> process.send(reply, Error(refusal.DaemonShuttingDown))
     Adopt(_) | Rewarm(_) | RenameProfiles(_) | ChatNameChanged -> Nil
@@ -1104,6 +1129,7 @@ fn dispatch_agent_op(
 /// One dispatcher at a time, off the registry: due schedules on a tick, then
 /// the inbox.
 fn dispatch(state: State, schedules: Bool) -> State {
+  use <- bool.guard(!release_admission.background_open(), state)
   let host = state.host
   let db = runtime.ledger(host)
   let registry = state.self
@@ -1898,6 +1924,50 @@ fn call(
   actor_call.try_call(registry, call_timeout_ms, make)
   |> result.replace_error(refusal.Unavailable("session registry is unavailable"))
   |> result.flatten
+}
+
+/// Serialize the snapshot with registry dispatch decisions. The persisted
+/// sessions and inbox are read without resolving a session or starting work.
+fn observe_release_activity(state: State) -> Result(ReleaseActivity, Refusal) {
+  let ledger = runtime.ledger(state.host)
+  use saved <- result.try(
+    conversation.list(ledger)
+    |> result.map_error(refusal.Unavailable),
+  )
+  use recipients <- result.try(
+    mail.recipients(ledger)
+    |> result.map_error(refusal.Unavailable),
+  )
+  use waiting_counts <- result.try(
+    list.try_map(saved, fn(info) { mail.waiting_count(ledger, info.id) })
+    |> result.map_error(refusal.Unavailable),
+  )
+  let loaded = workers(state)
+  let running =
+    dict.values(state.sessions)
+    |> list.filter(fn(entry) { bus.is_running(entry.0.id) })
+  let resumable =
+    list.filter(saved, fn(info) {
+      conversation.resumable(info.stage) || info.stage == session_info.Importing
+    })
+  Ok(ReleaseActivity(
+    release_admission.background_configured(),
+    release_admission.background_open(),
+    option.is_some(state.scheduling),
+    option.is_some(state.maintenance),
+    state.mail_waiting,
+    list.length(loaded),
+    list.length(running),
+    list.length(resumable),
+    list.length(recipients),
+    list.fold(waiting_counts, 0, fn(total, count) { total + count }),
+  ))
+}
+
+pub fn release_activity(
+  registry: Subject(Message),
+) -> Result(ReleaseActivity, Refusal) {
+  call(registry, ReadReleaseActivity)
 }
 
 /// The host is read from a table the open registry publishes; a closing or

@@ -416,7 +416,7 @@ fn route(
 ) -> response.Response(mist.ResponseData) {
   case req.method, request.path_segments(req) {
     Get, ["server", "release-admission"] ->
-      release_status(config, boundary, req)
+      release_status(config, registry, boundary, req)
     _, _ ->
       release_admission.admit(
         boundary.release_gate,
@@ -434,6 +434,7 @@ fn release_closed() -> response.Response(mist.ResponseData) {
 
 fn release_status(
   config: Config,
+  registry: Subject(Message),
   boundary: HttpBoundary,
   req: request.Request(mist.Connection),
 ) -> response.Response(mist.ResponseData) {
@@ -453,12 +454,38 @@ fn release_status(
           #("accepting", json.bool(accepting)),
           #("active_handlers", json.int(active)),
           #("uncertain", json.bool(uncertain)),
+          #("background", release_background(registry)),
           #("quiescence_proven", json.bool(False)),
         ]),
       )
       |> response.set_header("cache-control", "no-store")
       |> response.set_header("connection", "close")
     }
+  }
+}
+
+fn release_background(registry: Subject(Message)) -> json.Json {
+  case registry.release_activity(registry) {
+    Error(_) -> json.null()
+    Ok(activity) ->
+      json.object([
+        #("configured", json.bool(activity.background_configured)),
+        #("accepting", json.bool(activity.background_accepting)),
+        #("scheduler_active", json.bool(activity.scheduler_active)),
+        #("maintenance_active", json.bool(activity.maintenance_active)),
+        #(
+          "mail_notification_pending",
+          json.bool(activity.mail_notification_pending),
+        ),
+        #("loaded_workers", json.int(activity.loaded_workers)),
+        #("running_workers", json.int(activity.running_workers)),
+        #(
+          "resumable_or_importing_sessions",
+          json.int(activity.resumable_or_importing_sessions),
+        ),
+        #("mail_recipients", json.int(activity.mail_recipients)),
+        #("queued_mail_rows", json.int(activity.queued_mail_rows)),
+      ])
   }
 }
 
