@@ -71,6 +71,8 @@ jobs:
               in assert builtins.all (x: !(builtins.elem x (paths first))) (paths retry);
                 retry.drvPath' > /dev/null
           done
+      - name: Test Mac cache signing with disposable keys
+        run: bash test/checks/mac-cache.sh
       - name: hygiene checks
         run: nix develop .#ci-checks -c test/quick.sh hygiene
 
@@ -272,6 +274,9 @@ jobs:
     outputs:
       artifact-id: ${{ steps.release-upload.outputs.artifact-id }}
       artifact-digest: ${{ steps.release-upload.outputs.artifact-digest }}
+      cache-id: ${{ steps.cache-upload.outputs.artifact-id }}
+      cache-digest: ${{ steps.cache-upload.outputs.artifact-digest }}
+      cache-index: ${{ steps.cache.outputs.index }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -337,6 +342,57 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+      # Keep the observer's six-file ZIP unchanged. Only metadata crosses
+      # into the protected job. The guest must check both representations.
+      - name: Stage Mac cache
+        id: cache
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          github.repository == 'cmdr-nova/rubedo' && vars.DAEMON_RELEASE_ENABLED
+          == '1' && vars.RUBEDO_MACOS_NIX_CACHE == '1'
+        env:
+          OUT: ${{ steps.package.outputs.out }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          cache="file://$RUNNER_TEMP/mac-cache"
+          nix copy --to "$cache?compression=zstd" "$OUT"
+          nix path-info --recursive --store "$cache" "$OUT" | LC_ALL=C sort > cache.paths
+          LC_ALL=C sort rubedo-artifact/closure.paths | cmp - cache.paths
+          test "$(cat rubedo-artifact/store-path)" = "$OUT"
+          python3 - <<'PYINDEX'
+          import base64, json, os, zlib
+          from pathlib import Path
+          paths = Path("cache.paths").read_text().splitlines()
+          fields = "StorePath URL FileHash FileSize NarHash NarSize References".split()
+          records = []
+          for path in paths:
+              info = Path("mac-cache", Path(path).name[:32] + ".narinfo")
+              row = dict(line.split(": ", 1) for line in info.read_text().splitlines() if ": " in line)
+              if row["StorePath"] != path or row["Compression"] != "zstd":
+                  raise SystemExit("unexpected cache entry")
+              records.append([row[k] for k in fields])
+          raw = json.dumps([os.environ["GITHUB_SHA"], os.environ["GITHUB_RUN_ID"],
+                            os.environ["GITHUB_RUN_ATTEMPT"], os.environ["OUT"], records], separators=(",", ":")).encode()
+          index = base64.b64encode(zlib.compress(raw)).decode()
+          if len(raw) > 524288 or len(index) > 100000:
+              raise SystemExit("cache index exceeds signing bounds")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print("index=" + index, file=output)
+          PYINDEX
+          mkdir mac-cache-data
+          mv mac-cache/nar mac-cache-data/
+      - name: Upload Mac cache data
+        id: cache-upload
+        if: steps.cache.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rubedo-mac-nars-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mac-cache-data/
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
+
   release-manifest:
     needs: [checks, changes, tests, package-linux, package-macos]
     if: >-
@@ -344,13 +400,106 @@ jobs:
       github.repository == 'cmdr-nova/rubedo' && vars.DAEMON_RELEASE_ENABLED ==
       '1'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     environment: daemon-release
     permissions:
       contents: read
     steps:
       # No checkout, artifact execution, repository scripts or signing secrets
-      # in the test/build jobs. Only the fixed manifest is signed here.
+      # in the test/build jobs. The optional cache has a separate Nix key.
+      - name: Install distribution Nix tools for the optional cache
+        if: vars.RUBEDO_MACOS_NIX_CACHE == '1'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nix-bin
+      - name: Validate Mac cache metadata
+        if: vars.RUBEDO_MACOS_NIX_CACHE == '1'
+        env:
+          INDEX: ${{ needs.package-macos.outputs.cache-index }}
+          DATA_ID: ${{ needs.package-macos.outputs.cache-id }}
+          DATA_DIGEST: ${{ needs.package-macos.outputs.cache-digest }}
+          PUBLIC_KEY: ${{ vars.RUBEDO_MACOS_NIX_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          python3 - <<'PYVALIDATE'
+          import base64, json, os, re, zlib
+          from pathlib import Path
+          def require(ok):
+              if not ok:
+                  raise SystemExit("invalid Mac cache metadata")
+          def matches(pattern, value):
+              require(re.fullmatch(pattern, value))
+          matches(r"[1-9][0-9]{0,19}", os.environ["DATA_ID"])
+          matches(r"[0-9a-f]{64}", os.environ["DATA_DIGEST"])
+          matches(r"rubedo-mac-1:[A-Za-z0-9+/]{43}=", os.environ["PUBLIC_KEY"])
+          index = os.environ["INDEX"]
+          require(0 < len(index) <= 100000)
+          decoder = zlib.decompressobj()
+          raw = decoder.decompress(base64.b64decode(index, validate=True), 524289)
+          require(decoder.eof and not decoder.unused_data and len(raw) <= 524288)
+          sha, run, attempt, root, rows = json.loads(raw)
+          require((sha, run, attempt) == (os.environ["GITHUB_SHA"], os.environ["GITHUB_RUN_ID"],
+                                         os.environ["GITHUB_RUN_ATTEMPT"]))
+          require(type(rows) is list and 0 < len(rows) <= 512)
+          alphabet = "[0-9a-df-np-sv-z]"
+          name = alphabet + r"{32}-[a-zA-Z0-9+._?=-]{1,200}"
+          matches("/nix/store/" + alphabet + r"{32}-albedo-[0-9.]+", root)
+          folder = Path("mac-index/cache")
+          infos = {}
+          graph = {}
+          for path, url, file_hash, size, nar_hash, length, refs in rows:
+              matches("/nix/store/" + name, path)
+              for digest in (file_hash, nar_hash):
+                  matches("sha256:" + alphabet + "{52}", digest)
+              require(url == "nar/" + file_hash[7:] + ".nar.zst")
+              for value in (size, length):
+                  matches("[1-9][0-9]{0,9}", value)
+              children = refs.split(" ") if refs else []
+              for child in children:
+                  matches(name, child)
+              require(len(children) == len(set(children)))
+              graph[path] = {"/nix/store/" + child for child in children}
+              filename = Path(path).name[:32] + ".narinfo"
+              require(filename not in infos)
+              infos[filename] = (f"StorePath: {path}\nURL: {url}\nCompression: zstd\n"
+                               f"FileHash: {file_hash}\nFileSize: {size}\nNarHash: {nar_hash}\n"
+                               f"NarSize: {length}\nReferences: {refs}\n")
+          seen, todo = set(), [root]
+          while todo:
+              path = todo.pop()
+              if path not in seen:
+                  require(path in graph)
+                  seen.add(path)
+                  todo.extend(graph[path])
+          require(seen == set(graph))
+          folder.mkdir(parents=True, exist_ok=False)
+          (folder / "nix-cache-info").write_text("StoreDir: /nix/store\n")
+          for filename, body in infos.items():
+              (folder / filename).write_text(body)
+          Path("mac-index/store-path").write_text(root + "\n")
+          PYVALIDATE
+      - name: Sign Mac cache metadata
+        if: vars.RUBEDO_MACOS_NIX_CACHE == '1'
+        env:
+          NIX_CONFIG: experimental-features = nix-command
+          PUBLIC_KEY: ${{ vars.RUBEDO_MACOS_NIX_PUBLIC_KEY }}
+          CACHE_KEY: ${{ secrets.RUBEDO_MACOS_NIX_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$CACHE_KEY" > "$key"
+          unset CACHE_KEY
+          test "$(nix key convert-secret-to-public < "$key")" = "$PUBLIC_KEY"
+          cache="file://$RUNNER_TEMP/mac-index/cache"
+          root=$(cat mac-index/store-path)
+          nix store sign --store "$cache" --recursive -k "$key" "$root"
+          # Only the index is present here. Full byte verification is mandatory on receipt.
+          nix store verify --store "$cache" --recursive --sigs-needed 1 --no-contents \
+            --trusted-public-keys "$PUBLIC_KEY" "$root"
       - name: Sign manifest after every required CI job succeeds
         id: sign
         env:
@@ -363,10 +512,15 @@ jobs:
           LINUX_DIGEST: ${{ needs.package-linux.outputs.artifact-digest }}
           MAC_ID: ${{ needs.package-macos.outputs.artifact-id }}
           MAC_DIGEST: ${{ needs.package-macos.outputs.artifact-digest }}
+          CACHE_ENABLED: ${{ vars.RUBEDO_MACOS_NIX_CACHE }}
+          DATA_ID: ${{ needs.package-macos.outputs.cache-id }}
+          DATA_DIGEST: ${{ needs.package-macos.outputs.cache-digest }}
+          PUBLIC_KEY: ${{ vars.RUBEDO_MACOS_NIX_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           if [ -z "$SIGNING_KEY" ]; then
             echo "Release signing not configured; no deployable manifest published."
+            if test "$CACHE_ENABLED" = 1; then exit 1; fi
             echo "ready=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -393,7 +547,32 @@ jobs:
           Path(os.environ["MANIFEST"]).write_text(json.dumps(data, sort_keys=True, separators=(",", ":")) + "\n")
           PYMANIFEST
           ssh-keygen -Y sign -f "$key" -n daemon-release-v1 "$MANIFEST"
+          if test "$CACHE_ENABLED" = 1; then
+            cd "$RUNNER_TEMP/mac-index"
+            LC_ALL=C sha256sum cache/*.narinfo cache/nix-cache-info store-path > SHA256SUMS
+            python3 - <<'PYBIND'
+          import hashlib, json, os
+          from pathlib import Path
+          def digest(path):
+              return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+          binding = {"v": 1, "manifest_sha256": digest(os.environ["MANIFEST"]),
+                     "cache_index_sha256": digest("SHA256SUMS"), "key": os.environ["PUBLIC_KEY"],
+                     "artifact_id": int(os.environ["DATA_ID"]), "sha256": os.environ["DATA_DIGEST"]}
+          Path("cache.json").write_text(json.dumps(binding, sort_keys=True) + "\n")
+          PYBIND
+            ssh-keygen -Y sign -f "$key" -n daemon-release-macos-cache-v1 cache.json
+          fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Upload signed Mac cache index
+        if:
+          steps.sign.outputs.ready == 'true' && vars.RUBEDO_MACOS_NIX_CACHE ==
+          '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rubedo-mac-index-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mac-index/
+          retention-days: 30
+          if-no-files-found: error
       - name: Upload signed release manifest
         if: steps.sign.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
