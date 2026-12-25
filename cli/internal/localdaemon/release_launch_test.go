@@ -10,11 +10,11 @@ import (
 func TestReleaseLaunchFence(t *testing.T) {
 	home := t.TempDir()
 	marker := filepath.Join(home, "release-launch-blocked")
-	lock, err := acquireLauncher(t.Context(), home)
-	if err != nil {
-		t.Fatal(err)
+	initial, acquireErr := acquireLauncher(t.Context(), home)
+	if acquireErr != nil {
+		t.Fatal(acquireErr)
 	}
-	if err := lock.Close(); err != nil {
+	if err := initial.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(marker, nil, 0o600); err != nil {
@@ -38,7 +38,7 @@ func TestReleaseLaunchFence(t *testing.T) {
 	if err := os.Remove(marker); err != nil {
 		t.Fatal(err)
 	}
-	lock, err = acquireLauncher(t.Context(), home)
+	lock, err := acquireLauncher(t.Context(), home)
 	if err != nil {
 		t.Fatal(err)
 	}
