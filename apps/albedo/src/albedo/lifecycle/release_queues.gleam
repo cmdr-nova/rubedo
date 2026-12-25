@@ -11,11 +11,18 @@ import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 
-const publishers = ["honcho", "photon", "mcp", "schedule"]
+const publishers = [
+  "honcho",
+  "photon",
+  "mcp",
+  "schedule",
+  "mcp_channels",
+  "mcp_resources",
+]
 
 pub fn snapshot(registry: Subject(Message)) -> json.Json {
   let observed =
-    within.run(3500, fn() {
+    within.run(5000, fn() {
       case registry.host(registry) {
         Ok(host) ->
           list.map(publishers, fn(publisher) {
@@ -43,7 +50,7 @@ fn bounded(registry: peers.Peers, publisher: String) -> json.Json {
 }
 
 fn observe(registry: peers.Peers, publisher: String) -> json.Json {
-  case peers.lookup_status(registry, peers.release_queue(publisher)) {
+  case peers.lookup_status(registry, key(publisher)) {
     peers.Present(observe) ->
       case observe() {
         Ok(snapshot) -> encode(snapshot)
@@ -52,6 +59,14 @@ fn observe(registry: peers.Peers, publisher: String) -> json.Json {
     peers.NotInstalled -> status("not_installed")
     peers.Starting -> status("starting")
     peers.Unavailable -> status("unavailable")
+  }
+}
+
+fn key(publisher: String) -> peers.Key(release_queue.Observer) {
+  case publisher {
+    "mcp_channels" -> peers.release_queue_part("mcp", "channels")
+    "mcp_resources" -> peers.release_queue_part("mcp", "resources")
+    _ -> peers.release_queue(publisher)
   }
 }
 

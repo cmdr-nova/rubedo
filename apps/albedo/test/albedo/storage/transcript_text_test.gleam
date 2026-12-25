@@ -11,6 +11,7 @@ import albedo/storage/transcript_text
 import albedo/support/store_fixture
 import albedo_model as types
 import albedo_property
+import albedo_sdk/history
 import albedo_sdk/search
 import albedo_sdk/session_info
 import albedo_sdk/storage
@@ -309,4 +310,21 @@ fn candidates(ledger: store.Store, pattern: String) -> Option(List(String)) {
   option.map(found, fn(sessions) {
     set.to_list(sessions) |> list.sort(string.compare)
   })
+}
+
+pub fn release_boundaries_keep_same_sequence_rewrite_evidence_test() -> Nil {
+  let #(_, ledger) = fixture()
+  insert(ledger, "a", 2, "before")
+  insert(ledger, "a", 4, "tail")
+  let observe = fn() {
+    storage.snapshot(storage.host(ledger), fn(conn) {
+      history.upper_bounds_in(storage.host(ledger), conn, ["a", "b"])
+    })
+  }
+  assert observe() == Ok([#("a", #(4, -1)), #("b", #(0, -1))])
+  let assert Ok(_) =
+    store_fixture.write(ledger, "UPDATE transcript SET payload=? WHERE seq=2", [
+      sqlight.blob(transcript_codec.pack(types.User("after"))),
+    ])
+  assert observe() == Ok([#("a", #(4, 2)), #("b", #(0, -1))])
 }

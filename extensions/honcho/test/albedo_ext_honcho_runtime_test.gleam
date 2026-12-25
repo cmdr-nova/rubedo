@@ -321,7 +321,7 @@ fn open_test_store(
       transcript: core_tables.Transcript(
         snapshot: fn(_, session) { Ok(transcript.Snapshot(session, upper, 0)) },
         upper_bounds: fn(_, sessions) {
-          Ok(list.map(sessions, fn(session) { #(session, upper) }))
+          Ok(list.map(sessions, fn(session) { #(session, #(upper, 2)) }))
         },
         source_stats: honcho_test_support.unused_three,
         latest_user_seq: honcho_test_support.unused_four,
@@ -983,6 +983,7 @@ pub fn uncaptured_transcript_boundaries_are_counted_before_delivery_test() -> Ni
   assert list.key_find(counts, "uncaptured_tail_bindings") == Ok(1)
   assert list.key_find(counts, "uncaptured_backfill_bindings") == Ok(1)
   assert list.key_find(counts, "cursor_ahead_bindings") == Ok(0)
+  assert list.key_find(counts, "rewrite_evidence_bindings") == Ok(1)
   assert store.close(ledger) == Ok(Nil)
 }
 

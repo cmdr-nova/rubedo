@@ -332,7 +332,7 @@ pub fn uploads_before(
 
 /// Generated from src/albedo/storage/transcript_rows/sql/upper_bounds.sql
 pub type UpperBoundsRow {
-  UpperBoundsRow(session: String, upper: Int)
+  UpperBoundsRow(session: String, upper: Int, rewrite_from: Int)
 }
 
 /// Generated from src/albedo/storage/transcript_rows/sql/upper_bounds.sql
@@ -341,13 +341,14 @@ pub fn upper_bounds(
   sessions sessions: String,
 ) -> Result(List(UpperBoundsRow), String) {
   albedo_sqlite.rows(
-    "SELECT CAST(ids.value AS TEXT) AS session, CAST(COALESCE((SELECT MAX(seq) FROM transcript WHERE session=ids.value),0) AS INTEGER) AS upper FROM json_each(@sessions) AS ids",
+    "SELECT CAST(ids.value AS TEXT) AS session, CAST(COALESCE((SELECT MAX(seq) FROM transcript WHERE session=ids.value),0) AS INTEGER) AS upper, CAST(COALESCE((SELECT MIN(seq) FROM transcript_rewrites WHERE session=ids.value),-1) AS INTEGER) AS rewrite_from FROM json_each(@sessions) AS ids",
     on: db,
     with: [sqlight.text(sessions)],
     expecting: {
       use session <- decode.field(0, decode.string)
       use upper <- decode.field(1, decode.int)
-      decode.success(UpperBoundsRow(session:, upper:))
+      use rewrite_from <- decode.field(2, decode.int)
+      decode.success(UpperBoundsRow(session:, upper:, rewrite_from:))
     },
   )
 }

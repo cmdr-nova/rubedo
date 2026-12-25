@@ -242,3 +242,17 @@ fn is_pid(value: Dynamic) -> Bool
 
 @external(erlang, "gleam_stdlib", "identity")
 fn unsafe_pid(value: Dynamic) -> process.Pid
+
+/// A point-in-time count of queued messages, including control messages.
+/// A dead or unavailable local process is an error, never an empty mailbox.
+pub fn mailbox_size(pid: process.Pid) -> Result(Int, Nil) {
+  decode.run(mailbox_info(pid, MessageQueueLen), decode.at([1], decode.int))
+  |> result.replace_error(Nil)
+}
+
+type MailboxInfo {
+  MessageQueueLen
+}
+
+@external(erlang, "erlang", "process_info")
+fn mailbox_info(pid: process.Pid, item: MailboxInfo) -> Dynamic

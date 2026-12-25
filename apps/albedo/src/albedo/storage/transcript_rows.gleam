@@ -63,12 +63,14 @@ pub fn snapshot(
 fn upper_bounds(
   db: sqlight.Connection,
   sessions: List(String),
-) -> Result(List(#(String, Int)), String) {
+) -> Result(List(#(String, #(Int, Int))), String) {
   transcript_rows_sql.upper_bounds(
     db,
     json.array(sessions, json.string) |> json.to_string,
   )
-  |> result.map(list.map(_, fn(row) { #(row.session, row.upper) }))
+  |> result.map(
+    list.map(_, fn(row) { #(row.session, #(row.upper, row.rewrite_from)) }),
+  )
 }
 
 fn source_stats(

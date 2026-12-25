@@ -41,6 +41,7 @@ import albedo_sdk/kernel
 import albedo_sdk/mcp_check
 import albedo_sdk/migration
 import albedo_sdk/peers
+import albedo_sdk/release_queue
 import albedo_sdk/rpc
 import albedo_sdk/selection
 import albedo_sdk/sessions
@@ -993,11 +994,37 @@ fn start_listeners(
         |> supervision.timeout(0),
       )
       |> supervisor.add(
-        supervision.worker(fn() { channels_manager.start(channels) })
+        supervision.worker(fn() {
+          channels_manager.start_observed(channels, fn(sample) {
+            let _registered =
+              peers.register(
+                host.peers,
+                peers.release_queue_part("mcp", "channels"),
+                fn() {
+                  use counts <- result.map(sample())
+                  release_queue.Snapshot(None, counts, [], False)
+                },
+              )
+            Nil
+          })
+        })
         |> supervision.timeout(0),
       )
       |> supervisor.add(
-        supervision.worker(fn() { resources_manager.start(resources) })
+        supervision.worker(fn() {
+          resources_manager.start_observed(resources, fn(sample) {
+            let _registered =
+              peers.register(
+                host.peers,
+                peers.release_queue_part("mcp", "resources"),
+                fn() {
+                  use counts <- result.map(sample())
+                  release_queue.Snapshot(None, counts, [], False)
+                },
+              )
+            Nil
+          })
+        })
         |> supervision.timeout(0),
       )
       |> supervisor.start

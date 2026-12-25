@@ -69,8 +69,8 @@ fn capture_gaps(
   ))
   let bounds = dict.from_list(bounds)
   use counts <- result.map(
-    list.try_fold(cursors, #(0, 0, 0), fn(counts, row) {
-      use upper <- result.map(
+    list.try_fold(cursors, #(0, 0, 0, 0), fn(counts, row) {
+      use #(upper, rewrite_from) <- result.map(
         dict.get(bounds, row.session)
         |> result.replace_error("missing transcript boundary"),
       )
@@ -84,6 +84,7 @@ fn capture_gaps(
         counts.0 + tail,
         counts.1 + backfill,
         counts.2 + flag(row.cursor > upper),
+        counts.3 + flag(rewrite_from >= 0 && rewrite_from <= row.cursor),
       )
     }),
   )
@@ -91,6 +92,7 @@ fn capture_gaps(
     #("uncaptured_tail_bindings", counts.0),
     #("uncaptured_backfill_bindings", counts.1),
     #("cursor_ahead_bindings", counts.2),
+    #("rewrite_evidence_bindings", counts.3),
   ]
 }
 
