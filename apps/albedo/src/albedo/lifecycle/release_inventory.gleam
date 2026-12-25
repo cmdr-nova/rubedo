@@ -90,4 +90,3 @@ fn release_background(registry: Subject(Message)) -> json.Json {
       ])
   }
 }
-
