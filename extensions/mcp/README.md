@@ -1279,6 +1279,10 @@ servers are not routed.
 The authenticated release inventory counts durable event subscriptions, pending
 filter batches, due polls, paused and truncated events, and channel and resource
 subscriptions for configured and editor servers. The event manager reports its
-workers and granted and waiting network leases. Channel and resource actor
-buffers and remote asynchronous effects are not yet observed, so inventory is
-partial and cannot authorize a restart.
+workers and granted and waiting network leases. Independent channel and resource
+observers report live and stopping workers, network leases, all worker mailbox
+messages (not just notifications) and unreadable mailboxes. Channel workers
+report in-flight posts; resource workers report distinct pending URIs and drops
+since their last flush. Reports can lag ingress, and transport/server buffers
+and previously dropped updates are not reconciled. Inventory remains partial and
+cannot authorize a restart.

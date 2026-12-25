@@ -124,6 +124,14 @@ pub fn release_queue(publisher: String) -> Key(release_queue.Observer) {
   Key("release.queue." <> publisher, publisher, [])
 }
 
+/// A separately supervised part of an extension's host-only inventory.
+pub fn release_queue_part(
+  publisher: String,
+  part: String,
+) -> Key(release_queue.Observer) {
+  Key("release.queue." <> publisher <> "." <> part, publisher, [])
+}
+
 pub opaque type Peers {
   Peers(
     register: fn(KeySpec, Dynamic) -> Result(Nil, String),

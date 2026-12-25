@@ -91,9 +91,12 @@ paused or disabled enrollments if their rows remain. The host observes the
 manager separately from the database: zero counts are not proof of quiescence.
 The observer also counts bindings whose transcript tail or requested backfill
 has not been captured, and cursors ahead of the transcript. These queries share
-one database snapshot with the durable queue counts. Same-sequence rewrites and
-remote descendants are not covered; coverage remains incomplete. A missing
-manager or failed read is unavailable, not an empty queue.
+one database snapshot with the durable queue counts. The earliest retained
+rewrite sequence also flags bindings with rewrite evidence at or before their
+cursor, including same-sequence edits. This is historical evidence, not
+confirmation or replay of remote writes. Remote descendants and rewrite
+reconciliation remain outside coverage. A missing manager or failed read is
+unavailable, not an empty queue.
 
 ## Discord senders and audiences
 

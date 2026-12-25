@@ -59,18 +59,31 @@ before relying on their evidence.
 The Honcho observer now compares each persisted cursor with the corresponding
 core transcript upper sequence in the same SQLite snapshot. Uncaptured tail and
 backfill bindings and cursors ahead of the transcript are counted, not
-transcript content. Rewrites at an unchanged sequence and remote effects are
-still outside this evidence. Photon reports pending reads, durable outbox,
-unconfirmed reply/send reservations and live helper/sender flags. MCP reports
-pending event batches, due polls, pauses and gaps, event worker/network-lease
-counts and durable channel/resource subscriptions for configured and editor
-servers. Schedule reports due and future occurrences separately; future jobs are
-not an active delivery. A durable-only or partial observer does not invent zero
-runtime activity. Webhook intake uses core mail; its credential sweeper, other
-extension actors, MCP channel/resource buffers and remote work remain
-unobserved. No observed counter authorizes promotion.
+transcript content. The same query also observes the earliest retained rewrite
+sequence from the core journal. A rewrite at or before a persisted cursor counts
+one rewrite-evidence binding, including when the upper sequence is unchanged.
+This is historical evidence, not a replay obligation or proof of remote
+correction. Photon reports pending reads, durable outbox, unconfirmed reply/send
+reservations and live helper/sender flags. MCP reports pending event batches,
+due polls, pauses and gaps, event worker/network-lease counts and durable
+channel/resource subscriptions for configured and editor servers. Schedule
+reports due and future occurrences separately; future jobs are not an active
+delivery. A durable-only or partial observer does not invent zero runtime
+activity. Webhook intake uses core mail; its credential sweeper, other extension
+actors and remote work remain unobserved. No observed counter authorizes
+promotion.
 
 MCP pending-batch counts are subscription rows, not individual occurrences.
 Honcho capture-gap counts are enrolled bindings, not transcript row counts.
 Observers are individually bounded; an unavailable observer cannot be treated as
 a zero count even if its neighbours return observations.
+
+The MCP channel and resource managers publish independent host-only observations
+including active and stopping workers, network leases and waiters, worker
+mailbox message counts (including control messages), unreadable mailboxes, and
+reported local buffer counts. Channel delivery reports one item while a post is
+in flight; resource workers report distinct coalesced URIs and dropped updates
+since their last flush. The buffer reports and process mailbox samples are
+non-atomic, can lag ingress, and cannot detect server, transport, or already
+discarded data. They are not loss reconciliation or proof of drain. A missing
+manager remains unavailable independently of the other MCP managers.

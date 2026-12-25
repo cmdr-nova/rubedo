@@ -125,7 +125,7 @@ pub fn upper_bounds_in(
   ledger: storage.Storage,
   db: sqlight.Connection,
   sessions: List(String),
-) -> Result(List(#(String, Int)), String) {
+) -> Result(List(#(String, #(Int, Int))), String) {
   use _ <- result.try(storage.permit(
     ledger,
     "albedo_sdk/history",
