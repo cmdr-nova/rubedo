@@ -74,14 +74,15 @@ jobs:
       - name: hygiene checks
         run: nix develop .#ci-checks -c test/quick.sh hygiene
 
-  # Pull requests that touch only docs, Markdown or workflows skip the unit
-  # suites and the package build: nothing they change runs there. Pushes to
-  # main and manual runs always run everything.
+  # Documentation-only pull requests skip the unit suites and package build.
+  # Changes to this CI workflow are tested on both native build platforms on
+  # same-repository PRs. Pushes to main and manual runs always test code.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      macos_workflow: ${{ steps.diff.outputs.macos_workflow }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -92,10 +93,17 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           if [ "${{ github.event_name }}" != pull_request ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"; exit 0
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "macos_workflow=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           changed=$(git diff --name-only "$(git merge-base "$BASE" "$HEAD_SHA")" "$HEAD_SHA")
           printf '%s\n' "$changed"
+          if printf '%s\n' "$changed" | grep -Fxq '.github/workflows/ci.yml'; then
+            echo "macos_workflow=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "macos_workflow=false" >> "$GITHUB_OUTPUT"
+          fi
           code=$(printf '%s\n' "$changed" | grep -Ev \
             '(\.md$|^docs/|^robot-docs/|^site/|^\.github/workflows/mirror-tangled\.yml$|^LICENSE$)' \
             | grep -c . || true)
@@ -260,19 +268,25 @@ jobs:
           if-no-files-found: error
 
   package-macos:
+    needs: changes
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
           vars.DAEMON_RELEASE_ENABLED == '1') ||
       (github.event_name == 'workflow_dispatch' && inputs.macos) ||
       (github.event_name == 'pull_request' &&
        github.event.pull_request.head.repo.full_name == github.repository &&
-       github.head_ref == 'companion/session-lifecycle')
-    runs-on: macos-latest
+       (github.head_ref == 'companion/session-lifecycle' ||
+        needs.changes.outputs.macos_workflow == 'true'))
+    # Use a stable standard hosted ARM64 image rather than a moving alias.
+    # Hosted capacity is external; a cancellation must still block signing.
+    runs-on: macos-15
     timeout-minutes: 120
     outputs:
       artifact-id: ${{ steps.release-upload.outputs.artifact-id }}
       artifact-digest: ${{ steps.release-upload.outputs.artifact-digest }}
     steps:
+      - name: verify native Apple silicon runner
+        run: test "$(uname -m)" = arm64
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
