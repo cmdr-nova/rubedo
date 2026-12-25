@@ -379,3 +379,71 @@ jobs:
           path: ${{ runner.temp }}/release-manifest/
           retention-days: 30
           if-no-files-found: error
+
+  # Source authorization is not a package manifest. A local native builder
+  # can use this only after independently checking the exact main CI attempt.
+  # The existing two-platform release manifest and its gate are unchanged.
+  macos-source-authorization:
+    needs: [checks, changes, tests, package-linux]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository == 'cmdr-nova/rubedo' && vars.DAEMON_RELEASE_ENABLED ==
+      '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: daemon-release
+    permissions:
+      contents: read
+    steps:
+      - name: Sign local macOS build authorization
+        id: sign
+        env:
+          SIGNING_KEY: ${{ secrets.DAEMON_RELEASE_SIGNING_KEY }}
+          SOURCE: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          LINUX_ID: ${{ needs.package-linux.outputs.artifact-id }}
+          LINUX_DIGEST: ${{ needs.package-linux.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "Source authorization signing not configured."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          umask 077
+          mkdir -p "$RUNNER_TEMP/macos-source"
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          unset SIGNING_KEY
+          export AUTHORIZATION="$RUNNER_TEMP/macos-source/source.json"
+          python3 - <<'PYSOURCE'
+          import json, os, re, time
+          from pathlib import Path
+          assert os.environ["REPOSITORY"] == "cmdr-nova/rubedo"
+          sha = os.environ["SOURCE"]
+          assert re.fullmatch(r"[a-f0-9]{40}", sha)
+          for name in ("RUN_ID", "ATTEMPT", "LINUX_ID"):
+              assert re.fullmatch(r"[1-9][0-9]*", os.environ[name])
+          digest = os.environ["LINUX_DIGEST"]
+          assert re.fullmatch(r"[a-f0-9]{64}", digest)
+          data = {"v": 1, "kind": "macos-local-source", "repo": os.environ["REPOSITORY"],
+                  "commit": sha, "run_id": int(os.environ["RUN_ID"]),
+                  "attempt": int(os.environ["ATTEMPT"]), "created": int(time.time()),
+                  "platform": "aarch64-darwin", "linux_artifact_id": int(os.environ["LINUX_ID"]),
+                  "linux_sha256": digest}
+          Path(os.environ["AUTHORIZATION"]).write_text(json.dumps(data, sort_keys=True, separators=(",", ":")) + "\n")
+          PYSOURCE
+          ssh-keygen -Y sign -f "$key" -n daemon-release-macos-source-v1 "$AUTHORIZATION"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Upload signed local source authorization
+        if: steps.sign.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name:
+            daemon-macos-source-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/macos-source/
+          retention-days: 30
+          if-no-files-found: error
