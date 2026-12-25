@@ -180,6 +180,7 @@ pub const fields = [
 /// plain, so finding another session's ID takes one of these.
 pub const functions = [
   #("albedo_sdk/history", "sessions", Sessions),
+  #("albedo_sdk/history", "upper_bounds_in", History),
   #("albedo_sdk/search", "candidates", Sessions),
   #("albedo_sdk/selection", "grant_in", Selection),
   #("albedo_sdk/selection", "acquire_grant_in", Selection),

@@ -359,6 +359,39 @@ pub fn record_sent(
   )
 }
 
+/// Generated from src/albedo_ext_photon/ledger/sql/release_counts.sql
+pub type ReleaseCountsRow {
+  ReleaseCountsRow(
+    outbox_rows: Int,
+    pending_reads: Int,
+    unconfirmed_replies: Int,
+    unconfirmed_sends: Int,
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/release_counts.sql
+pub fn release_counts(
+  db db: sqlight.Connection,
+) -> Result(List(ReleaseCountsRow), String) {
+  albedo_sqlite.rows(
+    "SELECT (SELECT COUNT(*) FROM photon_outbox) AS outbox_rows, (SELECT COUNT(*) FROM photon_pending_reads) AS pending_reads, (SELECT COUNT(*) FROM photon_replies WHERE sent_guid IS NULL) AS unconfirmed_replies, (SELECT COUNT(*) FROM photon_sends WHERE sent_guid IS NULL) AS unconfirmed_sends",
+    on: db,
+    with: [],
+    expecting: {
+      use outbox_rows <- decode.field(0, decode.int)
+      use pending_reads <- decode.field(1, decode.int)
+      use unconfirmed_replies <- decode.field(2, decode.int)
+      use unconfirmed_sends <- decode.field(3, decode.int)
+      decode.success(ReleaseCountsRow(
+        outbox_rows:,
+        pending_reads:,
+        unconfirmed_replies:,
+        unconfirmed_sends:,
+      ))
+    },
+  )
+}
+
 /// Generated from src/albedo_ext_photon/ledger/sql/release_refused.sql
 pub fn release_refused(
   db db: sqlight.Connection,

@@ -27,3 +27,7 @@ answers `400`. Optional integers accept `null`, and invalidation URLs
 percent-encode the session ID.
 
 See [inbox](../../robot-docs/inbox.md).
+
+The release inventory reports due and future durable occurrences separately. The
+registry owns dispatch and its running-work barrier; a future recurring job is
+not an in-flight delivery. The observation is not a promotion proof.

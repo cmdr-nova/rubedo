@@ -15,6 +15,7 @@ import albedo_sdk/transcript.{
 import albedo_sdk/transcript_codec.{type SourceRow} as codec
 import albedo_sqlite
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -28,6 +29,7 @@ pub fn operations(
 ) -> core_tables.Transcript {
   core_tables.Transcript(
     snapshot:,
+    upper_bounds:,
     source_stats:,
     latest_user_seq:,
     rows_before:,
@@ -56,6 +58,17 @@ pub fn snapshot(
     |> albedo_sqlite.first(missing: "could not capture history boundary"),
   )
   Snapshot(session, row.upper, row.continuation_upper)
+}
+
+fn upper_bounds(
+  db: sqlight.Connection,
+  sessions: List(String),
+) -> Result(List(#(String, Int)), String) {
+  transcript_rows_sql.upper_bounds(
+    db,
+    json.array(sessions, json.string) |> json.to_string,
+  )
+  |> result.map(list.map(_, fn(row) { #(row.session, row.upper) }))
 }
 
 fn source_stats(

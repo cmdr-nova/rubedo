@@ -217,3 +217,10 @@ Failures raise `PhotonError`. Incoming messages are external conversation.
 checkpoints, send and reply receipts, and reaction reservations on the source
 daemon, stops its helper, and refuses new source inputs and reservations. Pair
 the target daemon explicitly to start a new checkpoint.
+
+## Release inventory
+
+The read-only release observer counts durable outbox rows, pending reads and
+unconfirmed reply and send reservations, plus the manager's helper and automatic
+sender presence and retry state. This is partial evidence; inbound helper
+buffers, remote effects and other workers remain unobserved.

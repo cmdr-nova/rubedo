@@ -59,6 +59,7 @@ fn stub_store() -> store.Store {
       ),
       transcript: core_tables.Transcript(
         snapshot: unused_query_2,
+        upper_bounds: unused_query_2,
         source_stats: unused_query_3,
         latest_user_seq: unused_query_4,
         rows_before: unused_query_3,

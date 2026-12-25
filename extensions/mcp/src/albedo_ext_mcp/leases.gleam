@@ -23,6 +23,11 @@ pub fn new(limit: Int) -> Leases {
   Leases(limit, set.new(), [])
 }
 
+/// Read the granted and waiting lease counts without advancing the pool.
+pub fn counts(leases: Leases) -> #(Int, Int) {
+  #(set.size(leases.busy), list.length(leases.waiting))
+}
+
 /// Queues `worker`, whose `reply` hears when its lease is granted.
 pub fn claim(leases: Leases, worker: Pid, reply: Subject(Nil)) -> Leases {
   grant(

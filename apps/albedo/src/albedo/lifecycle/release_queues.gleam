@@ -9,23 +9,37 @@ import albedo_sdk/release_queue
 import gleam/erlang/process.{type Subject}
 import gleam/json
 import gleam/list
+import gleam/option.{None, Some}
+
+const publishers = ["honcho", "photon", "mcp", "schedule"]
 
 pub fn snapshot(registry: Subject(Message)) -> json.Json {
   let observed =
-    within.run(2000, fn() {
+    within.run(3500, fn() {
       case registry.host(registry) {
-        Ok(host) -> observe(runtime.peers(host), "honcho")
-        Error(_) -> status("unavailable")
+        Ok(host) ->
+          list.map(publishers, fn(publisher) {
+            #(publisher, bounded(runtime.peers(host), publisher))
+          })
+        Error(_) -> unavailable()
       }
     })
-  let honcho = case observed {
+  let entries = case observed {
+    Ok(values) -> values
+    Error(Nil) -> unavailable()
+  }
+  json.object([#("coverage_complete", json.bool(False)), ..entries])
+}
+
+fn unavailable() -> List(#(String, json.Json)) {
+  list.map(publishers, fn(publisher) { #(publisher, status("unavailable")) })
+}
+
+fn bounded(registry: peers.Peers, publisher: String) -> json.Json {
+  case within.run(750, fn() { observe(registry, publisher) }) {
     Ok(value) -> value
     Error(Nil) -> status("unavailable")
   }
-  json.object([
-    #("coverage_complete", json.bool(False)),
-    #("honcho", honcho),
-  ])
 }
 
 fn observe(registry: peers.Peers, publisher: String) -> json.Json {
@@ -46,22 +60,25 @@ fn status(value: String) -> json.Json {
 }
 
 fn encode(snapshot: release_queue.Snapshot) -> json.Json {
-  let activity = snapshot.activity
+  let activity = case snapshot.activity {
+    Some(activity) -> [
+      #("running", json.int(activity.running)),
+      #("queued", json.int(activity.queued)),
+      #("dirty", json.int(activity.dirty)),
+      #("retry_timers", json.int(activity.retry_timers)),
+      #("recovering", json.bool(activity.recovering)),
+    ]
+    None -> [#("activity", json.null())]
+  }
   json.object([
     #("status", json.string("observed")),
-    #("running", json.int(activity.running)),
-    #("queued", json.int(activity.queued)),
-    #("dirty", json.int(activity.dirty)),
-    #("retry_timers", json.int(activity.retry_timers)),
-    #("recovering", json.bool(activity.recovering)),
     #("coverage_complete", json.bool(snapshot.coverage_complete)),
-    #(
-      "durable_counts",
-      json.object(
-        list.map(snapshot.durable_counts, fn(count) {
-          #(count.0, json.int(count.1))
-        }),
-      ),
-    ),
+    #("runtime_counts", counts(snapshot.runtime_counts)),
+    #("durable_counts", counts(snapshot.durable_counts)),
+    ..activity
   ])
+}
+
+fn counts(values: List(#(String, Int))) -> json.Json {
+  json.object(list.map(values, fn(count) { #(count.0, json.int(count.1)) }))
 }

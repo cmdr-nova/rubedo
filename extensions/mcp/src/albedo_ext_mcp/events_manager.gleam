@@ -35,6 +35,7 @@ import albedo_ext_mcp/identity
 import albedo_ext_mcp/leases.{type Leases}
 import albedo_ext_mcp/origin.{type Origin, type Source}
 import albedo_process
+import albedo_process/actor_call
 import albedo_protect
 import albedo_sdk/input
 import albedo_sdk/kernel as sdk_kernel
@@ -93,6 +94,7 @@ const unsupported = -32_026
 
 pub opaque type Message {
   Tick
+  Inventory(Subject(List(#(String, Int))))
   Claim(worker: Pid, reply: Subject(Nil))
   Release(worker: Pid)
   /// The session prepared with its editor's servers, which may differ from
@@ -110,6 +112,12 @@ pub opaque type Manager {
 /// Nothing happens once the manager is down.
 pub fn editor_changed(manager: Manager, session: String) -> Nil {
   process.send(manager.subject, EditorChanged(session))
+}
+
+/// Observe the manager's workers and network-lease backlog without waking it.
+pub fn inventory(manager: Manager) -> Result(List(#(String, Int)), String) {
+  actor_call.try_call(manager.subject, 500, Inventory)
+  |> result.replace_error("MCP event manager unavailable")
 }
 
 pub type Host {
@@ -307,6 +315,16 @@ fn start_at(
 
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   case message {
+    Inventory(reply) -> {
+      let #(held, waiting) = leases.counts(state.leases)
+      process.send(reply, [
+        #("event_workers", dict.size(state.workers)),
+        #("event_network_leases", held),
+        #("event_network_waiters", waiting),
+        #("suspended_sessions", dict.size(state.suspended)),
+      ])
+      actor.continue(state)
+    }
     Claim(worker, reply) ->
       actor.continue(
         State(..state, leases: leases.claim(state.leases, worker, reply)),

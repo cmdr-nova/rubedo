@@ -232,6 +232,28 @@ pub fn page(
   )
 }
 
+/// Generated from src/albedo_ext_schedule/ledger/sql/release_counts.sql
+pub type ReleaseCountsRow {
+  ReleaseCountsRow(due_jobs: Int, future_jobs: Int)
+}
+
+/// Generated from src/albedo_ext_schedule/ledger/sql/release_counts.sql
+pub fn release_counts(
+  db db: sqlight.Connection,
+  now now: Int,
+) -> Result(List(ReleaseCountsRow), String) {
+  albedo_sqlite.rows(
+    "SELECT (SELECT COUNT(*) FROM schedules WHERE next_at<=@now) AS due_jobs, (SELECT COUNT(*) FROM schedules WHERE next_at>@now) AS future_jobs",
+    on: db,
+    with: [sqlight.int(now)],
+    expecting: {
+      use due_jobs <- decode.field(0, decode.int)
+      use future_jobs <- decode.field(1, decode.int)
+      decode.success(ReleaseCountsRow(due_jobs:, future_jobs:))
+    },
+  )
+}
+
 /// Generated from src/albedo_ext_schedule/ledger/sql/reschedule.sql
 pub fn reschedule(
   db db: sqlight.Connection,

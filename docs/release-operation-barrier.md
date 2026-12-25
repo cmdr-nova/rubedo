@@ -50,8 +50,27 @@ host-only peer callback. It reports recovery, running work, queued wakes, dirty
 keys, retry timers and durable backlog counts, including attempted jobs, blocked
 bindings, clone requests and pending backfill. The actor and SQLite observations
 are not atomic. Missing, starting, quarantined or timed-out observers never
-imply an empty queue. Transcript capture gaps, unknown external effects and
-uninstrumented extensions remain outside the observed subset. Both queue
-coverage and overall quiescence remain incomplete. New publishers can register a
-queue observer through the scoped peer registry, and the host must explicitly
-add them to the inventory before relying on their evidence.
+imply an empty queue. Unknown external effects and uninstrumented extensions
+remain outside the observed subset. Both queue coverage and overall quiescence
+remain incomplete. New publishers can register a queue observer through the
+scoped peer registry, and the host must explicitly add them to the inventory
+before relying on their evidence.
+
+The Honcho observer now compares each persisted cursor with the corresponding
+core transcript upper sequence in the same SQLite snapshot. Uncaptured tail and
+backfill bindings and cursors ahead of the transcript are counted, not
+transcript content. Rewrites at an unchanged sequence and remote effects are
+still outside this evidence. Photon reports pending reads, durable outbox,
+unconfirmed reply/send reservations and live helper/sender flags. MCP reports
+pending event batches, due polls, pauses and gaps, event worker/network-lease
+counts and durable channel/resource subscriptions for configured and editor
+servers. Schedule reports due and future occurrences separately; future jobs are
+not an active delivery. A durable-only or partial observer does not invent zero
+runtime activity. Webhook intake uses core mail; its credential sweeper, other
+extension actors, MCP channel/resource buffers and remote work remain
+unobserved. No observed counter authorizes promotion.
+
+MCP pending-batch counts are subscription rows, not individual occurrences.
+Honcho capture-gap counts are enrolled bindings, not transcript row counts.
+Observers are individually bounded; an unavailable observer cannot be treated as
+a zero count even if its neighbours return observations.

@@ -1,6 +1,8 @@
 //// Read-only background queue evidence supplied by an extension to the host.
 //// This is inventory, not a release permission or a remote completion proof.
 
+import gleam/option.{type Option}
+
 pub type Activity {
   Activity(
     running: Int,
@@ -13,7 +15,10 @@ pub type Activity {
 
 pub type Snapshot {
   Snapshot(
-    activity: Activity,
+    /// None means the standard worker activity is not observed, never zero.
+    activity: Option(Activity),
+    /// Other measured runtime counters, such as protocol listeners.
+    runtime_counts: List(#(String, Int)),
     durable_counts: List(#(String, Int)),
     coverage_complete: Bool,
   )

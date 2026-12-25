@@ -380,6 +380,9 @@ fn test_store() -> store.Store {
       ),
       transcript: core_tables.Transcript(
         snapshot: fn(_, session) { Ok(transcript.Snapshot(session, 1, 0)) },
+        upper_bounds: fn(_, sessions) {
+          Ok(list.map(sessions, fn(session) { #(session, 1) }))
+        },
         source_stats: honcho_test_support.unused_three,
         latest_user_seq: honcho_test_support.unused_four,
         rows_before: honcho_test_support.unused_three,

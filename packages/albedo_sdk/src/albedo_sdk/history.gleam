@@ -118,6 +118,22 @@ pub fn snapshot(
   storage.reading(ledger, transcript_of(ledger).snapshot(_, session))
 }
 
+/// Batch the upper transcript sequences for caller-supplied session IDs on
+/// the caller's snapshot connection. Requires History across sessions; never
+/// returns transcript text or discovers additional session IDs.
+pub fn upper_bounds_in(
+  ledger: storage.Storage,
+  db: sqlight.Connection,
+  sessions: List(String),
+) -> Result(List(#(String, Int)), String) {
+  use _ <- result.try(storage.permit(
+    ledger,
+    "albedo_sdk/history",
+    "upper_bounds_in",
+  ))
+  transcript_of(ledger).upper_bounds(db, sessions)
+}
+
 /// Run related transcript and extension reads in one snapshot checkout for
 /// `session`, checked once against `History`.
 pub fn in_snapshot(
