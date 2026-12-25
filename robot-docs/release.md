@@ -137,13 +137,13 @@ with the separate `DAEMON_RELEASE_SIGNING_KEY` secret in the `daemon-release`
 environment. Missing signing configuration publishes no signed manifest. The
 signer job does not check out or execute candidate code.
 
-Hosted Apple silicon packages use the checkout SHA, run ID and attempt as
-Nix inputs to the renderer, usage tool and web client. The daemon seals those
-renderer and usage paths before the package wraps it. This separates retries
-and local builds even when toolchains embed temporary paths in the outputs.
-It does not guarantee byte reproducibility. Compare the complete closure
-against existing store contents before importing. Stop on any conflicting
-path. Local `nix build .#albedo` and Linux packaging keep their usual inputs.
+Hosted Apple silicon packages use the checkout SHA, run ID and attempt as Nix
+inputs to the renderer, usage tool and web client. The daemon seals those
+renderer and usage paths before the package wraps it. This separates retries and
+local builds even when toolchains embed temporary paths in the outputs. It does
+not guarantee byte reproducibility. Compare the complete closure against
+existing store contents before importing. Stop on any conflicting path. Local
+`nix build .#albedo` and Linux packaging keep their usual inputs.
 
 The external owner-managed release controller verifies the complete main-push CI
 run, pinned signing public key, manifest and downloaded artifact digest. This
