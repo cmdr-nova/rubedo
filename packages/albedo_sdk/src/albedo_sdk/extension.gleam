@@ -3679,43 +3679,69 @@ fn route_upstream(upstream: Upstream, route: route.Route) -> Upstream {
       release_operations.run(
         "provider",
         fn() {
-          let outcome = network_context.with_route(route, fn() { stream(request, on_event) })
+          let outcome =
+            network_context.with_route(route, fn() { stream(request, on_event) })
           #(outcome, provider_confirmed(outcome))
         },
-        fn() { Error(types.ConnectionError("release operation admission closed or unavailable")) },
+        fn() {
+          Error(types.ConnectionError(
+            "release operation admission closed or unavailable",
+          ))
+        },
       )
     },
     count: option.map(upstream.count, fn(count) {
-      fn(request) { release_operations.run(
-        "provider",
-        fn() {
-          let outcome = network_context.with_route(route, fn() { count(request) })
-          #(outcome, provider_confirmed(outcome))
-        },
-        fn() { Error(types.ConnectionError("release operation admission closed or unavailable")) },
-      ) }
+      fn(request) {
+        release_operations.run(
+          "provider",
+          fn() {
+            let outcome =
+              network_context.with_route(route, fn() { count(request) })
+            #(outcome, provider_confirmed(outcome))
+          },
+          fn() {
+            Error(types.ConnectionError(
+              "release operation admission closed or unavailable",
+            ))
+          },
+        )
+      }
     }),
     files: option.map(upstream.files, fn(files) {
       Files(
         upload: fn(name, mime, bytes) {
           release_operations.run(
-        "provider",
-        fn() {
-          let outcome = network_context.with_route(route, fn() { files.upload(name, mime, bytes) })
-          #(outcome, result.is_ok(outcome))
-        },
-        fn() { Error(FileFailure(None, "release operation admission closed or unavailable")) },
-      )
+            "provider",
+            fn() {
+              let outcome =
+                network_context.with_route(route, fn() {
+                  files.upload(name, mime, bytes)
+                })
+              #(outcome, result.is_ok(outcome))
+            },
+            fn() {
+              Error(FileFailure(
+                None,
+                "release operation admission closed or unavailable",
+              ))
+            },
+          )
         },
         delete: fn(id) {
           release_operations.run(
-        "provider",
-        fn() {
-          let outcome = network_context.with_route(route, fn() { files.delete(id) })
-          #(outcome, result.is_ok(outcome))
-        },
-        fn() { Error(FileFailure(None, "release operation admission closed or unavailable")) },
-      )
+            "provider",
+            fn() {
+              let outcome =
+                network_context.with_route(route, fn() { files.delete(id) })
+              #(outcome, result.is_ok(outcome))
+            },
+            fn() {
+              Error(FileFailure(
+                None,
+                "release operation admission closed or unavailable",
+              ))
+            },
+          )
         },
       )
     }),

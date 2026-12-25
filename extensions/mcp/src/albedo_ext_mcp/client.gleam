@@ -295,7 +295,11 @@ type Listener {
 }
 
 type HeldOperation {
-  HeldOperation(lease: release_operations.Lease, streaming: Bool, confirmed: Bool)
+  HeldOperation(
+    lease: release_operations.Lease,
+    streaming: Bool,
+    confirmed: Bool,
+  )
 }
 
 type State {
@@ -1471,11 +1475,24 @@ fn hold_request(
 ) -> Result(State, StartError) {
   case release_operations.acquire("mcp-stream") {
     Error(_) -> {
-      process.send(reply, Error(Lost("release operation admission closed or unavailable")))
+      process.send(
+        reply,
+        Error(Lost("release operation admission closed or unavailable")),
+      )
       Ok(state)
     }
     Ok(lease) ->
-      start_held(state, method, params, parameters, extensions, intake, notify, reply, lease)
+      start_held(
+        state,
+        method,
+        params,
+        parameters,
+        extensions,
+        intake,
+        notify,
+        reply,
+        lease,
+      )
   }
 }
 
@@ -1509,7 +1526,12 @@ fn start_held(
     stream(state, how, headers, intake.notice_bytes, StreamEnded(id, _))
   let held = held_requests.add(state.held, id, notify, worker, intake)
   let operation = HeldOperation(lease, option.is_some(worker), False)
-  let state = State(..state, held:, held_operations: dict.insert(state.held_operations, id, operation))
+  let state =
+    State(
+      ..state,
+      held:,
+      held_operations: dict.insert(state.held_operations, id, operation),
+    )
   case worker {
     Some(_) -> Ok(state)
     None -> send(state, Some(id), frame, [], 0)
@@ -1578,7 +1600,14 @@ fn held_response(
   }
   case dict.get(state.held_operations, id) {
     Ok(operation) if operation.streaming ->
-      State(..state, held_operations: dict.insert(state.held_operations, id, HeldOperation(..operation, confirmed:)))
+      State(
+        ..state,
+        held_operations: dict.insert(
+          state.held_operations,
+          id,
+          HeldOperation(..operation, confirmed:),
+        ),
+      )
     Ok(_) -> finish_held_operation(state, id, confirmed)
     Error(_) -> state
   }
