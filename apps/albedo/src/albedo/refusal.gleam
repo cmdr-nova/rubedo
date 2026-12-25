@@ -113,6 +113,7 @@ pub type Refusal {
   ConfigurationChanged
   FamilyChanged
   DaemonShuttingDown
+  ReleaseAdmissionClosed
   AdmissionInterrupted
   SessionHasChildren
   ContextChanged
@@ -630,6 +631,12 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
       )
     DaemonShuttingDown ->
       sdk_http_api.Failure(503, "daemon_unavailable", "daemon is unavailable")
+    ReleaseAdmissionClosed ->
+      sdk_http_api.Failure(
+        503,
+        "release_admission_closed",
+        "daemon transport admission is closed for release maintenance",
+      )
     AdmissionInterrupted ->
       sdk_http_api.Failure(
         503,

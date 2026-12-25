@@ -32,6 +32,7 @@ import albedo/lifecycle/build_identity
 import albedo/lifecycle/host_memory
 import albedo/lifecycle/iroh
 import albedo/lifecycle/lifecycle
+import albedo/lifecycle/release_admission
 import albedo/network/webhook_intake
 import albedo/observation/bus
 import albedo/observation/inspection
@@ -96,6 +97,7 @@ type HttpBoundary {
     origins: List(String),
     iroh: Subject(iroh.Message),
     iroh_ingress: iroh.Ingress,
+    release_gate: release_admission.Gate,
   )
 }
 
@@ -176,6 +178,7 @@ fn start(
       configured_list("ALBEDO_HTTP_ORIGINS"),
       process.named_subject(iroh_name),
       iroh.ingress(config.home),
+      release_admission.start(albedo_env.get("ALBEDO_RELEASE_ADMISSION_FILE")),
     )
   // Load the listener's code before its start is timed: under load, finding
   // and committing each cold module can take hundreds of ms.
@@ -220,7 +223,12 @@ fn start(
       fn(req) {
         case session_policy.restricted_home() {
           True -> ingress_refusal(refusal.RestrictedHome)
-          False -> http_agent_mcp.route(req)
+          False ->
+            release_admission.admit(
+              boundary.release_gate,
+              fn() { http_agent_mcp.route(req) },
+              release_closed,
+            )
         }
       },
     ),
@@ -401,6 +409,60 @@ fn intake_route(
 /// Shutdown can close a handle after the registry admitted its request.
 /// Keep this transport failure at the HTTP boundary; other panics still fail.
 fn route(
+  config: Config,
+  registry: Subject(Message),
+  boundary: HttpBoundary,
+  req: request.Request(mist.Connection),
+) -> response.Response(mist.ResponseData) {
+  case req.method, request.path_segments(req) {
+    Get, ["server", "release-admission"] ->
+      release_status(config, boundary, req)
+    _, _ ->
+      release_admission.admit(
+        boundary.release_gate,
+        fn() { guarded_route(config, registry, boundary, req) },
+        release_closed,
+      )
+  }
+}
+
+fn release_closed() -> response.Response(mist.ResponseData) {
+  sdk_http_api.fail(refusal.failure(refusal.ReleaseAdmissionClosed))
+  |> response.set_header("connection", "close")
+  |> response.set_header("cache-control", "no-store")
+}
+
+fn release_status(
+  config: Config,
+  boundary: HttpBoundary,
+  req: request.Request(mist.Connection),
+) -> response.Response(mist.ResponseData) {
+  case
+    sdk_http_api.bearer(req) == Ok(config.token)
+    && request.get_header(req, http_iroh.signer_header) == Error(Nil)
+    && request.get_header(req, "origin") == Error(Nil)
+  {
+    False -> ingress_refusal(refusal.AuthenticationRequired)
+    True -> {
+      let #(enabled, accepting, active, uncertain) =
+        release_admission.status(boundary.release_gate)
+      sdk_http_api.reply(
+        200,
+        json.object([
+          #("enabled", json.bool(enabled)),
+          #("accepting", json.bool(accepting)),
+          #("active_handlers", json.int(active)),
+          #("uncertain", json.bool(uncertain)),
+          #("quiescence_proven", json.bool(False)),
+        ]),
+      )
+      |> response.set_header("cache-control", "no-store")
+      |> response.set_header("connection", "close")
+    }
+  }
+}
+
+fn guarded_route(
   config: Config,
   registry: Subject(Message),
   boundary: HttpBoundary,
