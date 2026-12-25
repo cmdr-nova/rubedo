@@ -14,6 +14,7 @@ import albedo_process
 import albedo_process/actor_call
 import albedo_sdk/log
 import albedo_sdk/network_context
+import albedo_sdk/release_queue
 import albedo_sdk/selection
 import albedo_sdk/storage
 import albedo_sqlite
@@ -50,6 +51,7 @@ type Key =
 
 type Event {
   External(Message)
+  Inventory(Subject(release_queue.Activity))
   RetryTimer(Key, Int)
   Finished(Key, Pid, Result(Next, String))
   WorkerExit(process.ExitMessage)
@@ -66,6 +68,7 @@ type State {
     dirty: Set(Key),
     timers: Dict(Key, #(Int, process.Timer)),
     next_timer: Int,
+    recovering: Bool,
   )
 }
 
@@ -79,6 +82,12 @@ pub fn wake_discord(manager: Manager, session: String) -> Nil {
 
 pub fn send(manager: Manager, message: Message) -> Nil {
   actor_call.try_send(process.named_subject(manager.name), External(message))
+}
+
+/// Snapshot the delivery actor without dispatching, waking or changing work.
+pub fn activity(manager: Manager) -> Result(release_queue.Activity, String) {
+  actor_call.try_call(process.named_subject(manager.name), 1000, Inventory)
+  |> result.replace_error("Honcho delivery inventory unavailable")
 }
 
 pub fn start(
@@ -114,6 +123,7 @@ pub fn start(
         dirty: set.new(),
         timers: dict.new(),
         next_timer: 1,
+        recovering: True,
       )
     Ok(
       actor.initialised(state)
@@ -144,6 +154,10 @@ fn handle_event(
   reply: discord.Reply,
 ) -> actor.Next(State, Event) {
   case event {
+    Inventory(reply) -> {
+      process.send(reply, inventory(state))
+      actor.continue(state)
+    }
     External(Start) -> {
       let jobs =
         storage.reading(access.storage, fn(conn) {
@@ -156,7 +170,7 @@ fn handle_event(
         })
       case jobs {
         Ok(jobs) ->
-          list.fold(jobs, state, enqueue)
+          list.fold(jobs, State(..state, recovering: False), enqueue)
           |> dispatch(access, allowed, reply)
           |> actor.continue
         Error(_) -> {
@@ -187,6 +201,16 @@ fn handle_event(
       finish_job(state, key, pid, outcome, access, allowed, reply)
     WorkerExit(exit) -> worker_exited(state, exit, access, allowed, reply)
   }
+}
+
+fn inventory(state: State) -> release_queue.Activity {
+  release_queue.Activity(
+    running: dict.size(state.running),
+    queued: list.length(state.queued),
+    dirty: set.size(state.dirty),
+    retry_timers: dict.size(state.timers),
+    recovering: state.recovering,
+  )
 }
 
 fn finish_job(

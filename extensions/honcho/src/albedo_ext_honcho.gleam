@@ -6,6 +6,7 @@ import albedo_ext_honcho/delivery
 import albedo_ext_honcho/discord
 import albedo_ext_honcho/ledger
 import albedo_ext_honcho/operator
+import albedo_ext_honcho/queue_inventory
 import albedo_ext_honcho/sign_in
 import albedo_ext_honcho/worker
 import albedo_sdk/capability
@@ -52,6 +53,11 @@ pub fn extension() -> extension.Extension {
 
 fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
   let manager = worker.new()
+  use _ <- result.try(
+    peers.register(host.peers, peers.release_queue("honcho"), fn() {
+      queue_inventory.snapshot(host.storage, manager)
+    }),
+  )
   let gateway = fn() { peers.lookup(host.peers, peers.discord_gateway()) }
   let attachment = discord_attachment(host.peers, _)
   let allowed: discord.Allowed = fn(session, bot, channel, author, message) {

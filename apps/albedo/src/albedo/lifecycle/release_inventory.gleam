@@ -2,6 +2,7 @@
 
 import albedo/commands/terminals
 import albedo/lifecycle/release_admission
+import albedo/lifecycle/release_queues
 import albedo/runtime
 import albedo/session/registry.{type Message}
 import albedo_sdk/release_operations
@@ -25,6 +26,7 @@ pub fn snapshot(
     #("runtime", release_runtime(registry)),
     #("terminals", release_terminals()),
     #("operations", release_operations_status()),
+    #("extension_queues", release_queues.snapshot(registry)),
     #("quiescence_proven", json.bool(False)),
   ])
 }

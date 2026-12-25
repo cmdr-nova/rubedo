@@ -6,6 +6,7 @@ import albedo_ext_honcho/generated/sql/discord_sql
 import albedo_ext_honcho/generated/sql/ledger_sql as sql
 import albedo_ext_honcho/ledger
 import albedo_ext_honcho/oauth
+import albedo_ext_honcho/queue_inventory
 import albedo_ext_honcho/worker
 import albedo_file
 import albedo_sdk/capabilities
@@ -910,11 +911,13 @@ pub fn slow_http_on_session_a_does_not_block_session_b_test() -> Nil {
   enqueue_delivery(ledger, access, url, "slow")
 
   let manager = worker.new()
+  assert result.is_error(queue_inventory.snapshot(db, manager))
   let assert Ok(#(peer_reg, stop_peers)) = peers.start(["honcho"])
   start_delivery(db, peer_reg, manager, enabled)
   // Block session A in HTTP.
   worker.send(manager, worker.Wake("s-slow"))
   let assert Ok(release_slow) = process.receive(slow_entered, 10_000)
+  check_held_queue_inventory(db, manager)
 
   // Now enroll and wake session B while session A is held in HTTP (< 3000ms header budget).
   enqueue_delivery(ledger, access, url, "fast")
@@ -948,6 +951,20 @@ pub fn slow_http_on_session_a_does_not_block_session_b_test() -> Nil {
   stop_peers()
   assert store.close(ledger) == Ok(Nil)
   stop_server()
+}
+
+fn check_held_queue_inventory(
+  db: storage.Storage,
+  manager: worker.Manager,
+) -> Nil {
+  let assert Ok(snapshot) = queue_inventory.snapshot(db, manager)
+  assert snapshot.activity.running == 1
+  assert !snapshot.activity.recovering
+  assert !snapshot.coverage_complete
+  assert list.key_find(snapshot.durable_counts, "outbox_parts") == Ok(1)
+  assert list.key_find(snapshot.durable_counts, "attempted_outbox_parts")
+    == Ok(1)
+  assert list.key_find(snapshot.durable_counts, "discord_jobs") == Ok(0)
 }
 
 fn enqueue_delivery(

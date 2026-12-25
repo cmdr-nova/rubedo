@@ -220,6 +220,7 @@ kind(<<"tool">>) -> <<"tool">>;
 kind(<<"host-call">>) -> <<"host-call">>;
 kind(<<"provider">>) -> <<"provider">>;
 kind(<<"mcp">>) -> <<"mcp">>;
+kind(<<"mcp-stream">>) -> <<"mcp-stream">>;
 kind(<<"imagegen">>) -> <<"imagegen">>;
 kind(<<"honcho">>) -> <<"honcho">>;
 kind(<<"extension">>) -> <<"extension">>;

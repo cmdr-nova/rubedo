@@ -81,6 +81,18 @@ core configuration holds while it waits for the writer.
   `await honcho.status()` and `await honcho.ask(question)` (3-second connect
   timeout and 60-second total timeout).
 
+### Release inventory
+
+The delivery manager exposes read-only activity counts and recovery state.
+`queue_inventory.gleam` counts durable outbox parts, attempted parts, Discord
+jobs and attempted jobs, clone requests, outstanding backfill cursors, blocked
+bindings and future retry markers in one SQLite statement. These counts include
+paused or disabled enrollments if their rows remain. The host observes the
+manager separately from the database: zero counts are not proof of quiescence.
+Transcript changes not yet captured into the outbox and remote descendants are
+not covered; the observer reports incomplete coverage. A missing manager or
+failed read is unavailable, not an empty queue.
+
 ## Discord senders and audiences
 
 [`albedo_ext_honcho.gleam`](src/albedo_ext_honcho.gleam) connects to Discord at

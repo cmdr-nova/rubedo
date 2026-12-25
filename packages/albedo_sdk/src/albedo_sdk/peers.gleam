@@ -12,6 +12,7 @@
 import albedo_bytes/term
 import albedo_process
 import albedo_process/actor_call
+import albedo_sdk/release_queue
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -115,6 +116,12 @@ pub type McpListeners {
 
 pub fn mcp_listeners() -> Key(McpListeners) {
   Key("mcp.listeners", "mcp", ["editor-mcp"])
+}
+
+/// A host-only inventory callback attributed to its publishing extension.
+/// Registration follows the existing startup settlement and quarantine rules.
+pub fn release_queue(publisher: String) -> Key(release_queue.Observer) {
+  Key("release.queue." <> publisher, publisher, [])
 }
 
 pub opaque type Peers {

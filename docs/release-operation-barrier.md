@@ -44,3 +44,14 @@ extension processes, detached external jobs, and uninstrumented remote provider
 workers require independent inventory and terminal evidence. The status
 therefore always reports incomplete extension coverage and leaves
 `quiescence_proven` false. Never use this subset as authority to restart.
+
+The `extension_queues` status adds a read-only Honcho observation via a typed
+host-only peer callback. It reports recovery, running work, queued wakes, dirty
+keys, retry timers and durable backlog counts, including attempted jobs, blocked
+bindings, clone requests and pending backfill. The actor and SQLite observations
+are not atomic. Missing, starting, quarantined or timed-out observers never
+imply an empty queue. Transcript capture gaps, unknown external effects and
+uninstrumented extensions remain outside the observed subset. Both queue
+coverage and overall quiescence remain incomplete. New publishers can register a
+queue observer through the scoped peer registry, and the host must explicitly
+add them to the inventory before relying on their evidence.
