@@ -30,7 +30,6 @@ import albedo/kernel/link
 import albedo/kernel/migrations/cell_images
 import albedo/lifecycle/drain
 import albedo/lifecycle/maintenance
-import albedo/lifecycle/release_admission
 import albedo/observation/bus
 import albedo/refusal.{type Refusal}
 import albedo/runtime
@@ -38,6 +37,7 @@ import albedo/session
 import albedo/session/child_models
 import albedo/session/family
 import albedo/session/registry_creation
+import albedo/session/release_background
 import albedo/session/session/creation as session_creation
 import albedo/session/session_control
 import albedo/session/session_lookup
@@ -491,7 +491,7 @@ fn handle_schedule_tick(state: State) -> actor.Next(State, a) {
 }
 
 fn handle_mail_waiting(state: State) -> actor.Next(State, a) {
-  case state.scheduling, release_admission.background_open() {
+  case state.scheduling, release_background.accepting() {
     Some(_), _ | _, False -> actor.continue(State(..state, mail_waiting: True))
     None, True -> actor.continue(dispatch(state, False))
   }
@@ -563,7 +563,7 @@ fn handle_session_worker_down(
 }
 
 fn start_sweep(state: State) -> State {
-  use <- bool.guard(!release_admission.background_open(), state)
+  use <- bool.guard(!release_background.accepting(), state)
   case state.maintenance {
     Some(_) -> state
     None -> {
@@ -1129,7 +1129,7 @@ fn dispatch_agent_op(
 /// One dispatcher at a time, off the registry: due schedules on a tick, then
 /// the inbox.
 fn dispatch(state: State, schedules: Bool) -> State {
-  use <- bool.guard(!release_admission.background_open(), state)
+  use <- bool.guard(!release_background.accepting(), state)
   let host = state.host
   let db = runtime.ledger(host)
   let registry = state.self
@@ -1951,8 +1951,8 @@ fn observe_release_activity(state: State) -> Result(ReleaseActivity, Refusal) {
       conversation.resumable(info.stage) || info.stage == session_info.Importing
     })
   Ok(ReleaseActivity(
-    release_admission.background_configured(),
-    release_admission.background_open(),
+    release_background.configured(),
+    release_background.accepting(),
     option.is_some(state.scheduling),
     option.is_some(state.maintenance),
     state.mail_waiting,
