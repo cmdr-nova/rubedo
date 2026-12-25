@@ -168,6 +168,51 @@ controller's observation mode must not restart the live daemon or channels. Do
 not enable promotion until the grid and macOS adapters have independently
 demonstrated admission draining and rollback without restoring live databases.
 
+## Optional Mac Nix cache
+
+The [Mac package and release jobs](../.github/workflows/ci.yml) can publish a
+separate file cache for an isolated Apple silicon guest. The six-file closure
+ZIP, release manifest, observer and local fallback keep their existing
+contracts. The additional compressed NARs cost roughly one more closure per
+enabled release and expire with the index after 30 days.
+
+1. On a trusted signing machine, provision a dedicated Nix signing key named
+   `rubedo-mac-1`. Keep it separate from SSH keys. Store the private key only as
+   `RUBEDO_MACOS_NIX_SIGNING_KEY` in the protected `daemon-release` environment.
+   Set repository variable `RUBEDO_MACOS_NIX_PUBLIC_KEY` to the corresponding
+   public key and independently pin it for the isolated guest. Keep the host and
+   build account trust settings unchanged.
+2. After review, set repository variable `RUBEDO_MACOS_NIX_CACHE` to `1` for
+   future main pushes with `DAEMON_RELEASE_ENABLED=1`. Keep it unset to omit
+   cache publication. The Mac builder exports the same root and checks path
+   membership. It uploads compressed data and sends a bounded index to the
+   protected signer. The signer checks graph closure and key identity, signs the
+   index with Nix and verifies its signatures. It has no package bytes. Missing
+   keys, malformed metadata or signing failures block publication when enabled.
+   The [fixture test](../test/checks/mac-cache.sh) uses temporary keys and a
+   disposable store.
+3. Require the complete successful main push and independently verified release
+   ZIP above. Obtain `rubedo-mac-index-<run>-<attempt>` and
+   `rubedo-mac-nars-<run>-<attempt>` from that exact attempt. Verify artifact
+   identities, expiration and ZIP digests against GitHub before processing.
+   Reject unsafe names, links, duplicates, unexpected files or oversized input.
+4. Verify `cache.json.sig` over `cache.json` with the pinned release signer,
+   identity `daemon-release` and namespace `daemon-release-macos-cache-v1`.
+   Require version 1, the SHA-256 of the verified `release.json`, the
+   independently pinned Nix public key, the data artifact ID and ZIP SHA-256,
+   and the SHA-256 of the index's `SHA256SUMS`. Require exact checksum coverage
+   of `store-path`, `cache/nix-cache-info` and every `.narinfo`. Check each file
+   before using the index.
+5. In a private staging directory, place the data artifact's `nar/` under
+   `cache/`. Compare the root, complete path set, references, NAR sizes and
+   hashes against the authenticated legacy export. Verify the entire file cache
+   with
+   [Nix store verify](https://nix.dev/manual/nix/2.35/command-ref/new-cli/nix3-store-verify.html)
+   using the independent pin, recursive content checks and at least one matching
+   signature per path. Stop on any mismatch or pre-existing store conflict. The
+   cache conveys no permission to import, switch or restart. The current
+   observer does not consume these extra artifacts.
+
 ## Local Apple-silicon source authorization
 
 For the separately managed MacBook Update Agent, a protected main-push job may
