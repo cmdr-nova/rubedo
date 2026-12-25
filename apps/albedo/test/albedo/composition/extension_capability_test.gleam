@@ -1254,6 +1254,9 @@ fn family_discovery_calls() -> List(Call) {
     beyond("albedo_sdk/history.sessions", sessions_, fn(h) {
       outcome(history.sessions(h, "", False, False))
     }),
+    beyond("albedo_sdk/history.upper_bounds_in", [capability.History], fn(h) {
+      outcome(storage.reading(h, history.upper_bounds_in(h, _, [own, other])))
+    }),
     beyond(
       "albedo_sdk/search.candidates",
       [capability.Sessions, capability.History],
