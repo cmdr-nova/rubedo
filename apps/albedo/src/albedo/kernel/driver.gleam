@@ -52,6 +52,7 @@ import albedo_process/local
 import albedo_process/registry.{type Registry}
 import albedo_protect
 import albedo_sdk/kernel.{type Job} as sdk_kernel
+import albedo_sdk/release_operations
 import gleam/bit_array
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -277,7 +278,7 @@ pub fn real_clock() -> Clock {
 
 /// The sequence must remain replayable until the driver answers the call.
 pub type PendingCall {
-  PendingCall(seq: Int, replayable: Bool)
+  PendingCall(seq: Int, replayable: Bool, lease: release_operations.Lease)
 }
 
 /// One driver's state. Test supports under test/harness build it with
@@ -2380,17 +2381,31 @@ fn receive_host_call(id: String, frame: Dynamic, state: State) -> State {
   {
     driver_wire.IgnoreHostCall -> state
     driver_wire.RunHostCall(method, args, replayable) -> {
-      let parent = ticks(process.self())
-      let host = state.host
-      // Work requests never block interrupt or timeout handling.
-      process.spawn_unlinked(fn() {
-        process.send(
-          parent,
-          HostReply(id, driver_codec.host_call(host, method, args)),
-        )
-      })
-      let call = PendingCall(state.in_seq, replayable)
-      State(..state, calls: dict.insert(state.calls, id, call))
+      case release_operations.acquire("host-call") {
+        Error(_) ->
+          host_reply(
+            id,
+            wire.failed_reply(
+              "unavailable",
+              "release operation admission closed",
+            ),
+            state,
+          )
+        Ok(lease) -> {
+          let parent = ticks(process.self())
+          let host = state.host
+          // The driver retains ownership until the reply is durably recorded.
+          process.spawn_unlinked(fn() {
+            let reply =
+              release_operations.with_parent(lease, fn() {
+                driver_codec.host_call(host, method, args)
+              })
+            process.send(parent, HostReply(id, reply))
+          })
+          let call = PendingCall(state.in_seq, replayable, lease)
+          State(..state, calls: dict.insert(state.calls, id, call))
+        }
+      }
     }
     driver_wire.FailHostCall(code, message) ->
       host_reply(id, wire.failed_reply(code, message), state)
@@ -2428,11 +2443,23 @@ pub fn host_reply(id: String, reply: String, state: State) -> State {
     )
   {
     Ok(#(seq, frame)) -> {
+      case call {
+        Some(pending) ->
+          release_operations.finish(
+            pending.lease,
+            driver_codec.configure_hooks_ok(reply),
+          )
+        None -> Nil
+      }
       // The reply and the acknowledgment that releases it travel together.
       let state = deliver(state, seq, frame)
       State(..state, out: seq, kdropped: state.kack)
     }
     Error(_) -> {
+      case call {
+        Some(pending) -> release_operations.finish(pending.lease, False)
+        None -> Nil
+      }
       // Without a saved reply, a restarted daemon needs the original call.
       let seq =
         option.map(call, fn(pending) { pending.seq })

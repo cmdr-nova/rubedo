@@ -297,19 +297,28 @@ fn dispatch(
   case dict.size(state.running) < max_running, state.queued {
     True, [key, ..rest] -> {
       let done = state.done
-      let pid =
-        network_context.spawn(fn() {
+      case
+        network_context.spawn_tracked("honcho", fn() {
           let outcome = run_key(access, allowed, reply, key)
           process.send(done, #(key, process.self(), outcome))
+          case outcome {
+            Ok(Later(_)) | Error(_) -> False
+            Ok(_) -> True
+          }
         })
-      let state =
-        State(
-          ..state,
-          running: dict.insert(state.running, key, pid),
-          by_pid: dict.insert(state.by_pid, pid, key),
-          queued: rest,
-        )
-      dispatch(state, access, allowed, reply)
+      {
+        Ok(pid) -> {
+          let state =
+            State(
+              ..state,
+              running: dict.insert(state.running, key, pid),
+              by_pid: dict.insert(state.by_pid, pid, key),
+              queued: rest,
+            )
+          dispatch(state, access, allowed, reply)
+        }
+        Error(_) -> schedule_retry(State(..state, queued: rest), key, 5000)
+      }
     }
     _, _ -> state
   }

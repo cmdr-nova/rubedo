@@ -64,6 +64,7 @@ import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/migration
 import albedo_sdk/oauth_flows
 import albedo_sdk/profiles as configuration
+import albedo_sdk/release_operations
 import albedo_sdk/startup
 import albedo_sdk/usage_feed
 import albedo_sqlite
@@ -458,6 +459,7 @@ fn release_status(
           #("background", release_background(registry)),
           #("runtime", release_runtime(registry)),
           #("terminals", release_terminals()),
+          #("operations", release_operations_status()),
           #("quiescence_proven", json.bool(False)),
         ]),
       )
@@ -465,6 +467,24 @@ fn release_status(
       |> response.set_header("connection", "close")
     }
   }
+}
+
+fn release_operations_status() -> json.Json {
+  let #(enabled, mode, active, uncertain, durable, drained, counts) =
+    release_operations.status()
+  json.object([
+    #("enabled", json.bool(enabled)),
+    #("mode", json.string(mode)),
+    #("active", json.int(active)),
+    #("uncertain", json.bool(uncertain)),
+    #("durable", json.bool(durable)),
+    #("tracked_drained", json.bool(drained)),
+    #("extension_job_coverage_complete", json.bool(False)),
+    #(
+      "counts",
+      json.object(list.map(counts, fn(count) { #(count.0, json.int(count.1)) })),
+    ),
+  ])
 }
 
 fn release_runtime(registry: Subject(Message)) -> json.Json {
@@ -1421,6 +1441,10 @@ pub fn main() -> Nil {
       // nolint: avoid_panic -- Fatal daemon boot refusal when home lock fails unexpectedly.
       panic as error.message
     }
+  }
+  case release_operations.start() {
+    Ok(Nil) -> Nil
+    Error(reason) -> lifecycle.refuse_storage(reason)
   }
   // Bind the persistent policy while the private home lock is held, before
   // any storage, provider, or listener can admit work.

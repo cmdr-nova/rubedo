@@ -35,6 +35,7 @@ import albedo_sdk/page
 import albedo_sdk/peers
 import albedo_sdk/platform.{type Platform}
 import albedo_sdk/profiles
+import albedo_sdk/release_operations
 import albedo_sdk/request_history
 import albedo_sdk/selection
 import albedo_sdk/session_control
@@ -117,6 +118,25 @@ pub fn text(value: String) -> Output {
 /// `tool` run on `arguments`, with a crash answered as a refusal: an
 /// extension's bug costs the model one call rather than the turn.
 pub fn invoke(
+  tool: Tool,
+  context: Context,
+  arguments: String,
+) -> Result(Output, Failure) {
+  release_operations.run(
+    "tool",
+    fn() {
+      let outcome = invoke_unfenced(tool, context, arguments)
+      let confirmed = case outcome {
+        Ok(output) -> !output.failed
+        Error(_) -> False
+      }
+      #(outcome, confirmed)
+    },
+    fn() { Error(Refused("release operation admission closed or unavailable")) },
+  )
+}
+
+fn invoke_unfenced(
   tool: Tool,
   context: Context,
   arguments: String,
