@@ -33,6 +33,7 @@ import albedo/lifecycle/host_memory
 import albedo/lifecycle/iroh
 import albedo/lifecycle/lifecycle
 import albedo/lifecycle/release_admission
+import albedo/lifecycle/release_inventory
 import albedo/network/webhook_intake
 import albedo/observation/bus
 import albedo/observation/inspection
@@ -63,6 +64,7 @@ import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/migration
 import albedo_sdk/oauth_flows
 import albedo_sdk/profiles as configuration
+import albedo_sdk/release_operations
 import albedo_sdk/startup
 import albedo_sdk/usage_feed
 import albedo_sqlite
@@ -416,7 +418,7 @@ fn route(
 ) -> response.Response(mist.ResponseData) {
   case req.method, request.path_segments(req) {
     Get, ["server", "release-admission"] ->
-      release_status(config, boundary, req)
+      release_status(config, registry, boundary, req)
     _, _ ->
       release_admission.admit(
         boundary.release_gate,
@@ -434,6 +436,7 @@ fn release_closed() -> response.Response(mist.ResponseData) {
 
 fn release_status(
   config: Config,
+  registry: Subject(Message),
   boundary: HttpBoundary,
   req: request.Request(mist.Connection),
 ) -> response.Response(mist.ResponseData) {
@@ -444,17 +447,9 @@ fn release_status(
   {
     False -> ingress_refusal(refusal.AuthenticationRequired)
     True -> {
-      let #(enabled, accepting, active, uncertain) =
-        release_admission.status(boundary.release_gate)
       sdk_http_api.reply(
         200,
-        json.object([
-          #("enabled", json.bool(enabled)),
-          #("accepting", json.bool(accepting)),
-          #("active_handlers", json.int(active)),
-          #("uncertain", json.bool(uncertain)),
-          #("quiescence_proven", json.bool(False)),
-        ]),
+        release_inventory.snapshot(registry, boundary.release_gate),
       )
       |> response.set_header("cache-control", "no-store")
       |> response.set_header("connection", "close")
@@ -1372,6 +1367,10 @@ pub fn main() -> Nil {
       // nolint: avoid_panic -- Fatal daemon boot refusal when home lock fails unexpectedly.
       panic as error.message
     }
+  }
+  case release_operations.start() {
+    Ok(Nil) -> Nil
+    Error(reason) -> lifecycle.refuse_storage(reason)
   }
   // Bind the persistent policy while the private home lock is held, before
   // any storage, provider, or listener can admit work.

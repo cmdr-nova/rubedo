@@ -132,6 +132,20 @@ const workspace_ssh = "apps/albedo/src/albedo/workspace/ssh.gleam"
 /// Reviewed uses that hand out no daemon or extension behavior.
 const reviewed = [
   Allowed(
+    sdk
+    <> "albedo_release_operations.erl",
+    "gen_server:start_link",
+    Lock,
+    "one optional VM-wide release lease owner serializes admission and its durable uncertainty journal; it exposes only the lock protocol",
+  ),
+  Allowed(
+    sdk
+    <> "albedo_release_operations.erl",
+    "erlang:whereis",
+    Lock,
+    "finds the existing release lease lock for admission and observation; missing owner refuses and is never started by callers",
+  ),
+  Allowed(
     "packages/albedo_sqlite/src/albedo_sqlite/marmot_script.gleam",
     "persistent_term:get",
     Setting,

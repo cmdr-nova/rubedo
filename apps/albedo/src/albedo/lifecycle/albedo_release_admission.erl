@@ -2,7 +2,7 @@
 %% The operator owns the state file; only the exact bytes "open\n" admit work.
 -module(albedo_release_admission).
 -behaviour(gen_server).
--export([start/1, admit/3, status/1]).
+-export([start/1, admit/3, status/1, background_permitted/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 start(<<>>) ->
@@ -75,3 +75,7 @@ terminate(_Reason, _State) -> ok.
 code_change(_Version, State, _Extra) -> {ok, State}.
 
 is_open(Path) -> file:read_file(Path) =:= {ok, <<"open\n">>}.
+
+%% The registry serializes dispatch decisions against this operator state.
+background_permitted(<<>>) -> true;
+background_permitted(Path) -> is_open(Path).

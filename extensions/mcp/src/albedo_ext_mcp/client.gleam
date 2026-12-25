@@ -37,6 +37,7 @@ import albedo_process/actor_call
 import albedo_sdk/mcp_check.{type Kind}
 import albedo_sdk/network
 import albedo_sdk/network_context
+import albedo_sdk/release_operations
 import gleam/bool
 import gleam/bytes_tree
 import gleam/dict.{type Dict}
@@ -666,6 +667,34 @@ pub fn request_with_extensions(
 }
 
 fn send_call(
+  client: Client,
+  method: String,
+  params: String,
+  parameters: List(#(String, String)),
+  extensions: List(String),
+  timeout: Int,
+  progress: Option(Reporting),
+) -> Result(Dynamic, Failure) {
+  release_operations.run(
+    "mcp",
+    fn() {
+      let outcome =
+        send_call_unfenced(
+          client,
+          method,
+          params,
+          parameters,
+          extensions,
+          timeout,
+          progress,
+        )
+      #(outcome, result.is_ok(outcome))
+    },
+    fn() { Error(Lost("release operation admission closed or unavailable")) },
+  )
+}
+
+fn send_call_unfenced(
   client: Client,
   method: String,
   params: String,

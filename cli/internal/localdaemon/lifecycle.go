@@ -465,9 +465,25 @@ func (progress *startupProgress) stalled() bool {
 	return now.Sub(progress.lastProgress) >= startupDelay(startupIdleTimeout)
 }
 
+// A maintenance controller may leave this marker behind after a crash.
+// Existence (including a dangling symlink) blocks local lifecycle mutations.
+func checkReleaseLaunch(homeDir string) error {
+	_, err := os.Lstat(filepath.Join(homeDir, "release-launch-blocked"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("cannot verify release launcher state: %w", err)
+	}
+	return errors.New("local daemon launch blocked by release maintenance")
+}
+
 func acquireLauncher(ctx context.Context, homeDir string) (*os.File, error) {
 	// The launcher must create its lock directory before the daemon can start.
 	if err := os.MkdirAll(homeDir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := checkReleaseLaunch(homeDir); err != nil {
 		return nil, err
 	}
 	root, err := os.OpenRoot(homeDir)
@@ -485,12 +501,20 @@ func acquireLauncher(ctx context.Context, homeDir string) (*os.File, error) {
 			_ = file.Close()
 			return nil, err
 		}
+		if err := checkReleaseLaunch(homeDir); err != nil {
+			_ = file.Close()
+			return nil, err
+		}
 		acquired, err := tryLauncherLock(file)
 		if err != nil {
 			_ = file.Close()
 			return nil, err
 		}
 		if acquired {
+			if err := checkReleaseLaunch(homeDir); err != nil {
+				_ = file.Close()
+				return nil, err
+			}
 			return file, nil
 		}
 		if progress.stalled() {
@@ -517,7 +541,7 @@ func Upgrade(parent context.Context, options LocalOptions, approved daemon.Conne
 // launchLocal leaves a standby for the next launch behind every success.
 func launchLocal(parent context.Context, options LocalOptions, approved *daemon.ConnectionSnapshot) (*daemon.Connection, error) {
 	connection, err := launchHome(parent, options, approved)
-	if err == nil {
+	if err == nil && checkReleaseLaunch(options.HomeDir) == nil {
 		startStandby(parent, options)
 	}
 	return connection, err
