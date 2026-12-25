@@ -69,3 +69,8 @@ not an active delivery. A durable-only or partial observer does not invent zero
 runtime activity. Webhook intake uses core mail; its credential sweeper, other
 extension actors, MCP channel/resource buffers and remote work remain
 unobserved. No observed counter authorizes promotion.
+
+MCP pending-batch counts are subscription rows, not individual occurrences.
+Honcho capture-gap counts are enrolled bindings, not transcript row counts.
+Observers are individually bounded; an unavailable observer cannot be treated as
+a zero count even if its neighbours return observations.
