@@ -617,6 +617,55 @@ pub fn regrant(
   )
 }
 
+/// Generated from src/albedo_ext_honcho/ledger/sql/release_counts.sql
+pub type ReleaseCountsRow {
+  ReleaseCountsRow(
+    outbox_parts: Int,
+    attempted_outbox_parts: Int,
+    discord_jobs: Int,
+    attempted_discord_jobs: Int,
+    clone_requests: Int,
+    backfill_bindings: Int,
+    blocked_bindings: Int,
+    retry_bindings: Int,
+    retry_discord_jobs: Int,
+  )
+}
+
+/// Generated from src/albedo_ext_honcho/ledger/sql/release_counts.sql
+pub fn release_counts(
+  db db: sqlight.Connection,
+  now now: Int,
+) -> Result(List(ReleaseCountsRow), String) {
+  albedo_sqlite.rows(
+    "SELECT (SELECT COUNT(*) FROM honcho_outbox) AS outbox_parts, (SELECT COUNT(*) FROM honcho_outbox WHERE attempted != 0) AS attempted_outbox_parts, (SELECT COUNT(*) FROM honcho_discord_jobs) AS discord_jobs, (SELECT COUNT(*) FROM honcho_discord_jobs WHERE attempted != 0) AS attempted_discord_jobs, (SELECT COUNT(*) FROM honcho_forks WHERE state='requested') AS clone_requests, (SELECT COUNT(*) FROM honcho_bindings WHERE backfill_cursor >= 0 AND backfill_cursor < start_seq) AS backfill_bindings, (SELECT COUNT(*) FROM honcho_bindings WHERE blocked != '') AS blocked_bindings, (SELECT COUNT(*) FROM honcho_bindings WHERE next_attempt > @now) AS retry_bindings, (SELECT COUNT(*) FROM honcho_discord_jobs WHERE next_attempt > @now) AS retry_discord_jobs",
+    on: db,
+    with: [sqlight.int(now)],
+    expecting: {
+      use outbox_parts <- decode.field(0, decode.int)
+      use attempted_outbox_parts <- decode.field(1, decode.int)
+      use discord_jobs <- decode.field(2, decode.int)
+      use attempted_discord_jobs <- decode.field(3, decode.int)
+      use clone_requests <- decode.field(4, decode.int)
+      use backfill_bindings <- decode.field(5, decode.int)
+      use blocked_bindings <- decode.field(6, decode.int)
+      use retry_bindings <- decode.field(7, decode.int)
+      use retry_discord_jobs <- decode.field(8, decode.int)
+      decode.success(ReleaseCountsRow(
+        outbox_parts:,
+        attempted_outbox_parts:,
+        discord_jobs:,
+        attempted_discord_jobs:,
+        clone_requests:,
+        backfill_bindings:,
+        blocked_bindings:,
+        retry_bindings:,
+        retry_discord_jobs:,
+      ))
+    },
+  )
+}
+
 /// Generated from src/albedo_ext_honcho/ledger/sql/remove.sql
 pub fn remove(
   db db: sqlight.Connection,
