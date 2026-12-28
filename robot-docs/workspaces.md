@@ -34,12 +34,12 @@ earlier answer. The daemon's cache probes through `albedo_ssh.py`, while
 `ssh.start_cache` accepts a custom prober so tests can exercise the cache's
 rules without SSH.
 
-A [`relays.Relay`](../apps/albedo/src/albedo/transfer/relays.gleam) holds the
-target daemon's home and two functions, one to send an HTTP call and one to
-close the relay. `relays.connect` builds a relay over SSH, and the move steps
-that reach a target take that connector as a parameter (`moves.preflight_with`,
-`moves.finish_with`), so a test can pass a relay that calls a daemon in the same
-VM or simulates SSH failure.
+A [`relays.Relay`](../apps/albedo/src/albedo/records/transfer/relays.gleam)
+holds the target daemon's home and two functions, one to send an HTTP call and
+one to close the relay. `relays.connect` builds a relay over SSH, and the move
+steps that reach a target take that connector as a parameter
+(`moves.preflight_with`, `moves.finish_with`), so a test can pass a relay that
+calls a daemon in the same VM or simulates SSH failure.
 
 The relay starts in the host's login shell, so its first answer waits on the
 user's profile as well as on SSH. A relay that has not answered by its deadline
@@ -48,11 +48,13 @@ less time to start than its SSH probe (`moves.preflight_relay_open_ms`). With
 less time, a reachable target that a move would reach is reported out of reach,
 and the user gets the wrong remedy. The move's own steps allow 30 seconds.
 
-`location.to_json` shows a remote host's alias, including `user@` only when it
-differs from the user SSH config picks for that host. The SDK formats labels
-without reading SSH configuration itself, because the caller passes that lookup.
-`locations.to_json` passes core's `ssh -G` reading, which the daemon caches for
-its life.
+[`locations.to_wire`](../apps/albedo/src/albedo/workspace/locations.gleam)
+builds the session's location record. It passes the daemon's cached `ssh -G`
+lookup to
+[`location.label`](../packages/albedo_sdk/src/albedo_sdk/location.gleam). The
+SDK shows a remote host's alias and keeps an explicit `user@` unless SSH would
+select the same user. The daemon caches the lookup for its lifetime, including
+failures. Local paths have no host label.
 
 Extensions reach these checks through the `hosts`
 [capability](extensions.md#extension-capabilities)
@@ -144,28 +146,30 @@ itself reads no memory.
 
 ## Moving a session
 
-[`session_workspace`](../apps/albedo/src/albedo/session/session_workspace.gleam)
+[`session_workspace`](../apps/albedo/src/albedo/records/storage/sessions/session_workspace.gleam)
 records workspace changes and tracks their application to family members. A
 session configuration change and its application are distinct outcomes. The
-[session configuration owner](../apps/albedo/src/albedo/session/session_configuration.gleam)
+[session configuration owner](../apps/albedo/src/albedo/records/storage/sessions/session_configuration.gleam)
 and
-[session workspace owner](../apps/albedo/src/albedo/session/session_workspace.gleam)
+[session workspace owner](../apps/albedo/src/albedo/records/storage/sessions/session_workspace.gleam)
 govern the persisted state.
 
 Moving a session between daemons is a separate transfer.
-[`transfers`](../apps/albedo/src/albedo/transfer/transfers.gleam) owns export
-and import, and
-[`http_transfers`](../apps/albedo/src/albedo/http/http_transfers.gleam) defines
-the HTTP routes.
-[`transfer/codec`](../apps/albedo/src/albedo/transfer/codec.gleam) owns the
-segment format and streams rows through SQLite statements prepared on the
+[`transfers`](../apps/albedo/src/albedo/records/transfer/transfers.gleam) owns
+export and import, and
+[`http_transfers`](../apps/albedo/src/albedo/http/transfer/http_transfers.gleam)
+defines the HTTP routes.
+[`transfer/segments`](../apps/albedo/src/albedo/records/transfer/segments.gleam)
+exports adapter segments and plans row offsets for the import.
+[`transfer/codec`](../apps/albedo/src/albedo/records/transfer/codec.gleam) owns
+the segment format and streams rows through SQLite statements prepared on the
 caller's connection, and its module comment defines the cell encoding. A
 zero-byte chunk at a valid offset leaves the staged segment unchanged.
-[`transfer_files`](../apps/albedo/src/albedo/transfer/transfer_files.gleam)
+[`transfer_files`](../apps/albedo/src/albedo/records/transfer/transfer_files.gleam)
 compares any overlapping bytes before appending the remainder, and a mismatch
 leaves the staged segment unchanged. Keep segments byte-identical across
 changes. The golden case in
-[`transfer_codec_test`](../apps/albedo/test/albedo/transfer/transfer_codec_test.gleam)
+[`transfer_codec_test`](../apps/albedo/test/albedo/records/transfer/transfer_codec_test.gleam)
 pins the bytes and digest of a known export.
 
 Transfer adapters declare which extension data travels. See
@@ -175,38 +179,50 @@ synchronization between the daemons. After a move, extensions reach the
 session's new daemon through `host.Context.ask_moved`, record late arrivals
 through `extension.Daemon.tell_refused`, and read the destination host through
 `extension.Daemon.moved_host`. The move record belongs to
-[`moves`](../apps/albedo/src/albedo/transfer/moves.gleam). While listing
+[`moves`](../apps/albedo/src/albedo/records/transfer/moves.gleam). While listing
 bindings or accounting for late occurrences, the source skips an adapter when
 all of its declared tables are absent, whereas an adapter with a present table
 reports any storage error to the move.
 
 ### Move phases
 
-The source's driver in [`moves`](../apps/albedo/src/albedo/transfer/moves.gleam)
-records each phase before it leaves it, and a restarted daemon resumes every
-unfinished move from its recorded phase (`moves.resume`). It reaches the target
-through one relay connection and opens it again after a drop. Every call it
-makes there is one the target answers the same way when repeated, so a call lost
-on the way out or back is simply made again. The target's routes are in
-[`http_transfers`](../apps/albedo/src/albedo/http/http_transfers.gleam).
+The source's driver in
+[`moves`](../apps/albedo/src/albedo/records/transfer/moves.gleam) records each
+phase before it leaves it, and a restarted daemon resumes every unfinished move
+from its recorded phase (`moves.resume`). It reaches the target through one
+relay connection and opens it again after a drop. Every call it makes there is
+one the target answers the same way when repeated, so a call lost on the way out
+or back is simply made again. The target's routes are in
+[`http_transfers`](../apps/albedo/src/albedo/http/transfer/http_transfers.gleam).
 
-| Phase        | Calls to the target                                                                          | After a dropped connection or a restart                                                                                                                                                                         |
-| ------------ | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `checking`   | None; it waits until no session in scope is mid-turn.                                        | Checks again.                                                                                                                                                                                                   |
-| `exporting`  | Exports here once, then `PUT /transfers/{id}/import` with the manifest; continues to copy.   | Export answers the same manifest for the transfer id, and staging the same manifest and workspace answers the status.                                                                                           |
-| `copying`    | `GET /transfers/{id}/import`, then `PUT .../segments/{index}?offset=` for each missing byte. | Resumes from the bytes the target reports. A target that lost the import (its staging expired) answers `transfer_not_found`, and the driver stages the manifest again.                                          |
-| `activating` | One `POST .../activate`, then `GET .../import` only while the import is still activating.    | A repeat is harmless. A segment the target's verification drops (`segment_invalid`, `segment_incomplete`) sends the move back to `copying`. A session that can't run there fails the move with nothing applied. |
-| `checklist`  | None until `finish`, which posts `.../occurrences` over a new connection.                    | `finish` is repeated by the client; see the checklist below.                                                                                                                                                    |
+| Phase        | Calls to the target                                                                          | After a dropped connection or a restart                                                                                                                                                                                                |
+| ------------ | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `checking`   | None; it waits until no session in scope is mid-turn.                                        | Checks again.                                                                                                                                                                                                                          |
+| `exporting`  | Exports here once, then `PUT /transfers/{id}/import` with the manifest; continues to copy.   | Export answers the same manifest for the transfer id, and staging the same manifest and workspace answers the status.                                                                                                                  |
+| `copying`    | `GET /transfers/{id}/import`, then `PUT .../segments/{index}?offset=` for each missing byte. | Resumes from the bytes the target reports. A target that lost the import (its staging expired) answers `transfer_not_found`, and the driver stages the manifest again.                                                                 |
+| `activating` | One `POST .../activate`, then `GET .../import` only while the import is still activating.    | A repeat is harmless. A segment the target's verification drops (`segment_invalid`, `segment_incomplete`) sends the move back to `copying`. A session that can't run on the profile picked for it fails the move with nothing applied. |
+| `checklist`  | None until `finish`, which posts `.../occurrences` over a new connection.                    | `finish` is repeated by the client; see the checklist below.                                                                                                                                                                           |
 
 The activation call carries everything activation needs: the source's protocol,
 the profile and model each session runs on, the profile switches the client
 picked, and the relatives each moved session leaves on the source. The target
-verifies a staged import first, checks with `child_models.fits` that each
-session can run there before anything applies, and answers 422
-`profile_unavailable` with each session's fit when one can't. It records the
-profile switches and relatives with the first activation, and applies them in
-the commit that makes the sessions live. The answer waits up to ten seconds for
-the import to go live, so a small move needs no poll.
+verifies a staged import first.
+[`move_profiles`](../apps/albedo/src/albedo/records/transfer/move_profiles.gleam)
+checks with `child_models.fits` that each session the client switched can run on
+the profile picked for it. When one can't, it answers 422 `profile_unavailable`
+with each session's fit, before anything applies. A session on its own profile
+goes live all the same. When the target lacks the profile, its input waits there
+until someone signs in or picks another model. When the profile there does not
+list the model, the session still asks for it, as it does on the machine it
+left, and the provider may refuse. A session that names no profile is refused,
+since it would run on whatever profile is active there. The source allows this
+in the activation (`allow_unfit`), and without that every session must fit,
+because an older source may name a profile it only guessed. The target's check
+says it takes such sessions (`takes_unfit`). A target that doesn't say so would
+refuse them only after the copy, so preflight refuses the move and names what to
+do. It records the profile switches and relatives with the first activation, and
+applies them in the commit that makes the sessions live. The answer waits up to
+ten seconds for the import to go live, so a small move needs no poll.
 
 Once the import is live, its status names the origin of the target's intake
 listener (`intake_url`). A binding's `locate` is its path on that listener, so
@@ -215,7 +231,7 @@ call.
 
 A clean move makes one staging call, one call per segment chunk, and one
 activation call; the preflight is one call to `POST /transfers/check`.
-[`move_driver_test`](../apps/albedo/test/albedo/transfer/move_driver_test.gleam)
+[`move_driver_test`](../apps/albedo/test/albedo/records/transfer/move_driver_test.gleam)
 drives the phases against an in-process target and drops the connection or stops
 the source at every call.
 
@@ -267,8 +283,8 @@ source keeps the session, its bindings stay armed, and it still takes input.
 
 The preflight asks the target before a move starts, through
 `POST /transfers/check`
-([`transfers.check`](../apps/albedo/src/albedo/transfer/transfers.gleam)). The
-source sends `transfers.shape`, containing every table the export would list
+([`transfers.check`](../apps/albedo/src/albedo/records/transfer/transfers.gleam)).
+The source sends `transfers.shape`, containing every table the export would list
 with its version and this daemon's columns without rows, plus one file entry for
 each owner that carries files and no tables (such as memory) when that owner has
 files to send. The target runs the same `known` checks and nothing else, reading
@@ -306,10 +322,10 @@ Keep older-to-newer moves working:
 
 [`move_versions_test.py`](../e2e/scenarios/storage/move_versions_test.py) moves
 a session from a pinned older build to this checkout.
-[`move_preflight_test.gleam`](../apps/albedo/test/albedo/transfer/move_preflight_test.gleam)
+[`move_preflight_test.gleam`](../apps/albedo/test/albedo/records/transfer/move_preflight_test.gleam)
 checks that the preflight refuses a target that lacks a column, and writes
 nothing there.
-[`transfer_check_test.gleam`](../apps/albedo/test/albedo/transfer/transfer_check_test.gleam)
+[`transfer_check_test.gleam`](../apps/albedo/test/albedo/records/transfer/transfer_check_test.gleam)
 covers each refusal code, including a quarantined extension. See
 [mixed-version moves](testing.md#mixed-version-moves).
 

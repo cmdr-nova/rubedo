@@ -1,15 +1,39 @@
 // The guide daemon's answers, by method and path. Each is typed against the
 // API, so a change to what the client reads fails the guide's check.
 import type { components } from '../../src/lib/api.gen';
-import { histories, listed, queued, questions, sessions } from './data';
+import {
+  artifacts,
+  families,
+  histories,
+  listed,
+  queued,
+  questions,
+  sessions,
+  started,
+} from './data';
 import { statsNow, wrappedNow } from './stats';
 
 type Schema = components['schemas'];
 type Route = [
   method: string,
   path: RegExp,
-  answer: (match: string[]) => unknown,
+  answer: (match: string[], url: URL) => unknown,
 ];
+
+/** The listed sessions a search finds, by name or by what their transcript says. */
+function found(search: string): Schema['SessionSummary'][] {
+  const wanted = search.toLowerCase();
+  return listed.flatMap((session) => {
+    if (session.name.toLowerCase().includes(wanted)) return [session];
+    const said = (histories[session.id] ?? [])
+      .flatMap((entry) => entry.content)
+      .map((part) => ('text' in part ? String(part.text) : ''))
+      .find((text) => text.toLowerCase().includes(wanted));
+    return said && wanted.length >= 3
+      ? [{ ...session, search_match: said.slice(0, 400) }]
+      : [];
+  });
+}
 
 const catalog: Schema['Catalog'] = {
   discovery: null,
@@ -92,7 +116,7 @@ const auth: Schema['Auth'] = { providers: [], accounts: [] };
 // The services a chat reads beside its transcript: the mail queue and questions.
 const extensions: Schema['ExtensionSettingsRead'] = {
   defaults: {},
-  inventory: ['mail', 'questions'].map((id) => ({
+  inventory: ['mail', 'questions', 'artifacts'].map((id) => ({
     id,
     description: '',
     requires: [],
@@ -137,6 +161,21 @@ const paired: Schema['IrohBrowsers'] = {
   ],
 };
 
+const tiers: Schema['SessionTier'] = {
+  tier: null,
+  message: 'tier is default (choose a tier, or clear it for the default).',
+  support: {
+    status: 'supported',
+    list: [
+      { id: 'standard', label: 'standard', detail: null },
+      { id: 'fast', label: 'fast', detail: null },
+      { id: 'ultrafast', label: 'ultrafast', detail: 'lowest latency' },
+    ],
+    default: 'standard',
+    source: "the provider's tier list",
+  },
+};
+
 const ui: Schema['UISettings'] = {
   thinking: true,
   tools: true,
@@ -165,7 +204,22 @@ function configuration(id: string): Schema['SessionConfiguration'] | undefined {
 }
 
 const routes: Route[] = [
-  ['GET', /^\/sessions$/, () => ({ items: listed, next: null })],
+  [
+    'GET',
+    /^\/sessions$/,
+    (_, url) => {
+      const by = url.searchParams.get('started_by');
+      const root = url.searchParams.get('family_id');
+      return {
+        items: by
+          ? (started[by] ?? [])
+          : root
+            ? (families[root] ?? [])
+            : found(url.searchParams.get('search') ?? ''),
+        next: null,
+      };
+    },
+  ],
   ['GET', /^\/sessions\/([^/]+)$/, ([id]) => sessions.find((s) => s.id === id)],
   [
     'GET',
@@ -183,10 +237,22 @@ const routes: Route[] = [
   ['GET', /^\/sessions\/[^/]+\/catalog$/, () => catalog],
   ['GET', /^\/sessions\/[^/]+\/context$/, () => context],
   ['GET', /^\/sessions\/([^/]+)\/configuration$/, ([id]) => configuration(id)],
+  ['GET', /^\/sessions\/[^/]+\/tier$/, () => tiers],
   [
     'GET',
     /^\/extensions\/questions\/sessions\/([^/]+)$/,
     ([id]) => ({ sets: questions.filter((set) => set.session_id === id) }),
+  ],
+  [
+    'GET',
+    /^\/extensions\/artifacts\/items$/,
+    (_, url) => {
+      const by = url.searchParams.get('session');
+      return {
+        items: artifacts.filter((made) => !by || made.session_id === by),
+        next: null,
+      };
+    },
   ],
   ['GET', /^\/models$/, () => models],
   ['GET', /^\/settings\/providers$/, () => providers],
@@ -211,7 +277,7 @@ export function answer(method: string, url: URL): unknown {
   for (const [want, path, reply] of routes) {
     if (want !== method) continue;
     const match = path.exec(url.pathname);
-    if (match) return reply(match.slice(1));
+    if (match) return reply(match.slice(1), url);
   }
   return undefined;
 }

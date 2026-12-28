@@ -1,0 +1,291 @@
+import albedo_ext_nexus/accounts
+import albedo_ext_nexus/login
+import albedo_ext_nexus/tiers
+import albedo_model as types
+import albedo_model/cost
+import albedo_model/refusal
+import albedo_models_dev as models_dev
+import albedo_openai
+import albedo_openai/catalog as model_catalog
+import albedo_openai/count
+import albedo_openai/request as wire
+import albedo_openai/request_coding
+import albedo_openai/stream as reducer
+import albedo_sdk/extension
+import albedo_sdk/key_accounts
+import albedo_sdk/key_environment.{type KeyEnvironment}
+import albedo_sdk/model_lists
+import albedo_sdk/network_context
+import albedo_sdk/rotation
+import albedo_sdk/settings
+import albedo_sdk/token_count
+import gleam/bool
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/string
+import gleam/string_tree.{type StringTree}
+
+const provider_name = "nexus"
+
+const user_agent = "albedo"
+
+const source = "the endpoint's /models list"
+
+pub fn extension() -> extension.Extension {
+  extension.Extension(
+    provider_name,
+    "Fireworks models with selectable routing tiers",
+    ["models"],
+    [
+      extension.ModelsPlugin(extension.ModelCatalog(lookup, list_models, None)),
+      extension.ModelProviderPlugin(
+        extension.ModelProvider(
+          ..extension.chat_provider(provider_name, resolve),
+          tiers: Some(tiers_for),
+        ),
+      ),
+      extension.LoginPlugin(login.login()),
+    ],
+    extension.no_initialise,
+    tables: [],
+    uses: [],
+  )
+}
+
+fn list_models(
+  provider: String,
+  endpoint: Option(String),
+  keys: KeyEnvironment,
+) -> extension.Listing {
+  case provider {
+    "nexus" -> {
+      let home = settings.home()
+      let endpoint = accounts.endpoint(option.unwrap(endpoint, ""))
+      extension.Shown(
+        extension.Remote(
+          listing_key(home, endpoint, keys),
+          fn() { models(home, endpoint, keys) },
+          [],
+        ),
+        tiers.coalesce,
+      )
+    }
+    _ -> extension.Unlisted
+  }
+}
+
+fn listing_key(home: String, endpoint: String, keys: KeyEnvironment) -> String {
+  endpoint <> "\u{0000}" <> accounts.discovery_key(home, endpoint, keys)
+}
+
+fn models(
+  home: String,
+  endpoint: String,
+  keys: KeyEnvironment,
+) -> Result(List(String), String) {
+  accounts.listed(
+    accounts.fetch,
+    endpoint,
+    accounts.discovery_key(home, endpoint, keys),
+  )
+}
+
+fn lookup(
+  model: String,
+  endpoint: Option(String),
+) -> Option(extension.ModelInfo) {
+  Some(models_dev.complete_model(
+    extension.ModelInfo(
+      ..extension.blank_model(model, provider_name),
+      source: source,
+    ),
+    endpoint,
+  ))
+}
+
+fn tiers_for(context: extension.ModelContext) -> extension.Tiers {
+  case accounts.profile_endpoint(context.home, context.profile) {
+    Error(reason) -> extension.TiersUnknown(reason)
+    Ok(endpoint) ->
+      case listed_ids(context.home, endpoint, context.keys) {
+        [] ->
+          extension.TiersUnknown(
+            "the endpoint's model list is not available yet",
+          )
+        ids -> tiers.offer(ids, context.model)
+      }
+  }
+}
+
+fn listed_ids(
+  home: String,
+  endpoint: String,
+  keys: KeyEnvironment,
+) -> List(String) {
+  let endpoint = model_catalog.root(endpoint)
+  case endpoint {
+    "" -> []
+    _ ->
+      model_lists.ids(
+        provider_name,
+        listing_key(home, endpoint, keys),
+        network_context.carried(fn() { models(home, endpoint, keys) }),
+        [],
+      )
+  }
+}
+
+fn resolve(
+  context: extension.ModelContext,
+) -> Option(Result(extension.Upstream, String)) {
+  use <- bool.guard(context.provider != provider_name, None)
+  Some({
+    use _ <- result.try(accounts.profile_endpoint(context.home, context.profile))
+    let session = case string.trim(context.session) {
+      "" -> "albedo"
+      id -> id
+    }
+    let account_profile =
+      key_accounts.Profile(
+        context.home,
+        provider_name,
+        context.profile,
+        context.keys,
+      )
+    let pool =
+      key_accounts.pool(
+        fn() { accounts.select(account_profile, session) },
+        fn(account) {
+          let endpoint = key_accounts.endpoint(account)
+          let key = key_accounts.key(account)
+          use <- bool.guard(
+            endpoint == ""
+              || string.contains(key, "\r")
+              || string.contains(key, "\n"),
+            Error("Check your Nexus profile in /login"),
+          )
+          Ok(albedo_openai.client(context.protocol, endpoint, key))
+        },
+        fn(client, request, on_event) {
+          use request <- result.try(tier_request(
+            context,
+            client.base_url,
+            request,
+          ))
+          let request =
+            lookup(request.model, Some(client.base_url))
+            |> option.lazy_or(fn() {
+              models_dev.lookup(request.model, Some(client.base_url))
+            })
+            |> extension.within_listed_efforts(request, _)
+          use exchange <- result.try(albedo_openai.encode_request(
+            client,
+            request,
+            encoder(client),
+          ))
+          albedo_openai.exchange(
+            albedo_openai.Exchange(
+              ..exchange,
+              headers: list.flatten([
+                exchange.headers,
+                identity_headers(context.session),
+              ]),
+            ),
+            network_context.transport(),
+            reducer.reducer_with(client.protocol, cost.gateway),
+            on_event,
+          )
+        },
+      )
+    use connection <- result.map(pool.current())
+    let features =
+      rotation.Features(
+        ..rotation.defaults(),
+        count: case connection.client.protocol {
+          types.Responses ->
+            Some(key_accounts.count(
+              pool,
+              token_count.responses_endpoint(_, refusal.openai),
+              count.responses_body,
+            ))
+          types.ChatCompletions -> None
+        },
+      )
+    key_accounts.configured(
+      pool,
+      connection,
+      explain(connection.client.api_key == "", _),
+      features,
+    )
+  })
+}
+
+fn tier_request(
+  context: extension.ModelContext,
+  base_url: String,
+  request: types.Request,
+) -> Result(types.Request, types.Error) {
+  case context.tier {
+    None -> Ok(request)
+    Some(tier) -> {
+      let ids = listed_ids(context.home, base_url, context.keys)
+      case tiers.model_for(ids, request.model, tier) {
+        Ok(model) -> Ok(types.Request(..request, model: model))
+        Error(reason) -> Error(types.InvalidRequest(reason))
+      }
+    }
+  }
+}
+
+fn fireworks(endpoint: String) -> Bool {
+  endpoint == "https://api.fireworks.ai/inference/v1"
+  || endpoint == "https://api.fireworks.ai/inference/v1/"
+}
+
+fn encoder(
+  client: albedo_openai.Client,
+) -> fn(types.Protocol, types.Request) -> Result(StringTree, types.Error) {
+  case client.protocol, fireworks(client.base_url) {
+    types.Responses, True -> fn(protocol, request) {
+      wire.encode(protocol, request)
+      |> result.map(request_coding.encode(request_coding.Gzip, _))
+    }
+    _, _ -> wire.encode
+  }
+}
+
+fn identity_headers(session: String) -> List(#(String, String)) {
+  let plain =
+    session != ""
+    && string.to_utf_codepoints(session)
+    |> list.all(is_plain_session_codepoint)
+  case plain {
+    True -> [#("user-agent", user_agent), #("session-id", session)]
+    False -> [#("user-agent", user_agent)]
+  }
+}
+
+fn is_plain_session_codepoint(codepoint: UtfCodepoint) -> Bool {
+  let value = string.utf_codepoint_to_int(codepoint)
+  is_ascii_alnum_code(value) || value == 45 || value == 46 || value == 95
+}
+
+fn is_ascii_alnum_code(value: Int) -> Bool {
+  { value >= 48 && value <= 57 }
+  || { value >= 65 && value <= 90 }
+  || { value >= 97 && value <= 122 }
+}
+
+fn explain(keyless: Bool, error: types.Error) -> Option(String) {
+  case error {
+    types.Refused(types.CredentialRejected, ..) ->
+      Some(case keyless {
+        True -> "This endpoint requires an API key; add a key in /login"
+        False -> "The provider rejected this API key; update it in /login"
+      })
+    types.Refused(types.RateLimited(_), _, detail) ->
+      Some("Provider limit reached: " <> detail)
+    _ -> None
+  }
+}

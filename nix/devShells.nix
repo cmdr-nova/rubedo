@@ -57,6 +57,45 @@ _: {
       fi
     '';
     runtimeShellHook = kernelPathHook + gitCeilingHook;
+    codegenHook = ''
+      if top="$(git rev-parse --show-toplevel 2>/dev/null)" && [ -x "$top/scripts/codegen.sh" ]; then
+        "$top/scripts/codegen.sh"
+      fi
+    '';
+    # run_shims.py recognizes this directory and header and removes the
+    # wrapper before jobs install their own cargo shim (or opt out of mbx).
+    devCargo = pkgs.writeTextFile {
+      name = "albedo-dev-cargo";
+      destination = "/shims/mbx/cargo";
+      executable = true;
+      text = ''
+        #!/bin/sh
+        # albedo's cargo: keep mbx on the shell's pinned toolchain.
+        export CARGO=${pkgs.cargo}/bin/cargo
+        # An interactive shell may have put the upstream shim first again.
+        if [ -n "''${MBX_CARGO_SHIM_DEPTH:-}" ] || [ ! -x "''${ALBEDO_MBX_SHIM:-}" ]; then
+          exec "$CARGO" "$@"
+        fi
+        exec "$ALBEDO_MBX_SHIM" "$@"
+      '';
+    };
+    mbxHook = ''
+      # Resolve profile symlinks to find the optional shim shipped by mbx.
+      if mbxBin="$(type -P mbx)" && mbxBin="$(realpath "$mbxBin")"; then
+        mbxDir="''${mbxBin%/bin/mbx}/libexec/mbx"
+        if [[ -f "$mbxDir/cargo" && -x "$mbxDir/cargo" ]]; then
+          export ALBEDO_MBX_SHIM="$mbxDir/cargo"
+          mbxPath=":$PATH:"
+          for mbxEntry in "$mbxDir" ${devCargo}/shims/mbx; do
+            while [[ "$mbxPath" == *":$mbxEntry:"* ]]; do
+              mbxPath="''${mbxPath/":$mbxEntry:"/:}"
+            done
+          done
+          export PATH="${devCargo}/shims/mbx''${mbxPath%:}"
+        fi
+      fi
+      unset mbxBin mbxDir mbxPath mbxEntry
+    '';
     rustPackages = with pkgs; [
       cargo
       rustc
@@ -74,9 +113,12 @@ _: {
       TZDIR = "${pkgs.tzdata}/share/zoneinfo";
       ALBEDO_PHOTON_DEPS = "${config.packages.albedo-photon-python}/lib/python3.15/site-packages";
     };
+    # The tests in native/model load it.
+    onnxruntimeEnv.ALBEDO_ONNXRUNTIME_LIB = "${config.packages.onnxruntime}/lib/${config.packages.onnxruntime.library}";
   in {
     devShells = {
       default = pkgs.mkShell (commonRuntimeEnv
+        // onnxruntimeEnv
         // {
           UV_TEST_WHEELS = config.packages.albedo-kernel-python.testWheels;
           # test/manual/iroh-pairing drives a browser with it.
@@ -92,6 +134,8 @@ _: {
               uv
               python315
               cocogitto
+              # Apple's git stub fails under the DEVELOPER_DIR this shell sets.
+              git
               ruff
               nodejs
               ripgrep
@@ -106,15 +150,17 @@ _: {
               acpTckBin
               preCommitBin
               gomod2nix
+              config.packages.albedo-apigen
               config.packages.albedo-lint
               config.packages.chrome-headless-shell
               config.packages.complexipy
               config.packages.deslop-please
+              config.packages.gleam-openapi
               config.packages.tg
               (pkgs.callPackage ./packages/wasm-bindgen-cli.nix {})
             ]
             ++ lib.attrValues config.treefmt.build.programs;
-          shellHook = runtimeShellHook;
+          shellHook = runtimeShellHook + mbxHook + codegenHook;
         });
 
       # Minimal CI shell for checks.yml (`test/quick.sh hygiene`). Pre-binds
@@ -122,6 +168,7 @@ _: {
       ci-checks = pkgs.mkShell {
         ALBEDO_TREEFMT = "${config.treefmt.build.wrapper}/bin/treefmt";
         ALBEDO_LINT_BIN = "${config.packages.albedo-lint}/bin/albedo-lint";
+        ALBEDO_APIGEN_BIN = "${config.packages.albedo-apigen}/bin/albedo-apigen";
         packages =
           (with pkgs; [
             go_1_27
@@ -131,11 +178,15 @@ _: {
             ripgrep
             python315
             cocogitto
+            flock
           ])
           ++ [
+            gleam
+            config.packages.albedo-apigen
             config.packages.albedo-lint
             config.packages.complexipy
             config.packages.deslop-please
+            config.packages.gleam-openapi
             config.treefmt.build.wrapper
           ]
           ++ lib.attrValues config.treefmt.build.programs;
@@ -147,6 +198,7 @@ _: {
       # Minimal CI shell for tests.yml (`compliance` + `units`). Pre-binds
       # albedo-lint and albedo-marmot to avoid nested flake evaluations.
       ci-tests = pkgs.mkShell (commonRuntimeEnv
+        // onnxruntimeEnv
         // {
           UV_TEST_WHEELS = config.packages.albedo-kernel-python.testWheels;
           PLAYWRIGHT_MODULE = "${pkgs.playwright-driver}";
@@ -154,6 +206,7 @@ _: {
           ALBEDO_PHOTON_TEST_PYTHON = "${config.packages.albedo-photon-python-test}/bin/python3";
           ALBEDO_LINT_BIN = "${config.packages.albedo-lint}/bin/albedo-lint";
           ALBEDO_MARMOT_BIN = "${config.packages.albedo-marmot}/bin/albedo-marmot";
+          ALBEDO_APIGEN_BIN = "${config.packages.albedo-apigen}/bin/albedo-apigen";
           packages =
             (with pkgs; [
               go_1_27
@@ -168,9 +221,11 @@ _: {
             ++ rustPackages
             ++ gleamPackages
             ++ [
+              config.packages.albedo-apigen
               config.packages.albedo-lint
               config.packages.albedo-marmot
               config.packages.chrome-headless-shell
+              config.packages.gleam-openapi
             ];
           shellHook = runtimeShellHook;
         });
@@ -180,6 +235,7 @@ _: {
         // {
           UV_TEST_WHEELS = config.packages.albedo-kernel-python.testWheels;
           ALBEDO_PHOTON_FIXTURE_MODULES = photonFixtureModules;
+          ALBEDO_APIGEN_BIN = "${config.packages.albedo-apigen}/bin/albedo-apigen";
           packages =
             (with pkgs; [
               go_1_27
@@ -194,7 +250,9 @@ _: {
             ++ gleamPackages
             ++ [
               acpTckBin
+              config.packages.albedo-apigen
               config.packages.chrome-headless-shell
+              config.packages.gleam-openapi
             ];
           shellHook = runtimeShellHook;
         });
@@ -202,22 +260,7 @@ _: {
       # Minimal CI shell for perf.yml (bonsai replay gate and report).
       ci-perf = pkgs.mkShell (commonRuntimeEnv
         // {
-          packages =
-            (with pkgs; [
-              go_1_27
-              python315
-              nodejs
-              ripgrep
-              flock
-            ])
-            ++ gleamPackages;
-          shellHook = runtimeShellHook;
-        });
-
-      # Minimal CI shell for perf-web.yml (browser performance budgets).
-      ci-perf-web = pkgs.mkShell (commonRuntimeEnv
-        // {
-          PLAYWRIGHT_MODULE = "${pkgs.playwright-driver}";
+          ALBEDO_APIGEN_BIN = "${config.packages.albedo-apigen}/bin/albedo-apigen";
           packages =
             (with pkgs; [
               go_1_27
@@ -228,7 +271,30 @@ _: {
             ])
             ++ gleamPackages
             ++ [
+              config.packages.albedo-apigen
+              config.packages.gleam-openapi
+            ];
+          shellHook = runtimeShellHook;
+        });
+
+      # Minimal CI shell for perf-web.yml (browser performance budgets).
+      ci-perf-web = pkgs.mkShell (commonRuntimeEnv
+        // {
+          PLAYWRIGHT_MODULE = "${pkgs.playwright-driver}";
+          ALBEDO_APIGEN_BIN = "${config.packages.albedo-apigen}/bin/albedo-apigen";
+          packages =
+            (with pkgs; [
+              go_1_27
+              python315
+              nodejs
+              ripgrep
+              flock
+            ])
+            ++ gleamPackages
+            ++ [
+              config.packages.albedo-apigen
               config.packages.chrome-headless-shell
+              config.packages.gleam-openapi
             ];
           shellHook = runtimeShellHook;
         });

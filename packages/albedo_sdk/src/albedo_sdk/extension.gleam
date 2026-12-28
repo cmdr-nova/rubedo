@@ -35,8 +35,8 @@ import albedo_sdk/page
 import albedo_sdk/peers
 import albedo_sdk/platform.{type Platform}
 import albedo_sdk/profiles
-import albedo_sdk/release_operations
 import albedo_sdk/request_history
+import albedo_sdk/retrieval
 import albedo_sdk/selection
 import albedo_sdk/session_control
 import albedo_sdk/session_info
@@ -118,25 +118,6 @@ pub fn text(value: String) -> Output {
 /// `tool` run on `arguments`, with a crash answered as a refusal: an
 /// extension's bug costs the model one call rather than the turn.
 pub fn invoke(
-  tool: Tool,
-  context: Context,
-  arguments: String,
-) -> Result(Output, Failure) {
-  release_operations.run(
-    "tool",
-    fn() {
-      let outcome = invoke_unfenced(tool, context, arguments)
-      let confirmed = case outcome {
-        Ok(output) -> !output.failed
-        Error(_) -> False
-      }
-      #(outcome, confirmed)
-    },
-    fn() { Error(Refused("release operation admission closed or unavailable")) },
-  )
-}
-
-fn invoke_unfenced(
   tool: Tool,
   context: Context,
   arguments: String,
@@ -393,6 +374,14 @@ pub type SessionEvent {
   /// once for each request that answers, never for one restarted or failed
   /// before it did.
   Responding
+  /// A turn's model is writing a tool call: `name` is the tool and `code` is
+  /// the last 512 scalars of a Python call's code so far, empty when there
+  /// is none. Heard whenever the session shows a generating progress
+  /// snapshot, at most about ten times a second.
+  CallWriting(name: String, code: String)
+  /// A turn failed before it finished; heard just before `TurnEnded`, only
+  /// when the run failed and was not cancelled.
+  TurnFailed(reason: String)
   /// A turn ended; a cancelled one was stopped before it finished.
   TurnEnded(cancelled: Bool)
   /// A forced compaction rewrote the history the next turn sends.
@@ -499,6 +488,24 @@ pub fn blank_model(model: String, provider: String) -> ModelInfo {
   )
 }
 
+/// Serve a catalog entry through a provider's endpoint. The request id and
+/// credential names belong to that provider, not necessarily the catalog.
+pub fn served_model(
+  info: ModelInfo,
+  model id: String,
+  provider provider: String,
+  endpoint url: String,
+  environment keys: List(String),
+) -> ModelInfo {
+  ModelInfo(
+    ..info,
+    model: id,
+    provider:,
+    endpoint: Some(url),
+    environment: keys,
+  )
+}
+
 /// `request` at the effort `info` lists nearest the one it asks for, by
 /// `types.within_efforts`, and at none for a model it lists none for or one
 /// the catalog does not know: the rule of a provider whose catalog lists each
@@ -534,6 +541,36 @@ pub fn with_albedo_default(info: ModelInfo) -> ModelInfo {
   }
 }
 
+/// `info` with `tokens` as its default window, as the model fact `fact` says.
+/// A larger window the catalog knows stays available once the user raises the
+/// cap, and `source` names the fact after the catalog.
+pub fn with_context_limit(
+  info: ModelInfo,
+  tokens: Int,
+  fact: String,
+) -> ModelInfo {
+  let ceiling = case info.max_context_tokens, info.context_tokens {
+    Some(max), Some(ctx) -> Some(int.max(max, ctx))
+    Some(max), None -> Some(max)
+    None, Some(ctx) -> Some(ctx)
+    None, None -> None
+  }
+  let max_context_tokens = case ceiling {
+    Some(max) if max > tokens -> Some(max)
+    _ -> None
+  }
+  let source = case info.source {
+    "" -> ""
+    source -> source <> "; "
+  }
+  ModelInfo(
+    ..info,
+    context_tokens: Some(tokens),
+    max_context_tokens:,
+    source: source <> fact,
+  )
+}
+
 pub type ModelCatalog {
   ModelCatalog(
     lookup: fn(String, Option(String)) -> Option(ModelInfo),
@@ -562,6 +599,11 @@ pub type Listing {
     fetch: fn() -> Result(List(String), String),
     fallback: List(String),
   )
+  /// the picker can hide ids that routing and explicit switches still accept
+  Shown(
+    listing: Listing,
+    choices: fn(List(String), List(String)) -> List(String),
+  )
 }
 
 pub type ModelContext {
@@ -574,6 +616,7 @@ pub type ModelContext {
     model: String,
     protocol: types.Protocol,
     effort: Option(types.Effort),
+    tier: Option(String),
     /// Whether this session explicitly requested provider fast mode.
     fast: Bool,
     cyber_access: Option(String),
@@ -622,6 +665,10 @@ pub type Upstream {
     /// The provider's file store, when its wire can name an uploaded file in
     /// a request (`types.HeldData`). None for every other route.
     files: Option(Files),
+    /// Whether the model loop asks this route to keep a turn's conversation
+    /// (`types.Thread`), so the next turn sends only what is new. True only
+    /// where the person who set the route up also runs what keeps it.
+    keeps_threads: Bool,
   )
 }
 
@@ -670,16 +717,35 @@ pub type OutputCeiling {
 /// prompt, such as an in-band memory, clears `output_room` to be resolved for
 /// its own prompt.
 pub fn as_sent(upstream: Upstream, request: types.Request) -> types.Request {
+  resolve_output(upstream, request, fn(window) {
+    output_room(window, request, upstream.endpoint)
+  })
+}
+
+/// Like `as_sent`, sizing the prompt from `prompt` (a provider count or
+/// reported usage plus estimated delta) instead of re-estimating the whole
+/// request from bytes.
+pub fn as_sent_sized(
+  upstream: Upstream,
+  request: types.Request,
+  prompt: size.Total,
+) -> types.Request {
+  resolve_output(upstream, request, fn(window) {
+    output_room_for(window, prompt)
+  })
+}
+
+fn resolve_output(
+  upstream: Upstream,
+  request: types.Request,
+  room_for: fn(Option(Int)) -> Option(Int),
+) -> types.Request {
   use <- bool.guard(option.is_some(request.options.output_room), request)
   let fill = fn(tokens, window) {
-    let options =
-      types.Options(
-        ..request.options,
-        output_room: output_room(window, request, upstream.endpoint),
-      )
+    let room = room_for(window)
+    let options = types.Options(..request.options, output_room: room)
     let limit = case request.max_output_tokens {
-      None ->
-        Some(output_limit(tokens, window, request, upstream.endpoint).tokens)
+      None -> Some(clamp_output(tokens, room).tokens)
       limit -> limit
     }
     types.Request(..request, max_output_tokens: limit, options:)
@@ -697,34 +763,46 @@ pub type OutputLimit {
 }
 
 /// The model's ceiling, or less when the window leaves less room after the
-/// prompt: providers refuse a prompt plus limit over the window. Never below
-/// `output_floor`; a prompt that close to the window is compaction's to
-/// shrink. `endpoint` is where the request goes, whose reports correct the
-/// prompt's estimate.
+/// prompt: providers refuse a prompt plus limit over the window. Uses the
+/// request's recorded `output_room` when already resolved, else estimates from
+/// `request` on `endpoint`. Never below `output_floor`.
 pub fn output_limit(
   tokens: Int,
   window: Option(Int),
   request: types.Request,
   endpoint: String,
 ) -> OutputLimit {
-  case output_room(window, request, endpoint) {
+  let room =
+    option.lazy_or(request.options.output_room, fn() {
+      output_room(window, request, endpoint)
+    })
+  clamp_output(tokens, room)
+}
+
+fn clamp_output(tokens: Int, room: Option(Int)) -> OutputLimit {
+  case room {
     Some(room) if room < tokens -> OutputLimit(room, True)
     _ -> OutputLimit(tokens, False)
   }
 }
 
-/// The output `window` leaves after `request`'s prompt and a reserve for what
-/// a provider adds around it, never below `output_floor`. The prompt is
-/// estimated before it is sent (size.estimate_request), priced high until
-/// the route has reported, so a long history with images can still put it
-/// past a window the provider's count stays under; the floor keeps a reply
-/// from being cut off mid-thinking.
+/// The output `window` leaves after `prompt`, never below `output_floor`.
+/// Reserves `request_reserve` plus 5% of `prompt.estimated` so small
+/// byte-estimate drift does not push the request past the window.
+pub fn output_room_for(window: Option(Int), prompt: size.Total) -> Option(Int) {
+  use window <- option.map(window)
+  let tokens = prompt.measured + prompt.estimated
+  let reserve = request_reserve + prompt.estimated / estimated_margin_divisor
+  int.max(window - tokens - reserve, output_floor)
+}
+
+/// The output `window` leaves after `request`'s estimated prompt, never below
+/// `output_floor`.
 pub fn output_room(
   window: Option(Int),
   request: types.Request,
   endpoint: String,
 ) -> Option(Int) {
-  use window <- option.map(window)
   let prompt =
     size.estimate_request(
       size.Route(endpoint, request.model, size.by_bytes),
@@ -732,11 +810,14 @@ pub fn output_room(
       request.tools,
       request.input,
     )
-  int.max(window - size.tokens(prompt) - request_reserve, output_floor)
+  output_room_for(window, size.total([prompt]))
 }
 
 /// What a provider adds around a request: framing and its own system text.
 const request_reserve = 1024
+
+/// Extra safety margin (1/20 = 5%) applied only to unmeasured estimated tokens.
+const estimated_margin_divisor = 20
 
 const output_floor = 32_768
 
@@ -750,13 +831,48 @@ pub type FastMode {
   FastUnknown(reason: String)
 }
 
+/// sessions store `id`, not the label shown in the picker
+pub type Tier {
+  Tier(id: String, label: String, detail: Option(String))
+}
+
+/// `default` is None when the provider's default is not among the choices
+pub type Tiers {
+  Tiers(list: List(Tier), default: Option(String), source: String)
+  TiersUnavailable(reason: String)
+  TiersUnknown(reason: String)
+}
+
+/// What an extension does with a saved profile that names it. Each field but
+/// the first is None when it cannot; one that chats starts from
+/// `chat_provider`.
 pub type ModelProvider {
   ModelProvider(
     catalog_provider: String,
-    resolve: fn(ModelContext) -> Option(Result(Upstream, String)),
+    /// None when its profiles cannot chat, which keeps them out of every model
+    /// picker and from being the default (`chats`).
+    resolve: Option(fn(ModelContext) -> Option(Result(Upstream, String))),
     /// None when this adapter does not implement fast mode.
     fast_mode: Option(fn(ModelContext) -> FastMode),
+    tiers: Option(fn(ModelContext) -> Tiers),
+    /// Embeds texts with the context's model.
+    embed: Option(
+      fn(ModelContext, retrieval.Texts) ->
+        Result(List(retrieval.Vector), String),
+    ),
+    /// Scores lines with the context's model.
+    attend: Option(
+      fn(ModelContext, retrieval.Question) -> Result(retrieval.Scores, String),
+    ),
   )
+}
+
+/// A provider whose profiles chat and do nothing else.
+pub fn chat_provider(
+  catalog_provider: String,
+  resolve: fn(ModelContext) -> Option(Result(Upstream, String)),
+) -> ModelProvider {
+  ModelProvider(catalog_provider, Some(resolve), None, None, None, None)
 }
 
 /// How to start the external agent a saved profile names, as the profile's
@@ -1047,7 +1163,7 @@ pub type McpServers {
 /// a home records a breaking one under it, and a daemon that finds a name it
 /// does not know refuses that home. Prefix it with the extension's name. When
 /// a breaking migration, or its whole extension, is removed, its name moves to
-/// `retired` in `albedo/storage/migrations`, so it stays known.
+/// `retired` in `albedo/records/storage/migrations`, so it stays known.
 pub type Migration {
   /// Applied immediately after the owning extension creates its tables, in
   /// the same transaction as its record when it is breaking.
@@ -1131,8 +1247,12 @@ pub type Daemon {
     /// knows the model.
     model_info: fn(Option(Dict(String, Dynamic))) ->
       fn(String, String) -> Option(ModelInfo),
+    /// Whether a saved profile can run a session (`chats`).
+    chats: fn(profiles.Provider) -> Bool,
     sessions: fn() -> List(session_info.Info),
     searches: fn() -> Result(List(web_search.Provider), String),
+    /// The saved profiles that score lines or embed texts (`finders`).
+    finders: fn() -> Result(retrieval.Finders, String),
     /// Announce committed changes to clients. This does not write feature state.
     invalidate: fn(List(String), List(String), Bool) -> Nil,
     /// Record a transcript note that `what` (the second argument) arrived here
@@ -1160,6 +1280,9 @@ pub type Daemon {
     hosts: hosts.Hosts,
     /// The worktree origins linked workspace groups read (`sdk/links`).
     origins: worktree.Origins,
+    /// The host's worktree service over the providers enabled for the session
+    /// the argument names, as `host.Context.worktrees` is for its own.
+    worktrees: fn(String) -> Result(worktree.Worktrees, String),
     /// What each recipient hears about the workspaces that just joined its
     /// link group, by session: the `LinkedSummaryPlugin`s active in its loaded
     /// composition, in registry order. The host reads every recipient's
@@ -1369,6 +1492,30 @@ pub fn unscoped(ledger: store.Store) -> storage.Storage {
   storage.host(ledger)
 }
 
+/// Host only. Run `tool` with the extension's storage handle bound to the
+/// session in the tool context, as `scoped` does for a contribution.
+pub fn scoped_tool(
+  tool: Tool,
+  extension: Extension,
+  ledger: store.Store,
+) -> Tool {
+  bind_tool(tool, storage_of(extension, ledger))
+}
+
+fn bind_tool(tool: Tool, scope: storage.Storage) -> Tool {
+  Tool(
+    ..tool,
+    invoke: fn(context: Context, arguments) {
+      let storage = storage.bind(scope, context.session)
+      tool.invoke(Context(..context, storage:), arguments)
+    },
+    recover: fn(context: Context) {
+      let storage = storage.bind(scope, context.session)
+      tool.recover(Context(..context, storage:))
+    },
+  )
+}
+
 /// A contribution of `extension` whose tools and routes see its storage
 /// handle, bound to their context's session, as their context's `storage`,
 /// and whose routes see the capabilities it does not declare denied
@@ -1383,19 +1530,7 @@ pub fn scoped(
   let scope = storage_of(extension, ledger)
   Managed(
     ..value,
-    tools: list.map(value.tools, fn(tool) {
-      Tool(
-        ..tool,
-        invoke: fn(context: Context, arguments) {
-          let storage = storage.bind(scope, context.session)
-          tool.invoke(Context(..context, storage:), arguments)
-        },
-        recover: fn(context: Context) {
-          let storage = storage.bind(scope, context.session)
-          tool.recover(Context(..context, storage:))
-        },
-      )
-    }),
+    tools: list.map(value.tools, bind_tool(_, scope)),
     routes: list.map(value.routes, fn(route) {
       let #(namespace, handle) = route
       #(namespace, fn(context: host.Context, method, arguments) {
@@ -1484,8 +1619,8 @@ fn gate(
 
 /// `context` with every capability `extension` does not declare replaced by
 /// a denying stand-in. Operations that answer a `Result` answer the refusal.
-/// The provider lists have no failing path, so a denied `Providers` empties
-/// them, and nothing is logged for it.
+/// `searches` and `imagegens` have no failing path, so a denied `Providers`
+/// empties them, and nothing is logged for it.
 pub fn gate_host(context: host.Context, extension: Extension) -> host.Context {
   let providers = declares(extension, capability.Providers)
   host.Context(
@@ -1496,6 +1631,10 @@ pub fn gate_host(context: host.Context, extension: Extension) -> host.Context {
     searches: case providers {
       True -> context.searches
       False -> []
+    },
+    finders: {
+      use refusal <- gate(extension, capability.Providers, context.finders)
+      fn() { Error(refusal()) }
     },
     worktrees: gated_worktrees(extension, context.worktrees),
     imagegens: case providers {
@@ -1561,7 +1700,8 @@ fn refused_three(refusal: fn() -> String) -> fn(a, b, c) -> Result(d, String) {
 /// `daemon` with every capability `extension` does not declare replaced by
 /// a denying stand-in. `models`, `efforts`, `sessions`, and
 /// `linked_summaries` answer an empty list. `invalidate` and `tell_refused` do
-/// nothing. `model_info` and `moved_host` answer `None`. Each logs the refusal.
+/// nothing. `model_info` and `moved_host` answer `None`, and `chats` answers
+/// False. Each logs the refusal.
 pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
   Daemon(
     ..daemon,
@@ -1589,9 +1729,20 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
         }
       }
     },
+    chats: {
+      use refusal <- gate(extension, capability.Models, daemon.chats)
+      fn(_) {
+        let _logged = refusal()
+        False
+      }
+    },
     sessions: gated_daemon_sessions(extension, daemon),
     searches: {
       use refusal <- gate(extension, capability.Providers, daemon.searches)
+      fn() { Error(refusal()) }
+    },
+    finders: {
+      use refusal <- gate(extension, capability.Providers, daemon.finders)
       fn() { Error(refusal()) }
     },
     invalidate: gated_invalidate(extension, daemon.invalidate),
@@ -1614,6 +1765,7 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
     intake_port: gated_port(extension, daemon.intake_port),
     kernel_jobs: gated_daemon_kernel_jobs(extension, daemon),
     hosts: gated_hosts(extension, daemon.hosts),
+    worktrees: gated_daemon_worktrees(extension, daemon),
     linked_summaries: gated_daemon_linked_summaries(extension, daemon),
   )
 }
@@ -1728,6 +1880,18 @@ fn gated_worktrees(
   }
   use refusal <- gate(extension, capability.Worktrees, sessions)
   refused_worktrees(refusal)
+}
+
+fn gated_daemon_worktrees(
+  extension: Extension,
+  daemon: Daemon,
+) -> fn(String) -> Result(worktree.Worktrees, String) {
+  let sessions = {
+    use refusal <- gate(extension, capability.Sessions, daemon.worktrees)
+    fn(_) { Error(refusal()) }
+  }
+  use refusal <- gate(extension, capability.Worktrees, sessions)
+  fn(_) { Error(refusal()) }
 }
 
 fn refused_worktrees(refusal: fn() -> String) -> worktree.Worktrees {
@@ -2021,6 +2185,25 @@ pub fn python_module(
     tables: [],
     uses: [],
   )
+}
+
+/// A Python module with a settings section and its host route. Register the
+/// settings and route before loading the module's own contribution.
+pub fn configured_python_module(
+  name: String,
+  description: String,
+  module: String,
+  instructions: String,
+  requires: List(String),
+  declaration: settings.Declaration,
+  routes: List(Route),
+) -> Extension {
+  let python = python_module(name, description, module, instructions, requires)
+  Extension(..python, plugins: [
+    SettingsPlugin(declaration),
+    ToolPlugin(ToolContribution(..empty_tool_contribution, routes:)),
+    ..python.plugins
+  ])
 }
 
 /// Whether `extension` runs on `host`: extensions with no `PlatformPlugin`
@@ -2870,13 +3053,13 @@ pub fn notes(installed: List(Extension)) -> List(compaction.Notes) {
         Ok(
           compaction.Notes(
             ..value,
-            project: fn(context: compaction.Context, history, prepared) {
+            read: fn(context: compaction.Context, history) {
               use _ <- result.try(storage.require_host(
                 context.storage,
                 "extension.notes",
               ))
               let context = scope_compaction(context, extension)
-              value.project(context, history, prepared)
+              value.read(context, history)
             },
             compact: fn(context: compaction.Context, history, prepared) {
               use _ <- result.try(storage.require_host(
@@ -3064,60 +3247,57 @@ pub fn model_info(
   }
   let target_endpoint = option.or(info.endpoint, endpoint)
   case
-    context_limits.lookup_endpoint(info.provider, target_endpoint, info.model)
+    context_limits.lookup(
+      context_limits.table().entries,
+      #(provider, option.or(endpoint, info.endpoint), model),
+      #(info.provider, target_endpoint, info.model),
+    )
   {
     None -> catalog
-    Some(entry) -> {
-      let ceiling = case info.max_context_tokens, info.context_tokens {
-        Some(max), Some(ctx) -> Some(int.max(max, ctx))
-        Some(max), None -> Some(max)
-        None, Some(ctx) -> Some(ctx)
-        None, None -> None
-      }
-      let max_context = case ceiling {
-        Some(max) if max > entry.context_tokens -> Some(max)
-        _ -> None
-      }
-      let source = case info.source {
-        "" -> ""
-        source -> source <> "; "
-      }
-      Some(
-        ModelInfo(
-          ..info,
-          context_tokens: Some(entry.context_tokens),
-          max_context_tokens: max_context,
-          source: source <> "context-limits (" <> entry.id <> ")",
-        ),
-      )
-    }
+    Some(entry) ->
+      Some(with_context_limit(
+        info,
+        entry.context_tokens,
+        "context-limits (" <> entry.id <> ")",
+      ))
   }
 }
 
-/// The first enabled catalog that lists this provider or endpoint answers.
+/// an empty listing falls through to the next catalog.
 fn model_names(
   installed: List(Extension),
   provider: String,
   endpoint: Option(String),
   keys: KeyEnvironment,
+  read: fn(String, Listing) -> List(String),
 ) -> List(String) {
   catalogs(installed)
   |> list.fold_until([], fn(_, entry) {
-    case listed(entry.0, { entry.1 }.list(provider, endpoint, keys)) {
+    case read(entry.0, { entry.1 }.list(provider, endpoint, keys)) {
       [] -> list.Continue([])
       names -> list.Stop(names)
     }
   })
 }
 
-/// The ids a listing from the catalog of extension `owner` shows, a remote
-/// one through the host's cache.
+/// The ids `listing` shows a picker, for the catalog named `owner`. A remote
+/// list can wait on its first fetch, see `provider_model_names_ready`.
 pub fn listed(owner: String, listing: Listing) -> List(String) {
   case listing {
     Unlisted -> []
     Local(ids) -> ids
     Remote(key, fetch, fallback) ->
       model_lists.ids(owner, key, network_context.carried(fetch), fallback)
+    Shown(listing, _) -> listed(owner, listing)
+  }
+}
+
+/// `listed`, with a `Shown` list narrowed to its picker's choices
+/// and the ids in `keep`.
+fn chosen(owner: String, listing: Listing, keep: List(String)) -> List(String) {
+  case listing {
+    Shown(listing, choices) -> choices(listed(owner, listing), keep)
+    _ -> listed(owner, listing)
   }
 }
 
@@ -3146,12 +3326,21 @@ fn find_remote_listing(
 ) -> Result(#(String, String, fn() -> Result(List(String), String)), Nil) {
   catalogs(installed)
   |> list.find_map(fn(entry) {
-    case { entry.1 }.list(catalog_provider, endpoint, keys) {
-      Remote(key, fetch, _) ->
-        Ok(#(entry.0, key, network_context.carried(fetch)))
-      _ -> Error(Nil)
-    }
+    remote({ entry.1 }.list(catalog_provider, endpoint, keys))
+    |> result.map(fn(found) {
+      #(entry.0, found.0, network_context.carried(found.1))
+    })
   })
+}
+
+fn remote(
+  listing: Listing,
+) -> Result(#(String, fn() -> Result(List(String), String)), Nil) {
+  case listing {
+    Remote(key, fetch, _) -> Ok(#(key, fetch))
+    Shown(listing, _) -> remote(listing)
+    Unlisted | Local(_) -> Error(Nil)
+  }
 }
 
 /// The first plugin payload `pick` accepts in the extension named `name`.
@@ -3172,9 +3361,31 @@ pub fn provider_model_names(
   endpoint: Option(String),
   keys: KeyEnvironment,
 ) -> List(String) {
+  provider_names(installed, provider, endpoint, keys, listed)
+}
+
+pub fn provider_model_choices(
+  installed: List(Extension),
+  provider: String,
+  endpoint: Option(String),
+  keys: KeyEnvironment,
+  keep: List(String),
+) -> List(String) {
+  provider_names(installed, provider, endpoint, keys, fn(owner, listing) {
+    chosen(owner, listing, keep)
+  })
+}
+
+fn provider_names(
+  installed: List(Extension),
+  provider: String,
+  endpoint: Option(String),
+  keys: KeyEnvironment,
+  read: fn(String, Listing) -> List(String),
+) -> List(String) {
   network_context.routed(network.Extension(provider), fn() {
     catalog_provider(installed, provider)
-    |> result.map(model_names(installed, _, endpoint, keys))
+    |> result.map(model_names(installed, _, endpoint, keys, read))
     |> result.replace_error("no catalog for this provider")
   })
   |> result.unwrap([])
@@ -3208,13 +3419,18 @@ fn catalog_names_ready(
 ) -> Bool {
   catalogs(installed)
   |> list.find_map(fn(entry) {
-    case { entry.1 }.list(catalog_provider, endpoint, keys) {
-      Unlisted | Local([]) -> Error(Nil)
-      Local(_) -> Ok(True)
-      Remote(key, _, _) -> Ok(model_lists.ready(entry.0, key))
-    }
+    listing_ready(entry.0, { entry.1 }.list(catalog_provider, endpoint, keys))
   })
   |> result.unwrap(True)
+}
+
+fn listing_ready(owner: String, listing: Listing) -> Result(Bool, Nil) {
+  case listing {
+    Unlisted | Local([]) -> Error(Nil)
+    Local(_) -> Ok(True)
+    Remote(key, _, _) -> Ok(model_lists.ready(owner, key))
+    Shown(listing, _) -> listing_ready(owner, listing)
+  }
 }
 
 /// The catalog namespace the extension named `provider` declares.
@@ -3222,9 +3438,16 @@ fn catalog_provider(
   installed: List(Extension),
   provider: String,
 ) -> Result(String, Nil) {
-  plugin_payload(installed, provider, fn(plugin) {
+  named(installed, provider)
+  |> result.try(model_provider)
+  |> result.map(fn(value) { value.catalog_provider })
+}
+
+/// What `extension` does with the profiles that name it.
+fn model_provider(extension: Extension) -> Result(ModelProvider, Nil) {
+  list.find_map(extension.plugins, fn(plugin) {
     case plugin {
-      ModelProviderPlugin(value) -> Ok(value.catalog_provider)
+      ModelProviderPlugin(provider) -> Ok(provider)
       _ -> Error(Nil)
     }
   })
@@ -3324,6 +3547,89 @@ fn run_search(
   let scope = session_storage_of(extension, ledger, session)
   use <- network_context.routed(network.Extension(extension.name))
   provider.search(web_search.Query(..query, storage: scope))
+}
+
+/// The saved profiles that can score lines or embed texts, by name, asked for
+/// `session`. `keys` is the runtime's key environment. A profile whose
+/// extension is not among `installed` is left out.
+pub fn finders(
+  installed: List(Extension),
+  ledger: store.Store,
+  session: String,
+  keys: KeyEnvironment,
+) -> retrieval.Finders {
+  let saved =
+    profiles.providers(settings.home())
+    |> result.unwrap([])
+    |> list.filter_map(fn(profile) {
+      use extension <- result.try(named(installed, profile.extension))
+      use provider <- result.map(model_provider(extension))
+      #(extension, provider, profile_context(profile, session, keys, ledger))
+    })
+  retrieval.Finders(
+    attenders: list.filter_map(saved, fn(entry) {
+      let #(extension, provider, context) = entry
+      use attend <- result.map(option.to_result(provider.attend, Nil))
+      use question <- retrieval.Attender(context.profile)
+      routed_model(context, extension, attend(_, question))
+    }),
+    embedders: list.filter_map(saved, fn(entry) {
+      let #(extension, provider, context) = entry
+      use embed <- result.map(option.to_result(provider.embed, Nil))
+      use model, texts <- retrieval.Embedder(context.profile)
+      ModelContext(..context, model:)
+      |> routed_model(extension, embed(_, texts))
+    }),
+  )
+}
+
+/// Whether `profile` can run a session: its extension can, and it was not saved
+/// as one that only embeds text or scores lines.
+pub fn chats(installed: List(Extension), profile: profiles.Provider) -> Bool {
+  profile.chat && runs_sessions(installed, profile.extension)
+}
+
+/// Whether the extension named `provider` can run a session. One that is not
+/// installed counts, so its profiles still say it is missing.
+pub fn runs_sessions(installed: List(Extension), provider: String) -> Bool {
+  named(installed, provider)
+  |> result.try(model_provider)
+  |> result.map(fn(value) { option.is_some(value.resolve) })
+  |> result.unwrap(True)
+}
+
+fn profile_context(
+  profile: profiles.Provider,
+  session: String,
+  keys: KeyEnvironment,
+  ledger: store.Store,
+) -> ModelContext {
+  ModelContext(
+    home: settings.home(),
+    session:,
+    profile: profile.name,
+    provider: profile.extension,
+    model: profile.model,
+    protocol: profile.protocol,
+    effort: option.then(profile.effort, fn(level) {
+      types.parse_effort(level) |> option.from_result
+    }),
+    tier: None,
+    fast: False,
+    cyber_access: None,
+    keys:,
+    storage: unscoped(ledger),
+  )
+}
+
+fn routed_model(
+  context: ModelContext,
+  extension: Extension,
+  run: fn(ModelContext) -> Result(a, String),
+) -> Result(a, String) {
+  use route <- result.try(model_route(context))
+  use <- network_context.with_route(route)
+  run(scope_model(context, extension))
 }
 
 /// Collect worktree providers in the supplied extension order.
@@ -3498,15 +3804,23 @@ pub fn fast_mode(
   installed: List(Extension),
   context: ModelContext,
 ) -> FastMode {
-  case storage.require_host(context.storage, "extension.fast_mode") {
-    Error(reason) -> FastUnknown(reason)
+  with_provider_route(context, "extension.fast_mode", FastUnknown, fn() {
+    check_fast_mode(installed, context)
+  })
+}
+
+fn with_provider_route(
+  context: ModelContext,
+  call: String,
+  unknown: fn(String) -> a,
+  run: fn() -> a,
+) -> a {
+  case storage.require_host(context.storage, call) {
+    Error(reason) -> unknown(reason)
     Ok(Nil) ->
       case model_route(context) {
-        Error(reason) -> FastUnknown(reason)
-        Ok(route) ->
-          network_context.with_route(route, fn() {
-            check_fast_mode(installed, context)
-          })
+        Error(reason) -> unknown(reason)
+        Ok(route) -> network_context.with_route(route, run)
       }
   }
 }
@@ -3532,18 +3846,43 @@ fn extension_fast_mode(
   extension: Extension,
   context: ModelContext,
 ) -> Result(FastMode, Nil) {
-  extension.plugins
-  |> list.find_map(fn(plugin) {
-    case plugin {
-      ModelProviderPlugin(provider) ->
-        Ok(case provider.fast_mode {
-          Some(check) -> check(scope_model(context, extension))
-          None ->
-            FastUnavailable("provider extension does not implement fast mode")
-        })
-      _ -> Error(Nil)
-    }
+  use provider <- result.map(model_provider(extension))
+  case provider.fast_mode {
+    Some(check) -> check(scope_model(context, extension))
+    None -> FastUnavailable("provider extension does not implement fast mode")
+  }
+}
+
+/// an unknown tier list does not mean the model has no tiers
+pub fn tiers(installed: List(Extension), context: ModelContext) -> Tiers {
+  with_provider_route(context, "extension.tiers", TiersUnknown, fn() {
+    check_tiers(installed, context)
   })
+}
+
+fn check_tiers(installed: List(Extension), context: ModelContext) -> Tiers {
+  installed
+  |> list.find_map(fn(extension) {
+    use <- bool.guard(
+      when: extension.name != context.provider,
+      return: Error(Nil),
+    )
+    extension_tiers(extension, context)
+  })
+  |> result.unwrap(TiersUnknown(
+    "no enabled model provider extension handles this profile",
+  ))
+}
+
+fn extension_tiers(
+  extension: Extension,
+  context: ModelContext,
+) -> Result(Tiers, Nil) {
+  use provider <- result.map(model_provider(extension))
+  case provider.tiers {
+    Some(check) -> check(scope_model(context, extension))
+    None -> TiersUnavailable("provider extension does not implement tiers")
+  }
 }
 
 /// Ask the matching provider's catalogue callback for per-model access facts.
@@ -3646,15 +3985,22 @@ pub fn upstream(
     context.storage,
     "extension.upstream",
   ))
+  // A profile that cannot be read is left for its provider to refuse.
+  let chatting =
+    profiles.named(context.home, context.profile)
+    |> result.map(chats(installed, _))
+    |> result.unwrap(True)
+  use <- bool.guard(
+    !chatting,
+    Error(context.profile <> " cannot chat; choose another profile in /model"),
+  )
   use route <- result.try(model_route(context))
   use <- network_context.with_route(route)
   prime_catalog(installed, context, endpoint)
-  extension_values(installed, fn(extension, plugin) {
-    case plugin {
-      ModelProviderPlugin(provider) ->
-        Ok(fn(context) { provider.resolve(scope_model(context, extension)) })
-      _ -> Error(Nil)
-    }
+  list.filter_map(installed, fn(extension) {
+    use provider <- result.try(model_provider(extension))
+    use resolve <- result.map(option.to_result(provider.resolve, Nil))
+    fn(context) { resolve(scope_model(context, extension)) }
   })
   |> list.fold_until(
     Error("no enabled model provider extension handles this profile"),
@@ -3676,84 +4022,73 @@ fn route_upstream(upstream: Upstream, route: route.Route) -> Upstream {
   Upstream(
     ..upstream,
     stream: fn(request, on_event) {
-      release_operations.run(
-        "provider",
-        fn() {
-          let outcome =
-            network_context.with_route(route, fn() { stream(request, on_event) })
-          #(outcome, provider_confirmed(outcome))
-        },
-        fn() {
-          Error(types.ConnectionError(
-            "release operation admission closed or unavailable",
-          ))
-        },
-      )
+      network_context.with_route(route, fn() { stream(request, on_event) })
     },
     count: option.map(upstream.count, fn(count) {
-      fn(request) {
-        release_operations.run(
-          "provider",
-          fn() {
-            let outcome =
-              network_context.with_route(route, fn() { count(request) })
-            #(outcome, provider_confirmed(outcome))
-          },
-          fn() {
-            Error(types.ConnectionError(
-              "release operation admission closed or unavailable",
-            ))
-          },
-        )
-      }
+      fn(request) { network_context.with_route(route, fn() { count(request) }) }
     }),
     files: option.map(upstream.files, fn(files) {
       Files(
         upload: fn(name, mime, bytes) {
-          release_operations.run(
-            "provider",
-            fn() {
-              let outcome =
-                network_context.with_route(route, fn() {
-                  files.upload(name, mime, bytes)
-                })
-              #(outcome, result.is_ok(outcome))
-            },
-            fn() {
-              Error(FileFailure(
-                None,
-                "release operation admission closed or unavailable",
-              ))
-            },
-          )
+          network_context.with_route(route, fn() {
+            files.upload(name, mime, bytes)
+          })
         },
         delete: fn(id) {
-          release_operations.run(
-            "provider",
-            fn() {
-              let outcome =
-                network_context.with_route(route, fn() { files.delete(id) })
-              #(outcome, result.is_ok(outcome))
-            },
-            fn() {
-              Error(FileFailure(
-                None,
-                "release operation admission closed or unavailable",
-              ))
-            },
-          )
+          network_context.with_route(route, fn() { files.delete(id) })
         },
       )
     }),
   )
 }
 
-/// Cancellation and transport errors do not certify provider completion.
-fn provider_confirmed(outcome: Result(a, types.Error)) -> Bool {
-  case outcome {
-    Ok(_) | Error(types.InvalidRequest(_)) -> True
-    Error(_) -> False
+/// Host only. Bind a model to a provider once. Count and stream must see
+/// the same readable input, but only streaming fills the output limit.
+pub fn bind_model(
+  upstream: Upstream,
+  info: Option(ModelInfo),
+  effort: Option(types.Effort),
+  limits: types.ImageLimits,
+  ceiling: fn() -> OutputCeiling,
+  copies: fn(List(types.Input)) -> List(types.Input),
+) -> Upstream {
+  let #(output, stream) = case upstream.output {
+    NoCeiling -> {
+      let bound = Upstream(..upstream, output: ceiling())
+      #(bound.output, fn(request, on_event) {
+        upstream.stream(as_sent(bound, request), on_event)
+      })
+    }
+    specified -> #(specified, upstream.stream)
   }
+  let prepare = fn(input) { list.map(input, types.readable_input(limits, _)) }
+  let readable = fn(request: types.Request, input) {
+    types.Request(
+      ..request,
+      input: types.within_request_budget(copies(input), limits),
+    )
+  }
+  Upstream(
+    ..upstream,
+    model_info: info,
+    resolved_effort: effort,
+    images: limits,
+    output:,
+    stream: fn(request, on_event) {
+      stream(readable(request, prepare(request.input)), on_event)
+    },
+    count: option.map(upstream.count, fn(count) {
+      fn(request: types.Request) {
+        let input = prepare(request.input)
+        // Counting would send the clips a second time.
+        use <- bool.guard(
+          list.any(input, types.carries_clip),
+          Error(types.Unsupported("a request with clips is not counted")),
+        )
+        count(readable(request, input))
+      }
+    }),
+  )
 }
 
 /// The base url the session's profile saves, when it names one: the host a

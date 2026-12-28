@@ -85,7 +85,17 @@ pub fn upstream(
   first: Connection,
   explain: fn(types.Error) -> Option(String),
 ) -> extension.Upstream {
-  rotation.upstream(
+  configured(pool, first, explain, rotation.defaults())
+}
+
+/// Like `upstream`, with the features of the selected provider route.
+pub fn configured(
+  pool: rotation.Pool(Connection),
+  first: Connection,
+  explain: fn(types.Error) -> Option(String),
+  features: rotation.Features,
+) -> extension.Upstream {
+  rotation.configured(
     first.client.base_url,
     first.client.protocol,
     pool,
@@ -104,7 +114,7 @@ pub fn upstream(
       }
     },
     fn(connection) { label(connection.account) },
-    types.any_images,
+    features,
   )
 }
 
@@ -293,6 +303,19 @@ fn selected(account: Account) -> Bool {
   selected_native(account.native)
 }
 
+pub fn identity(account: Account) -> String {
+  account.identity
+}
+
+pub fn text(account: Account, name: String) -> String {
+  credential_store.text(account.native, name) |> result.unwrap("")
+}
+
+/// an empty source denotes a saved account
+pub fn source(account: Account) -> String {
+  credential_store.text(account.native, "source") |> result.unwrap("")
+}
+
 /// Whether the snapshot's captured cooldown is still active at the current
 /// Unix millisecond time. This does not reread stored account metadata.
 pub fn limited(account: Account) -> Bool {
@@ -304,26 +327,20 @@ fn remember(account: Account, session: String) -> Nil {
   remember_native(account.profile.store, session, account.identity)
 }
 
-/// The endpoint captured with this account. Providers still apply their own
-/// transport defaults and endpoint policy when constructing a client.
 pub fn endpoint(account: Account) -> String {
   account.endpoint
 }
 
-/// The secret API key captured with this account. Do not expose it in logs
-/// or use a later account selection to attribute this request.
+/// use the selected snapshot for the entire request. never log its key
 pub fn key(account: Account) -> String {
   account.key
 }
 
-/// The display label captured with this account for request attribution.
 fn label(account: Account) -> String {
   account.label
 }
 
-/// Record a brief or lasting cooldown for the exact snapshot used by a request.
-/// Return the recorded limit, or an error if the credential changed or the
-/// update failed. This does not select a replacement account.
+/// marks this snapshot only, it never picks a replacement account.
 pub fn mark_limited(
   account: Account,
   limit: types.Limit,
@@ -340,6 +357,33 @@ pub fn mark_limited(
     account.profile.keys,
     account.native,
     lasting,
+  )
+}
+
+/// this fallback lives only in memory
+pub fn literal(
+  profile: Profile,
+  identity: String,
+  endpoint: String,
+  key: String,
+  label: String,
+) -> Account {
+  Account(
+    profile: profile,
+    native: dict.from_list([
+      #("type", dyn("key")),
+      #("apiKey", dyn(key)),
+      #("endpoint", dyn(endpoint)),
+      #("label", dyn(label)),
+      #("_albedo_account_id", dyn(identity)),
+      #("source", dyn("cli")),
+      #("limitedUntil", dyn(accounts.noted(profile.store, identity))),
+      #("limitedAt", dyn(accounts.noted_at(profile.store, identity))),
+    ]),
+    identity: identity,
+    endpoint: endpoint,
+    key: key,
+    label: label,
   )
 }
 
@@ -376,7 +420,7 @@ fn lift(account: Account) -> Nil {
           credential_store.path(account.profile.home),
           store,
           saved_hit(
-            identity(account.native),
+            native_id(account.native),
             account.key,
             endpoint_of(account.native),
           ),
@@ -419,18 +463,21 @@ type NativeAccount =
 pub fn providers() -> List(String) {
   [
     "openai",
+    "albedo-proxy",
+    "nexus",
     "anthropic-api",
     "opencode-go",
     "perplexity",
     "mistral",
     "github-copilot",
     "google-ai-studio",
+    "stencil",
   ]
 }
 
 /// The account's public identity: its saved `_albedo_account_id`, else the
 /// label of its key. An error when neither is a string.
-fn identity(account: NativeAccount) -> Result(String, Nil) {
+fn native_id(account: NativeAccount) -> Result(String, Nil) {
   case dict.get(account, "_albedo_account_id") {
     Ok(id) -> decode.run(id, decode.string) |> result.replace_error(Nil)
     Error(_) ->
@@ -439,7 +486,7 @@ fn identity(account: NativeAccount) -> Result(String, Nil) {
 }
 
 fn native_identity(account: NativeAccount) -> String {
-  identity(account) |> result.unwrap("")
+  native_id(account) |> result.unwrap("")
 }
 
 /// The account's string label, else its identity.
@@ -709,7 +756,7 @@ fn fields(
   account: NativeAccount,
 ) -> Result(#(String, String, String, String), String) {
   let invalid = "Account credential is invalid"
-  use id <- result.try(identity(account) |> result.replace_error(invalid))
+  use id <- result.try(native_id(account) |> result.replace_error(invalid))
   use endpoint <- result.try(
     text_or(account, "endpoint", "") |> result.replace_error(invalid),
   )
@@ -829,7 +876,7 @@ fn mark_selected_locked(
       True -> 900_000
       False -> 30_000
     }
-  let id = identity(account)
+  let id = native_id(account)
   use key <- result.try(
     credential_store.text(account, "apiKey")
     |> result.replace_error(unavailable),
@@ -840,6 +887,14 @@ fn mark_selected_locked(
     Ok("env") -> mark_env_account(store, account, id, key, until)
     Ok("inline") ->
       mark_inline_account(home, store, profile, keys, id, key, endpoint, until)
+    Ok("cli") ->
+      case id {
+        Ok(id) -> {
+          accounts.note(store, id, until)
+          Ok(Nil)
+        }
+        Error(_) -> Error(unavailable)
+      }
     _ -> Error(unavailable)
   }
   use _ <- result.try(marked)
@@ -875,7 +930,7 @@ fn saved_hit(
       Ok(value) ->
         credential_store.text(value, "type") == Ok("key")
         && credential_store.text(value, "apiKey") == Ok(key)
-        && identity(value) == id
+        && native_id(value) == id
         && endpoint_of(value) == endpoint
       Error(_) -> False
     }
@@ -923,7 +978,7 @@ fn mark_inline_account(
     Ok(expected_id), Ok(#([current], _)) -> {
       let matches =
         credential_store.text(current, "source") == Ok("inline")
-        && identity(current) == Ok(expected_id)
+        && native_id(current) == Ok(expected_id)
         && credential_store.text(current, "apiKey") == Ok(key)
         && endpoint_of(current) == endpoint
       use <- bool.guard(when: !matches, return: Error(unavailable))
@@ -956,7 +1011,7 @@ fn summary(
   let next = case resolve_values(home, store, profile, keys) {
     Ok(#(values, _)) ->
       list.filter(values, fn(value) {
-        identity(value) != Ok(id)
+        native_id(value) != Ok(id)
         && accounts.ready(native_raw(value), None, now)
       })
     Error(_) -> []

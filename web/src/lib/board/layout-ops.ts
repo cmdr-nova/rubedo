@@ -31,7 +31,6 @@ import {
   type Squeezed,
   type Tile,
 } from '../tiles/tree';
-import { growInto } from '../transcript/agentTree';
 import { command } from '../ui/keys';
 import {
   findFloatSpot,
@@ -762,60 +761,13 @@ export function buildSectionFromPicked(options: {
   };
 }
 
-/** Computes a fitted size for an agents window on a canvas, or null if unchanged. */
-export function computeFitAgents(options: {
-  root: Tile;
-  windows: Record<string, Window>;
-  id: string;
-  width: number;
-  height: number;
-  shownOf: (canvas: string) => Viewport;
-}): {
-  canvasId: string;
-  fitted: { width: number; height: number };
-  grew: boolean;
-} | null {
-  const { root, windows, id, width, height, shownOf } = options;
-  const window = windows[id];
-  const at = holderOf(root, id);
-  if (window?.type !== 'agents' || !at || at.placed.tile.kind !== 'leaf')
-    return null;
-  const { canvas, placed } = at;
-  const others = canvas.children
-    .filter((other) => other !== placed && !isNotePlaced(other, windows))
-    .map((other) => placedBox(other, windows));
-  const pane = paneRect(canvas.id);
-  const zoom = shownOf(canvas.id).zoom;
-  const shown = pane
-    ? { width: pane.width / zoom - 48, height: pane.height / zoom - 140 }
-    : { width, height };
-  const fitted = growInto(
-    placedBox(placed, windows),
-    others,
-    {
-      width: Math.max(SIZE.minWidth, Math.min(width, shown.width)),
-      height: Math.max(SIZE.minHeight, Math.min(height, shown.height)),
-    },
-    GAP,
-  );
-  if (
-    fitted.width === placed.width &&
-    fitted.height === placed.height &&
-    window.data.fit?.width === fitted.width &&
-    window.data.fit?.height === fitted.height
-  )
-    return null;
-  return {
-    canvasId: canvas.id,
-    fitted,
-    grew: fitted.width > placed.width || fitted.height > (placed.height ?? 0),
-  };
-}
-
-/** Reconciles an undo/redo step's saved layout against the windows currently open. */
+/**
+ * Reconciles an undo/redo step's saved layout against the windows open `now`.
+ * One the layout does not know opened by itself since, and stays where it is.
+ */
 export function reconcileStepLayout(
   layout: Layout,
-  windows: Record<string, Window>,
+  now: { root: Tile; floats: Float[]; windows: Record<string, Window> },
   placeNew: (
     root: Tile,
     id: string,
@@ -823,6 +775,7 @@ export function reconcileStepLayout(
     height: number | undefined,
   ) => Tile,
 ): { root: Tile; floats: Float[] } {
+  const { windows } = now;
   let root = layout.root;
   for (const window of windowsIn(root))
     if (!windows[window]) root = removeWindow(root, window);
@@ -833,7 +786,16 @@ export function reconcileStepLayout(
   ]);
   for (const window of Object.values(windows)) {
     if (shown.has(window.id)) continue;
-    if (window.type === 'note')
+    const float = now.floats.find(({ tile }) => tile.window === window.id);
+    const at = holderOf(now.root, window.id);
+    if (float) floats.push(float);
+    else if (
+      at?.placed.tile.kind === 'leaf' &&
+      find(root, at.canvas.id)?.kind === 'canvas'
+    ) {
+      const { tile, z: _, ...rect } = at.placed;
+      root = place(root, at.canvas.id, tile, rect);
+    } else if (window.type === 'note')
       floats.push({
         tile: leaf(window.id),
         ...findFloatSpot(),

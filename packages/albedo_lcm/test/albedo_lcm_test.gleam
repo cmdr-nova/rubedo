@@ -59,7 +59,6 @@ fn stub_store() -> store.Store {
       ),
       transcript: core_tables.Transcript(
         snapshot: unused_query_2,
-        upper_bounds: unused_query_2,
         source_stats: unused_query_3,
         latest_user_seq: unused_query_4,
         rows_before: unused_query_3,
@@ -74,6 +73,8 @@ fn stub_store() -> store.Store {
         bounds: unused_query_2,
         window: unused_query_2,
         candidates: unused_query_3,
+        holding: unused_query_4,
+        payloads: unused_query_4,
       ),
       mail: core_tables.Mail(
         statuses: unused_query_2,
@@ -92,6 +93,7 @@ fn stub_store() -> store.Store {
         last_turn: unused_query_2,
         outputs: unused_query_3,
       ),
+      trace: core_tables.untraced(),
       transfers: core_tables.Transfers(occurrence: unused_query_4),
     )
   let assert Ok(ledger) = store.start(":memory:", fn(_) { Ok(Nil) }, tables)

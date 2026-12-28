@@ -19,6 +19,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option}
 import gleam/string
+import gleam/string_tree
 
 /// Where a measured number came from.
 pub type Source {
@@ -79,55 +80,6 @@ pub fn total(sizes: List(Size)) -> Total {
         )
     }
   })
-}
-
-/// A total as the wire shows it: the tokens, then the part providers
-/// measured and the part that was estimated, each null when it is nothing.
-pub fn total_json(total: Total) -> json.Json {
-  let measured = case total.measured > 0 || total.counted {
-    True ->
-      json.object([
-        #("tokens", json.int(int.max(0, total.measured))),
-        #(
-          "source",
-          json.string(case total.counted {
-            True -> "count_endpoint"
-            False -> "reported_usage"
-          }),
-        ),
-      ])
-    False -> json.null()
-  }
-  let estimated = case total.estimated > 0 {
-    True ->
-      json.object([
-        #("tokens", json.int(total.estimated)),
-        #("correction", json.nullable(total.correction, correction_json)),
-      ])
-    False -> json.null()
-  }
-  json.object([
-    #("tokens", json.int(int.max(0, total_tokens(total)))),
-    #("measured", measured),
-    #("estimated", estimated),
-  ])
-}
-
-fn correction_json(correction: Correction) -> json.Json {
-  case correction {
-    Provisional(per_mille, reports) ->
-      json.object([
-        #("state", json.string("provisional")),
-        #("per_mille", json.int(per_mille)),
-        #("reports", json.int(reports)),
-      ])
-    Calibrated(per_mille) ->
-      json.object([
-        #("state", json.string("calibrated")),
-        #("per_mille", json.int(per_mille)),
-        #("reports", json.null()),
-      ])
-  }
 }
 
 pub fn total_tokens(total: Total) -> Int {
@@ -288,15 +240,6 @@ pub fn estimate_request(
   )
 }
 
-/// The estimate for one image of `width` by `height` pixels on `route`.
-pub fn estimate_image(route: Route, width: Int, height: Int) -> Size {
-  let correction = correction(route)
-  Estimated(
-    image_tiles(width, height) * per_mille(correction) / 1000,
-    correction,
-  )
-}
-
 fn per_mille(correction: Correction) -> Int {
   case correction {
     Provisional(per_mille, _) | Calibrated(per_mille) -> per_mille
@@ -318,7 +261,7 @@ fn crude_request(
     sum
     + crude_text(tool.name)
     + crude_text(tool.description)
-    + crude_text(json.to_string(tool.parameters))
+    + crude_bytes(string_tree.byte_size(json.to_string_tree(tool.parameters)))
   })
   + list.fold(request.input, 0, fn(sum, input) {
     sum + crude_input(input, clips)
@@ -326,7 +269,11 @@ fn crude_request(
 }
 
 fn crude_text(text: String) -> Int {
-  { string.code_unit_size(text) + 3 } / 4
+  crude_bytes(string.code_unit_size(text))
+}
+
+fn crude_bytes(bytes: Int) -> Int {
+  { bytes + 3 } / 4
 }
 
 fn crude_input(
@@ -338,8 +285,10 @@ fn crude_input(
     types.UserImage(text, images) ->
       crude_text(text) + crude_images(images, clips) + 12
     types.ToolOutput(id, output, images) ->
-      crude_text(id <> output) + crude_images(images, clips) + 12
-    types.Replay(item) -> { types.replay_bytes(item) + 3 } / 4 + 12
+      crude_bytes(string.code_unit_size(id) + string.code_unit_size(output))
+      + crude_images(images, clips)
+      + 12
+    types.Replay(item) -> crude_bytes(types.replay_bytes(item)) + 12
   }
 }
 
@@ -362,12 +311,14 @@ fn crude_image(
 ) -> Int {
   let #(_, width, height, bytes) = types.image_meta(image)
   case types.media_kind(image) {
-    types.Picture -> 20 + image_tiles(width, height)
+    types.Picture -> 20 + picture_tokens(width, height)
     _ -> 20 + option.lazy_unwrap(clips(image), fn() { bytes / 400 })
   }
 }
 
-fn image_tiles(width: Int, height: Int) -> Int {
+/// Leaves out the route's correction, which is learned mostly from text and
+/// moves with every call.
+pub fn picture_tokens(width: Int, height: Int) -> Int {
   85 + 170 * tiles(width) * tiles(height)
 }
 

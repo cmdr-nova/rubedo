@@ -87,11 +87,10 @@ pub type Terms {
   Terms(about: String, headline: String, paragraphs: List(String))
 }
 
-/// The loopback redirect, or a provider-polled device authorization flow.
-/// A fixed port fails when busy because the provider allowlists that exact
-/// redirect; otherwise an ephemeral port is used.
+/// While `port` is in use the redirect moves to one of `fallbacks`, where 0 is
+/// any free port. List only the ports the provider accepts a redirect to.
 pub type Callback {
-  Callback(host: String, port: Int, path: String, fixed: Bool)
+  Callback(host: String, port: Int, path: String, fallbacks: List(Int))
   Device(
     start: fn() ->
       Result(
@@ -103,6 +102,8 @@ pub type Callback {
         String,
       ),
   )
+  /// manual sign-in uses `urn:ietf:wg:oauth:2.0:oob` without a listener
+  Paste
 }
 
 /// An RFC 8628 device authorization that the daemon runs: ask `server` for a
@@ -140,12 +141,11 @@ pub type DevicePayload {
   Json(code: List(#(String, json.Json)), token: List(#(String, json.Json)))
 }
 
-/// The sign-in flows `login` offers: a device login only its own, called
-/// "browser"; any other the browser flow, and a manual one unless it names
-/// its authorization server, since a code alone carries no `iss` to check
-/// (RFC 9207).
+/// pasted codes cannot verify an issuer's `iss` parameter (RFC 9207)
 pub fn flows(login: Login) -> List(String) {
   case login.callback, login.issuer {
+    Paste, option.None -> ["manual"]
+    Paste, option.Some(_) -> []
     Device(_), _ -> ["browser"]
     _, option.Some(_) -> ["browser"]
     _, option.None -> ["browser", "manual"]
@@ -330,6 +330,8 @@ pub type Account {
     /// The organization or workspace name the provider reports for the
     /// account, which tells apart accounts sharing an email.
     workspace: Option(String),
+    /// auth_accounts turns it into UTC, and one that does not parse counts as unknown.
+    expires_at: Option(String),
   )
 }
 
@@ -348,6 +350,7 @@ pub fn account(
     option.None,
     option.None,
     False,
+    option.None,
     option.None,
   )
 }
@@ -383,18 +386,12 @@ pub fn selected(credential: Dynamic) -> Bool {
 /// only per meter has no single time to show, so it shows nothing.
 pub fn limit_detail(credential: Dynamic, now_ms: Int) -> String {
   case
-    limited(credential, now_ms),
+    accounts.limited(credential, now_ms),
     decode.run(credential, decode.at(["limitedUntil"], decode.int))
   {
     True, Ok(until) -> "limited until " <> local_time(until)
     _, _ -> ""
   }
-}
-
-/// Whether a stored credential map is inside a recorded rate limit at
-/// `now_ms`, by its legacy `limitedUntil` or any per-meter mark.
-fn limited(credential: Dynamic, now_ms: Int) -> Bool {
-  accounts.limited(credential, now_ms)
 }
 
 /// A limit's end as /login shows it: `HH:MM` today, else with the date.

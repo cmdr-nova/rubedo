@@ -19,13 +19,14 @@
 //// the check load-sensitive. The queues are ETS rows, so a private bus shows
 //// them exactly, step by step, in process.
 
-import albedo/observation/bus_queues.{type Bus, type Subscription}
+import albedo/platform/bus/bus_queues.{type Bus, type Subscription}
+import albedo/records/storage/transcript/transcript_text
+import albedo/runtime/services/core_store
 import albedo/session/registry
-import albedo/session/session_collection
-import albedo/storage/core_store
-import albedo/support/poll
+import albedo/session/registry/session_collection
 import albedo/support/store_fixture
 import albedo_property
+import albedo_property/poll
 import albedo_sdk/store
 import albedo_sqlite
 import gleam/dict.{type Dict}
@@ -100,6 +101,7 @@ pub fn a_stale_refresh_keeps_new_members_until_a_fresh_refresh_test() -> Nil {
 pub fn membership_keeps_a_session_that_moves_above_a_page_cursor_test() -> Nil {
   let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(_) = registry.initialise_core(ledger)
+  let assert Ok(_) = transcript_text.install(ledger)
   let assert Ok(Nil) =
     store.query(ledger, fn(db) {
       albedo_sqlite.exec(
@@ -118,6 +120,7 @@ pub fn membership_keeps_a_session_that_moves_above_a_page_cursor_test() -> Nil {
     session_collection.Filter(
       parent: None,
       family: None,
+      started_by: None,
       workspace: Some("/membership"),
       search: None,
       archived: None,

@@ -1,9 +1,9 @@
 //// Native session facts needed by a component runtime's composition capture.
 
-import albedo/session/family as core_family
+import albedo/records/storage/sessions/family as core_family
 import albedo_sdk/session_info
 
-import albedo/history/conversation
+import albedo/records/history/conversation
 import albedo/runtime
 import albedo_model as types
 import gleam/option.{None}
@@ -28,6 +28,7 @@ pub fn create(host: runtime.Runtime, id: String, workspace: String) -> Nil {
         "model",
         types.Responses,
         session_info.Idle,
+        None,
         None,
         None,
         False,

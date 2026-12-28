@@ -9,7 +9,7 @@ and pagination.
 
 `SessionSummary` and `Session` in [OpenAPI](openapi.yaml) define the
 representations.
-[`http_session_resource.gleam`](../apps/albedo/src/albedo/http/http_session_resource.gleam)
+[`http_session_resource.gleam`](../apps/albedo/src/albedo/http/sessions/http_session_resource.gleam)
 projects session reads. [Session ownership](../robot-docs/sessions.md) describes
 the actor behind them.
 
@@ -56,18 +56,24 @@ projections.
 ## Collection reads
 
 `GET /sessions` accepts `sort=activity|frequent`, and optional `parent_id`,
-`family_id`, `workspace`, `search`, `archived`, `acp`, `worktree`, `pinned`,
-`children`, `empty`, and `needs_reload` filters:
+`family_id`, `started_by`, `workspace`, `search`, `archived`, `acp`, `worktree`,
+`pinned`, `children`, `empty`, and `needs_reload` filters:
 
 - `worktree=true` keeps only managed worktree sessions, while `worktree=false`
   excludes them, including sessions in
   [removed worktrees](../robot-docs/worktrees.md#filter-sessions-by-worktree).
-- `parent_id` and `family_id` are mutually exclusive. `family_id` selects the
-  containing root and all descendants.
+- `parent_id`, `family_id`, and `started_by` are mutually exclusive. `family_id`
+  selects the containing root and all descendants. `started_by` selects the
+  sessions one session started: its direct children, and the root peers recorded
+  as started by it.
 - `children=true` keeps only sessions with a parent, while `children=false`
   keeps only roots; without it both are listed.
 - `search` matches display names, ID prefixes, and the last segment of the
-  working directory so callers can find a session by its folder name.
+  working directory. At three Unicode scalars or more it also looks for the
+  literal text in each transcript row, ignoring case. For example,
+  `duplicated reads` finds that phrase but not `reads were duplicated`. A
+  transcript-only match includes `search_match`, an excerpt from the newest
+  matching row. Each session appears once, in the requested sort order.
 - `sort` defaults to `activity`. `frequent` sorts by opens, activity, and ID,
   while pinned state remains available for client grouping.
 
@@ -224,10 +230,10 @@ For example, a session selection patch clears one override and disables a skill:
 }
 ```
 
-Model selection does not implicitly change the default for new sessions. The
-TUI's model picker saves profile defaults only through `Ctrl+S` and its
-confirmation, leaving the starting profile unchanged. A later default or cap
-failure leaves a confirmed session model change visible.
+This request does not change the default for new sessions. The terminal and web
+clients follow a model change with a `PATCH /settings/providers` that saves the
+model on its profile and sets `default_profile`. If that second request fails,
+the session keeps its confirmed model change.
 
 ### Workspace moves
 
@@ -294,8 +300,8 @@ field is part of the input's immutable intent. Repeating an identical request
 returns its retained decision, and the input edit endpoint does not accept the
 field.
 
-[`operations.gleam`](../apps/albedo/src/albedo/storage/operations.gleam) owns
-durable admission, delivery, retention, and cancellation.
+[`operations.gleam`](../apps/albedo/src/albedo/records/storage/operations.gleam)
+owns durable admission, delivery, retention, and cancellation.
 
 `PUT /sessions/{session_id}/inputs/{input_id}` uses a client UUIDv7. The body
 follows the `InputRequest` union in [OpenAPI](openapi.yaml). Ordinary inputs can
@@ -332,19 +338,19 @@ A message can also carry generic `files`, each with a name and base64 data. A
 message with only files needs no text. Files require a local workspace because
 the daemon saves them on its own host, so a remote workspace rejects them with
 `attachment_workspace_unsupported` while keeping images working.
-[`uploads.check`](../apps/albedo/src/albedo/attachments/uploads.gleam) checks
-the workspace, each name, decoding, and the decoded total before preparation
-saves any paste or file.
+[`uploads.check`](../apps/albedo/src/albedo/records/attachments/uploads.gleam)
+checks the workspace, each name, decoding, and the decoded total before
+preparation saves any paste or file.
 
-[`uploads.expand`](../apps/albedo/src/albedo/attachments/uploads.gleam) saves
-each file under `$ALBEDO_HOME/pastes/<session>/`. The saved name combines the
-input ID and a content hash, with a short alphanumeric extension retained when
-present, and never uses the uploaded filename as a path component. The model's
-text gains a system note with each quoted filename and saved path, while history
-keeps the text as sent. The user entry's `files` lists each file's name and
-decoded size in upload order, without the path or bytes, and entries recorded
-without files omit the field. Do not infer attachments from text that looks like
-a file label.
+[`uploads.expand`](../apps/albedo/src/albedo/records/attachments/uploads.gleam)
+saves each file under `$ALBEDO_HOME/pastes/<session>/`. The saved name combines
+the input ID and a content hash, with a short alphanumeric extension retained
+when present, and never uses the uploaded filename as a path component. The
+model's text gains a system note with each quoted filename and saved path, while
+history keeps the text as sent. The user entry's `files` lists each file's name
+and decoded size in upload order, without the path or bytes, and entries
+recorded without files omit the field. Do not infer attachments from text that
+looks like a file label.
 
 Checking before writing is not a transaction, because saves happen during
 preparation before admission. The session actor checks the workspace again when
@@ -480,9 +486,9 @@ the wait.
 
 ## Human shell commands
 
-[`http_shell_commands.gleam`](../apps/albedo/src/albedo/http/http_shell_commands.gleam)
+[`http_shell_commands.gleam`](../apps/albedo/src/albedo/http/sessions/http_shell_commands.gleam)
 adapts the
-[shell-command owner](../apps/albedo/src/albedo/commands/shell_commands.gleam).
+[shell-command owner](../apps/albedo/src/albedo/records/commands/shell_commands.gleam).
 
 The shell resource is separate from inputs and never starts a model turn.
 `PUT /sessions/{session_id}/shell-commands/{command_id}` accepts
@@ -524,9 +530,9 @@ binding pages retained output for that session.
 
 ## Side questions
 
-[`http_side_questions.gleam`](../apps/albedo/src/albedo/http/http_side_questions.gleam)
+[`http_side_questions.gleam`](../apps/albedo/src/albedo/http/sessions/http_side_questions.gleam)
 adapts the
-[side-question owner](../apps/albedo/src/albedo/session/side_question.gleam).
+[side-question owner](../apps/albedo/src/albedo/records/side_question.gleam).
 
 Capability `side_questions: 2` provides three operations, each using a client
 UUIDv7 identity and returning `{side_question}`:

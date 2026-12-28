@@ -2,11 +2,11 @@
 //// parity, and If-Match enforcement across create, list, patch, and delete.
 
 import albedo_ext_discord/extension
+import albedo_ext_discord/gateway/manager
 import albedo_ext_discord/generated/sql/ledger_sql
-import albedo_ext_discord/generated/sql/memory_sql
-import albedo_ext_discord/generated/sql/refs_sql
+import albedo_ext_discord/generated/sql/messages/memory_sql
+import albedo_ext_discord/generated/sql/messages/refs_sql
 import albedo_ext_discord/ledger
-import albedo_ext_discord/manager
 import albedo_ext_discord/service
 import albedo_ext_discord/table_fixture
 import albedo_sdk/command
@@ -80,8 +80,10 @@ fn test_daemon(ledger_store: store.Store) -> sdk_extension.Daemon {
     fn(_, _) { [] },
     fn(_) { no_efforts },
     fn(_) { fn(_, _) { None } },
+    fn(_) { True },
     fn() { [] },
     fn() { Ok([]) },
+    fn() { Error("unused") },
     fn(_, _, _) { Nil },
     fn(_, _) { Nil },
     fn(_) { None },
@@ -91,6 +93,7 @@ fn test_daemon(ledger_store: store.Store) -> sdk_extension.Daemon {
     test_jobs(),
     test_hosts(),
     worktree.no_origins(),
+    fn(_) { Error("no worktrees") },
     fn(_) { dict.new() },
     scoped,
   )
@@ -175,7 +178,7 @@ pub fn routes_dispatch_404_and_405_before_body_test() -> Nil {
   let assert Ok(ledger_store) =
     store.start(":memory:", initialise_db, dummy_tables())
   let daemon = test_daemon(ledger_store)
-  let routes = service.routes(manager.new(), daemon)
+  let routes = service.routes(manager.new())
 
   let not_found =
     http_api.dispatch(routes, daemon, ["unknown"], empty_request(http.Get))
@@ -199,7 +202,7 @@ pub fn bot_lifecycle_uses_etag_and_if_match_test() -> Nil {
   let assert Ok(ledger_store) =
     store.start(":memory:", initialise_db, dummy_tables())
   let daemon = test_daemon(ledger_store)
-  let routes = service.routes(manager.new(), daemon)
+  let routes = service.routes(manager.new())
 
   let created =
     http_api.dispatch(
@@ -421,7 +424,7 @@ pub fn bot_lifecycle_uses_etag_and_if_match_test() -> Nil {
 
 /// A bot made through the routes: its ID and first ETag.
 fn created_bot(
-  routes: List(http_api.Route(sdk_extension.Daemon)),
+  routes: http_api.Routes(sdk_extension.Daemon),
   daemon: sdk_extension.Daemon,
 ) -> #(String, String) {
   let created =
@@ -449,7 +452,7 @@ fn created_bot(
 }
 
 fn patch_bot(
-  routes: List(http_api.Route(sdk_extension.Daemon)),
+  routes: http_api.Routes(sdk_extension.Daemon),
   daemon: sdk_extension.Daemon,
   id: String,
   etag: String,
@@ -471,7 +474,7 @@ pub fn a_persons_switches_change_independently_test() -> Nil {
   let assert Ok(ledger_store) =
     store.start(":memory:", initialise_db, dummy_tables())
   let daemon = test_daemon(ledger_store)
-  let routes = service.routes(manager.new(), daemon)
+  let routes = service.routes(manager.new())
   let #(id, _) = created_bot(routes, daemon)
   let put = fn(body) {
     let reply =
@@ -541,7 +544,7 @@ pub fn a_token_change_is_a_new_revision_test() -> Nil {
   let assert Ok(ledger_store) =
     store.start(":memory:", initialise_db, dummy_tables())
   let daemon = test_daemon(ledger_store)
-  let routes = service.routes(manager.new(), daemon)
+  let routes = service.routes(manager.new())
   let #(id, etag) = created_bot(routes, daemon)
   let token = fn(token) { "{\"token\":\"" <> token <> "\"}" }
 
@@ -576,7 +579,7 @@ pub fn competing_writers_land_once_test() -> Nil {
   let assert Ok(ledger_store) =
     store.start(":memory:", initialise_db, dummy_tables())
   let daemon = test_daemon(ledger_store)
-  let routes = service.routes(manager.new(), daemon)
+  let routes = service.routes(manager.new())
   let #(id, etag) = created_bot(routes, daemon)
 
   let replies = process.new_subject()
@@ -617,7 +620,7 @@ pub fn a_gateway_transition_keeps_the_etag_test() -> Nil {
     store.start(":memory:", initialise_db, dummy_tables())
   let daemon = test_daemon(ledger_store)
   let gateway = manager.new()
-  let routes = service.routes(gateway, daemon)
+  let routes = service.routes(gateway)
   let #(id, etag) = created_bot(routes, daemon)
   let state = fn() {
     let fetched =

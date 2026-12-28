@@ -17,17 +17,17 @@
 //// a removed tool still called; or a huge query split into words whole,
 //// past the lookup deadline.
 
-import albedo_ext_mcp/bundle
-import albedo_ext_mcp/catalogue
+import albedo_ext_mcp/catalog/catalogue
 import albedo_ext_mcp/client
-import albedo_ext_mcp/connection
-import albedo_ext_mcp/endpoint
-import albedo_ext_mcp/poll
-import albedo_ext_mcp/preparation
-import albedo_ext_mcp/watcher
+import albedo_ext_mcp/host/bundle
+import albedo_ext_mcp/servers/connection
+import albedo_ext_mcp/servers/endpoint
+import albedo_ext_mcp/servers/preparation
+import albedo_ext_mcp/servers/watcher
 import albedo_ports
 import albedo_ports/subprocess
 import albedo_property
+import albedo_property/poll
 import albedo_sdk/extension
 import albedo_sdk/worker
 import gleam/bit_array
@@ -80,7 +80,7 @@ pub fn a_silent_connector_times_out_rather_than_being_unknown_test() -> Nil {
   let assert Ok(config) =
     json.parse("{\"type\":\"stdio\",\"command\":\"true\"}", decode.dynamic)
   let assert Ok(watching) = watcher.start(owner, [], 30_000)
-  let found = #([], catalogue.Summary("", [], [], []))
+  let found = #([], catalogue.Summary("", [], [], [], []))
   let assert Ok(link) =
     connection.start(
       "uber",
@@ -165,7 +165,7 @@ fn serving(
   let owner = extension.preparation_owner(process.self())
   let assert Ok(config) =
     json.parse("{\"type\":\"stdio\",\"command\":\"true\"}", decode.dynamic)
-  let found = #(operations, catalogue.Summary("", [], [], []))
+  let found = #(operations, catalogue.Summary("", [], [], [], []))
   let assert Ok(link) =
     connection.start(
       name,
@@ -434,7 +434,7 @@ fn refreshing(
   let assert Ok(config) =
     json.parse("{\"type\":\"stdio\",\"command\":\"true\"}", decode.dynamic)
   let server = endpoint.Endpoint("alpha", opened, 5000, config)
-  let summary = catalogue.Summary("", [], [], [])
+  let summary = catalogue.Summary("", [], [], [], [])
   let seams =
     endpoint.Seams(..endpoint.seams(), discover: fn(_) {
       Ok(#(refreshed, summary))
@@ -644,7 +644,7 @@ pub fn a_cancel_for_a_disconnected_server_dials_nothing_test() -> Nil {
   let owner = extension.preparation_owner(process.self())
   let assert Ok(watching) = watcher.start(owner, [], 30_000)
   // The confirming dial finds the server's one tool.
-  let found = #([], catalogue.Summary("", [], [], []))
+  let found = #([], catalogue.Summary("", [], [], [], []))
   let assert Ok(link) =
     connection.start(
       "fake",

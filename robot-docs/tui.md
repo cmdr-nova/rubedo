@@ -44,7 +44,11 @@ and input with the
 [conversation renderer](../cli/internal/terminalui/conversation.go), preserving
 terminal image sequences and transcript selection coordinates. The
 [agents screen](../cli/internal/tui/screens/agents/view.go) owns its tree,
-draft, and outstanding sends, drawing the graph into a
+draft, and outstanding sends. It opens on
+[a list](../cli/internal/tui/screens/agents/list.go) of all the session started,
+grouped as the [web overview](web.md#transcript-streaming-scrolling-and-queues)
+is, polling for the sessions outside its tree. `ctrl+t` swaps the list for the
+graph of the tree and its mail, drawn into a
 [viewport-sized buffer](../cli/internal/tui/screens/agents/canvas.go). Screens
 share [palette and controls](../cli/internal/terminalclient/chrome/theme.go) and
 the [picker search matcher](../cli/internal/terminalui/pickersearch/search.go).
@@ -74,6 +78,11 @@ handling.
   clears the destination and blocks creation until a session is selected.
 - **Agents graph.** Click a node to inspect it. Scroll over the graph to
   navigate, or scroll over the tail to read earlier output.
+- **Links.** Click a sign-in address or the last `/stats` card's handle to open
+  it in the browser. Mouse mode sends the click to the client, so the terminal
+  does not follow the OSC 8 link itself. A link opens only when the screen
+  offers that address (`Workspace.ownLink`), because a name from elsewhere can
+  hold a link of its own.
 - **Footer, shortcuts, and dialogs.** Click a footer shortcut to run it. Press
   F1 or click its hint to view shortcuts for the current screen or active
   dialog, where aliases for the same action share a row. Use Up and Down to
@@ -107,6 +116,29 @@ Closing the last local session or explicitly quitting clears it. Terminal loss
 or termination preserves the last report. An SSH attachment has no local resume
 command. Custom Albedo homes do not publish a command because the restored shell
 may use a different home.
+
+## Program status
+
+The TUI reports what the visible session is doing with
+[OSC 7501](https://www.superlogical.com/rex/docs/build/program-status), which
+Rex and Tern show on tabs and in notifications. `Workspace.ProgramStatus` in
+[`app.go`](../cli/internal/tui/app.go) builds the report and Bubble Tea sends it
+when it changes. Other terminals ignore it.
+
+- `working` while a turn runs. A background job alone does not count, since a
+  server left running would hide that the reply is done.
+- `blocked` while the session waits for an answer (`question`), a sign-in
+  (`auth`), or a terms or direnv approval (`permission`). Suggested sessions can
+  wait, so they do not count.
+- `done` when a reply finishes while the terminal is unfocused, until it is
+  focused again.
+- `error` after a failed turn, until the next one.
+- `idle` otherwise, including after an interrupt. Nothing is reported while the
+  client is still connecting.
+
+Session names can be private, so the report carries no text unless
+`ALBEDO_WINDOW_TITLE` is set. It then holds the open question or the session's
+name.
 
 ## Herdr panes
 
@@ -154,6 +186,18 @@ entries, including signoffs, while live commit events carry their own stamp and
 retire provisional output. If a turn cannot start, the reason appears above the
 transcript.
 
+The sessions this one started show as a row each where they were started, with
+the model, state and newest progress of each.
+[`stream.go`](../cli/internal/tui/stream.go) reads them from
+`GET /sessions?started_by=` and places them by creation time, so sessions an
+agent started and sessions a click started read the same. Click a row to open
+its session, or move to it with Alt+Up and Alt+Down and press Enter. A row whose
+place is in older history appears once that history loads. A row is always one
+line, so a change of state redraws it in place without laying out the
+transcript. Closing a session out does lay it out again, because
+[`List.Link`](../cli/internal/tui/chat/started/list.go) then ticks the links to
+it in replies and strikes through the list items that are done.
+
 A note made only of background job and cell completion lines folds to one
 summary row that opens to the full text.
 [`note.go`](../cli/internal/tui/chat/jobnote/note.go) reads those lines, and the
@@ -164,6 +208,15 @@ notice text in [`run.py`](../python/bindings/execution/albedo_plugins/run.py),
 [`remote.py`](../python/bindings/execution/albedo_plugins/remote.py), or the
 kernel's cell announcement changes. A line neither client can read leaves its
 note unfolded.
+
+Mail from a child of this session folds to `received mail from <name>`, and a
+click opens the letter. Letters from other agents, webhooks and outside channels
+stay open. `fromSubagent` in
+[`render.go`](../cli/internal/tui/chat/transcript/render.go) recognizes a child
+by the letter's `answer` flag or by its place in the started sessions above. The
+web client folds the same letters by `agentBubbleRole` in
+[`mailRole.ts`](../web/src/lib/chat/mailRole.ts), which also covers the
+children's own children.
 
 [`composer.go`](../cli/internal/tui/composer.go) parses shell input, submits
 commands through the daemon client, and updates their output in chat. Only one
@@ -177,11 +230,13 @@ the model.
 Chat headers and the model picker show model IDs by default. When the
 [terminal preferences](#terminal-preferences) ask for display names, they show
 the catalog's display names instead while keeping the session's API ID
-unchanged. The chat loads names through the
-[session-bound model catalog](../cli/internal/daemon/settings.go) when it opens
-or when its model or provider changes. Late replies must match the chat
+unchanged. An ID shows only its last path segment (`accounts/x/routers/y` reads
+`y`), unless another model of the same provider list shares that segment: the
+model list then keeps the full ID for those rows. The chat loads names through
+the [session-bound model catalog](../cli/internal/daemon/settings.go) when it
+opens or when its model or provider changes. Late replies must match the chat
 generation, session, provider, and model before changing the displayed name, and
-missing names or failed reads fall back to the ID.
+missing names or failed reads fall back to the short ID.
 
 The same catalog read retains model and profile reasoning defaults so inherited
 chat headers show the effective level. Unknown levels display
@@ -193,19 +248,22 @@ separates the effective reasoning level from its source in the details pane.
 Left and Right choose a level, with the actual default annotated. Ctrl+X resets
 the staged choice to the profile or model default. When the profile has an
 override, Ctrl+T switches the staged choice between the profile and model
-default. Enter applies the choice only to this session, and Escape cancels it.
-Ctrl+S separately asks to apply and save the selected model and reasoning for
-the named profile. Confirming the prompt updates that profile without changing
-the starting profile.
+default. Enter switches this session and has
+[new sessions start on the same model](models.md#reasoning-defaults), which a
+notice reports when it changes the default. The staged reasoning stays with this
+session, and Escape cancels. Ctrl+S does the same and, after a confirmation,
+saves the reasoning on the profile.
 
 The [chat selector](../cli/internal/tui/composer.go), opened with `/effort`,
 uses a vertical list. The actual default level is annotated instead of appearing
 as a separate row. Up and Down preview levels, Ctrl+X resets to default, and
 Ctrl+T switches the default source when a profile override exists. Previewing
 does not save the choice. Enter applies it and Escape restores the composer. The
-list keeps the highlight visible in short terminals.
-[Models](models.md#reasoning-defaults) owns the saved choice and provider
-resolution contract.
+list keeps the highlight visible in short terminals. While a turn runs, a choice
+of effort or tier is [queued](models.md#changes-during-a-turn): the chat header
+shows it after an arrow (`gpt-5:low → high`) until it applies, and the selector
+opens on it. [Models](models.md#reasoning-defaults) owns the saved choice and
+provider resolution contract.
 
 ## Settings
 
@@ -255,24 +313,34 @@ through `PATCH /settings/ui`; each row and the detail pane say what `stream`,
 `live_output` under the session's configuration validator, `default` sending
 null, and the menu names each choice's effect and the mode `default` follows.
 
+`/tier` opens a [chat selector](../cli/internal/tui/composer.go) like
+`/effort`'s: `default` (annotated with the provider default) followed by the
+tiers the session's provider extension offers for the model, starting on the
+session's own tier. Up and Down preview, Enter applies the choice to this
+session, and Escape restores the composer. `/tier <id>` chooses one directly,
+and `default` follows the provider default again. The chat header shows a chosen
+tier between the model and its reasoning level.
+
 `model names` picks `ids` (the default), `lowercase`, or `names`. `/config`
 shows each choice as an example of how it formats one model, while `tui.json`
 stores the choice by name. With `ids`, model rows, the chat header, and
-reasoning levels show the raw model ID and level joined by a colon, such as
-`gpt-5:xhigh`. With `names`, they show the catalog's display names, such as
-`GPT-5 · Extra high`, and with `lowercase`, they show the same names in
-lowercase. Only `ids` joins the model and its level with a colon.
+reasoning levels show the model ID (shortened as above) and level joined by a
+colon, such as `gpt-5:xhigh`. With `names`, they show the catalog's display
+names, such as `GPT-5 · Extra high`, and with `lowercase`, they show the same
+names in lowercase. Only `ids` joins the model and its level with a colon.
 
 Non-name words such as Default, Previous setting, and Provider default match the
 case of the surrounding names and are capitalized only under `names`. The model
 picker's search still matches both the name and the ID, and its details show
-whichever name the row leaves out.
+whichever name the row leaves out, including the full ID when the row shows a
+short one.
 
 `sessionFilter` holds the tokens the start screen lists under
-(`-is:children -is:empty` unless changed), shown in `/config` as **session
-filter**. The saved filter applies while the search box is empty, and while the
-saved filter alone leaves worktrees, children, or empty sessions out, pinned
-sessions it would drop are listed too.
+(`-is:children -is:empty` unless changed, and the old `-is:worktree` and
+`-is:worktree -is:empty` defaults read as the new one), shown in `/config` as
+**session filter**. The saved filter applies while the search box is empty, and
+while the saved filter alone leaves worktrees, children, or empty sessions out,
+pinned sessions it would drop are listed too.
 
 Typing search text or `is:children` ignores the saved defaults and filters only
 under the tokens in the box, so a saved browse exclusion never hides a search
@@ -280,7 +348,23 @@ result. A token typed in the search (`is:worktree`, `is:pinned`, `is:archived`,
 `is:children`, or `is:empty`, with an optional leading `-`) replaces the saved
 one for its field and is excluded from the words matched.
 
-When the query changes, the screen fetches a fresh list from the daemon through
+Each key matches the listed rows at once. Search text of 3 to 256 characters
+also searches transcripts: after a 250 ms pause in typing,
+[`SearchSessions`](../cli/internal/daemon/sessions.go) asks the daemon for one
+page of sessions under the same filter, or among archived sessions in the
+archive. The rows it finds join the local matches in the list's own order. A row
+found by its transcript shows the matching text over its model and folder
+columns, and its preview shows more of it above the conversation. The client
+strips control characters and escapes from that text.
+
+Moving to the last row reads the next page. A failed read leaves the rows in
+place and shows the error in the footer, and another key on the last row tries
+again. Changing the text or filter cancels the read in progress. Until the new
+search answers, rows whose excerpt contains the new text stay listed. The
+[search state](../cli/internal/tui/screens/pickers/sessions/session_search.go)
+belongs to the picker, so an answer that arrives on another screen is kept.
+
+When the filter changes, the screen fetches a fresh list from the daemon through
 [`ListSessionsUnder`](../cli/internal/daemon/sessions.go) and shows the active
 tokens as chips below the search box. Whitespace after a complete token promotes
 it to a chip, including Unicode spaces in pasted text. Press `ctrl+t` to open a
@@ -299,17 +383,20 @@ ends with a row that adds an account, and a service with two or more accounts
 numbers them and shows its rotation mode on the section rule.
 
 With no accounts, keys, or setups, the screen shows first-run choices from the
-daemon's model sign-ins followed by **Antigravity**, **API key or endpoint**,
-**Other ACP agent** and **MCP servers**. In `/accounts`, **tool sign-ins** opens
-service accounts when a service is available.
+daemon's model sign-ins followed by **API key or endpoint**, the agents Albedo
+knows (**Antigravity** and **omp**), **Other ACP agent** and **MCP servers**. In
+`/accounts`, **tool sign-ins** opens service accounts when a service is
+available.
 
 **ACP agents** lists each setup an [external agent](acp-client.md) runs, with
 the Gemini mark (`✦`) for Antigravity, its model and its command. Enter edits
-how it starts and ctrl+x removes it. The section ends with **add Antigravity**
-while none is saved, and **add another ACP agent**. With no agent setup,
-**Antigravity** and **Other ACP agent** wait under **sign in to more**. Both are
-`customProviders` rows with an `Agent` (`add-agy` starts from `agy acp`), so
-they ask for a name and then open
+how it starts and ctrl+x removes it. The section ends with an add row for each
+known agent no setup runs yet, and **add another ACP agent**. With no agent
+setup, the known agents and **Other ACP agent** wait under **sign in to more**.
+Each is a `customProviders` row with an `Agent`, whose command and `Flavor` the
+form starts from. `knownAgents` is the rows that name a flavor, and the form's
+**agent** choice, the lists and the labels all read it. These rows ask for a
+name and then open
 [`agentForm`](../cli/internal/tui/screens/settings/accounts/login_provider.go)
 (`StepAgent`) instead of an endpoint and a key. The form holds the command, the
 kind of agent, the environment and the fallback of the profile's
@@ -485,6 +572,13 @@ nonempty catalog opens a searchable picker with `No persona` first, while empty
 or unavailable-extension catalogs keep ordinary creation. Pending discovery
 clears old choices, and generations fence late catalog replies and queued
 choices. A failed read returns to the session list with a visible error.
+
+The picker then stays up with `Creating the session…` until the session opens.
+Refreshing the list, recorded opens and preference saves do not affect that.
+When the outcome is uncertain, the picker says it is checking and asks again
+every 15 seconds. A refusal returns to the screen `new session` was chosen on
+and shows the reason there. Escape returns there at once, and a session created
+anyway joins the list without opening.
 
 In an idle chat, `/persona` opens the same picker for the current session. The
 selection is conditional on the configuration ETag captured when the picker

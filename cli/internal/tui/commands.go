@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
 	"albedo/cli/internal/platform/config"
 	"albedo/cli/internal/terminalclient/chrome"
 	"albedo/cli/internal/tui/screens/inspect/page"
@@ -47,6 +48,9 @@ func (m *Workspace) handleModelChangedMsg(msg modelChangedMsg) tea.Cmd {
 	}
 	if msg.Selection != nil {
 		m.applyModelSelection(msg.Selection)
+		if saved := msg.Selection.Profiles; saved != nil && startingModel(*saved) != msg.StartedOn {
+			m.AddNotice("new sessions now start on " + startingModel(*saved))
+		}
 	}
 	if msg.Err != nil {
 		message := chrome.OperationError(msg.Err, "Model settings error: ", "Model settings may have changed. Check them before trying again.")
@@ -68,30 +72,19 @@ func (m *Workspace) handleModelChangedMsg(msg modelChangedMsg) tea.Cmd {
 
 func (m *Workspace) applyModelSelection(selected *daemon.ModelSelection) {
 	m.ActiveSession.Model, m.ActiveSession.CyberAccess = selected.Model, selected.CyberAccess
-	m.ActiveSession.Effort, m.ActiveSession.Provider = selected.Effort, selected.Provider
+	m.ActiveSession.Effort, m.ActiveSession.Tier, m.ActiveSession.Provider = selected.Effort, selected.Tier, selected.Provider
 	m.Chat.applyModelSelection(selected)
 	m.ActiveSession.Protocol = selected.Protocol
 	m.ActiveSession.ETag = selected.ETag
 	m.updateSession(*m.ActiveSession)
-	if selected.DefaultETag != "" {
-		m.Profiles.ETag = selected.DefaultETag
-		profile := m.Profiles.Providers[selected.Provider]
-		profile.Model = selected.Model
-		if selected.Effort != "inherit" {
-			profile.Effort = nil
-			if selected.Effort != "" {
-				profile.Effort = new(selected.Effort)
-			}
-		}
-		if m.Profiles.Providers != nil {
-			m.Profiles.Providers[selected.Provider] = profile
-		}
-	}
 	m.ModelPicker.SettleSelection("")
 	if m.State == AppStateModelPicker {
 		m.State = AppStateChat
 	}
 	m.ClearNotices()
+	if selected.Profiles != nil {
+		m.Profiles = *selected.Profiles
+	}
 }
 
 func (m *Workspace) handleCommandExecutedMsg(msg commandExecutedMsg) tea.Cmd {
@@ -101,11 +94,14 @@ func (m *Workspace) handleCommandExecutedMsg(msg commandExecutedMsg) tea.Cmd {
 	m.recordModelsETag(msg.ModelsETag)
 	m.ClearNotices()
 	if msg.Err != nil {
-		m.AddError(chrome.OperationError(msg.Err, "Command error: ", msg.Name+" may have run. Check its result before running it again."))
-		return m.refusedConfigurationCmd(msg.Err)
+		return m.handleCommandError(msg)
 	}
 	if msg.Name == "/effort" && !msg.EffortChanged && m.State == AppStateChat {
 		m.Chat.openCommandEffort(msg, m.Profiles)
+		return nil
+	}
+	if msg.Name == "/tier" && !msg.TierChanged && m.State == AppStateChat && msg.TierResult != nil && len(msg.TierResult.Available) > 0 {
+		m.Chat.openCommandTier(msg.TierResult)
 		return nil
 	}
 	if msg.Page != nil && m.State == AppStateChat && m.ActiveSession != nil {
@@ -114,6 +110,11 @@ func (m *Workspace) handleCommandExecutedMsg(msg commandExecutedMsg) tea.Cmd {
 	m.AddNotice(msg.Message)
 	m.applyCommandSessionUpdates(msg)
 	return nil
+}
+
+func (m *Workspace) handleCommandError(msg commandExecutedMsg) tea.Cmd {
+	m.AddError(chrome.OperationError(msg.Err, "Command error: ", msg.Name+" may have run. Check its result before running it again."))
+	return m.refusedConfigurationCmd(msg.Err)
 }
 
 func (m *Workspace) matchesCommandResult(msg commandExecutedMsg) bool {
@@ -146,12 +147,19 @@ func (m *Workspace) applyCommandSessionUpdates(msg commandExecutedMsg) {
 	}
 	m.Chat.applyCommandSessionChanges(msg, m.ActiveSession.Model)
 	if msg.EffortChanged {
-		m.ActiveSession.Effort = msg.Effort
+		m.ActiveSession.Effort, m.ActiveSession.Pending = msg.Effort, msg.Pending
 		m.ActiveSession.ETag = msg.ETag
 		m.updateSession(*m.ActiveSession)
 	}
 	if msg.WindowChanged {
 		m.ActiveSession.ContextWindow = msg.ContextWindow
+		if msg.ETag != "" {
+			m.ActiveSession.ETag = msg.ETag
+		}
+		m.updateSession(*m.ActiveSession)
+	}
+	if msg.TierChanged {
+		m.ActiveSession.Tier, m.ActiveSession.Pending = msg.Tier, msg.Pending
 		if msg.ETag != "" {
 			m.ActiveSession.ETag = msg.ETag
 		}
@@ -227,38 +235,44 @@ func (m *Workspace) saveCapsCmd(msg modelpicker.CapsMsg) tea.Cmd {
 	}
 }
 
-func (m *Workspace) changeModelCmd(model, provider, effort string, gen int) tea.Cmd {
-	return m.changeModelAccessCmd(model, provider, effort, nil, false, gen)
+// startingModel is the profile and model new sessions start on.
+func startingModel(profiles config.Profiles) string {
+	return profiles.Active + "/" + profiles.Providers[profiles.Active].Model
 }
 
-func (m *Workspace) changeModelAccessCmd(model, provider, effort string, access *string, makeDefault bool, gen int) tea.Cmd {
+// changeModelCmd switches the session and has new sessions start on the same
+// model. An empty provider is read from the model ID.
+func (m *Workspace) changeModelCmd(change daemon.ModelChangeRequest, gen int) tea.Cmd {
 	conn, hasSession := m.Conn, m.ActiveSession != nil
-	var sessionID, currentProvider, etag string
+	var sessionID, currentProvider string
 	if hasSession {
-		sessionID, currentProvider, etag = m.ActiveSession.ID, m.ActiveSession.Provider, m.ActiveSession.ETag
+		sessionID, currentProvider, change.ETag = m.ActiveSession.ID, m.ActiveSession.Provider, m.ActiveSession.ETag
 	}
-	providersETag := m.Profiles.ETag
+	change.DefaultETag = m.Profiles.ETag
+	// Read now: the daemon announces the saved default, and that refresh can
+	// arrive before the answer to this change.
+	startedOn := startingModel(m.Profiles)
 	profiles := maps.Clone(m.Profiles.Providers)
 	return func() tea.Msg {
 		if conn == nil || !hasSession {
 			return modelChangedMsg{Err: errors.New("no active session or connection"), SessionID: sessionID, Gen: gen}
 		}
 
-		if provider == "" {
-			resolved, selected, resolveErr := daemon.ResolveSessionModel(config.Profiles{Active: currentProvider, Providers: profiles}, model)
+		if change.Provider == "" {
+			resolved, selected, resolveErr := daemon.ResolveSessionModel(config.Profiles{Active: currentProvider, Providers: profiles}, change.Model)
 			if resolveErr != nil {
 				return modelChangedMsg{Err: resolveErr, SessionID: sessionID, Gen: gen}
 			}
-			provider, model = resolved, selected
+			change.Provider, change.Model = resolved, selected
 		}
-		selection, err := daemon.ChangeModel(context.Background(), conn, sessionID, daemon.ModelChangeRequest{Model: model, Provider: provider, Effort: effort, ETag: etag, DefaultETag: providersETag, MakeDefault: makeDefault, CyberAccess: access})
+		selection, err := daemon.ChangeModel(context.Background(), conn, sessionID, change)
 		if selection.Model == "" {
 			return modelChangedMsg{Err: err, SessionID: sessionID, Gen: gen}
 		}
 		if profile, ok := profiles[selection.Provider]; ok {
 			selection.Protocol = profile.Protocol
 		}
-		return modelChangedMsg{Selection: &selection, SessionID: sessionID, Gen: gen, Err: err}
+		return modelChangedMsg{Selection: &selection, StartedOn: startedOn, SessionID: sessionID, Gen: gen, Err: err}
 	}
 }
 
@@ -307,6 +321,15 @@ func invokeSessionCommand(
 			effort, err = daemon.SelectEffort(ctx, conn, snapshot, args)
 		}
 		res.Effort = &effort
+	case "/tier":
+		var tier daemon.TierResult
+		if args == "" {
+			tier, err = daemon.ReadTier(ctx, conn, snapshot)
+		} else {
+			tier, err = daemon.SelectTier(ctx, conn, snapshot, args)
+		}
+		res.Tier = &tier
+		res.Message = tier.Message
 	case "/compact-at":
 		var compactAt daemon.CompactAtResult
 		if strings.TrimSpace(args) == "" {
@@ -339,13 +362,13 @@ func invokeSessionCommand(
 			break
 		}
 		var reloaded daemon.SessionReloadResult
-		reloaded, err = daemon.ReloadSession(ctx, conn, sessionID, daemon.ReloadRequest{Target: target})
+		reloaded, err = daemon.ReloadSession(ctx, conn, sessionID, daemon.ReloadRequest{Target: &target})
 		res.Message = reloaded.Message()
 	case "/kernel":
 		res.Message, err = executeKernelCommand(ctx, conn, sessionID, args)
 	case "/compact":
 		var compacted daemon.CompactionResult
-		compacted, err = daemon.CompactSession(ctx, conn, sessionID, strings.TrimSpace(args))
+		compacted, err = daemon.CompactSession(ctx, conn, sessionID, strings.TrimSpace(args), "")
 		res.Message = compacted.Message()
 	default:
 		res, err = executeCatalogCommand(ctx, conn, snapshot, catalog, name, args)
@@ -379,7 +402,7 @@ func executeRaiseCapCommand(
 			break
 		}
 	}
-	acknowledgedModelsETag, err := daemon.SetModelContextCap(ctx, conn, daemon.ModelContextCapRequest{Model: listed, ETag: modelsETag, Enabled: enabled})
+	acknowledgedModelsETag, err := daemon.SetModelCaps(ctx, conn, daemon.ModelCapsRequest{Model: listed, ETag: modelsETag, Raise: &enabled})
 	return daemon.CommandResult{Message: "Context cap preference saved."}, acknowledgedModelsETag, err
 }
 
@@ -424,45 +447,63 @@ func executeCatalogCommand(
 
 func buildCommandExecutedMsg(name, args, sessionID string, gen int, res daemon.CommandResult, acknowledgedModelsETag string) commandExecutedMsg {
 	msg := name + " done"
-	var newEffort string
-	if res.Effort != nil {
+	var newEffort, newTier string
+	var pending *daemon.PendingSwitch
+	switch {
+	case res.Effort != nil:
 		if args == "" {
 			return commandExecutedMsg{Name: name, Available: res.Effort.Available, DefaultEffort: res.Effort.DefaultEffort, DefaultEffortSource: res.Effort.DefaultEffortSource, SessionID: sessionID, Gen: gen}
 		}
-		newEffort = res.Effort.Effort
+		newEffort, pending = res.Effort.Effort, res.Effort.Pending
 		if res.Effort.Message != "" {
 			msg = res.Effort.Message
 		}
-	} else if res.Message != "" {
+	case res.Tier != nil:
+		if args == "" {
+			return commandExecutedMsg{Name: name, TierResult: res.Tier, SessionID: sessionID, Gen: gen}
+		}
+		newTier, pending = res.Tier.Session, res.Tier.Pending
+		if res.Tier.Message != "" {
+			msg = res.Tier.Message
+		}
+	case res.Message != "":
 		msg = res.Message
 	}
 	var contextWindow *int64
 	if res.CompactAt != nil {
 		contextWindow = res.CompactAt.ContextWindow
 	}
-	var etag string
-	switch {
-	case res.Effort != nil:
-		etag = res.Effort.ETag
-	case res.CompactAt != nil:
-		etag = res.CompactAt.ETag
-	case res.LiveOutput != nil:
-		etag = res.LiveOutput.ETag
-	}
 	return commandExecutedMsg{
 		Name:          name,
 		Message:       msg,
 		Page:          res.Page,
 		Effort:        newEffort,
+		Pending:       pending,
 		ContextWindow: contextWindow,
 		ModelsETag:    acknowledgedModelsETag,
-		ETag:          etag,
+		ETag:          commandResultETag(res),
 		EffortChanged: res.Effort != nil,
+		Tier:          newTier,
+		TierChanged:   res.Tier != nil && strings.TrimSpace(args) != "",
 		WindowChanged: res.CompactAt != nil && strings.TrimSpace(args) != "",
 		LiveOutputSet: res.LiveOutput != nil && strings.TrimSpace(args) != "",
 		SessionID:     sessionID,
 		Gen:           gen,
 	}
+}
+
+func commandResultETag(res daemon.CommandResult) string {
+	switch {
+	case res.Effort != nil:
+		return res.Effort.ETag
+	case res.CompactAt != nil:
+		return res.CompactAt.ETag
+	case res.LiveOutput != nil:
+		return res.LiveOutput.ETag
+	case res.Tier != nil:
+		return res.Tier.ETag
+	}
+	return ""
 }
 
 func profilesForSession(profiles config.Profiles, session daemon.Session) config.Settings {
@@ -497,7 +538,7 @@ func (m *Workspace) handleBuiltInCommand(msg ChatExecuteCommandMsg) (tea.Cmd, bo
 	case "/model":
 		if msg.Args != "" {
 			m.ModelGen++
-			return m.changeModelCmd(msg.Args, "", "", m.ModelGen), true
+			return m.changeModelCmd(daemon.ModelChangeRequest{Model: msg.Args}, m.ModelGen), true
 		}
 		return m.openModelPicker(), true
 	case "/work", "/paperclips":
@@ -717,7 +758,7 @@ func (m *Workspace) handleUISaved(msg uiSavedMsg) tea.Cmd {
 	// One save runs at a time, so this answer always ends it.
 	m.UISaving = false
 	m.SessionPicker.FinishPreferenceSave(nil)
-	if msg.Session == "" && msg.Gen != m.SettingsGen {
+	if msg.Session == "" && msg.SettingsGen != m.SettingsGen {
 		// The settings read an invalidation asked for waited on this save.
 		return m.loadSettingsCmd(m.SettingsGen)
 	}
@@ -736,8 +777,7 @@ func (m *Workspace) handleUISaved(msg uiSavedMsg) tea.Cmd {
 		return nil
 	}
 	// The listing in flight predates the save and would undo it.
-	m.SessionGen++
-	return m.loadSessionsCmd(m.SessionGen)
+	return m.loadSessionsCmd()
 }
 
 func (m *Workspace) handleOpenRecorded(msg uiSavedMsg) tea.Cmd {
@@ -759,22 +799,29 @@ func (m *Workspace) handleSessionPreference(msg sessionlist.PreferenceMsg) tea.C
 	}
 	m.UISaving = true
 	m.SettingsGen++
-	m.SessionGen++
-	patch := daemon.UIPreferencesPatch{ETag: msg.ETag}
-	switch msg.Field {
-	case "pinned":
-		patch.Pinned = &msg.Value
-	case "archived":
-		patch.Archived = &msg.Value
+	m.ListingGen++
+	conn, gen := m.Conn, m.SettingsGen
+	change := protocol.SetPatch(msg.Value)
+	patch, action := protocol.PreferencePatch{Pinned: change}, "unpin"
+	switch {
+	case msg.Field == "archived" && msg.Value:
+		patch, action = protocol.PreferencePatch{Archived: change}, "archive"
+	case msg.Field == "archived":
+		patch, action = protocol.PreferencePatch{Archived: change}, "restore"
+	case msg.Value:
+		action = "pin"
 	}
-	return m.patchUICmd(msg.ID, patch, m.SettingsGen)
+	return func() tea.Msg {
+		prefs, err := daemon.PatchSessionUI(context.Background(), conn, msg.ID, msg.ETag, patch)
+		return uiSavedMsg{Prefs: prefs, SettingsGen: gen, Session: msg.ID, Action: action, Err: err}
+	}
 }
 
 // ApplyUI takes acknowledged shared preferences from the daemon.
 func (m *Workspace) ApplyUI(prefs daemon.UIPreferences) {
 	nameChanged := prefs.ETag != "" && m.UI.AssistantName != prefs.AssistantName
 	if len(prefs.SessionETags) != 0 || len(prefs.Opens) != 0 {
-		m.SessionGen++ // Earlier listings predate these acknowledged session facts.
+		m.ListingGen++ // Earlier listings predate these acknowledged session facts.
 	}
 	if prefs.ETag != "" {
 		if m.UI.AssistantName != prefs.AssistantName {
@@ -829,47 +876,11 @@ func (m *Workspace) loadSettingsCmd(gen int) tea.Cmd {
 	}
 }
 
-// sessionAction is what a session's patch does, for a failure to name.
-func sessionAction(patch daemon.UIPreferencesPatch) string {
-	switch {
-	case patch.Archived != nil && *patch.Archived:
-		return "archive"
-	case patch.Archived != nil:
-		return "restore"
-	case patch.Pinned != nil && *patch.Pinned:
-		return "pin"
-	case patch.Pinned != nil:
-		return "unpin"
-	}
-	return ""
-}
-
-func (m *Workspace) patchUICmd(session string, patch daemon.UIPreferencesPatch, gen int) tea.Cmd {
-	conn := m.Conn
-	if session == "" {
-		patch.ETag = m.UI.ETag
-	}
-	if patch.Thinking != nil {
-		patch.Thinking = new(*patch.Thinking)
-	}
-	if patch.Tools != nil {
-		patch.Tools = new(*patch.Tools)
-	}
-	if patch.Pinned != nil {
-		patch.Pinned = new(*patch.Pinned)
-	}
-	if patch.Archived != nil {
-		patch.Archived = new(*patch.Archived)
-	}
+func (m *Workspace) patchUICmd(patch protocol.UISettingsPatch, gen int) tea.Cmd {
+	conn, etag := m.Conn, m.UI.ETag
 	return func() tea.Msg {
-		var prefs daemon.UIPreferences
-		var err error
-		if session == "" {
-			prefs, err = daemon.PatchUI(context.Background(), conn, patch)
-		} else {
-			prefs, err = daemon.PatchSessionUI(context.Background(), conn, session, patch)
-		}
-		return uiSavedMsg{Prefs: prefs, Gen: gen, Session: session, Action: sessionAction(patch), Err: err}
+		prefs, err := daemon.PatchUI(context.Background(), conn, etag, patch)
+		return uiSavedMsg{Prefs: prefs, SettingsGen: gen, Err: err}
 	}
 }
 
@@ -903,7 +914,7 @@ func (m *Workspace) loadTermsCmd() tea.Cmd {
 	}
 	return func() tea.Msg {
 		listed, err := daemon.SignInList(context.Background(), conn)
-		return termsLoadedMsg{signIns: listed.Logins, err: err}
+		return termsLoadedMsg{signIns: listed.Providers, err: err}
 	}
 }
 
@@ -943,7 +954,7 @@ func (m *Workspace) termsFor(profile string) *daemon.Terms {
 	if !known || settings.HasKey {
 		return nil
 	}
-	i := slices.IndexFunc(m.signIns, func(s daemon.SignIn) bool { return s.Provider == settings.Extension })
+	i := slices.IndexFunc(m.signIns, func(s daemon.SignIn) bool { return s.ID == settings.Extension })
 	if i < 0 {
 		return nil
 	}

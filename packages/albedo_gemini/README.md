@@ -10,4 +10,17 @@ these modules handle encoding, streaming, and error translation:
 - [`albedo_gemini/refusal`](src/albedo_gemini/refusal.gleam) converts Google
   errors into typed model errors.
 
+## Generate the wire codecs
+
+Edit [gemini.openapi.yaml](gemini.openapi.yaml) and run
+[`generate.sh`](generate.sh) (or `scripts/codegen.sh --gleam`) from the
+repository root in `nix develop`. Generated sources under
+`src/albedo_gemini/generated` are gitignored and built on demand.
+
+The schema preserves request field order. `CountFields` gives routes the ordered
+prompt fields for their own count wrappers. Replay keeps portable text and
+calls, with a placeholder signature on each call. The reducer reads simple text
+frames directly and uses the generated decoders for other frames. It checks
+errors first and validates every candidate before publishing the first.
+
 See [the workspace packages reference](../../robot-docs/workspace-packages.md).

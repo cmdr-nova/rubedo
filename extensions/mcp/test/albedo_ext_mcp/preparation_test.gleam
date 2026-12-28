@@ -7,9 +7,9 @@
 //// server fails to launch or connect, the Agent SHOULD continue without that
 //// server and tell the user".
 
-import albedo_ext_mcp/catalogue
-import albedo_ext_mcp/endpoint
-import albedo_ext_mcp/preparation
+import albedo_ext_mcp/catalog/catalogue
+import albedo_ext_mcp/servers/endpoint
+import albedo_ext_mcp/servers/preparation
 import albedo_sdk/mcp_check
 import gleam/dynamic
 import gleam/erlang/process
@@ -62,7 +62,7 @@ fn editor_overlay(
   names: List(String),
   outcomes: fn(String) -> Result(Nil, preparation.Failure),
 ) -> Result(#(List(String), List(preparation.Offline)), String) {
-  let empty = #([], catalogue.Summary("", [], [], []))
+  let empty = #([], catalogue.Summary("", [], [], [], []))
   let candidates =
     list.map(names, fn(name) { #(name, dynamic.nil(), dynamic.nil()) })
   preparation.overlay(

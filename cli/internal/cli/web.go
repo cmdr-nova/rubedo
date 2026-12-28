@@ -229,7 +229,7 @@ func runPublishedWebGateway(cmd *cobra.Command, deps Dependencies, listener net.
 	// CLI cannot signal it through a PID-bound handle (stopGateway).
 	ctx, shutdown := context.WithCancel(cmd.Context())
 	defer shutdown()
-	manifest.Secret = server.BindIdentity(manifest.PID, shutdown)
+	manifest.Secret = server.BindIdentity(manifest.PID, manifest.Origin, shutdown)
 	cleanupManifest, err := publishWebManifest(manifest)
 	if err != nil {
 		return err
@@ -284,11 +284,13 @@ func buildWebManifest(options webui.Options, names, addresses []string, bind str
 	case serve:
 		mode = webui.LaunchDetached
 	}
-	return webui.Manifest{
+	manifest := webui.Manifest{
 		Options: options, Names: names, Addresses: addresses, PID: os.Getpid(),
 		URL: webui.HTTPOrigin(host, options.Port).String(), NoAuth: noAuth, Build: webui.RunningBuild(),
 		Listen: bind, Secret: secret, Mode: mode, WebDist: absolutePath(dist),
 	}
+	manifest.Origin = manifest.LinkOrigin()
+	return manifest
 }
 
 func publishWebManifest(manifest webui.Manifest) (func(), error) {

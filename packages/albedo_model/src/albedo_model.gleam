@@ -104,6 +104,20 @@ pub type ImageLimits {
   )
 }
 
+/// A route can narrow the picture budget but cannot relax a provider limit.
+/// An absent count leaves the other limit in force. Clips have their own budget.
+pub fn limit_pictures(limits: ImageLimits, count: Option(Int)) -> ImageLimits {
+  let max_images = case limits.max_images, count {
+    Some(wire), Some(requested) -> Some(int.min(wire, requested))
+    None, count | count, None -> count
+  }
+  ImageLimits(..limits, max_images:)
+}
+
+pub fn takes_pictures(limits: ImageLimits) -> Bool {
+  limits.max_images != Some(0)
+}
+
 /// clips are resent with each request. ones past these bounds go as copies.
 pub type Fidelity {
   Fidelity(
@@ -172,12 +186,13 @@ pub const any_images =
 /// Anthropic takes an 8000px image alone, but once a request carries more
 /// than 20 images every one of them, old turns and tool results included,
 /// must fit in 2000px. A working session passes 20 quickly, so that is the
-/// bound an image is held to from the start. A request carries at most 100.
+/// bound an image is held to from the start. A request carries at most 600.
+/// The models with a 200k window take 100, which the model facts state.
 /// It is Anthropic's rule, so it follows the model family to every route.
 pub const anthropic_images =
   ImageLimits(
     max_edge: 2000,
-    max_images: Some(100),
+    max_images: Some(600),
     vision: anthropic_vision,
     media: [],
     frame_rate: False,
@@ -311,11 +326,17 @@ fn sampled(most: Option(Float), image: Image) -> #(Image, String) {
 /// clips are refused on arrival. this trims only a history already over the
 /// budget, after a switch to a smaller one, to larger copies or originals, or
 /// with ffmpeg gone. a clip past the per-clip cap goes too. pictures past
-/// `max_images` go oldest first; the transcript keeps them all.
+/// `max_images` go oldest first, a batch at a time. only the request loses them.
 pub fn within_request_budget(
   inputs: List(Input),
   limits: ImageLimits,
 ) -> List(Input) {
+  let held = list.fold(inputs, 0, fn(held, input) { held + pictures_in(input) })
+  let limits =
+    ImageLimits(
+      ..limits,
+      max_images: option.map(limits.max_images, pictures_kept(held, _)),
+    )
   inputs
   |> list.reverse
   |> list.map_fold(Spent(0, 0), fn(spent, input) {
@@ -336,6 +357,32 @@ pub fn within_request_budget(
   })
   |> pair.second
   |> list.reverse
+}
+
+fn input_media(input: Input) -> List(Image) {
+  case input {
+    UserImage(_, images) | ToolOutput(_, _, images) -> images
+    _ -> []
+  }
+}
+
+fn pictures_in(input: Input) -> Int {
+  list.count(input_media(input), fn(image) { media_kind(image) == Picture })
+}
+
+/// Clips are audio and video inputs. Counting them separately would upload
+/// their bytes twice.
+pub fn carries_clip(input: Input) -> Bool {
+  list.any(input_media(input), fn(image) { media_kind(image) != Picture })
+}
+
+/// dropping one picture for each new one would break the cached prefix on every
+/// request. whole batches, counted from the first picture, leave the oldest one
+/// sent where it is until the next batch goes.
+fn pictures_kept(held: Int, most: Int) -> Int {
+  let batch = int.max(1, most / 10)
+  let over = int.max(0, held - most)
+  held - { over + batch - 1 } / batch * batch
 }
 
 type Spent {
@@ -433,7 +480,7 @@ fn unreadable(
   let #(kept, dropped) =
     list.partition(images, fn(image) {
       case media_kind(image) {
-        Picture -> limits.max_images != Some(0)
+        Picture -> takes_pictures(limits)
         _ -> list.contains(limits.media, image.mime_type)
       }
     })
@@ -906,6 +953,89 @@ pub const defaults =
     None,
   )
 
+/// A title is a one-off call. It uses the lowest effort the model supports
+/// and gives up on the first rate limit.
+pub fn title_options(options: Options) -> Options {
+  Options(
+    ..options,
+    effort: Some(NoReasoning),
+    cache: False,
+    patient: False,
+    purpose: SessionTitle,
+  )
+}
+
+/// Keep tool definitions for replay, but ask for text without a cache write.
+pub fn one_off_text(options: Options) -> Options {
+  Options(..options, tool_choice: Some(NoTool), cache: False)
+}
+
+/// Reuse the output budget recorded for this prompt. A missing limit leaves
+/// the request's own limit in force.
+pub fn restore_output(
+  request: Request,
+  limit: Option(Int),
+  room: Option(Int),
+) -> Request {
+  Request(
+    ..request,
+    max_output_tokens: option.or(limit, request.max_output_tokens),
+    options: Options(..request.options, output_room: room),
+  )
+}
+
+/// A background call races the prefix's cache expiry, so it never waits for
+/// a rate limit. A longer prompt needs a new estimate of the room left.
+pub fn background_request(
+  request: Request,
+  max_output_tokens: Int,
+  extra: Option(Input),
+) -> Request {
+  let #(input, room) = case extra {
+    None -> #(request.input, request.options.output_room)
+    Some(item) -> #(list.append(request.input, [item]), None)
+  }
+  Request(
+    ..request,
+    input:,
+    max_output_tokens: Some(max_output_tokens),
+    options: Options(..request.options, patient: False, output_room: room),
+  )
+}
+
+/// Resolve the tier for the model on each enabled attempt. Disabled attempts
+/// clear any tier from an earlier request without consulting the provider.
+pub fn for_fast_mode(
+  request: Request,
+  enabled: Bool,
+  resolve: fn(String) -> Result(String, Error),
+) -> Result(Request, Error) {
+  let tier = case enabled {
+    True -> result.map(resolve(request.model), Some)
+    False -> Ok(None)
+  }
+  use service_tier <- result.map(tier)
+  Request(..request, options: Options(..request.options, service_tier:))
+}
+
+/// A stored conversation starts a new thread unless the caller finds a
+/// matching reply to continue. Without storage, send no thread at all.
+pub fn for_conversation(
+  request: Request,
+  store: Bool,
+  previous: fn() -> Option(String),
+) -> Request {
+  let thread = case store {
+    False -> None
+    True ->
+      case previous() {
+        None -> Some(StartThread)
+        Some(reply) -> Some(ContinueThread(reply))
+      }
+  }
+  Request(..request, options: Options(..request.options, thread:))
+}
+
 /// `request`'s instructions cut after the start every session shares
 /// (`shared_instructions`), when there is something on both sides.
 pub fn split_instructions(request: Request) -> Option(#(String, String)) {
@@ -953,18 +1083,13 @@ pub fn replay_decoder(protocol: Protocol) -> decode.Decoder(ReplayItem) {
   decode.success(replay_item(protocol, value))
 }
 
-/// Build replay from locally encoded JSON while keeping the exact bytes.
+/// Build replay from locally encoded JSON. The item spells its JSON as a
+/// reload from the transcript does, whatever order `value` names its fields.
 pub fn replay_from_json(
   protocol: Protocol,
   value: Json,
 ) -> Result(ReplayItem, json.DecodeError) {
-  let encoded = json.to_string(value)
-  let decoder = {
-    use value <- decode.then(decode.dynamic)
-    use _ <- decode.then(replay_shape(protocol))
-    decode.success(ReplayItem(protocol, value, encoded))
-  }
-  json.parse(encoded, decoder)
+  json.to_string(value) |> json.parse(replay_decoder(protocol))
 }
 
 fn replay_shape(protocol: Protocol) -> decode.Decoder(Nil) {
@@ -1237,8 +1362,27 @@ pub type Finish {
   Complete
   ToolCalls
   LengthLimit
-  ContentFiltered
+  /// The provider's filter blocked the reply, so anything it sent before is
+  /// incomplete. `category` is the provider's own name for the policy, often
+  /// one albedo does not know, and `explanation` is its text for a person.
+  /// Build it with `content_filtered`.
+  ContentFiltered(category: Option(String), explanation: Option(String))
   OtherFinish(String)
+}
+
+/// `ContentFiltered` with a blank category or explanation read as absent.
+pub fn content_filtered(
+  category: Option(String),
+  explanation: Option(String),
+) -> Finish {
+  ContentFiltered(present_text(category), present_text(explanation))
+}
+
+fn present_text(text: Option(String)) -> Option(String) {
+  case option.map(text, string.trim) {
+    Some("") -> None
+    trimmed -> trimmed
+  }
 }
 
 pub type Turn {
@@ -1284,8 +1428,9 @@ pub type Event {
   /// ignores it.
   RefusalHeaders(status: Int, headers: List(#(String, String)))
   /// What the provider has metered for the response so far, as its latest
-  /// chunk reported it. Gemini routes report usage on intermediate chunks,
-  /// so a call that fails midway still says what it cost.
+  /// chunk reported it, so a call that fails midway still says what it cost.
+  /// Anthropic's Messages meters the input before `Started`; Bedrock's
+  /// Converse meters the whole reply at its end.
   Metered(usage: Usage, total_tokens: Option(Int))
   /// Which model build served the response, and the provider's trace id for
   /// it, when the provider names them.
@@ -1353,6 +1498,8 @@ pub type Error {
   InvalidEvent(String)
   EventTooLarge
   UnexpectedEnd
+  /// The model wrote the same text over and over until albedo stopped it.
+  Looped
   Unsupported(String)
   /// The provider answered with a failure, decoded once by the wire that
   /// spoke to it. `status` is the HTTP status when one carried it; `detail` is

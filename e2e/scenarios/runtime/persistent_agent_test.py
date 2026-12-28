@@ -5,7 +5,8 @@ the agent's turn just sent. A fold shows those memories as the agent's own turns
 
 The planner's rules (which memories merge, when, and within what budget) are
 checked in extensions/persistent_agent/test; the fold's mechanics are
-coding-lcm's, in apps/albedo/test/albedo/composition/lcm_test.gleam. This
+coding-lcm's, in
+apps/albedo/test/albedo/assembly/composition/history/lcm_test.gleam. This
 scenario keeps the wiring only the assembled daemon has: the extension's
 settings file, the session selection over HTTP, the background former, and
 the stored memory nodes."""
@@ -14,7 +15,7 @@ import json
 import sqlite3
 from typing import Any
 
-from harness import Albedo, Provider, system_prompt, text, wait_until
+from harness import Albedo, Provider, python, system_prompt, text, wait_until
 
 FORM = "It is time to form a new memory"
 LONG = "lorem ipsum dolor sit amet " * 200
@@ -24,6 +25,11 @@ SETTINGS = {
     "memoryTokens": 9000,
     "chunkTokens": 1000,
 }
+DRAW = """import base64
+show_media(base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
+    "AAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+))"""
 
 
 def last_user(request: dict[str, Any]) -> str:
@@ -46,6 +52,7 @@ class Agent:
 
     def __init__(self) -> None:
         self.formed = 0
+        self.cells: list[str] = []
         self.provider: Provider
         self.app: Albedo
         self.session = ""
@@ -54,6 +61,8 @@ class Agent:
         if FORM in last_user(request):
             self.formed += 1
             return text(f"MEMORY-{self.formed}: what i lived")
+        if self.cells:
+            return python(self.cells.pop(0))
         return text("answer")
 
     def select(self, name: str) -> None:
@@ -201,3 +210,26 @@ def test_memories_form_through_the_turns_request_and_fold_in_as_its_turns() -> N
             first_owner == agent.session and last_owner == agent.session
             for _, _, first_owner, last_owner in node_rows
         )
+
+
+def test_a_turns_picture_is_sent_the_same_in_the_next_turn() -> None:
+    agent = Agent()
+    with (
+        Provider(agent, usage="proportional") as provider,
+        Albedo(provider, protocol="responses", prepare=prepare) as app,
+    ):
+        agent.provider, agent.app = provider, app
+        agent.session = app.session()
+        agent.select("persistent-agent")
+        for n in range(3):
+            agent.turn(f"prompt {n} " + LONG)
+            agent.await_formations(n + 1)
+        assert agent.compact()["state"] == "compacted"
+        agent.cells = [DRAW, "print('more')"]
+        agent.turn("draw")
+        drawn = agent.requests()[-1]["input"]
+        assert "data:image/png" in json.dumps(drawn)
+        agent.turn("again")
+        again = [r for r in agent.requests() if FORM not in last_user(r)][-1]["input"]
+        # The provider caches the prefix, so one changed byte costs the rest.
+        assert again[: len(drawn)] == drawn

@@ -21,12 +21,12 @@
   `snapcompact_archive`, and declares no capabilities (`uses: []`). It registers
   schema initialization, `TransferPlugin`, `CleanPlugin`
   (`extension_sql.delete_session`), `FollowPlugin`, `ToolPlugin`
-  (`transcript.grep` and `transcript.read`), `FoldPlugin` (which exposes saved
-  archive text to other strategies), and `FeaturePlugin(rolling.owner())`.
-  `FollowPlugin` clears the session archive on `follow.Truncated` in the rewind
-  transaction. Cleanup, rewind following, and the fold reader skip a store with
-  no `snapcompact_archive` table yet, because both run for every declared
-  extension.
+  (`transcript.grep`, `transcript.read` and `transcript.passages`), `FoldPlugin`
+  (which exposes saved archive text to other strategies), and
+  `FeaturePlugin(rolling.owner())`. `FollowPlugin` clears the session archive on
+  `follow.Truncated` in the rewind transaction. Cleanup, rewind following, and
+  the fold reader skip a store with no `snapcompact_archive` table yet, because
+  both run for every declared extension.
 
 ## Frames and archive normalization
 
@@ -39,7 +39,7 @@ the item through `message_content.assistant_parts`, which is stricter than the
 shared `replay_parts`. A shape it refuses, such as `"tool_calls": null`, is kept
 as a raw `¶turn:` line, so rows archived before the formats were shared keep
 their bytes.
-[`archive_bytes_test`](../../packages/albedo_sdk/test/albedo_sdk/archive_bytes_test.gleam)
+[`archive_bytes_test`](../../packages/albedo_sdk/test/albedo_sdk/protocol/archive_bytes_test.gleam)
 holds the old serializer as its oracle. It expands tabs to 4 spaces, collapses
 carriage-return and line-feed runs, and strips ANSI CSI and OSC sequences over
 Unicode scalars (replacing invalid bytes with replacement characters). It then
@@ -47,5 +47,14 @@ renders batches with `sdk/renderer` (`albedo-render`, 30 s timeout) through
 [`albedo_ports`](../../packages/albedo_ports/src/albedo_ports.gleam). Session
 transfer carries saved archive text so the destination re-renders frames on
 demand.
+
+When the archive outgrows its frame budget, the middle drops. The first frame
+and the newest ones stay. Messages the person typed in the dropped part move to
+frames right after the first, up to a quarter of the budget. The newest go in
+first, and one that doesn't fit is skipped. `¶cut:` marks where they end.
+
+The archive is only text, and `generated_openings` is how `bound` tells rows the
+harness wrote from typed ones. Add the opening of each new kind of harness row
+there, or it is kept as if the person typed it.
 
 See [compaction](../../robot-docs/compaction.md).

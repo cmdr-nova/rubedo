@@ -1,13 +1,11 @@
 //// The supervised session registry owns lifecycle, admission, schedules, and maintenance.
 
 import albedo/generated/sql/session/registry_sql
-import albedo/lifecycle/lifecycle
 import albedo/workspace/locations
 import albedo/workspace/worktree
 import albedo_bytes/ids
 import albedo_sdk/accounts as account_pools
 import albedo_sdk/family as families
-import albedo_sdk/input
 import albedo_sdk/letter as mail_value
 import albedo_sdk/oauth_flows
 import albedo_sdk/prompts
@@ -22,40 +20,40 @@ import albedo_process/actor_call
 import albedo_sdk/startup
 import albedo_sdk/storage
 
-import albedo/accounts/quota
-import albedo/commands/terminals
-import albedo/history/conversation
 import albedo/kernel as python
 import albedo/kernel/link
 import albedo/kernel/migrations/cell_images
-import albedo/lifecycle/drain
-import albedo/lifecycle/maintenance
-import albedo/observation/bus
-import albedo/refusal.{type Refusal}
+import albedo/platform/accounts/quota
+import albedo/platform/bus/bus
+import albedo/platform/refusal.{type Refusal}
+import albedo/records/commands/terminals
+import albedo/records/history/conversation
+import albedo/records/history/profile_names
+import albedo/records/storage/mail
+import albedo/records/storage/migrations
+import albedo/records/storage/migrations/backup as snapshot
+import albedo/records/storage/migrations/stats_hours
+import albedo/records/storage/operations
+import albedo/records/storage/sessions/family
+import albedo/records/storage/sessions/session_configuration
+import albedo/records/storage/sessions/session_lookup
+import albedo/records/storage/state_expiry
+import albedo/records/storage/transcript/transcript_text
+import albedo/records/transfer/moves
+import albedo/records/transfer/transfers
+import albedo/records/usage/wrapped
 import albedo/runtime
+import albedo/runtime/services/session_control
 import albedo/session
-import albedo/session/child_models
-import albedo/session/family
-import albedo/session/registry_creation
-import albedo/session/release_background
+import albedo/session/actor/coordinator
+import albedo/session/history/session_provider
+import albedo/session/registry/child_models
+import albedo/session/registry/dispatcher
+import albedo/session/registry/drain
+import albedo/session/registry/maintenance
+import albedo/session/registry/registry_creation
+import albedo/session/registry/session_preferences
 import albedo/session/session/creation as session_creation
-import albedo/session/session_control
-import albedo/session/session_lookup
-import albedo/session/session_preferences
-import albedo/session/session_provider
-import albedo/storage/mail
-import albedo/storage/migrations
-import albedo/storage/migrations/backup as snapshot
-import albedo/storage/migrations/stats_hours
-import albedo/storage/operations
-import albedo/storage/state_expiry
-import albedo/storage/transcript_text
-import albedo/transfer/forwarding
-import albedo/transfer/moves
-import albedo/transfer/transfer as core_transfer
-import albedo/transfer/transfers
-import albedo/usage/usage
-import albedo/usage/wrapped
 import albedo_env/log
 import albedo_process/registry as keyed
 import albedo_protect
@@ -67,8 +65,6 @@ import albedo_sdk/migration
 import albedo_sdk/oauth
 import albedo_sdk/profiles as configuration
 import albedo_sdk/store
-import albedo_sdk/transfer
-import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
@@ -96,6 +92,9 @@ pub type Config {
     /// The provider sign-in service the daemon starts. HTTP handlers
     /// reach sign-ins only through it.
     oauth: oauth_flows.Service,
+    /// Halts the VM: the last step of a shutdown, once the drain has ended or
+    /// when there is no store left to drain.
+    halt: fn() -> Nil,
   )
 }
 
@@ -177,23 +176,6 @@ pub type Message {
   /// or not the drain finished.
   Shutdown(stop_kernels: Bool, deadline_ms: Int)
   ReadHealth(Subject(Result(Nil, String)))
-  ReadReleaseActivity(Subject(Result(ReleaseActivity, Refusal)))
-}
-
-/// Conservative activity inventory; loaded workers are not proof of idle jobs.
-pub type ReleaseActivity {
-  ReleaseActivity(
-    background_configured: Bool,
-    background_accepting: Bool,
-    scheduler_active: Bool,
-    maintenance_active: Bool,
-    mail_notification_pending: Bool,
-    loaded_workers: Int,
-    running_workers: Int,
-    resumable_or_importing_sessions: Int,
-    mail_recipients: Int,
-    queued_mail_rows: Int,
-  )
 }
 
 type State {
@@ -231,7 +213,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, a) {
     // A second shutdown while the first drains must not cut it short.
     Closing, Shutdown(..) -> actor.continue(state)
     Orphaned, Shutdown(..) -> {
-      lifecycle.shutdown()
+      state.config.halt()
       actor.continue(state)
     }
     _, _ -> {
@@ -254,10 +236,6 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
     }
     ReadHealth(reply) -> {
       process.send(reply, Ok(Nil))
-      actor.continue(state)
-    }
-    ReadReleaseActivity(reply) -> {
-      process.send(reply, observe_release_activity(state))
       actor.continue(state)
     }
     Create(cwd, provider, model, reply) ->
@@ -355,6 +333,7 @@ fn handle_create(
         session_info.Idle,
         None,
         effort,
+        None,
         False,
         None,
         None,
@@ -473,7 +452,7 @@ fn handle_rename_profiles(
       }
       // A deleted profile's sessions keep naming it, as the store does.
       let provider = case list.key_find(renames, info.provider) {
-        Ok(to) if to != conversation.retired -> to
+        Ok(to) if to != profile_names.retired -> to
         _ -> info.provider
       }
       #(session_info.Info(..info, provider: provider), worker)
@@ -491,9 +470,9 @@ fn handle_schedule_tick(state: State) -> actor.Next(State, a) {
 }
 
 fn handle_mail_waiting(state: State) -> actor.Next(State, a) {
-  case state.scheduling, release_background.accepting() {
-    Some(_), _ | _, False -> actor.continue(State(..state, mail_waiting: True))
-    None, True -> actor.continue(dispatch(state, False))
+  case state.scheduling {
+    Some(_) -> actor.continue(State(..state, mail_waiting: True))
+    None -> actor.continue(dispatch(state, False))
   }
 }
 
@@ -563,12 +542,11 @@ fn handle_session_worker_down(
 }
 
 fn start_sweep(state: State) -> State {
-  use <- bool.guard(!release_background.accepting(), state)
   case state.maintenance {
     Some(_) -> state
     None -> {
       let config = state.config
-      let now = usage.now() / 1000
+      let now = albedo_clock.system_ms() / 1000
       let should_expire =
         now - state.last_state_expiry
         >= state_expiry.sweep_seconds(int.min(
@@ -613,10 +591,11 @@ fn start_sweep(state: State) -> State {
 fn start_shutdown(state: State, stop_kernels: Bool, deadline_ms: Int) -> Nil {
   let workers = workers(state)
   let host = state.host
+  let halt = state.config.halt
   withdraw_host(process.self())
   let _drainer =
     process.spawn_unlinked(fn() {
-      drain.within(deadline_ms, halt, fn(step, ends) {
+      drain.within(deadline_ms, log_and_halt(_, halt), fn(step, ends) {
         case stop_kernels {
           True -> Nil
           False ->
@@ -642,8 +621,6 @@ fn refuse(state: State, message: Message) -> Nil {
     Created(_, _, reply) ->
       process.send(reply, Error(refusal.DaemonShuttingDown))
     ReadHealth(reply) -> process.send(reply, Error(closed_health(state.stage)))
-    ReadReleaseActivity(reply) ->
-      process.send(reply, Error(refusal.DaemonShuttingDown))
     Create(_, _, _, reply) -> process.send(reply, Error(closed))
     Lookup(_, reply) -> process.send(reply, Error(refusal.DaemonShuttingDown))
     Adopt(_) | Rewarm(_) | RenameProfiles(_) | ChatNameChanged -> Nil
@@ -742,7 +719,7 @@ pub fn check_storage(
           let backup =
             directory
             <> "/albedo-before-breaking-"
-            <> int.to_string(usage.now())
+            <> int.to_string(albedo_clock.system_ms())
             <> ".sqlite"
           io.println(
             "storage: copying the home to "
@@ -823,7 +800,7 @@ pub fn prepare_storage(
   report_storage_recovery(upgraded, disowned)
   case
     startup.measure("credentials migration", fn() {
-      credentials.migrate(config.home, int.to_string(usage.now()))
+      credentials.migrate(config.home, int.to_string(albedo_clock.system_ms()))
     })
   {
     Ok([]) -> Nil
@@ -837,7 +814,7 @@ pub fn prepare_storage(
   }
   use _ <- result.try(case configuration.legacy(config.home) {
     Ok(provider) ->
-      conversation.assign_provider(runtime.ledger(host), provider.name)
+      profile_names.assign_provider(runtime.ledger(host), provider.name)
     Error(_) -> Ok(Nil)
   })
   use _ <- result.try(
@@ -879,7 +856,7 @@ fn migrate_session_data(
   let backup =
     config.home
     <> "/backups/albedo-before-image-store-"
-    <> int.to_string(usage.now())
+    <> int.to_string(albedo_clock.system_ms())
     <> ".sqlite"
   use core <- result.try(
     startup.measure("core data migrations", fn() {
@@ -990,7 +967,7 @@ fn restore_session(
       Some(worker)
     }
     None, True ->
-      case session.start(host, info, home) {
+      case coordinator.start(host, info, home) {
         Ok(worker) -> {
           watch(worker)
           Some(worker)
@@ -1075,7 +1052,11 @@ fn handle_session_control(
   case op {
     agents.Models(id, intent) ->
       registry_creation.available_agent_models(host, ledger, home, id, intent)
-    agents.Switch(caller, id, model) -> {
+    agents.ModelTiers(id, models) ->
+      registry_creation.offered_tiers(host, home, id, models)
+      |> agents.OfferedTiers
+      |> Ok
+    agents.Switch(caller, id, model, tier) -> {
       use info <- result.try(stored_history.get(storage.host(ledger), id))
       use #(provider, model) <- result.try(
         child_models.resolve_switch(host, home, info, model)
@@ -1084,7 +1065,7 @@ fn handle_session_control(
       use worker <- result.try(
         lookup(self, id) |> result.map_error(refusal.explain),
       )
-      session.switch_model(worker, caller, provider.name, model)
+      session.switch_model(worker, caller, provider.name, model, tier)
       |> result.map(fn(pending) {
         agents.Switched(provider.name <> "/" <> model, pending)
       })
@@ -1098,7 +1079,7 @@ fn handle_session_control(
         agents.RestartedKernel(session.kernel_restart_json(report))
       })
     }
-    agents.Spawn(parent, _, _, model, _, _, _, intent, _, _) -> {
+    agents.Spawn(parent:, model:, tier:, cyber_access: intent, ..) -> {
       let checked =
         registry_creation.verify_spawn_cyber_access(
           host,
@@ -1107,10 +1088,15 @@ fn handle_session_control(
           resolve(parent, model),
           intent,
         )
+        |> registry_creation.verify_agent_tier(host, home, parent, _, tier)
       dispatch_agent_op(self, op, Some(checked))
     }
-    agents.Start(caller, _, _, model, _, _, _, _, _) ->
-      dispatch_agent_op(self, op, Some(resolve(caller, model)))
+    agents.Start(caller:, model:, tier:, ..) -> {
+      let checked =
+        resolve(caller, model)
+        |> registry_creation.verify_agent_tier(host, home, caller, _, tier)
+      dispatch_agent_op(self, op, Some(checked))
+    }
     _ -> dispatch_agent_op(self, op, None)
   }
 }
@@ -1129,211 +1115,14 @@ fn dispatch_agent_op(
 /// One dispatcher at a time, off the registry: due schedules on a tick, then
 /// the inbox.
 fn dispatch(state: State, schedules: Bool) -> State {
-  use <- bool.guard(!release_background.accepting(), state)
   let host = state.host
-  let db = runtime.ledger(host)
   let registry = state.self
   let worker =
     process.spawn_unlinked(fn() {
-      case schedules {
-        True -> {
-          let _pruned_ops = operations.prune(db)
-          let _pruned_creation = conversation.prune_creation(db)
-          forwarding.sweep(db)
-          moves.collect_all(db)
-          wrapped.prepare(
-            db,
-            runtime.stats_contributions(host),
-            albedo_clock.system_ms(),
-          )
-          dispatch_schedules(host, registry)
-        }
-        False -> Nil
-      }
-      dispatch_mail(host, registry)
+      dispatcher.run(host, schedules, lookup(registry, _))
     })
   let _monitor = process.monitor(worker)
   State(..state, scheduling: Some(worker), mail_waiting: False)
-}
-
-fn dispatch_schedules(
-  host: runtime.Runtime,
-  registry: Subject(Message),
-) -> Nil {
-  let time = albedo_clock.system_seconds()
-  list.each(runtime.schedules(host), fn(due) {
-    case due(runtime.ledger(host), time) {
-      Error(error) -> log.warning("scheduler query failed: " <> error)
-      Ok(jobs) -> list.each(jobs, dispatch_schedule(host, registry, _))
-    }
-  })
-}
-
-/// Make sure each session with a waiting row that starts a turn reads it: a
-/// session not running is loaded and reads its inbox as it starts, and a
-/// running one is reminded, which covers a hand-off that did not land. The
-/// rows of a session that moved away are settled here instead.
-fn dispatch_mail(host: runtime.Runtime, registry: Subject(Message)) -> Nil {
-  let db = runtime.ledger(host)
-  case mail.recipients(db) {
-    Error(error) -> log.warning("mail inbox query failed: " <> error)
-    Ok(recipients) -> list.each(recipients, dispatch_to(host, registry, _))
-  }
-}
-
-fn dispatch_to(
-  host: runtime.Runtime,
-  registry: Subject(Message),
-  recipient: String,
-) -> Nil {
-  let db = runtime.ledger(host)
-  let outcome = case moves.moved(db, recipient) {
-    Error(error) -> Error(refusal.Unavailable(error))
-    Ok(Some(record)) ->
-      settle_moved(host, recipient, moves.refusal(record).detail)
-      |> refusal.storage
-    Ok(None) ->
-      lookup(registry, recipient) |> result.map(fn(_) { mail.tell(recipient) })
-  }
-  case outcome {
-    Ok(_) -> Nil
-    // Refused by a closing registry: it goes out after the restart.
-    Error(refusal.DaemonShuttingDown) -> Nil
-    Error(reason) ->
-      log.warning(
-        "inbox of " <> recipient <> " not read: " <> refusal.explain(reason),
-      )
-  }
-}
-
-/// A moved session runs nothing here, so the rows that would start a turn are
-/// settled: a letter's sender is written back to, or its hook or bot disarmed
-/// by its owner, and anything else is dropped with the reason. The rows that
-/// never start a turn are the session's to write into its transcript.
-fn settle_moved(
-  host: runtime.Runtime,
-  recipient: String,
-  detail: String,
-) -> Result(Nil, String) {
-  let db = runtime.ledger(host)
-  use waiting <- result.try(mail.queued(db, recipient))
-  list.try_each(waiting, fn(row) {
-    case row.delivery, mail.is_letter(row.letter.kind) {
-      mail_value.NextTurn, _ | mail_value.Attach, _ -> Ok(Nil)
-      _, True -> {
-        moves.refuse_letter(
-          db,
-          core_transfer.adapters(host),
-          row.letter,
-          detail,
-        )
-        Ok(Nil)
-      }
-      _, False -> {
-        record(db, row.letter.id, detail)
-        store.query(db, mail.drop_in(_, recipient, [row.letter.id]))
-        |> result.replace(Nil)
-      }
-    }
-  })
-}
-
-fn record(db: store.Store, id: String, reason: String) -> Nil {
-  case mail.record_failure(db, id, reason) {
-    Ok(_) -> Nil
-    Error(error) -> log.warning("mail failure could not be saved: " <> error)
-  }
-}
-
-fn dispatch_schedule(
-  host: runtime.Runtime,
-  registry: Subject(Message),
-  job: extension.Due,
-) -> Nil {
-  let db = runtime.ledger(host)
-  let id = int.to_string(job.id)
-  let skipped = job.kind == "heartbeat" && bus.is_running(job.session)
-  case
-    transfers.occurred(
-      db,
-      transfer.kind_name(transfer.schedule),
-      id,
-      int.to_string(job.next_at),
-    ),
-    lookup(registry, job.session)
-  {
-    // The daemon this session moved from ran it after its export.
-    True, _ -> advance(db, job)
-    False, Error(_) -> Nil
-    // A heartbeat skips a busy session.
-    False, Ok(_) if skipped -> advance(db, job)
-    False, Ok(_) ->
-      case moves.moved(db, job.session) {
-        Ok(Some(_)) ->
-          moves.refuse(
-            db,
-            core_transfer.adapters(host),
-            transfer.Arrival(transfer.schedule, id, job.session),
-          )
-        Ok(None) ->
-          case store_occurrence(db, job, id) {
-            Ok(True) -> moves.ran_schedule(db, job.session, job.id, job.next_at)
-            Ok(False) -> Nil
-            // A full inbox or a failed write: the next tick tries again.
-            Error(error) ->
-              log.warning("schedule occurrence not queued: " <> error)
-          }
-        Error(error) -> log.warning("schedule move check failed: " <> error)
-      }
-  }
-}
-
-/// The occurrence's prompt, posted in the transaction that advances it, so
-/// it is queued exactly once; False when another tick already advanced it. It
-/// steers a running turn like a typed message.
-fn store_occurrence(
-  db: store.Store,
-  job: extension.Due,
-  id: String,
-) -> Result(Bool, String) {
-  let display = "[scheduled " <> job.kind <> " #" <> id <> "] " <> job.prompt
-  let text =
-    "[scheduled "
-    <> job.kind
-    <> " #"
-    <> id
-    <> " — final text stays in this session's transcript and is not delivered to external channels; call a channel's send API explicitly to notify] "
-    <> job.prompt
-  store.query(db, fn(connection) {
-    store.transaction(connection, fn() {
-      use advanced <- result.try(job.advance(
-        connection,
-        albedo_clock.system_seconds(),
-      ))
-      use <- bool.guard(!advanced, Ok(False))
-      mail.post_input_in(
-        connection,
-        input.Input(
-          job.session,
-          input.Daemon("schedule"),
-          mail_value.Input(mail_value.Typed),
-          text,
-          display,
-          mail_value.Steer,
-          input.Unkeyed,
-        ),
-      )
-      |> result.map_error(input.refused_text)
-    })
-  })
-}
-
-fn advance(db: store.Store, job: extension.Due) -> Nil {
-  case store.query(db, job.advance(_, albedo_clock.system_seconds())) {
-    Ok(_) -> Nil
-    Error(error) ->
-      log.warning("schedule occurrence could not be advanced: " <> error)
-  }
 }
 
 /// Tell `registry` that the session `id` waits on work that will wake it:
@@ -1391,7 +1180,7 @@ fn start_or_adopt_session(
     session.live(id)
     |> option.to_result(Nil)
     |> result.lazy_or(fn() {
-      session.start(state.host, info, state.config.home)
+      coordinator.start(state.host, info, state.config.home)
       |> result.map_error(fn(error) {
         report_start_error(info.id, error)
         Nil
@@ -1422,6 +1211,7 @@ fn create_peer(
   cwd: String,
   role: String,
   requested_effort: Option(String),
+  tier: Option(String),
   prompts_value: Option(prompts.PromptSet),
   assistant_name: Option(String),
 ) -> Result(AgentPlan, String) {
@@ -1473,6 +1263,7 @@ fn create_peer(
       stage: session_info.Idle,
       last_assistant_at: None,
       effort: effort,
+      tier: session_configuration.chosen_tier(tier),
       fast: False,
       cyber_access: None,
       prompts: option.map(prompts_value, prompts.metadata),
@@ -1514,6 +1305,7 @@ fn create_child(
   verifier: String,
   choice: child_models.Choice,
   requested_effort: Option(String),
+  tier: Option(String),
   cyber_access: Option(String),
   prompts_value: Option(prompts.PromptSet),
   assistant_name: Option(String),
@@ -1568,6 +1360,7 @@ fn create_child(
       model: selected_model,
       protocol: provider.protocol,
       effort: effort,
+      tier: session_configuration.chosen_tier(tier),
       fast: False,
       cyber_access: cyber_access,
       prompts: option.map(prompts_value, prompts.metadata),
@@ -1697,6 +1490,7 @@ fn agent_op(
       task,
       _,
       effort,
+      tier,
       cwd,
       verifier,
       intent,
@@ -1713,6 +1507,7 @@ fn agent_op(
         verifier,
         choice,
         effort,
+        tier,
         intent,
         prompt_values,
         assistant_name,
@@ -1726,6 +1521,7 @@ fn agent_op(
       cwd,
       role,
       effort,
+      tier,
       prompt_values,
       assistant_name,
     ) -> #(
@@ -1739,14 +1535,18 @@ fn agent_op(
         cwd,
         role,
         effort,
+        tier,
         prompt_values,
         assistant_name,
       ),
     )
-    agents.Running(id) -> #(
-      state,
-      Ok(Answered(agents.RunningState(bus.is_running(id)))),
-    )
+    agents.Running(id) -> {
+      let reply = case bus.turn_status(id) {
+        #(_, Some(status)) -> agents.Retrying(status)
+        #(running, None) -> agents.RunningState(running)
+      }
+      #(state, Ok(Answered(reply)))
+    }
     // The registry never waits on a session. Interrupts run in their own
     // processes, and running state comes from the status cache.
     agents.Stop(id) -> {
@@ -1779,7 +1579,10 @@ fn agent_op(
     }
     // The agents seam answers these itself; listing can wait on endpoints,
     // and a restart on the kernel.
-    agents.Models(..) | agents.Switch(..) | agents.RestartKernel(..) -> #(
+    agents.Models(..)
+    | agents.ModelTiers(..)
+    | agents.Switch(..)
+    | agents.RestartKernel(..) -> #(
       state,
       Error("answered outside the registry"),
     )
@@ -1787,10 +1590,10 @@ fn agent_op(
 }
 
 /// How the daemon ends once its drain does: the drain's line in the log, then
-/// the VM's halt.
-fn halt(line: String) -> Nil {
+/// the VM's `halt`.
+fn log_and_halt(line: String, halt: fn() -> Nil) -> Nil {
   io.println(line)
-  lifecycle.shutdown()
+  halt()
 }
 
 /// The registry remembering a session, live or not.
@@ -1901,7 +1704,7 @@ pub fn chat_name_changed(registry: Subject(Message)) -> Nil {
 }
 
 /// Tells every held session that saved profiles were renamed or deleted (a
-/// rename to `conversation.retired`), once the store already names the new
+/// rename to `profile_names.retired`), once the store already names the new
 /// profiles.
 pub fn rename_profiles(
   registry: Subject(Message),
@@ -1924,50 +1727,6 @@ fn call(
   actor_call.try_call(registry, call_timeout_ms, make)
   |> result.replace_error(refusal.Unavailable("session registry is unavailable"))
   |> result.flatten
-}
-
-/// Serialize the snapshot with registry dispatch decisions. The persisted
-/// sessions and inbox are read without resolving a session or starting work.
-fn observe_release_activity(state: State) -> Result(ReleaseActivity, Refusal) {
-  let ledger = runtime.ledger(state.host)
-  use saved <- result.try(
-    conversation.list(ledger)
-    |> result.map_error(refusal.Unavailable),
-  )
-  use recipients <- result.try(
-    mail.recipients(ledger)
-    |> result.map_error(refusal.Unavailable),
-  )
-  use waiting_counts <- result.try(
-    list.try_map(saved, fn(info) { mail.waiting_count(ledger, info.id) })
-    |> result.map_error(refusal.Unavailable),
-  )
-  let loaded = workers(state)
-  let running =
-    dict.values(state.sessions)
-    |> list.filter(fn(entry) { bus.is_running(entry.0.id) })
-  let resumable =
-    list.filter(saved, fn(info) {
-      conversation.resumable(info.stage) || info.stage == session_info.Importing
-    })
-  Ok(ReleaseActivity(
-    release_background.configured(),
-    release_background.accepting(),
-    option.is_some(state.scheduling),
-    option.is_some(state.maintenance),
-    state.mail_waiting,
-    list.length(loaded),
-    list.length(running),
-    list.length(resumable),
-    list.length(recipients),
-    list.fold(waiting_counts, 0, fn(total, count) { total + count }),
-  ))
-}
-
-pub fn release_activity(
-  registry: Subject(Message),
-) -> Result(ReleaseActivity, Refusal) {
-  call(registry, ReadReleaseActivity)
 }
 
 /// The host is read from a table the open registry publishes; a closing or

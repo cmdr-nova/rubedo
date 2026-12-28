@@ -12,57 +12,6 @@ from dataclasses import dataclass
 from typing import Any, Protocol, Self, TypedDict, TypeVar, overload
 
 from albedo_layout import ROOT, add_import_roots, import_roots
-from albedo_protocol import (
-    CellClaim as CellClaim,
-)
-from albedo_protocol import (
-    Chained as Chained,
-)
-from albedo_protocol import (
-    Event as Event,
-)
-from albedo_protocol import (
-    Execute as Execute,
-)
-from albedo_protocol import (
-    HostFailure as HostFailure,
-)
-from albedo_protocol import (
-    HostReply as HostReply,
-)
-from albedo_protocol import (
-    HostSuccess as HostSuccess,
-)
-from albedo_protocol import (
-    Incoming as Incoming,
-)
-from albedo_protocol import (
-    Interrupt as Interrupt,
-)
-from albedo_protocol import (
-    Introspect as Introspect,
-)
-from albedo_protocol import (
-    Invoke as Invoke,
-)
-from albedo_protocol import (
-    JobStop as JobStop,
-)
-from albedo_protocol import (
-    Release as Release,
-)
-from albedo_protocol import (
-    Reply as Reply,
-)
-from albedo_protocol import (
-    SavedCell as SavedCell,
-)
-from albedo_protocol import (
-    Shutdown as Shutdown,
-)
-from albedo_protocol import (
-    State as State,
-)
 
 
 def _install_binding_roots() -> None:
@@ -117,6 +66,53 @@ def scoped_host(host: Host, error_type: type[HostError]) -> Host:
             raise error_type(error.code, str(error)) from error
 
     return call
+
+
+@dataclass
+class HostSlot:
+    """A plugin's host, which its setup installs. Bound objects call through
+    the slot rather than holding the host, so a saved namespace keeps them;
+    the reply helpers raise TypeError when a reply has the wrong shape."""
+
+    plugin: str
+    host: Host | None = None
+
+    def __call__(self, method: str, args: dict[str, object]) -> Awaitable[object]:
+        if self.host is None:
+            raise RuntimeError(f"{self.plugin} plugin not initialized")
+        return self.host(method, args)
+
+    async def dict_reply(
+        self, method: str, args: dict[str, object]
+    ) -> dict[str, object]:
+        return reply_as(dict, await self(method, args), method)
+
+    async def list_reply(self, method: str, args: dict[str, object]) -> list[object]:
+        return reply_as(list, await self(method, args), method)
+
+    async def records[R](
+        self,
+        method: str,
+        args: dict[str, object],
+        kind: Callable[[dict[str, object]], R],
+    ) -> list[R]:
+        return reply_records(await self(method, args), method, kind)
+
+
+def reply_as[T](kind: type[T], reply: object, method: str) -> T:
+    if not isinstance(reply, kind):
+        raise TypeError(
+            f"expected {kind.__name__} from {method}, got {type(reply).__name__}"
+        )
+    return reply
+
+
+def reply_records[R](
+    reply: object, method: str, kind: Callable[[dict[str, object]], R]
+) -> list[R]:
+    """A list of dicts from `method`, each made a `kind`."""
+    entry = method + " entry"
+    return [kind(reply_as(dict, item, entry)) for item in reply_as(list, reply, method)]
 
 
 type Send = Callable[[dict[str, object]], None]
@@ -403,6 +399,9 @@ class PythonApi:
     # The id of the cell whose code is running, None outside one, so a plugin
     # can say which cell started its work. Absent when the host pre-dates it.
     cell: Callable[[], str | None] | None = None
+    # Whether the calling task outlived the cell that started it, so what it
+    # reads reaches no one. Absent when the host pre-dates it.
+    cell_ended: Callable[[], bool] | None = None
     # Registers one handler naming the jobs a cell started that still run, as
     # (id, command) pairs, so cells.cancel can say what outlives the cell.
     on_cell_jobs: Callable[[Callable[[str], list[tuple[str, str]]]], None] | None = None

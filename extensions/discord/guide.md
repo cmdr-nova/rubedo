@@ -53,6 +53,10 @@ the bot can read. Each channel has a delivery mode and a mentions toggle:
 | `interrupts the turn` | Events steer a running turn at its next step.                                                                   |
 | `mentions only`       | Only messages that mention the bot, and reactions on bot-authored or already-delivered messages, are forwarded. |
 
+A reaction in a server channel never wakes the agent. It joins the running turn
+at its next step, or waits and arrives with whatever starts the next one. A
+reaction in a DM wakes the agent, since it may be the answer to a question.
+
 Albedo ingests conversational messages (`DEFAULT`, `REPLY`, and slash or
 context-menu replies) and skips Discord system notices such as pins, member
 joins, and boosts.
@@ -60,7 +64,10 @@ joins, and boosts.
 In server channels the bot waits a moment before answering and holds off while
 someone else is typing, for up to 7 seconds after the message. Several bots in
 one channel then take turns instead of all answering the same message at once.
-The bot shows itself typing once its model starts answering a message.
+By default the bot shows itself typing once its model starts answering a
+message. Set `discord.typing` to `tool` to show it only while a tool call is
+written, or to `send` to show it once a tool call's arguments contain
+`discord.send(`.
 
 ## People, DMs and instructions
 
@@ -89,8 +96,9 @@ directly in `/discord`.
 ## How the agent handles messages
 
 Each message arrives with its channel, author, and timestamp, and reactions name
-who reacted to which message. The agent can reply in the channel, react, read
-earlier channel history, DM allowed users, attach files, or stay silent.
+who reacted to which message. The agent can reply in the channel, react, edit or
+delete its own messages, read earlier channel history, DM allowed users, attach
+files, or stay silent.
 
 Discord spoiler text and spoiler attachment names appear as `[spoiler]`. The
 agent can choose to reveal a single message with

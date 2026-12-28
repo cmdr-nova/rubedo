@@ -54,13 +54,16 @@ pub type Allowed {
 
 const sdk = "packages/albedo_sdk/src/albedo_sdk/"
 
-const discord_manager = "extensions/discord/src/albedo_ext_discord/manager.gleam"
+const discord_manager =
+  "extensions/discord/src/albedo_ext_discord/gateway/manager.gleam"
 
 const honcho_worker = "extensions/honcho/src/albedo_ext_honcho/worker.gleam"
 
 const imagegen_calls = "extensions/imagegen/src/albedo_ext_imagegen/calls.gleam"
 
 const photon_manager = "extensions/photon/src/albedo_ext_photon/manager.gleam"
+
+const ask_filler = "extensions/ask/src/albedo_ext_ask/filler.gleam"
 
 const clock = "packages/albedo_clock/src/albedo_clock.gleam"
 
@@ -84,26 +87,29 @@ const http_pool = "packages/albedo_http/src/albedo_http/pool.gleam"
 
 const app = "apps/albedo/src/albedo/"
 
-const acp_attachments = "apps/albedo/src/albedo/acp/acp_attachments.gleam"
+const acp_attachments =
+  "apps/albedo/src/albedo/assembly/acp/acp_attachments.gleam"
 
-const acp_bridge = "apps/albedo/src/albedo/acp_client/bridge.gleam"
+const acp_bridge = "apps/albedo/src/albedo/agent/acp_client/bridge.gleam"
 
-const acp_enquiry = "apps/albedo/src/albedo/acp_client/enquiry.gleam"
+const acp_enquiry = "apps/albedo/src/albedo/agent/acp_client/enquiry.gleam"
 
-const terminals = "apps/albedo/src/albedo/commands/terminals.gleam"
+const terminals = "apps/albedo/src/albedo/records/commands/terminals.gleam"
 
 const kernel_driver = "apps/albedo/src/albedo/kernel/driver.gleam"
 
-const kernel_native = "apps/albedo/src/albedo/kernel/native.gleam"
+const kernel_native = "apps/albedo/src/albedo/kernel/process/native.gleam"
 
-const signal_helper = "apps/albedo/src/albedo/kernel/signal_helper.gleam"
+const signal_helper = "apps/albedo/src/albedo/kernel/process/signal_helper.gleam"
 
 const boot_code = "apps/albedo/src/albedo/lifecycle/boot_code.gleam"
 
 const standby_handover =
   "apps/albedo/src/albedo/lifecycle/standby_handover.gleam"
 
-const bus_queues = "apps/albedo/src/albedo/observation/bus_queues.gleam"
+const bus_queues = "apps/albedo/src/albedo/platform/bus/bus_queues.gleam"
+
+const metrics = "apps/albedo/src/albedo/observation/metrics.gleam"
 
 const stalls = "apps/albedo/src/albedo/observation/stalls.gleam"
 
@@ -113,38 +119,27 @@ const runtime_shared = "apps/albedo/src/albedo/runtime/shared.gleam"
 
 const session = "apps/albedo/src/albedo/session.gleam"
 
-const command_state = "apps/albedo/src/albedo/session/command_state.gleam"
+const command_state =
+  "apps/albedo/src/albedo/runtime/services/command_state.gleam"
 
 const session_registry = "apps/albedo/src/albedo/session/registry.gleam"
 
-const session_control = "apps/albedo/src/albedo/session/session_control.gleam"
+const session_control =
+  "apps/albedo/src/albedo/runtime/services/session_control.gleam"
 
-const storage_mail = "apps/albedo/src/albedo/storage/mail.gleam"
+const storage_mail = "apps/albedo/src/albedo/records/storage/mail.gleam"
 
-const forwarding = "apps/albedo/src/albedo/transfer/forwarding.gleam"
+const forwarding = "apps/albedo/src/albedo/records/transfer/forwarding.gleam"
 
-const moves = "apps/albedo/src/albedo/transfer/moves.gleam"
+const moves = "apps/albedo/src/albedo/records/transfer/moves.gleam"
 
-const transfer_files = "apps/albedo/src/albedo/transfer/transfer_files.gleam"
+const transfer_files =
+  "apps/albedo/src/albedo/records/transfer/transfer_files.gleam"
 
 const workspace_ssh = "apps/albedo/src/albedo/workspace/ssh.gleam"
 
 /// Reviewed uses that hand out no daemon or extension behavior.
 const reviewed = [
-  Allowed(
-    sdk
-    <> "albedo_release_operations.erl",
-    "gen_server:start_link",
-    Lock,
-    "one optional VM-wide release lease owner serializes admission and its durable uncertainty journal; it exposes only the lock protocol",
-  ),
-  Allowed(
-    sdk
-    <> "albedo_release_operations.erl",
-    "erlang:whereis",
-    Lock,
-    "finds the existing release lease lock for admission and observation; missing owner refuses and is never started by callers",
-  ),
   Allowed(
     "packages/albedo_sqlite/src/albedo_sqlite/marmot_script.gleam",
     "persistent_term:get",
@@ -168,6 +163,18 @@ const reviewed = [
     "gleam/erlang/process.named_subject",
     HandleName,
     "published session callbacks wake the worker after supervisor restarts",
+  ),
+  Allowed(
+    ask_filler,
+    "gleam/otp/actor.named",
+    HandleName,
+    "the supervisor restarts the filler under its fresh per-store name",
+  ),
+  Allowed(
+    ask_filler,
+    "gleam/erlang/process.named_subject",
+    HandleName,
+    "routes and session observers wake the filler after supervisor restarts",
   ),
   Allowed(
     imagegen_calls,
@@ -524,7 +531,7 @@ const reviewed = [
   ),
   Allowed(
     app
-    <> "lifecycle/iroh.gleam",
+    <> "http/iroh/iroh.gleam",
     "gleam/otp/actor.named",
     HandleName,
     "registers the supervised iroh pairing actor under its fresh per-daemon name",
@@ -583,6 +590,24 @@ const reviewed = [
     "ets:lookup",
     Subscriptions,
     "reads a subscriber entry or its pending event queue from the bus's ETS tables",
+  ),
+  Allowed(
+    metrics,
+    "ets:new",
+    Facility,
+    "creates the daemon's unnamed table of active Turn attempts and the collector slot",
+  ),
+  Allowed(
+    metrics,
+    "ets:lookup",
+    Facility,
+    "checks a metrics slot for a dead holder before claiming it",
+  ),
+  Allowed(
+    metrics,
+    "ets:tab2list",
+    Facility,
+    "counts live owners in the bounded metrics table during a scrape",
   ),
   Allowed(
     stalls,
@@ -706,7 +731,7 @@ const reviewed = [
   ),
   Allowed(
     app
-    <> "storage/active_output_store.gleam",
+    <> "records/storage/active_output_store.gleam",
     "global:trans",
     Lock,
     "serializes per-home and per-draft active-output disk updates and VM instance-id initialization",

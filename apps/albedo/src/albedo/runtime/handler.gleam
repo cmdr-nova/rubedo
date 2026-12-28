@@ -1,30 +1,28 @@
 //// Actor message loop, request admission gating, and dispatch for `runtime`.
 
-import albedo/composition/selection
+import albedo/assembly/composition/selection
 import albedo/kernel as python
 import albedo/runtime/admission
 import albedo/runtime/boot
+import albedo/runtime/boot/kernels
+import albedo/runtime/boot/preparation
+import albedo/runtime/boot/reload
+import albedo/runtime/boot/requests
+import albedo/runtime/boot/upgrade
 import albedo/runtime/catalog as session_catalog
-import albedo/runtime/kernels
 import albedo/runtime/observation
-import albedo/runtime/preparation
-import albedo/runtime/reload
-import albedo/runtime/requests
 import albedo/runtime/shared
 import albedo/runtime/state as runtime_state
-import albedo/runtime/upgrade
 import albedo_env/log
 import albedo_sdk/extension
 import gleam/bool
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference
-import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/result
-import gleam/string
 
 fn continue(state: runtime_state.State) -> actor.Next(runtime_state.State, a) {
   admission.retain_resources(
@@ -44,12 +42,7 @@ fn continue(state: runtime_state.State) -> actor.Next(runtime_state.State, a) {
   )
   case state.shutdown {
     Some(runtime_state.ShutdownRequest(reply, deadline)) if !state.closing ->
-      case
-        dict.size(state.booting) == 0
-        && dict.size(state.stopping) == 0
-        && state.observing == 0
-        && dict.size(state.warming) == 0
-      {
+      case runtime_state.drained(state) {
         True ->
           actor.continue(
             runtime_state.State(
@@ -67,22 +60,7 @@ pub fn handle(
   state: runtime_state.State,
   message: runtime_state.Message,
 ) -> actor.Next(runtime_state.State, a) {
-  let state =
-    runtime_state.State(
-      ..state,
-      current: None,
-      requests: dict.filter(state.requests, fn(ticket, _) {
-        admission.retained(ticket)
-      }),
-      withdrawn: list.filter(state.withdrawn, admission.retained),
-    )
-  let state =
-    list.fold(dict.keys(state.requests), state, fn(state, ticket) {
-      case admission.live(ticket) || list.contains(state.withdrawn, ticket) {
-        True -> state
-        False -> requests.cancel(state, ticket)
-      }
-    })
+  let state = requests.refresh(state)
   case message {
     runtime_state.Submitted(ticket, request) ->
       case
@@ -90,15 +68,7 @@ pub fn handle(
         || dict.has_key(state.requests, ticket)
         && requests.preserves_intent(request)
       {
-        True ->
-          handle_request(
-            runtime_state.State(
-              ..state,
-              current: Some(ticket),
-              requests: dict.insert(state.requests, ticket, request),
-            ),
-            request,
-          )
+        True -> handle_request(requests.accept(state, ticket, request), request)
         False -> {
           admission.release(ticket)
           continue(state)
@@ -280,10 +250,6 @@ fn refuse_observation(message: runtime_state.Message, reason: String) -> Bool {
       process.send(reply, Error(reason))
       True
     }
-    runtime_state.ReleaseInventory(reply) -> {
-      process.send(reply, Error(reason))
-      True
-    }
     runtime_state.Summaries(_, reply) -> {
       process.send(reply, Error(reason))
       True
@@ -376,14 +342,15 @@ fn serve(
   message: runtime_state.Message,
 ) -> actor.Next(runtime_state.State, a) {
   case message {
-    runtime_state.FillSpares ->
-      continue(boot.boot_next(runtime_state.State(..state, spare_retry: False)))
+    runtime_state.FillSpares -> continue(boot.fill_spares(state))
     runtime_state.SpareReady(ticket, result) ->
       continue(boot.spare_ready(state, ticket, result) |> boot.boot_next)
     runtime_state.SpareAbandoned(ticket) ->
       continue(boot.spare_abandoned(state, ticket) |> boot.boot_next)
     runtime_state.SpareStopped(ticket, spare, outcome) ->
-      spare_stopped(state, ticket, spare, outcome)
+      continue(
+        boot.spare_stopped(state, ticket, spare, outcome) |> boot.boot_next,
+      )
     runtime_state.SpareAvailable(reply) -> {
       process.send(reply, list.any(state.spares, python.spare_current))
       continue(boot.boot_next(state))
@@ -448,33 +415,29 @@ fn serve(
       )
     runtime_state.ObserveComposition(home, id, reply) ->
       continue(
-        runtime_state.State(
-          ..state,
-          waiting: list.append(state.waiting, [
-            runtime_state.Observe(
-              id,
-              home,
-              runtime_state.CompositionReply(reply),
-              2,
-              state.current,
-            ),
-          ]),
+        runtime_state.enqueue(
+          state,
+          runtime_state.Observe(
+            id,
+            home,
+            runtime_state.CompositionReply(reply),
+            2,
+            state.current,
+          ),
         )
         |> boot.boot_next,
       )
     runtime_state.ObserveCatalog(home, id, reply) ->
       continue(
-        runtime_state.State(
-          ..state,
-          waiting: list.append(state.waiting, [
-            runtime_state.Observe(
-              id,
-              home,
-              runtime_state.CatalogReply(reply),
-              2,
-              state.current,
-            ),
-          ]),
+        runtime_state.enqueue(
+          state,
+          runtime_state.Observe(
+            id,
+            home,
+            runtime_state.CatalogReply(reply),
+            2,
+            state.current,
+          ),
         )
         |> boot.boot_next,
       )
@@ -514,7 +477,7 @@ fn serve(
         reply,
         dict.get(state.compositions, id)
           |> result.map(fn(cached) {
-            Some(#(string.concat(cached.instructions), cached.context))
+            Some(#(cached.instructions, cached.context))
           })
           |> result.unwrap(None),
       )
@@ -579,10 +542,6 @@ fn serve(
       process.send(reply, admission.snapshot(state.admission))
       continue(state)
     }
-    runtime_state.ReleaseInventory(reply) -> {
-      process.send(reply, Ok(release_inventory(state)))
-      continue(state)
-    }
     runtime_state.AdmissionStopped ->
       actor.stop_abnormal("runtime admission owner stopped")
     runtime_state.Submitted(..) | runtime_state.CancelSubmitted(..) ->
@@ -597,93 +556,6 @@ fn serve(
     runtime_state.Abandoned(request, reason) ->
       continue(boot.abandoned(state, request, reason) |> boot.boot_next)
   }
-}
-
-/// Read cached kernel facts without starting, reattaching or stopping one.
-fn release_inventory(state: runtime_state.State) -> #(List(String), json.Json) {
-  let entries = dict.to_list(state.sessions)
-  let observations =
-    list.map(entries, fn(entry) {
-      let kernel = entry.1.kernel
-      #(python.live_work(kernel), python.observation(kernel))
-    })
-  let unknown =
-    list.count(observations, fn(entry) {
-      case entry {
-        #(Ok(_), Ok(observed)) -> !observed.linked
-        _ -> True
-      }
-    })
-  let live_work =
-    list.fold(observations, 0, fn(total, entry) {
-      total + result.unwrap(entry.0, 0)
-    })
-  let busy =
-    list.count(observations, fn(entry) {
-      case entry.1 {
-        Ok(observed) -> observed.busy
-        Error(_) -> False
-      }
-    })
-  let remote_jobs =
-    list.fold(observations, 0, fn(total, entry) {
-      case entry.1 {
-        Ok(observed) -> total + observed.awaited_remote_jobs
-        Error(_) -> total
-      }
-    })
-  #(
-    dict.keys(state.sessions),
-    json.object([
-      #("held_kernels", json.int(list.length(entries))),
-      #("unknown_kernel_observations", json.int(unknown)),
-      #("known_live_cells_and_jobs", json.int(live_work)),
-      #("busy_kernels", json.int(busy)),
-      #("known_awaited_remote_jobs", json.int(remote_jobs)),
-      #("booting", json.int(dict.size(state.booting))),
-      #("waiting", json.int(list.length(state.waiting))),
-      #("preparing", json.int(dict.size(state.preparing))),
-      #("active_workers", json.int(runtime_state.active(state))),
-      #("active_stop_workers", json.int(runtime_state.active_stops(state))),
-      #("failed_stop_sessions", json.int(dict.size(state.failed_stops))),
-      #("stopping_sessions", json.int(dict.size(state.stopping))),
-      #("deferred_sessions", json.int(dict.size(state.deferred))),
-      #("spares", json.int(list.length(state.spares))),
-      #("warming_spares", json.int(dict.size(state.warming))),
-      #("retired_spares", json.int(list.length(state.retired_spares))),
-      #("unconfirmed_spares", json.int(state.unconfirmed_spares)),
-      #(
-        "admission",
-        json.object(
-          dict.to_list(admission.stats(state.admission))
-          |> list.map(fn(entry) { #(entry.0, json.int(entry.1)) }),
-        ),
-      ),
-    ]),
-  )
-}
-
-fn spare_stopped(
-  state: runtime_state.State,
-  ticket: reference.Reference,
-  spare: python.Spare,
-  outcome: Result(Nil, String),
-) -> actor.Next(runtime_state.State, a) {
-  case outcome {
-    Error(reason) -> log.warning("spare stop: " <> reason)
-    Ok(_) -> Nil
-  }
-  continue(
-    runtime_state.State(
-      ..state,
-      warming: dict.delete(state.warming, ticket),
-      retired_spares: case outcome {
-        Error(_) -> [spare, ..state.retired_spares]
-        Ok(_) -> state.retired_spares
-      },
-    )
-    |> boot.boot_next,
-  )
 }
 
 fn request_spares(
@@ -888,22 +760,8 @@ fn handle_open(
           }
       }
     // Already on its way: wait with everyone else.
-    Error(_), Ok(runtime_state.Booting(generation, waiters)) -> {
-      runtime_state.bind_current(state, id, generation)
-      continue(
-        runtime_state.State(
-          ..state,
-          booting: dict.insert(
-            state.booting,
-            id,
-            runtime_state.Booting(generation, [
-              runtime_state.waiter(state, answer),
-              ..waiters
-            ]),
-          ),
-        ),
-      )
-    }
+    Error(_), Ok(booting) ->
+      continue(runtime_state.join(state, id, booting, answer))
     Error(_), Error(_) -> {
       let generation = reference.new()
       let state =
@@ -912,11 +770,9 @@ fn handle_open(
         ])
       let state = case dict.get(state.compositions, id) {
         Ok(cached) if cached.cwd == cwd ->
-          runtime_state.State(
-            ..state,
-            waiting: list.append(state.waiting, [
-              runtime_state.BootKernel(id, generation, cached),
-            ]),
+          runtime_state.enqueue(
+            state,
+            runtime_state.BootKernel(id, generation, cached),
           )
         _ ->
           preparation.prepare(
@@ -942,7 +798,6 @@ fn handle_observed(
   reply: runtime_state.ObservationReply,
   observed: runtime_state.ObservationResult,
 ) -> actor.Next(runtime_state.State, a) {
-  let state = runtime_state.State(..state, observing: state.observing - 1)
   let wanted = case requests.observation_ticket(state, reply) {
     Some(ticket) -> admission.live(ticket)
     None -> True
@@ -959,27 +814,28 @@ fn handle_observed(
   }
   use <- bool.lazy_guard(when: stale && retries > 0, return: fn() {
     continue(
-      runtime_state.State(
-        ..state,
-        waiting: list.append(state.waiting, [
-          runtime_state.Observe(
-            id,
-            home,
-            reply,
-            retries - 1,
-            requests.observation_ticket(state, reply),
-          ),
-        ]),
+      runtime_state.enqueue(
+        state,
+        runtime_state.Observe(
+          id,
+          home,
+          reply,
+          retries - 1,
+          requests.observation_ticket(state, reply),
+        ),
       )
       |> boot.boot_next,
     )
   })
   let state = case failure, discovered {
-    None, Ok(value) ->
+    None, Ok(value) -> {
+      let value =
+        observation.shared_basis(observation.retained_basis(state), value)
       runtime_state.State(
         ..state,
         desired: dict.insert(state.desired, id, value),
       )
+    }
     _, _ -> state
   }
   observation.deliver_observation(reply, observed, failure)

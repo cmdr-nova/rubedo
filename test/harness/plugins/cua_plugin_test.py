@@ -4,9 +4,10 @@ The defects: calls that reach the driver under another driver session than
 the one `close` ends, a reopened driver that keeps the old session, a missing
 explicit executable that falls back to another one, configuration from the
 environment ignored, a helper that builds the wrong tool arguments, a
-structured refusal that loses its code and details, and screenshots that are
-not attached to the cell. The binding starts the driver itself as a stdio
-subprocess and talks to the daemon only for settings, hooks and
+structured refusal that loses its code and details, screenshots that are not
+attached to the cell, and a method that forwards its `locals()` by name to a
+method whose parameters no longer match. The binding starts the driver itself
+as a stdio subprocess and talks to the daemon only for settings, hooks and
 attachments, all of which it skips or fails open without a host, so neither
 a daemon nor a kernel adds anything.
 """
@@ -14,16 +15,19 @@ a daemon nor a kernel adds anything.
 import asyncio
 import base64
 import contextlib
+import inspect
 import json
 import os
 import struct
 import tempfile
 import zlib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Self, cast, override
 
 from albedo_plugins import cua as cua_module
-from albedo_plugins.cua import CuaError, cua
+from albedo_plugins.cua import Cua, CuaError, Observation, Window, cua, find
+from albedo_plugins.cua import api as cua_api
 
 
 def png_bytes(width: int, height: int) -> bytes:
@@ -407,9 +411,11 @@ async def _exercise_window_actions(api: Any) -> Any:
     assert dclicked.tool == "double_click", dclicked
     assert dclicked.args.element_token == "s0000002a:1", dclicked
 
-    rclicked = await win.right_click(10, 20)
+    # An extra option passes through `Window`, `Cua` and `_secondary_click`.
+    rclicked = await win.right_click(10, 20, trace_id="r1")
     assert rclicked.tool == "right_click", rclicked
     assert rclicked.args.window_id == 101, rclicked
+    assert rclicked.args.trace_id == "r1", rclicked
 
     typed = await win.type_text(btn, "42")
     assert typed.args.text == "42", typed
@@ -518,3 +524,40 @@ def test_helpers_send_their_tool_arguments_and_attach_screenshots() -> None:
         assert calls[0]["method"] == "initialize"
         assert calls[0]["socket"] == "/tmp/fake-api.sock"
         assert calls[-1]["params"].get("name") == "end_session"
+
+
+def _parameters(
+    method: Callable[..., object], skip: int
+) -> dict[str, inspect.Parameter]:
+    return dict(list(inspect.signature(method).parameters.items())[skip:])
+
+
+def test_forwarded_parameters_match_the_method_they_reach() -> None:
+    # These methods pass their `locals()` on by name, so a parameter that
+    # differs on one side only fails when a cell calls it: no type checker
+    # sees the call.
+    windows = [
+        (method, getattr(Cua, name), 2)
+        for name, method in vars(Window).items()
+        if inspect.iscoroutinefunction(method)
+        and cua_api._on_window.__name__ in method.__code__.co_names
+    ]
+    assert windows
+    forwards = [
+        (Observation.find, find, 1),
+        (Cua.double_click, Cua._secondary_click, 2),
+        (Cua.right_click, Cua._secondary_click, 2),
+        *windows,
+    ]
+    for caller, callee, skip in forwards:
+        given, accepted = _parameters(caller, 1), _parameters(callee, skip)
+        drift = [p for name, p in given.items() if accepted.get(name) != p]
+        assert not drift, (caller.__qualname__, drift)
+        required = {
+            name
+            for name, p in accepted.items()
+            if p.default is p.empty and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
+        }
+        assert required <= given.keys(), (caller.__qualname__, required)
+        # Any other local would be passed on with the parameters.
+        assert caller.__code__.co_nlocals == len(given) + 1, caller.__qualname__

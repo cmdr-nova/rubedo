@@ -36,11 +36,12 @@ pub fn extension() -> extension.Extension {
     ["models"],
     [
       extension.ModelsPlugin(extension.ModelCatalog(lookup, list_models, None)),
-      extension.ModelProviderPlugin(extension.ModelProvider(
-        provider_name,
-        resolve,
-        Some(fast_mode),
-      )),
+      extension.ModelProviderPlugin(
+        extension.ModelProvider(
+          ..extension.chat_provider(provider_name, resolve),
+          fast_mode: Some(fast_mode),
+        ),
+      ),
       extension.SearchPlugin(web_search.Provider(
         provider_name,
         "Perplexity",
@@ -90,11 +91,11 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
   use found <- option.then(models.lookup_provider(trainer, model))
   use <- bool.guard(!accounts.serves(settings.home(), url), None)
   Some(
-    extension.ModelInfo(
-      ..found,
+    extension.served_model(
+      found,
       model: id,
       provider: provider_name,
-      endpoint: Some(url),
+      endpoint: url,
       environment: [],
     ),
   )

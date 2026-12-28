@@ -31,13 +31,15 @@ export type ConnectOption = {
   optional?: boolean;
   /** Asks for a cloud project and location instead of a key. */
   scoped?: boolean;
+  /** False when its setups cannot run a session, only score lines. */
+  chat?: false;
   /**
    * An external agent runs the setup's turns: its form starts from this, and
    * asks for no key or endpoint because the agent signs in by itself.
    */
   agent?: {
     command: string[];
-    flavor: 'antigravity' | null;
+    flavor: AgentFlavor | null;
   };
 };
 
@@ -49,6 +51,8 @@ const labels: Record<string, string> = {
   // A profile saved for the extension Albedo no longer has.
   antigravity: 'Antigravity (removed)',
   openai: 'OpenAI-compatible',
+  'albedo-proxy': 'albedo',
+  nexus: 'Fireworks',
   'anthropic-api': 'Anthropic-compatible',
   'opencode-go': 'OpenCode Go',
   'opencode-zen': 'OpenCode Zen',
@@ -59,6 +63,7 @@ const labels: Record<string, string> = {
   'github-copilot': 'GitHub Copilot',
   'google-ai-studio': 'Google AI Studio',
   acp: 'ACP agent',
+  stencil: 'Stencil',
 };
 
 export const providerLabel = (extension: string, declared?: string) =>
@@ -69,26 +74,57 @@ export const providerLabel = (extension: string, declared?: string) =>
  * service is called and which models it brings. One table, so the wording is
  * easy to change; it matches the TUI's (cli/internal/tui).
  */
-export const services: { extension: string; label: string; blurb: string }[] = [
+export const services: {
+  extension: string;
+  label: string;
+  blurb: string;
+  note?: string;
+  again?: string;
+  /** appended to the sign-out text, and only when the last account goes. */
+  kept?: string;
+}[] = [
   { extension: 'claude', label: 'Claude', blurb: 'Opus, Sonnet, Haiku' },
   { extension: 'codex', label: 'ChatGPT', blurb: 'Astra, Sol, Terra, Luna' },
+  {
+    extension: 'nexus',
+    label: 'Fireworks Nexus',
+    blurb: 'router models with fast and spot tiers',
+    note: "Signing in replaces the nexus CLI's key. Browser keys last 7 days.",
+    again:
+      'Sign in as the same user to keep your place in the rotation. A different user joins it.',
+    kept: 'The nexus CLI keeps its own key.',
+  },
 ];
 
 /** Extensions whose API keys are saved as accounts rather than on the profile. */
 export const keyAccountExtensions = new Set([
   'openai',
+  'albedo-proxy',
+  'nexus',
   'anthropic-api',
   'opencode-go',
   'perplexity',
   'mistral',
   'google-ai-studio',
+  'stencil',
 ]);
 
 /** Generic extensions always show their setups by name: each is a different service. */
 export const generic = (extension: string) =>
-  extension === 'openai' || extension === 'anthropic-api';
+  extension === 'openai' ||
+  extension === 'albedo-proxy' ||
+  extension === 'anthropic-api';
 
-const keyForms: ConnectOption[] = [
+export const keyForms: ConnectOption[] = [
+  {
+    id: 'albedo-proxy',
+    label: 'albedo',
+    detail: "another albedo's models",
+    extension: 'albedo-proxy',
+    name: 'albedo',
+    endpoint: '',
+    protocol: 'responses',
+  },
   {
     id: 'anthropic-api',
     label: 'Anthropic-compatible',
@@ -105,6 +141,15 @@ const keyForms: ConnectOption[] = [
     extension: 'claude',
     name: 'anthropic',
     protocol: 'chat_completions',
+  },
+  {
+    id: 'nexus',
+    label: 'Fireworks',
+    detail: 'router models with ultrafast, spot and flex tiers',
+    extension: 'nexus',
+    name: 'nexus',
+    endpoint: 'https://api.fireworks.ai/inference/v1',
+    protocol: 'responses',
   },
   {
     id: 'openrouter',
@@ -172,6 +217,27 @@ const keyForms: ConnectOption[] = [
     protocol: 'chat_completions',
   },
   {
+    id: 'embeddings',
+    label: 'Embedding server',
+    detail: 'an OpenAI-compatible endpoint that only embeds',
+    extension: 'openai',
+    name: 'embeddings',
+    endpoint: '',
+    protocol: 'chat_completions',
+    optional: true,
+    chat: false,
+  },
+  {
+    id: 'stencil',
+    label: 'Stencil',
+    detail: 'picks the lines that answer a question; no chat',
+    extension: 'stencil',
+    name: 'stencil',
+    endpoint: 'https://cloud.stencil.so/v1',
+    protocol: 'chat_completions',
+    chat: false,
+  },
+  {
     id: 'bedrock',
     label: 'Amazon Bedrock',
     detail: 'AWS credentials on the daemon host',
@@ -224,6 +290,15 @@ export const agentForms: ConnectOption[] = [
     agent: { command: ['agy', 'acp'], flavor: 'antigravity' },
   },
   {
+    id: 'omp',
+    label: 'omp',
+    detail: 'the oh-my-pi coding agent',
+    extension: 'acp',
+    name: 'omp',
+    protocol: 'responses',
+    agent: { command: ['omp', 'acp'], flavor: 'omp' },
+  },
+  {
     id: 'acp',
     label: 'Other ACP agent',
     detail: 'any CLI that speaks the Agent Client Protocol',
@@ -233,6 +308,33 @@ export const agentForms: ConnectOption[] = [
     agent: { command: [], flavor: null },
   },
 ];
+
+/** The agents the daemon starts in a way of their own, one for each flavor. */
+export const knownAgents = agentForms.filter((form) => form.agent?.flavor);
+
+const knownAgent = (flavor?: AgentFlavor | null) =>
+  flavor
+    ? knownAgents.find((form) => form.agent?.flavor === flavor)
+    : undefined;
+
+/** What the page calls an agent of `flavor`, or null for one with none. */
+export const agentLabel = (flavor?: AgentFlavor | null): string | null =>
+  knownAgent(flavor)?.label ?? null;
+
+/** A setup of a known agent in one line, such as `omp · <model>`, or null for any other. */
+export function agentSummary(
+  flavor: AgentFlavor | null | undefined,
+  model: string,
+): string | null {
+  const label = agentLabel(flavor);
+  return label && `${label} · ${model}`;
+}
+
+/** What a list calls the setup `name`: a known agent's label under the name its form suggests, else `name`. */
+export function agentTitle(name: string, flavor?: AgentFlavor | null): string {
+  const known = knownAgent(flavor);
+  return known?.name === name ? known.label : name;
+}
 
 /** Sign-ins first (what most people want), then key forms, then agents; service sign-ins are not providers. */
 export function connectOptions(providers: LoginProvider[]): ConnectOption[] {
@@ -302,6 +404,7 @@ export function automatic(profile: Profile, accounts: Account[]): string {
 // mirrors the TUI's form (cli/internal/tui/screens/settings/accounts/login_provider.go).
 
 export type Agent = NonNullable<ProviderSettings['profiles'][string]['agent']>;
+export type AgentFlavor = NonNullable<Agent['flavor']>;
 export type AgentChange = NonNullable<
   NonNullable<NonNullable<ProviderSettingsPatch['profiles']>[string]>['agent']
 >;
@@ -309,7 +412,7 @@ export type AgentChange = NonNullable<
 /** The form's fields, each as the text a person edits. */
 export type AgentDraft = {
   command: string;
-  flavor: '' | 'antigravity';
+  flavor: '' | AgentFlavor;
   /** One `KEY=value` or `KEY=$VAR` per line. */
   environment: string;
   fallback: string;
@@ -317,7 +420,7 @@ export type AgentDraft = {
 
 /** Where an agent's credentials come from, since no field asks for any. */
 export const agentSignIn =
-  "The agent keeps its own sign-in, and Albedo keeps no key or account for it. Continuing asks the agent which models it has. One that is not signed in opens its sign-in in a browser on the daemon's machine.";
+  "The agent keeps its own sign-in, and Albedo keeps no key or account for it. Continuing asks the agent which models it has. One that is not signed in may open its sign-in in a browser on the daemon's machine.";
 
 /** What saving a setup that already exists does: it asks the agent nothing. */
 export const agentEditing =

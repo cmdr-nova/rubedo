@@ -54,6 +54,19 @@ default, has no extension dependencies, and declares `Correspondence`, `Inbox`,
   with `ledger.sweep_tokens`, which removes tokens left by session deletions and
   interrupted writes. It runs under the settings lock, so it never removes a
   token that a create or patch is still committing.
+- [`discord.openapi.yaml`](discord.openapi.yaml) describes the JSON lines the
+  extension exchanges with
+  [`albedo_discord.py`](../../python/runtime/services/albedo_discord.py), which
+  holds the Gateway connection and makes the REST calls. It also covers the
+  Components V2 and interaction bodies that
+  [`cards.gleam`](src/albedo_ext_discord/actions/cards.gleam) builds. Run
+  `nix develop -c extensions/discord/generate.sh` from the repository root after
+  changing the spec, and pass `--check` to check for drift. The codecs use the
+  shared `albedo_wire` JSON helpers and accept additional fields. A request's
+  generated `*_request_fields` function returns its fields without the
+  surrounding object, because the helper port adds the request `id` in front.
+  [`ingest.gleam`](src/albedo_ext_discord/messages/ingest.gleam) fills in what a
+  message or reaction left out.
 
 ## Peer discovery
 
@@ -65,7 +78,7 @@ connect with a memory peer extension at runtime:
 - `start_manager` registers `peers.discord_gateway()` (`DiscordGateway`) with
   `attachment`, `allowed`, and `reply` callbacks. A memory peer calls these to
   read bot attachment and epoch
-  ([`memory.gleam`](src/albedo_ext_discord/memory.gleam)), check reply
+  ([`memory.gleam`](src/albedo_ext_discord/messages/memory.gleam)), check reply
   permission when `discord` is deliverable for the session
   (`sdk_selection.deliverable_in`), and send `!recall` answers through
   `manager.memory_reply`.
@@ -74,47 +87,56 @@ connect with a memory peer extension at runtime:
   - `hooks.settled` holds once `peers.settlement(host.peers)` is `Active`: the
     host has settled startup and Discord survived quarantine. Until then the
     gateway manager's reconciliation
-    ([`manager.gleam`](src/albedo_ext_discord/manager.gleam)) starts no bot, so
-    no message can arrive that Honcho would miss, and a quarantined Discord
-    never runs bots. This holds whether or not Honcho is installed. Bots start
-    on the first tick after startup settles.
+    ([`manager.gleam`](src/albedo_ext_discord/gateway/manager.gleam)) starts no
+    bot, so no message can arrive that Honcho would miss, and a quarantined
+    Discord never runs bots. This holds whether or not Honcho is installed. Bots
+    start on the first tick after startup settles.
   - When `discord` is deliverable for the session
     (`sdk_selection.deliverable_in`), `hooks.capture` inspects
     `peers.lookup_status(host.peers, peers.discord_memory())`. `Present(peer)`
     forwards accepted message events to `peer.capture`; `Unavailable` or
     `NotInstalled` returns `Ok(False)` and ingress proceeds normally. Errors
     inside `hooks.capture` stay isolated in
-    [`ingest.gleam`](src/albedo_ext_discord/ingest.gleam)'s nested savepoint.
+    [`ingest.gleam`](src/albedo_ext_discord/messages/ingest.gleam)'s nested
+    savepoint.
 - `wake` looks up `peers.discord_memory()` via `peers.lookup` and signals
   `peer.wake(session)` when present.
 
 Peer registration only enables delivery to Honcho. Actual capture and `!recall`
 still require Honcho workspace configuration (`honcho.workspace`), a matching
 bot attachment and non-empty epoch in
-[`memory.gleam`](src/albedo_ext_discord/memory.gleam) (`discord_memory_epochs`,
-which rotates on attach, detach, or bot token changes), and an effective Honcho
-session grant. Honcho includes the attachment epoch in each audience key.
+[`memory.gleam`](src/albedo_ext_discord/messages/memory.gleam)
+(`discord_memory_epochs`, which rotates on attach, detach, or bot token
+changes), and an effective Honcho session grant. Honcho includes the attachment
+epoch in each audience key.
 
 ## Channels and delivery
 
-[`ingest.gleam`](src/albedo_ext_discord/ingest.gleam) gates inbound messages,
-reactions, and typing holds per session on `sdk_selection.deliverable_in`
-(disabled globally/per-session, `importing`, and `moved` sessions drop or defer
-nothing). Accepted messages post as inbox `event` inputs once per message in the
-same transaction that advances the channel cursor. Deleting a session cascades
-across all bot tables.
+[`ingest.gleam`](src/albedo_ext_discord/messages/ingest.gleam) gates inbound
+messages, reactions, and typing holds per session on
+`sdk_selection.deliverable_in` (disabled globally/per-session, `importing`, and
+`moved` sessions drop or defer nothing). Accepted messages post as inbox `event`
+inputs once per message in the same transaction that advances the channel
+cursor. Deleting a session cascades across all bot tables.
 
 - In `tool` delivery mode, messages steer a running turn at its next step. In
   `turn` mode, messages wait until the running turn ends.
+- Reactions in server channels post as `NextTurn` in either mode, so they never
+  start a turn. Reactions in allowed DMs steer, and wake a resting session.
 - Setting `mentions only` filters out non-mentioning messages and unrelated
   reactions.
 - Allowed DMs deliver immediately. Non-allowed DMs create pending requests.
 - Messages from instructors open `[discord instructor …]`. See
   [people and instructions](#people-and-instructions).
 - Mention IDs render with readable names in delivered views (`<@username:123>`,
-  `<#name:123>`, `<@&name:123>`). Honcho memory reads message content without
-  the event header, and `discord.send` and `discord.dm` expect raw `<@id>`
-  mentions.
+  `<#name:123>`, `<@&name:123>`). `discord.send`, `discord.dm` and
+  `discord.edit` take that form or the raw one and send Discord the raw one.
+  They also turn `@username`, as message headers show it, into a mention. The
+  bot process remembers who wrote or was mentioned in that server or DM since it
+  started, and asks Discord once about any other name in a server. A name nobody
+  there goes by stays text, as does code. Webhooks are left out because they
+  choose their own names. Honcho memory reads message content without the event
+  header.
 - When `discord_memory` and `discord_gateway` peers are present and Honcho has
   `honcho.workspace`, a matching bot attachment and epoch, and an effective
   session grant, `!recall <question>` answers per `(bot, epoch, channel, user)`
@@ -166,15 +188,36 @@ seconds of someone else's message in that channel, extends the channel's hold to
 `input.event_hold_max_ms`. Typing never reopens a window that already closed, so
 a peer that keeps typing delays a turn by at most those 7 seconds.
 
-Once a turn's model begins to answer (the session's `Responding` event), the bot
-shows itself typing (`POST /channels/{id}/typing`) in each channel whose message
-the turn has read, every 7 seconds on the manager's tick, until the turn ends or
-the bot sends there. Nothing shows while the turn prepares, compacts, waits on
-the provider, or restarts a request for a new message. A turn that ends drops
-the letters it read, answered or not, so a later turn does not show typing for
-them. [`typing.gleam`](src/albedo_ext_discord/typing.gleam) decides which
+While a turn's model is responding, the bot shows itself typing
+(`POST /channels/{id}/typing`) in each channel whose message the turn has read,
+every 7 seconds on the manager's tick, until the turn ends or the bot sends
+there. `discord.typing` chooses when a response counts:
+
+| Value      | Typing shows                                                                                                    |
+| ---------- | --------------------------------------------------------------------------------------------------------------- |
+| `thinking` | From a request's first thinking, text, or tool call output (the default), until the turn ends or the bot sends. |
+| `tool`     | Only while a request writes a tool call, until that request is over (its `CallSent` event).                     |
+| `send`     | From when a tool call's arguments contain `discord.send(`, until that request is over.                          |
+
+Nothing shows before the first response while the turn prepares, compacts, or
+waits on the provider. In `tool` and `send` modes nothing shows while the model
+thinks or writes text, or while a tool runs, and typing stops when the request's
+call is sent. A bot that starts while its session's turn is already running (the
+stored stage is `model` or `tool`) starts preparing, so the turn's later output
+still shows typing. A turn that ends drops the letters it read, answered or not,
+so a later turn does not show typing for them. The setting is reread on the
+manager's tick, as `discord.debounceMs` is.
+[`typing.gleam`](src/albedo_ext_discord/gateway/typing.gleam) decides which
 channels are due; the manager hears turns through its managed `observe`
 contribution.
+
+When a turn fails without being cancelled, the bot says so once, in the channel
+where its owner, an instructor, or someone allowed to DM it last wrote. The
+owner's DM gets the reason, `-# the turn failed: <reason>`. Anywhere else it
+says `-# the turn failed, the reason is in albedo`, since a provider's error can
+name an account. With no such message it goes to the owner's DM. Further
+failures are quiet for whoever was told until a turn succeeds. A notice that
+cannot be sent is logged, not retried.
 
 Allowed DMs and `tool`-channel messages can interrupt an in-flight model request
 up to three times before visible output or tool calls occur, restarting the
@@ -183,14 +226,40 @@ request with the queued messages.
 ## Kernel binding
 
 [`discord.py`](../../python/bindings/services/albedo_plugins/discord.py) exposes
-`send`, `dm`, `history`, `show_media`, `fetch_media`, `react`, `channels`,
-`status`, and [`ask`](#question-cards).
-[`refs.gleam`](src/albedo_ext_discord/refs.gleam) maps short handles (`c3`) and
-channel names.
+`send`, `dm`, `history`, `reveal`, `show_media`, `fetch_media`, `react`, `edit`,
+`delete`, `channels`, `status`, and [`ask`](#question-cards).
+[`refs.gleam`](src/albedo_ext_discord/messages/refs.gleam) maps short handles
+(`c3`) and channel names.
 
 `send` and `dm` accept up to 10 files of at most 10 MiB each. Host errors raise
 `DiscordError`. End silent turns with `await end_turn()`
 ([inbox ending turns](../../robot-docs/inbox.md#ending-a-turn-without-user-facing-output)).
+
+### Editing and deleting
+
+`edit` and `delete` act on messages this bot sent, in the channels `send` may
+post in. [`rpc.own_message`](src/albedo_ext_discord/rpc.gleam) compares the
+bot's user ID with the author ID recorded in `discord_message_refs`, or with the
+one Discord returns when none is recorded, and refuses any other message with
+`denied`. Do not leave that check to Discord: a bot with Manage Messages could
+delete anyone's message. Neither operation needs a permission beyond the
+invite's.
+
+An edit is refused past 2000 characters, because it cannot be split, and sends
+no allowed mentions, so it pings nobody. Attachments stay on the message.
+Question cards cannot be edited.
+
+An edit replaces the message's stored excerpt with what Discord returned. A
+delete clears the excerpt and sets `deleted`, and keeps the row so the number is
+not given to another message. Deleting a message someone already removed from
+Discord succeeds and clears it the same way. Any later call naming that number
+fails with `message N was deleted`, except `history(before=N)`, where it is only
+a position. History reads Discord each time. Session transcripts keep the text
+the agent wrote.
+
+The helper ignores `MESSAGE_UPDATE` and `MESSAGE_DELETE`. After a person edits a
+message in Discord, its stored excerpt stays as it was until history or a reveal
+reads the message again, and a message a person deletes keeps its excerpt.
 
 ### Question cards
 
@@ -206,23 +275,23 @@ card, records it, and only then tells the session's clients and ends a blocking
 turn. If the card cannot be posted, it withdraws the set and the call fails, so
 no turn waits on a set nobody was shown.
 
-[`cards.gleam`](src/albedo_ext_discord/cards.gleam) is the card: its draft, what
-each click does to it, and the Components V2 message. One question shows at a
-time, because a message holds 40 components and 4000 characters of text. Options
-are rows with a button each, a multi-select question is a select menu, and the
-person's own answer is typed in a modal. Long descriptions and answers are cut
-on the card only. The stored answer is whole.
+[`cards.gleam`](src/albedo_ext_discord/actions/cards.gleam) is the card: its
+draft, what each click does to it, and the Components V2 message. One question
+shows at a time, because a message holds 40 components and 4000 characters of
+text. Options are rows with a button each, a multi-select question is a select
+menu, and the person's own answer is typed in a modal. Long descriptions and
+answers are cut on the card only. The stored answer is whole.
 
 Clicks arrive as interactions on the gateway.
-[`interactions.gleam`](src/albedo_ext_discord/interactions.gleam) answers each
-one from the stored card, so a draft outlives the bot process. Only the bot's
-owner may use a card. Anyone else gets a reply only they see. Send and Dismiss
-settle the set through the questions ledger as the person, marked `discord`. The
-manager hands each click to its own process, since Discord fails an interaction
-left unanswered for three seconds. If the daemon has not replied after two
-seconds, the bot process acknowledges the click itself and applies the reply as
-an edit when it comes. A modal that late is dropped, and the person clicks
-again.
+[`interactions.gleam`](src/albedo_ext_discord/actions/interactions.gleam)
+answers each one from the stored card, so a draft outlives the bot process. Only
+the bot's owner may use a card. Anyone else gets a reply only they see. Send and
+Dismiss settle the set through the questions ledger as the person, marked
+`discord`. The manager hands each click to its own process, since Discord fails
+an interaction left unanswered for three seconds. If the daemon has not replied
+after two seconds, the bot process acknowledges the click itself and applies the
+reply as an edit when it comes. A modal that late is dropped, and the person
+clicks again.
 
 A card whose set settles somewhere else redraws as settled. The manager finds
 such cards on its two-second tick and edits each once. A card whose message is
@@ -236,8 +305,8 @@ refuses the whole message when one limit is passed, and the person sees nothing.
 
 ### Spoilers
 
-[`ingest.gleam`](src/albedo_ext_discord/ingest.gleam) masks paired `||` spans as
-`[spoiler]` before inbox delivery, memory capture, and reaction preview
+[`ingest.gleam`](src/albedo_ext_discord/messages/ingest.gleam) masks paired `||`
+spans as `[spoiler]` before inbox delivery, memory capture, and reaction preview
 clipping. It replaces `SPOILER_` attachment filenames with the same marker and
 withholds their refs. History derives custom emoji refs only from visible text.
 
@@ -273,10 +342,10 @@ manager restarts bots whose resolved route changes.
 
 ## Bot process and transfers
 
-[`manager.gleam`](src/albedo_ext_discord/manager.gleam) reconciles bot helper
-processes running
+[`manager.gleam`](src/albedo_ext_discord/gateway/manager.gleam) reconciles bot
+helper processes running
 [`albedo_discord.py`](../../python/runtime/services/albedo_discord.py) through
-[`port.gleam`](src/albedo_ext_discord/port.gleam) and
+[`port.gleam`](src/albedo_ext_discord/gateway/port.gleam) and
 [`helper_port.gleam`](../../packages/albedo_sdk/src/albedo_sdk/helper_port.gleam)
 (`open` through
 [`host_resources.open_python`](../../packages/albedo_sdk/src/albedo_sdk/host_resources.gleam),

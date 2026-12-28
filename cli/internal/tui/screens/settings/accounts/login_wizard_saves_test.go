@@ -20,6 +20,7 @@ import (
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/platform/config"
+	"albedo/cli/internal/terminalclient/chrome"
 	"albedo/cli/internal/testutil/testwire"
 
 	tea "charm.land/bubbletea/v2"
@@ -117,7 +118,7 @@ func newWizardDaemon(t *testing.T, models ...string) (*wizardDaemon, *daemon.Con
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id": "saved-key", "provider": body["provider"], "label": "", "detail": "", "kind": "key", "source": "saved",
-				"endpoint": body["endpoint"], "limited_until": nil, "email": nil, "plan": nil, "needs_sign_in": false, "selected_by_profiles": []string{}, "rotated_by_profiles": []string{},
+				"endpoint": body["endpoint"], "limited_until": nil, "email": nil, "plan": nil, "needs_sign_in": false, "expires_at": nil, "selected_by_profiles": []string{}, "rotated_by_profiles": []string{},
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/models":
 			items := []any{}
@@ -242,7 +243,7 @@ func newWizardRun(t *testing.T, conn *daemon.Connection, hint string, extra ...m
 	for _, more := range extra {
 		maps.Copy(profiles.Providers, more)
 	}
-	listed := daemon.SignIns{Logins: []daemon.SignIn{{Provider: "claude", Label: "Claude", Protocol: "chat_completions", Flows: []string{"browser"}}}}
+	listed := daemon.SignIns{Providers: []daemon.SignIn{{ID: "claude", Label: "Claude", Flows: []string{"browser"}}}}
 	run.step(signInsLoadedMsg{Gen: m.Generation, Loaded: true, Listed: listed, Profiles: &profiles})
 	return run
 }
@@ -289,7 +290,7 @@ func TestLoginWizardCloudRowsSaveWithoutAKey(t *testing.T) {
 	run.answer(StepLocation, "europe-west4")
 	run.manualModel("gemini-fixture")
 	if got := run.result(); got.Extension != "vertex" || got.Model != "gemini-fixture" || hasKey(got) || got.AccountID != nil ||
-		deref(got.Project) != "fixture-project" || deref(got.Location) != "europe-west4" {
+		chrome.Text(got.Project) != "fixture-project" || chrome.Text(got.Location) != "europe-west4" {
 		t.Fatalf("vertex saved %+v", got)
 	}
 
@@ -329,6 +330,24 @@ func TestLoginWizardKeyRowsKeepTheirDefaultEndpoint(t *testing.T) {
 	run.manualModel("glm-free")
 	if got := run.result(); got.Extension != "opencode-zen" || got.BaseURL != "https://opencode.ai/zen/v1" || got.Protocol != "chat_completions" || hasKey(got) {
 		t.Fatalf("opencode-zen saved %+v", got)
+	}
+}
+
+// Another albedo has its own row in the sign-in list, which goes straight to
+// its address and key.
+func TestLoginWizardAlbedoRowAsksForAddressAndKey(t *testing.T) {
+	fake, conn := newWizardDaemon(t)
+	run := newWizardRun(t, conn, "")
+	run.pick(StepChoose, rowNewKey+albedoRow)
+	run.answer(StepName, "")
+	run.answer(StepBaseURL, "http://mac:4318")
+	run.answer(StepAPIKey, "far-key")
+	run.manualModel("claude/fixture")
+	if got := run.result(); run.saved.Name != "albedo" || got.Extension != "albedo-proxy" || got.BaseURL != "http://mac:4318" || got.Protocol != "responses" || got.AccountID == nil {
+		t.Fatalf("saved %q as %+v", run.saved.Name, got)
+	}
+	if keys := fake.savedKeys(); len(keys) != 1 || keys[0]["endpoint"] != "http://mac:4318" {
+		t.Fatalf("saved keys %+v", keys)
 	}
 }
 
@@ -433,7 +452,7 @@ func TestLoginWizardAgyRowSavesAnAgentProfile(t *testing.T) {
 		enquiry("answered", "", "gemini-4-neon", "Gemini 4 Neon", "gemini-4-hydrogen", "Gemini 4 Hydrogen"),
 	}}
 	run := newWizardRun(t, conn, "")
-	run.pick(StepChoose, rowNewAgent+antigravityRow)
+	run.pick(StepChoose, rowNewAgent+"add-agy")
 	run.answer(StepName, "agy")
 	run.expect(StepAgent)
 	form := run.m.Agent
@@ -474,6 +493,84 @@ func TestLoginWizardAgyRowSavesAnAgentProfile(t *testing.T) {
 	if env := sent["environment"].(map[string]any); !reflect.DeepEqual(env["GEMINI_API_KEY"], map[string]any{"source": "env", "value": "GEMINI_KEY"}) ||
 		!reflect.DeepEqual(env["NOTE"], map[string]any{"source": "literal", "value": "two words"}) {
 		t.Fatalf("the daemon was sent environment %+v", env)
+	}
+}
+
+// Every agent the daemon knows has a row that fills in its command and saves
+// the flavor the daemon starts it by. A wrong flavor would start the agent
+// with its own prompt and tools.
+func TestLoginWizardKnownAgentRowsSaveTheirCommandAndFlavor(t *testing.T) {
+	for _, known := range []struct {
+		row, name, flavor string
+		command           []string
+	}{
+		{"add-agy", "agy", config.AgentAntigravity, []string{"agy", "acp"}},
+		{"add-omp", "omp", config.AgentOhMyPi, []string{"omp", "acp"}},
+	} {
+		t.Run(known.name, func(t *testing.T) {
+			fake, conn := newWizardDaemon(t)
+			fake.enquiries = [][]map[string]any{{enquiry("answered", "", "model-zq", "Model ZQ")}}
+			run := newWizardRun(t, conn, "")
+			run.pick(StepChoose, rowNewAgent+known.row)
+			// A blank answer takes the name the row suggests.
+			run.answer(StepName, "")
+			run.expect(StepAgent)
+			run.step(saveForm)
+			run.pick(StepModels, "model:model-zq")
+			got := run.result()
+			if run.saved.Name != known.name || !reflect.DeepEqual(got.Agent, &config.Agent{Command: known.command, Flavor: known.flavor}) {
+				t.Fatalf("saved %q with agent %+v", run.saved.Name, got.Agent)
+			}
+			if sent := fake.agentPatch(t, known.name); sent["flavor"] != known.flavor {
+				t.Fatalf("the daemon was sent agent %+v", sent)
+			}
+		})
+	}
+}
+
+// The form's agent field reaches every kind in both directions, and shows
+// the chosen one even where the whole choice does not fit.
+func TestAgentFormKindStepsThroughEveryAgent(t *testing.T) {
+	form := newAgentForm("helper", false, config.Agent{}, nil)
+	form.Focus = slices.Index(agentFields, agentKind)
+	for _, step := range []struct {
+		key           rune
+		flavor, shown string
+	}{
+		{tea.KeyRight, config.AgentAntigravity, "‹Antigravity›"},
+		{tea.KeyRight, config.AgentOhMyPi, "‹omp›"},
+		{tea.KeyRight, "", "‹other›"},
+		{tea.KeyLeft, config.AgentOhMyPi, "‹omp›"},
+	} {
+		form.update(tea.KeyPressMsg{Code: step.key})
+		if form.Flavor != step.flavor {
+			t.Fatalf("the form moved to %q, want %q", form.Flavor, step.flavor)
+		}
+		for _, width := range []int{100, 36} {
+			if drawn := ansi.Strip(strings.Join(form.view(width, nil), "\n")); !strings.Contains(drawn, step.shown) {
+				t.Fatalf("at width %d the form does not show %s:\n%s", width, step.shown, drawn)
+			}
+		}
+	}
+}
+
+// The accounts list calls a known agent's setup by the agent's name, and
+// offers to add only the known agents that have no setup yet.
+func TestAccountsOffersKnownAgentsWithoutASetup(t *testing.T) {
+	_, conn := newWizardDaemon(t)
+	agent := func(flavor string, command ...string) config.Settings {
+		return config.Settings{Extension: "acp", Model: "m", Protocol: "responses", Agent: &config.Agent{Command: command, Flavor: flavor}}
+	}
+	run := newWizardRun(t, conn, "", map[string]config.Settings{
+		"agy": agent(config.AgentAntigravity, "agy", "acp"), "second": agent(config.AgentAntigravity, "agy", "acp"),
+	})
+	rows, more := run.m.agentRows(map[string]func(int) string{})
+	var names []string
+	for _, row := range rows {
+		names = append(names, row.Name)
+	}
+	if want := []string{"Antigravity", "second", "add omp", "add another ACP agent"}; !slices.Equal(names, want) || more != nil {
+		t.Fatalf("the list shows %q, want %q", names, want)
 	}
 }
 
@@ -536,7 +633,7 @@ func TestLoginWizardLeavingGivesAnAgentEnquiryUp(t *testing.T) {
 	fake, conn := newWizardDaemon(t)
 	fake.enquiries = [][]map[string]any{{enquiry("signing_in", "FINISH-zq")}}
 	run := newWizardRun(t, conn, "")
-	run.pick(StepChoose, rowNewAgent+antigravityRow)
+	run.pick(StepChoose, rowNewAgent+"add-agy")
 	run.answer(StepName, "agy")
 	var begin tea.Cmd
 	run.m, begin = run.m.Update(saveForm)
@@ -577,7 +674,7 @@ func TestLoginWizardEditingAnAgentSetupSavesItsForm(t *testing.T) {
 	}
 	form.Inputs[agentEnv].SetValue("KEY=$AGY_KEY")
 	form.Focus = slices.Index(agentFields, agentKind)
-	run.step(tea.KeyPressMsg{Code: tea.KeyRight})
+	run.step(tea.KeyPressMsg{Code: tea.KeyLeft})
 	run.step(saveForm)
 	sent := fake.agentPatch(t, "agy")
 	env := sent["environment"].(map[string]any)

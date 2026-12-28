@@ -2,7 +2,9 @@
 
 import albedo_bytes/scalars
 import albedo_model as types
+import albedo_model/refusal
 import albedo_model/size
+import albedo_sdk/compaction/row
 import albedo_sdk/compaction_prompt
 import albedo_sdk/image_codec
 import albedo_sdk/message_content
@@ -11,10 +13,12 @@ import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/transcript
 import gleam/bool
+import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/set.{type Set}
 import gleam/string
 
 /// Live-only progress updates; the session actor owns counts and elapsed time.
@@ -47,17 +51,6 @@ pub type Progress {
   )
 }
 
-pub fn progress_stage(stage: ProgressStage) -> String {
-  case stage {
-    Preparing -> "preparing"
-    PreCompactHook(..) -> "pre_compact_hook"
-    PostCompactHook(..) -> "post_compact_hook"
-    Summarizing -> "summarizing"
-    Merging -> "merging"
-    RewritingNotes -> "notes"
-  }
-}
-
 /// The job a summarizer call performs, independent of its progress stage.
 pub type SummaryPurpose {
   HistorySummary
@@ -73,7 +66,7 @@ pub type SummaryRequest {
   SummaryRequest(
     model: String,
     previous: Option(String),
-    evicted: List(types.Input),
+    evicted: List(Row),
     max_output_tokens: Int,
     instructions: String,
     /// The request the session would send now (`Context.current`). Given,
@@ -82,7 +75,7 @@ pub type SummaryRequest {
     /// prefix from the cache the previous request wrote; `instructions` say
     /// which stretch of it to summarize, and `previous` and `evicted` are
     /// not sent.
-    replay: Option(List(types.Input)),
+    replay: Option(List(Row)),
     purpose: SummaryPurpose,
   )
 }
@@ -148,7 +141,7 @@ pub type Summary {
   Summary(text: String, cut_off: Bool, written_by: Option(Int))
 }
 
-/// A reply's text as a summary may keep it. A refusal or a filter keeps
+/// A reply's text as a summary may keep it. A reply a filter blocked keeps
 /// none, and neither does an output limit reached before much text, which is
 /// how a reply whose thinking spent its whole budget ends; a long reply cut
 /// at the limit keeps what it wrote, says where it stopped, and is marked
@@ -160,6 +153,10 @@ pub fn reply_text(
 ) -> Result(Summary, SummaryError) {
   let text = string.trim(text)
   case text, finish {
+    _, types.ContentFiltered(category, explanation) ->
+      Error(Unfinished(
+        incomplete_summary <> ": " <> refusal.filtered(category, explanation),
+      ))
     "", _ -> Error(Unfinished(empty_summary))
     _, types.Complete | _, types.ToolCalls ->
       Ok(Summary(text, False, written_by))
@@ -171,8 +168,6 @@ pub fn reply_text(
             incomplete_summary <> ": its output limit came first",
           ))
       }
-    _, types.ContentFiltered ->
-      Error(Unfinished(incomplete_summary <> ": a content filter stopped it"))
     _, types.OtherFinish(reason) ->
       Error(Unfinished(incomplete_summary <> ": " <> reason))
   }
@@ -208,7 +203,7 @@ pub type Context {
     force: Bool,
     summarize: fn(SummaryRequest) -> Result(Summary, SummaryError),
     /// History with folds stored by other strategies applied; see `Prior`.
-    prior: fn(List(types.Input)) -> Result(Prior, String),
+    prior: fn(List(Row)) -> Result(Prior, String),
     /// The images the provider carrying the request accepts, so a strategy
     /// that renders any makes them fit rather than be refused.
     images: types.ImageLimits,
@@ -225,28 +220,33 @@ pub type Context {
     /// (`SummaryRequest.replay`) reads all but its end from the provider's
     /// cache instead of paying full price for the history it summarizes.
     /// `None` otherwise.
-    current: Option(List(types.Input)),
+    current: Option(List(Row)),
     /// The store scoped to the extension whose strategy or notes layer runs.
     /// `extension.compaction` and `extension.notes` set it before each call.
     storage: storage.Storage,
     /// How big the requests and rows this strategy weighs are.
     sizing: Sizing,
     /// Stored inputs through the requested number of user messages.
-    canonical_prefix: Option(fn(Int) -> Result(List(types.Input), String)),
+    canonical_prefix: Option(fn(Int) -> Result(List(Row), String)),
+    /// Changes whenever the session's stored rows are rewritten. `None` when
+    /// the caller cannot say.
+    prefix_revision: fn() -> Option(Int),
   )
 }
 
-/// One input and its durable occurrence, if it came from the transcript.
-pub type Row {
-  Row(input: types.Input, source: Option(transcript.SourceRef))
-}
+pub type Row =
+  row.Row
 
 pub fn unsourced(inputs: List(types.Input)) -> List(Row) {
-  list.map(inputs, Row(_, None))
+  list.map(inputs, row.wrote)
 }
 
 pub fn row_inputs(rows: List(Row)) -> List(types.Input) {
-  list.map(rows, fn(row) { row.input })
+  list.map(rows, row.input)
+}
+
+pub fn row_entries(rows: List(Row)) -> List(transcript.Entry) {
+  list.map(rows, row.entry)
 }
 
 /// How big a session's requests and history rows are, in provider tokens.
@@ -256,13 +256,12 @@ pub type Sizing {
     /// instructions and tools included: the provider's count when its route
     /// has a count endpoint, else what reported usage measured plus an
     /// estimate of what it does not cover.
-    request: fn(List(types.Input)) -> size.Total,
+    request: fn(List(Row)) -> size.Total,
+    /// Saved notes for the current projection only. Auxiliary requests and
+    /// row budgets never include them.
+    notes: List(fn(Prepared) -> Prepared),
     /// Rows are measured by their durable occurrence when billed, else estimated.
     rows: fn(List(Row)) -> List(size.Size),
-    /// The original request history in order, before any strategy or layer.
-    history: fn() -> List(Row),
-    /// An image of this width and height, before any is rendered: estimated.
-    image: fn(Int, Int) -> size.Size,
   )
 }
 
@@ -277,28 +276,14 @@ pub fn estimated_sizing(
     list.map(inputs, fn(input) { size.estimate(route, [input]) })
   }
   Sizing(
-    fn(inputs) {
-      size.total([size.estimate_request(route, instructions, tools, inputs)])
+    fn(rows) {
+      size.total([
+        size.estimate_request(route, instructions, tools, row_inputs(rows)),
+      ])
     },
+    [],
     fn(rows) { estimate(row_inputs(rows)) },
-    fn() { [] },
-    fn(width, height) { size.estimate_image(route, width, height) },
   )
-}
-
-/// Rows returned by a prior strategy have only the sources the strategy can
-/// attest to. The original history keeps its sources when no fold applies.
-pub fn prior_rows(sizing: Sizing, prior: Prior) -> List(Row) {
-  case prior.rest_offset {
-    Some(offset) if offset >= 0 -> {
-      let rows = list.drop(sizing.history(), offset)
-      case row_inputs(rows) == prior.rest {
-        True -> rows
-        False -> unsourced(prior.rest)
-      }
-    }
-    _ -> unsourced(prior.rest)
-  }
 }
 
 /// Inputs without a durable occurrence are estimated.
@@ -314,13 +299,17 @@ pub fn size_inputs(
 pub fn unprojected(
   rows: List(transcript.SourcedEntry),
 ) -> Result(List(Row), String) {
-  Ok(list.map(rows, fn(row) { Row(row.entry.input, Some(row.source)) }))
+  row.history(
+    list.map(rows, fn(row) {
+      transcript.Entry(..row.entry, source: Some(row.source))
+    }),
+  )
 }
 
 /// Whether the request may carry images. It reads the limits the request is
 /// sent under, which are zero for a model its catalog says reads only text.
 pub fn reads_images(context: Context) -> Bool {
-  context.images.max_images != Some(0)
+  types.takes_pictures(context.images)
 }
 
 /// Chronological history split at the point stored folds cover. `folds` are
@@ -329,8 +318,8 @@ pub fn reads_images(context: Context) -> Bool {
 /// `rest` is the history unchanged.
 pub type Prior {
   Prior(
-    folds: List(types.Input),
-    rest: List(types.Input),
+    folds: List(Row),
+    rest: List(Row),
     /// Offset when `rest` is the untouched suffix of the input history.
     rest_offset: Option(Int),
   )
@@ -345,8 +334,7 @@ pub type Folds {
     /// directly, so the runtime leaves this provider out while one of them
     /// is active.
     owners: List(String),
-    apply: fn(store.Store, String, Project, List(types.Input)) ->
-      Result(Prior, String),
+    apply: fn(store.Store, String, Project, List(Row)) -> Result(Prior, String),
   )
 }
 
@@ -357,7 +345,7 @@ pub type ScopedFolds {
   ScopedFolds(
     name: String,
     owners: List(String),
-    apply: fn(storage.Storage, String, Project, List(types.Input)) ->
+    apply: fn(storage.Storage, String, Project, List(Row)) ->
       Result(Prior, String),
   )
 }
@@ -407,7 +395,7 @@ pub fn validate_window(
 pub fn effective_window(
   context_window_tokens: Option(Int),
   context: Context,
-  history: List(types.Input),
+  history: List(Row),
 ) -> Option(Capacity) {
   case context.session_window, context_window_tokens, context.capacity {
     Some(tokens), _, _ ->
@@ -419,10 +407,7 @@ pub fn effective_window(
   }
 }
 
-fn estimated_window(
-  context: Context,
-  history: List(types.Input),
-) -> Option(Capacity) {
+fn estimated_window(context: Context, history: List(Row)) -> Option(Capacity) {
   use <- bool.guard(when: !context.force, return: None)
   Some(Capacity(
     size.total_tokens(context.sizing.request(history)),
@@ -440,25 +425,29 @@ pub fn chunk_units(units: List(#(List(a), Int)), budget: Int) -> List(List(a)) {
 fn chunk_runs(
   units: List(#(List(a), Int)),
   budget: Int,
-  current: List(a),
+  reversed: List(a),
   tokens: Int,
   complete: List(List(a)),
 ) -> List(List(a)) {
   case units {
     [] ->
-      case current {
+      case reversed {
         [] -> list.reverse(complete)
-        _ -> list.reverse([current, ..complete])
+        _ -> list.reverse([list.reverse(reversed), ..complete])
       }
-    [unit, ..rest] ->
-      case current != [] && tokens + unit.1 > budget {
-        True -> chunk_runs(rest, budget, unit.0, unit.1, [current, ..complete])
+    [#(items, cost), ..rest] ->
+      case reversed != [] && tokens + cost > budget {
+        True ->
+          chunk_runs(rest, budget, list.reverse(items), cost, [
+            list.reverse(reversed),
+            ..complete
+          ])
         False ->
           chunk_runs(
             rest,
             budget,
-            list.append(current, unit.0),
-            tokens + unit.1,
+            list.fold(items, reversed, list.prepend),
+            tokens + cost,
             complete,
           )
       }
@@ -475,7 +464,7 @@ pub fn fits_prompt(context: Context, capacity: Int) -> Result(Nil, String) {
 }
 
 /// The history a strategy sees when no fold provider is enabled.
-pub fn no_prior(history: List(types.Input)) -> Result(Prior, String) {
+pub fn no_prior(history: List(Row)) -> Result(Prior, String) {
   Ok(Prior([], history, Some(0)))
 }
 
@@ -486,7 +475,7 @@ pub fn compose_prior(
   ledger: store.Store,
   session: String,
   project: Project,
-) -> fn(List(types.Input)) -> Result(Prior, String) {
+) -> fn(List(Row)) -> Result(Prior, String) {
   fn(history) {
     list.try_fold(providers, Prior([], history, Some(0)), fn(prior, provider) {
       use next <- result.try(provider.apply(
@@ -577,7 +566,7 @@ pub fn without_superseded(evicted: List(types.Input)) -> List(types.Input) {
 /// exact preparation, so inspectors do not need to query strategy-owned state.
 pub type Prepared {
   Prepared(
-    inputs: List(types.Input),
+    rows: List(Row),
     observation: Option(Observation),
     /// True only when this preparation committed a new compaction, not when
     /// it reused a saved projection. Triggers post-compaction cleanup.
@@ -595,6 +584,8 @@ pub type Observation {
   Observation(
     strategy: String,
     status: String,
+    /// Strategy details only. Render the size from the latest total with
+    /// `describe_source`, since notes or reported usage can change it.
     source: String,
     history_source: String,
     /// The size at which the strategy compacts, as its own trigger decides
@@ -607,6 +598,13 @@ pub type Observation {
     before_items: Option(Int),
     after_items: Option(Int),
   )
+}
+
+pub fn describe_source(source: String, total: Option(size.Total)) -> String {
+  case total {
+    Some(total) -> size.describe_total(total) <> "; " <> source
+    None -> source
+  }
 }
 
 /// Whether this request reached the configured share of the window.
@@ -649,13 +647,31 @@ pub fn tail_budget(
 pub type Notes {
   Notes(
     name: String,
-    /// Adds what the layer keeps to the request, reading only.
-    project: fn(Context, List(types.Input), Prepared) ->
-      Result(Prepared, String),
+    /// Read saved state once. The returned pure transform inserts the same
+    /// inputs for sizing (before an observation exists) and for sending.
+    read: fn(Context, List(Row)) -> Result(fn(Prepared) -> Prepared, String),
     /// The same, right after the strategy compacted: the layer may rewrite
     /// what it keeps from the history that just left the request.
-    compact: fn(Context, List(types.Input), Prepared) ->
-      Result(Prepared, String),
+    compact: fn(Context, List(Row), Prepared) -> Result(Prepared, String),
+  )
+}
+
+/// `prepared` with what a layer adds: `rows` right after the strategy's
+/// stored folds, so they leave the provider's cache of the folds before them,
+/// and `detail` at the end of the observation's source. `detail` is asked
+/// only when there is an observation to describe.
+pub fn add_after_folds(
+  prepared: Prepared,
+  rows: List(Row),
+  detail: fn() -> String,
+) -> Prepared {
+  let #(folds, rest) = list.split(prepared.rows, prepared.folds)
+  Prepared(
+    ..prepared,
+    rows: list.flatten([folds, rows, rest]),
+    observation: option.map(prepared.observation, fn(observation) {
+      Observation(..observation, source: observation.source <> detail())
+    }),
   )
 }
 
@@ -663,16 +679,16 @@ pub type Notes {
 /// whether that request reached its trigger.
 pub type View {
   View(
-    inputs: List(types.Input),
+    rows: List(Row),
     observation: Option(Observation),
     due: Bool,
-    /// How many leading inputs are stored folds; see `Prepared`.
+    /// How many leading rows are stored folds; see `Prepared`.
     folds: Int,
   )
   /// A due projection may supply a local fold that reuses its read state and
   /// returns the view after committing. The fold does not use model replay.
   Planned(
-    inputs: List(types.Input),
+    rows: List(Row),
     observation: Option(Observation),
     due: Bool,
     folds: Int,
@@ -688,17 +704,18 @@ pub type Strategy {
     name: String,
     /// The request under the saved state. It never writes state or calls a
     /// model, so a request can be inspected or rebuilt without changing it.
-    project: fn(Context, List(types.Input)) -> Result(View, String),
+    project: fn(Context, List(Row)) -> Result(View, String),
     /// Folds history into the saved state now, because a projection was due
     /// or `context.force` asks; answers whether the saved state changed.
-    compact: fn(Context, List(types.Input)) -> Result(Bool, String),
+    compact: fn(Context, List(Row)) -> Result(Bool, String),
     /// Whether notes layers run over this strategy. One that keeps its own
     /// working notes in what it folds turns them off.
     notes: Bool,
     /// A user row's seq such that, until a forced compaction, `project` and
-    /// `compact` read of the history before it only how long it is: the
-    /// request comes from that row on and from the strategy's own state. A
-    /// turn then reads only those rows from the transcript. None reads all.
+    /// `compact` read nothing of the history before it: the request comes from
+    /// that row on and from the strategy's own state. A turn then hands them
+    /// only those rows and the newest input before them, and adds what it left
+    /// out to the observation's `before_items`. None reads all.
     horizon: fn(storage.Storage, String) -> Result(Option(Int), String),
   )
 }
@@ -772,7 +789,7 @@ pub fn prepare(
   strategy: Strategy,
   layers: List(Notes),
   context: Context,
-  history: List(types.Input),
+  history: List(Row),
 ) -> Result(Prepared, String) {
   prepare_with(strategy, layers, context, history, no_lifecycle)
 }
@@ -782,7 +799,23 @@ pub fn prepare_with(
   strategy: Strategy,
   layers: List(Notes),
   context: Context,
-  history: List(types.Input),
+  history: List(Row),
+  lifecycle: Lifecycle,
+) -> Result(Prepared, String) {
+  let resolution = resolution(history)
+  prepare_unresolved(strategy, layers, context, history, lifecycle)
+  |> result.try(fn(prepared) {
+    resolve(resolution, prepared.rows)
+    |> result.map(fn(rows) { Prepared(..prepared, rows:) })
+  })
+}
+
+/// `prepare`, with `lifecycle` asked around any fold it makes.
+fn prepare_unresolved(
+  strategy: Strategy,
+  layers: List(Notes),
+  context: Context,
+  history: List(Row),
   lifecycle: Lifecycle,
 ) -> Result(Prepared, String) {
   let viewing = Context(..context, force: False)
@@ -800,7 +833,7 @@ pub fn prepare_with(
       True -> project() |> option.from_result
       False -> None
     }
-    let current = option.map(shown, fn(shown) { shown.inputs })
+    let current = option.map(shown, fn(shown) { shown.rows })
     let request = fn() {
       case shown {
         Some(shown) -> Ok(shown)
@@ -816,12 +849,11 @@ pub fn prepare_with(
       lifecycle,
     )
   })
-  use view <- result.try(strategy.project(viewing, history))
-  use shown <- result.try(layered(
+  use #(view, shown) <- result.try(project_with_notes(
+    strategy,
     layers,
     viewing,
     history,
-    prepared(view, False),
   ))
   use <- bool.guard(when: !view.due, return: Ok(shown))
   let context = offered(context, shown)
@@ -852,14 +884,14 @@ pub fn prepare_with(
 /// replays it, while the provider still caches it.
 fn offered(context: Context, shown: Prepared) -> Context {
   use <- bool.guard(when: !context.replayable(), return: context)
-  Context(..context, current: Some(shown.inputs))
+  Context(..context, current: Some(shown.rows))
 }
 
 fn compact(
   strategy: Strategy,
   layers: List(Notes),
   context: Context,
-  history: List(types.Input),
+  history: List(Row),
   folding: Folding,
   lifecycle: Lifecycle,
 ) -> Result(Prepared, String) {
@@ -912,7 +944,7 @@ fn steer(
 fn finished(
   layers: List(Notes),
   context: Context,
-  history: List(types.Input),
+  history: List(Row),
   view: Result(View, String),
   changed: Bool,
   folding: Folding,
@@ -931,13 +963,14 @@ fn finished(
 fn compacted_view(
   layers: List(Notes),
   context: Context,
-  history: List(types.Input),
+  history: List(Row),
   view: View,
   changed: Bool,
 ) -> Result(Prepared, String) {
-  case changed {
+  let initial = prepared(view, changed)
+  use shown <- result.map(case changed {
     True ->
-      list.try_fold(layers, prepared(view, True), fn(prepared, layer) {
+      list.try_fold(layers, initial, fn(prepared, layer) {
         layer.compact(context, history, prepared)
       })
     False ->
@@ -945,8 +978,20 @@ fn compacted_view(
         layers,
         Context(..context, force: False, current: None),
         history,
-        prepared(view, False),
+        initial,
       )
+  })
+  // The strategy sized its bare view before the layers could rewrite or
+  // retain their notes. Update the observation, never the fold decision.
+  case shown.observation {
+    Some(observation) if shown.rows != initial.rows -> {
+      let total = context.sizing.request(shown.rows)
+      Prepared(
+        ..shown,
+        observation: Some(Observation(..observation, size: Some(total))),
+      )
+    }
+    _ -> shown
   }
 }
 
@@ -957,26 +1002,79 @@ pub fn project(
   strategy: Strategy,
   layers: List(Notes),
   context: Context,
-  history: List(types.Input),
+  history: List(Row),
+) -> Result(Prepared, String) {
+  let resolution = resolution(history)
+  project_unresolved(strategy, layers, context, history)
+  |> result.try(fn(prepared) {
+    resolve(resolution, prepared.rows)
+    |> result.map(fn(rows) { Prepared(..prepared, rows:) })
+  })
+}
+
+fn project_unresolved(
+  strategy: Strategy,
+  layers: List(Notes),
+  context: Context,
+  history: List(Row),
 ) -> Result(Prepared, String) {
   let viewing = Context(..context, force: False)
-  use view <- result.try(strategy.project(viewing, history))
-  layered(layers, viewing, history, prepared(view, False))
+  use #(_, shown) <- result.map(project_with_notes(
+    strategy,
+    layers,
+    viewing,
+    history,
+  ))
+  shown
+}
+
+/// Measure the same history the provider sees, including the saved notes
+/// after the strategy's folds. A different prefix must still miss the
+/// previous response's measurement.
+pub fn projected_size(
+  sizing: Sizing,
+  rows: List(Row),
+  folds: Int,
+) -> size.Total {
+  let shown = apply_notes(sizing.notes, Prepared(rows, None, False, folds))
+  sizing.request(shown.rows)
+}
+
+fn apply_notes(
+  notes: List(fn(Prepared) -> Prepared),
+  prepared: Prepared,
+) -> Prepared {
+  list.fold(notes, prepared, fn(current, apply) { apply(current) })
+}
+
+fn project_with_notes(
+  strategy: Strategy,
+  layers: List(Notes),
+  context: Context,
+  history: List(Row),
+) -> Result(#(View, Prepared), String) {
+  use notes <- result.try(
+    list.try_map(layers, fn(layer) { layer.read(context, history) }),
+  )
+  let sizing = Sizing(..context.sizing, notes:)
+  use view <- result.map(strategy.project(Context(..context, sizing:), history))
+  #(view, apply_notes(notes, prepared(view, False)))
 }
 
 fn layered(
   layers: List(Notes),
   context: Context,
-  history: List(types.Input),
+  history: List(Row),
   prepared: Prepared,
 ) -> Result(Prepared, String) {
   list.try_fold(layers, prepared, fn(prepared, layer) {
-    layer.project(context, history, prepared)
+    use apply <- result.map(layer.read(context, history))
+    apply(prepared)
   })
 }
 
 fn prepared(view: View, compacted: Bool) -> Prepared {
-  Prepared(view.inputs, view.observation, compacted, view.folds)
+  Prepared(view.rows, view.observation, compacted, view.folds)
 }
 
 pub fn input_bytes(input: types.Input) -> Int {
@@ -1068,7 +1166,7 @@ pub fn split_sized_rows(
 ) -> #(List(Row), List(Row)) {
   let kept =
     list.zip(history, sizing.rows(history))
-    |> split_starts(fn(item) { is_user(item.0.input) })
+    |> split_starts(fn(item) { is_user(row.input(item.0)) })
     |> list.reverse
     |> keep_tail(1, Some(budget), fn(unit) {
       list.fold(unit, 0, fn(sum, row) { sum + size.tokens(row.1) })
@@ -1078,24 +1176,14 @@ pub fn split_sized_rows(
   list.split(history, list.length(history) - kept)
 }
 
-/// `items`, each priced as `sizing` prices it, grouped into chunks under
-/// `budget` tokens, keeping an oversized item whole.
-pub fn chunk_sized(
-  items: List(types.Input),
-  budget: Int,
-  sizing: Sizing,
-) -> List(List(types.Input)) {
-  chunk_sized_rows(unsourced(items), budget, sizing)
-}
-
 /// Groups known rows into chunks under the token budget.
 pub fn chunk_sized_rows(
   rows: List(Row),
   budget: Int,
   sizing: Sizing,
-) -> List(List(types.Input)) {
+) -> List(List(Row)) {
   list.zip(rows, sizing.rows(rows))
-  |> list.map(fn(item) { #([item.0.input], size.tokens(item.1)) })
+  |> list.map(fn(item) { #([item.0], size.tokens(item.1)) })
   |> chunk_units(budget)
 }
 
@@ -1255,16 +1343,145 @@ pub fn is_user(input: types.Input) -> Bool {
   }
 }
 
-/// How many inputs two histories share at their end, oldest first: the tail a
-/// projection kept verbatim, so what precedes it is what it replaced.
-pub fn common_suffix(a: List(types.Input), b: List(types.Input)) -> Int {
-  suffix_length(list.reverse(a), list.reverse(b), 0)
+type Resolution {
+  Resolution(
+    positions: Dict(#(String, Int, Int), Int),
+    calls: Dict(String, Int),
+  )
 }
 
-fn suffix_length(a: List(types.Input), b: List(types.Input), n: Int) -> Int {
-  case a, b {
-    [x, ..xs], [y, ..ys] if x == y -> suffix_length(xs, ys, n + 1)
-    _, _ -> n
+fn origin_key(item: Row) -> Option(#(String, Int, Int)) {
+  row.origin(item)
+}
+
+fn resolution(history: List(Row)) -> Resolution {
+  let #(positions, calls) =
+    list.index_fold(history, #(dict.new(), dict.new()), fn(state, row, index) {
+      let #(positions, calls) = state
+      let positions = case origin_key(row) {
+        Some(key) -> dict.insert(positions, key, index)
+        None -> positions
+      }
+      let calls =
+        list.fold(message_content.calls(row.input(row)), calls, fn(calls, call) {
+          case dict.has_key(calls, call.id) {
+            True -> calls
+            False -> dict.insert(calls, call.id, index)
+          }
+        })
+      #(positions, calls)
+    })
+  Resolution(positions, calls)
+}
+
+/// Host resolution of a strategy's rows: history rows keep their order and
+/// appear at most once, and a tool result whose call the history had before
+/// it must not have lost that call.
+fn resolve(
+  resolution: Resolution,
+  rows: List(Row),
+) -> Result(List(Row), String) {
+  use _ <- result.try(check_order(rows, resolution.positions, -1))
+  check_results(rows, resolution, set.new())
+}
+
+fn row_name(row: Row) -> String {
+  case row.origin(row) {
+    Some(#(_, seq, 0)) -> "history row " <> int.to_string(seq)
+    Some(#(_, seq, part)) ->
+      "history row " <> int.to_string(seq) <> " part " <> int.to_string(part)
+    None -> "history row without a stored source"
+  }
+}
+
+fn check_order(
+  rows: List(Row),
+  positions: Dict(#(String, Int, Int), Int),
+  last: Int,
+) -> Result(Nil, String) {
+  case rows {
+    [] -> Ok(Nil)
+    [row, ..rest] ->
+      case origin_key(row) {
+        None -> check_order(rest, positions, last)
+        Some(key) ->
+          case dict.get(positions, key) {
+            Error(_) -> Error(row_name(row) <> " is not in the history")
+            Ok(index) if index <= last ->
+              Error(row_name(row) <> " is out of order or repeated")
+            Ok(index) -> check_order(rest, positions, index)
+          }
+      }
+  }
+}
+
+fn check_results(
+  rows: List(Row),
+  resolution: Resolution,
+  calls: Set(String),
+) -> Result(List(Row), String) {
+  case rows {
+    [] -> Ok([])
+    [row, ..rest] -> {
+      let input = row.input(row)
+      let calls =
+        list.fold(message_content.calls(input), calls, fn(calls, call) {
+          set.insert(calls, call.id)
+        })
+      use _ <- result.try(check_result(row, resolution, calls))
+      use tail <- result.try(check_results(rest, resolution, calls))
+      Ok([row, ..tail])
+    }
+  }
+}
+
+fn check_result(
+  row: Row,
+  resolution: Resolution,
+  calls: Set(String),
+) -> Result(Nil, String) {
+  case row.input(row) {
+    types.ToolOutput(id, _, _) -> {
+      use <- bool.guard(
+        when: !call_before(row, resolution, id) || set.contains(calls, id),
+        return: Ok(Nil),
+      )
+      Error(row_name(row) <> " tool result " <> id <> " has no call before it")
+    }
+    _ -> Ok(Nil)
+  }
+}
+
+fn call_before(row: Row, resolution: Resolution, id: String) -> Bool {
+  case origin_key(row) {
+    None -> False
+    Some(key) ->
+      case dict.get(resolution.positions, key) {
+        Error(_) -> False
+        Ok(index) ->
+          case dict.get(resolution.calls, id) {
+            Error(_) -> False
+            Ok(call_index) -> call_index < index
+          }
+      }
+  }
+}
+
+/// How many original rows a projection replaced: the length minus the rows
+/// both lists end with, compared by stored identity, never by content.
+pub fn replaced(original: List(Row), rows: List(Row)) -> Int {
+  list.length(original)
+  - same_suffix(list.reverse(original), list.reverse(rows), 0)
+}
+
+fn same_suffix(original: List(Row), rows: List(Row), count: Int) -> Int {
+  case original, rows {
+    [a, ..rest_a], [b, ..rest_b] ->
+      case row.same(a, b) {
+        True -> same_suffix(rest_a, rest_b, count + 1)
+        False -> count
+      }
+    _, _ -> count
   }
 }
 

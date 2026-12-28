@@ -43,6 +43,12 @@ providers never spawn OS processes directly. `create` cleans up the checkout if
 recording in SQLite fails. `Request.kind` matches provider kinds
 case-insensitively.
 
+`create_for_agent` makes a repository of a plain folder with the first enabled
+provider that has an `adopt`, which is `git`. `adopt` commits every file Git
+does not ignore and removes its `.git` again when a step fails. Core refuses the
+home folder and its parents, and `git` refuses a folder that holds other
+repositories. `create`, behind `worktrees.create`, never adopts.
+
 Providers follow these rules:
 
 - Pass `--` before every path or ref argument, and refuse a ref or revision that
@@ -99,7 +105,9 @@ running sessions unless `force` is set. With `force`, it deletes the checkout
 even when the provider answers `Unclean`, but never when it answers `Elsewhere`.
 When the worktree's provider is not enabled, nothing can check whose the
 checkout is or what it holds, so `remove` refuses while the checkout is on disk,
-`force` included, and only drops the record of one that is gone.
+`force` included, and only drops the record of one that is gone. A path counts
+as inside `$ALBEDO_HOME/wt` by that name or by its real path, because jj and git
+report real paths when the home is reached through a symbolic link.
 
 Core deletes only the directory it found at the path before the provider looked
 ([`delete_verified`](../packages/albedo_sdk/src/albedo_sdk/worktree.gleam)): it
@@ -129,7 +137,7 @@ the child's workspace inside the checkout. See
 ## Filter sessions by worktree
 
 The
-[`worktree` predicate](../apps/albedo/src/albedo/session/session_collection/sql/worktree_predicate.sql)
+[`worktree` predicate](../apps/albedo/src/albedo/session/registry/session_collection/sql/worktree_predicate.sql)
 matches sessions at a recorded checkout's `workspace`, `path`, subdirectories,
 or under `$ALBEDO_HOME/wt/<repo>/<checkout>` even after removal.
 `GET /sessions?worktree=true` lists matching sessions and `false` lists others.

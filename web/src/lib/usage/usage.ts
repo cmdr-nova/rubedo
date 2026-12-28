@@ -1,4 +1,5 @@
 import type { Quota, UsageSummary } from '../api';
+import { shortModelId } from '../ui/format';
 
 /** The days a caller may ask for: today, the week the window charts, or a month. */
 export type UsageDays = 1 | 7 | 30;
@@ -172,7 +173,7 @@ function accountText(account: string, several: boolean): string | null {
   return several ? account.slice(0, 6) : null;
 }
 
-export const lineName = (line: Line): string => line.model;
+export const lineName = (line: Line): string => shortModelId(line.model);
 
 /**
  * Who made a model's calls: its profile, and its account when that says
@@ -265,7 +266,7 @@ function providerNames(providers: string[]): Map<string, string> {
 
 /**
  * What a limit's provider is called. A limit's provider is the daemon's own id for
- * the account it polls (`apps/albedo/src/albedo/accounts/quota.gleam`), never an endpoint, so
+ * the account it polls (`apps/albedo/src/albedo/platform/accounts/quota.gleam`), never an endpoint, so
  * this table is separate from `PROVIDERS` above: "openai-codex" is the same
  * service as "ChatGPT" but arrives by another road. One entry for each provider
  * the daemon can read a limit for, and an id in neither list is shown exactly as

@@ -96,7 +96,7 @@ func (m *Model) acceptProfileName() (Model, tea.Cmd) {
 		m.Draft.AccountID = &m.SelectedAccount.ID
 		m.Draft.AccountIDs = nil
 		if m.SelectedAccount.Kind == "key" {
-			m.Draft.BaseURL = cmp.Or(deref(m.SelectedAccount.Endpoint), m.Draft.BaseURL)
+			m.Draft.BaseURL = cmp.Or(chrome.Text(m.SelectedAccount.Endpoint), m.Draft.BaseURL)
 		}
 		return *m, m.credentialChosen()
 	}
@@ -108,12 +108,15 @@ func (m *Model) acceptProfileName() (Model, tea.Cmd) {
 // Every other provider keeps its key in the profile itself.
 var keyAccountExtensions = map[string]bool{
 	"openai":           true,
+	albedoProvider:     true,
+	"nexus":            true,
 	"anthropic-api":    true,
 	"opencode-go":      true,
 	"perplexity":       true,
 	"mistral":          true,
 	"github-copilot":   true,
 	"google-ai-studio": true,
+	"stencil":          true,
 }
 
 // keyAccounts reports whether the draft's extension stores its API keys as

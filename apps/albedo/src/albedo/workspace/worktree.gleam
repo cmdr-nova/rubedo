@@ -10,11 +10,13 @@
 //// `observation/bus` edge that says which sessions are running.
 
 import albedo/generated/sql/workspace/worktree_sql
-import albedo/observation/bus
+import albedo/platform/bus/bus
 import albedo/workspace/local_run
 import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_env
+import albedo_file
 import albedo_sdk/follow
 import albedo_sdk/location
 import albedo_sdk/settings
@@ -25,6 +27,7 @@ import albedo_sdk/worktree.{
   Worktree,
 } as contract
 import albedo_sqlite
+import albedo_wire_router as router
 import gleam/bit_array
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -208,6 +211,46 @@ fn detect(
   )
 }
 
+/// The repository around `dir`, made there first when there is none.
+fn detect_or_adopt(
+  providers: List(Provider),
+  dir: String,
+) -> Result(#(Provider, Repo), String) {
+  use none <- result.try_recover(detect(providers, dir))
+  use adopt <- result.try(
+    list.find_map(providers, fn(provider) {
+      option.to_result(provider.adopt, Nil)
+    })
+    |> result.replace_error(none),
+  )
+  use <- bool.guard(
+    !contract.is_dir(dir),
+    Error("workspace must be an existing absolute directory"),
+  )
+  use <- bool.guard(
+    holds_home(dir),
+    Error(
+      dir
+      <> " is not a repository, and albedo does not make one of a home folder or a folder that holds one. Choose a project folder.",
+    ),
+  )
+  use _ <- result.try(adopt(local_run.run, dir))
+  detect(providers, dir)
+}
+
+/// Whether `dir` is the person's home folder or a parent of it, where a first
+/// commit would take in everything they have.
+fn holds_home(dir: String) -> Bool {
+  use <- bool.guard(dir == "/", True)
+  case albedo_env.lookup("HOME") {
+    Some(home) -> {
+      let home = location.normalise_absolute_path(home)
+      home == dir || string.starts_with(home, dir <> "/")
+    }
+    None -> False
+  }
+}
+
 pub fn create(
   ledger: storage.Storage,
   providers: List(Provider),
@@ -292,7 +335,7 @@ pub fn create_for_agent(
 ) -> Result(Worktree, String) {
   use _ <- result.try(initialise(ledger))
   let origin_dir = location.normalise_absolute_path(origin_cwd)
-  use #(_, repo) <- result.try(detect(providers, origin_dir))
+  use #(_, repo) <- result.try(detect_or_adopt(providers, origin_dir))
   let base_name = sanitize_slug(string.lowercase(string.trim(agent_name)))
   let chosen = case choose_name(ledger, repo.root, Some(base_name)) {
     Ok(free) -> free
@@ -496,7 +539,7 @@ pub fn remove(
   use _ <- result.try(storage.permit(ledger, module, "remove"))
   use wt <- result.try(find(ledger, providers, cwd, target))
   use <- bool.guard(
-    !string.starts_with(wt.path, base_dir() <> "/"),
+    !is_inside(base_dir(), wt.path),
     Error(
       "cannot remove external worktree outside "
       <> base_dir()
@@ -583,7 +626,7 @@ pub fn remove(
       })
     }),
   )
-  bus.invalidate(["/sessions"], [], True)
+  bus.invalidate([router.path(router.ListSessions)], [], True)
   Ok(True)
 }
 
@@ -638,6 +681,16 @@ fn sessions_in(
   case wt.session {
     Some(id) -> [id, ..ids]
     None -> ids
+  }
+}
+
+/// Whether `path` is below `directory`. jj and git report real paths, so a
+/// directory reached through a symbolic link also matches by its real path.
+pub fn is_inside(directory: String, path: String) -> Bool {
+  string.starts_with(path, directory <> "/")
+  || case albedo_file.canonicalize(directory) {
+    Ok(real) -> string.starts_with(path, real <> "/")
+    Error(_) -> False
   }
 }
 
@@ -715,7 +768,7 @@ fn record(
     })
   })
   |> result.map(fn(nil) {
-    bus.invalidate(["/sessions"], [], True)
+    bus.invalidate([router.path(router.ListSessions)], [], True)
     nil
   })
 }

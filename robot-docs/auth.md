@@ -161,11 +161,16 @@ value. Each sign-in also carries the `email` and `plan` reported by its login's
 which reflects the shared `needsSignIn` mark, a `suspended` mark on the saved
 credential, or a descriptor's own `needs_sign_in`. Keys never carry them.
 Descriptors report only what the provider said, so never guess an email or plan.
+`expires_at` is when an account's key stops working, as the extension that saved
+it reported it, and `null` when unknown; today only a nexus key read from the
+CLI has one. Clients show an expired key as needing a sign-in.
 
-Environment accounts cannot be renamed through `rename_account`. A hand-edited
-key account without an ID, or without a label and a key that is a string or a
-list of byte values, is left out of the projection rather than failing it. A
-byte-list key keeps the label of its bytes.
+Every account in `creds.json` is `saved` in the projection, even a key whose
+credential records where it came from, such as a nexus key read from the CLI.
+Only environment accounts are `env`. Environment accounts cannot be renamed
+through `rename_account`. A hand-edited key account without an ID, or without a
+label and a key that is a string or a list of byte values, is left out of the
+projection rather than failing it. A byte-list key keeps the label of its bytes.
 
 `remove_account` signs an account out and never refuses a saved one. A profile
 pinned to it by `accountId` goes back to automatic selection, and the removed
@@ -458,11 +463,11 @@ runs sign-ins. Its `Service` is an opaque handle to one owner process. The
 daemon starts it in
 [`server.main`](../apps/albedo/src/albedo/lifecycle/server.gleam), linked to the
 daemon, and passes it in `registry.Config.oauth`.
-[`http_auth`](../apps/albedo/src/albedo/http/http_auth.gleam) is its only
-caller. It calls `start_identified`, `get_identified`, `input_identified`, and
-`cancel_identified` with that handle. Nothing finds the owner by name. Pass the
-handle to any new caller instead of starting a second service, which would not
-see the first one's live flows. Extensions never receive it. They declare a
+[`http_auth`](../apps/albedo/src/albedo/http/connections/http_auth.gleam) is its
+only caller. It calls `start_identified`, `get_identified`, `input_identified`,
+and `cancel_identified` with that handle. Nothing finds the owner by name. Pass
+the handle to any new caller instead of starting a second service, which would
+not see the first one's live flows. Extensions never receive it. They declare a
 `Login`, and the service runs that declaration's callbacks inside the flow
 process.
 
@@ -486,8 +491,15 @@ else, and neither it nor `code#state` from a login whose authorization server
 promised `iss`, since neither carries one. A paste the flow cannot take does not
 end it: the flow reports why as its progress and waits for another. `http_auth`
 passes the flow the request names, and refuses one the login does not offer
-(`oauth.flows`): a device login offers only its own, and a login that names its
-authorization server, as an MCP server's does, no manual flow.
+(`oauth.flows`): a device login offers only its own, a `Paste` login (whose own
+client prints the page and takes the pasted code, opening no listener) only the
+manual flow, and a login that names its authorization server, as an MCP server's
+does, no manual flow.
+
+A `Paste` flow opens no loopback listener: it calls the login's `authorize` for
+the url its client printed, waits for the pasted code as a manual flow does, and
+gives the code to `exchange`, which hands it to that client and reads back what
+the client stored.
 
 Each flow process owns the listening socket of its loopback callback listener,
 [`albedo_oauth/listener`](../packages/albedo_oauth/src/albedo_oauth/listener.gleam),
@@ -511,8 +523,10 @@ crashed flow takes the accept loop and its connections with it. Do not give the
 listener process names or other per-start atoms because sign-ins can repeat
 without bound.
 
-A busy preferred port moves to an ephemeral port unless the `Callback` is
-`fixed`, and other bind failures fail the sign-in. The listener binds
+While the preferred port is in use, the listener tries the `Callback`'s
+`fallbacks` in order, where 0 is any free port. List only ports the provider
+accepts a redirect to. When none is free the sign-in fails and names the ports
+it tried. Other bind failures fail the sign-in at once. The listener binds
 `127.0.0.1`. A `localhost` redirect, which Claude's registration requires, also
 binds `::1` on the same port when the machine has IPv6 because a browser may
 resolve `localhost` to `::1` first and never fall back. A redirect that names
@@ -520,10 +534,10 @@ resolve `localhost` to `::1` first and never fall back. A redirect that names
 provider allows one.
 
 ChatGPT's Codex sign-in uses the Codex CLI's `/oauth/authorize` and
-`/oauth/token` endpoints and its `http://127.0.0.1:1455/auth/callback` redirect.
-Keep them matched to the current Codex CLI. OpenAI registers that client for the
-CLI, and an unrecognized request fails sign-in with a client and redirect
-mismatch.
+`/oauth/token` endpoints and its `http://127.0.0.1:1455/auth/callback` redirect,
+or port 1457 while 1455 is in use, the two ports OpenAI allows. Keep them
+matched to the current Codex CLI. OpenAI registers that client for the CLI, and
+an unrecognized request fails sign-in with a client and redirect mismatch.
 
 The flow asks the owner to commit the credential and its completed record in one
 settings group. A restart keeps completed records, while any sign-in that was
@@ -618,19 +632,19 @@ during waits and HTTP calls. Keep provider polling policy in the extension
 rather than adding another lifecycle owner.
 
 A `LoginResolverPlugin` names sign-ins at request time and supplies `keep`.
-[`http_auth`](../apps/albedo/src/albedo/http/http_auth.gleam) resolves these
-through the installed extensions, enabled or not, and passes `keep` to
-`oauth_flows.start_identified`. The sign-in service then calls `keep` under the
-settings lock instead of storing a provider account. The sign-in's public id is
-its login's `store` key. Keep `keep` pure. A resolver also names the provider
-the sign-in shows (`oauth.Resolved`): the login's `provider` in every answer and
-the log line of a failed sign-in use it, while its record keeps the exact
-provider for `keep`. A caller that resolves a sign-in itself, as the ACP session
-route does for an editor's MCP server, starts it with `http_auth.start_resolved`
-and its own `keep`. An editor server's provider is `mcp-editor:<identity>`, the
-digest of its workspace and canonical URL, and it shows as
-`mcp-editor:<origin>`, since the URL's path and query may hold secrets; its
-record in `oauth-logins.json` (mode `0600`) holds the URL only inside the
+[`http_auth`](../apps/albedo/src/albedo/http/connections/http_auth.gleam)
+resolves these through the installed extensions, enabled or not, and passes
+`keep` to `oauth_flows.start_identified`. The sign-in service then calls `keep`
+under the settings lock instead of storing a provider account. The sign-in's
+public id is its login's `store` key. Keep `keep` pure. A resolver also names
+the provider the sign-in shows (`oauth.Resolved`): the login's `provider` in
+every answer and the log line of a failed sign-in use it, while its record keeps
+the exact provider for `keep`. A caller that resolves a sign-in itself, as the
+ACP session route does for an editor's MCP server, starts it with
+`http_auth.start_resolved` and its own `keep`. An editor server's provider is
+`mcp-editor:<identity>`, the digest of its workspace and canonical URL, and it
+shows as `mcp-editor:<origin>`, since the URL's path and query may hold secrets;
+its record in `oauth-logins.json` (mode `0600`) holds the URL only inside the
 authorization link, which a client polling the login must be able to show.
 Clients match a started login on its id, never on the provider they asked for.
 MCP resource-bound OAuth and cloud signing and process authentication retain

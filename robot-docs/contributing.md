@@ -34,7 +34,7 @@ Find the subsystem in the [wiki index](README.md) and the
 [daemon source](../apps/albedo/src/albedo). Mirror its layout under
 [daemon tests](../apps/albedo/test/albedo). Keep integration tests that compose
 extracted extensions in the application's
-[composition tests](../apps/albedo/test/albedo/composition). Keep each
+[composition tests](../apps/albedo/test/albedo/assembly/composition). Keep each
 extension's implementation notes in its `README.md` and user instructions in its
 `guide.md` when it has one.
 
@@ -93,15 +93,17 @@ mailbox coerces each message to its Gleam type and matches the constructor, so
 the compiler keeps it in step with the type.
 
 Carry a refusal as a typed value from the place that decides it. Daemon
-operations return a [`Refusal`](../apps/albedo/src/albedo/refusal.gleam)
-variant, and `refusal.failure` is the only place that chooses its HTTP status,
-problem code, and sentence. A storage or dependency failure that no caller
-treats specially travels as `Unavailable`. Add a variant when a caller needs to
-tell the failure apart.
+operations return a
+[`Refusal`](../apps/albedo/src/albedo/platform/refusal.gleam) variant, and
+`refusal.failure` is the only place that chooses its HTTP status, problem code,
+and sentence. A storage or dependency failure that no caller treats specially
+travels as `Unavailable`. Add a variant when a caller needs to tell the failure
+apart.
 
 Keep unfinished-output projection policy in
 [`active_output.gleam`](../apps/albedo/src/albedo/observation/active_output.gleam).
-Its spill [store](../apps/albedo/src/albedo/storage/active_output_store.gleam)
+Its spill
+[store](../apps/albedo/src/albedo/records/storage/active_output_store.gleam)
 owns file operations. Do not reconstruct output by replaying events when a typed
 projection is available.
 
@@ -174,7 +176,7 @@ compound persistent terms. Use
 [`albedo_process/memo`](../packages/albedo_process/src/albedo_process/memo.gleam)
 for changing per-key caches with expiry. Capture compact arguments in stored
 callbacks rather than the whole actor state.
-[`session_namespace.watch_kernel`](../apps/albedo/src/albedo/session/session_namespace.gleam)
+[`session_namespace.watch_kernel`](../apps/albedo/src/albedo/session/history/session_namespace.gleam)
 demonstrates that pattern.
 
 A process that waits after handling large binaries keeps them referenced until
@@ -187,10 +189,10 @@ does so after each read, and
 before each wait.
 
 Do not rebuild a value from a turn's whole history on every request:
-[`result_view.request_entries`](../apps/albedo/src/albedo/kernel/result_view.gleam)
+[`result_view.request_entries`](../apps/albedo/src/albedo/kernel/execution/result_view.gleam)
 hands back the tool output views it rendered, and the model loop passes them to
 the next request.
-[`result_view_test.gleam`](../apps/albedo/test/albedo/kernel/result_view_test.gleam)
+[`result_view_test.gleam`](../apps/albedo/test/albedo/kernel/cells/result_view_test.gleam)
 checks that reusing rendered views skips re-parsing earlier cell outputs.
 
 Use
@@ -207,13 +209,13 @@ or a held lock can stretch. It runs the work in a helper process and kills that
 helper at the deadline. Killing the helper frees any lock it held, while the
 blocked system call still returns on its own.
 
-Serve extension HTTP routes through `service.routes` and `http_api.Route`, which
-settle `404`, `405`, content negotiation, query parameters, and body shape
-before a handler runs. Send validators in `ETag` and `If-Match` headers, refuse
-`limit` below 1, and call `invalidate` after every committed write, whether it
-came from a route, an RPC, or a command. Update `docs/openapi.yaml`, the CLI,
-and the web client in the same change as a route's shape. See
-[HTTP services](plugins.md#http-services).
+Serve buffered JSON routes through `service.routes` and `http_api.Routes`. The
+SDK uses the generated router and operation catalog for path and method
+selection, query names and body parsing. Send validators in `ETag` and
+`If-Match` headers, refuse `limit` below 1, and call `invalidate` after every
+committed write, whether it came from a route, an RPC, or a command. Update
+`docs/openapi.yaml`, the CLI, and the web client in the same change as a route's
+shape. See [HTTP services](plugins.md#http-services).
 
 A daemon route that clients use to find a live daemon must not wait unboundedly
 on such work. `GET /server` omits the dismissed-notice filter when it takes
@@ -236,7 +238,7 @@ Keep discovery read-only. A catalog read must not boot Python, allocate managed
 resources, execute commands, or contact providers.
 [`runtime/catalog.gleam`](../apps/albedo/src/albedo/runtime/catalog.gleam) owns
 discovery, and
-[`runtime/preparation.gleam`](../apps/albedo/src/albedo/runtime/preparation.gleam)
+[`runtime/preparation.gleam`](../apps/albedo/src/albedo/runtime/boot/preparation.gleam)
 owns preparation work.
 
 Distinguish installed extensions, saved selection, and loaded composition. Use
@@ -249,7 +251,7 @@ when a resource must survive handoff. A resource must establish its lifecycle
 monitors before reporting readiness, and adoption must finish before
 publication. Make close callbacks idempotent.
 [`sdk/worker.gleam`](../packages/albedo_sdk/src/albedo_sdk/worker.gleam) and
-[`composition.adopt`](../apps/albedo/src/albedo/composition/composition.gleam)
+[`composition.adopt`](../apps/albedo/src/albedo/assembly/composition/composition.gleam)
 implement these contracts. Legacy managed callbacks do not acquire them
 automatically.
 

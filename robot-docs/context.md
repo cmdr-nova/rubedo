@@ -20,7 +20,7 @@ expose those payloads. See
 A snapshot can be pending before a request has been prepared. A ready snapshot
 has an identity, section previews, and compaction information. Usage metadata
 can update the snapshot.
-[`session_run.gleam`](../apps/albedo/src/albedo/session/session_run.gleam)
+[`session_run.gleam`](../apps/albedo/src/albedo/session/work/session_run.gleam)
 captures the prepared request, and
 [`session.gleam`](../apps/albedo/src/albedo/session.gleam) reads and can rebuild
 the snapshot.
@@ -78,67 +78,63 @@ composition and releases the old prompt pin for the next request. Stored legacy
 persona snapshots retain their former effective identity instructions and
 historical assistant labels.
 
-## Companion federation activity
+## Prompt changes in a live session
 
-The optional [`federated_activity.py`](../scripts/federated_activity.py) adapter
-projects a bounded history of confirmed conversation days from the companion's
-existing persistent federation ledgers. It opens the ledger read-only and
-selects aggregate metadata, not transcript text. Private peer activity requires
-both a received and a sent turn on the same day. Guest activity requires the
-exact owner-selected identity, target companion and topic in the existing
-friendship ledger. Duplicate turns on one day count once. The windows are 90
-days for private peers and 30 days for guests, or the source retention if it is
-shorter. No additional inference, memory database or background task is needed.
+A reload, or a composition prepared afresh after an unload or a daemon restart,
+can change the instructions or context blocks of a session that already sent
+them. While the provider may still hold the sent prompt in its cache, the
+session pins that prompt and appends a `capabilities changed` note.
+[`prompt_changes`](../apps/albedo/src/albedo/agent/context/prompt_changes.gleam)
+writes it: every line that the current prompt adds or removes compared with the
+sent one, or the whole text when that is shorter. Each note covers every
+difference, so the newest is enough after a rewind. The pin is released when one
+of these happens:
 
-The trusted owner-side caller supplies at most eight exact scopes and local
-display labels. It must recheck its own authorization and revocation policy
-before calling, use only trusted local labels, and omit the projection on read
-failure. Use the rendered dates and counts only as data in an authenticated
-private owner conversation. Do not attach them to a shared persona, public
-posting prompt, guest session, or credentialed tool instruction. The adapter
-neither grants access nor routes messages, and is not automatically wired into
-the daemon; the companion's private owner-chat integration is separate.
+- Compaction replaces more of the history the prompt was cached with.
+- A turn starts after the prompt's cache has run out.
+- The tool set or the selected prompt changes.
+- The base prompt changes, for example when `SYSTEM.md` is added to the
+  workspace, edited or removed. The new base replaces the old one from the next
+  turn, because a note beside the old one would only add to it.
+  `APPEND_SYSTEM.md` and context blocks stay pinned. Only the joined text is
+  saved, so dropping the first extension instruction block can also release the
+  pin.
 
-### Private companion history and approved summaries
+When the cache has already run out, a changed prompt is sent as it is, and the
+note only says that it supersedes earlier notes. A running turn keeps the prompt
+it started with.
 
-The opt-in helper [`companion_context.py`](../scripts/companion_context.py)
-partitions state and history paths by authenticated audience, lane, actual
-provider and text-only versus tool-enabled mode. Never migrate unclassified
-history into a remote-provider or public scope. The host adapter must select
-paths before reading any history, earlier context or quoted replies, and must
-repeat that selection after provider fallback. Omit unclassified quotes and
-earlier context. Private activity and approved summaries are available only for
-authenticated owner-local text-only turns.
+`sessions.prompt_warm_until` holds the time after which no provider can hold the
+prompt. Only a lifetime that a request asked for with its cache marks, as Claude
+requests do, has such an end. A provider that caches by itself, such as OpenAI,
+promises none, so a call to one saves a time that never comes and the pin holds
+until compaction. A session with no saved time counts as cached too.
 
-The owner-side adapter may persist individually confirmed, bounded,
-owner-authored summaries using the private owner-only approval directory. No
-transcript is copied and no model is called. Records are content-addressed and
-checked on read; only currently authorized exact identities and topics are
-eligible. Guests cannot approve their own text; the caller must authenticate the
-owner before writing and independently recheck revocation before reading. The
-helper is deliberately not a network endpoint. The trusted host caller can use
-`owner_scope` and `scoped_owner_paths` to resolve the actual provider at each
-attempt. Only explicitly authenticated private owner calls may use those paths;
-other callers retain their existing per-person storage. Recognized self-hosted
-Ollama routes are distinct from Claude and unknown providers. The shell `paths`
-subcommand is not an authenticator: it must be run only after the trusted caller
-establishes the owner, privacy, lane, actual provider and tool mode. Use private
-files (0600) and do not copy legacy files.
+The model loop's
+[`keep_warm`](../apps/albedo/src/albedo/agent/model_loop/loop/provider_attempt.gleam)
+saves the time before each call that carries the prompt goes out, side questions
+and warming pings included, and again when the call ends. A provider may report
+usage only when a response ends, so a stopped or crashed call could otherwise
+warm the cache unseen. A call whose time cannot be saved is not sent. The time
+only moves later while the prompt stays the same, so a switch to a shorter
+lifetime does not bring it forward.
 
-The authoritative guest gate can be queried through `active_guest_friends` with
-exact owner-configured identities and topics; expired or revoked leases are
-omitted. `owner_prompt` assembles the bounded projection only for an
-authenticated local text-only turn; callers must check authorization before use
-and omit the projection on error. An avatar bridge must authenticate the exact
-owner-IM body with a fresh nonce and HMAC before it trusts an owner UUID. A
-low-privilege broker may read a root-owned, short-lived metadata snapshot only,
-not the raw peer ledger. Federation-bearing responses must not be written to
-shared logs, generic memory indexes or public reply caches.
+The time is the longest lifetime the call asked for plus ten minutes, which
+covers the provider's own retries before the call goes out and small clock
+differences between hosts that a session moves between. A build from before the
+column does not move the time, so running one in between can replace a cached
+prompt once.
+
+[`session_prompt.gleam`](../apps/albedo/src/albedo/session/history/session_prompt.gleam)
+owns the pin and the notes. It saves the pin, the note and the prompt the model
+was told about in one transaction, which looks at the time again before it
+releases a pin. If that fails, the sent prompt stays pinned and the change is
+announced the next time the session reloads or its composition is prepared.
 
 ## Local API
 
 The session request handler in
-[`http_sessions.gleam`](../apps/albedo/src/albedo/http/http_sessions.gleam)
+[`http_sessions.gleam`](../apps/albedo/src/albedo/http/sessions/http_sessions.gleam)
 serves the summary at `/sessions/{id}/context` and sections at
 `/sessions/{id}/context/{snapshot_id}/sections/{section_id}?page=0`. A section
 request requires its captured snapshot identity and a page. A changed snapshot

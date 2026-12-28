@@ -105,13 +105,15 @@ A `context` section has `tokens`, a window from 1 to 100,000,000:
 ```
 
 [`extension.model_info`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam)
-uses the first matching context entry as the model's default window. For a model
-absent from every catalog, the lookup matches the serving extension, endpoint
-host, and requested model ID. A matching entry supplies the window without
-inventing an output limit or input modalities. Its source includes
-`context-limits (<id>)`. When the catalog's window is larger, it becomes
-`max_context_tokens`, so `/raise-cap` and the model picker can still raise the
-cap to the provider's ceiling. The shipped table has no context entries.
+uses the first matching context entry as the model's default window. Albedo
+matches the serving extension, endpoint host, and requested model ID first. If
+none match, it tries the catalog's provider, endpoint, and model ID. A catalog
+can supply the endpoint when the profile omits it. A matching entry supplies the
+window without inventing an output limit or input modalities. Its source
+includes `context-limits (<id>)`. When the catalog's window is larger, it
+becomes `max_context_tokens`, so `/raise-cap` and the model picker can still
+raise the cap to the provider's ceiling. The shipped table has no context
+entries.
 
 To declare a private model's window for every session on its endpoint, add an
 entry to `$ALBEDO_HOME/model-facts.json` on the daemon host:
@@ -153,42 +155,9 @@ Ollama. A request to a matched model carries the session's persona main prompt
 (or the base instructions without a persona), its memory notes and the
 conversation. It leaves out the tool definitions, the tool and binding
 instructions and the extension context, and it does not keep a pinned prompt.
-Without the daemon restriction below, switching the session to another model
-brings the tools back on the next request. A session on a chat-only model also
-skips its automatic title request
-([generated titles](sessions.md#generated-titles)).
-
-### Daemon model-tool restriction
-
-Start a separate daemon with `RUBEDO_MODEL_TOOLS_OFF` present in its environment
-to enforce the chat-only request policy across model and provider selections in
-the native model loop. Even an empty value enables the restriction; unset the
-variable to restore the ordinary model-facts behavior. Automatic title requests
-are skipped under this policy. Independently of the setting, the model loop
-refuses provider-emitted tool calls when the actual request advertised no tools,
-without invoking the tool dispatcher or replaying the unmatched call. Reported
-usage is still recorded.
-
-This is a model-call restriction, not a sandbox or a session authorization
-boundary. Hooks, installed extensions, authenticated daemon API callers, ACP
-agent profiles, existing context, and provider retention are not disabled by it.
-A guest daemon still needs an isolated home, workspaces, credentials,
-extensions, network policy, and a restricted authenticated broker. Do not enable
-the setting on a privileged companion daemon that needs tools.
-
-### Permanently restricted daemon home
-
-Set `RUBEDO_RESTRICTED_HOME_INIT` only when initializing a fresh dedicated
-daemon home. A durable marker is created under the home lock and subsequent
-starts enforce the restriction without that variable. Existing session databases
-cannot be retroactively sealed by this option. The sealed home admits only basic
-text-session routes and refuses tool dispatch, external agents, transfers, shell
-routes and non-text input. Use an authenticated, restricted local broker,
-private home and OS-level isolation; hooks, extensions and provider
-configuration remain trusted deployment inputs. Never reuse a privileged home,
-expose the daemon directly or downgrade a sealed home to a binary that does not
-enforce its marker. Mixed privileged and restricted sessions within one home are
-not supported.
+The session itself is unchanged: switching it to another model brings the tools
+back on the next request. A session on a chat-only model also skips its
+automatic title request ([generated titles](sessions.md#generated-titles)).
 
 The request path knows the endpoint and the model but not the extension that
 serves them, so a `chat` entry matches on `host` and `model` only. An entry that

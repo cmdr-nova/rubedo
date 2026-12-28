@@ -7,6 +7,7 @@ import albedo_ext_honcho/generated/sql/discord_sql
 import albedo_ext_honcho/generated/sql/ledger_sql as sql
 import albedo_ext_honcho/ledger
 import albedo_ext_honcho/oauth
+import albedo_ext_honcho/operator
 import albedo_ext_honcho/sign_in
 import albedo_ext_honcho_runtime_test
 import albedo_file
@@ -19,6 +20,7 @@ import albedo_sdk/extension/grants
 import albedo_sdk/follow
 import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/host
+import albedo_sdk/http_api
 import albedo_sdk/input
 import albedo_sdk/kernel
 import albedo_sdk/mail
@@ -31,11 +33,15 @@ import albedo_sdk/store
 import albedo_sdk/transcript
 import albedo_sdk/worktree
 import albedo_sqlite
+import albedo_wire/honcho as wire
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/erlang/process
+import gleam/http
+import gleam/http/request
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -114,6 +120,31 @@ pub fn oauth_granted_builds_a_refreshable_credential_test() -> Nil {
       "https://api.honcho.dev/oauth/token",
       5000,
     )
+  Nil
+}
+
+/// Only an otherwise well-formed request with an action this daemon does not
+/// know is told so. Any other malformed body is an invalid request.
+pub fn a_change_names_a_known_action_test() -> Nil {
+  let change = fn(body) {
+    request.new()
+    |> request.set_method(http.Post)
+    |> request.set_header("content-type", "application/json")
+    |> request.set_body(bit_array.from_string(body))
+    |> operator.requested_change
+  }
+  assert change("{\"action\":\"bind\"}")
+    == Ok(wire.ChangeHonchoSessionRequestActionBind)
+  let assert Error(http_api.Failure(400, "invalid_action", _)) =
+    change("{\"action\":\"nope\"}")
+  use body <- list.each([
+    "{}",
+    "[]",
+    "{\"action\":1}",
+    "{\"action\":\"nope\",\"extra\":1}",
+    "{\"action\":\"bind\",\"extra\":1}",
+  ])
+  let assert Error(http_api.Failure(400, "invalid_request", _)) = change(body)
   Nil
 }
 
@@ -312,7 +343,7 @@ fn lookup_env(name: String) -> Option(String) {
 
 fn with_home(settings_json: String, body: fn(String) -> Nil) -> Nil {
   let previous = lookup_env("ALBEDO_HOME")
-  let home = "/tmp/albedo-honcho-test-" <> int_string(unique_integer())
+  let home = "/tmp/albedo-honcho-test-" <> int.to_string(unique_integer())
   let _ = raw_putenv(to_charlist("ALBEDO_HOME"), to_charlist(home))
   let assert Ok(Nil) =
     albedo_file.replace(
@@ -334,9 +365,6 @@ fn with_home(settings_json: String, body: fn(String) -> Nil) -> Nil {
     }
   }
 }
-
-@external(erlang, "erlang", "integer_to_binary")
-fn int_string(value: Int) -> String
 
 fn test_store() -> store.Store {
   let tables =
@@ -380,9 +408,6 @@ fn test_store() -> store.Store {
       ),
       transcript: core_tables.Transcript(
         snapshot: fn(_, session) { Ok(transcript.Snapshot(session, 1, 0)) },
-        upper_bounds: fn(_, sessions) {
-          Ok(list.map(sessions, fn(session) { #(session, #(1, -1)) }))
-        },
         source_stats: honcho_test_support.unused_three,
         latest_user_seq: honcho_test_support.unused_four,
         rows_before: honcho_test_support.unused_three,
@@ -408,6 +433,8 @@ fn test_store() -> store.Store {
         bounds: honcho_test_support.unused_two,
         window: honcho_test_support.unused_two,
         candidates: honcho_test_support.unused_three,
+        holding: honcho_test_support.unused_four,
+        payloads: honcho_test_support.unused_four,
       ),
       mail: core_tables.Mail(
         statuses: honcho_test_support.unused_two,
@@ -426,6 +453,7 @@ fn test_store() -> store.Store {
         last_turn: honcho_test_support.unused_two,
         outputs: honcho_test_support.unused_three,
       ),
+      trace: core_tables.untraced(),
       transfers: core_tables.Transfers(
         occurrence: honcho_test_support.unused_four,
       ),
@@ -483,6 +511,7 @@ fn tool_context(
     session:,
     workspace: "/tmp",
     searches: [],
+    finders: fn() { Error("unused") },
     worktrees: worktree.Worktrees(
       create: honcho_test_support.unused_two,
       create_for_agent: honcho_test_support.unused_four,

@@ -1,7 +1,13 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
-  import { models, profiles, type Model, type Session } from '../api';
+  import {
+    models,
+    profiles,
+    sessionTier,
+    type Model,
+    type Session,
+  } from '../api';
   import {
     effortName,
     effectiveEffort,
@@ -11,6 +17,7 @@
   import { prefs } from '../ui/prefs.svelte';
   import { settingsRevisions } from '../settings/revisions.svelte';
   import EffortBar from '../EffortBar.svelte';
+  import TierBar from './TierBar.svelte';
   import { busy } from '../transcript/live.svelte';
   import ModelChoice from '../ModelChoice.svelte';
   import ProviderIcon, { iconFor } from '../settings/ProviderIcon.svelte';
@@ -66,6 +73,9 @@
   const shownCyber = $derived(
     queued ? (queued.cyber_access ?? null) : (session.cyber_access ?? null),
   );
+  const shownTier = $derived(
+    queued ? (queued.tier ?? null) : (session.tier ?? null),
+  );
 
   $effect(() => {
     const sessionId = pickerSessionId;
@@ -94,6 +104,7 @@
   // Read the active profile's catalog for its names, levels, and defaults.
   let modelEfforts = $state<{
     profile: string;
+    models: Model[];
     byModel: Map<string, Model>;
     profileEffort: string | null;
     icon: string;
@@ -117,6 +128,7 @@
           icon: provider ? iconFor(provider) : '',
           profile: prof,
           revision,
+          models: list,
           byModel: new Map(list.map((m) => [m.id, m])),
           profileEffort: provider?.effort ?? null,
         };
@@ -125,13 +137,64 @@
     return () => controller.abort();
   });
 
+  // the daemon reports tiers for the saved model, not a queued switch
+  const savedModel = $derived(
+    !queued ||
+      (queued.model === session.model &&
+        queued.provider_profile === session.provider_profile),
+  );
+
+  let tierState = $state<{
+    session: string;
+    revision: string;
+    value: Awaited<ReturnType<typeof sessionTier>>;
+  } | null>(null);
+
+  $effect(() => {
+    const sessionId = session.id;
+    const revision = settingsRevisions.providers ?? '';
+    void session.model;
+    void session.provider_profile;
+    void session.configuration_etag;
+    if (!sessionId || !savedModel) return;
+    const controller = new AbortController();
+    sessionTier(sessionId, controller.signal)
+      .then((value) => {
+        if (controller.signal.aborted) return;
+        tierState = { session: sessionId, revision, value };
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  });
+
+  const tierSupport = $derived(
+    tierState &&
+      savedModel &&
+      tierState.session === session.id &&
+      tierState.revision === (settingsRevisions.providers ?? '')
+      ? tierState.value
+      : null,
+  );
+  const tierList = $derived(
+    tierSupport?.support.status === 'supported'
+      ? (tierSupport.support.list ?? [])
+      : [],
+  );
+  const tierDefault = $derived(
+    tierSupport?.support.status === 'supported'
+      ? (tierSupport.support.default ?? null)
+      : null,
+  );
+  const showTier = $derived(tierList.length > 0 || shownTier !== null);
+
   const modelLabel = $derived.by(() => {
     if (!shownModel) return 'model';
-    const found =
-      modelEfforts?.profile === shownProfile
-        ? modelEfforts.byModel.get(shownModel)
+    const list =
+      modelEfforts && modelEfforts.profile === shownProfile
+        ? modelEfforts.models
         : undefined;
-    return found ? modelName(found) : shownModel;
+    const found = list?.find((model) => model.id === shownModel);
+    return found ? modelName(found, list) : modelName({ id: shownModel });
   });
 
   const knownEfforts = $derived(
@@ -170,6 +233,7 @@
   const label = $derived(
     [
       shownModel ?? 'model',
+      shownTier ? `Tier ${shownTier}` : null,
       session.fast ? 'Fast mode on' : null,
       shownCyber === 'daybreak_blue' ? 'Daybreak Blue selected' : null,
       effortLabel,
@@ -237,7 +301,9 @@
     nextModel: string | null,
     nextEffort: string | null,
     nextCyber: string | null,
+    nextTier: string | null,
     closeAfter: boolean,
+    makeDefault = false,
   ) {
     const current = binding;
     if (!current || current.sessionId !== session.id) return;
@@ -249,9 +315,11 @@
         model: nextModel,
         effort: nextEffort,
         cyber_access: nextCyber as 'daybreak_blue' | null,
+        tier: nextTier,
       },
       session.configuration_etag ?? '',
       closeAfter,
+      makeDefault,
       () => {
         if (binding === current && popupScope === scope) open = false;
       },
@@ -298,8 +366,17 @@
     currentModel={shownModel}
     autofocus={!narrow.current}
     showReasoning={false}
-    onpick={(p, m, e, c) => save(p, m, e, c, true)}
-    oneffort={(e) => save(profile, model, e, cyberAccess, false)}
+    onpick={(p, m, e, c) =>
+      save(
+        p,
+        m,
+        e,
+        c,
+        p === shownProfile && m === shownModel ? shownTier : null,
+        true,
+        true,
+      )}
+    oneffort={(e) => save(profile, model, e, cyberAccess, shownTier, false)}
   />
   {#if profileOverride(profileEffort)}
     <details class="session-details">
@@ -317,6 +394,7 @@
             shownModel,
             shownEffort === 'default' ? 'inherit' : 'default',
             shownCyber,
+            shownTier,
             true,
           )}
       >
@@ -343,7 +421,7 @@
       <dialog
         class="model-sheet nowheel holds-wheel"
         bind:this={sheet}
-        aria-label="model for this session"
+        aria-label="model for this and new sessions"
         onclose={() => (open = false)}
         oncancel={(event) => {
           event.preventDefault();
@@ -369,7 +447,7 @@
       <Menu
         bind:open
         host={modelButton}
-        label="model for this session"
+        label="model for this and new sessions"
         role="dialog"
         up={!down}
         start
@@ -426,8 +504,17 @@
           {profileEffort}
           profileName={shownProfile}
           onpick={(opt) =>
-            save(shownProfile, shownModel, opt, shownCyber, false)}
+            save(shownProfile, shownModel, opt, shownCyber, shownTier, false)}
         />
+        {#if showTier}
+          <TierBar
+            tiers={tierList}
+            value={shownTier}
+            defaultTier={tierDefault}
+            onpick={(t) =>
+              save(shownProfile, shownModel, shownEffort, shownCyber, t, false)}
+          />
+        {/if}
       {/if}
       {#if problem && !open}<p class="problem">{problem}</p>{/if}
     </div>
@@ -474,8 +561,21 @@
         : null}
       {profileEffort}
       profileName={shownProfile}
-      onpick={(opt) => save(shownProfile, shownModel, opt, shownCyber, false)}
+      onpick={(opt) =>
+        save(shownProfile, shownModel, opt, shownCyber, shownTier, false)}
     />
+    {#if showTier}
+      <span class="link" aria-hidden="true">
+        {prefs.modelNames === 'ids' ? ':' : '·'}
+      </span>
+      <TierBar
+        tiers={tierList}
+        value={shownTier}
+        defaultTier={tierDefault}
+        onpick={(t) =>
+          save(shownProfile, shownModel, shownEffort, shownCyber, t, false)}
+      />
+    {/if}
     <span class="sr" role="status">
       {queued ? (problem ? 'not saved' : 'applies after this turn') : ''}
     </span>

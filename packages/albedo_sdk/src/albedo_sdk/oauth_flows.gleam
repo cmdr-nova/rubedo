@@ -36,7 +36,7 @@ import gleam/crypto
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom
+import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
 import gleam/json
@@ -640,7 +640,7 @@ fn start_new_flow(
       ready,
     )
   process.monitor(pid)
-  let started = await_started(owner, pid, record, login, ready)
+  let started = await_started(owner, pid, record, ready)
   publish_started(owner, home, id, pid, started, login)
 }
 
@@ -748,7 +748,6 @@ fn await_started(
   owner: Owner,
   pid: Pid,
   record: Record,
-  login: Login,
   ready: Subject(Started),
 ) -> Record {
   case process.receive(ready, start_ms) {
@@ -760,9 +759,9 @@ fn await_started(
         Record(..record, state: "failed", failure: Some(bounded(reason, 4096))),
       )
     Ok(StartFailed(reason)) -> {
-      let failure = case login.callback, reason {
-        oauth.Device(..), reason if reason != "" -> bounded(reason, 4096)
-        _, _ -> "Could not open the provider callback listener."
+      let failure = case reason {
+        "" -> "Provider sign-in did not start."
+        reason -> bounded(reason, 4096)
       }
       finish(owner, Record(..record, state: "failed", failure: Some(failure)))
     }
@@ -1042,7 +1041,15 @@ fn store_credential(
           |> result.map_error(fn(detail) {
             #(400, "invalid_credentials", detail)
           })
-        None -> signed_in(creds, store, value, account, raw_id, flow.provider)
+        None ->
+          auth_accounts.signed_in(
+            creds,
+            store,
+            value,
+            account,
+            raw_id,
+            flow.provider,
+          )
       })
       // A new account joins its service's profiles in the same commit; a
       // sign-in again keeps the account's id and place.
@@ -1125,7 +1132,8 @@ fn run_flow(
   let settle = fn(status) { report(owner, direct, id, status) }
   case login.callback {
     oauth.Device(start) -> run_device_flow(login, save, settle, ready, start)
-    oauth.Callback(host:, port:, path:, fixed:) ->
+    oauth.Paste -> run_paste_flow(login, save, settle, ready)
+    oauth.Callback(host:, port:, path:, fallbacks:) ->
       run_callback_flow(
         login,
         flow,
@@ -1135,7 +1143,7 @@ fn run_flow(
         host,
         port,
         path,
-        fixed,
+        fallbacks,
       )
   }
 }
@@ -1168,6 +1176,66 @@ fn run_device_flow(
   }
 }
 
+fn run_paste_flow(
+  login: Login,
+  save: Save,
+  settle: fn(Status) -> Nil,
+  ready: Subject(Started),
+) -> Nil {
+  let grant =
+    oauth.Grant(
+      redirect: "urn:ietf:wg:oauth:2.0:oob",
+      state: ids.random_hex(16),
+      verifier: "",
+      challenge: "",
+      issuer: None,
+    )
+  case albedo_protect.attempt(fn() { login.authorize(grant) }) {
+    Ok(Ok(url)) -> paste_wait(login, save, settle, ready, grant, url)
+    Ok(Error(reason)) -> process.send(ready, Refused(reason))
+    Error(crash) ->
+      process.send(ready, StartFailed("sign-in failed: " <> crash))
+  }
+}
+
+fn paste_wait(
+  login: Login,
+  save: Save,
+  settle: fn(Status) -> Nil,
+  ready: Subject(Started),
+  grant: oauth.Grant,
+  url: String,
+) -> Nil {
+  process.send(
+    ready,
+    Ready(url, Some("Open the sign-in page and paste the code it shows.")),
+  )
+  let callbacks: Subject(Dict(String, String)) = process.new_subject()
+  let timeout = process.new_subject()
+  albedo_clock.send_after(timeout, flow_timeout_ms, TimedOut)
+  case wait(grant.state, Manual, login.issuer, callbacks, timeout, settle) {
+    Error(status) -> settle(status)
+    Ok(#(code, issuer)) ->
+      paste_exchange(login, save, settle, grant, code, issuer)
+  }
+}
+
+fn paste_exchange(
+  login: Login,
+  save: Save,
+  settle: fn(Status) -> Nil,
+  grant: oauth.Grant,
+  code: String,
+  issuer: Option(String),
+) -> Nil {
+  settle(Exchanging("exchanging authorization code"))
+  complete_with(login, save, settle, fn() {
+    login.exchange(oauth.Grant(..grant, issuer:), code, fn(text) {
+      settle(Exchanging(text))
+    })
+  })
+}
+
 fn run_callback_flow(
   login: Login,
   flow: Flow,
@@ -1177,25 +1245,14 @@ fn run_callback_flow(
   host: String,
   port: Int,
   path: String,
-  fixed: Bool,
+  fallbacks: List(Int),
 ) -> Nil {
   let callbacks = process.new_subject()
   case
-    listener.listen(host:, port:, fixed:, path:, pages: pages(), callbacks:)
+    listener.listen(host:, port:, fallbacks:, path:, pages: pages(), callbacks:)
   {
     Error(listener.ListenError(reason)) ->
-      process.send(
-        ready,
-        StartFailed(
-          "could not listen for the "
-          <> login.provider
-          <> " sign-in callback on 127.0.0.1:"
-          <> int.to_string(port)
-          <> " ("
-          <> atom.to_string(reason)
-          <> ")",
-        ),
-      )
+      process.send(ready, StartFailed(unheard([port, ..fallbacks], reason)))
     Ok(open) -> {
       let verifier = digest.base64_url(crypto.strong_random_bytes(64))
       let grant =
@@ -1224,6 +1281,26 @@ fn run_callback_flow(
       )
     }
   }
+}
+
+/// Why no callback port could be opened. The person signing in may hold one
+/// with another sign-in, so ports in use say how to free one.
+fn unheard(ports: List(Int), reason: Atom) -> String {
+  use <- bool.guard(
+    reason != atom.create("eaddrinuse"),
+    "Could not open a port for the sign-in's answer: "
+      <> atom.to_string(reason)
+      <> ".",
+  )
+  let named = string.join(list.map(ports, int.to_string), " and ")
+  let #(subject, one) = case ports {
+    [_] -> #("Port " <> named <> " is", "it")
+    _ -> #("Ports " <> named <> " are", "one")
+  }
+  subject
+  <> " in use on the machine running albedo. Finish or cancel the other sign-in, or close what is using "
+  <> one
+  <> ", then try again."
 }
 
 fn authorize_callback_flow(
@@ -1812,17 +1889,6 @@ fn private_file(path: String) -> Result(Option(Int), Nil) {
 }
 
 // ---- natives ---------------------------------------------------------------
-
-fn signed_in(
-  creds: Dynamic,
-  store: String,
-  credential: Dynamic,
-  account: fn(Dynamic) -> Account,
-  raw_id: String,
-  provider: String,
-) -> Result(#(String, Dynamic), Failure) {
-  auth_accounts.signed_in(creds, store, credential, account, raw_id, provider)
-}
 
 /// Whether `creds` already holds the account with public ID `id` under
 /// `store`.

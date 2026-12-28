@@ -8,15 +8,16 @@
 //// can stop the actor and start a new one on the same store. Nothing here
 //// is a fake of the unit under test: only the provider is scripted.
 
-import albedo/composition/extensions
-import albedo/history/conversation
-import albedo/lifecycle/host_memory
+import albedo/assembly/composition/extensions
+import albedo/observation/session_activity
+import albedo/platform/host/host_memory
+import albedo/records/history/conversation
+import albedo/records/storage/operations
+import albedo/records/storage/submission
 import albedo/runtime
 import albedo/session
-import albedo/session/session_activity
+import albedo/session/actor/coordinator
 import albedo/session/session_fixture
-import albedo/session/turn
-import albedo/storage/operations
 import albedo/support/scratch
 import albedo_clock
 import albedo_file
@@ -45,6 +46,8 @@ pub type Ending {
   Ends(types.Turn)
   /// The stream fails with this error after its events.
   Fails(types.Error)
+  /// Deliver the ending only after the test releases the request.
+  AfterRelease(reached: Subject(Subject(Nil)), outcome: Ending)
   /// The stream sends `reached` once its events are delivered, then waits
   /// until the run is stopped.
   Hangs(reached: Subject(Nil))
@@ -58,10 +61,11 @@ pub opaque type ScriptMessage {
   Next(
     request: types.Request,
     effort: Option(types.Effort),
+    tier: Option(String),
     reply: Subject(Option(Reply)),
   )
   Push(List(Reply))
-  Requests(reply: Subject(List(#(types.Request, Option(types.Effort)))))
+  Requests(reply: Subject(List(Sent)))
   NextTitle(request: types.Request, reply: Subject(Option(Reply)))
   PushTitles(List(Reply))
   TitleRequests(reply: Subject(List(types.Request)))
@@ -84,6 +88,24 @@ fn make_dir(path: String) -> dynamic.Dynamic
 const provider = "scripted"
 
 const model = "scripted-model"
+
+/// A catalog's model of this name offers no tiers; any other offers `fast`
+/// and `slow`.
+pub const tierless = "tierless"
+
+/// A catalog's model of this name is on a route that keeps conversations.
+pub const keeping = "keeping"
+
+/// A catalog's model of this name asks the provider to keep its system prompt
+/// for an hour and its last input for five minutes; `brief` asks for five
+/// minutes alone. Any other asks for nothing, so its cache has no known end.
+pub const hourly = "hourly"
+
+pub const brief = "brief"
+
+/// A request with the effort and tier its upstream was resolved with.
+type Sent =
+  #(types.Request, Option(types.Effort), Option(String))
 
 /// A text answer.
 pub fn text(body: String) -> Reply {
@@ -133,28 +155,49 @@ pub fn python(call_id: String, code: String) -> Reply {
 /// A reply that calls tool `name` with `{"code": code}`, as a model that
 /// names a tool it was not offered would.
 pub fn call(call_id: String, name: String, code: String) -> Reply {
-  let arguments = json.to_string(json.object([#("code", json.string(code))]))
-  let item =
-    types.replay_item(
-      types.Responses,
-      dynamic.properties([
-        #(dynamic.string("type"), dynamic.string("function_call")),
-        #(dynamic.string("id"), dynamic.string("fc_" <> call_id)),
-        #(dynamic.string("call_id"), dynamic.string(call_id)),
-        #(dynamic.string("name"), dynamic.string(name)),
-        #(dynamic.string("arguments"), dynamic.string(arguments)),
-      ]),
-    )
+  calls([types.ToolCall(call_id, name, code_arguments(code))])
+}
+
+pub fn pythons(cells: List(#(String, String))) -> Reply {
+  calls(
+    list.map(cells, fn(cell) {
+      types.ToolCall(cell.0, "python", code_arguments(cell.1))
+    }),
+  )
+}
+
+fn code_arguments(code: String) -> String {
+  json.to_string(json.object([#("code", json.string(code))]))
+}
+
+fn calls(tool_calls: List(types.ToolCall)) -> Reply {
+  let output =
+    list.map(tool_calls, fn(call) {
+      types.replay_item(
+        types.Responses,
+        dynamic.properties([
+          #(dynamic.string("type"), dynamic.string("function_call")),
+          #(dynamic.string("id"), dynamic.string("fc_" <> call.id)),
+          #(dynamic.string("call_id"), dynamic.string(call.id)),
+          #(dynamic.string("name"), dynamic.string(call.name)),
+          #(dynamic.string("arguments"), dynamic.string(call.arguments)),
+        ]),
+      )
+    })
   Reply(
-    [types.ArgumentsDelta(0, name, arguments)],
+    list.index_map(tool_calls, fn(call, index) {
+      types.ArgumentsDelta(index, call.name, call.arguments)
+    }),
     Ends(types.Turn(
       response_id: None,
-      output: [item],
-      tool_calls: [types.ToolCall(call_id, name, arguments)],
+      output:,
+      tool_calls:,
       usage: None,
       finish: types.ToolCalls,
       thought_ms: None,
-      call_indices: [#(call_id, 0)],
+      call_indices: list.index_map(tool_calls, fn(call, index) {
+        #(call.id, index)
+      }),
       thread: None,
     )),
   )
@@ -174,20 +217,32 @@ fn script_server(replies: List(Reply)) -> Subject(ScriptMessage) {
 fn serve(
   inbox: Subject(ScriptMessage),
   replies: List(Reply),
-  requests: List(#(types.Request, Option(types.Effort))),
+  requests: List(Sent),
   titles: List(Reply),
   asked: List(types.Request),
 ) -> Nil {
   case process.receive_forever(inbox) {
-    Next(request, effort, reply) ->
+    Next(request, effort, tier, reply) ->
       case replies {
         [next, ..rest] -> {
           process.send(reply, Some(next))
-          serve(inbox, rest, [#(request, effort), ..requests], titles, asked)
+          serve(
+            inbox,
+            rest,
+            [#(request, effort, tier), ..requests],
+            titles,
+            asked,
+          )
         }
         [] -> {
           process.send(reply, None)
-          serve(inbox, [], [#(request, effort), ..requests], titles, asked)
+          serve(
+            inbox,
+            [],
+            [#(request, effort, tier), ..requests],
+            titles,
+            asked,
+          )
         }
       }
     Push(more) ->
@@ -219,6 +274,8 @@ fn serve(
 fn upstream(
   script: Subject(ScriptMessage),
   effort: Option(types.Effort),
+  tier: Option(String),
+  model: String,
 ) -> extension.Upstream {
   extension.Upstream(
     endpoint: "scripted",
@@ -233,8 +290,7 @@ fn upstream(
             Some(reply) -> Some(reply)
             None -> Some(text("Harness title"))
           }
-        False ->
-          process.call(script, 5000, fn(reply) { Next(request, effort, reply) })
+        False -> process.call(script, 5000, Next(request, effort, tier, _))
       }
       case reply {
         None -> Error(types.ConnectionError("the script has no more replies"))
@@ -243,13 +299,23 @@ fn upstream(
     },
     explain: fn(_) { None },
     account: fn() { None },
-    cache_marks: fn(_) { [] },
+    cache_marks: fn(_) {
+      case model {
+        _ if model == hourly -> [
+          types.CacheMark(types.SystemSpan, 3600),
+          types.CacheMark(types.InputSpan(0), 300),
+        ]
+        _ if model == brief -> [types.CacheMark(types.SystemSpan, 300)]
+        _ -> []
+      }
+    },
     images: types.any_images,
     output: extension.NoCeiling,
     resolved_effort: None,
     model_info: None,
     count: None,
     files: None,
+    keeps_threads: model == keeping,
   )
 }
 
@@ -276,12 +342,14 @@ fn play(
       case ending {
         Ends(turn) -> Ok(turn)
         Fails(error) -> Error(error)
-        Waits(reached, turn) -> {
+        AfterRelease(reached, outcome) -> {
           let release = process.new_subject()
           process.send(reached, release)
           let assert Ok(Nil) = process.receive(release, 60_000)
-          Ok(turn)
+          play([], outcome, on_event)
         }
+        Waits(reached, turn) ->
+          play([], AfterRelease(reached, Ends(turn)), on_event)
         Hangs(reached) -> {
           process.send(reached, Nil)
           // The worker selects the stop wake itself; this helper only waits
@@ -325,16 +393,38 @@ pub fn provider_extension(
     "a scripted model provider for in-process tests",
     [],
     [
-      extension.ModelProviderPlugin(extension.ModelProvider(
-        provider,
-        fn(context) {
-          case context.provider == provider {
-            True -> Some(Ok(upstream(script, context.effort)))
-            False -> None
-          }
-        },
-        None,
-      )),
+      extension.ModelProviderPlugin(
+        extension.ModelProvider(
+          ..extension.chat_provider(provider, fn(context) {
+            case context.provider == provider {
+              True ->
+                Some(
+                  Ok(upstream(
+                    script,
+                    context.effort,
+                    context.tier,
+                    context.model,
+                  )),
+                )
+              False -> None
+            }
+          }),
+          tiers: Some(fn(context: extension.ModelContext) {
+            case context.model == tierless {
+              True -> extension.TiersUnavailable("this model has one tier")
+              False ->
+                extension.Tiers(
+                  list: [
+                    extension.Tier(id: "fast", label: "fast", detail: None),
+                    extension.Tier(id: "slow", label: "slow", detail: None),
+                  ],
+                  default: None,
+                  source: "test tiers",
+                )
+            }
+          }),
+        ),
+      ),
       ..rules
     ],
     extension.no_initialise,
@@ -442,13 +532,14 @@ fn boot(
       session_info.Idle,
       None,
       effort,
+      None,
       False,
       None,
       None,
       None,
     )
   let assert Ok(_) = conversation.create(runtime.ledger(host), info)
-  let assert Ok(worker) = session.start(host, info, home)
+  let assert Ok(worker) = coordinator.start(host, info, home)
   Harness(host, home, workspace, id, script, worker)
 }
 
@@ -465,6 +556,7 @@ pub fn child(harness: Harness, name: String) -> String {
       model,
       types.Responses,
       session_info.Idle,
+      None,
       None,
       None,
       False,
@@ -497,7 +589,7 @@ pub fn restart(harness: Harness) -> Harness {
 pub fn reopen(harness: Harness) -> Harness {
   let assert Ok(info) =
     history.get(storage.host(runtime.ledger(harness.host)), harness.id)
-  let assert Ok(worker) = session.start(harness.host, info, harness.home)
+  let assert Ok(worker) = coordinator.start(harness.host, info, harness.home)
   Harness(..harness, session: worker)
 }
 
@@ -536,16 +628,25 @@ pub fn efforts(harness: Harness) -> List(Option(types.Effort)) {
   process.call(harness.script, 5000, Requests) |> list.map(fn(sent) { sent.1 })
 }
 
+/// The tier each turn's request went out on, oldest first.
+pub fn tiers(harness: Harness) -> List(Option(String)) {
+  process.call(harness.script, 5000, Requests) |> list.map(fn(sent) { sent.2 })
+}
+
 /// Send a person's message, as `PUT /sessions/{id}/inputs/{input}` does.
 pub fn say(harness: Harness, text: String) -> String {
-  say_from(harness, text, turn.Chat)
+  say_from(harness, text, submission.Chat)
 }
 
 /// Send a message from `source`, such as a scheduled prompt.
-pub fn say_from(harness: Harness, text: String, source: turn.Source) -> String {
+pub fn say_from(
+  harness: Harness,
+  text: String,
+  source: submission.Source,
+) -> String {
   let input = uuid_v7()
   let submission =
-    turn.Submission(
+    submission.Submission(
       text,
       text,
       "harness",

@@ -14,6 +14,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	modelpicker "albedo/cli/internal/tui/screens/pickers/model"
+
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
 	"albedo/cli/internal/terminalclient"
@@ -73,6 +75,8 @@ func (m *ChatModel) chatLayout() chatLayout {
 	switch {
 	case len(m.effortOptions) != 0:
 		l.inputRows = 4 + m.effortVisibleRows()
+	case len(m.tierOptions) != 0:
+		l.inputRows = 3 + m.tierVisibleRows()
 	case m.questions.Focused():
 		l.inputRows = len(m.questions.DockRows(m.chatWidth(), m.Height))
 	default:
@@ -159,7 +163,7 @@ func formatUsage(u *daemon.Usage) string {
 	if u == nil {
 		return "—"
 	}
-	total := 0
+	total := int64(0)
 	if u.TotalTokens != nil {
 		total = *u.TotalTokens
 	}
@@ -167,7 +171,7 @@ func formatUsage(u *daemon.Usage) string {
 	if u.TokensPerSecond != nil && *u.TokensPerSecond > 0 {
 		rate = " · " + transcript.FormatRate(*u.TokensPerSecond)
 	}
-	return formatTokens(total) + " tokens" + rate
+	return formatTokens(int(total)) + " tokens" + rate
 }
 
 func formatTokens(val int) string {
@@ -203,10 +207,10 @@ func actionLabel(progress *daemon.ToolProgress, result *transcript.Entry) string
 	case progress.Phase == "generating":
 		return "generating " + progress.Name
 	case progress.Name == "python":
-		if progress.Title != "" {
-			return "running " + progress.Title
+		if title := chrome.Text(progress.Title); title != "" {
+			return "running " + title
 		}
-		if line := pythonSourceLine(progress.Code); line != "" {
+		if line := pythonSourceLine(progress.Preview); line != "" {
 			return "running " + line
 		}
 	}
@@ -227,10 +231,10 @@ func (m *ChatModel) renderProgress() string {
 	width := m.Renderer.TextWidth()
 	row := transcript.OneLine(m.toolLabel())
 	if progress := m.latestProgress(); progress != nil && progress.Phase == "generating" {
-		if progress.Title != "" {
-			row += " · " + transcript.OneLine(progress.Title)
-		} else if progress.Code != nil {
-			if text := transcript.OneLine(progress.Code.Text); text != "" {
+		if title := chrome.Text(progress.Title); title != "" {
+			row += " · " + transcript.OneLine(title)
+		} else if progress.Preview != nil {
+			if text := transcript.OneLine(progress.Preview.Text); text != "" {
 				row += " · "
 				if room := width - ansi.StringWidth(row); room >= 12 && ansi.StringWidth(text) > room {
 					text = ansi.TruncateLeft(text, ansi.StringWidth(text)-room+1, "…")
@@ -467,17 +471,21 @@ func (m *ChatModel) header(width int) string {
 		workspace = chrome.ScpRelative(chrome.UnderHome(workspace, m.hostHome))
 	}
 	model := m.displayModelName()
+	names := currentModelNameStyle()
 	if m.CyberAccess == "daybreak_blue" {
 		model += " · Daybreak Blue"
 	}
+	if m.Tier != "" {
+		model += names.LevelJoin() + m.Tier
+	}
+	modelDefault, profile := "", ""
+	if m.modelNameID == m.Model && m.modelNameProfile == m.Provider {
+		modelDefault, profile = m.effortDefault, m.effortProfile
+	}
 	if m.Effort != "" {
-		modelDefault, profile := "", ""
-		if m.modelNameID == m.Model && m.modelNameProfile == m.Provider {
-			modelDefault, profile = m.effortDefault, m.effortProfile
-		}
-		names := currentModelNameStyle()
 		model += names.LevelJoin() + names.ReasoningValue(m.Effort, modelDefault, profile)
 	}
+	model += m.pendingLabel(names, modelDefault, profile)
 	if m.Fast {
 		model += "  ϟ"
 	}
@@ -516,6 +524,25 @@ func (m *ChatModel) header(width int) string {
 		return chrome.TitleRule(width, place, chrome.DefaultStyles.Faint.Render(right))
 	}
 	return chrome.DefaultStyles.Faint.Render(ansi.Truncate(model, width, "…"))
+}
+
+// pendingLabel follows the model with what the next request changes.
+func (m *ChatModel) pendingLabel(names modelpicker.NameStyle, modelDefault, profile string) string {
+	if m.Pending == nil {
+		return ""
+	}
+	var parts []string
+	if m.Pending.Model != nil {
+		parts = append(parts, m.Pending.Model.Model)
+		modelDefault, profile = "", ""
+	}
+	if m.Pending.Tier != nil {
+		parts = append(parts, daemon.PendingValue(*m.Pending.Tier))
+	}
+	if m.Pending.Effort != nil {
+		parts = append(parts, names.ReasoningValue(daemon.PendingValue(*m.Pending.Effort), modelDefault, profile))
+	}
+	return " → " + strings.Join(parts, names.LevelJoin())
 }
 
 // hostSegment is the header's host in its own color once the kernel there is
@@ -616,6 +643,13 @@ func (m *ChatModel) populatePageInput(page *terminalui.Conversation, width int) 
 			chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.effortSelectorDescription(), width, "…")),
 			m.effortSelectorView(),
 			chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.effortSelectorHint(), width, "")),
+		}
+	case len(m.tierOptions) > 0:
+		page.Input = []string{
+			"",
+			chrome.DefaultStyles.Bold.Render(ansi.Truncate("tier · "+m.selectedTierLabel(), width, "")),
+			m.tierSelectorView(),
+			chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.tierSelectorHint(), width, "")),
 		}
 	case m.questions.Focused():
 		page.Input = m.questions.DockRows(width, m.Height)
@@ -829,9 +863,26 @@ func (m *ChatModel) sidebarColumn() []string {
 
 // body is the transcript as the frame draws it: the viewport's rows, padded to
 // the pane's width and joined with the glance column.
+// recentWorkCommand is the built-in skill an empty chat offers.
+const recentWorkCommand = "/recent-work"
+
+func (m *ChatModel) emptyChat() bool {
+	return m.History.Len() == 0 && len(m.pendingUsers) == 0 && !m.transcript.HasLiveText() && m.toolLabel() == ""
+}
+
+// offersRecentWork reports a chat with nothing in it yet whose session has the
+// recent work skill.
+func (m *ChatModel) offersRecentWork() bool {
+	if !m.emptyChat() || !m.waitingForInput() || len(m.openingPreview) > 0 || m.moved != nil || m.movePending != nil || m.localPrompt.Pending() {
+		return false
+	}
+	_, ok := m.CommandMenu.InputCommand(recentWorkCommand)
+	return ok
+}
+
 func (m *ChatModel) body() []string {
 	shown := m.Viewport
-	if m.History.Len() == 0 && len(m.pendingUsers) == 0 && !m.transcript.HasLiveText() && m.toolLabel() == "" {
+	if m.emptyChat() {
 		textWidth := m.Renderer.FitTextWidth(m.Viewport.Width())
 		if len(m.openingPreview) > 0 {
 			rows := transcript.PreviewRows(m.openingPreview, m.Renderer, m.Flags)
@@ -840,6 +891,10 @@ func (m *ChatModel) body() []string {
 			shown.rows = nil
 			for _, line := range transcript.WrapOrChunkLine("What would you like to work on?", textWidth) {
 				shown.rows = append(shown.rows, m.Renderer.Rail(transcript.LaneNone)+chrome.DefaultStyles.Faint.Render(line))
+			}
+			if m.offersRecentWork() {
+				hint := chrome.KeyHints(chrome.Hint{Key: "tab", Does: "pick up recent work"})
+				shown.rows = append(shown.rows, "", m.Renderer.Rail(transcript.LaneNone)+ansi.Truncate(hint, textWidth, "…"))
 			}
 		}
 	}
@@ -1141,6 +1196,9 @@ func (m *ChatModel) keyHints() []chrome.Hint {
 	if len(m.effortOptions) > 0 {
 		return []chrome.Hint{{Key: "enter", Does: "apply"}, {Key: chrome.VerticalKeys, Does: "select"}, {Key: "ctrl+x", Does: "inherit"}, {Key: "esc", Does: "cancel"}}
 	}
+	if len(m.tierOptions) > 0 {
+		return []chrome.Hint{{Key: "enter", Does: "apply"}, {Key: chrome.VerticalKeys, Does: "select"}, {Key: "esc", Does: "cancel"}}
+	}
 	return m.defaultKeyHints()
 }
 
@@ -1163,6 +1221,12 @@ func (m *ChatModel) defaultKeyHints() []chrome.Hint {
 	if slices.ContainsFunc(m.History.Entries(), func(entry transcript.Entry) bool { return entry.Kind == transcript.EntryShell }) {
 		hints = append(hints, chrome.Hint{Key: "ctrl+shift+o", Does: "shell output"}, chrome.Hint{Key: "ctrl+shift+x", Does: "stop shell"})
 	}
+	if m.Renderer.Started().Selected() != "" {
+		return []chrome.Hint{{Key: "enter", Does: "open"}, {Key: chrome.AltVerticalKeys, Does: "select"}, {Key: "esc", Does: "back"}}
+	}
+	if !m.Renderer.Started().Empty() {
+		hints = append(hints, chrome.Hint{Key: chrome.AltVerticalKeys, Does: "started sessions"})
+	}
 	if m.Status.Running || len(m.pendingUsers) > 0 {
 		hints = append(hints, chrome.Hint{Key: "esc", Does: "stop"})
 	}
@@ -1183,10 +1247,10 @@ func (m *ChatModel) contextStat() (full, short string) {
 	if usage != nil && usage.Spent != nil {
 		charge = chrome.DefaultStyles.Faint.Render(" · " + daemon.FormatCharge(usage.Spent.Usd))
 	}
-	if usage == nil || usage.Model != "" && m.Model != "" && usage.Model != m.Model {
+	if usage == nil || m.Model != "" && cmp.Or(chrome.Text(usage.Model), m.Model) != m.Model {
 		return chrome.DefaultStyles.Faint.Render("—/— cached") + charge, chrome.DefaultStyles.Faint.Render("—/—") + charge
 	}
-	count := func(n *int) string {
+	count := func(n *int64) string {
 		if n == nil || *n < 0 {
 			return "—"
 		}
@@ -1201,7 +1265,7 @@ func (m *ChatModel) contextStat() (full, short string) {
 		fullRatio, shortRatio = chrome.DefaultStyles.Muted.Render(sizeFull), chrome.DefaultStyles.Muted.Render(sizeShort)
 	}
 	share := ""
-	if total := contextTokens(usage); total != nil && m.window != nil && m.windowModel != nil && *m.windowModel == usage.Model {
+	if total := contextTokens(usage); total != nil && m.window != nil && m.windowModel != nil && *m.windowModel == chrome.Text(usage.Model) {
 		pct := int(math.Round(100 * float64(*total) / float64(*m.window)))
 		style := chrome.DefaultStyles.Faint
 		if pct >= 90 {
@@ -1220,7 +1284,7 @@ func sizeStat(size daemon.Size) (full, short string) {
 	var parts []string
 	if m := size.Measured; m != nil {
 		source := "reported"
-		if m.Counted {
+		if m.Source == daemon.SizeCounted {
 			source = "counted"
 		}
 		parts = append(parts, shortCount(m.Tokens)+" "+source)
@@ -1237,20 +1301,24 @@ func sizeStat(size daemon.Size) (full, short string) {
 
 // cachedNow is what a request would read from cache at now: the measured
 // count until the cache starts to fade, then each step it has reached.
-func cachedNow(u *daemon.Usage, now time.Time) *int {
+func cachedNow(u *daemon.Usage, now time.Time) *int64 {
 	cached := u.CachedPromptTokens
 	for _, step := range u.CacheFade {
-		if step.At > now.UnixMilli() {
+		at, err := time.Parse(time.RFC3339, step.At)
+		if err != nil {
+			continue
+		}
+		if at.After(now) {
 			break
 		}
-		cached = step.Cached
+		cached = step.CachedTokens
 	}
 	return cached
 }
 
 // contextTokens is what the context holds after a reply: the prompt and the
 // completion, when the provider did not report a total.
-func contextTokens(u *daemon.Usage) *int {
+func contextTokens(u *daemon.Usage) *int64 {
 	if u.TotalTokens != nil && *u.TotalTokens >= 0 {
 		return u.TotalTokens
 	}
@@ -1265,10 +1333,10 @@ func contextTokens(u *daemon.Usage) *int {
 }
 
 // shortCount keeps token counts to about three digits: 812, 4.2k, 392k, 1.2m.
-func shortCount(n int) string {
+func shortCount(n int64) string {
 	switch {
 	case n < 1_000:
-		return strconv.Itoa(n)
+		return strconv.FormatInt(n, 10)
 	case n < 10_000:
 		return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(n)/1_000), ".0") + "k"
 	case n < 999_500:
@@ -1297,6 +1365,8 @@ func (m *ChatModel) actAtCol(row, col int) tea.Cmd {
 		}
 		m.AddNotice("opening artifact in your browser…")
 		return m.openArtifactAction(act.Key, false)
+	case transcript.VerbSession:
+		return m.openStarted(act.Key)
 	case "cancel":
 		return m.cancelShellCommand(act.Key)
 	case transcript.VerbMore:

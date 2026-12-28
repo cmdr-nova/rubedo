@@ -50,9 +50,12 @@ suite_command() {
     # The incremental cache costs about 300 MB per checkout to save seconds on one crate.
     CARGO_INCREMENTAL=0 cargo test --quiet --locked --manifest-path native/iroh/Cargo.toml &
     local iroh_pid=$!
+    cargo test --quiet --release --locked --manifest-path native/model/Cargo.toml &
+    local model_pid=$!
     local rust_status=0
     wait "$render_pid" || rust_status=1
     wait "$iroh_pid" || rust_status=1
+    wait "$model_pid" || rust_status=1
     return "$rust_status"
     ;;
   gleam)
@@ -237,6 +240,8 @@ settle() {
 # A static failure stops the gate before the suites spend their minutes.
 if $static; then
   test/quick.sh
+else
+  scripts/codegen.sh --gleam --go
 fi
 wanted=" "
 for name in "${chosen[@]}"; do wanted+="${needs[$name]:-} "; done
@@ -246,7 +251,10 @@ prep_names=()
 prep_pids=()
 prep_command() {
   case "$1" in
-  web-deps) test -d web/node_modules || npm --prefix web ci --no-audit --no-fund ;;
+  web-deps)
+    test -d web/node_modules || npm --prefix web ci --no-audit --no-fund
+    scripts/codegen.sh --web
+    ;;
   cli) go -C cli build -o bin/ ./cmd/albedo... ;;
   albedo-build) apps/albedo/priv/bin/albedo-build ;;
   iroh) test/iroh-helper.sh >"$scratch/iroh-bin" ;;

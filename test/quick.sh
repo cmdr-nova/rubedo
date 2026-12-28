@@ -20,7 +20,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 hygiene=(format docs-links deslop python-type-lint python-dead-code python-complexity uv-lock gomod2nix-lock gleam-lint go-lint go-deadcode)
-compliance=(python-types python-layers property-wrappers marmot packages model-tools api-generated web-generated)
+compliance=(python-types python-layers property-wrappers marmot packages model-tools api-generated web-generated contracts-generated)
 
 # One function per check, named check_<name with - as _>. `--list` prints the body.
 check_format() {
@@ -52,6 +52,7 @@ check_uv_lock() {
 }
 check_gomod2nix_lock() {
   python3 test/checks/gomod2nix_lock.py cli
+  python3 test/checks/gomod2nix_lock.py cli/tools/apigen
 }
 check_gleam_lint() {
   test/checks/gleam-lint.sh
@@ -59,6 +60,7 @@ check_gleam_lint() {
 check_go_lint() {
   CGO_ENABLED=0 go -C cli vet ./...
   python3 test/checks/go_gosec_codes.py cli
+  python3 test/checks/go_reply_generations.py
   (cd cli && golangci-lint run ./internal/... ./cmd/... ./test/...)
   (cd cli/tools/apigen && golangci-lint run --config ../../.golangci.yml ./...)
 }
@@ -86,6 +88,10 @@ check_packages() {
 check_model_tools() {
   # A cold build prints dependency logs on stdout and Prettier rewraps
   # the introduction. Compare the tool sections byte for byte.
+  if [ "$(head -n1 docs/model-tools.md)" != "# Model tools" ]; then
+    echo "docs/model-tools.md must start with '# Model tools'" >&2
+    return 1
+  fi
   mkdir -p build
   (
     cd apps/albedo
@@ -94,11 +100,19 @@ check_model_tools() {
   ) | sed -n '/^## /,$p' >"$scratch/model-tools.md"
   sed -n '/^## /,$p' docs/model-tools.md | diff -u - "$scratch/model-tools.md"
 }
+check_contracts_generated() {
+  python3 test/checks/generate.py --check
+}
 check_api_generated() {
-  go -C cli/tools/apigen run . -check
+  if [[ -n ${ALBEDO_APIGEN_BIN:-} ]]; then
+    "$ALBEDO_APIGEN_BIN" -root "$PWD" -only docs -check
+  else
+    go -C cli/tools/apigen run . -only docs -check
+  fi
 }
 check_web_generated() {
   test -d web/node_modules || npm --prefix web ci --no-audit --no-fund
+  scripts/codegen.sh --web
   npm --prefix web run generate:check
 }
 
@@ -138,6 +152,7 @@ done
 ((${#selected[@]})) || selected=("${hygiene[@]}" "${compliance[@]}")
 
 source test/resources.sh
+scripts/codegen.sh --gleam --go
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 failed=()

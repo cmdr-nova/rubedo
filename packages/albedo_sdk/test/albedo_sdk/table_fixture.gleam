@@ -36,7 +36,6 @@ pub fn tables() -> core_tables.Tables {
     ),
     transcript: core_tables.Transcript(
       snapshot: unused_two,
-      upper_bounds: unused_two,
       source_stats: unused_three,
       latest_user_seq: unused_four,
       rows_before: unused_three,
@@ -51,6 +50,8 @@ pub fn tables() -> core_tables.Tables {
       bounds: unused_two,
       window: unused_two,
       candidates: unused_three,
+      holding: unused_four,
+      payloads: unused_four,
     ),
     mail: core_tables.Mail(
       statuses: unused_two,
@@ -63,6 +64,7 @@ pub fn tables() -> core_tables.Tables {
     ),
     images: core_tables.Images(payload: unused_two, insert: unused_two),
     requests: core_tables.Requests(last_turn: unused_two, outputs: unused_three),
+    trace: core_tables.untraced(),
     transfers: core_tables.Transfers(occurrence: unused_four),
   )
 }

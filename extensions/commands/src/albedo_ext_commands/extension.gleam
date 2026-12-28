@@ -7,7 +7,7 @@ import albedo_sdk/command.{
   type Command, type Invocation, Accounts, Argument, Command, Compact,
   CompactAtGet, CompactAtSet, ContextPage, ContextSummary, Data, EffortGet,
   EffortSelect, ModelCall, ModelGet, ModelSelect, NameGet, NameSelect,
-  NameSuggest, Refresh, ReloadCatalogs, Shake, UserCall,
+  NameSuggest, Refresh, ReloadCatalogs, Shake, TierGet, TierSelect, UserCall,
 }
 import albedo_sdk/context_limits
 import albedo_sdk/extension
@@ -34,6 +34,7 @@ pub fn extension() -> extension.Extension {
         compact_at(),
         raise_cap(),
         effort(),
+        tier(),
         fast(),
         live_output(),
         rename(),
@@ -118,7 +119,7 @@ fn accounts() -> Command(Invocation) {
 fn effort() -> Command(Invocation) {
   Command(
     "/effort",
-    "Show reasoning effort and its source, or choose inherit, default, or an available level (user only).",
+    "Show reasoning effort and its source, or choose inherit, default, or an available level. During a turn the choice applies from the next request. The model changes its own only when the user or its task names the level: a change can drop the provider's prompt cache, as it does on Claude and Gemini, and the next request then pays for the whole context again.",
     [
       Argument(
         "level",
@@ -132,10 +133,35 @@ fn effort() -> Command(Invocation) {
     False,
     None,
     fn(ctx: Invocation, caller, args) {
-      use value <- result.try(case caller, dict.get(args, "level") {
-        ModelCall, Ok(_) -> Error(user_action("/effort"))
-        _, Error(_) -> state(ctx, EffortGet)
-        UserCall, Ok(level) -> state(ctx, EffortSelect(level))
+      use value <- result.try(case dict.get(args, "level") {
+        Error(_) -> state(ctx, EffortGet)
+        Ok(level) -> state(ctx, EffortSelect(level, caller))
+      })
+      Ok(Data(value))
+    },
+  )
+}
+
+fn tier() -> Command(Invocation) {
+  Command(
+    "/tier",
+    "Show the session's tier and the tiers its model offers, or choose one. A tier can cost more. The model may choose its own, on the same terms as /effort.",
+    [
+      Argument(
+        "tier",
+        "a tier id the model's provider extension offers, or default to follow the provider default; omit to show the current setting",
+        False,
+        [],
+      ),
+    ],
+    True,
+    False,
+    False,
+    None,
+    fn(ctx: Invocation, caller, args) {
+      use value <- result.try(case dict.get(args, "tier") {
+        Error(_) -> state(ctx, TierGet)
+        Ok(id) -> state(ctx, TierSelect(Some(id), caller))
       })
       Ok(Data(value))
     },
@@ -159,7 +185,7 @@ fn live_output() -> Command(Invocation) {
 fn model() -> Command(Invocation) {
   Command(
     "/model",
-    "Show this session's provider and model, or switch only this session. Profile defaults are saved separately. Switching is a user action and needs an idle session.",
+    "Show this session's provider and model, or switch it. Switching is a user action that needs an idle session; done from the terminal or web, it also sets the model new sessions start on.",
     [
       Argument(
         "model",

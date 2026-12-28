@@ -115,6 +115,60 @@ func TestSearchDropsTheSavedSessionFilter(t *testing.T) {
 	}
 }
 
+// Leaving the list while a transcript search waits must not lose its answer:
+// the picker shows it when it opens again.
+func TestTranscriptSearchFinishesAwayFromThePicker(t *testing.T) {
+	before := fields.CurrentPreferences()
+	t.Cleanup(func() { fields.SetPreferences(before) })
+	fields.SetPreferences(fields.Preferences{})
+	row := testwire.Session("found", testwire.GenerationA, 0)
+	conn := commandTestConnection(t, func(w http.ResponseWriter, r *http.Request) {
+		item := maps.Clone(row)
+		if r.URL.Query().Get("search") == "ttl" {
+			item["search_match"] = "the cache ttl was short"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{item}, "next": nil})
+	})
+	app := NewWorkspace(conn, Bootstrap{Sessions: []daemon.Session{{ID: "found", Title: "Session", Workspace: "/work"}}}, nil, "/work", false, nil)
+	t.Cleanup(func() { app.Chat.Close() })
+	app.State = AppStateSessionPicker
+	app.updateSessionPickerItems()
+
+	arrived := make(chan tea.Msg, 256)
+	var start func(tea.Cmd)
+	start = func(cmd tea.Cmd) {
+		if cmd == nil {
+			return
+		}
+		go func() {
+			switch msg := cmd().(type) {
+			case nil:
+			case tea.BatchMsg:
+				for _, each := range msg {
+					start(each)
+				}
+			default:
+				arrived <- msg
+			}
+		}()
+	}
+	for _, r := range "ttl" {
+		_, cmd := app.Client.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		start(cmd)
+	}
+	app.State = AppStateChat
+	for answered := false; !answered; {
+		msg := <-arrived
+		_, answered = msg.(sessionlist.SearchMsg)
+		_, cmd := app.Client.Update(msg)
+		start(cmd)
+	}
+	if got := app.SessionPicker.Found["found"]; got != "the cache ttl was short" {
+		t.Fatalf("the picker found %q", got)
+	}
+}
+
 // The session list carries no configuration validators, so pinning,
 // renaming, archiving and deleting a listed row must read the session's
 // current validator before changing it, and the picker must show each change
@@ -387,6 +441,98 @@ func (fake *creationReceiptFake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// startScreen is the session list of a daemon with no personas.
+func startScreen(t *testing.T) *Workspace {
+	t.Helper()
+	conn := testutil.AttachDaemon(t, func(w http.ResponseWriter, _ *http.Request) {
+		testwire.WriteProblem(w, http.StatusNotFound, "not_found", "no personas extension")
+	})
+	app := NewWorkspace(conn, Bootstrap{}, nil, "/work", false, nil)
+	t.Cleanup(func() { app.Chat.Close() })
+	return app
+}
+
+// startCreation chooses "new session" on the start screen and returns the
+// admitted creation, before the daemon answers it.
+func startCreation(t *testing.T, app *Workspace) sessionCreationPreparedMsg {
+	t.Helper()
+	var msg tea.Msg = widgets.PickerSelectMsg{ID: "new"}
+	for range 4 {
+		cmd := app.Client.Dispatch(msg)
+		if cmd == nil {
+			t.Fatalf("%T started nothing", msg)
+		}
+		msg = cmd()
+		if prepared, ok := msg.(sessionCreationPreparedMsg); ok {
+			app.Client.Dispatch(prepared)
+			return prepared
+		}
+	}
+	t.Fatalf("choosing a new session ended at %T", msg)
+	return sessionCreationPreparedMsg{}
+}
+
+// Nothing but the user's own choice may keep a session they created from
+// opening. Refreshing the list used to count as one, which left them back on
+// the session list with an empty session and no message.
+func TestListActivityKeepsACreatedSessionOpening(t *testing.T) {
+	activity := map[string]func(*Workspace){
+		"none":           func(*Workspace) {},
+		"recorded open":  func(app *Workspace) { app.ApplyUI(daemon.UIPreferences{Opens: map[string]int{"other": 1}}) },
+		"new listing":    func(app *Workspace) { app.loadSessionsCmd() },
+		"listing landed": func(app *Workspace) { app.Client.Dispatch(sessionsLoadedMsg{Gen: app.ListingGen}) },
+		"refused deletion": func(app *Workspace) {
+			app.handleSessionDeletedMsg(sessionDeletedMsg{ID: "x", Result: &daemon.DeletionResult{}})
+		},
+		"preference change": func(app *Workspace) { app.handleSessionPreference(sessionlist.PreferenceMsg{ID: "x", Field: "pinned"}) },
+	}
+	for name, happen := range activity {
+		t.Run(name, func(t *testing.T) {
+			app := startScreen(t)
+			prepared := startCreation(t, app)
+			if app.State != AppStatePersonaPicker || !app.PersonaPicker.Creating() {
+				t.Fatalf("state %v does not say the session is being created", app.State)
+			}
+			happen(app)
+			app.Client.Dispatch(sessionCreatedMsg{Handle: prepared.Handle, Gen: prepared.Gen, Session: daemon.Session{ID: prepared.Handle.ID(), Workspace: "/work"}})
+			if app.State != AppStateChat || app.ActiveSession == nil || app.ActiveSession.ID != prepared.Handle.ID() {
+				t.Fatalf("the created session did not open: state %v, active %+v", app.State, app.ActiveSession)
+			}
+		})
+	}
+}
+
+// A creation that fails or is left with escape returns to the start screen,
+// and a failure is still on it after a listing asked for earlier lands.
+func TestCreationThatDoesNotOpenReturnsWithItsReason(t *testing.T) {
+	app := startScreen(t)
+	app.loadSessionsCmd()
+	prepared := startCreation(t, app)
+	uncertain := &daemon.UncertainOutcomeError{Operation: "create session", Handle: prepared.Handle, Cause: errors.New("acknowledgement lost")}
+	if app.Client.Dispatch(sessionCreatedMsg{Handle: prepared.Handle, Gen: prepared.Gen, Err: uncertain}) == nil || app.State != AppStatePersonaPicker {
+		t.Fatalf("state %v stopped waiting for an uncertain creation", app.State)
+	}
+	app.Client.Dispatch(sessionCreatedMsg{Handle: prepared.Handle, Gen: prepared.Gen, Err: &daemon.APIError{StatusCode: http.StatusBadRequest, Code: "invalid_request"}})
+	app.Client.Dispatch(sessionsLoadedMsg{Gen: app.ListingGen})
+	if app.State != AppStateSessionPicker || !app.Notices.HasError() {
+		t.Fatalf("a refused creation left state %v with notices %v", app.State, app.Notices)
+	}
+
+	left := startCreation(t, app)
+	cancel := app.Client.Dispatch(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if cancel == nil {
+		t.Fatal("escape did nothing while a session was being created")
+	}
+	app.Client.Dispatch(cancel())
+	app.Client.Dispatch(sessionCreatedMsg{Handle: left.Handle, Gen: left.Gen, Session: daemon.Session{ID: left.Handle.ID(), Workspace: "/work"}})
+	if app.State != AppStateSessionPicker || app.ActiveSession != nil {
+		t.Fatalf("a creation the user left opened anyway: state %v", app.State)
+	}
+	if _, listed := app.session(left.Handle.ID()); !listed {
+		t.Fatal("a creation the user left is missing from the list")
+	}
+}
+
 // A creation whose outcome is uncertain is recovered after the user has
 // opened another session: the created session joins the list once, and the
 // user's choice stays open.
@@ -415,7 +561,7 @@ func TestUncertainCreationRecoveryKeepsTheSelectedSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admit := app.Client.Dispatch(sessionCreationPreparedMsg{Conn: conn, Handle: handle, Gen: app.SessionGen})
+	admit := app.Client.Dispatch(sessionCreationPreparedMsg{Conn: conn, Handle: handle, Gen: app.CreationGen})
 	if admit == nil {
 		t.Fatal("prepared creation was not admitted")
 	}
@@ -720,8 +866,70 @@ func TestWindowTitleTracksActiveSession(t *testing.T) {
 	})
 	assertTitle("Snapshot name", second.ID)
 	snapshot.Title = "Listing name"
-	app.Client.Update(sessionsLoadedMsg{Gen: app.SessionGen, Sessions: []daemon.Session{snapshot}})
+	app.Client.Update(sessionsLoadedMsg{Gen: app.ListingGen, Sessions: []daemon.Session{snapshot}})
 	assertTitle("Listing name", second.ID)
+}
+
+// A terminal decides from the reported state whether to call someone over, so
+// each step of a session's life must reach it as the protocol means it.
+func TestProgramStatusFollowsTheSession(t *testing.T) {
+	t.Setenv("ALBEDO_WINDOW_TITLE", "")
+	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
+	session := daemon.Session{ID: "01901234-1234-5678-9012-123456789012", Title: "Fix\nlogin"}
+	app := NewWorkspace(conn, Bootstrap{Sessions: []daemon.Session{session}}, &session, "", false, nil)
+	t.Cleanup(func() { app.Chat.Close() })
+	stream := func(event daemon.StreamEvent) {
+		app.Client.Update(ChatStreamEventMsg{SessionID: session.ID, Generation: app.Chat.Generation, Event: event})
+	}
+	running := func(running bool) {
+		stream(daemon.StreamEvent{Type: "status", Status: &daemon.AgentStatus{Running: running, Idle: !running}})
+	}
+	finish := func(outcome daemon.TurnOutcome) {
+		running(true)
+		stream(daemon.StreamEvent{Type: daemon.EventTurnCompleted, Outcome: outcome})
+		running(false)
+	}
+	want := func(step string, state tea.ProgramState, kind tea.ProgramStatusKind, message string) {
+		t.Helper()
+		got := app.Client.View().ProgramStatus
+		if got == nil || *got != (tea.ProgramStatus{App: "albedo", State: state, Kind: kind, Message: message}) {
+			t.Fatalf("%s: status = %+v, want %s %s %q", step, got, state, kind, message)
+		}
+	}
+
+	if got := app.Client.View().ProgramStatus; got != nil {
+		t.Fatalf("status before the daemon answered = %+v", got)
+	}
+	running(false)
+	want("opened", tea.ProgramStateIdle, "", "")
+	running(true)
+	want("turn started", tea.ProgramStateWorking, "", "")
+	finish(daemon.OutcomeCompleted)
+	want("finished in view", tea.ProgramStateIdle, "", "")
+
+	app.Client.Update(tea.BlurMsg{})
+	finish(daemon.OutcomeInterrupted)
+	want("interrupted", tea.ProgramStateIdle, "", "")
+	finish(daemon.OutcomeCompleted)
+	want("finished out of view", tea.ProgramStateDone, "", "")
+	app.Client.Update(tea.FocusMsg{})
+	want("looked at", tea.ProgramStateIdle, "", "")
+	finish(daemon.OutcomeFailed)
+	want("failed", tea.ProgramStateError, "", "")
+
+	offer := daemon.QuestionSet{ID: "offer", Status: "open", Questions: []daemon.QuestionItem{{ID: "q", Question: "Start one?", Options: []daemon.QuestionOption{{Label: "Tidy", Start: &daemon.SuggestedStart{}}}}}}
+	app.Chat.questions.Loaded([]daemon.QuestionSet{offer}, 0, nil, false, false)
+	want("sessions suggested", tea.ProgramStateError, "", "")
+	set := sampleQuestionSet(true)
+	app.Chat.questions.Loaded([]daemon.QuestionSet{offer, set}, 0, nil, false, false)
+	running(true)
+	want("asked during a turn", tea.ProgramStateWorking, "", "")
+	running(false)
+	want("waiting for an answer", tea.ProgramStateBlocked, tea.ProgramStatusKindQuestion, "")
+	app.titleMode = titleName
+	want("titles on", tea.ProgramStateBlocked, tea.ProgramStatusKindQuestion, set.Questions[0].Question)
+	running(true)
+	want("titles on, working", tea.ProgramStateWorking, "", "Fix login")
 }
 
 // TestWindowTitleSanitizesUntrustedNames generates session names from printable
@@ -902,7 +1110,7 @@ func TestCDYesMovesThenShowsAnUnreachableTargetInTheBanner(t *testing.T) {
 
 func TestCDYesSendsTheProfilesPicked(t *testing.T) {
 	fake := &moveDaemon{preflight: `{"available":true,"reason":null,"target_daemon":{"host":"vassago","protocol":1,"home":"/home/ana/.albedo"},"sessions":["a","b"],"runs_there":[` +
-		`{"session_id":"a","name":"fleet rollout","ok":false,"profile":"claude","model":"claude-opus-5-5","reason":"vassago has no claude profile: sign in there first","alternatives":["bedrock","vertex"]},` +
+		`{"session_id":"a","name":"fleet rollout","ok":false,"profile":"claude","model":"claude-opus-5-5","reason":"vassago has no claude profile","alternatives":["bedrock","vertex"]},` +
 		`{"session_id":"b","name":"scout","ok":true,"profile":"codex","model":"gpt-5.6-luna","reason":null,"alternatives":[]}]}`}
 	session := cdShotSession()
 	app := NewWorkspace(fake.serve(t), Bootstrap{Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)

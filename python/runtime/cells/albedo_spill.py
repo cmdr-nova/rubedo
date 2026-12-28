@@ -15,13 +15,14 @@ import sys
 import types
 from collections.abc import Iterator, Sized
 from pathlib import Path
-from typing import BinaryIO, Protocol, TypeGuard, override
+from typing import BinaryIO, TypeGuard, override
 
 import albedo_api
 import albedo_capture
 import albedo_memory
 import albedo_output
 import albedo_state
+from albedo_memory import mebibytes
 
 # A value this large is moved: the size the saved state would skip anyway.
 MOVE_MIN = albedo_state.STATE_MAX_VALUE
@@ -57,17 +58,6 @@ def _measure(value: object) -> int:
         return sys.getsizeof(value)
     shallow = sys.getsizeof(value)
     return shallow + (each * len(value) // len(items) if items else 0)
-
-
-def mebibytes(size: int) -> str:
-    return albedo_memory.mebibytes(size)
-
-
-class _SpillCodec(Protocol):
-    """The shared state codec may use dill to reopen older spills."""
-
-    def load(self, file: BinaryIO) -> object: ...
-    def dump(self, value: object, file: BinaryIO) -> None: ...
 
 
 class Paged:

@@ -195,19 +195,20 @@ package's name, so the module `albedo_process/memo` compiles to the atom
   selects the one byte range a `Range` header asks for, or reports that the
   header is ignorable or unsatisfiable. It ignores a header with more than one
   range rather than answering `multipart/byteranges`. The history image route in
-  [http_transcript.gleam](../apps/albedo/src/albedo/http/http_transcript.gleam)
+  [http_transcript.gleam](../apps/albedo/src/albedo/http/sessions/http_transcript.gleam)
   serves clips through it.
 
 ### HTTP API wire
 
-- [`albedo_wire`](../packages/albedo_wire/README.md) holds a Gleam type and
-  directional JSON codec (encoder for responses, decoder for requests, or both
-  when shared) for every operation-referenced component schema in
-  [`docs/openapi.yaml`](../docs/openapi.yaml), in one module per operation tag
-  plus `albedo_wire/common`. [`cli/tools/apigen`](../cli/tools/apigen/README.md)
-  generates every module except the hand-written core `albedo_wire`, which holds
-  the `Patch` type and the bounded decoders. Albedo's HTTP handlers build these
-  records instead of writing response JSON by hand. Only albedo depends on it.
+- [`albedo_wire`](../packages/albedo_wire/README.md) contains the router,
+  operation catalog, JSON codecs, schema validation and HTTP helpers that
+  [the pinned generator](../nix/packages/gleam-openapi.nix) writes from
+  [OpenAPI](../docs/openapi.yaml).
+  [Generation](../packages/albedo_wire/generate.sh) includes socket event
+  schemas and writes both encoders and decoders. The
+  [daemon](../apps/albedo/gleam.toml), [SDK](../packages/albedo_sdk/gleam.toml)
+  and [extension services](plugins.md#http-services) share its router, operation
+  catalog and models. Albedo owns its manifest and tests.
 
 ### Test support
 
@@ -305,6 +306,14 @@ Two packages hold OAuth client and JWT signing primitives:
   signature. A bad key returns a typed `InvalidKey`. The package binds
   `public_key` from Gleam.
 
+### Local models
+
+- [`albedo_local_models`](../packages/albedo_local_models/README.md) finds a
+  pinned Hugging Face model in albedo's own folder or a Hugging Face cache, or
+  downloads and verifies it. `look` reads sizes only, and `ensure` returns
+  verified paths for [`albedo-model`](../native/model/README.md) to run. Nothing
+  in the daemon uses it yet.
+
 ### Extension SDK
 
 `albedo_sdk` holds the extension, plugin, command, tool, storage, settings,
@@ -381,6 +390,16 @@ Two packages hold the model contract that every provider protocol shares:
     a provider's failure response once into a typed refusal.
   - [`cost`](../packages/albedo_model/src/albedo_model/cost.gleam) reads and
     sums the cost figures a route reports.
+  - `ContentFiltered(category, explanation)` is the finish of a reply that the
+    provider's filter blocked. It covers Anthropic's `stop_reason: "refusal"`,
+    where a safety classifier stopped the reply, Gemini's `SAFETY` and related
+    reasons, Bedrock's guardrails, and OpenAI's `content_filter`. A decoder
+    builds it with `content_filtered` from what its wire gives. Both fields can
+    be absent, and `category` is the provider's own name for the policy, passed
+    through when Albedo does not know it. The model loop ends the turn with
+    [`refusal.filtered`](../packages/albedo_model/src/albedo_model/refusal.gleam)
+    as the reason and does not ask again. A model that declines in its own words
+    is not a filter. Anthropic sends that as ordinary text with `end_turn`.
   - [`size`](../packages/albedo_model/src/albedo_model/size.gleam) is the single
     token estimator, returning a provider's count or a length measure corrected
     by the usage each route reports (learned in the `albedo_process/memo` table
@@ -391,9 +410,9 @@ Two packages hold the model contract that every provider protocol shares:
   when the body ends. A wire builds one with `wrap` from a state value and its
   two transitions. Because the model loop runs any tool calls a turn carries
   regardless of its finish reason, a reducer publishes calls only from a turn
-  that finished to call tools. A reply stopped by its token limit, a filter, or
-  a refusal carries no calls, and its replay keeps no call blocks without
-  results.
+  that finished to call tools. A reply stopped by its token limit or by the
+  provider's filter carries no calls, even when it had finished writing one, and
+  its replay keeps no call blocks without results.
   - [`albedo_model_stream/http`](../packages/albedo_model_stream/src/albedo_model_stream/http.gleam)
     is the streaming HTTP pump every provider wire shares. `exchange` opens the
     request over the `Transport` its caller passes, the connection options, and
@@ -478,22 +497,25 @@ directory:
 
 - **Tools.** `browser`, `checklist`, `colab`, `cua`, `exa`, `files`, `git`,
   `hooks`, `instructions`, `jj`, `remote`, `searxng`, `view`, and `worktrees`.
-- **Model providers.** `acp`, `anthropic_api`, `bedrock`, `claude`, `codex`,
-  `github_copilot`, `google_ai_studio`, `mistral`, `models`, `openai`,
-  `opencode_go`, `opencode_zen`, `perplexity`, and `vertex`.
-- **Features.** `agents`, `artifacts`, `commands`,
+- **Model providers.** `acp`,
+  [`albedo_proxy`](../extensions/albedo_proxy/README.md), `anthropic_api`,
+  `bedrock`, `claude`, `codex`, `github_copilot`, `google_ai_studio`, `mistral`,
+  `models`, `openai`, `opencode_go`, `opencode_zen`, `perplexity`, `stencil`,
+  and `vertex`.
+- **Features.** `agents`, `artifacts`, `ask`, `commands`,
   [`direnv`](../extensions/direnv/README.md), `discord`,
   [`honcho`](../extensions/honcho/README.md), `imagegen`, `links`,
   [`macos_messages`](../extensions/macos_messages/README.md), `mail`,
   [`mbx`](../extensions/mbx/README.md), `mcp`, `memory`,
   [`nix`](../extensions/nix/README.md), `notes`, `paperclips`, `personas`,
-  `photon`, `proxy`, [`questions`](questions.md), `run`, `schedule`, `skills`,
-  `warm`, `web_search`, `webhooks`, and `work`.
+  `photon`, `proxy`, [`questions`](questions.md),
+  [`rex`](../extensions/rex/README.md), `run`, `schedule`, `skills`, `warm`,
+  `web_search`, `webhooks`, and `work`.
 - **Compaction extensions.** `lcm`, `persistent_agent`, `rolling`, and
   `snapcompact`.
 
 Of the extension code, albedo's `src/` keeps only the
-[extension registry](../apps/albedo/src/albedo/composition/extensions.gleam).
+[extension registry](../apps/albedo/src/albedo/assembly/composition/extensions.gleam).
 Each extension package depends on `albedo_sdk` and on the general packages,
 provider wire packages, shared libraries, and Hex packages its modules import,
 and on no other extension (see
@@ -581,7 +603,7 @@ lowest first:
    library, never on another extension.
 4. Albedo itself, the application in `apps/albedo` that contains the daemon, the
    kernel, the runtime, and the
-   [extension registry](../apps/albedo/src/albedo/composition/extensions.gleam)
+   [extension registry](../apps/albedo/src/albedo/assembly/composition/extensions.gleam)
    installing every extension. Albedo may depend on every package. The registry
    imports each extension through its top module `albedo_ext_<dir>`, which is
    the module an extension package is named after and exports the directory's
@@ -592,9 +614,9 @@ packages `albedo_openai`, `albedo_anthropic`, and `albedo_gemini` sit in the
 second layer. The shared libraries `albedo_models_dev`, `albedo_lcm`,
 `albedo_questions`, and `albedo_rolling` along with the
 [extension packages](#current-packages) sit in the third, and every other
-package sits in the first. `albedo_wire` holds albedo's HTTP contract rather
-than an extension contract. It depends only on general packages, and only albedo
-depends on it, so it sits in the first layer too.
+package sits in the first. [`albedo_wire`](../packages/albedo_wire/gleam.toml)
+has no runtime dependencies on other workspace packages. The generated code can
+serve both the daemon and extensions that expose Albedo HTTP routes.
 
 The compiler holds the SDK below albedo because importing an albedo module from
 the SDK fails to build. The compiler and the checks below enforce the same
@@ -617,7 +639,7 @@ direction:
   would ship even with all extensions omitted.
 - An extension package that albedo's `gleam.toml` does not name as a path
   dependency, or that the
-  [extension registry](../apps/albedo/src/albedo/composition/extensions.gleam)
+  [extension registry](../apps/albedo/src/albedo/assembly/composition/extensions.gleam)
   does not import.
 
 The remaining direction rules are lint rules.
@@ -649,11 +671,12 @@ albedo_sse       -> albedo_bytes
 albedo_oauth     -> albedo_clock, albedo_bytes
 albedo_jwt       -> albedo_protect
 albedo_property  -> albedo_clock, albedo_env, albedo_protect
-albedo_wire      -> albedo_bytes, albedo_json
+albedo_wire         (none)
 aws_sigv4           (none)
 aws_event_stream    (none)
 albedo_model     -> albedo_http, albedo_json, albedo_process, albedo_protect
 albedo_model_stream -> albedo_clock, albedo_http, albedo_model
+albedo_local_models -> albedo_bytes, albedo_file, albedo_http
 albedo_openai    -> albedo_bytes, albedo_http, albedo_json, albedo_model,
                     albedo_model_stream, albedo_sse
 albedo_anthropic -> albedo_json, albedo_model, albedo_model_stream
@@ -671,7 +694,7 @@ albedo_rolling   -> albedo_model, albedo_sdk, albedo_sqlite
 albedo_questions -> albedo_bytes, albedo_clock, albedo_sdk, albedo_sqlite
 albedo_ext_<dir> -> albedo_sdk, and the general packages, provider packages
                     and shared libraries its gleam.toml names
-albedo           -> every package above
+albedo           -> every package above except albedo_local_models
 ```
 
 The shared libraries have these users:
@@ -990,7 +1013,7 @@ libraries use `../../packages/<library>`, and the daemon depends on it through
 
 The shared Nix builder and gate need no edit for a new package. If the package
 participates in workspace imports, assign its tier in
-[`package_layers.gleam`](../tools/lint/src/albedo_lint/rules/package_layers.gleam).
+[`package_layers.gleam`](../tools/lint/src/albedo_lint/rules/architecture/package_layers.gleam).
 
 ## Naming and licence
 

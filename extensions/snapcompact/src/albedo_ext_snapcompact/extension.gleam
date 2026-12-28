@@ -20,6 +20,7 @@ import albedo_model/refusal
 import albedo_model/size
 import albedo_rolling as rolling
 import albedo_sdk/compaction
+import albedo_sdk/compaction/row
 import albedo_sdk/extension
 import albedo_sdk/follow
 import albedo_sdk/log
@@ -63,6 +64,9 @@ const fold_page_cells = 6000
 
 const result_chars = 1600
 
+/// An output this short stays whole: pointing at it would save nothing.
+const whole_result_chars = 200
+
 const message_chars = 8000
 
 const call_args_chars = 1500
@@ -79,6 +83,18 @@ const description =
 
 /// U+2588 FULL BLOCK: the cell that stands for a newline in the archive.
 const newline_cell = "\u{2588}"
+
+/// Typed messages get at most one frame in this many.
+const typed_share = 4
+
+const dropped_mark = "¶cut: the rest of the history here was dropped"
+
+/// The archive is only text, and a user row that opens any other way counts as
+/// typed.
+const generated_openings = [
+  "<mail ", "<system-note", "<system-notice>", "<event ", "<question-request ",
+  "[scheduled ", "[webhook ", "[mcp:",
+]
 
 /// Renders every chunk in one renderer run, so the font is parsed once, and
 /// answers `#(width, height, decoded_bytes, base64)` per frame in order. The
@@ -395,7 +411,7 @@ pub fn memory() -> extension.Extension {
       extension.ToolPlugin(
         extension.ToolContribution(
           ..extension.empty_tool_contribution,
-          instructions: "Earlier conversation may be archived as rendered frames or serialized text; the durable transcript keeps every row. await transcript.grep(pattern, limit=10, offset=0, after_seq=None, before_seq=None) finds a case-insensitive literal term in the text of messages and tool calls, oldest first (limit at most 20), naming each row's seq and kind; the cell that runs it is not counted. await transcript.read(seq, through=None, offset=0, limit=4000) reads rows as text from seq on, each starting with a `[row #N · timestamp]` header, through that row when given; offset and limit count characters (limit at most 8000) and next_offset continues the page. Image payloads stay in the transcript.",
+          instructions: "Earlier conversation may be archived as rendered frames or serialized text; the durable transcript keeps every row. await transcript.grep(pattern, limit=10, offset=0, after_seq=None, before_seq=None) finds a case-insensitive literal term in the text of messages and tool calls, oldest first (limit at most 20), naming each row's seq and kind; the cell that runs it is not counted. await transcript.read(seq, through=None, offset=0, limit=4000) reads rows as text from seq on, each starting with a `[row #N · timestamp]` header, through that row when given; offset and limit count characters (limit at most 8000) and next_offset continues the page. await transcript.ask(question, row=None, max_chars=1600) returns only the numbered lines that answer a question, from one row or, without row, from the whole transcript: ask before reading whole rows. Image payloads stay in the transcript.",
           python_modules: ["transcript"],
           routes: transcript.routes(),
         ),
@@ -442,30 +458,31 @@ fn archive_installed(db: sqlight.Connection) -> Result(Bool, String) {
 fn stored_prior(
   scope: storage.Storage,
   session: String,
-  history: List(types.Input),
+  history: List(compaction.Row),
 ) -> Result(compaction.Prior, String) {
   use saved <- result.try(load_archive(scope, session))
   case
     option.then(saved, fn(archive) {
-      compaction.resume(history, archive.cut)
+      compaction.resume(compaction.row_inputs(history), archive.cut)
       |> result.map(fn(split) { #(archive, split.0, split.1) })
       |> option.from_result
     })
   {
-    Some(#(archive, evicted, rest)) -> {
+    Some(#(archive, evicted, _)) -> {
       let pages = paginate_cells(archive.text, fold_page_cells)
       let total = int.to_string(list.length(pages))
       let folds =
         list.index_map(pages, fn(page, index) {
-          types.User(
+          row.wrote(types.User(
             "[snapcompact archive page "
             <> int.to_string(index + 1)
             <> " of "
             <> total
             <> "; earlier conversation, serialized; transcript.grep and transcript.read reach the original rows]\n"
             <> string.replace(page, newline_cell, "\n"),
-          )
+          ))
         })
+      let #(_, rest) = list.split(history, list.length(evicted))
       Ok(compaction.Prior(folds, rest, Some(list.length(evicted))))
     }
     _ -> compaction.no_prior(history)
@@ -527,11 +544,11 @@ fn initialise(setup: extension.Setup) -> Result(Nil, String) {
 /// stands in, and the frame archive waits for a model that reads images.
 fn text_project(
   context: compaction.Context,
-  history: List(types.Input),
+  history: List(compaction.Row),
 ) -> Result(compaction.View, String) {
   use view <- result.try(rolling.with_settings().project(context, history))
   Ok(compaction.View(
-    inputs: view.inputs,
+    rows: view.rows,
     due: view.due,
     folds: view.folds,
     observation: option.map(view.observation, fn(observed) {
@@ -550,12 +567,12 @@ fn text_project(
 /// of that history ages into it. Reading it renders nothing.
 type Survey {
   Survey(
-    folds: List(types.Input),
-    folded: List(types.Input),
+    folds: List(compaction.Row),
+    folded: List(compaction.Row),
     previous: Option(Archive),
-    evicted: List(types.Input),
+    evicted: List(compaction.Row),
     rest: List(compaction.Row),
-    tail: List(types.Input),
+    tail: List(compaction.Row),
     shape: Shape,
     limit: Int,
     capacity: Option(Int),
@@ -567,7 +584,7 @@ type Survey {
 /// that change only when the archive does.
 type Shown {
   Shown(
-    current: List(types.Input),
+    current: List(compaction.Row),
     status: String,
     total: size.Total,
     folds: Int,
@@ -577,20 +594,23 @@ type Shown {
 fn survey(
   config: Config,
   context: compaction.Context,
-  history: List(types.Input),
+  history: List(compaction.Row),
 ) -> Result(Survey, String) {
   // Other strategies' folds are already summaries: they stay as text ahead
   // of the archive, so the frame budget only ever drops raw rows.
   use prior <- result.try(context.prior(history))
-  let rows = compaction.prior_rows(context.sizing, prior)
   let compaction.Prior(folds, folded, _) = prior
   use saved <- result.try(load_archive(context.storage, context.session))
   // An archive this history no longer matches is ignored until the next
   // compaction replaces it.
   let resumed =
     option.then(saved, fn(archive) {
-      compaction.resume(folded, archive.cut)
-      |> result.map(fn(split) { #(archive, split.0, split.1) })
+      compaction.resume(compaction.row_inputs(folded), archive.cut)
+      |> result.map(fn(split) {
+        let #(evicted_rows, tail_rows) =
+          list.split(folded, list.length(split.0))
+        #(archive, evicted_rows, tail_rows)
+      })
       |> option.from_result
     })
   let shape = fit(shape(context.images.vision.geometry), context.images)
@@ -599,8 +619,7 @@ fn survey(
   let capacity =
     compaction.effective_window(config.context_window_tokens, context, folded)
     |> option.map(fn(capacity) { capacity.tokens })
-  let limit =
-    frame_budget(config, shape, context.images, capacity, context.sizing)
+  let limit = frame_budget(config, shape, context.images, capacity)
   let #(previous, evicted, tail) = case resumed {
     None -> #(None, [], folded)
     Some(#(archive, evicted, tail)) -> #(Some(archive), evicted, tail)
@@ -610,7 +629,7 @@ fn survey(
     folded:,
     previous:,
     evicted:,
-    rest: list.drop(rows, list.length(folded) - list.length(tail)),
+    rest: list.drop(folded, list.length(folded) - list.length(tail)),
     tail:,
     shape:,
     limit:,
@@ -625,13 +644,17 @@ fn shown(context: compaction.Context, survey: Survey) -> Shown {
     Some(archive) ->
       view(context.storage, survey.shape, survey.limit, archive, survey.tail)
   }
+  let folds =
+    list.length(survey.folds) + list.length(current) - list.length(survey.tail)
   Shown(
     current:,
     status:,
-    total: context.sizing.request(list.append(survey.folds, current)),
-    folds: list.length(survey.folds)
-      + list.length(current)
-      - list.length(survey.tail),
+    total: compaction.projected_size(
+      context.sizing,
+      list.append(survey.folds, current),
+      folds,
+    ),
+    folds:,
   )
 }
 
@@ -659,7 +682,7 @@ fn tail_budget(
 fn visual_project(
   config: Config,
   context: compaction.Context,
-  history: List(types.Input),
+  history: List(compaction.Row),
 ) -> Result(compaction.View, String) {
   use survey <- result.try(survey(config, context, history))
   let current = shown(context, survey)
@@ -668,18 +691,15 @@ fn visual_project(
     False -> Ok(view)
     True ->
       Ok(
-        compaction.Planned(
-          view.inputs,
-          view.observation,
-          True,
-          view.folds,
-          fn() {
-            use next <- result.map(commit_survey(context, survey, evicted, rest))
-            let #(view, _, _) =
-              surveyed_view(config, context, next, shown(context, next))
-            view
-          },
-        ),
+        compaction.Planned(view.rows, view.observation, True, view.folds, fn() {
+          use next <- result.map(commit_survey(context, survey, evicted, rest))
+          // The notes layer rewrites its saved inputs after this commit.
+          let sizing = compaction.Sizing(..context.sizing, notes: [])
+          let context = compaction.Context(..context, sizing:)
+          let #(view, _, _) =
+            surveyed_view(config, context, next, shown(context, next))
+          view
+        }),
       )
   }
 }
@@ -701,9 +721,9 @@ fn surveyed_view(
         shown.status,
         config,
         survey.capacity,
-        survey.folds,
-        survey.folded,
-        shown.current,
+        compaction.row_inputs(survey.folds),
+        compaction.row_inputs(survey.folded),
+        compaction.row_inputs(shown.current),
         shown.total,
       ),
       compaction.triggered(
@@ -726,22 +746,15 @@ fn commit_survey(
   evicted: List(compaction.Row),
   rest: List(compaction.Row),
 ) -> Result(Survey, String) {
-  let newly_evicted = compaction.row_inputs(evicted)
   let archive =
-    extend(
-      survey.shape,
-      survey.limit,
-      survey.previous,
-      survey.evicted,
-      newly_evicted,
-    )
+    extend(survey.shape, survey.limit, survey.previous, survey.evicted, evicted)
   use _ <- result.map(save_archive(context.storage, context.session, archive))
   Survey(
     ..survey,
     previous: Some(archive),
-    evicted: list.append(survey.evicted, newly_evicted),
+    evicted: list.append(survey.evicted, evicted),
     rest:,
-    tail: compaction.row_inputs(rest),
+    tail: rest,
   )
 }
 
@@ -750,7 +763,7 @@ fn commit_survey(
 fn visual_compact(
   config: Config,
   context: compaction.Context,
-  history: List(types.Input),
+  history: List(compaction.Row),
 ) -> Result(Bool, String) {
   use survey <- result.try(survey(config, context, history))
   let budget =
@@ -771,20 +784,44 @@ fn extend(
   shape: Shape,
   limit: Int,
   previous: Option(Archive),
-  evicted: List(types.Input),
-  newly_evicted: List(types.Input),
+  evicted: List(compaction.Row),
+  newly_evicted: List(compaction.Row),
 ) -> Archive {
-  let fresh = normalize(newly_evicted)
+  let fresh = normalize(list.map(newly_evicted, archived_input))
   let #(text, dropped) = case previous {
     Some(archive) -> #(archive.text <> newline_cell <> fresh, archive.dropped)
     None -> #(fresh, 0)
   }
   let #(text, trimmed) = bound(shape, limit, text)
   Archive(
-    compaction.cut_of(list.append(evicted, newly_evicted)),
+    compaction.cut_of(list.append(
+      compaction.row_inputs(evicted),
+      compaction.row_inputs(newly_evicted),
+    )),
     text,
     dropped + trimmed,
   )
+}
+
+/// A long tool output archives as its size and its row, which
+/// `transcript.ask` and `transcript.read` take.
+fn archived_input(evicted: compaction.Row) -> types.Input {
+  case row.input(evicted), row.entry(evicted).source {
+    types.ToolOutput(id, output, images), Some(sdk_transcript.SourceRef(_, seq))
+    -> {
+      let size = scalars.length(output)
+      case size > whole_result_chars {
+        True ->
+          types.ToolOutput(
+            id,
+            int.to_string(size) <> " characters, row " <> int.to_string(seq),
+            images,
+          )
+        False -> types.ToolOutput(id, output, images)
+      }
+    }
+    input, _ -> input
+  }
 }
 
 /// The archive as request inputs ahead of `tail`, and the view's status.
@@ -794,19 +831,22 @@ fn view(
   shape: Shape,
   limit: Int,
   archive: Archive,
-  tail: List(types.Input),
-) -> #(List(types.Input), String) {
+  tail: List(compaction.Row),
+) -> #(List(compaction.Row), String) {
   // A stack with a smaller budget than the archive was saved under reads
   // only what fits; the saved text keeps the rest for a larger one.
   let #(text, trimmed) = bound(shape, limit, archive.text)
   case frames(scope, shape, paginate(shape, text)) {
     Ok(images) -> #(
-      list.append(archive_inputs(images, archive.dropped + trimmed), tail),
+      list.append(
+        list.map(archive_inputs(images, archive.dropped + trimmed), row.wrote),
+        tail,
+      ),
       "compacted",
     )
     Error(reason) -> {
       log.warning("snapcompact: archive withheld, frames failed: " <> reason)
-      #([types.User(truncation_note), ..tail], "fallback")
+      #([row.wrote(types.User(truncation_note)), ..tail], "fallback")
     }
   }
 }
@@ -819,11 +859,10 @@ fn frame_budget(
   shape: Shape,
   images: types.ImageLimits,
   capacity: Option(Int),
-  sizing: compaction.Sizing,
 ) -> Int {
   let cap = option.lazy_unwrap(config.max_frames, fn() { provider_cap(images) })
   let cost =
-    int.max(1, size.tokens(sizing.image(shape.width, shape.rows * shape.pitch)))
+    int.max(1, size.picture_tokens(shape.width, shape.rows * shape.pitch))
   case capacity {
     Some(tokens) ->
       int.clamp(tokens * config.archive_percent / 100 / cost, min: 1, max: cap)
@@ -1040,27 +1079,85 @@ fn archive_text(bytes: BitArray) -> String {
 
 /// Keeps archive text within `limit` frames: the first frame, where the
 /// session's task was set, and the newest after it. Whole frames between them
-/// drop, so the kept frames stay aligned (and cached) across compactions.
+/// drop, so the kept frames stay aligned (and cached) across compactions. What
+/// the person typed in them stays, in frames of its own after the first.
 /// Answers the kept text and how many characters were dropped.
 pub fn bound(shape: Shape, limit: Int, text: String) -> #(String, Int) {
   let pages = paginate(shape, text)
-  let count = list.length(pages)
-  case count > limit {
+  let over = list.length(pages) - limit
+  case over > 0 {
     False -> #(text, 0)
     True -> {
-      let head = case limit > 1 {
-        True -> list.take(pages, 1)
-        False -> []
-      }
-      let newest = list.drop(pages, count - limit + list.length(head))
-      let dropped =
-        pages
-        |> list.drop(list.length(head))
-        |> list.take(count - limit)
-        |> list.fold(0, fn(total, page) { total + scalars.length(page) })
-      #(string.concat(list.append(head, newest)), dropped)
+      let #(head, rest) = list.split(pages, int.min(limit - 1, 1))
+      let typed = typed_frames(shape, rest, over, 0, limit / typed_share)
+      let newest = list.drop(rest, over + list.length(typed))
+      let kept = string.concat(list.flatten([head, typed, newest]))
+      #(kept, scalars.length(text) - scalars.length(kept))
     }
   }
+}
+
+/// Frames of typed messages push out more pages, which can hold typed messages
+/// too.
+fn typed_frames(
+  shape: Shape,
+  pages: List(String),
+  over: Int,
+  frames: Int,
+  most: Int,
+) -> List(String) {
+  let typed =
+    list.take(pages, over + frames)
+    |> string.concat
+    |> typed_messages
+    |> typed_pages(shape, _, most)
+  case list.length(typed) > frames {
+    True -> typed_frames(shape, pages, over, list.length(typed), most)
+    False -> typed
+  }
+}
+
+fn typed_pages(
+  shape: Shape,
+  messages: List(String),
+  most: Int,
+) -> List(String) {
+  let cells = shape.width / int.max(1, shape.advance) * shape.rows
+  let room = most * cells - scalars.length(dropped_mark)
+  let #(kept, used) =
+    list.reverse(messages)
+    |> list.fold(#([], 0), fn(sofar, message) {
+      let message = message <> newline_cell
+      let used = sofar.1 + scalars.length(message)
+      case used > room {
+        True -> sofar
+        False -> #([message, ..sofar.0], used)
+      }
+    })
+  case kept {
+    [] -> []
+    _ -> {
+      let used = used + scalars.length(dropped_mark)
+      // Whole frames keep the ones after them aligned (and cached).
+      let padding = { cells - used % cells } % cells
+      paginate(
+        shape,
+        string.concat(kept) <> dropped_mark <> string.repeat(" ", padding),
+      )
+    }
+  }
+}
+
+fn typed_messages(text: String) -> List(String) {
+  string.split(newline_cell <> text, newline_cell <> "¶")
+  |> list.drop(1)
+  |> list.filter(fn(event) {
+    string.starts_with(event, "user: ")
+    && !list.any(generated_openings, fn(opening) {
+      string.starts_with(event, "user: " <> opening)
+    })
+  })
+  |> list.map(fn(event) { "¶" <> event })
 }
 
 /// Renders or reuses frames for each chunk, keyed by geometry and content so
@@ -1177,12 +1274,19 @@ fn archive_inputs(
 ) -> List(types.Input) {
   case images {
     [] -> []
-    [first, ..rest] -> [
-      types.UserImage(archive_prompt(dropped), [first]),
-      ..list.map(rest, fn(image) { types.UserImage("", [image]) })
-    ]
+    [first, ..rest] ->
+      list.flatten([
+        [types.UserImage(archive_prompt(dropped), [first])],
+        list.map(rest, fn(image) { types.UserImage("", [image]) }),
+        [types.User(archive_end)],
+      ])
   }
 }
+
+/// After the images: a small model has forgotten how to look things up by the
+/// end of them when only `archive_prompt` says it.
+const archive_end =
+  "The archive ends here; the conversation continues below. In it a long tool output is only its size and its row. When you need what one said, await transcript.ask(question, row), or leave out the row to ask the whole transcript. Do not go through the rows in order: transcript.read(row) is for a row an answer pointed you to and did not show enough of."
 
 /// Rides the request prefix, so it changes only when a compaction drops more
 /// history; any per-request number would invalidate the prompt cache.
@@ -1192,11 +1296,10 @@ fn archive_prompt(dropped: Int) -> String {
     _ ->
       " About "
       <> int.to_string(dropped)
-      <> " characters of older history between the first image and the second were dropped to fit the archive budget; transcript.grep and transcript.read reach the original rows."
+      <> " characters of older history after the first image were dropped to fit the archive budget. Messages the user typed there follow the first image and end at ¶cut: (some may be missing). transcript.grep and transcript.read reach the original rows."
   }
   "The images below archive this session's earlier conversation verbatim, as dense fixed-width text a vision model reads directly. Read them like a transcript: each event starts after a solid black block cell, marked ¶user:, ¶ai:, ¶out, or ¶turn:; `[image h w]` notes where a picture was shown. Text wraps at the frame edge."
   <> omitted
-  <> " The conversation continues as plain text after the last image."
 }
 
 /// The session's saved archive. Another strategy's folds read it through

@@ -37,10 +37,9 @@ pub fn extension() -> extension.Extension {
     [
       extension.LoginPlugin(login()),
       extension.ModelsPlugin(catalog.catalog()),
-      extension.ModelProviderPlugin(extension.ModelProvider(
+      extension.ModelProviderPlugin(extension.chat_provider(
         provider_name,
         resolve,
-        None,
       )),
     ],
     extension.no_initialise,
@@ -78,24 +77,25 @@ fn resolve(
   use client <- result.map(pool.current())
   // `count` stays None: Copilot offers no token-count endpoint on any of its
   // Chat Completions, Responses or Messages routes.
-  let upstream =
-    rotation.upstream(
-      client.client.connection.base_url,
-      client.client.connection.protocol,
-      pool,
-      client,
-      fn(_, error, summary) { explain_marked(error, summary) },
-      fn(client) { accounts.label(credentials.value(client.access.account)) },
-      types.any_images,
-    )
-  // Claude models are served on the Messages route, which caches only the
-  // prefixes a request marks; Copilot's other routes cache on their own.
-  extension.Upstream(..upstream, cache_marks: fn(request: types.Request) {
-    case wire.route(client.client.served, request.model) {
-      wire.MessagesRoute -> wire.cache_marks(request)
-      wire.ChatRoute | wire.ResponsesRoute -> []
-    }
-  })
+  rotation.configured(
+    client.client.connection.base_url,
+    client.client.connection.protocol,
+    pool,
+    client,
+    fn(_, error, summary) { explain_marked(error, summary) },
+    fn(client) { accounts.label(credentials.value(client.access.account)) },
+    rotation.Features(
+      ..rotation.defaults(),
+      // Claude models are served on the Messages route, which caches only the
+      // prefixes a request marks; Copilot's other routes cache on their own.
+      cache_marks: fn(request: types.Request) {
+        case wire.route(client.client.served, request.model) {
+          wire.MessagesRoute -> wire.cache_marks(request)
+          wire.ChatRoute | wire.ResponsesRoute -> []
+        }
+      },
+    ),
+  )
 }
 
 /// The profile's pinned account, explicit rotation, or single plain credential.

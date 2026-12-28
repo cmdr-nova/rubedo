@@ -11,7 +11,6 @@ import contextlib
 import os
 import re
 import stat
-from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 lazy import tempfile
@@ -19,7 +18,15 @@ lazy import uuid
 
 import albedo_hook as hook
 import albedo_trace
-from albedo_api import Host, HostError, PythonApi, Record, scoped_host
+from albedo_api import (
+    Host,
+    HostError,
+    PythonApi,
+    Record,
+    reply_as,
+    reply_records,
+    scoped_host,
+)
 from albedo_capture import image_size
 
 _INPUT_BYTES = 5 * 1024 * 1024
@@ -149,16 +156,6 @@ def _publish(temporary: str, destination: Path) -> None:
     Path(temporary).unlink()
 
 
-@dataclass(frozen=True)
-class _DecodedImage:
-    data: bytes
-    mime: str
-    width: int
-    height: int
-    request_id: object
-    generation_id: object
-
-
 def _encode_references(
     references: list[str | os.PathLike[str]] | None,
 ) -> list[str | dict[str, str]]:
@@ -176,7 +173,8 @@ def _encode_references(
     return encoded
 
 
-def _decode_reply(reply: object) -> _DecodedImage:
+def _decode_reply(reply: object) -> tuple[bytes, dict[str, object]]:
+    """The PNG a reply carries, and the fields generate() reports about it."""
     if not isinstance(reply, dict):
         raise TypeError(f"expected dict reply, got {type(reply).__name__}")
     payload = reply["data"]
@@ -186,14 +184,14 @@ def _decode_reply(reply: object) -> _DecodedImage:
     mime, width, height = _inspect(decoded, _OUTPUT_BYTES)
     if mime != "image/png" or reply.get("mime_type") != mime:
         raise ValueError("image service did not return PNG")
-    return _DecodedImage(
-        data=decoded,
-        mime=mime,
-        width=width,
-        height=height,
-        request_id=reply.get("request_id"),
-        generation_id=reply.get("generation_id"),
-    )
+    return decoded, {
+        "mime_type": mime,
+        "width": width,
+        "height": height,
+        "bytes": len(decoded),
+        "request_id": reply.get("request_id"),
+        "generation_id": reply.get("generation_id"),
+    }
 
 
 def _write_all(target: BinaryIO, data: bytes) -> None:
@@ -210,17 +208,8 @@ class Imagegen:
     @hook.reported("imagegen.providers", {})
     async def providers(self) -> list[Record]:
         """List only the drivers active in this session's loaded extensions."""
-        raw = await self._host("imagegen.providers", {})
-        if not isinstance(raw, list):
-            raise TypeError(
-                f"expected list from imagegen.providers, got {type(raw).__name__}"
-            )
-        providers: list[Record] = []
-        for provider in raw:
-            if not isinstance(provider, dict):
-                raise TypeError("malformed imagegen.providers entry")
-            providers.append(Record(provider))
-        return providers
+        reply = await self._host("imagegen.providers", {})
+        return reply_records(reply, "imagegen.providers", Record)
 
     async def references(self, after: int = 0, limit: int = 50) -> Record:
         """List explicit image references in a bounded page of this session's rows."""
@@ -230,21 +219,11 @@ class Imagegen:
     @hook.reported("imagegen.references", {"after": "after", "limit": "limit"})
     async def _references(self, after: int, limit: int) -> Record:
         _check_page(after, limit)
-        page = await self._host("imagegen.references", {"after": after, "limit": limit})
-        if not isinstance(page, dict):
-            raise TypeError(
-                f"expected dict from imagegen.references, got {type(page).__name__}"
-            )
-        raw_images = page["images"]
-        if not isinstance(raw_images, list):
-            raise TypeError("malformed imagegen.references reply")
-        images: list[Record] = []
-        for image in raw_images:
-            if not isinstance(image, dict):
-                raise TypeError("malformed imagegen.references entry")
-            images.append(Record(image))
+        method = "imagegen.references"
+        reply = await self._host(method, {"after": after, "limit": limit})
+        page = reply_as(dict, reply, method)
         return Record(
-            images=images,
+            images=reply_records(page["images"], method, Record),
             next_after=page["next_after"],
             has_more=page["has_more"],
         )
@@ -284,7 +263,7 @@ class Imagegen:
         transparent_background: bool,
         call_id: str,
         provider: str | None,
-    ) -> _DecodedImage:
+    ) -> tuple[bytes, dict[str, object]]:
         await self._host("imagegen.begin", {"call_id": call_id})
         reply = await albedo_trace.noted(
             "imagegen",
@@ -351,14 +330,13 @@ class Imagegen:
         data: bytes | None = None
         try:
             with os.fdopen(descriptor, "wb") as target:
-                image = await self._request_image(
+                data, image = await self._request_image(
                     prompt,
                     encoded=encoded,
                     transparent_background=transparent_background,
                     call_id=call_id,
                     provider=provider,
                 )
-                data = image.data
                 _write_all(target, data)
             _publish(temporary, destination)
         except asyncio.CancelledError:
@@ -394,15 +372,7 @@ class Imagegen:
         finally:
             if not retained:
                 await asyncio.to_thread(Path(temporary).unlink, missing_ok=True)
-        return Record(
-            path=str(destination),
-            mime_type=image.mime,
-            width=image.width,
-            height=image.height,
-            bytes=len(image.data),
-            request_id=image.request_id,
-            generation_id=image.generation_id,
-        )
+        return Record(path=str(destination), **image)
 
 
 class ImagegenError(HostError):

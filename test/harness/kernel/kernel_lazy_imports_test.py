@@ -69,6 +69,7 @@ FORBIDDEN_AT_PRELOAD = (
     "http.client",
     "albedo_proxy_http",
     "albedo_cell_invoke",
+    "albedo_passages",
     "albedo_ws",
     "albedo_plugins.run_process",
     "albedo_plugins.remote_ref",
@@ -90,7 +91,7 @@ FORBIDDEN_AT_PRELOAD = (
     "uuid",
 )
 SKIP_PRELOAD = (
-    "colab",
+    "colab_models",
     "cua_spaces",
     "mcp_filters",
     "hooks_runtime",

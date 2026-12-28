@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import {
-    models,
+    eachCatalogue,
     peekModels,
     peekProfiles,
     profiles,
@@ -20,6 +20,7 @@
   import EffortBar from './EffortBar.svelte';
   import { modelName, startingEffort } from './ui/modelEffort';
   import SearchCard from './SearchCard.svelte';
+  import Loading from './ui/parts/Loading.svelte';
   import ProviderIcon, { iconFor } from './settings/ProviderIcon.svelte';
 
   // Unified provider + model selector with TUI-style fuzzy search across
@@ -78,41 +79,35 @@
   );
   let loading = $state(!seededProfiles);
   let problem = $state('');
+  /** Profiles whose models are still on their way. */
+  let awaited = $state.raw<string[]>([]);
   let query = $state('');
-  let highlighted = $state(0);
+  /** The row under the highlight by name, so models arriving above it do not move it. */
+  let highlightedKey = $state<string | null>(null);
   /** An arrow moved the highlight, so it is drawn with no filter too: Enter picks it. */
   let keyed = $state(false);
   const pinFirst = untrack(() => currentProfile ?? profile);
 
   onMount(() => {
     profiles()
-      .then(async (found) => {
-        const entries = await Promise.all(
-          found.profiles.map((p) =>
-            models(p.id, sessionId).then(
-              (items) => [p.id, items] as const,
-              (error) => {
-                problem = `couldn't verify model access for ${p.id}: ${String((error as Error).message ?? error)}`;
-                return [p.id, [] as Model[]] as const;
-              },
-            ),
-          ),
-        );
-        const loaded = Object.fromEntries(entries);
-        byProfile = loaded;
+      .then((found) => {
         all = found.profiles;
-        if (!profile) {
-          const def =
-            found.profiles.find((p) => p.id === found.fallback) ??
-            found.profiles[0];
-          if (def) {
-            profile = def.id;
-            model ??= def.model ?? loaded[def.id]?.[0]?.id ?? null;
-            effort ??= 'inherit';
-          }
-        } else if (!model && loaded[profile]?.[0]) {
-          model = loaded[profile][0].id;
-        }
+        awaited = found.profiles
+          .map((p) => p.id)
+          .filter((id) => !byProfile[id]);
+        const preset =
+          found.profiles.find((p) => p.id === found.fallback) ??
+          found.profiles[0];
+        if (preset?.model) choosePreset(preset, preset.model);
+        eachCatalogue(found.profiles, { sessionId }, (id, { items, error }) => {
+          awaited = awaited.filter((waiting) => waiting !== id);
+          if (!error) byProfile[id] = items;
+          else
+            problem = `couldn't verify model access for ${id}: ${error.message}`;
+          if (preset && id === preset.id)
+            choosePreset(preset, items[0]?.id ?? null);
+          if (id === profile) model ??= items[0]?.id ?? null;
+        });
       })
       .catch(
         (error) =>
@@ -120,6 +115,14 @@
       )
       .finally(() => (loading = false));
   });
+
+  /** Starts on the default profile, unless a choice was already made. */
+  function choosePreset(preset: Profile, first: string | null) {
+    if (profile) return;
+    profile = preset.id;
+    model ??= first;
+    effort ??= 'inherit';
+  }
 
   /** Seed a profile's model list with its configured default + current model until /models finishes. */
   function rowsOf(p: Profile): Model[] {
@@ -187,6 +190,7 @@
       scored: {
         profile: string;
         model: Model;
+        name: string;
         hits: number[];
         rank: MatchRank;
         blue: boolean;
@@ -197,11 +201,14 @@
       const scored: {
         profile: string;
         model: Model;
+        name: string;
         hits: number[];
         rank: MatchRank;
         blue: boolean;
       }[] = [];
-      for (const m of rowsOf(p)) {
+      const rows = rowsOf(p);
+      for (const m of rows) {
+        const name = modelName(m, rows);
         for (const blue of [
           false,
           ...(allowBlue && m.cyber_access?.status === 'supported'
@@ -212,7 +219,7 @@
             words,
             p.id,
             m.id,
-            modelName(m),
+            name,
             blue || m.cyber_access?.status === 'unknown',
             m.label ?? '',
           );
@@ -220,6 +227,7 @@
             scored.push({
               profile: p.id,
               model: m,
+              name,
               hits: matched.hits,
               rank: matched.rank,
               blue,
@@ -241,6 +249,7 @@
       items: g.scored.map((s) => ({
         profile: s.profile,
         model: s.model,
+        name: s.name,
         hits: s.hits,
         blue: s.blue,
         flatIndex: idx++,
@@ -250,9 +259,18 @@
 
   const flat = $derived(groups.flatMap((g) => g.items));
 
+  type Row = { profile: string; model: Model; blue: boolean };
+  const keyOf = (row: Row) => `${row.profile}:${row.model.id}:${row.blue}`;
+  const highlighted = $derived(
+    Math.max(
+      0,
+      flat.findIndex((row) => keyOf(row) === highlightedKey),
+    ),
+  );
+
   $effect(() => {
     query;
-    highlighted = 0;
+    highlightedKey = null;
   });
 
   const activeModelRecord = $derived(
@@ -286,14 +304,16 @@
       if (!flat.length) return;
       event.preventDefault();
       keyed = true;
-      highlighted = (highlighted + 1) % flat.length;
+      highlightedKey = keyOf(flat[(highlighted + 1) % flat.length]);
       return;
     }
     if (event.key === 'ArrowUp') {
       if (!flat.length) return;
       event.preventDefault();
       keyed = true;
-      highlighted = (highlighted + flat.length - 1) % flat.length;
+      highlightedKey = keyOf(
+        flat[(highlighted + flat.length - 1) % flat.length],
+      );
       return;
     }
     if (event.key === 'Enter' && !event.isComposing) {
@@ -315,10 +335,7 @@
   foot={showReasoning && !loading && model ? effortFoot : undefined}
 >
   {#if loading}
-    <div class="loading" role="status">
-      <span class="spinner" aria-hidden="true"></span>
-      <span>loading models…</span>
-    </div>
+    <Loading fill>loading models…</Loading>
   {:else}
     {#each groups as group (group.profile.id)}
       <div class="group-head">
@@ -331,7 +348,7 @@
         <span>{group.profile.id}</span>
         <span class="count">{group.items.length}</span>
       </div>
-      {#each group.items as item (`${item.profile}:${item.model.id}:${item.blue}`)}
+      {#each group.items as item (keyOf(item))}
         {@const isCurrent =
           currentProfile !== null
             ? item.profile === currentProfile &&
@@ -356,12 +373,12 @@
             (keyed || query.trim().length > 0)}
           title={item.model.id}
           aria-selected={isSelected}
-          onpointerenter={() => (highlighted = item.flatIndex)}
+          onpointerenter={() => (highlightedKey = keyOf(item))}
           onclick={() => selectRow(item.profile, item.model, item.blue)}
         >
           <span class="name">
             <span class="id">
-              {#each splitSegments(modelName(item.model), item.hits) as seg}
+              {#each splitSegments(item.name, item.hits) as seg}
                 {#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}
               {/each}
             </span>
@@ -384,8 +401,11 @@
         </button>
       {/each}
     {:else}
-      <p class="empty">no models match</p>
+      {#if !awaited.length}<p class="empty">no models match</p>{/if}
     {/each}
+    {#if awaited.length}
+      <Loading>loading models from {awaited.join(', ')}…</Loading>
+    {/if}
   {/if}
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
 </SearchCard>
@@ -513,35 +533,6 @@
     font-family: var(--mono);
     font-size: calc(var(--type-xs) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
-  }
-  .loading {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    height: 100%;
-    min-height: 180px;
-    color: var(--muted);
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-  }
-  .spinner {
-    width: 16px;
-    height: 16px;
-    border: 1.75px solid color-mix(in oklab, currentColor 22%, transparent);
-    border-top-color: currentColor;
-    border-radius: 50%;
-    animation: spin 680ms linear infinite;
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .spinner {
-      animation: none;
-    }
   }
   .empty {
     margin: 0;

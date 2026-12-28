@@ -71,7 +71,7 @@ func accountsDaemon(t *testing.T, deleteStatus int, listing bool) (Model, *[]map
 				if !slices.Contains(deleted, a.ID) {
 					accounts = append(accounts, map[string]any{
 						"id": a.ID, "provider": a.Provider, "label": a.Label, "detail": "", "kind": a.Kind, "source": a.Source,
-						"endpoint": nil, "limited_until": nil, "email": a.Email, "plan": a.Plan, "needs_sign_in": false, "selected_by_profiles": []string{}, "rotated_by_profiles": []string{},
+						"endpoint": nil, "limited_until": nil, "email": a.Email, "plan": a.Plan, "needs_sign_in": false, "expires_at": nil, "selected_by_profiles": []string{}, "rotated_by_profiles": []string{},
 					})
 				}
 			}
@@ -150,7 +150,7 @@ func TestAccountsCtrlLClearsALimitTheProviderLiftedEarly(t *testing.T) {
 			}
 			return map[string]any{
 				"id": id, "provider": "claude", "label": id + "@studio.io", "detail": "", "kind": "model", "source": "saved",
-				"endpoint": nil, "limited_until": limit, "email": nil, "plan": nil, "needs_sign_in": false, "selected_by_profiles": []string{}, "rotated_by_profiles": []string{"claude"},
+				"endpoint": nil, "limited_until": limit, "email": nil, "plan": nil, "needs_sign_in": false, "expires_at": nil, "selected_by_profiles": []string{}, "rotated_by_profiles": []string{"claude"},
 			}
 		}
 		switch {
@@ -169,7 +169,7 @@ func TestAccountsCtrlLClearsALimitTheProviderLiftedEarly(t *testing.T) {
 	})
 	m := accountsModel(120, 40)
 	m.Conn = conn
-	m.Accounts[1].LimitedUntil = until
+	m.Accounts[1].LimitedUntil = new(until)
 	m.buildChoosePicker()
 
 	// An account with room has no limit to clear.
@@ -186,7 +186,7 @@ func TestAccountsCtrlLClearsALimitTheProviderLiftedEarly(t *testing.T) {
 	if !reflect.DeepEqual(cleared, []string{"work"}) {
 		t.Fatalf("ctrl+l cleared %v, want [work]", cleared)
 	}
-	if a, ok := m.accountByID("work"); !ok || a.LimitedUntil != "" || m.Step != StepChoose {
+	if a, ok := m.accountByID("work"); !ok || a.LimitedUntil != nil || m.Step != StepChoose {
 		t.Fatalf("the list still shows the limit: %+v step %v", a, m.Step)
 	}
 }
@@ -253,8 +253,8 @@ func TestFirstRunOffersContributedModelSignIn(t *testing.T) {
 	m.Accounts, m.Profiles.Providers = nil, nil
 	m.destination = Providers
 	m.SignIns = []daemon.SignIn{
-		{Provider: "keys", Label: "Garden AI", Kind: "model", Flows: []string{"manual"}},
-		{Provider: "bot", Label: "Garden Bot", Kind: "service", Flows: []string{"browser"}},
+		{ID: "keys", Label: "Garden AI", Kind: "model", Flows: []string{"manual"}},
+		{ID: "bot", Label: "Garden Bot", Kind: "service", Flows: []string{"browser"}},
 	}
 	m.buildChoosePicker()
 	view := plainView(m)
@@ -288,7 +288,7 @@ func TestAccountsInlineSignInAsksNothingAndEscGoesBack(t *testing.T) {
 func TestLoginSignInDraftKeepsEndpointlessKeys(t *testing.T) {
 	m := loginModel(120, 40)
 	none, other := "", "https://elsewhere.example/v1"
-	m.SignIns = append(m.SignIns, daemon.SignIn{Provider: "mistral", Label: "sign in to mistral"})
+	m.SignIns = append(m.SignIns, daemon.SignIn{ID: "mistral", Label: "sign in to mistral"})
 	m.Accounts = []daemon.Account{
 		{Provider: "mistral", ID: "signed-in", Label: "Mistral sign-in", Kind: "key", Source: "saved", Endpoint: &none},
 		{Provider: "mistral", ID: "elsewhere", Label: "other endpoint", Kind: "key", Source: "saved", Endpoint: &other},
@@ -324,7 +324,7 @@ func TestLoginFailedReadKeepsTheRows(t *testing.T) {
 // input as a callback sent it to /input and replaced the active poll generation.
 func TestDeviceSignInKeepsPollingWhenCodeIsTypedInTerminal(t *testing.T) {
 	m := accountsModel(70, 20)
-	m.SignIns = append(m.SignIns, daemon.SignIn{Provider: "honcho", Kind: "service", Flows: []string{"browser"}})
+	m.SignIns = append(m.SignIns, daemon.SignIn{ID: "honcho", Kind: "service", Flows: []string{"browser"}})
 	m.signInInline("honcho", "")
 	m, _ = m.Update(signInStartedMsg{Gen: m.Generation, ID: "device"})
 	gen := m.Generation
@@ -393,5 +393,185 @@ func TestLoginSaveAfterSignInNamesTheCurrentProfilesVersion(t *testing.T) {
 	m, _ = m.Update(refused)
 	if saved := save(m); saved.Err != nil || !slices.Equal(named, []string{`"providers-before"`, `"providers-a"`}) {
 		t.Fatalf("the retry named %q and answered %v", named, saved.Err)
+	}
+}
+
+// The daemon takes a profile saved without `chat` for one that chats.
+func TestAddingAnEmbeddingServerSavesOneThatCannotChat(t *testing.T) {
+	var saved map[string]any
+	row, _ := customProviderByID("add-embeddings")
+	m := loginModel(120, 40)
+	m.Conn = testutil.AttachDaemon(t, func(w http.ResponseWriter, r *http.Request) {
+		reply := testwire.Settings()
+		switch {
+		case r.Method == http.MethodPatch:
+			_ = json.NewDecoder(r.Body).Decode(&saved)
+			reply = testwire.SettingsChange("providers", map[string]any{"default_profile": nil, "profiles": map[string]any{}})
+		case r.URL.Path == "/auth":
+			reply = map[string]any{"providers": []any{}, "accounts": []any{}}
+		}
+		_ = json.NewEncoder(w).Encode(reply)
+	})
+	m.Profiles.ETag = `"providers-a"`
+	m.Draft = row.draft()
+	m.Draft.BaseURL, m.Draft.Model = "http://127.0.0.1:1/v1", "gemma"
+	m.saveProviderCmd("embeddings", m.Draft)()
+	profiles, _ := saved["profiles"].(map[string]any)
+	profile, _ := profiles["embeddings"].(map[string]any)
+	chat, sent := profile["chat"].(bool)
+	if _, selected := saved["default_profile"]; selected || !sent || chat {
+		t.Fatalf("saved %v", saved)
+	}
+}
+
+func nexusPane(m *Model) (status, pane string) {
+	account, _ := m.accountByID("cli:ana")
+	_, status, _ = accountState(account, m.now())
+	return ansi.Strip(status), ansi.Strip(strings.Join(m.accountPane(account, 100), "\n"))
+}
+
+func TestNexusKeyExpiryIsShownRelativeAndExact(t *testing.T) {
+	for _, c := range []struct {
+		left time.Duration
+		want string
+	}{
+		{6*24*time.Hour + 23*time.Hour, "6 days"},
+		{24 * time.Hour, "1 day"},
+		{23*time.Hour + 59*time.Minute, "23 hours"},
+		{time.Hour, "1 hour"},
+		{59 * time.Minute, "59 minutes"},
+		{time.Second, "under a minute"},
+	} {
+		m := accountsModel(120, 40)
+		nexusAccount(&m, soon(c.left))
+		_, pane := nexusPane(&m)
+		want := "expires in " + c.want + " · " + shotNow.Add(c.left).Local().Format("Jan 2 15:04")
+		if !strings.Contains(pane, want) || strings.Contains(pane, "expired") {
+			t.Errorf("%v left: pane lacks %q:\n%s", c.left, want, pane)
+		}
+		if cmd := m.chooseAccountsRow(rowAccount + "cli:ana"); cmd != nil || m.signingInline() {
+			t.Errorf("%v left: enter signed in to a working account again", c.left)
+		}
+	}
+}
+
+func TestExpiredNexusKeySignsInAgainFromItsRow(t *testing.T) {
+	for _, left := range []time.Duration{0, -time.Hour} {
+		m := accountsModel(120, 40)
+		nexusAccount(&m, soon(left))
+		status, pane := nexusPane(&m)
+		if status != "key expired" || !strings.Contains(pane, "key expired · sign in again") || strings.Contains(pane, "expires in") {
+			t.Fatalf("status %q, pane:\n%s", status, pane)
+		}
+		if hints := m.accountsHints(); hints[0].Key != "enter" || hints[0].Does != "sign in again" {
+			t.Fatalf("hints: %+v", hints)
+		}
+		m, cmd := m.Update(pickSelectMsg{ID: rowAccount + "cli:ana"})
+		if cmd == nil || !m.signingInline() || m.Provider != "nexus" || m.reSignIn != "cli:ana" || m.LoginFlow != "manual" {
+			t.Fatalf("enter did not sign in again: provider %q, account %q, flow %q", m.Provider, m.reSignIn, m.LoginFlow)
+		}
+	}
+}
+
+func TestUnknownNexusKeyExpiryShowsNothing(t *testing.T) {
+	for name, expires := range map[string]*string{"nil": nil, "empty": new(""), "malformed": new("next tuesday")} {
+		m := accountsModel(120, 40)
+		nexusAccount(&m, "")
+		m.Accounts[len(m.Accounts)-1].ExpiresAt = expires
+		m.buildChoosePicker()
+		status, pane := nexusPane(&m)
+		if status != "ready" || strings.Contains(pane, "expire") || m.Error != "" {
+			t.Errorf("%s: status %q, error %q, pane:\n%s", name, status, m.Error, pane)
+		}
+	}
+}
+
+func TestPastedNexusKeyStaysInAPIKeys(t *testing.T) {
+	m := accountsModel(120, 40)
+	nexusAccount(&m, soon(time.Hour))
+	pasted := daemon.Account{Provider: "nexus", ID: "pasted", Label: "team key", Kind: "key", Source: "saved", Endpoint: new("https://api.fireworks.ai/inference/v1")}
+	m.Accounts = append(m.Accounts, pasted)
+	sections := map[string]string{}
+	for _, row := range m.modelAccountRows(map[string]func(int) string{}) {
+		sections[row.Key] = row.Section
+	}
+	if sections[rowAccount+"pasted"] != sectionKeys || sections[rowAccount+"cli:ana"] != "Fireworks Nexus" {
+		t.Fatalf("sections: %v", sections)
+	}
+	if pane := ansi.Strip(strings.Join(m.accountPane(pasted, 100), "\n")); strings.Contains(pane, "expire") {
+		t.Fatalf("a pasted key shows an expiry:\n%s", pane)
+	}
+}
+
+func TestFireworksGroupSaysWhatSigningInAgainReplaces(t *testing.T) {
+	m := accountsModel(120, 40)
+	nexusAccount(&m, soon(time.Hour))
+	for _, g := range m.serviceGroups() {
+		pane := ansi.Strip(strings.Join(m.servicePane(g)(100), "\n"))
+		if got := strings.Contains(pane, nexusKeyNote); got != (g.Extension == "nexus") {
+			t.Errorf("%s guidance shown: %v\n%s", g.Label, got, pane)
+		}
+	}
+}
+
+func TestAccountsListDrawsAnExpiredKeyWhenTheClockPassesIt(t *testing.T) {
+	m := accountsModel(120, 40)
+	nexusAccount(&m, soon(time.Hour))
+	if strings.Contains(ansi.Strip(m.View()), "key expired") {
+		t.Fatal("a working key reads as expired")
+	}
+	m.now = func() time.Time { return shotNow.Add(2 * time.Hour) }
+	if !strings.Contains(ansi.Strip(m.View()), "key expired") {
+		t.Fatal("the list kept the old state")
+	}
+}
+
+func TestAddingANexusAccountPromisesNoPlace(t *testing.T) {
+	m := accountsModel(120, 40)
+	nexusAccount(&m, soon(time.Hour))
+	group, _ := m.groupOf(m.Accounts[len(m.Accounts)-1])
+	add := ansi.Strip(strings.Join(m.servicePane(group)(200), "\n"))
+	startInline(&m, "nexus", "")
+	pending := ansi.Strip(strings.Join(m.pendingPane(200), "\n"))
+	for name, pane := range map[string]string{"add": add, "pending": pending} {
+		if !strings.Contains(pane, nexusRenewNote) || strings.Contains(pane, "rotation as #") || strings.Contains(pane, "Nexus's") {
+			t.Errorf("%s pane:\n%s", name, pane)
+		}
+	}
+}
+
+func TestAddingTheSameNexusUserRenewsItsRow(t *testing.T) {
+	m := accountsModel(120, 40)
+	nexusAccount(&m, soon(-time.Hour))
+	renewed := m.Accounts[len(m.Accounts)-1]
+	other := renewed
+	other.ID, other.Label = "cli:bo", "bo@example.com"
+	m.Accounts = append(m.Accounts, other)
+	count := len(m.Accounts)
+	startInline(&m, "nexus", "")
+	renewed.ExpiresAt = new(soon(7 * 24 * time.Hour))
+	m, _ = m.Update(signInStatusMsg{ID: "login-1", Gen: m.Generation, State: "complete", Accounts: []daemon.Account{renewed}})
+	if len(m.Accounts) != count || m.Status != "Signed in again as ana@example.com; it keeps its place as #1." {
+		t.Fatalf("%d accounts, want %d; status %q", len(m.Accounts), count, m.Status)
+	}
+	if status, _ := nexusPane(&m); status != "ready" {
+		t.Fatalf("the renewed key reads %q", status)
+	}
+}
+
+func TestSigningOutTheLastNexusAccountSaysTheCLIKeepsItsKey(t *testing.T) {
+	const kept = "Sessions keep their history. The nexus CLI keeps its own key."
+	m := accountsModel(120, 40)
+	nexusAccount(&m, soon(time.Hour))
+	account := m.Accounts[len(m.Accounts)-1]
+	if pane := strings.Join(strings.Fields(ansi.Strip(strings.Join(m.accountPane(account, 60), "\n"))), " "); !strings.Contains(pane, kept) {
+		t.Errorf("pane: %s", pane)
+	}
+	if chatGPT, _ := m.accountByID("gpt"); strings.Contains(m.signOutConsequence(chatGPT), "nexus") {
+		t.Error("signing out of ChatGPT mentions the nexus CLI")
+	}
+	m, _ = pressCtrl(m, 'd')
+	if !strings.HasSuffix(m.confirm.Prompt, kept) {
+		t.Errorf("confirmation: %s", m.confirm.Prompt)
 	}
 }
