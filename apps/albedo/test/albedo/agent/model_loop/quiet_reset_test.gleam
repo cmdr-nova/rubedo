@@ -142,7 +142,7 @@ fn quiet_hook(
       extension.hook_plugin(fn(_, event) {
         case event {
           hook.Calling(call) if call.id == "c1" -> {
-            let _ = turn.quiet(activity, False)
+            let _ = turn.quiet(activity, None, False)
             hook.Verdict(..hook.proceed, block: Some("quieted"))
           }
           hook.Stopping(held: 0, ..) if hold_by_hook ->
@@ -267,6 +267,7 @@ fn quiet_loop(
     None,
     ignore_report,
     False,
+    None,
     0,
     fn(_) { Ok([]) },
     0,

@@ -138,6 +138,7 @@ fn invoke(
           python.execute_saved(
             context.kernel,
             id,
+            context.turn,
             code,
             timeout_ms,
             context.images,

@@ -4,6 +4,7 @@ import albedo_env/log
 import albedo_protect
 import albedo_sdk/session_info
 
+import albedo/agent/context/backoff
 import albedo/agent/context/preparation
 import albedo/agent/context/provider_request.{
   type Pin, type Prompt, Pinned, Unpinned,
@@ -11,6 +12,9 @@ import albedo/agent/context/provider_request.{
 import albedo/agent/model_loop/faults.{type Faults}
 import albedo/agent/model_loop/history_prefix
 import albedo/agent/model_loop/loop/provider_attempt.{type Called, Called}
+import albedo/agent/model_loop/loop/retry.{
+  type Attempt, Answered, Restarted, Resumed,
+}
 import albedo/agent/model_loop/measured
 import albedo/agent/model_loop/model_request
 import albedo/agent/model_loop/repetition
@@ -40,7 +44,6 @@ import albedo_sdk/projection
 import albedo_sdk/store
 import albedo_sdk/transcript
 import gleam/bool
-import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -121,6 +124,7 @@ pub type Loop {
     /// Whether this run already told the session its window is too small
     /// for compaction to make room.
     warned_small: Bool,
+    unfolded: Option(backoff.Failed),
     /// How often a `Stopping` hook already kept this turn going.
     held: Int,
     /// Commits what a failed provider attempt streamed, with this note to go
@@ -247,7 +251,10 @@ fn run_step(
   use refreshed <- result.try(plain(state.refresh()))
   let #(state, inputs) = case refreshed {
     Unchanged -> #(state, inputs)
-    Reloaded(entries) -> #(Loop(..state, reported: None, window: None), entries)
+    Reloaded(entries) -> #(
+      Loop(..state, reported: None, window: None, unfolded: None),
+      entries,
+    )
     Switched(selected) -> #(
       Loop(
         ..state,
@@ -259,6 +266,7 @@ fn run_step(
         cancel_upstream: selected.cancel_upstream,
         reported: None,
         warned_small: False,
+        unfolded: None,
       ),
       selected.inputs,
     )
@@ -519,7 +527,7 @@ fn respond(
     Pinned(..) -> Nil
   }
   let history_inputs = compaction.row_inputs(history)
-  let state = warn_small(Loop(..state, rendered:), prepared.observation)
+  let state = fold_status(Loop(..state, rendered:), prepared)
   state.record_context(
     state.profile,
     state.upstream.protocol,
@@ -1177,7 +1185,7 @@ fn auxiliary_turn(
     fn(_attempt) { Nil },
     keep_nothing,
     case kind {
-      requests.Title | requests.Side -> attempts
+      requests.Title | requests.Side -> retry.attempts
       _ -> 1
     },
     faults: faults.none,
@@ -1317,6 +1325,37 @@ fn checkpoint(state: Loop) -> Result(Nil, String) {
   compaction.require(state.publish(view.Checkpoint), "cancelled")
 }
 
+fn fold_tokens(state: Loop, prepared: compaction.Prepared) -> Int {
+  prepared.observation
+  |> option.then(fn(observed) { observed.size })
+  |> option.lazy_unwrap(fn() { sizing(state).request(prepared.rows) })
+  |> size.total_tokens
+}
+
+fn fold_status(state: Loop, prepared: compaction.Prepared) -> Loop {
+  case prepared.observation {
+    Some(compaction.Observation(status: "fold_failed", strategy:, source:, ..)) -> {
+      let _told =
+        state.publish(view.note(
+          "compaction",
+          strategy
+            <> " could not compact the history: "
+            <> source
+            <> ". The turn goes on, and compaction is tried again once the history has grown.",
+        ))
+      let failed = backoff.failed(state.unfolded, fold_tokens(state, prepared))
+      Loop(..state, unfolded: Some(failed))
+    }
+    _ -> {
+      let state = case prepared.compacted {
+        True -> Loop(..state, unfolded: None)
+        False -> state
+      }
+      warn_small(state, prepared.observation)
+    }
+  }
+}
+
 /// Tells the session once per run that its strategy sends requests over the
 /// trigger because a fold cannot make room, so the cause is seen rather than
 /// guessed from a growing context.
@@ -1363,6 +1402,15 @@ fn prepare(
       summarize: summarize(state, _),
       cached: fn() { cached(state) },
       sizing: sizing(state),
+      retry: Some(
+        compaction.Retry(
+          fn(prepared) {
+            state.unfolded == None
+            || backoff.due(state.unfolded, fold_tokens(state, prepared))
+          },
+          fn() { checkpoint(state) },
+        ),
+      ),
       publish: state.publish,
       report: state.report_compacting,
       ask: fn(folding, question) { ask_before_fold(state, folding, question) },
@@ -1513,13 +1561,13 @@ fn call(
       progress_event:,
       restart:,
     )
-  retry_stream(
+  retry.retry_stream(
     provider_attempt.run(call, _),
     publish,
     state.run_id,
     reset_progress,
     salvage,
-    backoff,
+    retry.backoff,
     first,
     faults,
   )
@@ -1535,15 +1583,6 @@ fn restart_or(
     return: Ok(Restarted),
   )
   outcome
-}
-
-/// How a provider call ended for its turn.
-pub type Attempt(a) {
-  Answered(a)
-  Restarted
-  /// The stream broke after it showed output; `kept` is the rows that were
-  /// committed of it, and the turn goes on from there at attempt `next`.
-  Resumed(kept: List(transcript.Entry), next: Int, faults: Faults)
 }
 
 /// For calls that keep nothing a broken stream showed, so never resume.
@@ -1592,7 +1631,13 @@ fn overflowed(
         ))
       let state = Loop(..state, overflowed: True)
       case force_compact(state, inputs, hook.Overflow) {
-        Ok(Nil) -> converse(Loop(..state, reported: None), id, inputs, step)
+        Ok(Nil) ->
+          converse(
+            Loop(..state, reported: None, unfolded: None),
+            id,
+            inputs,
+            step,
+          )
         Error(_) -> Error(still_too_large(error, message))
       }
     }
@@ -1706,93 +1751,6 @@ fn fading(state: Loop, sent: extension.SentCall) -> Option(cache_fade.Fade) {
     sent.started_ms,
     sent.finished_ms,
   )
-}
-
-/// Attempts per provider call. Waits double from 250ms, so the last retry
-/// comes about 32s after the first failure: long enough to outlast a network
-/// handoff or a host whose ephemeral ports sit in TIME_WAIT.
-const attempts = 8
-
-/// Reissue transient transport and gateway failures. A failed attempt that
-/// showed nothing is sent again as it was; one that showed output keeps it
-/// through `salvage`, and the call resumes from it instead. The first answer
-/// of a step that loops is dropped whole and asked for again: its calls never
-/// ran, and a model that reads its own repeats may start on another.
-/// `sleep` waits out each backoff; the loop passes `backoff`.
-pub fn retry_stream(
-  run: fn(Int) -> Result(a, types.Error),
-  publish: fn(view.Event) -> Bool,
-  run_id: String,
-  reset_progress: fn(Int) -> Nil,
-  salvage: fn(String) -> Result(List(transcript.Entry), String),
-  sleep: fn(Int) -> Nil,
-  attempt: Int,
-  spent: Faults,
-) -> Result(Attempt(a), types.Error) {
-  case run(attempt) {
-    Ok(value) -> Ok(Answered(value))
-    Error(error) -> {
-      let dropped = faults.first_loop(spent, error)
-      let spent = faults.add(spent, error)
-      use <- bool.guard(
-        when: attempt >= attempts
-          || !model_request.retryable(error)
-          || !faults.forgiven(spent),
-        return: Error(error),
-      )
-      let reason = model_request.retry_reason(error)
-      let delay = int.bitwise_shift_left(250, attempt - 1)
-      // Before the retry notice, which discards the attempt's live output.
-      let kept = case dropped {
-        True -> Ok([])
-        False -> salvage(model_request.cut_off(error))
-      }
-      let kept = case kept {
-        Ok(kept) -> kept
-        Error(error) -> {
-          log.warning(
-            "keeping a broken stream's output failed for run "
-            <> run_id
-            <> ": "
-            <> error,
-          )
-          []
-        }
-      }
-      use <- bool.guard(
-        when: !publish(view.Retry(run_id, attempt + 1, reason, delay)),
-        return: Error(types.Cancelled),
-      )
-      reset_progress(attempt)
-      sleep(delay)
-      case kept {
-        [] ->
-          retry_stream(
-            run,
-            publish,
-            run_id,
-            reset_progress,
-            salvage,
-            sleep,
-            attempt + 1,
-            spent,
-          )
-        kept -> Ok(Resumed(kept, attempt + 1, spent))
-      }
-    }
-  }
-}
-
-/// Wait out a retry's backoff, or less once the run is stopped. A stop raises
-/// the worker's latch and wakes it (`turn.cancel` and `turn.cancel_call`), so
-/// the wait ends at once and the next attempt finds the run cancelled, rather
-/// than holding an interrupted turn for up to 16 s.
-pub fn backoff(delay_ms: Int) -> Nil {
-  let _woken =
-    process.new_selector()
-    |> turn.select_stop(Nil)
-    |> process.selector_receive(albedo_clock.delay_ms(delay_ms))
-  Nil
 }
 
 fn request_prompt(state: Loop) -> Prompt {
