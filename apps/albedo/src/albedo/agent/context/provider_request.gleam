@@ -73,7 +73,8 @@ fn prompt_of(
 /// instructions, extension context or tools. A pin is not kept: the request
 /// is rebuilt from the session as it stands.
 pub fn chat_prompt(kernel: runtime.Prepared) -> Prompt {
-  let head = runtime.persona_instructions(kernel)
+  // The first block is the persona's main prompt, or the base without one.
+  let head = list.first(kernel.instructions) |> result.unwrap("")
   let notes =
     list.filter(runtime.context(kernel), fn(block) { block.name == "memory" })
   Prompt(..prompt_of(head, notes), tools: False)
