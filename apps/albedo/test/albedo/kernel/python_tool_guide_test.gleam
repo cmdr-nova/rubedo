@@ -3,7 +3,7 @@
 //// The kernel side (cells.guide returning each text word for word) is checked
 //// by test/harness/cells/cells_guide_test.py.
 
-import albedo/kernel/python_tool
+import albedo/kernel/commands/python_tool
 import gleam/list
 import gleam/string
 

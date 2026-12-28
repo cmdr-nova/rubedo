@@ -536,7 +536,7 @@ GUIDES: dict[str, str] = {
         "counts any past the first and names the call that lists them. They are "
         "known by server and uri, never by name alone, and are not the local "
         "skills of <available_skills>. When one matches the task, read it before "
-        "acting on it: await mcp.skills.read(server, skill, file=\"SKILL.md\", "
+        'acting on it: await mcp.skills.read(server, skill, file="SKILL.md", '
         "offset=0, limit=16384, revision=None) returns one bounded page of one "
         "file as a record (page.server, page.content, page.encoding, "
         "page.next_offset, page.truncated, page.files listing the skill's files "

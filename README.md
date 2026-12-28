@@ -11,19 +11,20 @@ How Rubedo differs from upstream:
   as a persona's, the system prompt starts with that text. Upstream always puts
   its coding-agent line first and the persona under it. See
   [prompt context](robot-docs/context.md).
-- **Longer tool docs are served on demand.** The MCP Events, channels and
-  resources instructions and the python tool's notes on cell repair, output
-  paging, media limits and shell output (about 6,000 characters together) no
-  longer ride in every prompt. The prompt names them, and `mcp.guide(topic)` or
-  `cells.guide(topic)` in the kernel returns each text whole.
+- **Longer tool docs are served on demand.** The MCP Events, channels, resources
+  and server-skills instructions and the python tool's notes on cell repair,
+  output paging, media limits and shell output (about 7,300 characters together)
+  no longer ride in every prompt. The prompt names them, and `mcp.guide(topic)`
+  or `cells.guide(topic)` in the kernel returns each text whole.
 - **User-only commands are listed by name.** The model cannot run `/reload`,
   `/compact`, `/fast` and the other user-only commands, so its session-commands
   block names them on one line (so it can still suggest one) instead of
   describing each. `commands.catalog()` still describes every command in full.
-- **Upstream arrives as a weekly pull request.** Every Monday,
+- **Upstream arrives as a daily pull request.** Every morning (09:17 UTC),
   `.github/workflows/upstream-sync.yml` merges okami.mom's new Albedo commits
   into a copy of main on the `upstream-sync` branch, opens or refreshes a pull
-  request for it and runs CI there. A conflicting merge shows up in the pull
+  request for it and runs CI there. Upstream moves fast, so a small daily merge
+  conflicts less than a weekly one. A conflicting merge shows up in the pull
   request to be resolved by hand, and a branch someone has added commits to is
   never overwritten.
 - **Chat-only models.** A `model-facts.json` entry with
@@ -34,9 +35,9 @@ How Rubedo differs from upstream:
   [chat-only models](robot-docs/model-facts.md#chat-only-models).
 - **Mac builds skip the Linux renderers.** On macOS, the Nix package leaves out
   the static `albedo-render` builds for remote Linux hosts, so installing never
-  compiles Rust on the Mac. To render on a remote Linux host
-  from a Mac, point `ALBEDO_RENDER_REMOTE` at a directory holding
-  `linux-<arch>/albedo-render`. Linux builds are unchanged.
+  compiles Rust on the Mac. To render on a remote Linux host from a Mac, point
+  `ALBEDO_RENDER_REMOTE` at a directory holding `linux-<arch>/albedo-render`.
+  Linux builds are unchanged.
 - **`rubedo` commands.** The package installs `rubedo`, `rubedo-tui`,
   `rubedo-web`, `rubedo-acp` and `rubedo-server` beside the `albedo` ones. Both
   names run the same programs, so `rubedo --persona shana` and

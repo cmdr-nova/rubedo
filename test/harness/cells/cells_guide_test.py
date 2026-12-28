@@ -1,6 +1,6 @@
 """Rubedo keeps the python tool's longer docs out of every prompt and serves
 them from `cells.guide(topic)` instead (albedo_cell_tools.py GUIDES). A defect
-lets a guide drift from the daemon's own text (albedo/kernel/python_tool.gleam
+lets a guide drift from the daemon's own text (albedo/kernel/commands/python_tool.gleam
 *_guide), drops a topic the prompt names, or answers an unknown topic with
 something other than a clear error.
 """
@@ -14,7 +14,7 @@ import pytest
 import albedo_cell_tools
 
 ROOT = Path(__file__).resolve().parents[3]
-GLEAM = ROOT / "apps/albedo/src/albedo/kernel/python_tool.gleam"
+GLEAM = ROOT / "apps/albedo/src/albedo/kernel/commands/python_tool.gleam"
 
 
 def gleam_const(name: str) -> str:

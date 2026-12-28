@@ -1,5 +1,5 @@
 # Opens (or refreshes) a pull request that brings okami.mom's new Albedo
-# commits into Rubedo, once a week or on demand. The upstream-sync branch is
+# commits into Rubedo, once a day or on demand. The upstream-sync branch is
 # main with upstream merged in, so CI tests Rubedo's patches on top of the new
 # upstream code. When the merge conflicts, the branch holds upstream as it is
 # and the pull request shows the conflicts to resolve by hand.
@@ -12,7 +12,7 @@ name: upstream sync
 
 on:
   schedule:
-    - cron: '17 9 * * 1'
+    - cron: '17 9 * * *'
   workflow_dispatch:
 
 concurrency:

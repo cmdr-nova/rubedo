@@ -45,7 +45,10 @@ def test_the_prompt_pointer_names_every_topic() -> None:
 
 def test_guide_lists_topics_and_refuses_an_unknown_one() -> None:
     binding = mcp.Mcp.__new__(mcp.Mcp)
-    assert binding.guide() == "mcp.guide(topic) topics: events, channels, resources, skills"
+    assert (
+        binding.guide()
+        == "mcp.guide(topic) topics: events, channels, resources, skills"
+    )
     assert binding.guide("events") == mcp.GUIDES["events"]
     with pytest.raises(ValueError, match="no MCP guide named 'nope'"):
         binding.guide("nope")
