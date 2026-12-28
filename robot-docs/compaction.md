@@ -21,9 +21,10 @@ state without writing it or calling a model.
 [`prepare`](../packages/albedo_sdk/src/albedo_sdk/compaction.gleam) projects the
 history, applies notes layers, and compacts when the strategy says the
 projection is due or the request forces compaction. It compacts at most once per
-request, then projects again. Errors propagate to the caller. Because a due
-request projects twice, keep work that only the compaction needs, such as
-rendering or a full measurement, out of `project`.
+request, then projects again. Errors propagate unless the caller opts into
+[automatic fold recovery](#summary-failures-and-progress). Because a due request
+projects twice, keep work that only the compaction needs, such as rendering or a
+full measurement, out of `project`.
 
 The daemon calls `prepare` from
 [`context/preparation`](../apps/albedo/src/albedo/agent/context/preparation.gleam),
@@ -259,8 +260,7 @@ the durable transcript intact ([commands](../extensions/commands/README.md)).
   archive table yet.
 - [`rolling`](../extensions/rolling/README.md)
   ([`albedo_rolling`](../packages/albedo_rolling/README.md)) maintains an
-  incremental summary keyed by user-message fingerprints and clears stale state
-  on transcript rewind.
+  incremental summary and clears stale state on transcript rewind.
 - [`coding-lcm`](../extensions/lcm/README.md)
   ([`albedo_lcm`](../packages/albedo_lcm/README.md)) maintains a hierarchical
   DAG summary graph owned by `lcm-memory`. `FollowPlugin` handles forks and
@@ -270,6 +270,20 @@ the durable transcript intact ([commands](../extensions/commands/README.md)).
   first-person memories and consolidates older levels over the shared LCM graph
   when total memory exceeds `memoryTokens`, recording 24-hour failed-merge
   backoffs locally.
+
+`rolling` and `snapcompact`
+[split the tail](../packages/albedo_rolling/src/albedo_rolling/tail.gleam)
+between user turns whenever possible. If no whole turn can leave and the tail
+exceeds its budget, they can fold through a completed group of tool results.
+They keep at least the newest response with all its calls and results, even when
+that step alone exceeds the budget. They also show the original task before the
+remaining steps if the user row alone fit the budget at fold time.
+
+A whole-turn cut still counts and fingerprints user messages. A cut inside a
+turn also counts tool results and fingerprints their IDs in order. Both survive
+provider switches that split or merge assistant rows. The tagged fingerprint
+records whether to show the task, so a new estimate does not change the cached
+prefix. Neither strategy moves the history horizon inside a turn.
 
 See [shared library tables](extensions.md#shared-library-tables) for how
 strategies share `rolling` and `lcm-memory` storage handles.
@@ -315,6 +329,28 @@ applies the pinned policy. Strategies retain ownership of their task
 instructions.
 
 ## Summary failures and progress
+
+If an automatic fold fails in `compact` or `advance`, the
+[model loop](../apps/albedo/src/albedo/agent/model_loop/loop.gleam) checks for
+cancellation before reprojecting. If the turn is still live, it reports the
+reason in a compaction note and continues. The SDK reads the saved projection
+again because the strategy may have saved part of its work. It reports
+`fold_failed` without claiming a successful compaction. Projection failures and
+errors applying notes still stop the turn.
+
+Within that turn, the next automatic attempt waits for the request to grow by an
+eighth or 1024 tokens, whichever is larger. Each further failure doubles the
+required growth, up to eight times that amount. The loop and
+[ACP agent](acp-client.md#compaction) use the same
+[retry rule](../apps/albedo/src/albedo/agent/context/backoff.gleam). A manual
+fold or the one retry after `ContextTooLong` never waits and still reports an
+error if the fold fails.
+
+[Rolling](../packages/albedo_rolling/src/albedo_rolling.gleam) asks for at most
+10% of the window in writing (128 to 2048 tokens). Like LCM, it allows 16,000
+tokens for thinking and writing together. The
+[provider attempt](../apps/albedo/src/albedo/agent/model_loop/loop/provider_attempt.gleam)
+also caps a summary at the model's resolved output limit.
 
 [`reply_text`](../packages/albedo_sdk/src/albedo_sdk/compaction.gleam) rejects
 an empty summarizer reply and detects replies that stopped before finishing. A
