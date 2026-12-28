@@ -72,7 +72,9 @@ jobs:
           fi
           echo "kept=false" >> "$GITHUB_OUTPUT"
           git switch -C "$BRANCH"
-          if git merge --no-edit -m "Merge upstream Albedo ${UPSTREAM_SHA:0:7}" "$UPSTREAM_SHA"; then
+          # ci.yml checks this message: a run started by hand has no base, so it
+          # verifies the head commit, and that has to be a conventional commit.
+          if git merge --no-edit -m "chore: merge upstream Albedo ${UPSTREAM_SHA:0:7}" "$UPSTREAM_SHA"; then
             echo "conflicts=false" >> "$GITHUB_OUTPUT"
           else
             git merge --abort
