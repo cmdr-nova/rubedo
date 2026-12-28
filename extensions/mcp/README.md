@@ -1273,16 +1273,3 @@ the next check starts another. The binding's shutdown cleanup
 The `mcp` [outbound route](../../robot-docs/network.md) applies to remote HTTP
 servers, discovery, and OAuth, resolved when a client starts. Stdio and socket
 servers are not routed.
-
-## Release inventory
-
-The authenticated release inventory counts durable event subscriptions, pending
-filter batches, due polls, paused and truncated events, and channel and resource
-subscriptions for configured and editor servers. The event manager reports its
-workers and granted and waiting network leases. Independent channel and resource
-observers report live and stopping workers, network leases, all worker mailbox
-messages (not just notifications) and unreadable mailboxes. Channel workers
-report in-flight posts; resource workers report distinct pending URIs and drops
-since their last flush. Reports can lag ingress, and transport/server buffers
-and previously dropped updates are not reconciled. Inventory remains partial and
-cannot authorize a restart.

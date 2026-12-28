@@ -35,7 +35,6 @@ import albedo_sdk/page
 import albedo_sdk/peers
 import albedo_sdk/platform.{type Platform}
 import albedo_sdk/profiles
-import albedo_sdk/release_operations
 import albedo_sdk/request_history
 import albedo_sdk/selection
 import albedo_sdk/session_control
@@ -118,25 +117,6 @@ pub fn text(value: String) -> Output {
 /// `tool` run on `arguments`, with a crash answered as a refusal: an
 /// extension's bug costs the model one call rather than the turn.
 pub fn invoke(
-  tool: Tool,
-  context: Context,
-  arguments: String,
-) -> Result(Output, Failure) {
-  release_operations.run(
-    "tool",
-    fn() {
-      let outcome = invoke_unfenced(tool, context, arguments)
-      let confirmed = case outcome {
-        Ok(output) -> !output.failed
-        Error(_) -> False
-      }
-      #(outcome, confirmed)
-    },
-    fn() { Error(Refused("release operation admission closed or unavailable")) },
-  )
-}
-
-fn invoke_unfenced(
   tool: Tool,
   context: Context,
   arguments: String,
@@ -3676,84 +3656,24 @@ fn route_upstream(upstream: Upstream, route: route.Route) -> Upstream {
   Upstream(
     ..upstream,
     stream: fn(request, on_event) {
-      release_operations.run(
-        "provider",
-        fn() {
-          let outcome =
-            network_context.with_route(route, fn() { stream(request, on_event) })
-          #(outcome, provider_confirmed(outcome))
-        },
-        fn() {
-          Error(types.ConnectionError(
-            "release operation admission closed or unavailable",
-          ))
-        },
-      )
+      network_context.with_route(route, fn() { stream(request, on_event) })
     },
     count: option.map(upstream.count, fn(count) {
-      fn(request) {
-        release_operations.run(
-          "provider",
-          fn() {
-            let outcome =
-              network_context.with_route(route, fn() { count(request) })
-            #(outcome, provider_confirmed(outcome))
-          },
-          fn() {
-            Error(types.ConnectionError(
-              "release operation admission closed or unavailable",
-            ))
-          },
-        )
-      }
+      fn(request) { network_context.with_route(route, fn() { count(request) }) }
     }),
     files: option.map(upstream.files, fn(files) {
       Files(
         upload: fn(name, mime, bytes) {
-          release_operations.run(
-            "provider",
-            fn() {
-              let outcome =
-                network_context.with_route(route, fn() {
-                  files.upload(name, mime, bytes)
-                })
-              #(outcome, result.is_ok(outcome))
-            },
-            fn() {
-              Error(FileFailure(
-                None,
-                "release operation admission closed or unavailable",
-              ))
-            },
-          )
+          network_context.with_route(route, fn() {
+            files.upload(name, mime, bytes)
+          })
         },
         delete: fn(id) {
-          release_operations.run(
-            "provider",
-            fn() {
-              let outcome =
-                network_context.with_route(route, fn() { files.delete(id) })
-              #(outcome, result.is_ok(outcome))
-            },
-            fn() {
-              Error(FileFailure(
-                None,
-                "release operation admission closed or unavailable",
-              ))
-            },
-          )
+          network_context.with_route(route, fn() { files.delete(id) })
         },
       )
     }),
   )
-}
-
-/// Cancellation and transport errors do not certify provider completion.
-fn provider_confirmed(outcome: Result(a, types.Error)) -> Bool {
-  case outcome {
-    Ok(_) | Error(types.InvalidRequest(_)) -> True
-    Error(_) -> False
-  }
 }
 
 /// The base url the session's profile saves, when it names one: the host a

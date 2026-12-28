@@ -35,10 +35,8 @@ import albedo_ext_mcp/endpoint
 import albedo_ext_mcp/events_config
 import albedo_ext_mcp/identity
 import albedo_ext_mcp/leases.{type Leases}
-import albedo_ext_mcp/listener_inventory
 import albedo_ext_mcp/origin.{type Origin, type Source}
 import albedo_process
-import albedo_process/actor_call
 import albedo_protect
 import albedo_sdk/input
 import albedo_sdk/network_context
@@ -227,8 +225,6 @@ fn open(
 
 type Message {
   Tick
-  Inventory(Subject(List(#(String, Int))))
-  Buffered(Pid, Int, Int)
   Claim(worker: Pid, reply: Subject(Nil))
   Release(worker: Pid)
   /// Where `worker`'s listener for `pair` stands now.
@@ -263,7 +259,6 @@ type State {
     workers: Dict(Pair, Worker),
     /// The opens its workers run under.
     leases: Leases,
-    buffers: Dict(Pid, #(Int, Int)),
     /// The servers that turn their channel on but cannot be opened as saved,
     /// as last logged, so each change is logged once.
     refused: List(#(String, String)),
@@ -319,7 +314,7 @@ type Wait {
 }
 
 pub fn start(seams: Seams) -> Result(actor.Started(Nil), actor.StartError) {
-  start_observed(seams, fn(_) { Nil })
+  start_spawning(seams, network_context.spawn)
 }
 
 /// `start`, with each worker spawned by `spawn`, so a test can hold one back.
@@ -327,34 +322,14 @@ pub fn start_spawning(
   seams: Seams,
   spawn: fn(fn() -> Nil) -> Pid,
 ) -> Result(actor.Started(Nil), actor.StartError) {
-  start_at(seams, spawn, fn(_) { Nil })
-}
-
-pub fn start_observed(
-  seams: Seams,
-  announce: fn(listener_inventory.Sampler) -> Nil,
-) -> Result(actor.Started(Nil), actor.StartError) {
-  start_at(seams, network_context.spawn, announce)
-}
-
-fn start_at(
-  seams: Seams,
-  spawn: fn(fn() -> Nil) -> Pid,
-  announce: fn(listener_inventory.Sampler) -> Nil,
-) -> Result(actor.Started(Nil), actor.StartError) {
   actor.new_with_initialiser(startup_timeout_ms, fn(self) {
     process.send(self, Tick)
-    announce(fn() {
-      actor_call.try_call(self, 500, Inventory)
-      |> result.replace_error("MCP channels manager unavailable")
-    })
     Ok(
       actor.initialised(State(
         seams,
         self,
         dict.new(),
         leases.new(max_network_leases),
-        dict.new(),
         [],
         dict.new(),
         dict.new(),
@@ -369,27 +344,6 @@ fn start_at(
 
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   case message {
-    Inventory(reply) -> {
-      let workers =
-        list.map(dict.values(state.workers), fn(worker) { worker.pid })
-      process.send(
-        reply,
-        listener_inventory.counts(
-          workers,
-          dict.values(state.stopping),
-          state.leases,
-          state.buffers,
-        ),
-      )
-      actor.continue(state)
-    }
-    Buffered(pid, pending, dropped) ->
-      actor.continue(
-        State(
-          ..state,
-          buffers: dict.insert(state.buffers, pid, #(pending, dropped)),
-        ),
-      )
     Claim(worker, reply) ->
       actor.continue(
         State(..state, leases: leases.claim(state.leases, worker, reply)),
@@ -413,9 +367,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
         })
       let stopping =
         dict.filter(state.stopping, fn(_, pid) { process.is_alive(pid) })
-      let buffers =
-        dict.filter(state.buffers, fn(pid, _) { process.is_alive(pid) })
-      let state = reconcile(State(..state, workers:, stopping:, buffers:))
+      let state = reconcile(State(..state, workers:, stopping:))
       let _timer = albedo_clock.send_after(state.self, tick_ms, Tick)
       actor.continue(State(..state, leases: leases.sweep(state.leases)))
     }
@@ -658,9 +610,7 @@ fn step_armed(
       step(context, next, ms, open_held(context, next, 0))
     }
     Pushed(event) -> {
-      process.send(context.manager, Buffered(process.self(), 1, 0))
       deliver(context, server.name, debounce_ms, event)
-      process.send(context.manager, Buffered(process.self(), 0, 0))
       step(context, server, debounce_ms, held)
     }
     // Opened again after one backoff step, so a server that keeps

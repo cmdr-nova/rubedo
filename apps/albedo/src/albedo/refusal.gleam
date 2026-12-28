@@ -113,7 +113,6 @@ pub type Refusal {
   ConfigurationChanged
   FamilyChanged
   DaemonShuttingDown
-  ReleaseAdmissionClosed
   AdmissionInterrupted
   SessionHasChildren
   ContextChanged
@@ -188,7 +187,6 @@ pub type Refusal {
   DaemonUnavailable(detail: String)
   AuthenticationRequired
   OriginForbidden
-  RestrictedHome
   RequestAuthorityInvalid
   PreflightForbidden
   RouteNotFound(detail: String)
@@ -631,12 +629,6 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
       )
     DaemonShuttingDown ->
       sdk_http_api.Failure(503, "daemon_unavailable", "daemon is unavailable")
-    ReleaseAdmissionClosed ->
-      sdk_http_api.Failure(
-        503,
-        "release_admission_closed",
-        "daemon transport admission is closed for release maintenance",
-      )
     AdmissionInterrupted ->
       sdk_http_api.Failure(
         503,
@@ -890,12 +882,6 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
         401,
         "authentication_required",
         "bearer authentication is required",
-      )
-    RestrictedHome ->
-      sdk_http_api.Failure(
-        403,
-        "restricted_home",
-        "operation is forbidden in a restricted companion home",
       )
     OriginForbidden ->
       sdk_http_api.Failure(403, "origin_forbidden", "origin is not allowed")

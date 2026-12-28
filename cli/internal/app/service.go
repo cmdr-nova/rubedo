@@ -235,24 +235,17 @@ func (s *Service) DeleteSessions(ctx context.Context, ids []string) error {
 		return err
 	}
 	for _, id := range ids {
-		if err := deleteSession(ctx, conn, id); err != nil {
+		configuration, err := daemon.GetSessionConfiguration(ctx, conn, id)
+		if err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-func deleteSession(ctx context.Context, conn *daemon.Connection, id string) error {
-	configuration, err := daemon.GetSessionConfiguration(ctx, conn, id)
-	if err != nil {
-		return err
-	}
-	result, err := daemon.DeleteSession(ctx, conn, id, false, daemon.SessionCondition{ETag: configuration.ETag})
-	if err != nil {
-		return err
-	}
-	if !result.OK {
-		return errors.New(result.Message)
+		result, err := daemon.DeleteSession(ctx, conn, id, false, daemon.SessionCondition{ETag: configuration.ETag})
+		if err != nil {
+			return err
+		}
+		if !result.OK {
+			return errors.New(result.Message)
+		}
 	}
 	return nil
 }

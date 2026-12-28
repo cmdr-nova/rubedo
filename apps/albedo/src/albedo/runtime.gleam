@@ -24,7 +24,6 @@ import albedo/runtime/state as runtime_state
 import albedo/runtime/tools as runtime_tools
 import albedo/session/inbox
 import albedo/session/session_configuration
-import albedo/session/session_policy
 import albedo/settings/core_settings
 import albedo/storage/core_store
 import albedo/usage/stats
@@ -199,28 +198,6 @@ pub fn held_kernels(runtime: Runtime) -> List(#(String, Session)) {
       // nolint: avoid_panic -- Public non-Result API; dead runtime is a fatal host invariant violation.
       panic as reason
     },
-  )
-}
-
-/// Compare the runtime-owned kernels with every durable record, including
-/// detached and local records. An unreadable ledger is an unknown inventory.
-pub fn release_inventory(runtime: Runtime) -> Result(json.Json, String) {
-  use #(held_ids, active) <- result.try(ask(
-    runtime,
-    5000,
-    runtime_state.ReleaseInventory,
-    "release inventory",
-  ))
-  use recorded <- result.try(link.all_checked(runtime.ledger))
-  let unattached =
-    list.count(recorded, fn(record) { !list.contains(held_ids, record.session) })
-  Ok(
-    json.object([
-      #("actor", active),
-      #("recorded_kernels", json.int(list.length(recorded))),
-      #("unattached_records", json.int(unattached)),
-      #("extension_job_coverage_complete", json.bool(False)),
-    ]),
   )
 }
 
@@ -1678,14 +1655,9 @@ pub fn agent_launch(
   profile: configuration.Provider,
 ) -> Result(Option(extension.AgentLaunch), String) {
   use selected <- result.try(enabled_for(runtime, session))
-  case
-    extension.agent_launch(selected, profile.extension),
-    session_policy.restricted_home()
-  {
-    None, _ -> Ok(None)
-    Some(_), True ->
-      Error("external agents are forbidden in a restricted companion home")
-    Some(launch), False -> launch(profile) |> result.map(Some)
+  case extension.agent_launch(selected, profile.extension) {
+    None -> Ok(None)
+    Some(launch) -> launch(profile) |> result.map(Some)
   }
 }
 

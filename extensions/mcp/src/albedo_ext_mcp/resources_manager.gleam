@@ -42,12 +42,10 @@ import albedo_ext_mcp/events_config
 import albedo_ext_mcp/events_wire
 import albedo_ext_mcp/identity
 import albedo_ext_mcp/leases.{type Leases}
-import albedo_ext_mcp/listener_inventory
 import albedo_ext_mcp/origin.{type Origin, type Source}
 import albedo_ext_mcp/resources_ledger
 import albedo_ext_mcp/resources_wire
 import albedo_process
-import albedo_process/actor_call
 import albedo_protect
 import albedo_sdk/input
 import albedo_sdk/network_context
@@ -220,8 +218,6 @@ fn open(
 
 type Message {
   Tick
-  Inventory(Subject(List(#(String, Int))))
-  Buffered(Pid, Int, Int)
   Claim(worker: Pid, reply: Subject(Nil))
   Release(worker: Pid)
   /// Where `worker`'s listener for `server` stands for `uris` now.
@@ -257,7 +253,6 @@ type State {
     self: Subject(Message),
     workers: Dict(Origin, Worker),
     leases: Leases,
-    buffers: Dict(Pid, #(Int, Int)),
     /// The watched servers that cannot be opened now, with why, as last
     /// reported, so each change is reported once.
     refused: Dict(Origin, #(List(String), String)),
@@ -326,26 +321,14 @@ type Wait {
 }
 
 pub fn start(seams: Seams) -> Result(actor.Started(Nil), actor.StartError) {
-  start_observed(seams, fn(_) { Nil })
-}
-
-pub fn start_observed(
-  seams: Seams,
-  announce: fn(listener_inventory.Sampler) -> Nil,
-) -> Result(actor.Started(Nil), actor.StartError) {
   actor.new_with_initialiser(startup_timeout_ms, fn(self) {
     process.send(self, Tick)
-    announce(fn() {
-      actor_call.try_call(self, 500, Inventory)
-      |> result.replace_error("MCP resources manager unavailable")
-    })
     Ok(
       actor.initialised(State(
         seams,
         self,
         dict.new(),
         leases.new(max_network_leases),
-        dict.new(),
         dict.new(),
         dict.new(),
       ))
@@ -358,27 +341,6 @@ pub fn start_observed(
 
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   case message {
-    Inventory(reply) -> {
-      let workers =
-        list.map(dict.values(state.workers), fn(worker) { worker.pid })
-      process.send(
-        reply,
-        listener_inventory.counts(
-          workers,
-          dict.values(state.stopping),
-          state.leases,
-          state.buffers,
-        ),
-      )
-      actor.continue(state)
-    }
-    Buffered(pid, pending, dropped) ->
-      actor.continue(
-        State(
-          ..state,
-          buffers: dict.insert(state.buffers, pid, #(pending, dropped)),
-        ),
-      )
     Claim(worker, reply) ->
       actor.continue(
         State(..state, leases: leases.claim(state.leases, worker, reply)),
@@ -402,9 +364,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
         })
       let stopping =
         dict.filter(state.stopping, fn(_, pid) { process.is_alive(pid) })
-      let buffers =
-        dict.filter(state.buffers, fn(pid, _) { process.is_alive(pid) })
-      let state = reconcile(State(..state, workers:, stopping:, buffers:))
+      let state = reconcile(State(..state, workers:, stopping:))
       let _tick = albedo_clock.send_after(state.self, tick_ms, Tick)
       actor.continue(State(..state, leases: leases.sweep(state.leases)))
     }
@@ -563,8 +523,7 @@ fn step(
   held: Held,
 ) -> Nil {
   case held {
-    Waiting(failures, retry_at) -> {
-      process.send(context.manager, Buffered(process.self(), 0, 0))
+    Waiting(failures, retry_at) ->
       case await(context, None, Some(int.max(0, retry_at - now()))) {
         Told(Stop) -> Nil
         Told(Keep(next, uris)) ->
@@ -579,9 +538,7 @@ fn step(
             open_held(context, config, uris, failures),
           )
       }
-    }
-    Unarmed(connection, reason) -> {
-      process.send(context.manager, Buffered(process.self(), 0, 0))
+    Unarmed(connection, reason) ->
       case await(context, None, None) {
         Told(Stop) -> Nil
         Told(Keep(next, uris)) if next.connection == connection -> {
@@ -592,7 +549,6 @@ fn step(
           step(context, next, uris, open_held(context, next, uris, 0))
         Heard(_) | Timed(_) | Lost | Idle -> step(context, config, uris, held)
       }
-    }
     Armed(connection) -> armed(context, config, uris, connection)
   }
 }
@@ -603,10 +559,6 @@ fn armed(
   uris: List(String),
   connection: Connected,
 ) -> Nil {
-  process.send(
-    context.manager,
-    Buffered(process.self(), set.size(connection.pending), connection.dropped),
-  )
   case await(context, Some(connection), None) {
     Told(Stop) -> close(connection)
     // A changed URI set needs no new connection; a changed definition does.

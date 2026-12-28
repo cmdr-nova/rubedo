@@ -107,7 +107,6 @@ type ManagerMessage {
   )
   Close(id: String, reply: Subject(Nil))
   StopAll(reply: Subject(Nil))
-  ReleaseCount(reply: Subject(Int))
 }
 
 type ManagerEvent {
@@ -257,17 +256,6 @@ pub fn close(id: String) -> Nil {
   }
 }
 
-/// Existing manager only: do not create a manager during observation.
-pub fn release_count() -> Result(Option(Int), String) {
-  case process.named(name()) {
-    Error(Nil) -> Ok(None)
-    Ok(_) ->
-      actor_call.try_call(manager(), 2000, ReleaseCount)
-      |> result.map(Some)
-      |> result.replace_error("terminal manager unavailable")
-  }
-}
-
 pub fn stop_all() -> Nil {
   case process.named(name()) {
     Error(Nil) -> Nil
@@ -372,10 +360,6 @@ fn manager_loop(state: Manager) -> Nil {
         Error(Nil) -> state
       }
       process.send(reply, Nil)
-      manager_loop(state)
-    }
-    Request(ReleaseCount(reply)) -> {
-      process.send(reply, dict.size(state.by_id))
       manager_loop(state)
     }
     Request(StopAll(reply)) -> {

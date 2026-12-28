@@ -59,21 +59,6 @@
       baseDaemon = daemon;
       inherit (daemon) extensions;
     };
-    # Hosted builders can produce different bytes for the same local inputs.
-    # Scope the leaves before shipment seals them and the wrappers select them.
-    hostedRelease = identity:
-      assert builtins.match "[0-9a-f]{40}-[1-9][0-9]*-[1-9][0-9]*" identity != null; let
-        scope = package: package.overrideAttrs {RUBEDO_HOSTED_RELEASE = identity;};
-        leaves = {
-          render = scope render;
-          usageCore = scope usageCore;
-        };
-      in
-        albedo.override (leaves
-          // {
-            baseDaemon = daemon.override leaves;
-            web = scope web;
-          });
     goModLockSrc = pkgs.lib.fileset.toSource {
       root = ../..;
       fileset = pkgs.lib.fileset.unions [
@@ -145,13 +130,6 @@
         touch "$out"
       '';
   in {
-    legacyPackages =
-      pkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "aarch64-darwin") {
-        hostedMac = hostedRelease;
-      }
-      // pkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
-        hostedLinux = hostedRelease;
-      };
     packages =
       {
         inherit chrome-headless-shell complexipy render usageCore albedo tg daemon;

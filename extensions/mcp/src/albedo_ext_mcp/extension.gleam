@@ -19,7 +19,6 @@ import albedo_ext_mcp/identity
 import albedo_ext_mcp/origin
 import albedo_ext_mcp/preparation
 import albedo_ext_mcp/progress
-import albedo_ext_mcp/queue_inventory
 import albedo_ext_mcp/resources_listing
 import albedo_ext_mcp/resources_manager
 import albedo_ext_mcp/resources_rpc
@@ -41,7 +40,6 @@ import albedo_sdk/kernel
 import albedo_sdk/mcp_check
 import albedo_sdk/migration
 import albedo_sdk/peers
-import albedo_sdk/release_queue
 import albedo_sdk/rpc
 import albedo_sdk/selection
 import albedo_sdk/sessions
@@ -975,10 +973,6 @@ fn start_listeners(
             // the one that runs. Without it, a worker reads a replaced
             // editor server at its next pass.
             fn(manager) {
-              let _inventory =
-                peers.register(host.peers, peers.release_queue("mcp"), fn() {
-                  queue_inventory.snapshot(db, manager)
-                })
               let _registered =
                 peers.register(
                   host.peers,
@@ -994,37 +988,11 @@ fn start_listeners(
         |> supervision.timeout(0),
       )
       |> supervisor.add(
-        supervision.worker(fn() {
-          channels_manager.start_observed(channels, fn(sample) {
-            let _registered =
-              peers.register(
-                host.peers,
-                peers.release_queue_part("mcp", "channels"),
-                fn() {
-                  use counts <- result.map(sample())
-                  release_queue.Snapshot(None, counts, [], False)
-                },
-              )
-            Nil
-          })
-        })
+        supervision.worker(fn() { channels_manager.start(channels) })
         |> supervision.timeout(0),
       )
       |> supervisor.add(
-        supervision.worker(fn() {
-          resources_manager.start_observed(resources, fn(sample) {
-            let _registered =
-              peers.register(
-                host.peers,
-                peers.release_queue_part("mcp", "resources"),
-                fn() {
-                  use counts <- result.map(sample())
-                  release_queue.Snapshot(None, counts, [], False)
-                },
-              )
-            Nil
-          })
-        })
+        supervision.worker(fn() { resources_manager.start(resources) })
         |> supervision.timeout(0),
       )
       |> supervisor.start
