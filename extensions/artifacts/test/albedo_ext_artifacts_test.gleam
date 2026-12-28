@@ -20,7 +20,6 @@ import albedo_sdk/core_tables
 import albedo_sdk/extension as sdk_extension
 import albedo_sdk/host
 import albedo_sdk/hosts
-import albedo_sdk/http_api
 import albedo_sdk/input
 import albedo_sdk/kernel
 import albedo_sdk/location
@@ -325,6 +324,8 @@ fn dummy_tables() -> core_tables.Tables {
       bounds: unused_two,
       window: unused_two,
       candidates: unused_three,
+      holding: unused_four,
+      payloads: unused_four,
     ),
     mail: core_tables.Mail(
       statuses: unused_two,
@@ -337,6 +338,7 @@ fn dummy_tables() -> core_tables.Tables {
     ),
     images: core_tables.Images(payload: unused_two, insert: unused_two),
     requests: core_tables.Requests(last_turn: unused_two, outputs: unused_three),
+    trace: core_tables.untraced(),
     transfers: core_tables.Transfers(occurrence: unused_four),
   )
 }
@@ -372,8 +374,10 @@ fn test_daemon(ledger_store: store.Store) -> sdk_extension.Daemon {
     fn(_, _) { [] },
     fn(_) { no_efforts },
     fn(_) { fn(_, _) { None } },
+    fn(_) { True },
     fn() { [] },
     fn() { Ok([]) },
+    fn() { Error("unused") },
     push_invalidation,
     fn(_, _) { Nil },
     fn(_) { None },
@@ -383,6 +387,7 @@ fn test_daemon(ledger_store: store.Store) -> sdk_extension.Daemon {
     test_jobs(),
     test_hosts(),
     worktree.no_origins(),
+    fn(_) { Error("no worktrees") },
     fn(_) { dict.new() },
     scoped,
   )
@@ -458,6 +463,7 @@ fn rpc_context(daemon: sdk_extension.Daemon) -> host.Context {
     session: "sess-1",
     workspace: "/tmp/ws",
     searches: [],
+    finders: fn() { Error("unused") },
     worktrees: worktree.Worktrees(
       create: unused_two,
       create_for_agent: unused_four,
@@ -492,7 +498,6 @@ pub fn service_routes_dispatch_contract_and_invalidate_test() -> Nil {
   let assert Ok(ledger_store) =
     store.start(":memory:", ledger_sql.initialise_schema, dummy_tables())
   let daemon = test_daemon(ledger_store)
-  let routes = service.routes(daemon)
 
   // Save an artifact via rpc.handle and assert invalidate fires
   let html = <<"<!doctype html><p>hi</p>":utf8>>
@@ -535,7 +540,7 @@ pub fn service_routes_dispatch_contract_and_invalidate_test() -> Nil {
   // Fetch the created item to get its id and key
   let list_req =
     request.new() |> request.set_method(http.Get) |> request.set_body(<<>>)
-  let list_resp = http_api.dispatch(routes, daemon, ["items"], list_req)
+  let list_resp = service.dispatch(daemon, ["items"], list_req)
   assert list_resp.status == 200
   let text = body_text(list_resp)
   let assert Ok(#(_, after_id)) = string.split_once(text, "\"id\":\"")
@@ -547,8 +552,7 @@ pub fn service_routes_dispatch_contract_and_invalidate_test() -> Nil {
 
   // 404 on unknown route
   let not_found_resp =
-    http_api.dispatch(
-      routes,
+    service.dispatch(
       daemon,
       ["unknown"],
       request.new() |> request.set_method(http.Get) |> request.set_body(<<>>),
@@ -557,8 +561,7 @@ pub fn service_routes_dispatch_contract_and_invalidate_test() -> Nil {
 
   // 405 + Allow on known path wrong method
   let bad_method_resp =
-    http_api.dispatch(
-      routes,
+    service.dispatch(
       daemon,
       ["items"],
       request.new() |> request.set_method(http.Post) |> request.set_body(<<>>),
@@ -568,8 +571,7 @@ pub fn service_routes_dispatch_contract_and_invalidate_test() -> Nil {
 
   // limit=0 -> 400
   let zero_limit_resp =
-    http_api.dispatch(
-      routes,
+    service.dispatch(
       daemon,
       ["items"],
       request.new()
@@ -581,8 +583,7 @@ pub fn service_routes_dispatch_contract_and_invalidate_test() -> Nil {
 
   // Expired continuation token -> 400 continuation_expired
   let expired_resp =
-    http_api.dispatch(
-      routes,
+    service.dispatch(
       daemon,
       ["items"],
       request.new()
@@ -599,8 +600,7 @@ pub fn service_routes_dispatch_contract_and_invalidate_test() -> Nil {
   // wildcard that also matches it: a read is 405, allowing only POST.
   list.each([http.Get, http.Put], fn(method) {
     let resp =
-      http_api.dispatch(
-        routes,
+      service.dispatch(
         daemon,
         ["frame", cap, "1", ".albedo", "state"],
         request.new() |> request.set_method(method) |> request.set_body(<<>>),
@@ -611,8 +611,7 @@ pub fn service_routes_dispatch_contract_and_invalidate_test() -> Nil {
 
   // POST .albedo/state with text/plain;charset=UTF-8 -> 204 and invalidate
   let state_resp =
-    http_api.dispatch(
-      routes,
+    service.dispatch(
       daemon,
       ["frame", cap, "1", ".albedo", "state"],
       request.new()
@@ -625,8 +624,7 @@ pub fn service_routes_dispatch_contract_and_invalidate_test() -> Nil {
 
   // POST .albedo/state with text/html -> 415
   let bad_ct_resp =
-    http_api.dispatch(
-      routes,
+    service.dispatch(
       daemon,
       ["frame", cap, "1", ".albedo", "state"],
       request.new()
@@ -638,8 +636,7 @@ pub fn service_routes_dispatch_contract_and_invalidate_test() -> Nil {
 
   // A paired frame loaded before its transport labelled saves posts none.
   let untyped_resp =
-    http_api.dispatch(
-      routes,
+    service.dispatch(
       daemon,
       ["frame", cap, "1", ".albedo", "state"],
       request.new()
@@ -651,8 +648,7 @@ pub fn service_routes_dispatch_contract_and_invalidate_test() -> Nil {
 
   // POST .albedo/errors with text/plain;charset=UTF-8 -> 204 and invalidate; unknown field -> 400
   let err_resp =
-    http_api.dispatch(
-      routes,
+    service.dispatch(
       daemon,
       ["frame", cap, "1", ".albedo", "errors"],
       request.new()
@@ -663,8 +659,7 @@ pub fn service_routes_dispatch_contract_and_invalidate_test() -> Nil {
   assert err_resp.status == 204
   assert list.length(take_invalidations()) == 1
   let bad_err_resp =
-    http_api.dispatch(
-      routes,
+    service.dispatch(
       daemon,
       ["frame", cap, "1", ".albedo", "errors"],
       request.new()
@@ -677,15 +672,13 @@ pub fn service_routes_dispatch_contract_and_invalidate_test() -> Nil {
   // HEAD answers as GET does. The server drops the body itself, so the
   // handler keeps it for the server to measure into content-length.
   let get_resp =
-    http_api.dispatch(
-      routes,
+    service.dispatch(
       daemon,
       ["frame", cap, "1", "data.txt"],
       request.new() |> request.set_method(http.Get) |> request.set_body(<<>>),
     )
   let head_resp =
-    http_api.dispatch(
-      routes,
+    service.dispatch(
       daemon,
       ["frame", cap, "1", "data.txt"],
       request.new() |> request.set_method(http.Head) |> request.set_body(<<>>),
@@ -700,8 +693,7 @@ pub fn service_routes_dispatch_contract_and_invalidate_test() -> Nil {
   // A cache-busting query does not change which file an address names.
   list.each([http.Get, http.Head], fn(method) {
     let resp =
-      http_api.dispatch(
-        routes,
+      service.dispatch(
         daemon,
         ["frame", cap, "1", "data.txt"],
         request.new()
@@ -715,8 +707,7 @@ pub fn service_routes_dispatch_contract_and_invalidate_test() -> Nil {
 
   // DELETE /items/:id returns 204 and emits invalidate
   let del_resp =
-    http_api.dispatch(
-      routes,
+    service.dispatch(
       daemon,
       ["items", id_key.0],
       request.new() |> request.set_method(http.Delete) |> request.set_body(<<>>),
@@ -782,7 +773,7 @@ fn get(
         |> request.set_body(<<>>),
       fn(req, header) { request.set_header(req, header.0, header.1) },
     )
-  http_api.dispatch(service.routes(daemon), daemon, path, req)
+  service.dispatch(daemon, path, req)
 }
 
 /// `latest/` names whatever the newest version holds, so its files are

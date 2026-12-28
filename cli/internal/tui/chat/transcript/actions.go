@@ -19,14 +19,16 @@ const (
 	VerbCopy = "copy"
 	// VerbOpen lists or hides the steps of a burst.
 	VerbOpen = "open"
-	// VerbMore shows or folds the rest of a long message of yours, of a
-	// note, or of a web search's answer.
+	// VerbMore shows or folds a subagent's letter, or the rest of a long
+	// message of yours, of a note, or of a web search's answer.
 	VerbMore = "more"
 	// VerbArtifact opens an artifact page in the browser.
 	VerbArtifact = "artifact"
+	// VerbSession opens a session this one started.
+	VerbSession = "session"
 )
 
-var actionMark = regexp.MustCompile(`\x1b_albedo:(copy|open|more|artifact|cancel):([A-Za-z0-9._:-]+)\x1b\\`)
+var actionMark = regexp.MustCompile(`\x1b_albedo:(copy|open|more|artifact|cancel|session):([A-Za-z0-9._:-]+)\x1b\\`)
 
 type RowAction struct{ Verb, Key string }
 

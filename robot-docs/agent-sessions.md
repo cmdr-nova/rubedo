@@ -8,7 +8,7 @@ file loading, and HTTP service routes.
 provides typed operations (`Control`) on `host.Context.control` and
 `extension.Daemon.control`. Pass that handle directly instead of constructing
 `Op` values or storing it globally. The session registry installs the handler in
-[`session/session_control`](../apps/albedo/src/albedo/session/session_control.gleam)
+[`session/session_control`](../apps/albedo/src/albedo/runtime/services/session_control.gleam)
 at startup, running calls in the caller's process outside actors. It returns
 `"agents are unavailable"` before startup or
 `"agents are unavailable; outcome unknown"` on a handler crash.
@@ -17,11 +17,19 @@ at startup, running calls in the caller's process outside actors. It returns
 
 ## Starting agents
 
-`agents.start` starts a root peer and `agents.self.spawn` spawns a child.
-[Conversation storage](../apps/albedo/src/albedo/history/conversation.gleam)
+`agents.start` starts a root peer and `agents.self.spawn` spawns a child. Both
+clients list the two kinds together in the chat of the session that started
+them, from `GET /sessions?started_by=`.
+[Conversation storage](../apps/albedo/src/albedo/records/history/conversation.gleam)
 commits session and origin before posting the task, leaving the peer started and
 idle if posting fails. Worktree selection runs before start, and workspaces are
 shared unless a worktree isolates the child.
+
+`tier=` picks a [tier](models.md#tiers) the model offers. It can cost more, so a
+started session has one only when the caller names it, never the caller's own.
+The coordinator checks it in the caller's process before the registry creates
+anything, because reading a provider's tiers can wait on its endpoint.
+`agents.models(tiers=True)` lists the models that offer tiers.
 
 ## Prompt values
 
@@ -35,31 +43,45 @@ independent creation arguments. See [prompt values](prompts.md),
 ## Relationships and operations
 
 `agents.self` and `agents.get` provide handle access to `children`, `siblings`,
-`switch`, `close`, and `cancel`. Deferred `switch` state persists on `sessions`
-(`pending_switch_*`) across restarts until applied or replaced. Parent hooks
-monitor child replies to enforce verification and parent answers unless a
-background wake is pending (`kernel.awaits_wake`).
+`switch`, `close`, and `cancel`. A `switch` of a busy session waits in its
+[queued change](models.md#changes-during-a-turn). A switch to another model
+drops the tier, pending or saved, unless it names one, and a switch to the same
+model changes the tier alone. Parent hooks monitor child replies to enforce
+verification and parent answers unless a background wake is pending
+(`kernel.awaits_wake`).
+
+Live agent snapshots include the next attempt, a short reason and a Unix
+millisecond timestamp during [provider backoff](provider-requests.md).
+[`bus_queues`](../apps/albedo/src/albedo/platform/bus/bus_queues.gleam) reads
+the running owner and retry together. A monotonic deadline ends the backoff even
+when the next attempt produces no output. An immediate empty-reply retry has no
+backoff. The [agents binding](../extensions/agents/README.md) names the snapshot
+fields.
 
 ## Messages and resources
 
 Handle `messages` and `search_messages` read session transcripts, and
 `agents.sessions` filters open or closed and top-level sessions before
 pagination.
-[The text index](../apps/albedo/src/albedo/storage/transcript_text.gleam) keeps
-lowercased trigrams in FTS5 without storing text or positions, indexed
-incrementally via `transcript_text_pending` and SQLite triggers so trigram
-lookups narrow candidates accurately (queries shorter than three code points
-scan all sessions). `resources.query` reports live kernel and job processes
-without guaranteeing continued process life.
+[The text index](../apps/albedo/src/albedo/records/storage/transcript/transcript_text.gleam)
+keeps lowercased trigrams in FTS5 without storing text or positions. SQLite
+triggers put each new or rewritten row in `transcript_text_pending`. To avoid
+rewriting index pages for a few rows at a time, the maintenance sweep waits for
+64 rows or 256 KiB of payload before indexing a batch. Startup indexes any
+remaining rows. Searches include pending rows as candidates without waiting for
+indexing. Queries shorter than three code points scan all sessions.
+`resources.query` reports live kernel and job processes without guaranteeing
+continued process life.
 
 ## Limits
 
 The `subagents` settings section in
-[`session/family`](../apps/albedo/src/albedo/session/family.gleam) defaults to
-12 open children per parent and depth 3 (`-1` disables either limit), enforced
-by `family.link_in`. Family tables and schema setup live in `session/family`,
-with capability-checked helpers in
-[`sdk/family`](../packages/albedo_sdk/src/albedo_sdk/family.gleam)
+[`family_limits`](../apps/albedo/src/albedo/platform/settings/family_limits.gleam)
+defaults to 12 open children per parent and depth 3 (`-1` disables either
+limit), enforced by
+[`family.link_in`](../apps/albedo/src/albedo/records/storage/sessions/family.gleam).
+The same module owns family tables and schema setup, with capability-checked
+helpers in [`sdk/family`](../packages/albedo_sdk/src/albedo_sdk/family.gleam)
 ([core table operations](extensions.md#core-table-operations)). Remote lookups
 check `family_remote` stubs first, and correspondents use
 `family.Correspondents`. Use direct mail by session ID instead of extra nesting
@@ -67,11 +89,13 @@ for messaging.
 
 ## The order of agents
 
-Clients sort working agents before idle, then closed, ordered by most recent
-descendant activity so active children bring parent branches to the top of the
-list. Ties break by creation time and ID. Keep
-[TUI ordering](../cli/internal/tui/screens/agents/order.go) and
-[web ordering](../web/src/lib/transcript/agentTree.ts) aligned.
+Clients list what a session started in three groups: working, idle, then closed,
+which also holds archived sessions with no turn in hand. In a group a blocked
+session comes first, then the latest activity. Keep the
+[TUI list](../cli/internal/tui/screens/agents/list.go) and the
+[web overview](../web/src/lib/sessions/overview.ts) aligned. The TUI's graph
+[orders siblings](../cli/internal/tui/screens/agents/order.go) by the most
+recent descendant activity, so active children bring their parents' branches up.
 
 ## Deletion boundary
 

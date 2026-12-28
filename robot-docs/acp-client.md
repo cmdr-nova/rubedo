@@ -5,47 +5,47 @@ an external coding agent that speaks the Agent Client Protocol over its stdio,
 such as `agy acp`. The daemon stays the owner of the session: its transcript,
 python kernel, inbox and settings. The agent owns its own loop, its model calls
 and its conversation. This page covers the daemon side, which lives in
-[`albedo/acp_client`](../apps/albedo/src/albedo/acp_client) and
-[`session_agent`](../apps/albedo/src/albedo/session/session_agent.gleam). The
-[ACP adapter](acp.md) is the opposite direction, an editor driving Albedo.
+[`albedo/agent/acp_client`](../apps/albedo/src/albedo/agent/acp_client) and
+[`session_agent`](../apps/albedo/src/albedo/session/routing/session_agent.gleam).
+The [ACP adapter](acp.md) is the opposite direction, an editor driving Albedo.
 
 In this code an "agent" is the external program. An "ACP session" elsewhere in
 the daemon means an editor-attached session.
 
 ## Modules
 
-| Module                                                                               | Owns                                                                                    |
-| ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| [`jsonrpc`](../apps/albedo/src/albedo/acp_client/jsonrpc.gleam)                      | JSON-RPC 2.0 frames                                                                     |
-| [`wire`](../apps/albedo/src/albedo/acp_client/wire.gleam)                            | ACP params and typed readings of what an agent answers and reports                      |
-| [`connection`](../apps/albedo/src/albedo/acp_client/connection.gleam)                | One agent process and the JSON-RPC conversation over its stdio                          |
-| [`keeper`](../apps/albedo/src/albedo/acp_client/keeper.gleam)                        | One session's agent across turns: its process, its conversation and its settings        |
-| [`options`](../apps/albedo/src/albedo/acp_client/options.gleam)                      | Which `session/set_config_option` requests a conversation needs                         |
-| [`offers`](../apps/albedo/src/albedo/acp_client/offers.gleam)                        | The models and thought levels an agent reported, kept by profile                        |
-| [`enquiry`](../apps/albedo/src/albedo/acp_client/enquiry.gleam)                      | Asking an agent what it offers without a turn, and the enquiries a setup form follows   |
-| [`sign_in`](../apps/albedo/src/albedo/acp_client/sign_in.gleam)                      | Whether an agent is asked to sign a person in, and what to run by hand                  |
-| [`agent_file`](../apps/albedo/src/albedo/acp_client/agent_file.gleam)                | The agent definition Antigravity is launched with, and its manifest entry               |
-| [`prompt`](../apps/albedo/src/albedo/acp_client/prompt.gleam)                        | A turn's prompt blocks, and the earlier conversation as text                            |
-| [`driver`](../apps/albedo/src/albedo/acp_client/driver.gleam)                        | One turn: stored rows, live output, python calls, steering, permission answers, stop    |
-| [`ask`](../apps/albedo/src/albedo/acp_client/ask.gleam)                              | One prompt whose answer is only its text, for a summary                                 |
-| [`backoff`](../apps/albedo/src/albedo/acp_client/backoff.gleam)                      | When a fold that failed is tried again                                                  |
-| [`bridge`](../apps/albedo/src/albedo/acp_client/bridge.gleam)                        | Conversation token to the turn that serves its python calls, and the listener's address |
-| [`mcp_server`](../apps/albedo/src/albedo/acp_client/mcp_server.gleam)                | The MCP server with one tool, `python`                                                  |
-| [`http_agent_mcp`](../apps/albedo/src/albedo/http/http_agent_mcp.gleam)              | The loopback route `POST /mcp/<token>`                                                  |
-| [`session_agent`](../apps/albedo/src/albedo/session/session_agent.gleam)             | The session's keeper, and the turn or compaction as its worker runs it                  |
-| [`agent_handoff`](../apps/albedo/src/albedo/session/agent_handoff.gleam)             | The session's history as its compaction strategy prepares it for the agent              |
-| [`agent_conversations`](../apps/albedo/src/albedo/storage/agent_conversations.gleam) | The table that keeps a session's conversation, how far it read and how full it is       |
+| Module                                                                                                | Owns                                                                                    |
+| ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| [`jsonrpc`](../apps/albedo/src/albedo/agent/acp_client/jsonrpc.gleam)                                 | JSON-RPC 2.0 frames                                                                     |
+| [`wire`](../apps/albedo/src/albedo/agent/acp_client/wire.gleam)                                       | ACP params and typed readings of what an agent answers and reports                      |
+| [`connection`](../apps/albedo/src/albedo/agent/acp_client/connection.gleam)                           | One agent process and the JSON-RPC conversation over its stdio                          |
+| [`keeper`](../apps/albedo/src/albedo/agent/acp_client/keeper.gleam)                                   | One session's agent across turns: its process, its conversation and its settings        |
+| [`options`](../apps/albedo/src/albedo/agent/acp_client/options.gleam)                                 | Which `session/set_config_option` requests a conversation needs                         |
+| [`offers`](../apps/albedo/src/albedo/agent/acp_client/offers.gleam)                                   | The models and thought levels an agent reported, kept by profile                        |
+| [`enquiry`](../apps/albedo/src/albedo/agent/acp_client/enquiry.gleam)                                 | Asking an agent what it offers without a turn, and the enquiries a setup form follows   |
+| [`sign_in`](../apps/albedo/src/albedo/agent/acp_client/sign_in.gleam)                                 | Whether an agent is asked to sign a person in, and what to run by hand                  |
+| [`agent_file`](../apps/albedo/src/albedo/agent/acp_client/agent_file.gleam)                           | The agent definition Antigravity is launched with, and its manifest entry               |
+| [`prompt`](../apps/albedo/src/albedo/agent/acp_client/prompt.gleam)                                   | A turn's prompt blocks, and the earlier conversation as text                            |
+| [`driver`](../apps/albedo/src/albedo/agent/acp_client/driver.gleam)                                   | One turn: stored rows, live output, python calls, steering, permission answers, stop    |
+| [`ask`](../apps/albedo/src/albedo/agent/acp_client/ask.gleam)                                         | One prompt whose answer is only its text, for a summary                                 |
+| [`backoff`](../apps/albedo/src/albedo/agent/acp_client/backoff.gleam)                                 | When a fold that failed is tried again                                                  |
+| [`bridge`](../apps/albedo/src/albedo/agent/acp_client/bridge.gleam)                                   | Conversation token to the turn that serves its python calls, and the listener's address |
+| [`mcp_server`](../apps/albedo/src/albedo/agent/acp_client/mcp_server.gleam)                           | The MCP server with one tool, `python`                                                  |
+| [`http_agent_mcp`](../apps/albedo/src/albedo/http/connections/http_agent_mcp.gleam)                   | The loopback route `POST /mcp/<token>`                                                  |
+| [`session_agent`](../apps/albedo/src/albedo/session/routing/session_agent.gleam)                      | The session's keeper, and the turn or compaction as its worker runs it                  |
+| [`agent_handoff`](../apps/albedo/src/albedo/session/routing/agent_handoff.gleam)                      | The session's history as its compaction strategy prepares it for the agent              |
+| [`agent_conversations`](../apps/albedo/src/albedo/records/storage/sessions/agent_conversations.gleam) | The table that keeps a session's conversation, how far it read and how full it is       |
 
 ## Where a turn forks
 
 `session_turn.prepare_turn_pipeline` asks
-[`session_provider.configured_agent`](../apps/albedo/src/albedo/session/session_provider.gleam)
+[`session_provider.configured_agent`](../apps/albedo/src/albedo/session/history/session_provider.gleam)
 before it commits a turn's inputs. An error, such as a program that is not
 found, refuses the turn with its inputs still waiting, as a missing provider
 does. `Ok(Some(choice))` becomes `session_run.Agent(choice)`, and `Ok(None)`
 becomes `session_run.ModelLoop`.
 
-[`session_run.start`](../apps/albedo/src/albedo/session/session_run.gleam)
+[`session_run.start`](../apps/albedo/src/albedo/session/work/session_run.gleam)
 builds the worker's closures as for any turn. For `Agent` and `turn.Turn` work
 its worker runs `session_agent.run` instead of `loop.run`, with a
 `tool_step.ToolStep` made from the same closures (commit, publish, tool
@@ -65,7 +65,7 @@ hook and quiet callbacks. For `Agent` and `turn.Compaction` work it runs
 ## The agent's process
 
 The session actor holds one
-[`keeper.Keeper`](../apps/albedo/src/albedo/acp_client/keeper.gleam) in
+[`keeper.Keeper`](../apps/albedo/src/albedo/agent/acp_client/keeper.gleam) in
 `State.agent`. `session_agent.keeper` starts it at the session's first agent
 turn, with the actor as its owner. The keeper is a process of its own, so the
 actor never waits on the agent, and a turn's worker can be killed by Stop
@@ -123,7 +123,7 @@ An agent signs in by itself and keeps its own credential. One that is not signed
 in refuses `session/new` and `session/resume` with the protocol's
 `auth_required` error (`-32000`, `wire.auth_required`). `keeper.admitted` then
 follows `Spec.sign_in`
-([`sign_in.SignIn`](../apps/albedo/src/albedo/acp_client/sign_in.gleam)):
+([`sign_in.SignIn`](../apps/albedo/src/albedo/agent/acp_client/sign_in.gleam)):
 
 - `ThroughAgent` sends `authenticate` with the first id of the `authMethods` the
   agent advertised in its greeting, and tells `waiting` that it did. `agy` then
@@ -173,11 +173,12 @@ on the old one's prompt.
 ## Conversation storage
 
 Table `agent_conversations` maps a session to `(profile, conversation, token)`:
-[`agent_conversations.gleam`](../apps/albedo/src/albedo/storage/agent_conversations.gleam).
+[`agent_conversations.gleam`](../apps/albedo/src/albedo/records/storage/sessions/agent_conversations.gleam).
 `conversation.initialise` creates it, which is an
 [additive](migrations.md#downgrades) change. Deleting a session deletes its row,
-and [transfers](../apps/albedo/src/albedo/transfer/transfer.gleam) exclude the
-table, because the agent keeps the conversation on the machine it ran on.
+and [transfers](../apps/albedo/src/albedo/records/transfer/transfer.gleam)
+exclude the table, because the agent keeps the conversation on the machine it
+ran on.
 
 A new conversation is saved only once the agent has taken a turn's first prompt:
 the driver calls `keeper.told` at the agent's first report on the conversation
@@ -208,8 +209,8 @@ branch opens its own.
 
 ## Settings
 
-[`options.wanted`](../apps/albedo/src/albedo/acp_client/options.gleam) holds a
-conversation to three options:
+[`options.wanted`](../apps/albedo/src/albedo/agent/acp_client/options.gleam)
+holds a conversation to three options:
 
 | Option          | Value                                      | When it differs                                                     |
 | --------------- | ------------------------------------------ | ------------------------------------------------------------------- |
@@ -219,6 +220,17 @@ conversation to three options:
 
 An option the agent does not report is left alone. A session whose effort
 resolves to none keeps the agent's own level.
+
+Agents agree on the ids `model` and `mode`, and not on the thought level, so
+`options.named` finds it: the option with the id `thought_level` (`agy`), else
+one in the category `thought_level` (`omp` calls it `thinking`), else one with
+the id `thinking`. It is set under the agent's id. The effort `none` is the
+agent's `off` (`options.level`), and
+[what the agent offers](models.md#what-the-agent-reported) keeps each model's
+levels under the names efforts have (`options.levels`), so the picker lists
+`none`, `low`, `high` and `max` for an `omp` model that offers `off`, `auto`,
+`low`, `high` and `max`. A model no conversation was on yet is offered the
+levels the agent listed for the others.
 
 The keeper compares the session's settings with what the agent last reported:
 when the conversation opened, after each setting, and in the
@@ -235,7 +247,7 @@ session's context blocks (`runtime.context`).
 
 For `flavor: "antigravity"`:
 
-1. [`agent_file.definition`](../apps/albedo/src/albedo/acp_client/agent_file.gleam)
+1. [`agent_file.definition`](../apps/albedo/src/albedo/agent/acp_client/agent_file.gleam)
    builds an agent definition whose body is the instructions and a paragraph
    that says how to call the python tool. Its frontmatter sets
    `excludeDefaultComponents: true`, `mainAgent: true` and `subagent: false`,
@@ -265,6 +277,18 @@ definition again when it is missing, before the agent is started or reused, so a
 saved conversation whose definition was removed only costs its next turn a file.
 Directories whose names do not start with `albedo-` are left alone.
 
+For `flavor: "omp"` the instructions, the tool paragraph and the context blocks
+are one text, written to `<home>/acp/omp/<name>.md` (`agent_file.system_prompt`,
+`agent_file.keep`), and the agent is launched with
+`--no-tools --system-prompt <file>` after the profile's arguments. `omp` then
+reads the file as its whole system prompt and loads none of its own tools,
+skills or rules, and the MCP server of its conversation stays, so its model has
+`mcp__albedo_python` alone. Without `--no-tools`, `omp` reaches an MCP tool
+through a shell command of the same name, which its model gets wrong.
+
+Files under `<home>/acp/omp` are marked as used and swept after a week like the
+definitions above (`agent_file.sweep_files`).
+
 For any other agent the instructions, the tool paragraph and the context blocks
 are one text. An agent that advertises `_meta.antigravity.systemPrompt.append`
 takes it there. Any other is sent it in an `<instructions>` block ahead of the
@@ -276,8 +300,8 @@ that change later reach the agent only in a new conversation.
 ## Prompt
 
 A turn's prompt is the input that opened it
-([`prompt.blocks`](../apps/albedo/src/albedo/acp_client/prompt.gleam)): text
-blocks, image blocks for pictures when the agent advertises
+([`prompt.blocks`](../apps/albedo/src/albedo/agent/acp_client/prompt.gleam)):
+text blocks, image blocks for pictures when the agent advertises
 `promptCapabilities.image`, audio blocks for audio when it advertises
 `promptCapabilities.audio`, and an embedded resource for video when it
 advertises `promptCapabilities.embeddedContext`, since the protocol has no video
@@ -306,16 +330,46 @@ consecutive messages. Sent without that wait, three parts reached the model out
 of order. This holds for a turn's opening prompt, a message that steers it, the
 history a new conversation is handed and a summary's rows. A `GenericAgent` gets
 one prompt whatever its length: nothing is known of its limit or of how it takes
-a second prompt.
+a second prompt. `omp` took a prompt of 300,000 bytes whole.
+
+### A second prompt while one is open
+
+Words that join a turn after a tool result go to the agent as another prompt
+(`driver.asked`). What an agent does with it differs:
+
+| Agent      | The open prompt                                     | The new prompt                          |
+| ---------- | --------------------------------------------------- | --------------------------------------- |
+| `agy`      | answers `end_turn` at once, with no usage           | steers the work and answers it          |
+| `omp`      | answers `cancelled`, and a tool call in flight ends | is answered with what the turn holds    |
+| `vibe-acp` | goes on                                             | is refused: "A turn is already running" |
+
+The driver sends such a prompt as it answers a tool call, so the two can cross:
+an `omp` that reads the prompt first ends the call before its result arrives. A
+prompt an agent refuses while an earlier one is still open is no failure of the
+turn: the earlier prompt stays the turn's (`State.held_back`), and the refused
+blocks go as the next prompt once it is answered.
+
+`omp` has a method of its own that joins a running turn, `_session/steering`,
+and says so in its greeting (`_meta.steering.supported`). The driver calls it
+instead of a second prompt while one is open (`driver.joined`): the words are
+read with the next tool result, nothing is cancelled, and the open prompt's
+answer ends the turn. When `omp` answers that no turn is running the words go as
+a prompt.
 
 A python result's pictures ride in the MCP result. Its audio and video do not:
 `agy` keeps a clip of an MCP result in a file and shows its model only the path,
 and it drops MCP audio content. The driver sends them as a prompt
-(`prompt.clips`) before it answers the call, so the prompt steers the agent and
-its model reads the result and the clips together. `agy` answers the prompt it
-was working on once it has taken the new one, which takes it several seconds for
-a video, so the driver holds the result until then, for at most 45 seconds. A
-stop during that wait still ends the turn.
+(`prompt.apart`, `prompt.attached`) before it answers the call, so the prompt
+steers the agent and its model reads the result and the clips together. `agy`
+answers the prompt it was working on once it has taken the new one, which takes
+it several seconds for a video, so the driver holds the result until then, for
+at most 45 seconds. A stop during that wait still ends the turn.
+
+`omp` shows its model none of an MCP result's pictures, though it reports them
+in the call's `rawOutput`: its model named a colour the picture did not have. So
+the `omp` flavor's pictures go ahead of the result too
+(`AgentTurn.result_pictures`), through `_session/steering`, and the result
+carries none.
 
 The clip types a session may hold come from the profile's route
 (`Upstream.images.media`), narrowed to what the agent's prompt capabilities
@@ -330,7 +384,7 @@ When the conversation is new and the session already has turns,
 1. It reads the transcript through the turn's opening commit and drops the
    turn's own opening rows.
 2. It renders the rows as a request carries them
-   ([`result_view.request_entries`](../apps/albedo/src/albedo/kernel/result_view.gleam)),
+   ([`result_view.request_entries`](../apps/albedo/src/albedo/kernel/execution/result_view.gleam)),
    with timestamps and python results in their request form.
 3. It projects them through the session's compaction strategy without compacting
    (`runtime.project_view_scoped`), so folds stand in for the rows they
@@ -390,7 +444,20 @@ stored and before the agent reads it.
 - **`end_turn()`.** When a cell raised the quiet slot and nothing that asks for
   an answer joined, the driver answers the call, sends `session/cancel`, waits
   for the prompt's answer and ends the turn finished. Text the agent wrote after
-  the result is not stored.
+  the result is not stored. The step's other cells come first, as in the model
+  loop ([ending a turn](inbox.md#ending-a-turn-without-user-facing-output)):
+  each one runs, and the turn goes on when one left output the agent's model has
+  not read, unless a blocking question waits. An agent does not say which calls
+  its model made together, so the driver goes by time (`driver.same_step`). A
+  call that arrived before the last result went out, or within 300 ms after it,
+  belongs to that result's step, since no model reads a result and answers it
+  that fast. `omp` starts a step's calls together and announces each. The ending
+  cell's result is held for 50 ms while other calls may arrive. A call that was
+  announced and is still missing may be waiting for that result, so the driver
+  then gives it and waits one more second. If the announced cell finishes
+  silently, the driver holds its result instead so the agent cannot continue the
+  prompt before cancellation. The driver does not wait for an unannounced call
+  the agent makes in turn after the ending cell.
 - **Hooks.** `Prompted` hooks are asked before the agent is contacted
   (`loop.prompt_hooks`). A block ends the turn with the message kept. `Stopping`
   hooks are asked when a prompt ends with nothing more to send, and before a
@@ -452,7 +519,7 @@ The session's own compaction strategy folds the history of a session an agent
 runs. Do not use an agent's own compaction command. The Albedo session stays the
 same and the agent's conversation rotates.
 
-[`agent_handoff.prepare`](../apps/albedo/src/albedo/session/agent_handoff.gleam)
+[`agent_handoff.prepare`](../apps/albedo/src/albedo/session/routing/agent_handoff.gleam)
 calls [`preparation.prepare`](compaction.md#request-preparation) with the agent
 in the model's place:
 
@@ -485,12 +552,12 @@ opening rows, so a fold happens at a turn's start and never inside one:
 A strategy can refuse a fold after it spent the agent's summary prompts, as
 `rolling` does under a window barely larger than the instructions. A failed fold
 is therefore not tried again until the conversation has grown
-([`backoff`](../apps/albedo/src/albedo/acp_client/backoff.gleam)): by an eighth
-of the tokens it held when the fold failed, at least 1,024, and by twice as much
-after each further failure, up to as much again as it held. The measure is the
-one the strategy's trigger reads (`agent_handoff.weight`). The keeper holds the
-record, so it lasts until the conversation is retired or the session unloads.
-`/compact` always tries.
+([`backoff`](../apps/albedo/src/albedo/agent/acp_client/backoff.gleam)): by an
+eighth of the tokens it held when the fold failed, at least 1,024, and by twice
+as much after each further failure, up to as much again as it held. The measure
+is the one the strategy's trigger reads (`agent_handoff.weight`). The keeper
+holds the record, so it lasts until the conversation is retired or the session
+unloads. `/compact` always tries.
 
 A summary prompt the agent refuses, or answers only with its own executor error,
 is asked once more (`agent_handoff.summarize`). A stop, a dead agent or a silent
@@ -524,7 +591,7 @@ fold's summary is.
 
 ## Requests outside a turn
 
-[`session_provider.route`](../apps/albedo/src/albedo/session/session_provider.gleam)
+[`session_provider.route`](../apps/albedo/src/albedo/session/history/session_provider.gleam)
 answers where a session's own model requests go. For an agent profile that is
 the profile `agent.fallback` names, with the fallback's own model, protocol and
 saved effort. Titles and side questions use the route, record their requests
@@ -559,6 +626,16 @@ and settings as for a model's session:
   call is an ordinary cell. A python call the agent announced and then failed
   itself never reached albedo, so it is stored the same way, as a failed
   `call_mcp_tool` row with the agent's words.
+
+  The bridge stores a python call, so the agent's own report of that call must
+  not be stored again. `driver.ours` knows it by `agy`'s `rawInput.ServerName`,
+  or by a name or title that names albedo's server and `python` and nothing else
+  (`wire.names_tool`): `mcp__albedo_python` (`omp`), `mcp_albedo.python`,
+  `python (albedo MCP Server)`. A later update of a call often carries only its
+  id, so the ids are kept for the turn (`State.served`). A shell command that
+  runs the tool with arguments, as `omp` with its own tools on writes one, names
+  more than the tool and is the agent's own call.
+
 - **Usage.** The footer and the context inspector show the tokens the agent
   reported and no cost.
 
@@ -577,6 +654,12 @@ process and resumes the saved conversation.
 - It does not read history a `/shake` rewrote. The agent keeps what it was sent.
 - Permission requests are answered with the `allow_once` option
   (`driver.allow_once`).
+
+A stopped turn sends `session/cancel` and waits two seconds for the prompt's
+answer (`driver.stop`). A turn that ends while a python call is being served, as
+one stopped while its cell ran, does the same before it fails (`driver.serve`):
+the agent otherwise waits for the call's result, is told that no turn is
+running, and works on.
 
 ## Check it live
 

@@ -18,6 +18,9 @@
   import ArtifactsButton from '../ArtifactsButton.svelte';
   import SkillsButton from '../SkillsButton.svelte';
   import JobsButton from '../JobsButton.svelte';
+  import ExportButton from '../sessions/export/ExportButton.svelte';
+  import { sessionExports } from '../sessions/export/exports.svelte';
+  import { serviceEnabled } from '../runtime/services.svelte';
   import EditorServersButton from '../EditorServersButton.svelte';
   import { sessions } from '../sessions/sessions.svelte';
   import BrowsersButton from '../BrowsersButton.svelte';
@@ -132,11 +135,7 @@
         {rootId}
         busy={working}
         up={under}
-        onopen={(agent) => (
-          sessions.adopt(agent),
-          board?.openSession(agent.id, id)
-        )}
-        ontree={() => board?.openAgents(rootId, id)}
+        onopen={() => board?.openAgents(data.sessionId, id)}
       />
     </span>
   {/if}
@@ -167,6 +166,11 @@
         up={under}
         onopen={(job) => board?.openTerminal(data.sessionId, job, id)}
       />
+    </span>
+  {/if}
+  {#if under === prefs.compactBars && sessionExports.of(data.sessionId)}
+    <span class="chip-slot nodrag">
+      <ExportButton sessionId={data.sessionId} />
     </span>
   {/if}
 {/snippet}
@@ -212,6 +216,15 @@
   <button class="item" role="menuitem" onclick={() => copyText(data.sessionId)}>
     <Icon name="copy" />copy session id
   </button>
+  {#if serviceEnabled('export')}
+    <button
+      class="item"
+      role="menuitem"
+      onclick={() => sessionExports.open(data.sessionId)}
+    >
+      <Icon name="file-archive" />export this session
+    </button>
+  {/if}
 {/snippet}
 {#snippet below()}{@render chips(
     true,

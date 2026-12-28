@@ -28,9 +28,18 @@ const external_agent =
   "this profile runs turns through an external agent, which takes no model request from albedo"
 
 /// The efforts a session on an agent profile may ask for. An agent takes one
-/// as the value of its `thought_level` option, by `types.effort_name`. These
-/// are the levels `agy acp` offers.
-const thought_levels = [types.Low, types.Medium, types.High, types.XHigh]
+/// as the value of its thought level option, by `types.effort_name`, and
+/// `none` as that option's `off`. Each agent offers some of them: `agy` low
+/// to xhigh, `omp` none, low, high and max, by model.
+const thought_levels = [
+  types.NoReasoning,
+  types.Minimal,
+  types.Low,
+  types.Medium,
+  types.High,
+  types.XHigh,
+  types.Max,
+]
 
 pub fn extension() -> extension.Extension {
   extension.Extension(
@@ -39,10 +48,9 @@ pub fn extension() -> extension.Extension {
     [],
     [
       extension.ModelsPlugin(extension.ModelCatalog(lookup, list_models, None)),
-      extension.ModelProviderPlugin(extension.ModelProvider(
+      extension.ModelProviderPlugin(extension.chat_provider(
         provider_name,
         resolve,
-        None,
       )),
       extension.ProfileModelPlugin(
         extension.ProfileModel(
@@ -170,6 +178,7 @@ fn resolve(
       model_info: None,
       count: None,
       files: None,
+      keeps_threads: False,
     )),
   )
 }

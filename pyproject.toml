@@ -185,6 +185,8 @@ max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
 "python/**" = ["ASYNC109"]
+# Vendored: redaction_test.py pins its syntax tree to the model's revision.
+"python/runtime/services/albedo_redaction/trace_rules.py" = ["ALL"]
 "test/**" = [
   "ANN401",
   "ARG001",
@@ -334,7 +336,12 @@ paths = [
   "scripts/api-reference.py",
   "cli/test/e2e/login_service_stub.py",
 ]
-exclude = ["python/.venv", "extensions/*/build"]
+exclude = [
+  "python/.venv",
+  "extensions/*/build",
+  # Vendored: redaction_test.py pins its syntax tree to the model's revision.
+  "python/runtime/services/albedo_redaction/trace_rules.py",
+]
 max-complexity-allowed = 15
 failed = true
 
@@ -387,7 +394,7 @@ type = "layers"
 containers = ["albedo_plugins"]
 layers = [
   "colab | view | discord",
-  "remote | files | direnv | nix | mbx",
+  "remote | files | direnv | nix | mbx | rex",
   "run | questions",
   "run_shell | run_shims",
 ]
@@ -447,6 +454,7 @@ source_modules = [
 ]
 forbidden_modules = [
   "albedo_plugins.colab",
+  "albedo_plugins.colab_models",
   "albedo_plugins.cua",
   "albedo_plugins.cua_context",
   "albedo_plugins.cua_spaces",
@@ -460,6 +468,7 @@ forbidden_modules = [
   "albedo_plugins.nix",
   "albedo_plugins.questions",
   "albedo_plugins.remote",
+  "albedo_plugins.rex",
   "albedo_plugins.run",
   "albedo_plugins.run_shell",
   "albedo_plugins.run_shims",
@@ -480,6 +489,7 @@ forbidden_modules = [
   "albedo_plugins.browser",
   "albedo_plugins.checklist",
   "albedo_plugins.colab",
+  "albedo_plugins.colab_models",
   "albedo_plugins.commands",
   "albedo_plugins.direnv",
   "albedo_plugins.discord",
@@ -501,6 +511,7 @@ forbidden_modules = [
   "albedo_plugins.prompts",
   "albedo_plugins.questions",
   "albedo_plugins.remote",
+  "albedo_plugins.rex",
   "albedo_plugins.run",
   "albedo_plugins.run_shell",
   "albedo_plugins.run_shims",
@@ -527,6 +538,7 @@ forbidden_modules = [
   "albedo_plugins.browser",
   "albedo_plugins.checklist",
   "albedo_plugins.colab",
+  "albedo_plugins.colab_models",
   "albedo_plugins.commands",
   "albedo_plugins.cua",
   "albedo_plugins.cua_context",
@@ -548,6 +560,7 @@ forbidden_modules = [
   "albedo_plugins.prompts",
   "albedo_plugins.questions",
   "albedo_plugins.remote",
+  "albedo_plugins.rex",
   "albedo_plugins.run",
   "albedo_plugins.run_shell",
   "albedo_plugins.run_shims",
@@ -565,6 +578,7 @@ name = "Composed plugins do not import unrelated plugins"
 type = "forbidden"
 source_modules = [
   "albedo_plugins.colab",
+  "albedo_plugins.colab_models",
   "albedo_plugins.direnv",
   "albedo_plugins.discord",
   "albedo_plugins.files",
@@ -572,6 +586,7 @@ source_modules = [
   "albedo_plugins.nix",
   "albedo_plugins.questions",
   "albedo_plugins.remote",
+  "albedo_plugins.rex",
   "albedo_plugins.run",
   "albedo_plugins.run_shell",
   "albedo_plugins.run_shims",

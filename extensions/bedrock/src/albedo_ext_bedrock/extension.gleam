@@ -44,11 +44,12 @@ pub fn extension() -> extension.Extension {
         fn(_, _, _) { extension.Unlisted },
         None,
       )),
-      extension.ModelProviderPlugin(extension.ModelProvider(
-        "amazon-bedrock",
-        resolve,
-        Some(fast_mode),
-      )),
+      extension.ModelProviderPlugin(
+        extension.ModelProvider(
+          ..extension.chat_provider("amazon-bedrock", resolve),
+          fast_mode: Some(fast_mode),
+        ),
+      ),
       extension.ProfileModelPlugin(profile_model()),
     ],
     extension.no_initialise,
@@ -102,11 +103,12 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
   use _ <- option.then(wire.target(url) |> option.from_result)
   use model <- option.then(profiles.catalogued_id(settings.home(), id))
   use found <- option.map(models.lookup_provider("amazon-bedrock", model))
-  extension.ModelInfo(
-    ..found,
+  extension.served_model(
+    found,
     model: id,
     provider: "bedrock",
-    endpoint: Some(url),
+    endpoint: url,
+    environment: found.environment,
   )
 }
 
@@ -181,7 +183,7 @@ fn resolve(
             types.max_clip_bytes,
             types.full_fidelity,
           )
-        _ -> types.anthropic_images
+        _ -> types.ImageLimits(..types.anthropic_images, max_images: Some(100))
       },
       extension.NoCeiling,
       None,
@@ -199,6 +201,7 @@ fn resolve(
         )
       }),
       files: None,
+      keeps_threads: False,
     ))
   })
 }

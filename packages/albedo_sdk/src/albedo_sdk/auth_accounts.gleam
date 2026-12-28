@@ -216,7 +216,9 @@ pub fn rename_account(
     "Unknown provider account.",
   ))
   use <- ensure(
-    list.all(selected, fn(account) { field(account, "source") == dyn("saved") }),
+    list.all(selected, fn(account) {
+      credential_store.field(account, "source") == dyn("saved")
+    }),
     #(409, "account_external", "Environment accounts cannot be changed."),
   )
   let size = string.code_unit_size(label)
@@ -231,7 +233,7 @@ pub fn rename_account(
     list.fold(dict.keys(stored), stored, fn(saved, store) {
       credential_store.values(saved, store)
       |> list.map(fn(value) {
-        case field(value, "_albedo_account_id") == dyn(id) {
+        case credential_store.field(value, "_albedo_account_id") == dyn(id) {
           True -> dict.insert(value, "label", dyn(label))
           False -> value
         }
@@ -241,7 +243,7 @@ pub fn rename_account(
   commit_creds(home, creds, updated)
   use projected_after <- result.try(account_projection(home, logins, keys))
   case list.filter(projected_after, has_id(_, id)) {
-    [public, ..] -> Ok(encode(dyn(public)))
+    [public, ..] -> Ok(albedo_json.encode(dyn(public)))
     [] -> Error(storage_unavailable)
   }
 }
@@ -270,7 +272,7 @@ pub fn clear_limit(
     list.fold(dict.keys(stored), stored, fn(saved, store) {
       credential_store.values(saved, store)
       |> list.map(fn(value) {
-        case field(value, "_albedo_account_id") == dyn(id) {
+        case credential_store.field(value, "_albedo_account_id") == dyn(id) {
           True -> account_pools.without_limits(value)
           False -> value
         }
@@ -282,14 +284,16 @@ pub fn clear_limit(
     False -> commit_creds(home, creds, updated)
   }
   list.each(selected, fn(account) {
-    case decode.run(field(account, "provider"), decode.string) {
+    case
+      decode.run(credential_store.field(account, "provider"), decode.string)
+    {
       Ok(provider) -> account_pools.forget_note(provider, id)
       Error(_) -> Nil
     }
   })
   use projected_after <- result.try(account_projection(home, logins, keys))
   case list.filter(projected_after, has_id(_, id)) {
-    [public, ..] -> Ok(encode(dyn(public)))
+    [public, ..] -> Ok(albedo_json.encode(dyn(public)))
     [] -> Error(storage_unavailable)
   }
 }
@@ -366,7 +370,9 @@ pub fn put_key(
     dict.keys(saved)
     |> list.flat_map(fn(store) {
       credential_store.values(saved, store)
-      |> list.filter(fn(value) { field(value, "_albedo_account_id") == dyn(id) })
+      |> list.filter(fn(value) {
+        credential_store.field(value, "_albedo_account_id") == dyn(id)
+      })
       |> list.map(fn(value) { #(store, value) })
     })
   let conflict = #(409, "conflict", "Account identity has different content.")
@@ -390,10 +396,11 @@ pub fn put_key(
       provider,
       settings_store.object("accounts", settings_store.read(home, "creds.json")),
       entries,
+      [],
     )
     |> list.filter(has_id(_, id))
   {
-    [public, ..] -> Ok(#(created, encode(dyn(public))))
+    [public, ..] -> Ok(#(created, albedo_json.encode(dyn(public))))
     [] -> Error(storage_unavailable)
   }
 }
@@ -410,9 +417,9 @@ fn insert_new_key(
   let existing =
     credential_store.values(saved, provider)
     |> list.filter(fn(value) {
-      field(value, "type") == dyn("key")
-      && field(value, "apiKey") == dyn(key)
-      && field(value, "endpoint") == dyn(endpoint)
+      credential_store.field(value, "type") == dyn("key")
+      && credential_store.field(value, "apiKey") == dyn(key)
+      && credential_store.field(value, "endpoint") == dyn(endpoint)
     })
   case existing {
     [previous, ..] ->
@@ -495,7 +502,7 @@ pub fn auth_snapshot(
       ])
     })
   use accounts <- result.map(account_projection(home, logins, keys))
-  encode(
+  albedo_json.encode(
     object([
       #("providers", dyn(providers)),
       #("accounts", dyn(accounts)),
@@ -546,7 +553,7 @@ pub fn account_overview(
     Ok(
       list.map(projected, fn(account) {
         let credential =
-          dict.get(credentials, field(account, "id"))
+          dict.get(credentials, credential_store.field(account, "id"))
           |> result.unwrap(dict.new())
         dyn(overview(account, credential))
       })
@@ -632,7 +639,7 @@ fn saved_projection(
     list.fold(logins, saved, fn(accounts, login) {
       credential_store.values(accounts, login.store)
       |> list.map(fn(value) {
-        case field(value, "type") == dyn("key") {
+        case credential_store.field(value, "type") == dyn("key") {
           True -> value
           False -> {
             let described = login.account(dyn(value))
@@ -672,7 +679,7 @@ fn saved_projection(
     })
   let key_accounts =
     list.flat_map(key_accounts.providers(), fn(store) {
-      key_projection(store, updated, entries)
+      key_projection(store, updated, entries, logins)
     })
   Ok(#(list.append(oauth_accounts, key_accounts), entries))
 }
@@ -703,7 +710,10 @@ fn env_key_projection(
   |> list.flat_map(fn(pair) {
     let #(provider, endpoint) = pair
     key_accounts.environment_values(home, provider, endpoint, keys)
-    |> list.filter_map(key_descriptor(provider, _, entries))
+    |> list.filter_map(fn(value) {
+      let source = dict.get(value, "source") |> result.unwrap(dyn("saved"))
+      key_descriptor(provider, source, credential_store.null(), value, entries)
+    })
   })
   |> usort
 }
@@ -721,8 +731,28 @@ fn reported(value: option.Option(String), limit: Int) -> Dynamic {
   }
 }
 
+fn expires_at(reported: option.Option(String)) -> Dynamic {
+  case option.map(reported, albedo_clock.parse_rfc3339) {
+    Some(Ok(at)) if at > 0 -> dyn(albedo_clock.format_rfc3339(at))
+    _ -> credential_store.null()
+  }
+}
+
+fn key_expiry(
+  logins: List(Login),
+  store: String,
+  credential: Object,
+) -> Dynamic {
+  case list.find(logins, fn(login) { login.store == store }) {
+    Ok(login) -> expires_at(login.account(dyn(credential)).expires_at)
+    Error(_) -> credential_store.null()
+  }
+}
+
 fn limited_until(credential: Object) -> Dynamic {
-  case decode.run(field(credential, "limitedUntil"), decode.int) {
+  case
+    decode.run(credential_store.field(credential, "limitedUntil"), decode.int)
+  {
     Ok(until) if until > 0 -> dyn(albedo_clock.format_rfc3339(until))
     _ -> credential_store.null()
   }
@@ -748,7 +778,10 @@ fn profile_entries(
 }
 
 fn rotation_ids(profile: Object) -> List(Dynamic) {
-  decode.run(field(profile, "accountIds"), decode.list(decode.dynamic))
+  decode.run(
+    credential_store.field(profile, "accountIds"),
+    decode.list(decode.dynamic),
+  )
   |> result.unwrap([])
 }
 
@@ -757,7 +790,9 @@ fn selected_profiles(
   id: Dynamic,
 ) -> List(String) {
   entries
-  |> list.filter(fn(entry) { field(entry.1, "accountId") == id })
+  |> list.filter(fn(entry) {
+    credential_store.field(entry.1, "accountId") == id
+  })
   |> list.map(fn(entry) { entry.0 })
   |> list.sort(string.compare)
 }
@@ -776,18 +811,23 @@ fn key_projection(
   store: String,
   saved: Object,
   entries: List(#(String, Object)),
+  logins: List(Login),
 ) -> List(Object) {
   credential_store.values(saved, store)
-  |> list.filter(fn(credential) { field(credential, "type") == dyn("key") })
-  |> list.filter_map(key_descriptor(store, _, entries))
+  |> list.filter(fn(credential) {
+    credential_store.field(credential, "type") == dyn("key")
+  })
+  |> list.filter_map(fn(credential) {
+    let expiry = key_expiry(logins, store, credential)
+    key_descriptor(store, dyn("saved"), expiry, credential, entries)
+  })
 }
 
-/// The public descriptor of a key account. A hand-edited creds.json can hold
-/// a malformed key account. One without an ID, or without a label and a key
-/// that bytes can be read from, is an error, so the listing skips it rather
-/// than fail for every account.
+/// a key with source `cli` is listed as a `model` account, the rest as `key`.
 fn key_descriptor(
   store: String,
+  source: Dynamic,
+  expires: Dynamic,
   credential: Object,
   entries: List(#(String, Object)),
 ) -> Result(Object, Nil) {
@@ -795,12 +835,12 @@ fn key_descriptor(
   use label <- result.try(case dict.get(credential, "label") {
     Ok(label) -> Ok(label)
     Error(_) ->
-      field(credential, "apiKey")
+      credential_store.field(credential, "apiKey")
       |> decode.run(key_bytes())
       |> result.map(fn(key) { dyn(rotation.key_bytes_label(key)) })
       |> result.replace_error(Nil)
   })
-  let endpoint = field(credential, "endpoint")
+  let endpoint = credential_store.field(credential, "endpoint")
   let null = credential_store.null()
   Ok(
     dict.from_list([
@@ -811,10 +851,14 @@ fn key_descriptor(
         True -> dyn("")
         False -> host(endpoint)
       }),
-      #("kind", dyn("key")),
-      #("source", dict.get(credential, "source") |> result.unwrap(dyn("saved"))),
+      #("kind", case credential_store.text(credential, "source") {
+        Ok("cli") -> dyn("model")
+        _ -> dyn("key")
+      }),
+      #("source", source),
       #("endpoint", endpoint),
       #("limited_until", limited_until(credential)),
+      #("expires_at", expires),
       #("email", credential_store.null()),
       #("plan", credential_store.null()),
       #("needs_sign_in", dyn(False)),
@@ -895,14 +939,16 @@ pub fn remove_account(
   let updated =
     list.fold(dict.keys(stored), stored, fn(saved, store) {
       credential_store.values(saved, store)
-      |> list.filter(fn(value) { field(value, "_albedo_account_id") != dyn(id) })
+      |> list.filter(fn(value) {
+        credential_store.field(value, "_albedo_account_id") != dyn(id)
+      })
       |> credential_store.put_values(saved, store, _)
     })
   // The services this leaves without an account: the account was in the
   // store, nothing is saved there now, and the environment names no key.
   let environment =
     env_key_projection(home, entries, keys)
-    |> list.map(field(_, "provider"))
+    |> list.map(credential_store.field(_, "provider"))
   let left =
     providers_without_accounts(logins, stored, updated, id, environment)
   let saved_keys = settings_store.object("providers", creds)
@@ -948,7 +994,9 @@ fn forget_rotated_account(
 ) -> Nil {
   list.each(dict.keys(stored), fn(store) {
     credential_store.values(stored, store)
-    |> list.filter(fn(value) { field(value, "_albedo_account_id") == dyn(id) })
+    |> list.filter(fn(value) {
+      credential_store.field(value, "_albedo_account_id") == dyn(id)
+    })
     |> list.each(fn(value) {
       account_pools.forget_account(id)
       case list.find(logins, fn(login) { login.store == store }) {
@@ -969,7 +1017,7 @@ fn providers_without_accounts(
   list.filter(logins, fn(login) {
     login.kind != oauth.Service
     && list.any(credential_store.values(stored, login.store), fn(value) {
-      field(value, "_albedo_account_id") == dyn(id)
+      credential_store.field(value, "_albedo_account_id") == dyn(id)
     })
     && credential_store.values(updated, login.store) == []
     && !list.contains(environment, dyn(login.provider))
@@ -986,7 +1034,7 @@ fn clear_removed_default(
     list.any(entries, fn(entry) { entry.0 == name })
     && !list.any(next_profiles, fn(entry) { entry.0 == name })
   }
-  case decode.run(field(config, "active"), decode.string) {
+  case decode.run(credential_store.field(config, "active"), decode.string) {
     Ok(active) ->
       case removed(active) {
         True -> dict.insert(config, "active", dyn(""))
@@ -999,7 +1047,7 @@ fn clear_removed_default(
 /// Whether a profile names no account and holds no key of its own, so it runs
 /// on whatever account its service has.
 fn selects_nothing(profile: Object) -> Bool {
-  field(profile, "accountId") == credential_store.null()
+  credential_store.field(profile, "accountId") == credential_store.null()
   && rotation_ids(profile) == []
   && !has_inline_key(profile)
 }
@@ -1040,7 +1088,9 @@ pub fn joined(
   let keys = settings_store.object("providers", creds)
   let signed_in_ids =
     credential_store.values(settings_store.object("accounts", creds), store)
-    |> list.filter(fn(value) { field(value, "type") != dyn("key") })
+    |> list.filter(fn(value) {
+      credential_store.field(value, "type") != dyn("key")
+    })
     |> list.filter_map(fn(value) {
       credential_store.text(value, "_albedo_account_id")
     })
@@ -1070,7 +1120,7 @@ pub fn joined(
             ..list.map(entries, fn(entry) { #(entry.0, dyn(entry.1)) })
           ]),
         )
-      case field(config, "active") {
+      case credential_store.field(config, "active") {
         active if active == null -> dict.insert(config, "active", dyn(name))
         active ->
           case decode.run(active, decode.string) {
@@ -1098,7 +1148,7 @@ fn project_oauth_account(
   entries: List(#(String, Object)),
 ) -> Result(Object, Nil) {
   use <- bool.guard(
-    when: field(credential, "type") == dyn("key"),
+    when: credential_store.field(credential, "type") == dyn("key"),
     return: Error(Nil),
   )
   use id <- result.try(dict.get(credential, "_albedo_account_id"))
@@ -1106,14 +1156,19 @@ fn project_oauth_account(
   use meta <- result.try(credential_store.object(meta_raw))
   use meta_label <- result.map(dict.get(meta, "label"))
   let label = dict.get(credential, "label") |> result.unwrap(meta_label)
-  let #(email, plan, refused) = case
+  let #(email, plan, refused, expires) = case
     list.find(logins, fn(login) { login.store == store })
   {
     Ok(login) -> {
       let described = login.account(dyn(credential))
-      #(described.email, described.plan, described.needs_sign_in)
+      #(
+        described.email,
+        described.plan,
+        described.needs_sign_in,
+        described.expires_at,
+      )
     }
-    Error(_) -> #(None, None, False)
+    Error(_) -> #(None, None, False, None)
   }
   meta
   |> dict.insert("id", id)
@@ -1121,6 +1176,7 @@ fn project_oauth_account(
   |> dict.insert("source", dyn("saved"))
   |> dict.insert("endpoint", credential_store.null())
   |> dict.insert("limited_until", limited_until(credential))
+  |> dict.insert("expires_at", expires_at(expires))
   |> dict.insert("email", reported(email, 320))
   |> dict.insert("plan", reported(plan, 64))
   |> dict.insert(
@@ -1141,9 +1197,12 @@ fn join_existing_profile(
 ) -> #(String, Dynamic) {
   let #(name, profile) = entry
   let joins = list.contains(own, entry)
-  let pinned = field(profile, "accountId") != null
+  let pinned = credential_store.field(profile, "accountId") != null
   let listed =
-    decode.run(field(profile, "accountIds"), decode.list(decode.dynamic))
+    decode.run(
+      credential_store.field(profile, "accountIds"),
+      decode.list(decode.dynamic),
+    )
   let next = case joins, pinned, listed {
     False, _, _ | _, True, _ -> profile
     True, False, Ok([_, ..] as ids) ->
@@ -1155,7 +1214,11 @@ fn join_existing_profile(
     True, False, _ ->
       case dict.has_key(keys, name) || has_inline_key(profile) {
         True -> profile
-        False -> dict.insert(profile, "accountIds", dyn(signed_in_ids))
+        False ->
+          case signed_in_ids {
+            [] -> profile
+            ids -> dict.insert(profile, "accountIds", dyn(ids))
+          }
       }
   }
   #(name, dyn(next))
@@ -1184,11 +1247,16 @@ fn free_name(base: String, entries: List(#(String, Object)), n: Int) -> String {
 /// automatic selection, and it leaves the rotation list, which becomes null
 /// when it empties.
 fn without_account(profile: Object, id: Dynamic) -> Object {
-  let profile = case field(profile, "accountId") == id {
+  let profile = case credential_store.field(profile, "accountId") == id {
     True -> dict.delete(profile, "accountId")
     False -> profile
   }
-  case decode.run(field(profile, "accountIds"), decode.list(decode.dynamic)) {
+  case
+    decode.run(
+      credential_store.field(profile, "accountIds"),
+      decode.list(decode.dynamic),
+    )
+  {
     Ok(ids) ->
       case list.filter(ids, fn(value) { value != id }) {
         [] -> dict.delete(profile, "accountIds")
@@ -1235,12 +1303,7 @@ fn commit_creds(home: String, creds: Object, accounts: Object) -> Nil {
 }
 
 fn has_id(account: Object, id: String) -> Bool {
-  field(account, "id") == dyn(id)
-}
-
-/// The field, JSON `null` when absent.
-fn field(value: Object, name: String) -> Dynamic {
-  credential_store.field(value, name)
+  credential_store.field(account, "id") == dyn(id)
 }
 
 fn object(fields: List(#(String, Dynamic))) -> Dynamic {
@@ -1253,10 +1316,6 @@ fn empty() -> Dict(String, Dynamic) {
 
 fn token() -> String {
   digest.hex(crypto.strong_random_bytes(16))
-}
-
-fn encode(value: Dynamic) -> String {
-  albedo_json.encode(value)
 }
 
 fn dyn(value: a) -> Dynamic {

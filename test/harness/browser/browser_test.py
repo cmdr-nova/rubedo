@@ -29,6 +29,7 @@ import hypothesis_profiles
 import subproc
 import wait
 from albedo_plugins.browser import (
+    launch,
     one,
     paths,
     pixels,
@@ -584,13 +585,16 @@ def test_spawn_launches_the_documented_executable(
             home_shell=home_shell,
             chromium=chromium,
         )
-        with mock.patch.dict(os.environ, env):
+        # A browser installed on this machine is not one of the fakes.
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch.object(launch, "_platform_chrome_candidates", return_value=[]),
+        ):
             try:
                 found = _executable(requested.get("argument"), headless=headless)
             except LaunchError as error:
                 assert error.details["reason"] == "executable_not_found"
-                if sys.platform != "darwin" or explicit:
-                    assert expected is None
+                assert expected is None
             else:
                 assert Path(found) == expected
 
@@ -619,6 +623,17 @@ def test_macos_launches_stay_out_of_the_login_keychain() -> None:
     # resolve a default keychain for its own process.
     command = _command("/opt/chrome", PROFILE, headless=False, sandbox=True, args=[])
     assert ("--use-mock-keychain" in command) == (sys.platform == "darwin")
+
+
+def test_linux_launches_stay_out_of_the_desktop_keyring() -> None:
+    # A locked keyring asks for its password on the desktop, where nobody may
+    # be, and Chrome loads no page until it is answered. A caller's own choice
+    # comes later in the argv, and Chrome takes the last.
+    own = "--password-store=gnome-libsecret"
+    command = _command("/opt/chrome", PROFILE, headless=True, sandbox=True, args=[own])
+    stores = [arg for arg in command if arg.startswith("--password-store")]
+    basic = ["--password-store=basic"] if sys.platform == "linux" else []
+    assert stores == [*basic, own]
 
 
 # Default screenshots live under the albedo home and are not kept forever.

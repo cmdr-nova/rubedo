@@ -40,6 +40,7 @@ import albedo_link
 import albedo_memory
 import albedo_notices
 import albedo_proc
+import albedo_protocol
 import albedo_quiescence
 import albedo_shell
 import albedo_spill
@@ -55,6 +56,7 @@ from albedo_cell_compile import (
     first_line,
     remember_source,
 )
+from albedo_cell_memory import fault_description
 from albedo_cell_tools import Cells, CellsRuntime, Output, Stream, parallel, show
 from albedo_protocol import parse_incoming
 lazy import albedo_cell_invoke
@@ -72,11 +74,11 @@ LOOP = asyncio.new_event_loop()
 asyncio.set_event_loop(LOOP)
 
 albedo_proc.reap_stopped_safely(LOOP)
-QUEUE: asyncio.Queue[albedo_api.Execute | albedo_api.State] = asyncio.Queue()
-PENDING: dict[str, asyncio.Future[albedo_api.HostReply]] = {}
+QUEUE: asyncio.Queue[albedo_protocol.Execute | albedo_protocol.State] = asyncio.Queue()
+PENDING: dict[str, asyncio.Future[albedo_protocol.HostReply]] = {}
 # Host calls a synchronous API waits for; the reader thread hands their reply
 # over directly, since the loop it would go through is the one waiting.
-WAITING: dict[str, tuple[threading.Event, list[albedo_api.HostReply]]] = {}
+WAITING: dict[str, tuple[threading.Event, list[albedo_protocol.HostReply]]] = {}
 HOST_NOW_TIMEOUT = 30.0
 HOST_SLOTS = asyncio.Semaphore(32)
 BACKGROUND_SECONDS = max(
@@ -88,8 +90,7 @@ CELL_INTERRUPTIONS: dict[str, str] = {}
 CELL_STARTS: dict[
     str, tuple[int, float]
 ] = {}  # (footprint, monotonic) as each running cell began
-BACKGROUNDED: dict[str, dict[str, object]] = {}
-BACKGROUNDED_LOCK = threading.Lock()
+BACKGROUNDED = albedo_cell_jobs.Backgrounded(LIMITS)
 BACKGROUND_RESULTS: dict[str, dict[str, object]] = {}
 # Running cells by id, each with how to claim it after a daemon restart: its
 # done frame, after backgrounding it if it still runs (`claim_reply`).
@@ -144,7 +145,6 @@ class _State:
     native_fd: int = -1
     death_fd: int | None = None
     shutting_down: bool = False
-    recheck: asyncio.TimerHandle | None = None
 
 
 STATE = _State()
@@ -197,8 +197,7 @@ def _spawn_task(coro: Coroutine[object, object, None]) -> asyncio.Task[None]:
 def forget_output(id: str) -> None:
     ARCHIVES.pop(id, None)
     READ_WATCHERS.pop(id, None)
-    with BACKGROUNDED_LOCK:
-        BACKGROUNDED.pop(id, None)
+    BACKGROUNDED.forget(id)
 
 
 def send(value: dict[str, object]) -> None:
@@ -208,14 +207,6 @@ def send(value: dict[str, object]) -> None:
         _link().send(value)
 
 
-def _send_invoked(body: dict[str, object]) -> None:
-    send({"type": "invoked", **body})
-
-
-def _send_mirror(handle: str, state: dict[str, object]) -> None:
-    send({"type": "mirror", "handle": handle, **state})
-
-
 @functools.cache
 def _invoker() -> albedo_cell_invoke.OwnerInvoker:
     """Only kernels handling remote owner requests need a live reference table."""
@@ -223,8 +214,10 @@ def _invoker() -> albedo_cell_invoke.OwnerInvoker:
         namespace=NAMESPACE,
         handles=HANDLES,
         spawn=_spawn_task,
-        send_invoked=_send_invoked,
-        send_mirror=_send_mirror,
+        send_invoked=lambda body: send({"type": "invoked", **body}),
+        send_mirror=lambda handle, state: send(
+            {"type": "mirror", "handle": handle, **state}
+        ),
     )
 
 
@@ -344,7 +337,7 @@ def receive(frame: object) -> None:
         _ = LOOP.call_soon_threadsafe(deliver, message)
 
 
-def answer_claim(message: albedo_api.CellClaim) -> None:
+def answer_claim(message: albedo_protocol.CellClaim) -> None:
     reply = claim_reply(message)
     done = reply.get("done")
     if isinstance(done, dict):
@@ -352,7 +345,7 @@ def answer_claim(message: albedo_api.CellClaim) -> None:
     send(reply)
 
 
-def claim_reply(message: albedo_api.CellClaim) -> dict[str, object]:
+def claim_reply(message: albedo_protocol.CellClaim) -> dict[str, object]:
     """A restarted daemon's question about a cell whose call it lost: its
     result, or a backgrounded one that wakes the session when it ends."""
     reply: dict[str, object] = {"type": "cell_claim", "id": message["id"], "ok": True}
@@ -405,23 +398,28 @@ def attached() -> None:
     LOOP.call_soon_threadsafe(start)
 
 
+def _identity() -> dict[str, object]:
+    """Our pid, and our process group if we lead it: a group we do not lead
+    is never the supervisor's target."""
+    pid, pgid = os.getpid(), os.getpgid(0)
+    leader = albedo_proc.leader_token(pid)
+    return {"pid": pid, "pgid": pgid if pgid == pid else None, "leader": leader}
+
+
 def hello() -> dict[str, object]:
     """What a detached kernel tells each attach about itself."""
-    pgid = os.getpgid(0)
     return {
-        "pid": os.getpid(),
-        "pgid": pgid if pgid == os.getpid() else None,
-        "leader": albedo_proc.leader_token(os.getpid()),
+        **_identity(),
         "hook_scope": True,
         "ready": READY.is_set(),
         "cells": len(CELL_TASKS),
-        "background_cells": live_background_cells(),
+        "background_cells": BACKGROUNDED.live(),
         "quiescent": STATE.last_work[1] if STATE.last_work is not None else False,
         "bloated": STATE.last_work[2] if STATE.last_work is not None else False,
     }
 
 
-def _deliver_queued(message: albedo_api.Incoming) -> None:
+def _deliver_queued(message: albedo_protocol.Incoming) -> None:
     if message["type"] == "snapshot":
         if bool(CELL_TASKS) or not QUEUE.empty():
             # A namespace mid-cell is no state to carry: the owner tries again later.
@@ -454,13 +452,13 @@ def _deliver_introspect(message_id: str) -> None:
     )
 
 
-def _deliver_reply(message: albedo_api.Reply) -> None:
+def _deliver_reply(message: albedo_protocol.Reply) -> None:
     future = PENDING.pop(message["id"], None)
     if future is not None and not future.done():
         future.set_result(message["value"])
 
 
-def deliver(message: albedo_api.Incoming) -> None:
+def deliver(message: albedo_protocol.Incoming) -> None:
     if message["type"] not in UNCHANGING:
         STATE.changes += 1
     if message["type"] == "interrupt":
@@ -483,7 +481,7 @@ def deliver(message: albedo_api.Incoming) -> None:
         _deliver_queued(message)
 
 
-def interrupt_queued(message: albedo_api.Interrupt) -> None:
+def interrupt_queued(message: albedo_protocol.Interrupt) -> None:
     """An interrupt the reader thread found no running cell for. Here on the
     loop, the cell it names is still queued, or has started since and waits
     at an await, where cancelling reaches it."""
@@ -528,7 +526,7 @@ async def host(method: str, args: dict[str, object]) -> object:
 
 async def _host(method: str, args: dict[str, object]) -> object:
     key = secrets.token_hex(16)
-    future: asyncio.Future[albedo_api.HostReply] = LOOP.create_future()
+    future: asyncio.Future[albedo_protocol.HostReply] = LOOP.create_future()
     PENDING[key] = future
     try:
         # Arguments the daemon could not read raise ValueError here.
@@ -549,7 +547,7 @@ def host_now(method: str, args: dict[str, object]) -> object:
         return {}
     key = secrets.token_hex(16)
     arrived = threading.Event()
-    answers: list[albedo_api.HostReply] = []
+    answers: list[albedo_protocol.HostReply] = []
     WAITING[key] = (arrived, answers)
     try:
         send({"type": "call", "id": key, "method": method, "args": args})
@@ -669,8 +667,9 @@ def display(
 
 async def end_turn(reason: str = "", *, force: bool = False) -> None:  # noqa: ARG001  # kept for compatibility; not sent anywhere
     """End this turn without user-facing output. Refuses if the current cell
-    has stdout/stderr output or attached media, unless `force=True`.
-    `reason` is not sent anywhere."""
+    has stdout/stderr output or attached media, unless `force=True`. The turn
+    goes on when another cell of the same step printed, attached media or
+    failed, so that result is read first. `reason` is not sent anywhere."""
     await albedo_cell_tools.end_turn_call(
         host=host,
         drain_final=lambda: drain(final=True),
@@ -684,6 +683,9 @@ async def no_reply(reason: str = "", *, force: bool = False) -> None:
     await end_turn(reason, force=force)
 
 
+# Named module functions, not partials: bindings hold them, so a saved alias
+# such as `read = output.read` pickles them by name and restores against the
+# live tables.
 def retained(id: str) -> Capture:
     return albedo_cell_tools.retained(ARCHIVES, id)
 
@@ -705,10 +707,6 @@ def drain(*, final: bool = False) -> bool:
         native=STATE.native,
         final=final,
     )
-
-
-def native_output(fd: int) -> None:
-    albedo_cell_tools.native_output(fd, drain)
 
 
 def signal_if_active(capture: Capture) -> None:
@@ -920,6 +918,12 @@ def current_cell() -> str | None:
     return capture.id if capture is not None else None
 
 
+def cell_ended() -> bool:
+    """Whether this task outlived the cell that started it."""
+    cell_id = current_cell()
+    return cell_id is not None and cell_id not in ACTIVE_CAPTURES
+
+
 def background_capture(id: str) -> Capture:
     """A retained channel for a plugin's background work, addressable through
     `output`."""
@@ -952,7 +956,6 @@ def save_kernel(path: str) -> dict[str, object]:
         archives=ARCHIVES,
         state_hooks=STATE_HOOKS,
         backgrounded=BACKGROUNDED,
-        lock=BACKGROUNDED_LOCK,
     )
 
 
@@ -962,7 +965,6 @@ def restore_kernel(saved: object) -> list[str]:
         archives=ARCHIVES,
         state_hooks=STATE_HOOKS,
         backgrounded=BACKGROUNDED,
-        lock=BACKGROUNDED_LOCK,
         remember=remember,
         set_native=_set_native_capture,
     )
@@ -1008,7 +1010,7 @@ MEMORY_GUARD = albedo_cell_memory.MemoryGuard(
 
 
 def state_reply(
-    message: albedo_api.State, state: dict[str, object] | None = None
+    message: albedo_protocol.State, state: dict[str, object] | None = None
 ) -> dict[str, object]:
     if state is None:
         path = message["path"]
@@ -1068,9 +1070,7 @@ def cancel_cell(id: str, *, quiet: bool = False) -> bool:
 
 async def serve_job_stop(job_id: str) -> None:
     """Stop a background job or backgrounded cell on behalf of the port owner."""
-    with BACKGROUNDED_LOCK:
-        known = job_id in BACKGROUNDED
-    if known:
+    if BACKGROUNDED.knows(job_id):
         ok = cancel_cell(job_id, quiet=True)
         err = {} if ok else {"error": "cell already finished"}
         send({"type": "job_stop", "id": job_id, "ok": ok, **err})
@@ -1099,27 +1099,9 @@ async def serve_job_stop(job_id: str) -> None:
     send(answer)
 
 
-def live_background_cells() -> list[dict[str, object]]:
-    return albedo_cell_jobs.live_background_cells(BACKGROUNDED, BACKGROUNDED_LOCK)
-
-
-def record_backgrounded(capture: Capture, code: str, started_at: int) -> None:
-    albedo_cell_jobs.record_backgrounded(
-        BACKGROUNDED,
-        BACKGROUNDED_LOCK,
-        capture,
-        code,
-        started_at=started_at,
-        cell_limit=LIMITS["cell"],
-    )
-
-
 async def serve_job_view(message: dict[str, object]) -> None:
     answer = await albedo_cell_jobs.collect_job_view(
-        message,
-        backgrounded=BACKGROUNDED,
-        lock=BACKGROUNDED_LOCK,
-        job_views=JOB_VIEWS,
+        message, backgrounded=BACKGROUNDED, job_views=JOB_VIEWS
     )
     send({**answer, "type": message["type"], "id": message["id"]})
 
@@ -1179,13 +1161,6 @@ async def announce_cells() -> None:
     )
 
 
-def fault_description(error: BaseException) -> str:
-    try:
-        return repr(error)
-    except BaseException:  # noqa: BLE001 -- user exception __repr__ may fail during finalization
-        return "unprintable finalization error"
-
-
 def _record_cell_error(
     error: BaseException,
     capture: Capture,
@@ -1237,7 +1212,7 @@ def _bookkeep_after_cell(capture: Capture, code: str, *, stuck: bool) -> None:
 
 
 async def execute_cell(
-    message: albedo_api.Execute,
+    message: albedo_protocol.Execute,
     capture: Capture,
     on_started: Callable[[], None] | None = None,
 ) -> dict[str, object]:
@@ -1306,8 +1281,13 @@ def _append_background_notes(
         reread_output(done, capture)
 
 
+def _note_formatting_failed(done: dict[str, object], error: BaseException) -> None:
+    note = "\n[background result formatting failed: " + fault_description(error)
+    done["output"] = str(done.get("output", "")) + (note + "]\n")
+
+
 async def finish_background(
-    message: albedo_api.Execute, task: asyncio.Task[dict[str, object]]
+    message: albedo_protocol.Execute, task: asyncio.Task[dict[str, object]]
 ) -> None:
     _ = await asyncio.wait({task})
     capture = ARCHIVES[message["id"]]
@@ -1315,11 +1295,7 @@ async def finish_background(
     try:
         _append_background_notes(message["id"], done, capture)
     except BaseException as error:  # noqa: BLE001 -- keep background result if note formatting fails
-        done["output"] = str(done.get("output", "")) + (
-            "\n[background result formatting failed: "
-            + fault_description(error)
-            + "]\n"
-        )
+        _note_formatting_failed(done, error)
     # Commit before the wake, so cells.info/read see the terminal outcome.
     journaled = True
     if message.get("durable", False):
@@ -1335,11 +1311,7 @@ async def finish_background(
                 capture.write(warning)
                 reread_output(done, capture)
             except BaseException as error:  # noqa: BLE001 -- keep background result if warning append fails
-                done["output"] = str(done.get("output", "")) + (
-                    "\n[background result formatting failed: "
-                    + fault_description(error)
-                    + "]\n"
-                )
+                _note_formatting_failed(done, error)
             if warning not in str(done["output"]):
                 done["output"] = str(done["output"]) + warning
     else:
@@ -1392,18 +1364,14 @@ def own_resources() -> tuple[set[threading.Thread], set[int]]:
     link = STATE.link
     if isinstance(link, albedo_link.SocketLink):
         threads, descriptors = link.resources()
+    threads |= albedo_quiescence.idle_pool_threads(LOOP)
     # A snapshot stays open while values in it are unread.
     return threads, descriptors | NAMESPACE.descriptors()
 
 
-def recheck_work() -> None:
-    STATE.recheck = None
-    publish_work()
-
-
 def publish_work() -> None:
     quiet = STATE.quiescence is not None and STATE.quiescence.ready()
-    bg_cells = live_background_cells()
+    bg_cells = BACKGROUNDED.live()
     bg_key = tuple(
         (
             str(e["id"]),
@@ -1413,10 +1381,6 @@ def publish_work() -> None:
         for e in bg_cells
     )
     observation = (len(CELL_TASKS), quiet, albedo_memory.bloated(), bg_key)
-    if not quiet and not CELL_TASKS and STATE.recheck is None:
-        # A finishing cell's own task and timer thread are still unwinding;
-        # sample again soon instead of waiting for the periodic refresh.
-        STATE.recheck = LOOP.call_later(0.05, recheck_work)
     if observation != STATE.last_work:
         STATE.last_work = observation
         send(
@@ -1498,83 +1462,79 @@ def retain_cell_result(id: str, done: dict[str, object]) -> None:
         capture.finish()
         capture.clear_images()
         remember(capture)
-    albedo_cell_jobs.mark_backgrounded_exited(
-        BACKGROUNDED,
-        BACKGROUNDED_LOCK,
-        id,
-        done,
-        timed_out=interruption == "deadline",
-    )
+    BACKGROUNDED.exited(id, done, timed_out=interruption == "deadline")
     publish_work()
 
 
-def cell_timers(
-    capture: Capture,
-    code: str,
-    task: asyncio.Task[dict[str, object]],
-    timeout_ms: int,
-) -> tuple[
-    threading.Event,
-    threading.Event,
-    threading.Lock,
-    asyncio.Future[None],
-    albedo_alarms.Alarm,
-    Callable[[], None],
-]:
-    began, started_wall = time.monotonic(), int(time.time() * 1000)
-    detached = threading.Event()
-    settled = threading.Event()
-    response_lock = threading.Lock()
-    released: asyncio.Future[None] = LOOP.create_future()
+class CellTimers:
+    """A running cell's deadline, and its move to the background: past
+    BACKGROUND_SECONDS, or when a daemon that lost its call claims it."""
 
-    def background() -> None:
-        with response_lock:
-            if settled.is_set() or task.done() or detached.is_set():
-                return
-            detached.set()
-            record_backgrounded(capture, code, started_wall)
-            send(background_reply(capture))
+    def __init__(
+        self,
+        capture: Capture,
+        code: str,
+        task: asyncio.Task[dict[str, object]],
+        timeout_ms: int,
+    ) -> None:
+        self.capture, self.code, self.task = capture, code, task
+        self.began, self.started_wall = time.monotonic(), int(time.time() * 1000)
+        self.detached = threading.Event()
+        self.settled = threading.Event()
+        self.lock = threading.Lock()
+        self.released: asyncio.Future[None] = LOOP.create_future()
+        CLAIMS[capture.id] = self.claim
+        # Alarms also fire while synchronous cell code occupies the asyncio loop.
+        self.alarm = albedo_alarms.Alarm(self.background)
+        deadline = albedo_alarms.deadlines.after(
+            timeout_ms / 1000,
+            lambda: receive(
+                {"type": "interrupt", "id": capture.id, "reason": "deadline"}
+            ),
+        )
+        task.add_done_callback(lambda _: deadline.cancel())
+
+    def _detach(self) -> None:
+        self.detached.set()
+        BACKGROUNDED.record(self.capture, self.code, self.started_wall)
+
+    def _release(self) -> None:
         LOOP.call_soon_threadsafe(publish_work)
-        LOOP.call_soon_threadsafe(released.set_result, None)
+        LOOP.call_soon_threadsafe(self.released.set_result, None)
 
-    def claim() -> dict[str, object]:
+    def background(self) -> None:
+        with self.lock:
+            if self.settled.is_set() or self.task.done() or self.detached.is_set():
+                return
+            self._detach()
+            send(background_reply(self.capture))
+        self._release()
+
+    def claim(self) -> dict[str, object]:
         """The cell's done frame for a daemon that lost its call; one still
         running goes on in the background, as if past BACKGROUND_SECONDS."""
-        ran = time.monotonic() - began
-        with response_lock:
-            if detached.is_set():
-                return background_reply(capture, ran)
-            if settled.is_set() or task.done():
-                return cell_outcome(task, capture)
-            detached.set()
-            record_backgrounded(capture, code, started_wall)
-        LOOP.call_soon_threadsafe(publish_work)
-        LOOP.call_soon_threadsafe(released.set_result, None)
-        return background_reply(capture, ran)
+        ran = time.monotonic() - self.began
+        with self.lock:
+            if self.detached.is_set():
+                return background_reply(self.capture, ran)
+            if self.settled.is_set() or self.task.done():
+                return cell_outcome(self.task, self.capture)
+            self._detach()
+        self._release()
+        return background_reply(self.capture, ran)
 
-    CLAIMS[capture.id] = claim
+    def arm(self) -> None:
+        with self.lock:
+            if not self.settled.is_set() and not self.task.done():
+                _ = albedo_alarms.backgrounds.arm(self.alarm, BACKGROUND_SECONDS)
 
-    # Alarms also fire while synchronous cell code occupies the asyncio loop.
-    background_timer = albedo_alarms.Alarm(background)
-    deadline_timer = albedo_alarms.deadlines.after(
-        timeout_ms / 1000,
-        lambda: receive({"type": "interrupt", "id": capture.id, "reason": "deadline"}),
-    )
-    task.add_done_callback(lambda _: deadline_timer.cancel())
-
-    def start_background() -> None:
-        with response_lock:
-            if not settled.is_set() and not task.done():
-                _ = albedo_alarms.backgrounds.arm(background_timer, BACKGROUND_SECONDS)
-
-    return (
-        detached,
-        settled,
-        response_lock,
-        released,
-        background_timer,
-        start_background,
-    )
+    def settle(self) -> bool:
+        """Ends the background timer's race with the result: whether the
+        cell went to the background first."""
+        with self.lock:
+            self.settled.set()
+            self.alarm.cancel()
+            return self.detached.is_set()
 
 
 def _cell_limit_reply(cell_id: str) -> dict[str, object]:
@@ -1606,7 +1566,7 @@ async def _finish_foreground_cell(
     send(done)
 
 
-async def _serve_execute(message: albedo_api.Execute) -> None:
+async def _serve_execute(message: albedo_protocol.Execute) -> None:
     capture = Capture(
         message["id"],
         text_only=message.get("text_only", False),
@@ -1623,34 +1583,22 @@ async def _serve_execute(message: albedo_api.Execute) -> None:
         retain_cell_result(capture.id, done)
         send(done)
         return
-    arm_holder: list[Callable[[], None] | None] = [None]
+    timers: CellTimers | None = None
 
-    def arm_cell(
-        holder: list[Callable[[], None] | None] = arm_holder,
-    ) -> None:
-        if holder[0] is not None:
-            holder[0]()
+    def arm() -> None:
+        if timers is not None:
+            timers.arm()
 
     CELL_INTERRUPTIONS[capture.id] = interrupted or ""
-    task = LOOP.create_task(execute_cell(message, capture, arm_cell))
+    task = LOOP.create_task(execute_cell(message, capture, arm))
     CELL_TASKS[capture.id] = task
     CELL_CAPTURES[capture.id] = capture
     CELL_STARTS[capture.id] = (albedo_memory.footprint() or 0, time.monotonic())
     publish_work()
-    (
-        detached,
-        settled,
-        response_lock,
-        released,
-        background_timer,
-        arm_holder[0],
-    ) = cell_timers(capture, message["code"], task, message.get("timeout_ms", 300_000))
-    _ = await asyncio.wait({task, released}, return_when=asyncio.FIRST_COMPLETED)
-    with response_lock:
-        settled.set()
-        background_timer.cancel()
-        is_background = detached.is_set()
-    if is_background:
+    timeout_ms = message.get("timeout_ms", 300_000)
+    timers = CellTimers(capture, message["code"], task, timeout_ms)
+    _ = await asyncio.wait({task, timers.released}, return_when=asyncio.FIRST_COMPLETED)
+    if timers.settle():
         watch_output(capture.id, lambda id=capture.id: cell_read(id))
         _spawn_task(finish_background(message, task))
     else:
@@ -1802,7 +1750,8 @@ def _configure_runtime() -> None:
         drain_fn=drain,
         current_target=lambda: CELL.get() or STATE.native,
     )
-    threading.Thread(target=native_output, args=(read_fd,), daemon=True).start()
+    native = albedo_cell_tools.native_output
+    threading.Thread(target=native, args=(read_fd, drain), daemon=True).start()
     threading.Thread(target=reader, daemon=True).start()
     if STATE.run_dir is not None:
         threading.Thread(target=watch, daemon=True).start()
@@ -1845,6 +1794,7 @@ def _build_python_api(modules: Sequence[str]) -> albedo_api.PythonApi:
         attach_host_media=attach_host_media,
         on_stop_job=STOP_HANDLERS.append,
         cell=current_cell,
+        cell_ended=cell_ended,
         on_cell_jobs=CELL_JOBS.append,
         on_job_view=JOB_VIEWS.append,
         on_event=lambda name, handler: EVENT_HANDLERS.setdefault(name, []).append(
@@ -1860,10 +1810,6 @@ def _build_python_api(modules: Sequence[str]) -> albedo_api.PythonApi:
     )
 
 
-def _deliver_nested_trace(capture: Capture) -> None:
-    deliver_trace(capture)
-
-
 def _build_cells_binding() -> Cells:
     return Cells(
         CellsRuntime(
@@ -1877,7 +1823,7 @@ def _build_cells_binding() -> Cells:
             reset_capture=CELL.reset,
             remember=remember,
             swap_sink=swap_sink,
-            deliver_trace=_deliver_nested_trace,
+            deliver_trace=deliver_trace,
             result_images=result_images,
             cell_traceback=cell_traceback,
         )
@@ -1896,10 +1842,6 @@ def _build_output_binding() -> Output:
 PRELOADED = build_preloaded({"shutil": globals()["shutil"]})
 
 
-def session_builtins(bindings: dict[str, object]) -> dict[str, object]:
-    return albedo_cell_compile.session_builtins(PRELOADED, bindings)
-
-
 def _finalize_startup() -> None:
     # Set the allocation limit only now: it is measured from the current
     # address space, and plugin imports grow that space after startup.
@@ -1913,22 +1855,14 @@ def _finalize_startup() -> None:
     bindings = {
         name: value for name, value in NAMESPACE.items() if not name.startswith("_")
     }
-    NAMESPACE["__builtins__"] = session_builtins(bindings)
+    NAMESPACE["__builtins__"] = albedo_cell_compile.session_builtins(
+        PRELOADED, bindings
+    )
     NAMESPACE.protect(bindings)
     sys.modules["albedo_cells"] = sys.modules[__name__]
     sys.modules["__main__"] = CellMain("__main__")
     sys.modules["albedo"] = Bindings(bindings)
-    # Declare our own process group; a group we do not lead is never the
-    # supervisor's target.
-    pgid = os.getpgid(0)
-    send(
-        {
-            "type": "ready",
-            "pid": os.getpid(),
-            "pgid": pgid if pgid == os.getpid() else None,
-            "leader": albedo_proc.leader_token(os.getpid()),
-        }
-    )
+    send({"type": "ready", **_identity()})
     READY.set()
 
 

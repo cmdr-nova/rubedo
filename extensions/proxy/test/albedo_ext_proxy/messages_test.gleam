@@ -5,7 +5,9 @@
 //// thinking and the calls the provider settled. The defects: a block left
 //// open or stopped twice, a delta for a closed or unknown block, a call's
 //// arguments lost, doubled or missing what the provider settled at the end,
-//// or the saved turn's token on any call but the first.
+//// or the saved turn's token on any call but the first. A client takes the
+//// size of its conversation from `message_start`, so a start that says 0 when
+//// the provider had already counted the input is a defect too.
 ////
 //// Parsing must list every file id a request names, and turn a request that
 //// names one the caller could not resolve into a refusal.
@@ -14,12 +16,13 @@ import albedo_ext_proxy/chat
 import albedo_ext_proxy/messages
 import albedo_model as types
 import albedo_property
+import albedo_wire/proxy as wire
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import qcheck.{type Generator}
@@ -55,15 +58,14 @@ pub fn a_client_rebuilds_the_settled_turn_from_the_events_test() -> Nil {
   )
   let events = events(calls, steps)
   let turn = settled(calls)
-  let reply = chat.Reply("msg_1", 0, "p/m")
   let #(stream, sent) =
     list.fold(events, #(messages.stream(token), []), fn(acc, event) {
       let #(stream, sent) = acc
-      let #(stream, more) = messages.delta(stream, event)
+      let #(stream, more) = delta(stream, event)
       #(stream, list.append(sent, more))
     })
-  let #(stream, closing) = messages.closing(stream, turn)
-  let sent = [messages.opening(reply), ..list.append(sent, closing)]
+  let #(stream, closing) = messages.closing(stream, client_reply, turn)
+  let sent = list.append(sent, closing)
   assert messages.carries(stream) == { calls != [] }
   let blocks = read(sent)
   let texts = fn(pick) { list.filter_map(blocks, pick) |> string.concat }
@@ -269,19 +271,83 @@ fn fragment() -> Generator(String) {
   qcheck.non_empty_string_from(qcheck.lowercase_ascii_codepoint())
 }
 
+pub fn the_start_says_what_the_upstream_metered_first_test() -> Nil {
+  let metered = types.Usage(226, 1, Some(200), Some(14), None, None, None)
+  // The provider's headers are not its answer yet.
+  let assert #(stream, []) = delta(messages.stream(token), types.Responded(200))
+  let assert #(stream, []) = delta(stream, types.Metered(metered, None))
+  let assert #(stream, [start]) = delta(stream, types.Started("msg_far"))
+  assert start_usage(start) == #(12, 200, 14)
+  let assert #(_, []) = delta(stream, types.Metered(metered, None))
+  Nil
+}
+
+pub fn a_start_waits_no_longer_than_the_upstream_test() -> Nil {
+  use event <- list.each([types.Started("resp_1"), types.TextDelta(0, 0, "hi")])
+  let assert #(_, [start, ..]) = delta(messages.stream(token), event)
+  assert start_usage(start) == #(0, 0, 0)
+}
+
+/// A provider that says nothing until its reply is whole has counted it.
+pub fn a_reply_with_no_events_starts_with_its_own_usage_test() -> Nil {
+  let turn =
+    types.Turn(
+      ..settled([]),
+      usage: Some(types.Usage(7, 2, None, None, None, None, None)),
+    )
+  let assert #(_, [start, ..]) =
+    messages.closing(messages.stream(token), client_reply, turn)
+  assert start_usage(start) == #(7, 0, 0)
+}
+
+pub fn a_failed_stream_still_starts_once_test() -> Nil {
+  let names = fn(stream) {
+    messages.failed(stream, client_reply, "down")
+    |> list.map(wire.get_proxy_message_event_tag)
+  }
+  let fresh = messages.stream(token)
+  assert names(fresh) == ["message_start", "error"]
+  assert names(delta(fresh, types.Started("msg_far")).0) == ["error"]
+}
+
+const client_reply = chat.Reply("msg_1", 0, "p/m")
+
+fn delta(
+  stream: messages.Stream,
+  event: types.Event,
+) -> #(messages.Stream, List(messages.Event)) {
+  messages.delta(stream, client_reply, event)
+}
+
+/// The start's input, cache read and cache write tokens.
+fn start_usage(event: messages.Event) -> #(Int, Int, Int) {
+  assert wire.get_proxy_message_event_tag(event) == "message_start"
+  let tokens = fn(name) {
+    field(
+      json.to_string(wire.encode_proxy_message_event(event)),
+      decode.at(["message", "usage", name], decode.int),
+    )
+  }
+  #(
+    tokens("input_tokens"),
+    tokens("cache_read_input_tokens"),
+    tokens("cache_creation_input_tokens"),
+  )
+}
+
 /// The blocks a client holds after `events`, checking the sequence rules
 /// as it reads.
 fn read(events: List(messages.Event)) -> List(Block) {
   let assert [first, ..] = events
-  assert first.name == "message_start"
+  assert wire.get_proxy_message_event_tag(first) == "message_start"
   let assert Ok(last) = list.last(events)
-  assert last.name == "message_stop"
+  assert wire.get_proxy_message_event_tag(last) == "message_stop"
   let #(blocks, open, ended) =
     list.fold(events, #(dict.new(), [], False), fn(acc, event) {
       let #(blocks, open, ended) = acc
       assert !ended
-      let data = json.to_string(event.data)
-      case event.name {
+      let data = json.to_string(wire.encode_proxy_message_event(event))
+      case wire.get_proxy_message_event_tag(event) {
         "content_block_start" -> {
           let index = field(data, decode.at(["index"], decode.int))
           assert index == dict.size(blocks)
@@ -357,4 +423,43 @@ fn ordered(blocks: Dict(Int, Block)) -> List(Block) {
   dict.to_list(blocks)
   |> list.sort(fn(a, b) { int.compare(a.0, b.0) })
   |> list.map(fn(pair) { pair.1 })
+}
+
+/// The wire schema leaves messages open and has no token ceiling.
+pub fn message_fields_and_token_limits_remain_strict_test() -> Nil {
+  let assert Ok(extra) =
+    json.parse(
+      "{\"model\":\"p\",\"messages\":[{\"role\":\"user\",\"content\":\"ok\",\"name\":\"extra\"}]}",
+      decode.dynamic,
+    )
+  let assert Error(_) = messages.parse(extra)
+  let assert Ok(large) =
+    json.parse(
+      "{\"model\":\"p\",\"messages\":[],\"max_tokens\":9007199254740992}",
+      decode.dynamic,
+    )
+  let assert Error(_) = messages.parse(large)
+  Nil
+}
+
+pub fn tool_choice_and_effort_reach_the_provider_test() -> Nil {
+  let assert Ok(raw) =
+    json.parse(
+      "{
+      \"model\":\"p\",\"messages\":[],
+      \"system\":[{\"type\":\"text\",\"text\":\"a\"},{\"type\":\"text\",\"text\":\"b\"}],
+      \"tools\":[{\"name\":\"ls\",\"input_schema\":{},\"strict\":true}],
+      \"tool_choice\":{\"type\":\"tool\",\"name\":\"ls\",\"disable_parallel_tool_use\":true},
+      \"thinking\":{\"type\":\"adaptive\"},\"output_config\":{\"effort\":\"low\"}
+    }",
+      decode.dynamic,
+    )
+  let assert Ok(parsed) = messages.parse(raw)
+  let assert Ok(completion) = messages.completion(parsed, dict.new())
+  let request = completion.request
+  assert request.instructions == Some("a\n\nb")
+  let assert [types.Tool("ls", _, _, True)] = request.tools
+  assert request.options.tool_choice == Some(types.NamedTool("ls"))
+  assert request.options.parallel_tool_calls == Some(False)
+  assert request.options.effort == Some(types.Low)
 }

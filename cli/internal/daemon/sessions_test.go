@@ -276,6 +276,36 @@ func summary(t *testing.T, id string) map[string]any {
 	return out
 }
 
+func TestSearchSessionsReadsOnePage(t *testing.T) {
+	var queries []string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/server" {
+			_, _ = writer.Write([]byte(readyServer))
+			return
+		}
+		queries = append(queries, request.URL.Query().Encode())
+		matched := summary(t, "transcript")
+		matched["search_match"] = "the duplicated reads"
+		_ = json.NewEncoder(writer).Encode(map[string]any{"items": []any{matched, summary(t, "title")}, "next": "page-3"})
+	}))
+	defer server.Close()
+	snapshot := ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Token: "token", Version: ProtocolVersion}
+	conn := NewConnection(snapshot, func(context.Context) (ConnectionSnapshot, error) { return snapshot, nil })
+	defer conn.HTTPClient().CloseIdleConnections()
+
+	_, filter := ParseSessionQuery("-is:archived")
+	matches, err := SearchSessions(context.Background(), conn, SessionSearch{Text: "duplicated reads", Filter: filter}, "page-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"archived=false&limit=50&next=page-2&search=duplicated+reads"}; !slices.Equal(queries, want) {
+		t.Errorf("asked %q, want %q", queries, want)
+	}
+	if want := map[string]string{"transcript": "the duplicated reads", "title": ""}; matches.Next != "page-3" || !maps.Equal(matches.Excerpts, want) {
+		t.Errorf("found %+v", matches)
+	}
+}
+
 func TestListSessionsUnderAddsThePinnedSessionsAFilterWouldDrop(t *testing.T) {
 	var mu sync.Mutex
 	var queries []string
@@ -436,17 +466,17 @@ func TestMetadataDatesProduceCorrectAges(t *testing.T) {
 			t.Errorf("%s date produced %q", name, age)
 		}
 	}
-	var recordedAt *int64
+	var observedAt *string
 	if err := NewChatClient(conn, "s").Stream(t.Context(), 0, func(event StreamEvent) error {
 		if event.Type == EventUsage {
-			recordedAt = event.Usage.RecordedAt
+			observedAt = event.Usage.ObservedAt
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if recordedAt == nil || *recordedAt != activity.UnixMilli() {
-		t.Fatalf("usage lost its millisecond timestamp: %v", recordedAt)
+	if stamp := timestampMilliseconds(value(observedAt)); stamp == nil || *stamp != activity.UnixMilli() {
+		t.Fatalf("usage lost its millisecond timestamp: %q", value(observedAt))
 	}
 }
 
@@ -530,7 +560,7 @@ func TestPersonaReloadRejectsMalformedWireOutcomes(t *testing.T) {
 			if _, err := ReloadPersonas(t.Context(), conn, "/work/a"); err == nil {
 				t.Fatal("catalog reload accepted malformed outcome")
 			}
-			if _, err := ReloadSession(t.Context(), conn, "session", ReloadRequest{Target: "personas"}); err == nil {
+			if _, err := ReloadSession(t.Context(), conn, "session", ReloadRequest{Target: new("personas")}); err == nil {
 				t.Fatal("session reload accepted malformed persona outcome")
 			}
 		})
@@ -960,10 +990,109 @@ func TestReadLiveOutputNamesWhoChose(t *testing.T) {
 	}
 }
 
+func tierDaemon(t *testing.T, session any) (*Connection, *[]string) {
+	t.Helper()
+	var requests []string
+	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		requests = append(requests, r.Method+" "+r.URL.Path+" "+string(body))
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"tier": session,
+				"support": map[string]any{
+					"status": "supported",
+					"list": []any{
+						map[string]any{"id": "standard", "label": "standard", "detail": nil},
+						map[string]any{"id": "ultrafast", "label": "ultrafast", "detail": "fastest"},
+					},
+					"default": "standard",
+					"source":  "the endpoint's /models list",
+				},
+				"message": "tier is ultrafast (choose a tier, or clear it for the default).",
+			})
+		default:
+			var patch map[string]any
+			_ = json.Unmarshal(body, &patch)
+			session = patch["tier"]
+			configuration := canonicalConfig("s")
+			configuration["value"].(map[string]any)["tier"] = session
+			configuration["etag"] = `"revision-b"`
+			_ = json.NewEncoder(w).Encode(map[string]any{"resource": configuration, "application": map[string]any{"desired_revision": "desired", "loaded_revision": nil, "needs_reload": false}})
+		}
+	})
+	return conn, &requests
+}
+
+func TestReadTierReportsWhatTheProviderOffers(t *testing.T) {
+	conn, requests := tierDaemon(t, "ultrafast")
+	result, err := ReadTier(t.Context(), conn, Session{ID: "s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(*requests, []string{"GET /sessions/s/tier "}) || result.Session != "ultrafast" || result.Default != "standard" || result.Status != "supported" || result.Source != "the endpoint's /models list" {
+		t.Fatalf("requests=%q result=%+v", *requests, result)
+	}
+	if len(result.Available) != 2 || !reflect.DeepEqual(result.Available[1], TierOption{ID: "ultrafast", Label: "ultrafast", Detail: new("fastest")}) {
+		t.Fatalf("tiers=%+v", result.Available)
+	}
+}
+
+func TestSelectTierSavesAnIdAndClearsWithDefault(t *testing.T) {
+	for _, tc := range []struct {
+		choice, patch string
+		tier          string
+	}{
+		{"ultrafast", `{"tier":"ultrafast"}`, "ultrafast"},
+		{" Default ", `{"tier":null}`, ""},
+		{"off", `{"tier":null}`, ""},
+	} {
+		t.Run(tc.choice, func(t *testing.T) {
+			conn, requests := tierDaemon(t, nil)
+			result, err := SelectTier(t.Context(), conn, Session{ID: "s", ETag: `"revision-a"`}, tc.choice)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(*requests, []string{"PATCH /sessions/s/configuration " + tc.patch}) || result.Session != tc.tier || result.ETag != `"revision-b"` || result.Message != "Tier saved." {
+				t.Fatalf("requests=%q result=%+v", *requests, result)
+			}
+		})
+	}
+}
+
+// A choice made while a turn runs is queued: the saved value stays, and what
+// is queued comes back beside it, null meaning the default.
+func TestChoicesQueuedDuringATurnComeBackAsPending(t *testing.T) {
+	conn := controlledConnection(t, func(w http.ResponseWriter, _ *http.Request) {
+		configuration := canonicalConfig("s")
+		configuration["value"].(map[string]any)["tier"] = "fast"
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"resource":    configuration,
+			"application": map[string]any{"desired_revision": "desired", "loaded_revision": nil, "needs_reload": false},
+			"pending_switch": map[string]any{
+				"model":  nil,
+				"effort": map[string]any{"by": "model", "value": "high"},
+				"tier":   map[string]any{"by": "user", "value": nil},
+			},
+		})
+	})
+	session := Session{ID: "s", ETag: `"revision-a"`}
+	tier, err := SelectTier(t.Context(), conn, session, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tier.Session != "fast" || tier.Message != "Tier changes at the next request." || tier.Pending == nil || PendingValue(*tier.Pending.Tier) != "default" || PendingValue(*tier.Pending.Effort) != "high" {
+		t.Fatalf("tier=%+v pending=%+v", tier, tier.Pending)
+	}
+	effort, err := SelectEffort(t.Context(), conn, session, "high")
+	if err != nil || effort.Message != "Effort changes at the next request." {
+		t.Fatalf("effort=%+v err=%v", effort, err)
+	}
+}
+
 func TestPatchUISavesTheSharedLiveOutput(t *testing.T) {
 	conn, requests := liveOutputDaemon(t, nil, "capped")
-	mode := "off"
-	saved, err := PatchUI(t.Context(), conn, UIPreferencesPatch{LiveOutput: &mode, ETag: `"ui-a"`})
+	saved, err := PatchUI(t.Context(), conn, `"ui-a"`, protocol.UISettingsPatch{LiveOutput: protocol.SetPatch("off")})
 	if err != nil {
 		t.Fatal(err)
 	}

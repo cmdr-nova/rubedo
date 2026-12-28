@@ -38,10 +38,11 @@ makes one of each common contribution:
   daemon and posts the moved session a note through the inbox
 - A cleaner that deletes its rows with their session
 
-`albedo_ext_checklist` is a workspace package. Besides the Gleam standard
-library, `gleam_json`, and `sqlight`, it imports only the SDK, its own modules,
-and the `albedo_bytes` package, and its `gleam.toml` declares each of them. The
-package passes every lint rule without an exception and consists of these files:
+`albedo_ext_checklist` uses the SDK for host access and the generated
+`albedo_wire` router for the ACP plan URL. Its
+[package manifest](../extensions/checklist/gleam.toml) declares each direct
+dependency. The package passes every lint rule without an exception and consists
+of these files.
 
 | File                                                                                   | Owns                                                     |
 | -------------------------------------------------------------------------------------- | -------------------------------------------------------- |
@@ -52,8 +53,8 @@ package passes every lint rule without an exception and consists of these files:
 | [`albedo_ext_checklist.gleam`](../extensions/checklist/src/albedo_ext_checklist.gleam) | The top module, which exports the constructor            |
 | [`checklist.py`](../python/bindings/session/albedo_plugins/checklist.py)               | The model's Python binding                               |
 | [`checklist_test.py`](../e2e/scenarios/storage/checklist_test.py)                      | The move to another daemon, through the real daemons     |
-| [`extensions.gleam`](../apps/albedo/src/albedo/composition/extensions.gleam)           | The registration, outside the extension's directory      |
-| [`shelves.gleam`](../apps/albedo/src/albedo/composition/shelves.gleam)                 | The shelf and line clients show, outside the directory   |
+| [`extensions.gleam`](../apps/albedo/src/albedo/assembly/composition/extensions.gleam)  | The registration, outside the extension's directory      |
+| [`shelves.gleam`](../apps/albedo/src/albedo/assembly/composition/shelves.gleam)        | The shelf and line clients show, outside the directory   |
 | [`api_docs_test.py`](../e2e/scenarios/extensions/api_docs_test.py)                     | The check that the model is told about every Python call |
 
 Read those files beside the sections below. The sections follow the order you
@@ -192,8 +193,11 @@ the extension. It has two halves:
    `ToolPlugin`'s `python_modules`, then calls its `setup(api)`. `setup` returns
    a dict of the names it adds to the model's namespace. The
    [checklist module](../python/bindings/session/albedo_plugins/checklist.py)
-   returns `{"checklist": Checklist()}`. Each method calls
-   `await host("checklist.add", {"text": text})`, where `host` is `api.host`.
+   returns `{"checklist": Checklist()}`. Its `setup` puts `api.host` in the
+   module's [`HostSlot`](../python/albedo_api.py), and each method calls through
+   the slot, as `await _STATE("checklist.add", {"text": text})`. The slot raises
+   `RuntimeError` before `setup` runs, and its `dict_reply`, `list_reply` and
+   `records` raise `TypeError` for a reply of the wrong shape.
    [`albedo_api.load_plugins`](../python/albedo_api.py) refuses a name another
    module already bound.
 2. Serve the calls with a host route, a `#(namespace, handler)` pair in the same
@@ -409,7 +413,7 @@ its generated delete function. An error rolls back the session deletion. See the
 Export the constructor from the package's top module,
 `src/albedo_ext_<name>.gleam`. Name the package as a path dependency in albedo's
 `gleam.toml`, import the top module in
-[`apps/albedo/src/albedo/composition/extensions.gleam`](../apps/albedo/src/albedo/composition/extensions.gleam),
+[`apps/albedo/src/albedo/assembly/composition/extensions.gleam`](../apps/albedo/src/albedo/assembly/composition/extensions.gleam),
 and add its constructor to the first list in `declared()`. Add its name to the
 second list, `default_enabled`, only if every session should have it.
 
@@ -418,9 +422,9 @@ how every turn ends. A person enables it per session through `/extensions`, or
 for every session in the global defaults.
 
 Clients show each built-in extension on a shelf with a one-line summary from
-[`shelves.gleam`](../apps/albedo/src/albedo/composition/shelves.gleam). An
-extension without an entry lands on a shelf guessed from its plugins, which for
-most features is `reach`. Add an entry for a built-in feature.
+[`shelves.gleam`](../apps/albedo/src/albedo/assembly/composition/shelves.gleam).
+An extension without an entry lands on a shelf guessed from its plugins, which
+for most features is `reach`. Add an entry for a built-in feature.
 
 Compile, lint, and check the package:
 
@@ -434,7 +438,7 @@ nix develop -c test/packages.sh check albedo_ext_<name>
 
 Test each contribution in the cheapest place that can see it. The checklist's
 ledger and its stop hook's single hold are checked against a model in
-[`checklist_ledger_test.gleam`](../apps/albedo/test/albedo/composition/checklist_ledger_test.gleam),
+[`checklist_ledger_test.gleam`](../apps/albedo/test/albedo/assembly/composition/tools/checklist_ledger_test.gleam),
 and its cleaner by the schema-wide deletion check in
 [`session_delete_tables_test.gleam`](../apps/albedo/test/albedo/session/session_delete_tables_test.gleam).
 [`checklist_test.py`](../e2e/scenarios/storage/checklist_test.py) keeps what
@@ -563,13 +567,16 @@ conditional edits, and notifications.
 
 Use `ClientPlugin` for human commands that read or change an HTTP resource.
 Start with
-[`client_api.operation_defaults`](../packages/albedo_sdk/src/albedo_sdk/client_api.gleam),
-then override the bindings and result constraints the operation needs. Reuse
-`text_field`, `integer_field`, `choice_field`, and `form_body` when their
-defaults fit. Preserve custom labels, defaults, validators, and success
-statuses. Use a `FieldKind` variant when constructing a field directly. Build
-resource-page actions with `client_api.actions` and propagate its error before
-encoding the page. See
+[`client_api.operation`](../packages/albedo_sdk/src/albedo_sdk/client_api.gleam)
+and the generated `albedo_wire_operations` constant
+([wire generator](../packages/albedo_wire/generate.sh)). Override the bindings
+and result constraints the operation needs. Reserve `operation_defaults` for
+custom operations without a single catalog entry. Use `text_field`,
+`integer_field`, `choice_field` and `form_body` for common cases. Preserve
+custom labels, defaults, validators and success statuses. Use generated
+`albedo_wire/common` `FormField` and `Binding` types when constructing fields
+and bindings directly. Build page actions with `client_api.actions` and
+propagate its error before passing the actions to `client_api.page`. See
 [client declaration checks](../robot-docs/plugins.md#client-declarations).
 
 Follow the
@@ -641,21 +648,22 @@ boundary.
 
 ## Expose a JSON service
 
-For a buffered JSON API authenticated with the daemon token, import
+Define the operations under `/extensions/{your-extension}/` in
+[OpenAPI](openapi.yaml) and [regenerate the clients](contributing-api.md). For
+buffered JSON with daemon-token authentication, import
 [`albedo_sdk/service`](../packages/albedo_sdk/src/albedo_sdk/service.gleam) as
-`http_service`. Add its result to the extension's plugin list:
+`http_service`. Register the service with a body limit in bytes.
 
 ```gleam
-extension.ServicePlugin(http_service.json(65_536, service.dispatch))
+extension.ServicePlugin(http_service.routes(65_536, service.routes()))
 ```
 
-Choose a body limit for the service's operations. Implement
-`service.dispatch(daemon, path, request)` with a
-`Result(Response(mist.ResponseData), http_api.Failure)` return value. Keep route
-matching, query and body decoding, and domain error mapping there. Follow the
-[work service](../extensions/work/src/albedo_ext_work/service.gleam) and reuse
-the decoders in
-[`albedo_sdk/http_api`](../packages/albedo_sdk/src/albedo_sdk/http_api.gleam).
+Return `http_api.Routes("work", handle)` from `service.routes()`, replacing
+`work` with your extension's mount name. Match the generated route in
+`handle(daemon, request, route, matched)` and use `http_api.matched_schema` with
+a generated decoder for a JSON body. Return a response or an `http_api.Failure`.
+See the [work service](../extensions/work/src/albedo_ext_work/service.gleam) and
+the [SDK helpers](../packages/albedo_sdk/src/albedo_sdk/http_api.gleam).
 
 Read the [HTTP service contract](../robot-docs/plugins.md#http-services) for
 negotiation and admission behavior. Use `extension.Service` directly when routes

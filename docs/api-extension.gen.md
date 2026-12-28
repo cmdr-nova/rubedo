@@ -66,6 +66,30 @@ Recovery: `safe-read`.
 
 Recovery: `no-automatic-replay`.
 
+## listAttentionProviders
+
+`GET /extensions/ask/attention`
+
+Recovery: `safe-read`.
+
+## changeAttentionProvider
+
+`POST /extensions/ask/attention/{name}`
+
+Recovery: `no-automatic-replay`.
+
+## listEmbeddingProviders
+
+`GET /extensions/ask/embeddings`
+
+Recovery: `safe-read`.
+
+## chooseEmbeddings
+
+`POST /extensions/ask/embeddings/{name}`
+
+Recovery: `no-automatic-replay`.
+
 ## listDiscordBots
 
 `GET /extensions/discord/bots`
@@ -143,6 +167,72 @@ Recovery: `safe-read`.
 `DELETE /extensions/discord/bots/{bot_id}/requests/{user_id}`
 
 Recovery: `no-automatic-replay`.
+
+## getExport
+
+`GET /extensions/export/exports/{export_id}`
+
+Recovery: `safe-read`.
+
+## deleteExport
+
+`DELETE /extensions/export/exports/{export_id}`
+
+Recovery: `no-automatic-replay`.
+
+## approveExport
+
+`POST /extensions/export/exports/{export_id}/approve`
+
+Recovery: `refresh-before-edit`.
+
+## downloadExport
+
+`GET /extensions/export/exports/{export_id}/archive`
+
+Recovery: `safe-read`.
+
+## cancelExport
+
+`POST /extensions/export/exports/{export_id}/cancel`
+
+Recovery: `no-automatic-replay`.
+
+## listExportFindings
+
+`GET /extensions/export/exports/{export_id}/findings`
+
+Recovery: `safe-read`.
+
+## previewExport
+
+`GET /extensions/export/exports/{export_id}/preview`
+
+Recovery: `safe-read`.
+
+## getExportModel
+
+`GET /extensions/export/model`
+
+Recovery: `safe-read`.
+
+## deleteExportModel
+
+`DELETE /extensions/export/model`
+
+Recovery: `no-automatic-replay`.
+
+## listExports
+
+`GET /extensions/export/sessions/{session_id}/exports`
+
+Recovery: `safe-read`.
+
+## createExport
+
+`POST /extensions/export/sessions/{session_id}/exports`
+
+Recovery: `repeat-identical-intent`.
 
 ## readHonchoSession
 
@@ -376,6 +466,18 @@ Recovery: `no-automatic-replay`.
 ## dismissQuestionSet
 
 `POST /extensions/questions/sets/{set_id}/dismiss`
+
+Recovery: `no-automatic-replay`.
+
+## replyToSuggestion
+
+`POST /extensions/questions/sets/{set_id}/reply`
+
+Recovery: `no-automatic-replay`.
+
+## startSuggestion
+
+`POST /extensions/questions/sets/{set_id}/start`
 
 Recovery: `no-automatic-replay`.
 

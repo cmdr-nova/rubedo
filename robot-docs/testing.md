@@ -4,6 +4,13 @@ Run repository scripts from the root inside
 [`nix develop`](../nix/devShells.nix). Use [the gate](#the-gate) before
 committing. Keep the default selection locally unless you need the full CI run.
 
+The [default development shell](../nix/devShells.nix) looks for `mbx` on `PATH`.
+If its installation includes the executable `libexec/mbx/cargo` shim, the shell
+runs the pinned Cargo through it so worktrees can reuse compiled dependencies.
+Otherwise the shell uses Cargo directly. CI shells skip this hook.
+[Albedo jobs](../extensions/mbx/README.md) keep their own Cargo wrapper and
+`ALBEDO_NO_MBX` opt-out.
+
 ## Choose checks
 
 Run the affected suites and the checks below. Passing named suites to
@@ -33,8 +40,19 @@ For changes to Nix files, dependency manifests or locks, shipments or packaged
 assets, also run the [Nix workflow](../.tangled/workflows/nix.yml) checks before
 committing. Run
 `nix flake check --all-systems --no-build --option allow-import-from-derivation false`,
+[`python3 test/checks/nix_cross_tools.py`](../test/checks/nix_cross_tools.py),
 `nix-instantiate default.nix -A default --option allow-import-from-derivation false`,
 `nix flake check -L` and `nix build` for the affected packages.
+
+The cross-tools check fails when a package or development shell of any supported
+system needs a compiler built for another platform, such as the GCC in
+`pkgsCross` and `pkgsStatic`. Public caches lack those for some systems, so an
+install there would compile them. The check reads the build graph without
+building it, so a warm local store or cache cannot hide the problem. It does not
+detect other expensive builds, such as a native compiler with an override. CI
+runs it on every push. The other Nix checks run only when the last commit of a
+push changes a Nix input, because Tangled does not give a workflow the commit
+the branch was on before.
 
 ### Model tool reference
 
@@ -195,8 +213,8 @@ beams older than the source.
 
 The `kernel_frames` contract checks the kernel link. The daemon's frames come
 from `wire.encode` inside `wire.envelope`
-([wire.gleam](../apps/albedo/src/albedo/kernel/wire.gleam)), and the kernel
-reads them as its link session does with `albedo_link.read_frame` and
+([wire.gleam](../apps/albedo/src/albedo/kernel/protocol/wire.gleam)), and the
+kernel reads them as its link session does with `albedo_link.read_frame` and
 `albedo_protocol.parse_incoming`. The kernel's packets come from `albedo_link`
 and are read by `wire.decode` and `frame.read`. The contract checks four rules:
 
@@ -212,7 +230,7 @@ and are read by `wire.decode` and `frame.read`. The contract checks four rules:
 ### `similarity`
 
 The `similarity` contract checks that
-[`similarity.at_least`](../apps/albedo/src/albedo/model_loop/similarity.gleam)
+[`similarity.at_least`](../apps/albedo/src/albedo/agent/model_loop/similarity.gleam)
 matches `difflib.SequenceMatcher(None, a, b).ratio() >= threshold`, autojunk
 included, at and on either side of each pair's ratio. Repetition detection
 depends on that ratio.
@@ -222,13 +240,15 @@ depends on that ratio.
 The `openapi_encodings` contract checks the daemon's wire encoders against
 [`docs/openapi.yaml`](../docs/openapi.yaml). Its Gleam side,
 [`openapi_encodings.gleam`](../apps/albedo/test/albedo/contract/openapi_encodings.gleam),
-generates session events across their variants and sends each batch with the
-component schema it claims. The Python side hands each batch to one Go process,
+generates session events across their variants, decodes and re-encodes them with
+the [generated Gleam codecs](../packages/albedo_wire/README.md), and sends the
+original encodings with the component schema they claim. The Python side hands
+each batch to one Go process,
 [`wirecheck`](../cli/internal/testutil/testwire/wirecheck/main.go), which
 validates with the same
 [`testwire.Contract`](../cli/internal/testutil/testwire/openapi.go) the Go
 end-to-end suite uses for live responses. Extend the session event generators
-when a hand-written event encoder gains a variant or a field.
+when a variant or field changes.
 
 ### `skill_mentions`
 
@@ -249,7 +269,7 @@ units.
 ### `pairing_addresses`
 
 The `pairing_addresses` contract checks the pairing addresses the daemon accepts
-([pairing.gleam](../apps/albedo/src/albedo/lifecycle/pairing.gleam)) across
+([pairing.gleam](../apps/albedo/src/albedo/http/iroh/pairing.gleam)) across
 every component that parses them. Its Python side,
 [pairing_addresses_test.py](../test/contract/pairing_addresses_test.py),
 generates web addresses and relays. The daemon peer returns both its policy
@@ -323,8 +343,31 @@ concurrently. See [Gleam lint](gleam-lint.md) for optional review profiles.
 Run `test/quick.sh deslop` to check module boundaries and test timing. The
 [hygiene group](../test/quick.sh) runs the same
 [pinned deslop-please](../nix/packages/deslop-please.nix) locally and in
-[CI](../.tangled/workflows/checks.yml). Any finding or scanner error fails the
-gate.
+[CI](../.tangled/workflows/checks.yml). Scanner errors and findings outside the
+[Gleam baseline](../test/checks/deslop-gleam.allow) fail the gate. Other
+languages have no baseline.
+
+The Gleam scan starts at the repository root so imports resolve across local
+packages. Generated bindings are excluded. `deslop-please --lang gleam --json`
+lists their paths under `ignored_generated`. Pass `--include-generated` to check
+them too. Run `deslop-please --lang gleam` to include existing findings. After
+fixing one, run
+`deslop-please --lang gleam --update-allow test/checks/deslop-gleam.allow` and
+check the diff. Remove resolved entries without admitting new findings.
+
+Review each baseline entry against the behavior it protects:
+
+- A clock can be the subject of a test. Keep deadline, pacing and negative
+  assertions. Prefer a signal over a sleep when waiting for a positive result.
+  See [test sleeps](gleam-lint.md#test-sleep-rule).
+- A field update can be a provider override or a separate actor transition.
+  Share transitions that must agree on ordering, not individual field setters.
+- A cycle between directories is not a cycle between Gleam imports. Check the
+  actual edges against the layer rules. Recursive syntax walks also show up as
+  tangles.
+- Size and export counts are review prompts. Preserve public SDK imports and the
+  direct children of `extensions/` and `packages/` that
+  [package discovery](../test/packages.py) expects.
 
 The [runner](../test/checks/deslop.sh) checks the working tree. It scans Python
 from both the repository and kernel roots, each Go module and JS package
@@ -332,6 +375,17 @@ separately, and both Rust crates. It also checks iroh for
 `wasm32-unknown-unknown`. Standalone JavaScript and TypeScript files share a
 temporary package that preserves their paths. When adding a project, include its
 root in the runner so imports resolve against its manifest.
+
+Run `python3 test/checks/generate.py` inside `nix develop` to update the
+[shared contracts](../test/checks/generate.py). Pass `kernel`, `webhooks` or
+`capabilities` to regenerate one. The `contracts-generated` compliance check
+runs `python3 test/checks/generate.py --check` and reports drift without
+rewriting tracked files. Edit the
+[kernel frame types](../python/runtime/wire/albedo_protocol.py),
+[webhook method signatures](../python/bindings/services/albedo_plugins/webhooks.py)
+or [capability fields](../packages/albedo_sdk/src/albedo_sdk/capability.gleam),
+then commit the regenerated outputs with their source. Keep the independent wire
+and permission tests handwritten.
 
 The [docs check](../test/checks/docs_drift.py) covers relative links in
 contributor and bundled skills as well as the guides. It checks wiki heading
@@ -398,11 +452,25 @@ runs:
   then `./test.sh --full units`.
 - [e2e.yml](../.tangled/workflows/e2e.yml) runs `./test.sh --full e2e`.
 
-CI workflows that run Nix configure `https://albedo.cachix.org` and
-`https://tg.cachix.org` for downloads, as does [flake.nix](../flake.nix). Each
-workflow enters only the Nix shell it needs (`ci-checks`, `ci-tests`, `ci-e2e`,
-`ci-perf`, `ci-perf-web`, or targeted `nix shell` tools for `docs` and commit
-checks) rather than the full developer shell. On pushes to `main`, the
+`runs_on` pins each workflow to one spindle executor. `tests.yml` and `e2e.yml`
+run on `valefar`, whose `nixos-large` VM has 10 vCPUs. The other workflows for
+pushes and pull requests run on `orobas`, where that VM has 6 and the gate plans
+half the end-to-end lanes. A workflow fails at once if no registered executor
+has its label.
+
+Spindle uploads every `cache:` entry after each run, changed or not. The last
+step of `tests.yml` and `e2e.yml` runs
+[test/ci-skip-unchanged-cache.sh](../test/ci-skip-unchanged-cache.sh), which
+leaves an entry out when the files it is built from have not changed. When a
+cache starts to depend on another file, add that file to the step's inputs.
+
+Each Nix workflow sets `accept-flake-config = true` in its VM's `NIX_CONFIG`.
+This accepts [flake.nix](../flake.nix) settings on pull requests as well as
+pushes, without changing local Nix settings. The workflows give
+`https://albedo.cachix.org` and `https://tg.cachix.org` priority for downloads.
+Each workflow enters only the Nix shell it needs (`ci-checks`, `ci-tests`,
+`ci-e2e`, `ci-perf`, `ci-perf-web`, or targeted `nix shell` tools for `docs` and
+commit checks) rather than the full developer shell. On pushes to `main`, the
 [Nix workflow](../.tangled/workflows/nix.yml) uploads the package outputs,
 `albedo-marmot`, `workspace-hex`, and the CI shell closures only to the `albedo`
 cache. Set the Tangled pipeline secret `CACHIX_TOKEN` to a token with write
@@ -508,10 +576,10 @@ settings in the shared home would fail other modules' preparations at random.
 No module may write settings in the shared home. Instead, a module that saves
 settings must give itself a private home. Pass a temporary directory as the
 `home` argument, as
-[configuration_test](../apps/albedo/test/albedo/session/configuration_test.gleam)
+[configuration_test](../apps/albedo/test/albedo/session/settings/configuration_test.gleam)
 and [turn_harness](../apps/albedo/test/albedo/support/turn_harness.gleam) do, or
 run in a disposable VM with its own `ALBEDO_HOME`, as
-[settings_update_test](../apps/albedo/test/albedo/settings/settings_update_test.gleam)
+[settings_update_test](../apps/albedo/test/albedo/platform/settings/settings_update_test.gleam)
 does for code that reads only the environment. Do not change `ALBEDO_HOME` or
 `HOME` in the shared VM.
 
@@ -544,7 +612,7 @@ those failures. A passing run prints these lines, each from the named test:
   expire.
 - `owner_lost` with `kernel ownership cleanup was not confirmed` comes from
   tests that end a kernel's owner, including `owner_loss_*` in
-  [owner_supervision_test](../apps/albedo/test/albedo/kernel/owner_supervision_test.gleam)
+  [owner_supervision_test](../apps/albedo/test/albedo/kernel/process/owner_supervision_test.gleam)
   and `runtime_killed_with_a_queued_reload_result_retires_the_kernel_test` in
   [runtime_ownership_test](../apps/albedo/test/albedo/runtime/runtime_ownership_test.gleam).
   Only the owner can forget the kernel's record. The last test also prints
@@ -562,8 +630,8 @@ those failures. A passing run prints these lines, each from the named test:
   which end a stand-in `sleep` process on purpose.
 - `notes: scripted failure` comes from
   `notes_follow_what_each_compaction_evicted_test` in
-  [notes_test](../apps/albedo/test/albedo/composition/notes_test.gleam), whose
-  summarizer fails some rewrites on purpose.
+  [notes_test](../apps/albedo/test/albedo/assembly/composition/history/notes_test.gleam),
+  whose summarizer fails some rewrites on purpose.
 
 The list above covers the expected listener, kernel lifecycle, and notes
 reports. When one of them comes from a different test, or a new report appears,
@@ -600,7 +668,7 @@ A move from the reference to this daemon is the supported path. The scenario
 finishes the checklist, then verifies the carried data and runs a cell and a
 turn on the target. A move to an older target across a schema change must be
 refused; the target's column check is tested in process by
-[move_preflight_test](../apps/albedo/test/albedo/transfer/move_preflight_test.gleam)
+[move_preflight_test](../apps/albedo/test/albedo/records/transfer/move_preflight_test.gleam)
 and `transfer_check_test`.
 
 The rules these scenarios check are in

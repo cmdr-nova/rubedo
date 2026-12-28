@@ -562,7 +562,7 @@ func TestTheShellRevalidatesByItsBytesAndAssetsAreImmutable(t *testing.T) {
 						}
 						continue
 					}
-					served := string(gatewayPage([]byte(after)))
+					served := string(gatewayPage([]byte(after), ""))
 					body := served
 					if method == http.MethodHead {
 						body = ""
@@ -1127,6 +1127,41 @@ func TestTheGatewayMarksThePageItServes(t *testing.T) {
 	}
 }
 
+// A link copied from a loopback page has to open on another device. A page
+// opened from another host already has a good address.
+func TestALoopbackPageLearnsWhereLinksPoint(t *testing.T) {
+	server, _ := newServer(t, nil)
+	server.Answer("::1", "albedo.example.ts.net")
+	server.BindIdentity(os.Getpid(), "http://100.64.0.8:4317", nil)
+	page := "<!doctype html><html><head><title>albedo</title></head></html>"
+	if err := os.WriteFile(filepath.Join(server.dist, "index.html"), []byte(page), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range []string{"127.0.0.1:4317", "localhost:4317", "[::1]:4317"} {
+		call := request(http.MethodGet, "/", server.key)
+		call.Host = host
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, call)
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `data-link-origin="http://100.64.0.8:4317"`) {
+			t.Errorf("%s: GET / = %d without the link origin: %s", host, response.Code, response.Body)
+		}
+	}
+	call := request(http.MethodGet, "/", server.key)
+	call.Host = "albedo.example.ts.net:4317"
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, call)
+	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), "data-link-origin") {
+		t.Errorf("another host: GET / = %d with a link origin: %s", response.Code, response.Body)
+	}
+}
+
+func TestTheGatewayEscapesTheLinkOrigin(t *testing.T) {
+	page := string(gatewayPage([]byte("<head></head>"), `http://a"b`))
+	if !strings.Contains(page, `data-link-origin="http://a&#34;b"`) {
+		t.Errorf("page = %s", page)
+	}
+}
+
 // The file server answers an alias of / with index.html as it is on disk,
 // without the mark, so `albedo web` would show the pairing screen.
 func TestAliasesOfTheRootDoNotServeThePage(t *testing.T) {
@@ -1198,7 +1233,7 @@ func TestAGatewayWithoutSignInRefusesProxiedRequests(t *testing.T) {
 // command might not pass, and only for the secret it was given.
 func TestTheGatewayProvesItOwnsItsManifest(t *testing.T) {
 	server, _ := newServer(t, nil)
-	secret := server.BindIdentity(os.Getpid(), nil)
+	secret := server.BindIdentity(os.Getpid(), "", nil)
 	listener := httptest.NewServer(server)
 	t.Cleanup(listener.Close)
 	manifest := Manifest{URL: listener.URL, PID: os.Getpid(), Secret: secret}
@@ -1213,5 +1248,50 @@ func TestTheGatewayProvesItOwnsItsManifest(t *testing.T) {
 		if ProveGateway(other) {
 			t.Errorf("a manifest with %s was proved", name)
 		}
+	}
+}
+
+// The browser sends the sign-in cookie with an image that a page on another
+// port of this host loads, and names no origin. What sends no Sec-Fetch-Site
+// is judged by the sign-in and the origin alone.
+func TestRefusesWhatAnotherOriginsPageLoads(t *testing.T) {
+	var reached atomic.Int32
+	server, _ := newServer(t, func(http.ResponseWriter, *http.Request) { reached.Add(1) })
+	for _, noAuth := range []bool{false, true} {
+		server.noAuth = noAuth
+		for _, test := range []struct {
+			site   string
+			status int
+		}{
+			{"same-site", http.StatusForbidden},
+			{"cross-site", http.StatusForbidden},
+			{"same-origin", http.StatusOK},
+			{"none", http.StatusOK},
+			{"", http.StatusOK},
+		} {
+			reached.Store(0)
+			call := request(http.MethodGet, "/api/sessions", server.key)
+			if test.site != "" {
+				call.Header.Set("Sec-Fetch-Site", test.site)
+			}
+			response := httptest.NewRecorder()
+			server.ServeHTTP(response, call)
+			if response.Code != test.status || (reached.Load() == 1) != (test.status == http.StatusOK) {
+				t.Errorf("Sec-Fetch-Site %q without sign-in %v: status %d, reached the daemon %d times", test.site, noAuth, response.Code, reached.Load())
+			}
+		}
+	}
+}
+
+// A page on another port of this host can set a cookie of the sign-in's name on
+// a longer path, which the browser then sends first.
+func TestAPlantedCookieDoesNotSignTheBrowserOut(t *testing.T) {
+	server, _ := newServer(t, func(http.ResponseWriter, *http.Request) {})
+	call := request(http.MethodGet, "/api/sessions", "")
+	call.Header.Set("Cookie", cookieName+"=junk; "+cookieName+"="+server.key)
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, call)
+	if response.Code != http.StatusOK {
+		t.Errorf("status %d", response.Code)
 	}
 }

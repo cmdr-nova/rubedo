@@ -41,6 +41,12 @@ tables.
   `find`, and `one` inspect observations, and `zoom` captures cropped regions.
 - `Window` methods default to background delivery, whereas desktop calls on
   `cua` default to foreground delivery.
+- Each `Window` method calls the `cua` method of the same name with the window
+  as its first argument. Most pass their own `locals()` by name, so give a
+  parameter the same name, kind, default and annotation in both, and set no
+  local before the call. The
+  [binding test](../../test/harness/plugins/cua_plugin_test.py) fails when they
+  drift.
 - Additional helpers expose `clipboard`, `permissions`, `health`,
   `start_recording`, `stop_recording`, `recording_state`, `verify`, `tools`, and
   `call`. Driver failures raise `CuaError`.
@@ -52,8 +58,10 @@ tables.
 serves gRPC-Web over HTTP/1.1 on port 3211 and accepts only binary protobuf. The
 binding writes the protobuf wire format itself, because the kernel ships no
 protobuf library. It reads the message descriptors from the server's gRPC
-reflection the first time it calls a service. Requests and responses are dicts
-keyed by proto field names, and `call("Service/Method", request)` reaches any
+reflection the first time it calls a service. A table in the binding,
+`_BOOTSTRAP`, describes the descriptor, reflection and `google.rpc.Status`
+messages it needs to read the rest. Requests and responses are dicts keyed by
+proto field names, and `call("Service/Method", request)` reaches any
 `cua.env.v1` RPC. The token goes in `authorization: Bearer <token>`. See the
 [protocol reference](https://cua.ai/docs/cua-sdk/reference/protocol).
 

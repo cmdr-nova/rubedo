@@ -1,9 +1,9 @@
 # Command shims
 
-The [Nix](../extensions/nix/README.md) and [mbx](../extensions/mbx/README.md)
-extensions independently wrap `nix` and `cargo` for
-[run](../extensions/run/README.md) jobs. Both are on by default. An absolute
-path to the underlying executable bypasses its wrapper.
+The [Nix](../extensions/nix/README.md), [mbx](../extensions/mbx/README.md), and
+[Rex](../extensions/rex/README.md) extensions independently wrap `nix`, `cargo`,
+and `rex` for [run](../extensions/run/README.md) jobs. All are on by default. An
+absolute path to the underlying executable bypasses its wrapper.
 
 ## Register a wrapper
 
@@ -13,7 +13,10 @@ import a plugin that the session never enables. Supply a
 [`Shim`](../python/bindings/execution/albedo_plugins/run_shims.py) with the
 program it needs, the name it wraps and the script to install. A plugin can also
 supply fallback directories and environment variables for jobs that use the
-wrapper.
+wrapper, with `job_env` for a value it learns only once a job starts. Never set
+such a value in `os.environ`: a kernel whose environment changed since it
+started is
+[never released when idle](../python/runtime/cells/albedo_quiescence.py).
 
 Keep the wrapper script and its lookup policy in the plugin. Start a shell
 wrapper with `#!/bin/sh` and a second line beginning with

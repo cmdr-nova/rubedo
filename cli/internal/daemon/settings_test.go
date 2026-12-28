@@ -91,7 +91,7 @@ func TestGetSettingsPropagatesMCPOAuth(t *testing.T) {
 	if settings.MCP["hosted"].OAuth == nil || !*settings.MCP["hosted"].OAuth {
 		t.Fatalf("expected hosted.OAuth=true, got %v", settings.MCP["hosted"].OAuth)
 	}
-	if got := settings.Credentials.MCP["hosted"].Auth.ClientIssuer; got != "https://auth.example" {
+	if got := value(settings.Credentials.MCP["hosted"].Auth.ClientIssuer); got != "https://auth.example" {
 		t.Fatalf("expected hosted client issuer, got %q", got)
 	}
 }
@@ -220,7 +220,7 @@ func TestBedrockAPISettingsRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := SaveProvider(t.Context(), conn, "aws", validated, got.ETag); err == nil {
+			if err := SaveProvider(t.Context(), conn, "aws", validated, got.ETag, false); err == nil {
 				t.Fatal("fixture refused save, adapter accepted it")
 			}
 		})
@@ -250,10 +250,10 @@ func TestBedrockAPISaveRequiresObservedValidatorAndDoesNotRetryConflict(t *testi
 		_, _ = io.WriteString(w, `{"type":"about:blank","title":"Changed","status":412,"code":"precondition_failed","detail":"fixture stale validator"}`)
 	})
 	settings := config.Settings{Extension: "bedrock", API: "converse", Model: "fixture", Protocol: "chat_completions"}
-	if err := SaveProvider(t.Context(), conn, "aws", settings, ""); err == nil || calls.Load() != 0 {
+	if err := SaveProvider(t.Context(), conn, "aws", settings, "", false); err == nil || calls.Load() != 0 {
 		t.Fatal("unobserved patch reached peer")
 	}
-	if err := SaveProvider(t.Context(), conn, "aws", settings, `"observed"`); err == nil || calls.Load() != 1 {
+	if err := SaveProvider(t.Context(), conn, "aws", settings, `"observed"`, false); err == nil || calls.Load() != 1 {
 		t.Fatalf("conditional patch retried: %v, %d calls", err, calls.Load())
 	}
 }
@@ -541,16 +541,16 @@ func TestLoginRetryFreezesAdvertisedFlowAndSecretFields(t *testing.T) {
 // controlled peer verifies the effect is never replayed and omitted form values
 // do not become unintended null writes.
 
-// Changing a session's model touches the provider defaults only when the
-// person asks to save them, and then only the chosen profile's model and
-// reasoning: the profile new sessions start on stays where it was.
+// Changing a session's model also makes it what new sessions start on. The
+// profile's reasoning changes only when the person asks to save it, because
+// other sessions follow it.
 
 type changeModelRequest struct {
 	path string
 	body map[string]any
 }
 
-func TestChangeModelSavesOnlyTheChosenProfileAndOnlyWhenAsked(t *testing.T) {
+func TestChangeModelSavesTheDefaultAndReasoningOnlyWhenAsked(t *testing.T) {
 	var mu sync.Mutex
 	var seen []changeModelRequest
 	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
@@ -569,7 +569,7 @@ func TestChangeModelSavesOnlyTheChosenProfileAndOnlyWhenAsked(t *testing.T) {
 			resource["value"], resource["etag"] = value, `"saved"`
 			_ = json.NewEncoder(w).Encode(map[string]any{"resource": resource, "application": map[string]any{"desired_revision": "desired", "loaded_revision": nil, "needs_reload": false}})
 		case r.Method == http.MethodPatch && r.URL.Path == "/settings/providers":
-			_ = json.NewEncoder(w).Encode(testwire.SettingsChange("providers", map[string]any{"default_profile": "work", "profiles": map[string]any{}}))
+			_ = json.NewEncoder(w).Encode(testwire.SettingsChange("providers", map[string]any{"default_profile": body["default_profile"], "profiles": map[string]any{}}))
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL)
 			http.NotFound(w, r)
@@ -579,37 +579,35 @@ func TestChangeModelSavesOnlyTheChosenProfileAndOnlyWhenAsked(t *testing.T) {
 		provider := rapid.SampledFrom([]string{"work", "home"}).Draw(rt, "provider")
 		model := rapid.SampledFrom([]string{"o3", "o3-mini"}).Draw(rt, "model")
 		effort := rapid.SampledFrom([]string{"low", "high", "inherit"}).Draw(rt, "effort")
-		makeDefault := rapid.Bool().Draw(rt, "make default")
+		saveEffort := rapid.Bool().Draw(rt, "save effort")
 		mu.Lock()
 		seen = nil
 		mu.Unlock()
-		if _, err := ChangeModel(t.Context(), conn, "s", ModelChangeRequest{Model: model, Provider: provider, Effort: effort, ETag: `"seen"`, DefaultETag: `"providers-a"`, MakeDefault: makeDefault}); err != nil {
+		selection, err := ChangeModel(t.Context(), conn, "s", ModelChangeRequest{Model: model, Provider: provider, Effort: effort, ETag: `"seen"`, DefaultETag: `"providers-a"`, SaveEffort: saveEffort})
+		if err != nil {
 			rt.Fatal(err)
+		}
+		if selection.Profiles == nil || selection.Profiles.Active != provider || selection.Profiles.ETag == "" {
+			rt.Fatalf("saved profiles %+v do not start on %s", selection.Profiles, provider)
 		}
 		mu.Lock()
 		requests := slices.Clone(seen)
 		mu.Unlock()
 		saves := slices.DeleteFunc(slices.Clone(requests), func(r changeModelRequest) bool { return r.path != "/settings/providers" })
-		if !makeDefault {
-			if len(saves) != 0 {
-				rt.Fatalf("a session change saved the provider defaults: %+v", saves)
-			}
-			return
-		}
 		if len(saves) != 1 {
 			rt.Fatalf("saving defaults sent %d provider patches", len(saves))
 		}
 		patch := saves[0].body
-		if _, ok := patch["default_profile"]; ok || len(patch) != 1 {
-			rt.Fatalf("saving a profile's model changed more than its profiles: %v", patch)
+		if patch["default_profile"] != provider || len(patch) != 2 {
+			rt.Fatalf("patch %v does not only start new sessions on %s", patch, provider)
 		}
 		profiles, _ := patch["profiles"].(map[string]any)
 		profile, _ := profiles[provider].(map[string]any)
 		if len(profiles) != 1 || profile == nil || profile["model"] != model {
 			rt.Fatalf("profile patch %v does not save %s on %s alone", profiles, model, provider)
 		}
-		if got, ok := profile["effort"]; effort == "inherit" && ok || effort != "inherit" && got != effort {
-			rt.Fatalf("effort %s saved as %v (present %v)", effort, got, ok)
+		if got, ok := profile["effort"]; ok != (saveEffort && effort != "inherit") || ok && got != effort {
+			rt.Fatalf("effort %s with save %v saved as %v (present %v)", effort, saveEffort, got, ok)
 		}
 	})
 }
@@ -860,8 +858,8 @@ func TestShortcutTargetIsReadInTheSessionWorkspaceWithItsValidator(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		resource := row.wire.Resource
-		if row.ID != "77" || row.Text != "off page" || row.Badge != "blocked" || resource == nil || resource.ETag != `"rev-3"` {
+		resource := row.Resource
+		if row.ID != "77" || row.Text != "off page" || value(row.Badge) != "blocked" || resource == nil || resource.ETag != `"rev-3"` {
 			t.Fatalf("captured row %+v resource %+v", row, resource)
 		}
 	}
@@ -931,21 +929,21 @@ func TestDiscordChangesSendTheirContractShapes(t *testing.T) {
 		}
 	})
 	enabled := false
-	if bot, err := EditDiscordBot(t.Context(), conn, "b1", `"discord_bot-b1-4"`, DiscordBotPatch{Enabled: protocol.SetPatch(enabled)}); err != nil || bot.Username != "albedo-infra" || bot.Invite == "" || bot.ETag != `"discord_bot-b1-4"` {
+	if bot, err := EditDiscordBot(t.Context(), conn, "b1", `"discord_bot-b1-4"`, DiscordBotPatch{Enabled: protocol.SetPatch(enabled)}); err != nil || bot.User == nil || bot.User.Username != "albedo-infra" || value(bot.InviteURL) == "" || bot.ETag != `"discord_bot-b1-4"` {
 		t.Fatalf("edit = %+v, %v", bot, err)
 	}
 	if err := DeleteDiscordBot(t.Context(), conn, "b1", `"discord_bot-b1-4"`); err != nil {
 		t.Fatal(err)
 	}
 	change := DiscordChannelChange{GuildID: "g1", GuildName: "lab", ChannelID: "c1", ChannelName: "albedos", Delivery: "tool", MentionsOnly: true}
-	if channel, err := SetDiscordChannel(t.Context(), conn, "b1", change); err != nil || channel.Delivery != "tool" || !channel.MentionsOnly {
-		t.Fatalf("set channel = %+v, %v", channel, err)
+	if err := SetDiscordChannel(t.Context(), conn, "b1", change); err != nil {
+		t.Fatal(err)
 	}
-	if person, err := SetDiscordPerson(t.Context(), conn, "b1", "70351110224678914", "", DiscordAccess{}); err != nil || person.Name != "kestrel" {
-		t.Fatalf("allow = %+v, %v", person, err)
+	if err := SetDiscordPerson(t.Context(), conn, "b1", "70351110224678914", "", DiscordAccess{}); err != nil {
+		t.Fatal(err)
 	}
-	if person, err := SetDiscordPerson(t.Context(), conn, "b1", "70351110224678914", "kestrel", DiscordAccess{Instructions: new(true)}); err != nil || !person.DM || !person.Instructions {
-		t.Fatalf("instruct = %+v, %v", person, err)
+	if err := SetDiscordPerson(t.Context(), conn, "b1", "70351110224678914", "kestrel", DiscordAccess{Instructions: new(true)}); err != nil {
+		t.Fatal(err)
 	}
 	if err := DismissDiscordRequest(t.Context(), conn, "b1", "70351110224678914"); err != nil {
 		t.Fatal(err)
@@ -954,7 +952,7 @@ func TestDiscordChangesSendTheirContractShapes(t *testing.T) {
 		`PATCH /extensions/discord/bots/b1 application/merge-patch+json "discord_bot-b1-4" {"enabled":false}`,
 		`DELETE /extensions/discord/bots/b1 application/json "discord_bot-b1-4" `,
 		`PUT /extensions/discord/bots/b1/channels/c1 application/json  {"channel_name":"albedos","delivery":"tool","guild_id":"g1","guild_name":"lab","mentions_only":true}`,
-		`PUT /extensions/discord/bots/b1/dms/70351110224678914 application/json  {"name":null}`,
+		`PUT /extensions/discord/bots/b1/dms/70351110224678914 application/json  {}`,
 		`PUT /extensions/discord/bots/b1/dms/70351110224678914 application/json  {"instructions":true,"name":"kestrel"}`,
 		`DELETE /extensions/discord/bots/b1/requests/70351110224678914 application/json  `,
 	}
@@ -1063,7 +1061,7 @@ func TestAgentProfileSettingsRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := SaveProvider(t.Context(), conn, settings.ProfileName, validated, got.ETag); err == nil {
+		if err := SaveProvider(t.Context(), conn, settings.ProfileName, validated, got.ETag, false); err == nil {
 			t.Fatal("fixture refused save, adapter accepted it")
 		}
 	}

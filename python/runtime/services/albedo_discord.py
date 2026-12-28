@@ -83,10 +83,13 @@ FRESH_CLOSES = {4007, 4009}
 ALLOWED_MENTIONS = frozendict({"parse": ("users",), "replied_user": True})
 
 
+# The JSON error code for a message that does not exist.
+UNKNOWN_MESSAGE = 10008
+
 # IS_COMPONENTS_V2: a question card is built from components alone.
 COMPONENTS_V2 = 1 << 15
-# A card's text is the model's, so it pings nobody.
-CARD_MENTIONS: frozendict[str, tuple[str, ...]] = frozendict({"parse": ()})
+# A card's text is the model's, and an edit must not ping anyone new.
+NO_MENTIONS: frozendict[str, tuple[str, ...]] = frozendict({"parse": ()})
 # Discord wants an interaction answered within three seconds. Past this the
 # helper acknowledges the click itself, and the daemon's reply edits the card.
 INTERACTION_ACK_SECONDS = 2.0
@@ -167,9 +170,10 @@ class GatewayStalled(Exception):
 
 
 class RestError(Exception):
-    def __init__(self, status: int, message: str) -> None:
+    def __init__(self, status: int, message: str, code: object = None) -> None:
         super().__init__(f"HTTP {status}: {message}")
         self.status = status
+        self.code = code
 
 
 def log(text: str) -> None:
@@ -208,8 +212,17 @@ def split_content(text: str, limit: int = MAX_CONTENT) -> list[str]:
 
 
 MEMORY_REPLY = "**Honcho recall**\n"
+# A message goes out with names left as text rather than wait longer than this.
+FIND_PEOPLE_TIMEOUT = 5
 RECALL_COMMAND = re.compile(r"^(?:<@!?(\d+)>\s*)?!recall(?:\s|$)")
 MENTION_RE = re.compile(r"<(@!?|@&|#)(\d+)>")
+# Code, which is left as written, a mention with a name in it, or a bare @name.
+WRITTEN_MENTION_RE = re.compile(
+    r"```.*?```|`[^`\n]*`"
+    r"|<(@[!&]?|#)[^<>\n]+:(\d+)>"
+    r"|(?<![\w.<@/\\])@([\w.-]{2,32})",
+    re.DOTALL,
+)
 
 
 def recall_address(content: str) -> str | None:
@@ -232,6 +245,15 @@ def is_conversational(raw: dict[str, object]) -> bool:
         "",
         author.get("id"),
     )
+
+
+def card(req: dict[str, object]) -> dict[str, object]:
+    """A question card's message body: components alone, pinging nobody."""
+    return {
+        "flags": COMPONENTS_V2,
+        "components": req["components"],
+        "allowed_mentions": NO_MENTIONS,
+    }
 
 
 def user_view(user: dict[str, object]) -> dict[str, object]:
@@ -453,45 +475,52 @@ class Rest:
                 await asyncio.sleep(self._retry_delay(parsed, headers))
                 continue
             if status >= 400:
-                raise RestError(status, self._error_message(parsed))
+                code = parsed.get("code") if isinstance(parsed, dict) else None
+                raise RestError(status, self._error_message(parsed), code)
             return parsed
         raise RestError(429, "rate limited")
 
 
 class Cache:
-    """Guild names, roles, and channels (threads included) from gateway events."""
+    """Guild names, roles, channels (threads included), and who has written there."""
 
     def __init__(self) -> None:
         self.guilds: dict[str, dict[str, object]] = {}
+        # Role names by role id, by guild.
+        self.roles: dict[str, dict[str, object]] = {}
         self.channels: dict[str, dict[str, object]] = {}
+        # User ids by lowercase username, by guild or DM channel. An empty id is
+        # a name Discord found nobody for.
+        self.people: dict[str, dict[str, str]] = {}
 
     def put_channel(self, guild_id: str | None, channel: dict[str, object]) -> None:
-        resolved_guild = guild_id or _opt_str(channel.get("guild_id"))
         channel_id = str(channel["id"])
-        entry: dict[str, object] = {
+        self.channels[channel_id] = {
             "id": channel_id,
             "name": channel.get("name"),
             "type": channel.get("type"),
             "parent_id": channel.get("parent_id"),
             "position": channel.get("position", 0),
-            "guild_id": resolved_guild,
+            "guild_id": guild_id or _opt_str(channel.get("guild_id")),
         }
-        self.channels[channel_id] = entry
+
+    def put_people(self, place: str, users: list[dict[str, object]]) -> None:
+        names = self.people.setdefault(place, {})
+        for user in users:
+            if name := _str(user.get("username")):
+                names[name.lower()] = str(user["id"])
 
     def drop_channel(self, channel_id: str) -> None:
         self.channels.pop(channel_id, None)
 
     def guild_create(self, guild: dict[str, object]) -> None:
         gid = str(guild["id"])
-        self.guilds[gid] = {
-            "id": gid,
-            "name": guild.get("name"),
-            "roles": {
-                str(r["id"]): r.get("name")
-                for r in _list(guild.get("roles"))
-                if isinstance(r, dict)
-            },
+        self.roles[gid] = {
+            str(r["id"]): r.get("name")
+            for r in _list(guild.get("roles"))
+            if isinstance(r, dict)
         }
+        self.guilds[gid] = {"id": gid, "name": guild.get("name")}
         for channel in _list(guild.get("channels")):
             if isinstance(channel, dict):
                 self.put_channel(gid, channel)
@@ -500,35 +529,24 @@ class Cache:
                 self.put_channel(gid, thread)
 
     def put_role(self, guild_id: str, role: dict[str, object]) -> None:
-        guild = self.guilds.get(guild_id)
-        if guild is not None:
-            roles = guild.setdefault("roles", {})
-            if isinstance(roles, dict):
-                roles[str(role["id"])] = role.get("name")
+        if guild_id in self.roles:
+            self.roles[guild_id][str(role["id"])] = role.get("name")
 
     def drop_role(self, guild_id: str, role_id: str) -> None:
-        guild = self.guilds.get(guild_id)
-        if guild is not None:
-            roles = guild.get("roles")
-            if isinstance(roles, dict):
-                roles.pop(role_id, None)
+        self.roles.get(guild_id, {}).pop(role_id, None)
 
     def guild_delete(self, guild_id: str) -> None:
         self.guilds.pop(guild_id, None)
+        self.roles.pop(guild_id, None)
+        self.people.pop(guild_id, None)
         for cid in [c for c, v in self.channels.items() if v["guild_id"] == guild_id]:
             del self.channels[cid]
 
     def guild_view(self) -> list[dict[str, object]]:
         result: list[dict[str, object]] = []
         for gid, guild in self.guilds.items():
-            listed: list[dict[str, object]] = [
-                {
-                    "id": c["id"],
-                    "name": c["name"],
-                    "type": c["type"],
-                    "parent_id": c["parent_id"],
-                    "position": c["position"],
-                }
+            listed = [
+                {key: c[key] for key in ("id", "name", "type", "parent_id", "position")}
                 for c in self.channels.values()
                 if c["guild_id"] == gid and c["type"] in LISTED_TYPES
             ]
@@ -1054,6 +1072,9 @@ class Bot:
         users = {
             str(m["id"]): str(m["username"]) for m in raw_mentions if m.get("username")
         }
+        # A webhook picks its own name, so it could pass for someone here.
+        seen = raw_mentions if raw.get("webhook_id") else [author, *raw_mentions]
+        self.cache.put_people(guild_id or channel_id, seen)
         if self.user and self.user.get("username"):
             users.setdefault(str(self.user["id"]), str(self.user["username"]))
         me = str(self.user["id"]) if self.user else None
@@ -1084,8 +1105,7 @@ class Bot:
         """Readable names beside mention ids for the model to read back."""
         if "<@" not in content and "<#" not in content:
             return content
-        guild = self.cache.guilds.get(guild_id) if guild_id else None
-        roles = _dict(_dict(guild).get("roles"))
+        roles = self.cache.roles.get(guild_id, {}) if guild_id else {}
 
         def render(match: re.Match[str]) -> str:
             kind, snowflake = match.groups()
@@ -1101,6 +1121,55 @@ class Bot:
             return f"<{marker}{name}:{snowflake}>"
 
         return MENTION_RE.sub(render, content)
+
+    async def find_person(self, guild_id: str, name: str) -> None:
+        # The search matches nicknames and the start of a name too.
+        query = urllib.parse.urlencode({"query": name, "limit": 100})
+        members = await self.rest.call(
+            "GET", f"/guilds/{guild_id}/members/search?{query}"
+        )
+        users = [_dict(member.get("user")) for member in members]
+        found = [u for u in users if _str(u.get("username")).lower() == name]
+        self.cache.people.setdefault(guild_id, {}).setdefault(name, "")
+        self.cache.put_people(guild_id, found)
+
+    async def find_people(self, guild_id: str, content: str) -> None:
+        """Ask Discord once about each @name that nobody seen so far goes by."""
+        written = {
+            m[3].rstrip(".-").lower()
+            for m in WRITTEN_MENTION_RE.finditer(content)
+            if m[3]
+        }
+        seen = self.cache.people.get(guild_id, {})
+        try:
+            async with asyncio.timeout(FIND_PEOPLE_TIMEOUT):
+                for name in sorted(written - seen.keys() - {"", "everyone", "here"}):
+                    await self.find_person(guild_id, name)
+        except (OSError, RestError) as error:
+            log(f"could not look up the people a message names: {error!r}")
+
+    async def write_mentions(self, content: str, channel_id: str) -> str:
+        """The mentions the model wrote, as Discord reads them.
+
+        It writes the form `format_mentions` shows it, or the @username that
+        heads a message. A name nobody here goes by stays text.
+        """
+        channel = self.cache.channels.get(channel_id) or {}
+        if guild_id := channel.get("guild_id"):
+            await self.find_people(str(guild_id), content)
+        people = self.cache.people.get(str(guild_id or channel_id), {})
+
+        def render(match: re.Match[str]) -> str:
+            kind, snowflake, name = match.groups()
+            if kind:
+                return f"<{kind}{snowflake}>"
+            if name:
+                for known in (name, name.rstrip(".-")):
+                    if user_id := people.get(known.lower()):
+                        return f"<@{user_id}>{name[len(known) :]}"
+            return match.group(0)
+
+        return WRITTEN_MENTION_RE.sub(render, content)
 
     async def know_channel(self, channel_id: str) -> None:
         """REST messages carry no guild_id, so look an unseen channel up once."""
@@ -1190,6 +1259,9 @@ class Bot:
     ) -> SentMessages:
         ids: list[str] = []
         prefix = MEMORY_REPLY if require_reply else ""
+        # A recalled answer quotes people. It should not ping them again.
+        if not require_reply:
+            content = await self.write_mentions(content, channel_id)
         parts = split_content(content, MAX_CONTENT - len(prefix))
         for index, part in enumerate(parts):
             attached = files if files and index == len(parts) - 1 else None
@@ -1217,47 +1289,61 @@ class Bot:
             require_reply=req.get("require_reply") is True,
         )
 
-    async def op_dm(self, req: dict[str, object]) -> SentMessages:
+    async def dm_channel(self, user_id: object) -> str:
+        """The bot's DM channel with a person, opened if it was not."""
         channel = await self.rest.call(
-            "POST", "/users/@me/channels", {"recipient_id": str(req["user_id"])}
+            "POST", "/users/@me/channels", {"recipient_id": str(user_id)}
         )
         channel_id = str(channel["id"])
         self.dm_channels.add(channel_id)
+        return channel_id
+
+    async def op_dm(self, req: dict[str, object]) -> SentMessages:
+        channel_id = await self.dm_channel(req["user_id"])
         return await self.post_parts(
             channel_id, str(req["content"]), None, _str_list(req.get("files"))
         )
 
+    async def op_edit(self, req: dict[str, object]) -> dict[str, object]:
+        """Replace a message's text; Discord keeps the attachments a PATCH does
+        not name."""
+        content = await self.write_mentions(str(req["content"]), str(req["channel_id"]))
+        if len(content) > MAX_CONTENT:
+            raise ValueError(
+                f"an edit cannot be split: {len(content)} characters is over "
+                f"Discord's {MAX_CONTENT}"
+            )
+        raw = await self.rest.call(
+            "PATCH",
+            f"/channels/{req['channel_id']}/messages/{req['message_id']}",
+            {"content": content, "allowed_mentions": NO_MENTIONS},
+        )
+        return self.normalize(raw)
+
+    async def op_delete(self, req: dict[str, object]) -> None:
+        """Delete a message. One already gone counts as deleted, so the daemon
+        drops the text it kept."""
+        try:
+            await self.rest.call(
+                "DELETE", f"/channels/{req['channel_id']}/messages/{req['message_id']}"
+            )
+        except RestError as error:
+            if error.code != UNKNOWN_MESSAGE:
+                raise
+
     async def op_card(self, req: dict[str, object]) -> dict[str, str]:
         """Post a question card to a person's DM."""
-        channel = await self.rest.call(
-            "POST", "/users/@me/channels", {"recipient_id": str(req["user_id"])}
-        )
-        channel_id = str(channel["id"])
-        self.dm_channels.add(channel_id)
-        sent = await self.rest.call(
-            "POST",
-            f"/channels/{channel_id}/messages",
-            {
-                "flags": COMPONENTS_V2,
-                "components": req["components"],
-                "allowed_mentions": CARD_MENTIONS,
-            },
-        )
+        channel_id = await self.dm_channel(req["user_id"])
+        path = f"/channels/{channel_id}/messages"
+        sent = await self.rest.call("POST", path, card(req))
         return {"id": str(sent["id"]), "channel_id": channel_id}
 
     async def op_edit_card(self, req: dict[str, object]) -> dict[str, bool]:
         """Redraw a card. A message that is gone, or a DM the bot can no longer
         reach, answers `gone` so the daemon stops trying."""
+        path = f"/channels/{req['channel_id']}/messages/{req['message_id']}"
         try:
-            await self.rest.call(
-                "PATCH",
-                f"/channels/{req['channel_id']}/messages/{req['message_id']}",
-                {
-                    "flags": COMPONENTS_V2,
-                    "components": req["components"],
-                    "allowed_mentions": CARD_MENTIONS,
-                },
-            )
+            await self.rest.call("PATCH", path, card(req))
         except RestError as error:
             if error.status in (403, 404):
                 return {"gone": True}
@@ -1388,7 +1474,6 @@ class Bot:
             "PUT",
             f"/channels/{req['channel_id']}/messages/{req['message_id']}/reactions/{emoji}/@me",
         )
-        return
 
     async def op_typing(self, req: dict[str, object]) -> None:
         await self.rest.call("POST", f"/channels/{req['channel_id']}/typing")
@@ -1420,6 +1505,8 @@ class Bot:
         handlers: dict[str, Callable[[dict[str, object]], Awaitable[object]]] = {
             "send": self.op_send,
             "dm": self.op_dm,
+            "edit": self.op_edit,
+            "delete": self.op_delete,
             "card": self.op_card,
             "edit_card": self.op_edit_card,
             "interaction_reply": self.op_interaction_reply,

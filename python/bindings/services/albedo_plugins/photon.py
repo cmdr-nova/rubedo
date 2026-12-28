@@ -2,10 +2,11 @@ import base64
 import contextlib
 import os
 import stat
-from dataclasses import dataclass
+from collections.abc import Iterable
+from functools import partial
 from pathlib import Path
 
-from albedo_api import Host, HostError, PythonApi, scoped_host
+from albedo_api import HostError, HostSlot, PythonApi, reply_as, scoped_host
 
 MAX_ATTACHMENT_BYTES: int = 25 * 1024 * 1024
 STAGE_CHUNK_BYTES: int = 2 * 1024 * 1024
@@ -14,18 +15,7 @@ MAX_FILENAME_BYTES: int = 255
 type AttachmentSource = str | os.PathLike[str] | bytes | bytearray | memoryview
 
 
-@dataclass
-class _State:
-    host: Host | None = None
-
-
-_STATE = _State()
-
-
-def _host() -> Host:
-    if _STATE.host is None:
-        raise RuntimeError("photon plugin not initialized")
-    return _STATE.host
+_STATE = HostSlot("photon")
 
 
 def _invalid(message: str) -> PhotonError:
@@ -33,10 +23,7 @@ def _invalid(message: str) -> PhotonError:
 
 
 async def _call_str(method: str, args: dict[str, object]) -> str:
-    reply = await _host()(method, args)
-    if not isinstance(reply, str):
-        raise TypeError(f"expected str from {method}, got {type(reply).__name__}")
-    return reply
+    return reply_as(str, await _STATE(method, args), method)
 
 
 def _validate_filename(name: object) -> str:
@@ -76,7 +63,7 @@ def _validate_message_ref(message_ref: object) -> str:
 
 async def _discard(upload_id: str) -> None:
     with contextlib.suppress(HostError, RuntimeError):
-        await _host()("photon.discard_attachment", {"upload_id": upload_id})
+        await _STATE("photon.discard_attachment", {"upload_id": upload_id})
 
 
 async def _stage_chunk(
@@ -91,25 +78,30 @@ async def _stage_chunk(
     return await _call_str("photon.stage_attachment", args)
 
 
-async def _stage_buffer(view: memoryview) -> str:
-    total = len(view)
-    if total == 0:
-        raise _invalid("attachment must be nonempty")
-    if total > MAX_ATTACHMENT_BYTES:
-        raise _invalid("attachment exceeds 25 MiB limit")
+async def _stage(chunks: Iterable[bytes | memoryview], label: str) -> str:
+    """Stage `chunks` as one upload; a failure discards what was staged."""
     upload_id: str | None = None
     offset = 0
     try:
-        while offset < total:
-            chunk = view[offset : offset + STAGE_CHUNK_BYTES]
+        for chunk in chunks:
+            if offset + len(chunk) > MAX_ATTACHMENT_BYTES:
+                raise _invalid(f"{label} exceeds 25 MiB limit")
             upload_id = await _stage_chunk(upload_id, offset, chunk)
             offset += len(chunk)
     except BaseException:
         if upload_id is not None:
             await _discard(upload_id)
         raise
-    assert upload_id is not None
+    if upload_id is None:
+        raise _invalid(f"{label} is empty")
     return upload_id
+
+
+def _check_size(size: int, label: str, *, empty: str = "is empty") -> None:
+    if size == 0:
+        raise _invalid(f"{label} {empty}")
+    if size > MAX_ATTACHMENT_BYTES:
+        raise _invalid(f"{label} exceeds 25 MiB limit")
 
 
 def _resolve_path(raw_path: str) -> Path:
@@ -123,39 +115,16 @@ def _open_regular_file(path: Path) -> int:
         raise _invalid(f"could not open attachment {path}: {exc.strerror}") from exc
     try:
         info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            raise _invalid(f"{path} is not a regular file")
+        _check_size(info.st_size, path.name)
     except OSError as exc:
         os.close(descriptor)
         raise _invalid(f"could not stat attachment {path}: {exc.strerror}") from exc
-    if not stat.S_ISREG(info.st_mode):
+    except BaseException:
         os.close(descriptor)
-        raise _invalid(f"{path} is not a regular file")
-    if info.st_size == 0:
-        os.close(descriptor)
-        raise _invalid(f"{path.name} is empty")
-    if info.st_size > MAX_ATTACHMENT_BYTES:
-        os.close(descriptor)
-        raise _invalid(f"{path.name} exceeds 25 MiB limit")
+        raise
     return descriptor
-
-
-async def _stage_path(path: Path) -> str:
-    descriptor = _open_regular_file(path)
-    upload_id: str | None = None
-    offset = 0
-    with os.fdopen(descriptor, "rb") as handle:
-        try:
-            while chunk := handle.read(STAGE_CHUNK_BYTES):
-                if offset + len(chunk) > MAX_ATTACHMENT_BYTES:
-                    raise _invalid(f"{path.name} exceeds 25 MiB limit")
-                upload_id = await _stage_chunk(upload_id, offset, chunk)
-                offset += len(chunk)
-        except BaseException:
-            if upload_id is not None:
-                await _discard(upload_id)
-            raise
-    if upload_id is None:
-        raise _invalid(f"{path.name} is empty")
-    return upload_id
 
 
 async def _prepare_attachment(
@@ -165,16 +134,20 @@ async def _prepare_attachment(
         if name is None:
             raise _invalid("name is required when sending raw bytes")
         filename = _validate_filename(name)
-        upload_id = await _stage_buffer(memoryview(file).cast("B"))
-        return upload_id, filename
+        view = memoryview(file).cast("B")
+        _check_size(len(view), "attachment", empty="must be nonempty")
+        step = STAGE_CHUNK_BYTES
+        chunks = (view[at : at + step] for at in range(0, len(view), step))
+        return await _stage(chunks, "attachment"), filename
     if isinstance(file, (str, os.PathLike)):
         raw_path = os.fspath(file)
         if not isinstance(raw_path, str) or not raw_path.strip():
             raise _invalid("file path must be nonempty text")
         resolved = _resolve_path(raw_path)
         filename = _validate_filename(resolved.name if name is None else name)
-        upload_id = await _stage_path(resolved)
-        return upload_id, filename
+        with os.fdopen(_open_regular_file(resolved), "rb") as handle:
+            reads = iter(partial(handle.read, STAGE_CHUNK_BYTES), b"")
+            return await _stage(reads, resolved.name), filename
     raise _invalid("file must be a path or bytes")
 
 

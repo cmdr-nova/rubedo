@@ -10,17 +10,17 @@ around them.
 
 ## Owners
 
-- [`usage/stats.gleam`](../apps/albedo/src/albedo/usage/stats.gleam) builds the
-  report from the hourly counts, the session and family rows, and the
+- [`usage/stats.gleam`](../apps/albedo/src/albedo/records/usage/stats.gleam)
+  builds the report from the hourly counts, the session and family rows, and the
   extensions' stats contributions.
-- [`usage/wrapped.gleam`](../apps/albedo/src/albedo/usage/wrapped.gleam) keeps
-  the yearly snapshot, its background job, and the seen flag.
-- [`usage/kaomoji.gleam`](../apps/albedo/src/albedo/usage/kaomoji.gleam)
+- [`usage/wrapped.gleam`](../apps/albedo/src/albedo/records/usage/wrapped.gleam)
+  keeps the yearly snapshot, its background job, and the seen flag.
+- [`usage/kaomoji.gleam`](../apps/albedo/src/albedo/records/usage/kaomoji.gleam)
   recognises kaomoji in assistant text and tallies them.
-- [`migrations/stats_hours.gleam`](../apps/albedo/src/albedo/storage/migrations/stats_hours.gleam)
+- [`migrations/stats_hours.gleam`](../apps/albedo/src/albedo/records/storage/migrations/stats_hours.gleam)
   installs the triggers that keep the hourly counts and backfills older history
   in the background.
-- [`http_resources.gleam`](../apps/albedo/src/albedo/http/http_resources.gleam)
+- [`http_resources.gleam`](../apps/albedo/src/albedo/http/configuration/http_resources.gleam)
   parses the parameters and encodes the generated `albedo_wire` records.
 
 ## Hourly counts
@@ -102,10 +102,10 @@ session deleted before the backfill reaches it loses its uncounted rows.
 renames them with the extensions' `extension.ToolNamesPlugin` contributions and
 adds together the counts of recorded names that get one name, before it picks
 the most called. The `mcp` extension's
-[`stats.tool_names`](../extensions/mcp/src/albedo_ext_mcp/stats.gleam) gives
-each configured server's tool the `server/tool` name `mcp.call` takes, such as
-`web-extract/web_search`, from the catalogues saved in `mcp_catalogues`. A
-recorded name whose hash differs, as after a server was renamed to one that
+[`stats.tool_names`](../extensions/mcp/src/albedo_ext_mcp/host/stats.gleam)
+gives each configured server's tool the `server/tool` name `mcp.call` takes,
+such as `web-extract/web_search`, from the catalogues saved in `mcp_catalogues`.
+A recorded name whose hash differs, as after a server was renamed to one that
 spells the same, matches by the advertised name without its hash when that names
 one tool. Every other name, such as `python`, an editor server's tool or a tool
 of a server no longer configured, is reported as recorded.
@@ -146,8 +146,14 @@ checking every 500 ms, so a snapshot never holds partial counts. Then it counts
 the transcript rows, builds the report, and reads every transcript row in `seq`
 order, 256 at a time with a 2 ms pause between reads. It decodes the assistant
 text of rows of the year that are no older than their session. Tool results are
-skipped undecoded by their packed `tool_output` tag. A snapshot that no longer
-decodes reads as none and is computed again.
+skipped undecoded by their packed `tool_output` tag.
+
+[The snapshot owner](../apps/albedo/src/albedo/records/usage/wrapped.gleam)
+checks both the report and the tally with the generated `albedo_wire/usage`
+codecs ([wire generator](../packages/albedo_wire/generate.sh)) before saving
+them. Both must decode for a snapshot to be ready. Completed reports from before
+`progress` was added read with null progress. An unreadable pair follows the
+same claim and retry rules as a missing snapshot.
 
 While the status is `computing`, `progress` says what the job waits on:
 `gathering` with the backfill's rows while the backfill runs, then `counting`
@@ -176,18 +182,18 @@ combining accent, or is an ASCII eye, mouth and eye like `(^_^)`. Arms and
 sparkles written against it on either side belong to it. Text inside Markdown
 code, a bracket right after a word, and parentheses holding digits, quotes,
 words or Japanese prose are not faces. The
-[examples](../apps/albedo/test/albedo/usage/kaomoji_test.gleam) come from a real
-home's messages.
+[examples](../apps/albedo/test/albedo/records/usage/kaomoji_test.gleam) come
+from a real home's messages.
 
 ## Tests
 
-- [`stats_hours_test`](../apps/albedo/test/albedo/usage/stats_hours_test.gleam)
+- [`stats_hours_test`](../apps/albedo/test/albedo/records/usage/stats_hours_test.gleam)
   compares the counts, part backfilled in small chunks between later writes and
   restarts and part kept by triggers, with a model of the rules above. It also
   resumes after a chunk that fails mid-transaction and keeps a home an older
   build backfilled whole.
-- [`stats_test`](../apps/albedo/test/albedo/usage/stats_test.gleam) checks the
-  year window, days, streaks and punchcard against Erlang's calendar.
-- [`wrapped_test`](../apps/albedo/test/albedo/usage/wrapped_test.gleam) covers
-  the job, stale offsets, availability and the seen flag, and a year whose job
-  waits for the backfill while it is already offered.
+- [`stats_test`](../apps/albedo/test/albedo/records/usage/stats_test.gleam)
+  checks the year window, days, streaks and punchcard against Erlang's calendar.
+- [`wrapped_test`](../apps/albedo/test/albedo/records/usage/wrapped_test.gleam)
+  covers the job, stale offsets, availability and the seen flag, and a year
+  whose job waits for the backfill while it is already offered.

@@ -10,11 +10,11 @@
 //// `deliverable_in` gates in `ingest` or `manager`.
 
 import albedo_ext_discord/extension
-import albedo_ext_discord/ingest
+import albedo_ext_discord/gateway/manager
+import albedo_ext_discord/gateway/port
 import albedo_ext_discord/ledger
-import albedo_ext_discord/manager
-import albedo_ext_discord/memory
-import albedo_ext_discord/port
+import albedo_ext_discord/messages/ingest
+import albedo_ext_discord/messages/memory
 import albedo_ext_discord/table_fixture
 import albedo_ext_discord/transfer
 import albedo_property
@@ -147,6 +147,7 @@ fn make_tables(cfg: TestTablesConfig) -> core_tables.Tables {
     ),
     mail: core_tables.Mail(..tables.mail, statuses: fn(_, _) { Ok([]) }),
     images: core_tables.Images(..tables.images, insert: fn(_, _) { Ok(Nil) }),
+    trace: core_tables.untraced(),
     transfers: core_tables.Transfers(occurrence: fn(_, _, _, _) { Ok(None) }),
   )
 }

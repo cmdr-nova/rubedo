@@ -13,22 +13,19 @@ import type { SessionFilter } from './session-filter';
 export type Phase = components['schemas']['SessionStatus']['phase'];
 export type CompactionProgress = components['schemas']['CompactionProgress'];
 
-export type PromptSource = components['schemas']['PromptSource'];
 export type PromptSet = components['schemas']['PromptSet'];
-export type PromptMetadata = components['schemas']['PromptMetadata'];
 export type SessionConfiguration =
   components['schemas']['SessionConfiguration'];
 export type SessionConfigurationResource =
   components['schemas']['SessionConfigurationResource'];
 export type Session = components['schemas']['SessionSummary'];
 export type PreferencePatch = components['schemas']['PreferencePatch'];
-export type SelectionPatch = components['schemas']['SelectionPatch'];
 export type CompactionResult = components['schemas']['CompactionResult'];
 
 export type Choice = Pick<
   components['schemas']['SessionConfiguration'],
   'provider_profile' | 'model' | 'effort'
-> & { cyber_access?: null | 'daybreak_blue' };
+> & { cyber_access?: null | 'daybreak_blue'; tier?: string | null };
 
 /** Conditional configuration edits preserve an observed validator and surface stale writes. */
 export type SessionConfigPatch = components['schemas']['SessionPatch'];
@@ -55,7 +52,7 @@ export async function listSessions(
       },
       signal,
     }),
-  ) as Page<Session>;
+  );
   return {
     next: page.next,
     items: page.items.map((session) => ({
@@ -261,14 +258,8 @@ async function observeCompaction(
         );
     }
     validateReceipt(receipt);
-    const deadline = Date.now() + 200_000;
     let delay = 200;
     while (receipt.state === 'running') {
-      const remaining = deadline - Date.now();
-      if (remaining <= 0)
-        throw new Error(
-          `Compaction ${action.id} is still unresolved. Retry to read the same action.`,
-        );
       if (!notified) {
         // A followed session announces the settled action. A slow poll still
         // catches an interruption that sends no notice, such as when the
@@ -277,7 +268,7 @@ async function observeCompaction(
         await new Promise<void>((resolve) => {
           const timer = setTimeout(
             resolve,
-            Math.min(followed ? FOLLOWED_COMPACTION_POLL : delay, remaining),
+            followed ? FOLLOWED_COMPACTION_POLL : delay,
           );
           wake = () => {
             clearTimeout(timer);
@@ -312,7 +303,7 @@ export async function reloadSession(
       params: { path: { session_id: sessionId } },
       body: { target },
     }),
-  ) as components['schemas']['ReloadResult'];
+  );
 }
 
 /** The sessions a session started: its child agents, with their own status. */
@@ -323,6 +314,20 @@ export async function listChildren(
   const page = unwrap(
     await apiClient.GET('/sessions', {
       params: { query: { parent_id: sessionId, limit: 200 } },
+      signal,
+    }),
+  );
+  return page.items;
+}
+
+/** Every session a session started, its child agents and the root peers alike, with their own status. */
+export async function listStarted(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<Session[]> {
+  const page = unwrap(
+    await apiClient.GET('/sessions', {
+      params: { query: { started_by: sessionId, limit: 200 } },
       signal,
     }),
   );
@@ -499,6 +504,18 @@ export async function readSessionConfiguration(
   return { etag: result.response.headers.get('etag') ?? '', value };
 }
 
+export async function sessionTier(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<components['schemas']['SessionTier']> {
+  return unwrap(
+    await apiClient.GET('/sessions/{session_id}/tier', {
+      params: { path: { session_id: sessionId } },
+      signal,
+    }),
+  );
+}
+
 export async function configureSession(
   sessionId: string,
   change: SessionConfigPatch,
@@ -513,7 +530,7 @@ export async function configureSession(
           path: { session_id: sessionId },
           header: { 'If-Match': etag },
         },
-        body: change as components['schemas']['SessionPatch'],
+        body: change,
       }),
     );
     return result.resource;

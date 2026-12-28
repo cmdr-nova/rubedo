@@ -8,6 +8,14 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
 
+pub fn chat_context_overflow_without_a_code_test() -> Nil {
+  let data =
+    "{\"error\":{\"message\":\"the prompt does not fit: it is 9100 tokens and the context is 8192, 908 tokens over.\",\"type\":\"invalid_request_error\",\"code\":null}}"
+  let assert Error(types.Refused(types.ContextTooLong, None, _)) =
+    send(stream.new(types.ChatCompletions), "", data)
+  Nil
+}
+
 pub fn responses_incomplete_never_exposes_executable_calls_test() -> Result(
   #(stream.State, List(types.Event), Option(types.Turn)),
   types.Error,
@@ -19,6 +27,20 @@ pub fn responses_incomplete_never_exposes_executable_calls_test() -> Result(
     [],
     Some(types.Turn(None, [_], [], None, types.LengthLimit, None, [], None)),
   )) = send(stream.new(types.Responses), "response.incomplete", data)
+}
+
+pub fn responses_name_their_model_once_they_end_test() -> Result(
+  #(stream.State, List(types.Event), Option(types.Turn)),
+  types.Error,
+) {
+  let created =
+    "{\"type\":\"response.created\",\"response\":{\"id\":\"r\",\"model\":\"asked-for\"}}"
+  let assert Ok(#(state, [types.Started("r")], None)) =
+    send(stream.new(types.Responses), "response.created", created)
+  let completed =
+    "{\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"model\":\"answered\",\"output\":[]}}"
+  let assert Ok(#(_, [types.Served(Some("answered"), None)], Some(_))) =
+    send(state, "response.completed", completed)
 }
 
 pub fn responses_provider_failures_and_malformed_fields_are_typed_test() -> Nil {
@@ -329,8 +351,65 @@ pub fn malformed_json_and_content_filter_finish_are_typed_test() -> Result(
   let assert Ok(#(
     _,
     [],
-    Some(types.Turn(_, _, [], _, types.ContentFiltered, None, [], None)),
+    Some(types.Turn(
+      _,
+      _,
+      [],
+      _,
+      types.ContentFiltered(None, None),
+      None,
+      [],
+      None,
+    )),
   )) = send(state, "", "[DONE]")
+}
+
+/// Beside a content filter the wire's `refusal` text is why the reply was
+/// blocked: it belongs to the finish, not to what the model said.
+pub fn a_blocked_reply_says_why_and_replays_only_what_the_model_said_test() -> Nil {
+  let assert Ok(#(state, [types.TextDelta(0, 0, "part")], None)) =
+    send(
+      stream.new(types.ChatCompletions),
+      "",
+      "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"part\"},\"finish_reason\":null}]}",
+    )
+  let assert Ok(#(state, [], None)) =
+    send(
+      state,
+      "",
+      "{\"choices\":[{\"index\":0,\"delta\":{\"refusal\":\"not allowed\"},\"finish_reason\":null}]}",
+    )
+  let assert Ok(#(state, [], None)) =
+    send(
+      state,
+      "",
+      "{\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"content_filter\"}]}",
+    )
+  let assert Ok(#(_, [], Some(chat))) = send(state, "", "[DONE]")
+  let assert Ok(#(_, _, Some(responses))) =
+    send(
+      stream.new(types.Responses),
+      "response.incomplete",
+      "{\"type\":\"response.incomplete\",\"response\":{\"id\":\"r\",\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"content_filter\"},\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"part\"},{\"type\":\"refusal\",\"refusal\":\"not allowed\"}]}]}}",
+    )
+  list.each([chat, responses], fn(turn) {
+    assert turn.finish == types.ContentFiltered(None, Some("not allowed"))
+    let assert [item] = turn.output
+    let replayed = json.to_string(types.replay_json(item))
+    assert string.contains(replayed, "part")
+    assert !string.contains(replayed, "not allowed")
+  })
+}
+
+pub fn a_response_blocked_before_any_text_replays_nothing_test() -> Nil {
+  let assert Ok(#(_, _, Some(turn))) =
+    send(
+      stream.new(types.Responses),
+      "response.incomplete",
+      "{\"type\":\"response.incomplete\",\"response\":{\"id\":\"r\",\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"content_filter\"},\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"refusal\",\"refusal\":\"not allowed\"}]}]}}",
+    )
+  assert turn.finish == types.ContentFiltered(None, Some("not allowed"))
+  assert turn.output == []
 }
 
 pub fn chat_assembles_name_fragments_and_encodes_tool_only_content_as_null_test() -> Result(

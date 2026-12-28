@@ -53,10 +53,15 @@ follow [wiki authoring instructions](AGENTS.md) and
   and client communication.
 - [Browser view](browser-view.md): the kernel's Chrome streamed to the web
   client, and input driven from it.
+- [Local models](../native/model/README.md): the runner for ONNX text
+  classifiers on the CPU, and its protocol.
+- [Trace export](../extensions/export/README.md): a redacted copy of a session,
+  checked by a person before it is saved.
 - [Image generation](../extensions/imagegen/README.md): drivers, references,
   output, and recovery.
-- [Command shims](shims.md) for [Nix](../extensions/nix/README.md) and
-  [Cargo through mbx](../extensions/mbx/README.md) on job `PATH`.
+- [Command shims](shims.md) for [Nix](../extensions/nix/README.md),
+  [Cargo through mbx](../extensions/mbx/README.md), and
+  [Rex](../extensions/rex/README.md) on job `PATH`.
 - [Direnv](../extensions/direnv/README.md): workspace environment updates.
 
 ## Extensions and commands
@@ -74,6 +79,8 @@ follow [wiki authoring instructions](AGENTS.md) and
   reads.
 - [MCP](../extensions/mcp/README.md): configured servers, editor servers, and
   Python calls.
+- [Ask](../extensions/ask/README.md): which profiles score lines and embed text
+- [Stencil](../extensions/stencil/README.md): profiles that score lines
 - [Web search](../extensions/web_search/README.md): search bindings and provider
   selection.
 - [Paperclips](../extensions/paperclips/README.md): model reports and user

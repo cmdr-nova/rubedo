@@ -67,6 +67,23 @@ which keeps its answer on the upstream as `model_info`. Compaction weighs that
 bound answer and the upstream's image limits and does not look the model up
 again.
 
+Providers declare count, file, thread, cache and media support when constructing
+[rotating routes](../packages/albedo_sdk/src/albedo_sdk/rotation.gleam). The
+[host](../apps/albedo/src/albedo/runtime/request/route.gleam) chooses the model
+limits.
+[`extension.bind_model`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam)
+applies the same readable input to streaming and counting. It declines to count
+requests carrying clips, and fills an output limit only on streams that need
+one.
+
+When a provider serves another catalog's entry,
+[`extension.served_model`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam)
+sets the request ID, serving provider, endpoint and credential names together.
+`albedo_models_dev.with_fallback` fills in facts a provider leaves unstated. A
+lower picture limit from either the wire or the model facts wins. A limit of
+zero excludes pictures, not audio or video. An absent limit does not exclude
+pictures.
+
 When a model is missing, the
 [catalogue lookup](../packages/albedo_models_dev/src/albedo_models_dev.gleam)
 can infer low, medium, and high reasoning efforts from certain model names. That
@@ -78,15 +95,99 @@ the window stays unknown unless the user sets a compaction window.
 
 [`ModelInfo`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam) carries an
 optional `display_name` separately from the request's model ID. The
-[model resource](../apps/albedo/src/albedo/http/http_resources.gleam) returns it
-as `label`, falling back to the ID for absent or blank names. Names are
-presentation only, and clients send the original ID when selecting or invoking a
-model.
+[model resource](../apps/albedo/src/albedo/http/configuration/http_resources.gleam)
+returns it as `label`, falling back to the ID for absent or blank names. Names
+are presentation only, and clients send the original ID when selecting or
+invoking a model.
+
+Clients showing a model's ID, or falling back to it for a model with no display
+name, show only the segment after the last `/`. In a provider's model list, an
+ID whose short form another model of the same provider shares keeps the full ID
+so the rows read apart. The terminal and web clients each format this in their
+own presentation layer
+([`format.go`](../cli/internal/tui/screens/pickers/model/format.go),
+[`modelEffort.ts`](../web/src/lib/ui/modelEffort.ts)).
 
 The Codex and Claude catalogs retain upstream `display_name`. The models.dev
 projection keeps each model's `name` through trimming and index reloads.
 Unattributed lookup uses a name only when the reported nonempty names agree.
 Older caches without names still work.
+
+## What a provider can do
+
+Every field of `ModelProvider` but its name is optional, and an extension whose
+profiles chat starts from `extension.chat_provider`. `resolve` runs a session.
+`embed` turns texts into vectors, told whether they are queries or documents,
+and `attend` scores lines against a question
+([`sdk/retrieval`](../packages/albedo_sdk/src/albedo_sdk/retrieval.gleam)).
+[Ask](../extensions/ask/README.md) chooses which profiles do those two.
+
+A provider without `resolve` cannot chat, and neither can a profile saved with
+`"chat": false`, such as an `openai` one for an embedding server.
+`extension.chats` asks both. Those profiles are left out of agents' models, the
+proxy's list and both clients' pickers, which read `chat` on the profile.
+`extension.upstream` refuses them, and so does a settings change that would make
+one the default. A profile whose extension is not installed still counts as
+chatting, so its error says what is missing.
+
+## Tiers
+
+A provider extension can offer routing or service tiers for a model through
+`ModelProvider.tiers` in
+[`albedo_sdk/extension`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam).
+The callback answers `Tiers(list, default, source)` with each offered tier's id,
+label, and optional detail, `TiersUnavailable(reason)` for a provider or model
+without tiers, or `TiersUnknown(reason)` when the list cannot be read. The
+extension decides what a tier means on the wire: the
+[nexus extension](../extensions/nexus/README.md) maps a Fireworks router tier to
+a router model id, while other providers can map one onto a service tier or
+speed field.
+
+A session stores `tier` as an optional tier id; `None` follows the provider's
+default, and `default`, `reset`, and `off` clear it. The
+[model resource](../apps/albedo/src/albedo/http/configuration/http_resources.gleam)
+exposes it on the session and its configuration. `GET /sessions/{id}/tier`
+answers the current choice with the extension's support;
+`PATCH /sessions/{id}/configuration` sets or clears it. Setting a tier requires
+the extension to list it, and a model or profile switch clears it unless the
+change names one. The runtime checks the chosen tier again per request and
+refuses a tier the extension no longer offers. An agent names one for a session
+it starts or switches ([agents](agent-sessions.md#starting-agents)). `/tier`
+reads or sets it; the terminal header shows the tier and the web model picker
+draws a tier menu beside reasoning. Fast mode remains a separate session toggle.
+The [nexus extension](../extensions/nexus/README.md) reads its Fireworks key
+from the nexus CLI when the profile names none, and signs in by running the
+CLI's paste-code flow, which replaces the machine's key with a fresh one. A
+profile signed in that way follows the CLI's current key, so it keeps working
+when the CLI rotates it.
+
+## Changes during a turn
+
+A turn that runs keeps its model, effort and tier until its next provider
+request.
+[`session_switch`](../apps/albedo/src/albedo/session/routing/session_switch.gleam)
+holds one queued change per session, saved on `sessions` (`pending_switch_*`) so
+a restart applies it. Three callers add to it:
+
+- a parent's [`child.switch`](agent-sessions.md#relationships-and-operations);
+- the session's own model, through `commands.effort(level)` and
+  `commands.tier(id)`. `/model` and `/fast` stay with the user;
+- a person's `PATCH /sessions/{id}/configuration` that names nothing but
+  `effort` and `tier`. A patch that also changes the model is still refused with
+  `session_busy`.
+
+Each field keeps who asked for it. The last choice of a field wins, choices of
+different fields apply together, and choosing the current value takes a queued
+choice back. A change is checked when it is queued and again when it applies,
+and a refusal then reaches everyone who asked. The session snapshot reports the
+queue as `pending_switch`, and a note in the transcript says who made each
+change once it applies. A profile an external agent runs reads its settings as a
+turn opens, so its effort and tier change when the turn ends.
+
+Changing effort can drop the provider's cached prefix. In one request ledger,
+the median cached share of the next request fell from 0.99 to 0.13 on Claude (3
+changes) and from 0.98 to 0 on Gemini (9 changes). It holds no such sample for
+GPT models, and does not record tiers.
 
 ## Reasoning defaults
 
@@ -95,9 +196,9 @@ supported reasoning levels and the optional `default_effort` separately, both as
 `types.Effort`. Each catalog reads its provider's names into that type at its
 own edge and leaves out any name Albedo has no level for. An ordered list of
 supported levels does not establish a provider default. The
-[model resource](../apps/albedo/src/albedo/http/http_resources.gleam) exposes
-both facts to clients, and a null default means that Albedo does not know the
-level.
+[model resource](../apps/albedo/src/albedo/http/configuration/http_resources.gleam)
+exposes both facts to clients, and a null default means that Albedo does not
+know the level.
 
 The [Codex catalog](../extensions/codex/src/albedo_ext_codex/catalog.gleam)
 retains the backend's `default_reasoning_level` as `default_effort` in its
@@ -165,19 +266,24 @@ the turn's effort because they read the turn's cached prefix. A generated title
 asks for `none`, which a provider sends as the lowest level the model takes. The
 request ledger records the effort a request asked for.
 
-New sessions save `inherit` when effort is omitted or null. Existing saved
-levels remain explicit overrides. Existing null choices retain their legacy
-omission behavior, and Codex's legacy null choice still sends `medium` to match
-its earlier encoder. See
-[session settings](settings.md#session-configuration-and-catalog) for the
-persistence and validation owners.
+New sessions save `inherit` when effort is omitted or null, or `default` when
+the model does not offer the profile's saved level. Existing saved levels remain
+explicit overrides. Existing null choices retain their legacy omission behavior,
+and Codex's legacy null choice still sends `medium` to match its earlier
+encoder. See [session settings](settings.md#session-configuration-and-catalog)
+for the persistence and validation owners.
 
 The clients annotate the actual default level in their reasoning menus. They
 show a provider-default entry only when its level is unknown, and display the
 effective level separately from its source (the profile, the model default, or
 an Albedo fallback). When a profile overrides effort, a separate advanced action
-switches between that profile and the model default. Normal model and reasoning
-selections affect only the current session, while saving profile defaults
+switches between that profile and the model default.
+
+Choosing a model in the terminal or web client, from a picker or as `/model x`,
+also makes it the default: the client saves the model on its profile and makes
+that profile the one new sessions start on. Other open sessions keep their
+model. Reasoning selections affect only the current session, because sessions
+that follow the profile would change with it, and saving them on the profile
 requires a separate explicit action. Do not expose `inherit` and `default` as
 competing effort levels. See the [terminal controls](tui.md#reasoning-controls)
 and [web controls](web.md#reasoning-controls).
@@ -191,7 +297,7 @@ names, enabled or not:
 - [`runtime.profile_effort_override`](../apps/albedo/src/albedo/runtime.gleam)
   uses its `efforts` in place of the catalog's list. The model resource and
   session effort validation both read it.
-- [`session_configure`](../apps/albedo/src/albedo/session/session_configure.gleam)
+- [`session_configure`](../apps/albedo/src/albedo/session/routing/session_configure.gleam)
   calls its `replay` with the latest projected history before it queues or
   applies a model switch.
 
@@ -219,9 +325,9 @@ Nothing a home saved for the extension is deleted or rewritten:
   ([profile renames and deletions](settings.md#profile-renames-and-deletions)).
 - A session on such a profile loads and shows its transcript. A turn is refused
   with its inputs kept, as for a missing provider, with the notice of
-  [`removed.notice`](../apps/albedo/src/albedo/composition/removed.gleam): what
-  the profile names, why it is gone, and how to add an agent profile. Choosing
-  another profile for the session lets it go on.
+  [`removed.notice`](../apps/albedo/src/albedo/assembly/composition/removed.gleam):
+  what the profile names, why it is gone, and how to add an agent profile.
+  Choosing another profile for the session lets it go on.
 - The table `antigravity_request_state` and the extension's saved settings stay
   where they are. Nothing reads them, and deleting a session no longer deletes
   its row there.
@@ -239,8 +345,8 @@ profile.
 
 ### What the agent reported
 
-[`offers`](../apps/albedo/src/albedo/acp_client/offers.gleam) keeps what an
-agent told a profile it offers: the choices of its `model` option, and the
+[`offers`](../apps/albedo/src/albedo/agent/acp_client/offers.gleam) keeps what
+an agent told a profile it offers: the choices of its `model` option, and the
 choices of its `thought_level` option under the model the conversation was on at
 the time. The [keeper](acp-client.md#the-agents-process) hands each
 `configOptions` it reads to `Spec.offered` before it sets anything, so a turn
@@ -258,20 +364,21 @@ The record is one file per profile, `<home>/acp/models/<profile>.json`:
   as having learned nothing, since another command is another agent.
 - A renamed profile starts over, and a deleted one leaves its file behind.
 
-[`session_provider`](../apps/albedo/src/albedo/session/session_provider.gleam)
+[`session_provider`](../apps/albedo/src/albedo/session/history/session_provider.gleam)
 holds the two readers. Both answer `None` for a profile no installed extension
 runs through an agent.
 
 - `agent_offers` answers the recorded offers, or the profile's `agent.models`
   with no levels when nothing is recorded. It starts no agent.
-  [`child_models`](../apps/albedo/src/albedo/session/child_models.gleam) uses
-  it, so a child or a switched session takes the profile's `model` or an id the
-  agent offers, and resolving a model across every profile starts no program.
+  [`child_models`](../apps/albedo/src/albedo/session/registry/child_models.gleam)
+  uses it, so a child or a switched session takes the profile's `model` or an id
+  the agent offers, and resolving a model across every profile starts no
+  program.
 - `asked_agent_offers` asks the agent first when nothing is recorded
   ([asking the agent](#asking-the-agent)), within `ask_wait_ms` (20 s) and
   without a sign-in, and falls back as `agent_offers` does. A listing,
   `GET /models?provider_profile=<name>`
-  ([`http_resources.catalogue_models`](../apps/albedo/src/albedo/http/http_resources.gleam)),
+  ([`http_resources.catalogue_models`](../apps/albedo/src/albedo/http/configuration/http_resources.gleam)),
   uses it, which the terminal `/model` picker and the web picker read. The same
   read about one model (`model=<id>`) is made often and uses `agent_offers`.
   Each model is named as the agent names it and carries no window, default
@@ -295,8 +402,8 @@ chosen.
 
 ### Asking the agent
 
-[`enquiry.ask`](../apps/albedo/src/albedo/acp_client/enquiry.gleam) learns what
-an agent offers without a turn:
+[`enquiry.ask`](../apps/albedo/src/albedo/agent/acp_client/enquiry.gleam) learns
+what an agent offers without a turn:
 
 1. It starts a [keeper](acp-client.md#the-agents-process) of its own and opens a
    scratch conversation (`keeper.scratch`) in `<home>/acp/enquiries`, with no
@@ -320,7 +427,7 @@ A caller chooses whether an agent that is not signed in is
 passes `sign_in.ByHand`, so a read never opens a browser.
 
 A setup form asks through `/agent-enquiries/{profile}`
-([`http_agent_enquiries`](../apps/albedo/src/albedo/http/http_agent_enquiries.gleam),
+([`http_agent_enquiries`](../apps/albedo/src/albedo/http/connections/http_agent_enquiries.gleam),
 [behavior](../docs/http-api-design.md#agent-enquiries)):
 
 - `settings.profile_with_agent` builds the profile as the form's `agent` patch
@@ -349,7 +456,7 @@ callers that name no profile:
   extension and an endpoint, not a profile, so profiles for different agents
   list each other's ids there. A profile without `models` adds nothing.
 - **Model ids.**
-  [`session_configure`](../apps/albedo/src/albedo/session/session_configure.gleam)
+  [`session_configure`](../apps/albedo/src/albedo/session/routing/session_configure.gleam)
   does not check a session's model against a list, so a session on an agent
   profile accepts any id.
 - **Model facts.** The catalog answers a lookup at no endpoint for an id that an
@@ -362,7 +469,7 @@ callers that name no profile:
   `xhigh` for every model on an `acp` profile. They are the values of the
   `thought_level` option of `agy acp`.
 
-[`session_provider.configured_agent`](../apps/albedo/src/albedo/session/session_provider.gleam)
+[`session_provider.configured_agent`](../apps/albedo/src/albedo/session/history/session_provider.gleam)
 resolves the agent of a session from its saved profile. It returns `Ok(None)`
 for an ordinary provider profile, and otherwise an `AgentChoice`:
 
@@ -413,6 +520,13 @@ fetch already running for the same entry. The
 [proxy](../extensions/proxy/README.md) uses one saved-profile snapshot to list
 models, choose endpoints, and resolve profile efforts. Bedrock reads its API
 mode from the decoded profile supplied by the runtime.
+
+A catalog that accepts more ids than a picker should show wraps its listing in
+`Shown`, whose `choices` picks the shown ids from the listed ones and the ids a
+caller keeps visible. `extension.provider_model_choices` reads those for the
+picker, `agents.models` and a first sign-in's profile. `provider_model_names`,
+which switching models, transfer checks and tiers read, still returns every
+listed id. Both read the same cached fetch.
 
 ### Custom Anthropic, Google AI Studio, and OpenAI-compatible lists
 
@@ -465,10 +579,18 @@ proxy cannot carry, so another daemon reaching Claude through the proxy still
 sends images, and sends audio only to a route that takes it.
 
 Each successful refresh replaces the saved input modalities for that endpoint,
-while an omitted field falls back to the usual catalog lookup. The extension's
-picker keeps a model that reports `architecture.output_modalities` (read by
-`catalog.output_modalities`) when it lists `text`, and hides one that does not.
-Only a listed model without that field is judged by its ID's name. The
+while an omitted field falls back to the usual catalog lookup. The same file
+keeps the context window and largest output a row states, reading the names
+vLLM, OpenRouter, llama.cpp and similar compatible servers use (`meta.n_ctx`,
+`max_model_len`, `context_length` and `limit.context` for the window;
+`limit.output` and `top_provider.max_completion_tokens` for the output). A
+stated window or output overrides models.dev's row, and a stated window is also
+the ceiling `/raise-cap` uses, while a model fact's `context` entry and a
+session's `compactAt` still win. Facts files from before these fields load with
+them unstated. The extension's picker keeps a model that reports
+`architecture.output_modalities` (read by `catalog.output_modalities`) when it
+lists `text`, and hides one that does not. Only a listed model without that
+field is judged by its ID's name. The
 [ordinary HTTP client](../packages/albedo_sdk/src/albedo_sdk/http.gleam)
 preserves response headers for conditional catalog requests. Mixed-credential
 catalog reads do not establish model-session affinity.

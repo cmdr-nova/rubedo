@@ -94,6 +94,7 @@
   import type { Usage } from '../transcript/context';
   import { watchFamily } from '../sessions/agents';
   import { workingBelow } from '../transcript/agentTree';
+  import { notifications } from '../sessions/notifications.svelte';
   import { sessions } from '../sessions/sessions.svelte';
   import { agentBubbleRole } from './mailRole';
   import { compose, drafts, finishNotes } from '../sessions/notes';
@@ -124,15 +125,27 @@
   import { VirtualList } from './virtual.svelte';
   import { holdBy, placeOf, type Place } from './place';
   import { ScrollPin, type ScrollSample } from './scroll-pin';
+  import {
+    firstUnseen,
+    landings,
+    lastSeen,
+    recordSeen,
+    saveSeen,
+    seenIn,
+    type Seen,
+  } from '../sessions/seen';
   import Composer from './Composer.svelte';
   import Icon from '../ui/foundation/Icon.svelte';
   import Button from '../ui/parts/Button.svelte';
+  import Separator from '../ui/parts/Separator.svelte';
   import QueuePanel from './QueuePanel.svelte';
   import Clips from './Clips.svelte';
   import ImageGallery from './ImageGallery.svelte';
   import Markdown from './Markdown.svelte';
   import Receipt from './Receipt.svelte';
   import WorkSteps from './WorkSteps.svelte';
+  import StartedSessions from './StartedSessions.svelte';
+  import { pokeStarted, watchStarted } from '../sessions/agents';
   import ShellCommand from './ShellCommand.svelte';
   import { pendingShell, resolveShell } from './shellAttempts';
   import type { Scope } from '../transcript/changeset';
@@ -140,6 +153,7 @@
   import ArtifactsButton from '../ArtifactsButton.svelte';
   import SkillsButton from '../SkillsButton.svelte';
   import JobsButton from '../JobsButton.svelte';
+  import ExportButton from '../sessions/export/ExportButton.svelte';
   import EditorServersButton from '../EditorServersButton.svelte';
   import { headline } from '../runtime/jobs.svelte';
   import BrowsersButton from '../BrowsersButton.svelte';
@@ -157,6 +171,7 @@
   } from '../runtime/commands';
   import { openWrapped, recap } from '../usage/wrapped.svelte';
   import { SideQuestions } from '../runtime/side-questions.svelte';
+  import { sessionExports } from '../sessions/export/exports.svelte';
   import { serviceEnabled } from '../runtime/services.svelte';
   import { SessionQuestions } from '../runtime/questions.svelte';
   import { layout } from '../ui/layout.svelte';
@@ -239,10 +254,15 @@
     if (history.state?.sheet === 'extensions') history.back();
     else extensionsOpen = false;
   }
-  function openAgentsTree() {
+  /** The overview of what this session started: a window on a board, a page over the chat elsewhere. */
+  function openAgents() {
+    sessionMenu = false;
+    if (!inline && !full && !layout.phone) {
+      boards.board?.openAgents(sessionId, windowId);
+      return;
+    }
     history.pushState({ ...history.state, sheet: 'agents' }, '');
     agentsOpen = true;
-    sessionMenu = false;
   }
   function closeAgents() {
     if (history.state?.sheet === 'agents') history.back();
@@ -425,6 +445,9 @@
     for (const member of family) merged.set(member.id, member);
     return merged;
   });
+  /** What the sender of a message is to this session; null for a person or an outside trigger. */
+  const roleOf = (group: Extract<Group, { kind: 'user' }>) =>
+    agentBubbleRole(group, sessionId, knownSessions);
   // Untracked: what the callback reads must not rerun this, or two chats of
   // one session (a window and the full-screen chat) overwrite each other forever.
   $effect(() => {
@@ -463,13 +486,18 @@
   function hover(event: PointerEvent) {
     const start = (event.target as Element).closest('.assistant, [data-end]');
     let row = start?.closest('.row') ?? null;
-    while (row && !row.firstElementChild?.matches('[data-end], .user'))
+    while (row && !row.querySelector(':scope > :is([data-end], .user)'))
       row = row.nextElementSibling;
-    hot = row?.firstElementChild?.getAttribute('data-end') ?? null;
+    hot =
+      row?.querySelector(':scope > [data-end]')?.getAttribute('data-end') ??
+      null;
   }
   const last = $derived(
     transcript.groups.findLast(
-      (group) => group.kind !== 'user' || group.state === 'seen',
+      (group) =>
+        // Sessions started by the work still going leave it the last thing said.
+        group.kind !== 'started' &&
+        (group.kind !== 'user' || group.state === 'seen'),
     ),
   );
   const activity = $derived(
@@ -541,6 +569,7 @@
   let pinned = $state(true);
   let farFromBottom = $state(false);
   const scrollPin = new ScrollPin();
+  let layoutBefore: ScrollSample | null = null;
   let dockHeight = $state(0);
   // The end of the chat as it was when the reader scrolled up from it, so a
   // new message or more of a reply below can be told from older ones loading
@@ -650,10 +679,20 @@
       scrollEndThreshold: 40,
       useAnimationFrameWithResizeObserver: true,
       scrollTo,
+      beforeUpdate: () => {
+        layoutBefore = pinned && scroller ? scrollSample(scroller) : null;
+      },
       // Rows drawn or dropped above the reader move what they read: held again
       // before the page paints, not a frame later when the thread's size is seen.
       // A scroll since the place was read (its event not yet handled) wins.
       onUpdate: () => {
+        const before = layoutBefore;
+        layoutBefore = null;
+        if (pinned && scroller && before) {
+          // A commit can draw fewer rows for a flush and clamp scrollTop
+          // before restoring the height; follow the end, not the clamp.
+          scrollPin.layoutClamp(before, scrollSample(scroller));
+        }
         if (
           pinned ||
           !scroller ||
@@ -804,6 +843,73 @@
     if (!first && end.changed.files && end.turnId)
       untrack(() => review(end.key, end.turnId!, end.from));
   });
+
+  // What arrives while nobody looks at this chat goes under a "new" line. It
+  // is looked at while its page has focus and it is on screen: not in another
+  // tab of the board, behind a window that fills it or under the full-screen
+  // chat.
+  let onScreen = $state(false);
+  $effect(() => {
+    if (!scroller) return;
+    const view = scroller;
+    void boards.board?.expanded;
+    const observer = new IntersectionObserver((seen) => {
+      onScreen =
+        seen.at(-1)!.isIntersecting &&
+        view.checkVisibility({ visibilityProperty: true });
+    });
+    observer.observe(view);
+    return () => observer.disconnect();
+  });
+  const watched = $derived(
+    settled &&
+      notifications.focused &&
+      onScreen &&
+      (full || layout.phone || layout.split || !layout.focus),
+  );
+
+  /** Where the reader had got to when they last looked away, while something came after it. */
+  let left = $state.raw<Seen | null>(lastSeen(initialSession));
+  const landed = $derived(landings(transcript.entries));
+  const newFrom = $derived.by(() => {
+    if (!left || !settled) return null;
+    // Unread further back than the pages read so far: marked once they are in.
+    const first = transcript.entries[0];
+    if (transcript.more && first && first.position > left.position) return null;
+    return firstUnseen(transcript.groups, landed, left);
+  });
+
+  // A hidden page stops its stream and its reads, so on the way back what
+  // came meanwhile is still to arrive. It counts as unseen until the stream
+  // and one read have caught up, and what comes after as seen.
+  let caughtUp = $state(false);
+  $effect(() => {
+    if (!watched || caughtUp) return;
+    let gone = false;
+    const catchUp = async () => {
+      await transcript.poll().catch(() => {});
+      if (gone) return;
+      // Another window may have shown this session since.
+      left = lastSeen(initialSession);
+      if (newFrom === null) left = null;
+      caughtUp = true;
+    };
+    const wait = setTimeout(catchUp, transcript.streaming ? 0 : 3000);
+    return () => {
+      gone = true;
+      clearTimeout(wait);
+    };
+  });
+  $effect(() => {
+    if (caughtUp && watched) recordSeen(initialSession, seenIn(transcript));
+  });
+  $effect(() => {
+    if (watched || !caughtUp) return;
+    caughtUp = false;
+    saveSeen(initialSession);
+    left = lastSeen(initialSession);
+  });
+  $effect(() => () => saveSeen(initialSession));
 
   const replyLifetime = new AbortController();
   let historyStatus = $state<'loading' | 'ready' | 'failed'>('loading');
@@ -1270,6 +1376,7 @@
     observedAnswer?: string,
   ) {
     pinNow();
+    left = null;
     const board = boards.board;
     if (!board || !going.length)
       return transcript.send(text, images, files, observedAnswer);
@@ -1340,6 +1447,13 @@
     return () => controller.abort();
   });
 
+  // The built-in skill that finds work to pick up, offered in an empty chat.
+  const recentWork = $derived(
+    session?.moved || running
+      ? undefined
+      : commands.find((item) => item.slash_name === '/recent-work'),
+  );
+
   async function shell(commandText: string): Promise<boolean> {
     let attempt: ReturnType<typeof pendingShell>;
     try {
@@ -1390,6 +1504,9 @@
     answer = null;
     if (chosen === btwCommand) return btw(rest);
     if (chosen === cdCommand) return cd(rest);
+    // The catalogue's /export lists a session's exports; the dialog does the
+    // whole job.
+    if (chosen.slash_name === '/export') return sessionExports.open(sessionId);
     if (chosen === statsCommand || chosen === wrappedCommand)
       return recapCommand(chosen, rest);
     if (chosen.slash_name === '/questions') {
@@ -1465,14 +1582,52 @@
     }
   }
 
+  /** Opens another session from this chat: in this view when it fills the screen, else beside it on the board. */
+  function openBeside(id: string) {
+    if (full) layout.focusSession(id);
+    else if (layout.phone) layout.open(id);
+    else boards.board?.openSession(id, windowId);
+  }
+
+  // A link to a session in a message (Markdown.svelte) opens it beside the chat.
+  $effect(() => {
+    const root = thread;
+    const follow = (event: MouseEvent) => {
+      const link = (event.target as Element | null)?.closest<HTMLElement>(
+        'a[data-session]',
+      );
+      if (link) openBeside(link.dataset.session!);
+    };
+    root?.addEventListener('click', follow);
+    return () => root?.removeEventListener('click', follow);
+  });
+
+  // The sessions this one started, by an agent's call or a click alike. The
+  // transcript places their rows; what each is doing comes with each read.
+  let started = $state.raw(new Map<string, Session>());
+  $effect(() =>
+    watchStarted(sessionId, (found) => {
+      if (!found) return;
+      started = new Map(found.map((session) => [session.id, session]));
+      transcript.started = found.map((session) => ({
+        id: session.id,
+        at: Date.parse(session.created_at ?? '') || 0,
+      }));
+    }),
+  );
+  // They start during a turn or by a click, which the session list hears of.
+  $effect(() => {
+    void running;
+    void sessions.revision;
+    pokeStarted(sessionId);
+  });
+
   /** Opens the session a side question continued in, the way any session opens here. */
   async function openContinued(id: string) {
     const draft = draftOf(id);
     draft.requestFocus();
     sessions.refresh();
-    if (full) layout.focusSession(id);
-    else if (layout.phone) layout.open(id);
-    else boards.board?.openSession(id, windowId);
+    openBeside(id);
     await tick();
     if (draft.focus) {
       draft.consumeFocusRequest();
@@ -1602,11 +1757,19 @@
         label="back to chat"
         onclick={closeAgents}
       />
-      <h1>agents</h1>
+      <h1>started sessions</h1>
     </header>
     {#await agentsView() then AgentsView}<AgentsView
-        sessionId={rootId}
+        {sessionId}
         onopen={(agent) => openAgent(agent, true)}
+        onartifact={(found) => {
+          closeAgents();
+          openArtifact({
+            id: found.id,
+            version: found.version,
+            title: found.title,
+          });
+        }}
       />{/await}
   </div>
 {/if}
@@ -1659,7 +1822,7 @@
       <MenuButton label="session menu" bind:open={sessionMenu}>
         {#snippet icon()}<Icon name="ellipsis" />{/snippet}
         {#if session?.parent_id}
-          <li><button onclick={openAgentsTree}>agent tree</button></li>
+          <li><button onclick={openAgents}>agents</button></li>
         {/if}
         <li><button onclick={openExtensions}>extensions</button></li>
         <li>
@@ -1672,15 +1835,21 @@
             copy session id
           </button>
         </li>
+        {#if serviceEnabled('export')}
+          <li>
+            <button
+              onclick={() => {
+                sessionMenu = false;
+                sessionExports.open(sessionId);
+              }}
+            >
+              export this session
+            </button>
+          </li>
+        {/if}
       </MenuButton>
       <span class="top-tools">
-        <AgentsButton
-          {sessionId}
-          {rootId}
-          busy={running}
-          onopen={(agent) => openAgent(agent)}
-          ontree={openAgentsTree}
-        />
+        <AgentsButton {sessionId} {rootId} busy={running} onopen={openAgents} />
         <ArtifactsButton
           {sessionId}
           busy={running}
@@ -1757,6 +1926,16 @@
         <p class="quiet">
           <span aria-hidden="true">(˶ᵔ ᵕ ᵔ˶)</span> nothing here yet. say hi below
         </p>
+        {#if recentWork}
+          <p class="quiet">
+            <Button
+              icon="clock"
+              onclick={() => recentWork && void command(recentWork, '')}
+            >
+              pick up recent work
+            </Button>
+          </p>
+        {/if}
       {:else if transcript.more}
         <p class="quiet">earlier messages load as you scroll up</p>
       {/if}
@@ -1765,16 +1944,36 @@
         {#each drawn as item (item.key)}
           {@const group = transcript.groups[item.index]}
           <div class="row" data-index={item.index} data-key={item.key}>
-            {#if group.kind === 'user'}
+            {#if item.key === newFrom}
+              <div class="new"><Separator label="new" /></div>
+            {/if}
+            {#if group.kind === 'user' && roleOf(group) === 'subagent'}
+              <details
+                class="note mail"
+                data-entry={group.key}
+                data-block={group.key}
+              >
+                <summary>
+                  <Icon name="chevron-right" size={14} class="chev" />
+                  <span>
+                    received mail from <b>
+                      {group.from?.trim() || 'a subagent'}
+                    </b>
+                  </span>
+                </summary>
+                <div class="user incoming subagent">
+                  <div class="bubble">{@render words(group.text)}</div>
+                  {#if group.at}
+                    <span class="user-foot">{@render sent(group.at)}</span>
+                  {/if}
+                </div>
+              </details>
+            {:else if group.kind === 'user'}
               {@const unseen =
                 group.state === 'sending' || group.state === 'sent'}
-              {@const agentRole = agentBubbleRole(
-                group,
-                sessionId,
-                knownSessions,
-              )}
+              {@const fromAgent = roleOf(group) !== null}
               {@const senderLabel =
-                (group.from?.trim() || null) ?? (agentRole ? 'agent' : null)}
+                (group.from?.trim() || null) ?? (fromAgent ? 'agent' : null)}
               {@const pictures = group.images.filter(
                 (picture) => !clipKind(picture.mime),
               )}
@@ -1787,9 +1986,8 @@
                 class="user"
                 role="article"
                 aria-label={byline(senderLabel ?? 'you', group.at)}
-                class:incoming={agentRole !== null}
-                class:subagent={agentRole === 'subagent'}
-                class:other-agent={agentRole === 'agent'}
+                class:incoming={fromAgent}
+                class:other-agent={fromAgent}
                 class:failed={group.state === 'failed'}
                 data-entry={group.key}
                 data-block={group.key}
@@ -1797,22 +1995,13 @@
                 {#if senderLabel || group.gap}
                   <span
                     class="plate"
-                    title={agentRole
-                      ? `${agentRole} · ${senderLabel}`
-                      : undefined}
+                    title={fromAgent ? `agent · ${senderLabel}` : undefined}
                   >
-                    {#if agentRole === 'subagent'}<Icon
-                        name="git-fork"
-                        size={12}
-                        class="subagent"
-                      />{/if}{#if agentRole}<span class="sr-only">
-                        mail from {agentRole === 'subagent'
-                          ? 'a subagent'
-                          : 'another agent'},
+                    {#if fromAgent}<span class="sr-only">
+                        mail from another agent,
                       </span>{/if}<span
                       class:you={!senderLabel}
-                      class:subagent={agentRole === 'subagent'}
-                      class:other-agent={agentRole === 'agent'}
+                      class:other-agent={fromAgent}
                     >
                       {senderLabel ?? 'you'}
                     </span>{#if group.gap}<span class="meta">
@@ -1893,11 +2082,7 @@
                 {/if}
                 {#if group.text.trim()}
                   <div class="bubble" class:unseen>
-                    {#each pieces(group.text) as piece, index (index)}{#if piece.kind === 'quote'}<blockquote>
-                          {piece.text}
-                        </blockquote>{:else if piece.kind === 'code'}<pre>{piece.text}</pre>{:else}<p>
-                          {piece.text}
-                        </p>{/if}{/each}
+                    {@render words(group.text)}
                   </div>
                 {/if}
                 {#if group.at || group.skill || (transcript.receipt === group.key && group.state !== 'failed')}
@@ -1908,15 +2093,7 @@
                       >
                         skill · {group.skill}
                       </span>{/if}
-                    {#if group.at}
-                      <time
-                        class="stamp"
-                        datetime={new Date(group.at).toISOString()}
-                        title={fullStamp(group.at)}
-                      >
-                        {stamp(group.at)}
-                      </time>
-                    {/if}
+                    {#if group.at}{@render sent(group.at)}{/if}
                     {#if transcript.receipt === group.key && group.state !== 'failed'}
                       <Receipt state={group.state} />
                     {/if}
@@ -1987,6 +2164,15 @@
                   review(group.key, turnId, from, path)}
                 onartifact={openArtifact}
                 ondisplay={openDisplay}
+              />
+            {:else if group.kind === 'started'}
+              <StartedSessions
+                block={group.key}
+                sessions={group.ids.flatMap((id) => started.get(id) ?? [])}
+                onopen={(session) => {
+                  sessions.adopt(session);
+                  openBeside(session.id);
+                }}
               />
             {:else if group.kind === 'end'}
               {@const metaText = [
@@ -2144,7 +2330,7 @@
               title={working
                 .map((agent) => agent.name || 'untitled session')
                 .join('\n')}
-              onclick={openAgentsTree}
+              onclick={openAgents}
             >
               {running ? '' : 'waiting on '}{working.length}
               {working.length === 1 ? 'agent' : 'agents'}{running
@@ -2337,7 +2523,7 @@
     {#key composerDraft}
       <Composer
         remote={!!session?.location?.host}
-        tools={full ? tools : inline ? runLine : chips}
+        tools={full ? tools : inline ? phoneLine : chips}
         {glance}
         {rests}
         draft={composerDraft}
@@ -2418,6 +2604,22 @@
     />{/await}
 {/if}
 
+{#snippet words(text: string)}
+  {#each pieces(text) as piece, index (index)}{#if piece.kind === 'quote'}<blockquote>
+        {piece.text}
+      </blockquote>{:else if piece.kind === 'code'}<pre>{piece.text}</pre>{:else}<p>
+        {piece.text}
+      </p>{/if}{/each}
+{/snippet}
+{#snippet sent(at: number)}
+  <time
+    class="stamp"
+    datetime={new Date(at).toISOString()}
+    title={fullStamp(at)}
+  >
+    {stamp(at)}
+  </time>
+{/snippet}
 {#snippet runLine()}
   {#if session}
     <ContextChip
@@ -2427,6 +2629,11 @@
     />
     <ModelPicker {session} />
   {/if}
+{/snippet}
+
+{#snippet phoneLine()}
+  {@render runLine()}
+  <ExportButton {sessionId} />
 {/snippet}
 
 {#snippet tools()}
@@ -2454,6 +2661,7 @@
     busy={running}
     up
   />
+  <ExportButton {sessionId} start />
   <JobsButton {sessionId} up onopen={(job) => onopen?.({ kind: 'job', job })} />
   <Button
     variant="ghost"
@@ -2687,6 +2895,9 @@
   .rows {
     gap: inherit;
   }
+  .new {
+    margin-block: var(--space-4) var(--space-6);
+  }
   .skeleton {
     position: absolute;
     inset: 0;
@@ -2819,10 +3030,6 @@
   }
   .you {
     color: var(--you);
-  }
-  .plate .subagent,
-  .plate :global(.icon.subagent) {
-    color: var(--subagent);
   }
   .plate .other-agent {
     color: var(--peer);
@@ -3161,7 +3368,15 @@
     margin-inline-end: -2.64px;
     transform: rotate(90deg);
   }
-  details.note p {
+  .mail summary b {
+    color: var(--subagent);
+    font-weight: var(--weight-strong);
+  }
+  .mail .bubble {
+    color: var(--text);
+    font-size: calc(var(--type-xl) * var(--canvas-scale));
+  }
+  details.note > p {
     max-height: 40vh;
     margin: var(--space-2) 0 0 calc(14px - 2.64px + var(--space-4));
     overflow: auto;
@@ -3228,7 +3443,6 @@
     padding: 0;
     color: var(--accent);
     font: inherit;
-    font-size: calc(var(--type-sm) * var(--canvas-scale));
     white-space: nowrap;
     background: none;
     border: 0;

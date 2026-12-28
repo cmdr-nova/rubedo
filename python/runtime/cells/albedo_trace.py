@@ -6,6 +6,7 @@ This is observation, not a sandbox. External processes and native writes may byp
 import contextlib
 import contextvars
 import functools
+import inspect
 import os
 import shlex
 import sys
@@ -13,7 +14,9 @@ import time
 from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass
 from enum import Enum, auto
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
+from types import FrameType
 from typing import Protocol
 lazy import difflib  # 0.2 MB a kernel that edits no file never needs
 
@@ -26,6 +29,23 @@ SNAPSHOT_BUDGET = 256 * 1024
 ACTIVITY_LIMIT = 64
 CHANGE_LIMIT = 16
 DETAIL_LIMIT = 16_000
+# The audit events a trace records.
+OBSERVED = frozenset(
+    {
+        "open",
+        "os.rename",
+        "os.replace",
+        "os.listdir",
+        "os.scandir",
+        "subprocess.Popen",
+    }
+)
+# The import system's own code, and the calls in it that find and load a module.
+# They open its source, bytecode and directory, which is not the cell reading
+# those files, and a large package would fill the trace with them. The same
+# code also serves a cell that reads a package's data or writes through a loader.
+IMPORT_SYSTEM = SourceFileLoader.get_data.__code__.co_filename
+IMPORTING = frozenset({"find_spec", "get_code"})
 
 
 class SnapshotState(Enum):
@@ -99,11 +119,15 @@ class Trace:
         self.truncated: bool = False
         self.sealed: bool = False
 
+    def _reject_activity(self) -> bool:
+        """Whether to drop an activity: the trace is sealed, or out of slots,
+        which marks it truncated."""
+        full = not self.sealed and len(self.activities) >= ACTIVITY_LIMIT
+        self.truncated |= full
+        return self.sealed or full
+
     def activity(self, kind: str, target: object, detail: str = "") -> Done:
-        if self.sealed:
-            return _ignored
-        if len(self.activities) >= ACTIVITY_LIMIT:
-            self.truncated = True
+        if self._reject_activity():
             return _ignored
         target = str(target)[:1000]
         entry: dict[str, object] = {"kind": kind, "target": target}
@@ -141,10 +165,7 @@ class Trace:
         self.before[path] = snapshot(path)
 
     def display(self, content: str, title: str = "", description: str = "") -> None:
-        if self.sealed:
-            return
-        if len(self.activities) >= ACTIVITY_LIMIT:
-            self.truncated = True
+        if self._reject_activity():
             return
         label = (
             title.strip()
@@ -172,10 +193,7 @@ class Trace:
         self.activities[f"display:{len(self.activities)}", label] = entry
 
     def artifact(self, id: str, version: int, title: str) -> None:
-        if self.sealed:
-            return
-        if len(self.activities) >= ACTIVITY_LIMIT:
-            self.truncated = True
+        if self._reject_activity():
             return
         entry: dict[str, object] = {
             "kind": "artifact",
@@ -185,10 +203,7 @@ class Trace:
         self.activities[f"artifact:{len(self.activities)}", id] = entry
 
     def skill(self, name: str, scope: str, source: str) -> None:
-        if self.sealed or ("skill", name) in self.activities:
-            return
-        if len(self.activities) >= ACTIVITY_LIMIT:
-            self.truncated = True
+        if ("skill", name) in self.activities or self._reject_activity():
             return
         self.activities["skill", name] = {
             "kind": "skill",
@@ -437,16 +452,31 @@ def _audit_event(capture: TracedCapture, event: str, args: tuple[object, ...]) -
         capture.trace.activity("run", command(args[1]))
 
 
+def _importing(hook: FrameType | None) -> bool:
+    """Whether finding or loading a module raised the event that `hook`, an
+    audit hook's own frame, is handling."""
+    frame = hook.f_back if hook is not None else None
+    while frame is not None and frame.f_code.co_filename == IMPORT_SYSTEM:
+        if frame.f_code.co_name in IMPORTING:
+            return True
+        frame = frame.f_back
+    return False
+
+
 def install(get_capture: Callable[[], TracedCapture | None]) -> None:
     _STATE.get_capture = get_capture
 
     def audit(event: str, args: tuple[object, ...]) -> None:
+        if event not in OBSERVED:
+            return
         capture = get_capture()
         if capture is None or capture.trace.sealed or GUARD.get():
             return
         token = GUARD.set(True)
         try:
-            _audit_event(capture, event, args)
+            # Guarded, since asking for the frame raises an audit event itself.
+            if not _importing(inspect.currentframe()):
+                _audit_event(capture, event, args)
         except Exception:  # noqa: BLE001 -- audit hook must never disrupt traced code; mark trace truncated
             if not capture.trace.sealed:
                 capture.trace.truncated = True

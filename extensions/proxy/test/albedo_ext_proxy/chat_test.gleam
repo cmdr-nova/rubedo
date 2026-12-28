@@ -88,6 +88,18 @@ pub fn input_audio_arrives_as_a_clip_test() -> Nil {
   assert types.image_meta(clip).0 == "audio/wav"
 }
 
+/// Responses names the same clip by a data url.
+pub fn responses_audio_arrives_as_a_clip_test() -> Nil {
+  let assert Ok(clip) = chat.data_audio("data:audio/wav;base64," <> tiny_wav)
+  assert types.image_meta(clip).0 == "audio/wav"
+  let assert Error(message) =
+    chat.data_audio("data:audio/mpeg;base64," <> tiny_wav)
+  assert string.contains(message, "audio/mpeg")
+  let assert Error(_) = chat.data_audio("data:audio/ogg;base64," <> tiny_wav)
+  let assert Error(_) = chat.data_audio("https://example.com/a.wav")
+  Nil
+}
+
 pub fn input_audio_must_be_the_format_it_names_test() -> Nil {
   let assert Error(message) = parse(audio_request("mp3", "user"))
   assert string.contains(message, "mp3")
@@ -345,4 +357,31 @@ pub fn image_only_conversations_use_the_first_images_bytes_test() -> Nil {
     request(first, ",{\"role\":\"user\",\"content\":\"another turn\"}")
   assert original.conversation != other.conversation
   assert original.conversation == continued.conversation
+}
+
+pub fn a_reply_takes_the_name_of_the_model_that_answers_test() -> Nil {
+  let reply = chat.Reply("chatcmpl-1", 0, "p/m")
+  let named = fn(event) { chat.answered_by(reply, event).model }
+  assert named(types.Served(Some("claude-opus-9-20270101"), None))
+    == "claude-opus-9-20270101"
+  assert named(types.Served(None, Some("trace"))) == "p/m"
+  assert named(types.Started("msg_far")) == "p/m"
+}
+
+/// Both token fields and both effort fields must be valid even when the
+/// higher-priority field is present. The schema alone permits 1.0 and blanks.
+pub fn shadowed_options_and_blank_tool_ids_are_rejected_test() -> Nil {
+  let assert Error(_) =
+    parse(
+      "{\"model\":\"p\",\"messages\":[],\"max_completion_tokens\":8,\"max_tokens\":1.0}",
+    )
+  let assert Error(_) =
+    parse(
+      "{\"model\":\"p\",\"messages\":[],\"reasoning_effort\":\"low\",\"reasoning\":{\"effort\":\"unknown\"}}",
+    )
+  let assert Error(_) =
+    parse(
+      "{\"model\":\"p\",\"messages\":[{\"role\":\"tool\",\"tool_call_id\":\" \"}]}",
+    )
+  Nil
 }

@@ -3,19 +3,14 @@
 // the page. The daemon relays frames from the kernel's browser helper
 // (extensions/browser); these are the parts that can be read without a DOM.
 //
-// Keep this module free of imports: web/scripts/browser-view.test.mjs loads it
-// on its own, with no bundle around it.
+// Keep this module free of runtime imports: its test loads it on its own, with
+// no bundle around it. Type imports are erased.
+import type { BrowserHandle } from '../api/extensions';
+
+export type { BrowserHandle };
 
 /** A tab the browser offered, as the view socket lists them. */
 export type Target = { id: string; url: string; title: string };
-
-/** A browser the session's kernel registered, without the endpoint it relays from. */
-export type BrowserHandle = {
-  id: string;
-  owned: boolean;
-  /** When the kernel registered it: ISO text, or seconds or milliseconds. */
-  registered_at: string | number;
-};
 
 /** A width and a height, in CSS pixels. */
 export type Box = { width: number; height: number };
@@ -156,16 +151,17 @@ export function modifiers(event: {
 /**
  * What a key press types, for `Input.dispatchKeyEvent`'s `text`: the one
  * printable character it makes, and nothing for a key that types nothing — a
- * modifier, a dead key, or a chord the browser keeps for itself.
+ * modifier, a dead key, or a chord the browser keeps for itself. Enter types a
+ * carriage return, without which Chrome submits no form and breaks no line.
  */
 export function printable(event: {
   key: string;
   ctrlKey: boolean;
   metaKey: boolean;
 }): string {
-  return !event.ctrlKey && !event.metaKey && event.key.length === 1
-    ? event.key
-    : '';
+  if (event.ctrlKey || event.metaKey) return '';
+  if (event.key === 'Enter') return '\r';
+  return event.key.length === 1 ? event.key : '';
 }
 
 /** When a registration happened, in milliseconds; 0 when it says nothing usable. */

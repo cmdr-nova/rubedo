@@ -6,10 +6,12 @@ when:
 
 engine: microvm
 image: nixos-large
+runs_on: [orobas]
 
 environment:
   NIX_CONFIG: |
     experimental-features = nix-command flakes
+    accept-flake-config = true
     extra-substituters = https://albedo.cachix.org?priority=30 https://tg.cachix.org?priority=30 https://cache.nixos.org
     extra-trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= albedo.cachix.org-1:IS9j0mxv++EvWfedcgFRTQFBUBL+H/ahWy0LzK67qJ0= tg.cachix.org-1:e2ux5xNOJcVN2s4iA0+Q1Ptc50scVTx63EDRr8S6B+Q=
   # The seed and review daemons sync SQLite on every commit. Their scratch lives in RAM.
@@ -49,4 +51,4 @@ steps:
         echo "no web or ux-perf changes; skipping"
         exit 0
       fi
-      nix develop .#ci-perf-web -c python3 test/manual/ux/perf.py check --seed --out /dev/shm/web-perf-check.json
+      nix develop .#ci-perf-web -c sh -c 'scripts/codegen.sh --all && python3 test/manual/ux/perf.py check --seed --out /dev/shm/web-perf-check.json'

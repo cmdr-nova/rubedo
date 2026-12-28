@@ -35,7 +35,7 @@ space-separated string. All must be selected. For example,
 [imagegen](../../apps/albedo/priv/skills/imagegen/SKILL.md) needs both the
 imagegen binding and a provider with the imagegen plugin. A user's own
 same-named skill has its own requirements. The
-[management catalogue](../../apps/albedo/src/albedo/composition/capability_catalog.gleam)
+[management catalogue](../../apps/albedo/src/albedo/assembly/composition/capability_catalog.gleam)
 applies the same requirements when reporting eligibility.
 
 [`files.gleam`](../../packages/albedo_sdk/src/albedo_sdk/skills/files.gleam)
@@ -82,6 +82,9 @@ links, or grants tools. `allowed-tools` metadata is descriptive only, and
 relative paths resolve from the installed skill directory. Reading the built-in
 [`imagegen` skill](../../apps/albedo/priv/skills/imagegen/SKILL.md) does not
 enable [imagegen](../imagegen/README.md) or sign in to a provider.
+
+Skills an MCP server serves are not in this catalogue. The
+[MCP extension](../mcp/README.md#skills) lists and reads them by server and URI.
 
 See also [commands](../../robot-docs/commands.md) and
 [extensions](../../robot-docs/extensions.md).

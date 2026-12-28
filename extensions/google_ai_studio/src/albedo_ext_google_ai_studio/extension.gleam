@@ -33,10 +33,9 @@ pub fn extension() -> extension.Extension {
         catalog.list_models,
         None,
       )),
-      extension.ModelProviderPlugin(extension.ModelProvider(
+      extension.ModelProviderPlugin(extension.chat_provider(
         provider_name,
         resolve,
-        None,
       )),
     ],
     extension.no_initialise,
@@ -53,17 +52,21 @@ fn resolve(
     let pool =
       pool(context.home, context.profile, context.session, context.keys)
     use connection <- result.map(pool.current())
-    let upstream = key_accounts.upstream(pool, connection, explain)
-    extension.Upstream(
-      ..upstream,
-      images: types.ImageLimits(..types.any_images, vision: types.gemini_vision),
-      count: Some(fn(request) {
-        use connection <- result.try(
-          pool.current() |> result.map_error(types.InvalidRequest),
-        )
-        wire.count(connection.client, request)
-      }),
-    )
+    let features =
+      rotation.Features(
+        ..rotation.defaults(),
+        images: types.ImageLimits(
+          ..types.any_images,
+          vision: types.gemini_vision,
+        ),
+        count: Some(fn(request) {
+          use connection <- result.try(
+            pool.current() |> result.map_error(types.InvalidRequest),
+          )
+          wire.count(connection.client, request)
+        }),
+      )
+    key_accounts.configured(pool, connection, explain, features)
   })
 }
 

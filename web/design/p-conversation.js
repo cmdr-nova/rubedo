@@ -6,8 +6,12 @@ import ComposerScene from './live/ComposerScene.svelte';
 import ComposerSceneSource from './live/ComposerScene.svelte?raw';
 import QuestionScene from './live/QuestionScene.svelte';
 import QuestionSceneSource from './live/QuestionScene.svelte?raw';
+import OverviewScene from './live/OverviewScene.svelte';
+import OverviewSceneSource from './live/OverviewScene.svelte?raw';
 import FaceScene from './live/FaceScene.svelte';
 import FaceSceneSource from './live/FaceScene.svelte?raw';
+import TierScene from './live/TierScene.svelte';
+import TierSceneSource from './live/TierScene.svelte?raw';
 import CodeScene from './live/CodeScene.svelte';
 import CodeSceneSource from './live/CodeScene.svelte?raw';
 
@@ -61,7 +65,7 @@ export default [
     dont: ['colour a failure without saying what failed and what to do'],
     a11y: [
       'state lines are text, not icons alone',
-      'mail from a subagent or peer says who and how it came',
+      'mail from a peer says who it is from; mail from a subagent folds to one line that says so',
     ],
     tokens: ['--field', '--accent', '--subagent', '--edge', '--danger'],
     live: { demo: [ChatScene, { session: 'bubbles', height: 600 }] },
@@ -117,6 +121,60 @@ export default [
   },
   {
     group: V,
+    id: 'started-sessions',
+    isNew: true,
+    title: 'started sessions',
+    lede: 'the sessions this one started, listed where it started them. each row says which model runs it and how it is getting on, and opens it.',
+    demo: live('demo'),
+    do: [
+      'list every session started here, by an agent or by a click',
+      'keep a row where it was started while its state changes',
+      'cross off a closed or archived session, in its row and in the list item that links to it',
+    ],
+    dont: [
+      'announce each change of state',
+      'repeat a message for each one',
+      'cross off a session that only finished its turn',
+    ],
+    keys: [
+      ['Tab', 'through the rows'],
+      ['Enter or Space', 'opens the session'],
+    ],
+    a11y: [
+      'a list named sessions started here, with a button in each row',
+      'the state is a word in the name, not only a face or a colour',
+    ],
+    tokens: ['--subagent', '--muted', '--warning', '--hover'],
+    live: { demo: [ChatScene, { session: 'lead', height: 420 }] },
+    code: [['ChatScene.svelte', ChatSceneSource]],
+  },
+  {
+    group: V,
+    id: 'session-overview',
+    isNew: true,
+    title: 'session overview',
+    lede: 'everything one session started, in a window of its own: who is working, who is idle and who is closed out, with the artifacts each one made.',
+    demo: live('demo'),
+    do: [
+      'open it as a window on the board, and open what is picked beside it',
+      'hold the order still while the pointer is in the list',
+      'fold closed sessions until they are asked for or searched',
+    ],
+    dont: ['draw the agents a second way elsewhere'],
+    keys: [
+      ['Tab', 'through the artifacts, the search, the groups and the rows'],
+      ['Enter or Space', 'opens a session or an artifact, or folds a group'],
+    ],
+    a11y: [
+      'each group is a region with a disclosure button and its count',
+      'archive names the session it archives',
+    ],
+    tokens: ['--subagent', '--muted', '--warning', '--edge', '--hover'],
+    live: { demo: [OverviewScene, {}] },
+    code: [['OverviewScene.svelte', OverviewSceneSource]],
+  },
+  {
+    group: V,
     id: 'code-block',
     isNew: true,
     title: 'code block',
@@ -162,6 +220,30 @@ export default [
     ],
     tokens: ['--field', '--accent', '--raised', '--r-xl'],
     live: { demo: QuestionScene },
+    code: [['QuestionScene.svelte', QuestionSceneSource]],
+  },
+  {
+    group: V,
+    id: 'suggestions',
+    isNew: true,
+    title: 'suggested sessions',
+    lede: 'work an agent found, each ready to start. one press starts that session as the agent wrote it, and the row says how it went. a note can go with the start, with a dismissal, or on its own.',
+    demo: live('demo'),
+    do: [
+      'start the name with a verb and give one fact that helps choose',
+      'show the model and whether it gets its own worktree',
+    ],
+    dont: ['add a send button; the press is the choice'],
+    keys: [
+      ['1–6', 'start that session'],
+      ['Esc', 'fold'],
+    ],
+    a11y: [
+      'a list of real buttons; starting and started are said as well as drawn',
+      'a failed start says why and can be pressed again',
+    ],
+    tokens: ['--tint', '--raised', '--success', '--danger'],
+    live: { demo: [QuestionScene, { session: 'suggestions' }] },
     code: [['QuestionScene.svelte', QuestionSceneSource]],
   },
   {
@@ -243,6 +325,31 @@ export default [
     tokens: ['--raised', '--edge', '--focus', '--r-xl'],
     live: { demo: ComposerScene },
     code: [['ComposerScene.svelte', ComposerSceneSource]],
+  },
+  {
+    group: V,
+    id: 'tier',
+    isNew: true,
+    title: 'tier bar',
+    lede: "the provider's tier for this model, a word beside the reasoning level. the extension names the tiers; picking one saves it on the session.",
+    demo: live('demo'),
+    do: [
+      'mark a tier the extension no longer offers',
+      'name the provider default in the menu',
+    ],
+    dont: ['offer a tier the extension did not list'],
+    keys: [
+      ['↑ ↓', 'moves through the menu'],
+      ['Enter', 'picks the tier'],
+      ['Esc', 'closes the menu'],
+    ],
+    a11y: [
+      'the word is a button that names the tier and whether it follows the provider default',
+      'each menu row is a <code>menuitemradio</code> with its checked state',
+    ],
+    tokens: ['--muted', '--danger', '--hover'],
+    live: { demo: TierScene },
+    code: [['TierScene.svelte', TierSceneSource]],
   },
   {
     group: V,

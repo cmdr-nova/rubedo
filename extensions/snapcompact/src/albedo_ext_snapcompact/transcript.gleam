@@ -6,10 +6,12 @@ import albedo_sdk/rpc
 import albedo_sdk/search
 import albedo_sdk/tool
 import gleam/dynamic/decode
+import gleam/json
 import gleam/option.{None}
 import gleam/result
 
-/// The kernel's `transcript` binding: transcript.grep and transcript.read.
+/// The kernel's `transcript` binding: transcript.grep, transcript.read and the
+/// rows transcript.ask looks in.
 pub fn routes() -> List(host.Route) {
   [
     #("transcript", fn(context: host.Context, method, args) {
@@ -73,9 +75,46 @@ pub fn routes() -> List(host.Route) {
             limit,
           )
         }
+        "transcript.passages" -> {
+          use #(words, near, bytes) <- result.try(rpc.args(
+            args,
+            ["words", "near", "bytes"],
+            {
+              use words <- decode.field("words", decode.list(decode.string))
+              use near <- decode.field("near", decode.list(place()))
+              use bytes <- decode.field("bytes", decode.int)
+              decode.success(#(words, near, bytes))
+            },
+            "transcript.passages takes a list of words, a list of near [seq, line] pairs and an integer bytes",
+          ))
+          search.passages(context.storage, context.session, words, near, bytes)
+          |> result.map(json.array(_, picked))
+        }
         _ -> Error("unknown transcript operation")
       }
       |> result.map_error(fn(message) { #("transcript", message) })
     }),
   ]
+}
+
+fn place() -> decode.Decoder(#(Int, Int)) {
+  use seq <- decode.field(0, decode.int)
+  use line <- decode.field(1, decode.int)
+  decode.success(#(seq, line))
+}
+
+fn picked(row: search.Picked) -> json.Json {
+  json.object([
+    #("seq", json.int(row.seq)),
+    #("lines", json.int(row.lines)),
+    #(
+      "passages",
+      json.array(row.passages, fn(passage) {
+        json.object([
+          #("line", json.int(passage.line)),
+          #("lines", json.array(passage.lines, json.string)),
+        ])
+      }),
+    ),
+  ])
 }

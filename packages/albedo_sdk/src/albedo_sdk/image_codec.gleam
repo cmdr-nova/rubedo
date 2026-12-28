@@ -312,8 +312,35 @@ fn legacy(term: Dynamic) -> Result(Dynamic, Nil) {
 /// content fingerprints equally whether it is inline or stored. Terms without
 /// images are returned unchanged.
 pub fn canonical(term: a) -> Dynamic {
+  canonical_parts(coerce(term), compile_pattern(["image", "clip"]))
+}
+
+/// `hashed`, walking only the parts of lists and tuples whose bytes spell
+/// `tags`. Every image, clip and user_image tuple spells its tag, so a part
+/// that does not holds no image and stays as it is, without the walk.
+fn canonical_parts(term: Dynamic, tags: Dynamic) -> Dynamic {
+  use <- bool.guard(matches(term_codec.encode(term), tags) == [], term)
+  case is_list(term), term_codec.tagged(term), term_codec.tuple(term) {
+    True, _, _ -> coerce(list.map(coerce(term), canonical_parts(_, tags)))
+    _, Ok(#("image", _)), _
+    | _, Ok(#("clip", _)), _
+    | _, Ok(#("user_image", _)), _
+    -> hashed(term)
+    _, _, Ok(elements) ->
+      dynamic.array(list.map(elements, canonical_parts(_, tags)))
+    _, _, Error(Nil) -> hashed(term)
+  }
+}
+
+/// `canonical` by walking the whole term, the reference its skips must match.
+@internal
+pub fn walked(term: a) -> Dynamic {
+  hashed(coerce(term))
+}
+
+fn hashed(term: Dynamic) -> Dynamic {
   let hashed =
-    transform(coerce(term), fn(parts) {
+    transform(term, fn(parts) {
       let #(mime, payload, width, height, bytes) = parts
       let hash = case payload {
         Inline(data) -> payload_hash(data)
@@ -352,7 +379,7 @@ fn transform(
         Ok(_), Ok(image) ->
           transform(image, replace)
           |> result.map(fn(image) {
-            list_to_tuple([
+            dynamic.array([
               atom.to_dynamic(atom.create("user_image")),
               text,
               image,
@@ -372,7 +399,7 @@ fn transform(
             replace(#(mime, payload, width, height, bytes)),
           )
           use fields <- result.map(term_codec.tuple(image))
-          list_to_tuple([
+          dynamic.array([
             atom.to_dynamic(atom.create("clip")),
             ..list.append(list.drop(fields, 1), [options])
           ])
@@ -400,7 +427,7 @@ fn transform_elements(
     Result(Dynamic, Nil),
 ) -> Result(Dynamic, Nil) {
   use elements <- result.try(term_codec.tuple(tuple))
-  list.try_map(elements, transform(_, replace)) |> result.map(list_to_tuple)
+  list.try_map(elements, transform(_, replace)) |> result.map(dynamic.array)
 }
 
 fn single(value: Dynamic) -> Result(Dynamic, Nil) {
@@ -541,9 +568,6 @@ fn binary_text(value: Dynamic) -> Result(String, Nil) {
 fn integer(value: Dynamic) -> Result(Int, Nil) {
   decode.run(value, decode.int) |> result.replace_error(Nil)
 }
-
-@external(erlang, "erlang", "list_to_tuple")
-fn list_to_tuple(elements: List(Dynamic)) -> Dynamic
 
 @external(erlang, "erlang", "is_list")
 fn is_list(value: Dynamic) -> Bool

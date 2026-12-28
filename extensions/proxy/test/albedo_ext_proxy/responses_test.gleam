@@ -12,6 +12,7 @@ import albedo_ext_proxy/chat
 import albedo_ext_proxy/generated/sql/chains_sql
 import albedo_ext_proxy/responses
 import albedo_model as types
+import albedo_wire/proxy as wire
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -47,7 +48,7 @@ fn first(fingerprint: String) -> chains.Response {
     system: Some("be brief"),
     fingerprint:,
     thread: Some("msg_1"),
-    input: [types.User("hi")],
+    input: [chains.Said(types.User("hi"))],
     output: [answer("hello")],
   )
 }
@@ -62,11 +63,11 @@ pub fn a_continued_request_reads_the_chain_then_its_new_input_test() -> Nil {
     request(
       "{\"model\":\"p/m\",\"input\":[{\"role\":\"system\",\"content\":\"be brief\"},{\"role\":\"user\",\"content\":\"hi\"}]}",
     )
-  let assert Ok(started) = responses.prepare(opening, [], "resp_1")
+  let assert Ok(started) = responses.prepare(opening, [], dict.new(), "resp_1")
   assert started.completion.request.instructions == Some("be brief")
   assert inputs(started) == [types.User("hi")]
   assert started.kept.system == Some("be brief")
-  assert started.kept.input == [types.User("hi")]
+  assert started.kept.input == [chains.Said(types.User("hi"))]
   assert started.completion.request.options.thread == Some(types.StartThread)
 
   let next =
@@ -74,13 +75,14 @@ pub fn a_continued_request_reads_the_chain_then_its_new_input_test() -> Nil {
       "{\"model\":\"p/m\",\"previous_response_id\":\"resp_1\",\"input\":\"and you?\"}",
     )
   let chain = [first(started.kept.fingerprint)]
-  let assert Ok(continued) = responses.prepare(next, chain, "resp_2")
+  let assert Ok(continued) =
+    responses.prepare(next, chain, dict.new(), "resp_2")
   // The chain's system message stays its instructions, as on its first turn.
   assert continued.completion.request.instructions == Some("be brief")
   assert inputs(continued)
     == [types.User("hi"), types.Replay(answer("hello")), types.User("and you?")]
   // Only what the request added is kept with it.
-  assert continued.kept.input == [types.User("and you?")]
+  assert continued.kept.input == [chains.Said(types.User("and you?"))]
   assert continued.kept.previous == Some("resp_1")
   assert continued.kept.system == None
   assert continued.completion.request.options.thread
@@ -92,10 +94,11 @@ pub fn a_provider_thread_continues_only_what_it_was_created_with_test() -> Nil {
     request(
       "{\"model\":\"p/m\",\"input\":[{\"role\":\"developer\",\"content\":\"be brief\"},{\"role\":\"user\",\"content\":\"hi\"}]}",
     )
-  let assert Ok(started) = responses.prepare(opening, [], "resp_1")
+  let assert Ok(started) = responses.prepare(opening, [], dict.new(), "resp_1")
   let chain = [first(started.kept.fingerprint)]
   let thread = fn(body) {
-    let assert Ok(prepared) = responses.prepare(request(body), chain, "resp_2")
+    let assert Ok(prepared) =
+      responses.prepare(request(body), chain, dict.new(), "resp_2")
     prepared.completion.request.options.thread
   }
   assert thread(
@@ -134,6 +137,7 @@ pub fn function_calls_and_their_outputs_read_as_one_turn_test() -> Nil {
         "{\"model\":\"p/m\",\"input\":[{\"role\":\"user\",\"content\":\"ls\"},{\"type\":\"reasoning\",\"id\":\"rs_1\",\"summary\":[]},{\"type\":\"function_call\",\"call_id\":\"c1\",\"name\":\"bash\",\"arguments\":\"{}\"},{\"type\":\"function_call\",\"call_id\":\"c2\",\"name\":\"bash\",\"arguments\":\"{}\"},{\"type\":\"function_call_output\",\"call_id\":\"c1\",\"output\":\"a\"},{\"type\":\"function_call_output\",\"call_id\":\"c2\",\"output\":[{\"type\":\"input_text\",\"text\":\"b\"}]}]}",
       ),
       [],
+      dict.new(),
       "resp_1",
     )
   let assert [types.User("ls"), types.Replay(call), first, second] =
@@ -141,6 +145,139 @@ pub fn function_calls_and_their_outputs_read_as_one_turn_test() -> Nil {
   assert string.contains(types.replay_json(call) |> json.to_string, "c2")
   assert first == types.ToolOutput("c1", "a", [])
   assert second == types.ToolOutput("c2", "b", [])
+}
+
+const kept_id = "resp_0123456789abcdef0123456789abcdef"
+
+/// The defect: a client that starts a chain over from its own history, as
+/// after a fold, loses the signed thinking only the native output holds, at
+/// once or on the turn after, when the new chain replays what it was given.
+pub fn a_reply_sent_back_replays_its_native_output_test() -> Nil {
+  let thought = signed("hm")
+  let native = [thought, answer("hello")]
+  let outputs =
+    dict.from_list([
+      #(
+        kept_id,
+        chains.history(
+          [
+            chains.Response(
+              ..first("f"),
+              id: kept_id,
+              input: [],
+              output: native,
+            ),
+          ],
+          dict.new(),
+        ),
+      ),
+    ])
+  let opening =
+    request(
+      "{\"model\":\"p/m\",\"input\":[{\"role\":\"user\",\"content\":\"hi\"},{\"role\":\"assistant\",\"content\":\"hello\"},{\"type\":\"reasoning\",\"summary\":[],\"encrypted_content\":\""
+      <> kept_id
+      <> "\"},{\"role\":\"user\",\"content\":\"more\"}]}",
+    )
+  assert responses.echoes(opening, []) == [kept_id]
+  let replayed = [
+    types.User("hi"),
+    types.Replay(thought),
+    types.Replay(answer("hello")),
+    types.User("more"),
+  ]
+  let assert Ok(started) = responses.prepare(opening, [], outputs, "resp_1")
+  assert inputs(started) == replayed
+
+  let chain = [chains.Response(..started.kept, output: [answer("sure")])]
+  assert chains.read(chains.row(started.kept)) == Ok(started.kept)
+  let next =
+    request(
+      "{\"model\":\"p/m\",\"previous_response_id\":\"resp_1\",\"input\":\"go on\"}",
+    )
+  assert responses.echoes(next, chain) == [kept_id]
+  let assert Ok(continued) = responses.prepare(next, chain, outputs, "resp_2")
+  assert inputs(continued)
+    == list.append(replayed, [
+      types.Replay(answer("sure")),
+      types.User("go on"),
+    ])
+  // A reply the store no longer has replays as the client wrote it.
+  let assert Ok(lost) = responses.prepare(opening, [], dict.new(), "resp_1")
+  assert inputs(lost)
+    == [types.User("hi"), types.Assistant("hello"), types.User("more")]
+}
+
+fn signed(text: String) -> types.ReplayItem {
+  let assert Ok(item) =
+    json.parse(
+      "{\"type\":\"reasoning\",\"encrypted_content\":\"sealed\",\"summary\":[{\"type\":\"summary_text\",\"text\":\""
+        <> text
+        <> "\"}]}",
+      types.replay_decoder(types.Responses),
+    )
+  item
+}
+
+/// Another provider's sealed reasoning is not one of the proxy's responses.
+pub fn foreign_reasoning_names_no_response_test() -> Nil {
+  assert responses.echoes(
+      request(
+        "{\"model\":\"p/m\",\"input\":[{\"type\":\"reasoning\",\"summary\":[],\"encrypted_content\":\"gAAAA\"},{\"role\":\"user\",\"content\":\"hi\"}]}",
+      ),
+      [],
+    )
+    == []
+}
+
+/// A stored reply always says which response it is, shown thinking or not.
+pub fn a_stored_reply_carries_its_id_once_test() -> Nil {
+  let carried = fn(store, thinking) {
+    let assert Ok(prepared) =
+      responses.prepare(
+        request(
+          "{\"model\":\"p/m\",\"store\":" <> store <> ",\"input\":\"hi\"}",
+        ),
+        [],
+        dict.new(),
+        kept_id,
+      )
+    let reply = chat.Reply(kept_id, 7, "p/m")
+    let #(stream, _) =
+      responses.opening(responses.stream(prepared.asked), reply)
+    let #(stream, _) = case thinking {
+      True -> responses.delta(stream, types.ThinkingDelta("hm"))
+      False -> #(stream, [])
+    }
+    let #(stream, _) = responses.delta(stream, types.TextDelta(0, 0, "hello"))
+    let turn =
+      types.Turn(
+        None,
+        [answer("hello")],
+        [],
+        None,
+        types.Complete,
+        None,
+        [],
+        None,
+      )
+    let #(_, events) = responses.closing(stream, reply, turn)
+    let assert Ok(last) = list.last(events)
+    field(
+      decoded(wire.encode_proxy_event(last)),
+      ["response", "output"],
+      decode.list(decode.optional_field(
+        "encrypted_content",
+        None,
+        decode.optional(decode.string),
+        decode.success,
+      )),
+    )
+    |> list.filter(fn(carried) { carried != None })
+  }
+  assert carried("true", True) == [Some(kept_id)]
+  assert carried("true", False) == [Some(kept_id)]
+  assert carried("false", True) == []
+  assert carried("false", False) == []
 }
 
 pub fn the_proxy_refuses_what_it_cannot_carry_test() -> Nil {
@@ -151,13 +288,20 @@ pub fn the_proxy_refuses_what_it_cannot_carry_test() -> Nil {
       Error(_) -> True
     }
   }
-  assert refused(
-    "{\"model\":\"p/m\",\"input\":\"hi\",\"tools\":[{\"type\":\"web_search\"}]}",
-  )
+  let assert Ok(hosted) =
+    json.parse(
+      "{\"model\":\"p/m\",\"input\":\"hi\",\"tools\":[{\"type\":\"web_search\"}]}",
+      decode.dynamic,
+    )
+  let assert Error(reason) = responses.parse(hosted)
+  assert reason
+    == "invalid request fields: tools.0 (function tool: the proxy runs no hosted tools, got web_search)"
   assert refused(
     "{\"model\":\"p/m\",\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_image\",\"file_id\":\"file_1\"}]}]}",
   )
   assert refused("{\"model\":\"p/m\",\"input\":\"hi\",\"background\":true}")
+  assert refused("{\"model\":\"p\",\"max_output_tokens\":9007199254740992}")
+  assert refused("{\"model\":\"p\",\"previous_response_id\":\" \"}")
   assert !refused(
     "{\"model\":\"p/m\",\"input\":\"hi\",\"metadata\":{\"a\":\"b\"}}",
   )
@@ -166,8 +310,9 @@ pub fn the_proxy_refuses_what_it_cannot_carry_test() -> Nil {
 pub fn a_kept_response_reads_back_as_it_was_test() -> Nil {
   let response =
     chains.Response(..first("f"), previous: Some("resp_0"), input: [
-      types.User("hi"),
-      types.ToolOutput("c1", "a", []),
+      chains.Said(types.User("hi")),
+      chains.Echoed("resp_9", [types.Assistant("hello")]),
+      chains.Said(types.ToolOutput("c1", "a", [])),
     ])
   assert chains.read(chains.row(response)) == Ok(response)
   let damaged = chains_sql.ChainRow(..chains.row(response), input: <<1, 2, 3>>)
@@ -190,6 +335,7 @@ pub fn a_stream_numbers_its_events_and_settles_what_it_streamed_test() -> Nil {
     responses.prepare(
       request("{\"model\":\"p/m\",\"input\":\"hi\"}"),
       [],
+      dict.new(),
       "resp_1",
     )
   let reply = chat.Reply("resp_1", 7, "p/m")
@@ -227,14 +373,16 @@ pub fn a_stream_numbers_its_events_and_settles_what_it_streamed_test() -> Nil {
     )
   let #(_, settled) = responses.closing(stream, reply, turn)
   let events = list.flatten([opened, streamed, settled])
-  let decoded = list.map(events, fn(event) { decoded(event.data) })
+  let decoded =
+    list.map(events, fn(event) { decoded(wire.encode_proxy_event(event)) })
   // Every event is named for its type and numbered from 0 without gaps.
   list.index_map(list.zip(events, decoded), fn(pair, index) {
     let #(event, data) = pair
-    assert field(data, ["type"], decode.string) == event.name
+    assert field(data, ["type"], decode.string)
+      == wire.get_proxy_event_tag(event)
     assert field(data, ["sequence_number"], decode.int) == index
   })
-  let names = list.map(events, fn(event) { event.name })
+  let names = list.map(events, wire.get_proxy_event_tag)
   assert list.first(names) == Ok("response.created")
   assert list.last(names) == Ok("response.completed")
   // The final snapshot lists the items as they were streamed, by id.

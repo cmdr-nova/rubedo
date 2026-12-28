@@ -7,25 +7,27 @@
 //// event it would show. No session actor is involved.
 //// `ALBEDO_PROBE_PROMPT` replaces the prompt, to try a cell that shows a clip.
 
-import albedo/acp_client/bridge
-import albedo/acp_client/connection
-import albedo/acp_client/driver
-import albedo/acp_client/prompt
-import albedo/acp_client/wire
-import albedo/http/http_agent_mcp
+import albedo/agent/acp_client/bridge
+import albedo/agent/acp_client/connection
+import albedo/agent/acp_client/driver
+import albedo/agent/acp_client/prompt
+import albedo/agent/acp_client/wire
+import albedo/agent/model_loop/tool_step.{ToolStep}
+import albedo/http/connections/http_agent_mcp
 import albedo/lifecycle/host_install
 import albedo/lifecycle/lifecycle
-import albedo/model_loop/tool_step.{ToolStep}
 import albedo/observation/events as view
 import albedo/runtime
 import albedo/session/session_fixture
 import albedo_env
 import albedo_model as types
 import albedo_ports
+import albedo_sdk/transcript
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/io
-import gleam/option.{Some}
+import gleam/list
+import gleam/option.{None, Some}
 import gleam/string
 import mist
 
@@ -93,6 +95,8 @@ pub fn main() -> Nil {
         model: "gemini-4-hydrogen",
         takes: prompt.takes(about),
         text_bytes: Some(prompt.antigravity_text_bytes),
+        steers: about.steers,
+        result_pictures: True,
         prompt: [
           wire.Text(case albedo_env.get("ALBEDO_PROBE_PROMPT") {
             "" ->
@@ -128,7 +132,19 @@ pub fn main() -> Nil {
               <> " usage="
               <> string.inspect(follow.usage),
             )
-            Ok(#(1, Some(1)))
+            Ok(
+              list.index_map(inputs, fn(input, index) {
+                transcript.Entry(
+                  input,
+                  Some(1),
+                  None,
+                  None,
+                  Some(transcript.SourceRef("s", index + 1)),
+                  None,
+                  True,
+                )
+              }),
+            )
           },
           publish: fn(event) {
             case event {
@@ -161,6 +177,7 @@ pub fn main() -> Nil {
         refresh: fn() { Ok(driver.Steady) },
         stopping: fn(_, _) { Ok([]) },
         quieted: fn() { False },
+        waits: fn() { False },
         unquiet: fn() { Nil },
         drain_steering: fn(_) { Ok(#(1, [])) },
       ),

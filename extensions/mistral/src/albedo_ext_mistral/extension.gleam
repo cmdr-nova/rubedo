@@ -8,6 +8,8 @@
 //// API itself publishes.
 
 import albedo_ext_mistral/accounts
+import albedo_ext_mistral/generated/models as models_wire
+import albedo_ext_mistral/generated/unreferenced as sub_wire
 import albedo_ext_mistral/sign_in
 import albedo_ext_mistral/wire
 import albedo_model as types
@@ -43,10 +45,9 @@ pub fn extension() -> extension.Extension {
     [
       extension.LoginPlugin(login()),
       extension.ModelsPlugin(extension.ModelCatalog(lookup, list_models, None)),
-      extension.ModelProviderPlugin(extension.ModelProvider(
+      extension.ModelProviderPlugin(extension.chat_provider(
         provider_name,
         resolve,
-        None,
       )),
     ],
     extension.no_initialise,
@@ -82,17 +83,18 @@ fn resolve(
   )
   let pool = pool(context.home, context.profile, context.session, context.keys)
   use client <- result.map(pool.current())
-  let upstream = key_accounts.upstream(pool, client, explain)
   // Mistral streams Chat Completions but counts on its Responses endpoint,
   // `/v1/responses/input_tokens`, which takes the history as Responses input.
-  extension.Upstream(
-    ..upstream,
-    count: Some(key_accounts.count(
-      pool,
-      token_count.responses_endpoint(_, wire.refusal),
-      count.portable_responses_body,
-    )),
-  )
+  let features =
+    rotation.Features(
+      ..rotation.defaults(),
+      count: Some(key_accounts.count(
+        pool,
+        token_count.responses_endpoint(_, wire.refusal),
+        count.portable_responses_body,
+      )),
+    )
+  key_accounts.configured(pool, client, explain, features)
 }
 
 /// The profile's own key, pinned account or rotation, else the saved or
@@ -163,10 +165,11 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
   use found <- option.then(models.lookup_provider(provider_name, id))
   use <- bool.guard(!accounts.serves(settings.home(), url), None)
   Some(
-    extension.ModelInfo(
-      ..found,
+    extension.served_model(
+      found,
+      model: found.model,
       provider: provider_name,
-      endpoint: Some(url),
+      endpoint: url,
       environment: ["MISTRAL_API_KEY"],
     ),
   )
@@ -248,12 +251,14 @@ fn models(
 /// The ids that chat and call tools, sorted and deduplicated. Invalid JSON and
 /// a body without a `data` list are both refused as the wrong shape.
 pub fn chat_model_ids(body: BitArray) -> Result(List(String), String) {
-  use rows <- result.try(
-    json.parse_bits(body, decode.at(["data"], decode.list(decode.dynamic)))
+  use response <- result.try(
+    json.parse_bits(body, models_wire.model_list_response_decoder())
     |> result.replace_error("unexpected /models response shape"),
   )
   case
-    list.filter_map(rows, model_id) |> list.sort(string.compare) |> list.unique
+    list.filter_map(response.data, model_id)
+    |> list.sort(string.compare)
+    |> list.unique
   {
     [] -> Error("endpoint listed no chat models")
     ids -> Ok(ids)
@@ -262,22 +267,13 @@ pub fn chat_model_ids(body: BitArray) -> Result(List(String), String) {
 
 fn model_id(row: Dynamic) -> Result(String, Nil) {
   // Embedding, OCR, moderation and audio models cannot run a session.
-  let chats =
-    decode.run(row, decode.at(["capabilities", "completion_chat"], decode.bool))
-    == Ok(True)
-  let calls_tools =
-    decode.run(
-      row,
-      decode.at(["capabilities", "function_calling"], decode.bool),
-    )
-    == Ok(True)
-  use <- bool.guard(!chats || !calls_tools, Error(Nil))
-  use id <- result.try(
-    decode.run(row, decode.at(["id"], decode.string))
+  use card <- result.try(
+    decode.run(row, sub_wire.model_card_decoder())
     |> result.replace_error(Nil),
   )
-  case id {
-    "" -> Error(Nil)
-    _ -> Ok(id)
-  }
+  use <- bool.guard(
+    !card.capabilities.completion_chat || !card.capabilities.function_calling,
+    Error(Nil),
+  )
+  Ok(card.id)
 }

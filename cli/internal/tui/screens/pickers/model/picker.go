@@ -4,7 +4,6 @@ package modelpicker
 import (
 	"context"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 
@@ -21,13 +20,15 @@ import (
 // The /model picker lists every saved profile's models at once, grouped by
 // profile, and lets each row carry a reasoning effort before you switch.
 
+// SelectMsg switches the session to a model, which new sessions then start on.
 type SelectMsg struct {
 	Model    string
 	Provider string
 	// Effort is inherit, default, or an explicit supported reasoning level.
 	Effort      string
 	CyberAccess string
-	MakeDefault bool
+	// SaveEffort also saves the reasoning on the profile.
+	SaveEffort bool
 }
 
 // CapsMsg asks the app to save a change to a model's context. The
@@ -78,6 +79,7 @@ type modelRow struct {
 	profile, cyberAccess string
 	// hits are the byte offsets of the display name's matched characters.
 	hits  []int
+	label string
 	model daemon.Model
 	typed bool
 }
@@ -90,13 +92,15 @@ func (r modelRow) key() string {
 }
 
 type Picker struct {
-	readCtx          context.Context
-	defaultSelection *SelectMsg
-	cancelReads      context.CancelFunc
-	conn             *daemon.Connection
-	efforts          map[string]string
+	readCtx     context.Context
+	effortSave  *SelectMsg
+	cancelReads context.CancelFunc
+	conn        *daemon.Connection
+	efforts     map[string]string
 	// saving is the cap change waiting on the daemon; keys wait with it.
 	saving *daemon.ModelCapsRequest
+	// startingProfile is the profile new sessions start on.
+	startingProfile string
 	// The session's selection when the picker opened.
 	profile, model, effort string
 	sessionID, cyberAccess string
@@ -129,19 +133,7 @@ func newPicker(conn *daemon.Connection, profiles config.Profiles, model, profile
 	if profile == "" {
 		profile = profiles.Active
 	}
-	profileNames := slices.Sorted(maps.Keys(profiles.Providers))
-	slices.SortStableFunc(profileNames, func(a, b string) int {
-		if a == b {
-			return 0
-		}
-		if a == profile {
-			return -1
-		}
-		if b == profile {
-			return 1
-		}
-		return 0
-	})
+	profileNames := config.Profiles{Providers: profiles.Providers, Active: profile}.ChatNames()
 
 	catalogs := make([]profileCatalog, 0, len(profileNames))
 	for _, name := range profileNames {
@@ -162,18 +154,19 @@ func newPicker(conn *daemon.Connection, profiles config.Profiles, model, profile
 
 	readCtx, cancelReads := context.WithCancel(context.Background())
 	m := Picker{
-		generation:  screenstate.NextGeneration(),
-		readCtx:     readCtx,
-		cancelReads: cancelReads,
-		conn:        conn,
-		profile:     profile,
-		model:       model,
-		effort:      effort,
-		names:       names,
-		catalogs:    catalogs,
-		efforts:     map[string]string{},
-		edit:        newWindowField(),
-		search:      search,
+		generation:      screenstate.NextGeneration(),
+		readCtx:         readCtx,
+		cancelReads:     cancelReads,
+		conn:            conn,
+		profile:         profile,
+		startingProfile: profiles.Active,
+		model:           model,
+		effort:          effort,
+		names:           names,
+		catalogs:        catalogs,
+		efforts:         map[string]string{},
+		edit:            newWindowField(),
+		search:          search,
 	}
 	m.refilter(true)
 	current := modelRow{profile: profile, model: daemon.Model{ID: model}}.key()
@@ -535,18 +528,18 @@ func (m *Picker) handleEffortKey(key string) bool {
 
 func (m *Picker) handleConfirmKey(msg tea.KeyPressMsg) (Picker, tea.Cmd) {
 	if m.confirm.Key(msg) {
-		choice := *m.defaultSelection
+		choice := *m.effortSave
 		m.confirm.Dismiss()
-		m.defaultSelection = nil
+		m.effortSave = nil
 		return *m, func() tea.Msg { return choice }
 	}
 	if !m.confirm.Asking() {
-		m.defaultSelection = nil
+		m.effortSave = nil
 	}
 	return *m, nil
 }
 
-func (m *Picker) selectHighlighted(makeDefault bool) (Picker, tea.Cmd) {
+func (m *Picker) selectHighlighted(saveEffort bool) (Picker, tea.Cmd) {
 	r, ok := m.highlighted()
 	if !ok {
 		return *m, nil
@@ -555,13 +548,13 @@ func (m *Picker) selectHighlighted(makeDefault bool) (Picker, tea.Cmd) {
 		m.errMsg = err.Error()
 		return *m, nil
 	}
-	choice := SelectMsg{Model: r.model.ID, Provider: r.profile, Effort: m.rowEffort(r), CyberAccess: r.cyberAccess, MakeDefault: makeDefault}
-	if !makeDefault {
+	choice := SelectMsg{Model: r.model.ID, Provider: r.profile, Effort: m.rowEffort(r), CyberAccess: r.cyberAccess, SaveEffort: saveEffort}
+	if !saveEffort {
 		m.errMsg = ""
 		return *m, func() tea.Msg { return choice }
 	}
-	m.defaultSelection = &choice
-	m.confirm.Ask("profile-default", r.profile, "save", "Apply here and save "+r.model.ID+" / "+m.names.effortChoiceLabel(choice.Effort)+" as defaults for profile "+r.profile+"? Reasoning changes also affect sessions following this profile.")
+	m.effortSave = &choice
+	m.confirm.Ask("profile-reasoning", r.profile, "save", "Use "+r.model.ID+" and save "+m.names.effortChoiceLabel(choice.Effort)+" reasoning on profile "+r.profile+"? Sessions following this profile's reasoning change too.")
 	return *m, nil
 }
 

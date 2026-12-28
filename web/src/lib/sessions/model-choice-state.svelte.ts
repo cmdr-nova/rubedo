@@ -2,6 +2,7 @@ import { SvelteMap } from 'svelte/reactivity';
 import {
   ApiError,
   configureSession,
+  saveDefaultModel,
   type Choice,
   type SessionConfigPatch,
 } from '../api';
@@ -56,9 +57,10 @@ class ModelChoiceLane {
     choice: Choice,
     observed: string,
     closeAfter: boolean,
+    makeDefault: boolean,
     close?: () => void,
   ) {
-    this.queue = chooseModel(this.queue, choice, closeAfter);
+    this.queue = chooseModel(this.queue, choice, closeAfter, makeDefault);
     this.validators.set(this.queue.pending!, observed);
     this.completions.set(this.queue.pending!, { owner, close });
     this.pump();
@@ -80,6 +82,7 @@ class ModelChoiceLane {
 
   private async applyChoice(request: PendingChoice) {
     let failure: { code: string | null; message: string } | null = null;
+    let defaultProblem = '';
     try {
       const observed = this.validators.get(request) ?? '';
       const change: SessionConfigPatch = {
@@ -89,6 +92,7 @@ class ModelChoiceLane {
         ...(request.choice.model ? { model: request.choice.model } : {}),
         effort: request.choice.effort,
         cyber_access: request.choice.cyber_access,
+        tier: request.choice.tier ?? null,
       };
       const saved = await configureSession(request.sessionId, change, observed);
       if (
@@ -97,6 +101,11 @@ class ModelChoiceLane {
       )
         this.validators.set(this.queue.pending, saved.etag);
       sessions.applyConfiguration(saved);
+      if (request.makeDefault)
+        await saveDefaultModel(
+          request.choice.provider_profile,
+          request.choice.model,
+        ).catch((error: Error) => (defaultProblem = error.message));
     } catch (error) {
       failure = {
         code:
@@ -110,6 +119,8 @@ class ModelChoiceLane {
     }
     const ownsChoice = this.queue.pending === request;
     this.queue = finishChoice(this.queue, request, failure);
+    if (defaultProblem && !this.queue.pending)
+      this.queue = { ...this.queue, problem: defaultProblem };
     const completion = this.completions.get(request);
     if (
       ownsChoice &&
@@ -154,6 +165,7 @@ export interface ModelChoiceBinding {
     choice: Choice,
     observed: string,
     closeAfter: boolean,
+    makeDefault: boolean,
     close?: () => void,
   ): void;
   retry(): void;
@@ -176,9 +188,9 @@ export function acquireModelChoice(
     observe: (nextBusy) => {
       if (shared.owners.has(owner)) shared.observe(nextBusy);
     },
-    choose: (choice, observed, closeAfter, close) => {
+    choose: (choice, observed, closeAfter, makeDefault, close) => {
       if (shared.owners.has(owner))
-        shared.choose(owner, choice, observed, closeAfter, close);
+        shared.choose(owner, choice, observed, closeAfter, makeDefault, close);
     },
     retry: () => {
       if (shared.owners.has(owner)) shared.retry();

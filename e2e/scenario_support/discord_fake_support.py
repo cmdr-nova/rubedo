@@ -434,6 +434,7 @@ class FakeDiscord:
         sticker_items: list[dict[str, Any]] | None = None,
         nick: str | None = None,
         message_type: int | None = None,
+        webhook_id: str | None = None,
     ) -> str:
         """Store a message in the channel's history and push MESSAGE_CREATE;
         returns its id.
@@ -450,7 +451,8 @@ class FakeDiscord:
                 **self.users.get(str(author["id"]), {}),
                 **author,
             }
-            self.users[str(user["id"])] = user
+            if webhook_id is None:
+                self.users[str(user["id"])] = user
             return self._add_message(
                 channel_id,
                 content,
@@ -462,6 +464,7 @@ class FakeDiscord:
                 nick,
                 {
                     **({} if message_type is None else {"type": message_type}),
+                    **({} if webhook_id is None else {"webhook_id": webhook_id}),
                     "sticker_items": sticker_items or [],
                 },
             )
@@ -1029,6 +1032,8 @@ class FakeDiscord:
             return 200, self._open_dm(str(data["recipient_id"]))
         if len(parts) == 2 and parts[0] == "users" and method == "GET":
             return self._user_route(parts[1])
+        if parts[0] == "guilds" and parts[2:] == ["members", "search"]:
+            return 200, self._search_members(query["query"])
         if parts[0] in ("interactions", "webhooks"):
             return self._interaction_route(method, parts, data)
         if len(parts) >= 2 and parts[0] == "channels":
@@ -1036,6 +1041,17 @@ class FakeDiscord:
                 return 404, {"message": "Unknown Channel", "code": 10003}
             return self._channel_route(method, parts, query, data)
         return 404, {"message": "404: Not Found", "code": 0}
+
+    def _search_members(self, query: str) -> list[dict[str, Any]]:
+        """Members whose username or nickname starts with `query`."""
+        return [
+            {"user": user, "nick": user.get("global_name")}
+            for user in self.users.values()
+            if any(
+                (name or "").lower().startswith(query.lower())
+                for name in (user["username"], user.get("global_name"))
+            )
+        ]
 
     def _open_dm(self, user_id: str) -> dict[str, Any]:
         if user_id not in self.dm_channels:
@@ -1090,12 +1106,30 @@ class FakeDiscord:
             message = self._find(channel_id, message_id)
         except StopIteration:
             return 404, {"message": "Unknown Message", "code": 10008}
+        if message["author"]["id"] != self.bot["id"]:
+            return 403, {
+                "message": "Cannot edit a message authored by another user",
+                "code": 50005,
+            }
         refusal = self._refuse_components(data)
         if refusal:
             return 400, {"message": refusal, "code": 50035}
         message.update(data)
         self.edits.append({"channel_id": channel_id, "id": message_id, **data})
+        self._dispatch("MESSAGE_UPDATE", dict(message))
         return 200, message
+
+    def _delete_channel_message(
+        self, channel_id: str, message_id: str
+    ) -> tuple[int, Any]:
+        """Anyone's message, as for a bot that may manage messages."""
+        try:
+            message = self._find(channel_id, message_id)
+        except StopIteration:
+            return 404, {"message": "Unknown Message", "code": 10008}
+        self.messages[channel_id].remove(message)
+        self._dispatch("MESSAGE_DELETE", {"id": message_id, "channel_id": channel_id})
+        return 204, None
 
     def _channel_route(
         self, method: str, parts: list[str], query: dict[str, str], data: dict[str, Any]
@@ -1107,10 +1141,8 @@ class FakeDiscord:
             return self._post_channel_message(channel_id, data)
         if parts[2:] == ["messages"] and method == "GET":
             return 200, self._history(channel_id, query)
-        if len(parts) == 4 and parts[2] == "messages" and method == "GET":
-            return self._get_channel_message(channel_id, parts[3])
-        if len(parts) == 4 and parts[2] == "messages" and method == "PATCH":
-            return self._patch_channel_message(channel_id, parts[3], data)
+        if len(parts) == 4 and parts[2] == "messages":
+            return self._message_route(method, channel_id, parts[3], data)
         if parts[2:] == ["typing"] and method == "POST":
             return 204, None
         if len(parts) == 7 and parts[2] == "messages" and parts[4] == "reactions":
@@ -1119,6 +1151,17 @@ class FakeDiscord:
             )
             return 204, None
         return 404, {"message": "404: Not Found", "code": 0}
+
+    def _message_route(
+        self, method: str, channel_id: str, message_id: str, data: dict[str, Any]
+    ) -> tuple[int, Any]:
+        if method == "GET":
+            return self._get_channel_message(channel_id, message_id)
+        if method == "PATCH":
+            return self._patch_channel_message(channel_id, message_id, data)
+        if method == "DELETE":
+            return self._delete_channel_message(channel_id, message_id)
+        return 405, {"message": "405: Method Not Allowed", "code": 0}
 
     def _get_channel_message(self, channel_id: str, message_id: str) -> tuple[int, Any]:
         try:

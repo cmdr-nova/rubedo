@@ -33,8 +33,8 @@ How Rubedo differs from upstream:
   one model request. See
   [chat-only models](robot-docs/model-facts.md#chat-only-models).
 - **Mac builds skip the Linux renderers.** On macOS, the Nix package leaves out
-  the static `albedo-render` builds for remote Linux hosts, which need a cross
-  gcc and rustc that no binary cache carries. To render on a remote Linux host
+  the static `albedo-render` builds for remote Linux hosts, so installing never
+  compiles Rust on the Mac. To render on a remote Linux host
   from a Mac, point `ALBEDO_RENDER_REMOTE` at a directory holding
   `linux-<arch>/albedo-render`. Linux builds are unchanged.
 - **`rubedo` commands.** The package installs `rubedo`, `rubedo-tui`,

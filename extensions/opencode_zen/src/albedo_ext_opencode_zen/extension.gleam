@@ -30,10 +30,9 @@ pub fn extension() -> extension.Extension {
     ["models"],
     [
       extension.ModelsPlugin(catalog.catalog()),
-      extension.ModelProviderPlugin(extension.ModelProvider(
+      extension.ModelProviderPlugin(extension.chat_provider(
         provider_name,
         resolve,
-        None,
       )),
     ],
     extension.no_initialise,
@@ -94,6 +93,7 @@ fn upstream(client: wire.Client) -> extension.Upstream {
     None,
     None,
     files: None,
+    keeps_threads: False,
   )
 }
 

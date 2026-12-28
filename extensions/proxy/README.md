@@ -27,7 +27,9 @@ Default admission requires the daemon token. Setting
 `ALBEDO_PROXY_ALLOW_ANONYMOUS=1` switches these routes to `LocalAccess`. The
 POST routes admit a body of any size, the others 65,536 bytes. Messages and
 Files routes take the `beta=true` query Anthropic's SDKs add, and
-`GET /v1/files` takes `limit` (1 to 1000, default 20).
+`GET /v1/files` takes `limit` (1 to 1000, default 20). Uploads ignore `limit`
+for compatibility. Generated parameter decoders check the query values and the
+upload profile header before the proxy contacts a provider.
 
 An oversized body on these relay routes is read and discarded, up to four times
 the limit within 30 seconds, before the daemon answers 413 and closes the
@@ -75,19 +77,27 @@ route's upstream (`Daemon.upstream`, resolved per entry): `image` unless the
 upstream takes no images, `audio` when its clip types include WAV or MP3
 (`types.chat_audio`), and no video or files, which the proxy has no part for.
 Such an entry also carries a nonstandard `routes` object with the inputs each
-route carries (`chat/completions`, `messages`, `responses`): only Chat
-Completions has a part for audio. Without catalog modalities, or when the
-upstream does not resolve, the entry has neither, and clients fall back to their
-own lookup. `GET /v1/models/{id}` resolves `<profile>/<model>` (with a literal
-slash or `%2F`) or a bare profile name (its saved model), returning 404 only for
-unknown profiles.
+route carries (`chat/completions`, `messages`, `responses`): Messages has no
+part for audio. Without catalog modalities, or when the upstream does not
+resolve, the entry has neither, and clients fall back to their own lookup.
+`GET /v1/models/{id}` resolves `<profile>/<model>` (with a literal slash or
+`%2F`) or a bare profile name (its saved model), returning 404 only for unknown
+profiles.
 
 ## Translation
 
 [`chat.gleam`](src/albedo_ext_proxy/chat.gleam) splits `model` at the first
-slash, defaulting to the profile's saved model. `chat.from_fields` accepts the
-fields in `request_fields`, logs unknown fields at debug level, and validates
-options, tool counts, and token limits, returning 400 on invalid input.
+slash, defaulting to the profile's saved model. All three routes decode requests
+with the generated `albedo_wire/proxy` codecs
+([wire generator](../../packages/albedo_wire/generate.sh)). The proxy also
+checks role restrictions, nonblank identifiers and integer token limits. Invalid
+requests return 400 in the route's error format.
+
+The Messages schema closes each role's content blocks and tool definitions.
+Responses accepts replayed items with provider fields, including messages
+without a `type`. The adapters translate typed blocks, tools and options into
+the shared conversation. Each route logs the names of unknown top-level fields
+at debug level, excluding recognized client hints.
 
 `reasoning_effort` or `reasoning.effort` must be a valid
 [`Effort`](../../packages/albedo_model/src/albedo_model.gleam) supported by the
@@ -117,13 +127,15 @@ A reply is a `message` object, or a server-sent event stream: `message_start`,
 then `content_block_start`, `content_block_delta` (`text_delta`,
 `thinking_delta`, `input_json_delta`) and `content_block_stop` per block, then
 `message_delta` with the stop reason and usage, and `message_stop`. Thinking
-blocks carry an empty signature. A text or thinking block stops when another
-block starts; a `tool_use` block stays open until the turn settles, so the rest
-of its arguments can still follow, and a call the provider never announced goes
-whole at the end. A failed upstream ends the stream with an `error` event.
-`input_tokens` excludes cache reads and writes, as Anthropic counts it. Errors
-use Anthropic's shape, typed by status (`invalid_request_error`,
-`not_found_error`, `request_too_large`, `api_error`).
+blocks carry an empty signature. `message_start` waits for the provider to
+answer and carries the usage it has metered by then: a Claude route counts the
+input first, and one that counts only at the end starts with 0. A text or
+thinking block stops when another block starts; a `tool_use` block stays open
+until the turn settles, so the rest of its arguments can still follow, and a
+call the provider never announced goes whole at the end. A failed upstream ends
+the stream with an `error` event. `input_tokens` excludes cache reads and
+writes, as Anthropic counts it. Errors use Anthropic's shape, typed by status
+(`invalid_request_error`, `not_found_error`, `request_too_large`, `api_error`).
 
 ## Responses
 
@@ -133,14 +145,13 @@ use Anthropic's shape, typed by status (`invalid_request_error`,
 describes it, over the same conversation the other routes build
 (`chat.Completion`), so every profile serves it. `input` is a string or a list
 of `message` (user, assistant, system or developer; text, `input_image` as a
-base64 data URL, `output_text` and `refusal` parts), `function_call` and
-`function_call_output` items; `reasoning` items are dropped, since the chain
-replays a reply's own output. Function tools, `tool_choice` (`auto`, `none`,
-`required` or a named function), `reasoning.effort`, `text.format`,
-`temperature`, `top_p`, `max_output_tokens` and `parallel_tool_calls` map to the
-request; hosted tools, file ids, `allowed_tools` and `background: true` are
-refused with 400. Other known fields are accepted and ignored, unknown ones
-logged at debug level.
+base64 data URL, `input_audio` as a WAV or MP3 base64 data URL in `audio_url`,
+`output_text` and `refusal` parts), `function_call`, `function_call_output` and
+`reasoning` items. Function tools, `tool_choice` (`auto`, `none`, `required` or
+a named function), `reasoning.effort`, `text.format`, `temperature`, `top_p`,
+`max_output_tokens` and `parallel_tool_calls` map to the request; hosted tools,
+file ids, `allowed_tools` and `background: true` are refused with 400. Other
+known fields are accepted and ignored, unknown ones logged at debug level.
 
 With `store` (the default), the proxy keeps the response in `proxy_responses`
 ([`chains.gleam`](src/albedo_ext_proxy/chains.gleam)) before the client hears it
@@ -155,15 +166,25 @@ only what is new. `instructions` are not carried, as the specification says:
 each request sends its own. The leading system and developer messages of a
 chain's first input are kept with it and read as instructions on every later
 turn, so the prompt a provider caches stays the same. An id no kept response
-answers (never stored, unused for 30 days, or its chain broken by an expired
+answers (never stored, unused for 7 days, or its chain broken by an expired
 earlier response) is refused with 400, `code: "previous_response_not_found"` and
 `param: "previous_response_id"`; the client then sends the whole conversation
-without it. A response lasts 30 days from its last use, and continuing a chain
+without it. A response lasts 7 days from its last use, and continuing a chain
 uses every response in it (refreshed at most once a day); saving a response
 deletes the expired ones. Response chains stay on the daemon that served the
 request when a session moves. The
 [transfer adapter](src/albedo_ext_proxy/transfer.gleam) records this alongside
 saved turns and files.
+
+A stored reply says which response it is in the `encrypted_content` of its first
+reasoning item, which is empty when the provider showed none before its answer.
+A client that starts a new chain from its own history, as after removing old
+turns, sends those items back, and the proxy replays that response's native
+output to the profile that produced it, with the signed or encrypted reasoning
+no portable form holds. The new chain keeps the id, not a copy, so replaying it
+also counts as use. When the response is no longer kept, the reply is replayed
+as the client wrote it, and the proxy logs it. A reply sent with `store: false`
+carries no id.
 
 The proxy still sends the upstream the whole conversation every turn, from its
 own copy, so only the peer's hop stops growing. Where the provider keeps
@@ -177,8 +198,9 @@ of its own. Anthropic's message threads are the one such wire (the
 [Claude](../claude/README.md) and [Anthropic API](../anthropic_api/README.md)
 extensions); every other wire ignores the option and sends everything. OpenAI's
 Responses wires send `store: false` and never `previous_response_id`, so they
-keep nothing. The proxy's copy stays the source of truth: a thread the provider
-dropped is started again from it.
+keep nothing. The [Albedo provider](../albedo_proxy/README.md) does, so one
+proxy in front of another also sends it only what is new. The proxy's copy stays
+the source of truth: a thread the provider dropped is started again from it.
 
 A reply is a `response` object, or a stream of semantic events, each named for
 its `type` and numbered by `sequence_number` from 0: `response.created` and
@@ -187,9 +209,9 @@ its `type` and numbered by `sequence_number` from 0: `response.created` and
 `response.reasoning.delta` for thinking,
 `response.function_call_arguments.delta` for a call), their `done` events and
 `response.output_item.done`, and finally `response.completed` (or
-`response.incomplete` when the output limit or a content filter stopped it)
-carrying the whole response. A failed upstream ends the stream with an `error`
-event and `response.failed`. Errors use the specification's error object
+`response.incomplete` when the reply stopped before it finished) carrying the
+whole response. A failed upstream ends the stream with an `error` event and
+`response.failed`. Errors use the specification's error object
 (`invalid_request`, `not_found`, `server_error`).
 
 The proxy serves no `GET` or `DELETE` of a response, `conversation` objects,
@@ -244,6 +266,34 @@ provider does not report a count (including Claude). Claude models think by
 default when no effort is given. Because Claude's catalogue has no `none`
 option, pick a lower supported effort such as `low` to reduce thinking budget
 usage.
+
+## Blocked replies
+
+When the provider's filter blocks a reply, the turn ends in
+[`types.ContentFiltered`](../../packages/albedo_model/src/albedo_model.gleam)
+with the provider's category and explanation, either of which can be absent.
+Each route sends the block in its own wire's terms, streamed and whole:
+
+| Route            | Stop                                                               | Explanation                                             | Category                                     |
+| ---------------- | ------------------------------------------------------------------ | ------------------------------------------------------- | -------------------------------------------- |
+| Chat Completions | `finish_reason: "content_filter"`                                  | `refusal` of the message, or of a delta before the stop | in front of the explanation, as `cyber: ...` |
+| Messages         | `stop_reason: "refusal"`                                           | `stop_details.explanation`                              | `stop_details.category`                      |
+| Responses        | status `incomplete`, `incomplete_details.reason: "content_filter"` | a `refusal` part, last in the reply's message           | in front of the explanation, as `cyber: ...` |
+
+The OpenAI wires define `refusal` as the model's own text and have no field for
+a filter's explanation, so `refusal` is the closest place a client reads.
+Albedo's decoders read it beside a content filter as the explanation and do not
+replay it as something the model said. `stop_details` is null for every other
+stop reason.
+
+Text sent before the block has already reached the client and is incomplete. A
+filter can also block a reply after a whole tool call, so the turn then carries
+no calls and a client must not run one it saw stream.
+
+A stop Albedo has no name for (`types.OtherFinish`, such as Anthropic's
+`pause_turn`) goes out from Responses as `incomplete` with the provider's name
+as its reason. Chat Completions sends `stop` and Messages sends `end_turn`,
+which read as a finished reply.
 
 ## Streaming
 

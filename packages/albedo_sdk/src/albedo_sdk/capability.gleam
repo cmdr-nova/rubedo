@@ -62,15 +62,15 @@ pub type Capability {
   /// `Daemon.upstream`: resolve a saved profile's upstream and send requests
   /// on it.
   Upstream
-  /// `Daemon.models`, `Daemon.efforts`, and `Daemon.model_info`: the
-  /// catalogs' model ids, a profile's reasoning efforts, and what the catalogs
-  /// know of its model.
+  /// `Daemon.models`, `Daemon.efforts`, `Daemon.model_info`, and
+  /// `Daemon.chats`: the catalogs' model ids, a profile's reasoning efforts,
+  /// what the catalogs know of its model, and whether it can run a session.
   Models
-  /// `searches` and `imagegens` on `host.Context`, and `Daemon.searches`:
-  /// other extensions' providers.
+  /// `searches`, `finders` and `imagegens` on `host.Context`, and `searches` and
+  /// `finders` on `Daemon`: other extensions' providers.
   Providers
-  /// `worktrees` on `host.Context` and `Preparation`: create, find, and
-  /// remove worktrees through the host's service over the session's enabled
+  /// `worktrees` on `host.Context`, `Preparation`, and `Daemon`: create, find,
+  /// and remove worktrees through the host's service over a session's enabled
   /// providers (`sdk/worktree.Worktrees`). A worktree names the session that
   /// works in it, so the field needs `Sessions` too.
   Worktrees
@@ -116,6 +116,7 @@ pub const fields = [
   #("host.Context", "read_shell_output", ShellOutput),
   #("host.Context", "stage_media", CellMedia),
   #("host.Context", "searches", Providers),
+  #("host.Context", "finders", Providers),
   #("host.Context", "imagegens", Providers),
   #("host.Context", "worktrees", Worktrees),
   // A worktree names the session that works in it.
@@ -131,9 +132,11 @@ pub const fields = [
   #("extension.Daemon", "models", Models),
   #("extension.Daemon", "efforts", Models),
   #("extension.Daemon", "model_info", Models),
+  #("extension.Daemon", "chats", Models),
   #("extension.Daemon", "sessions", Sessions),
   #("extension.Daemon", "linked_summaries", Sessions),
   #("extension.Daemon", "searches", Providers),
+  #("extension.Daemon", "finders", Providers),
   #("extension.Daemon", "invalidate", Invalidate),
   #("extension.Daemon", "tell_refused", Remote),
   #("extension.Daemon", "moved_host", Remote),
@@ -142,6 +145,8 @@ pub const fields = [
   #("extension.Daemon", "intake_port", Intake),
   #("extension.Daemon", "kernel_jobs", KernelJobs),
   #("extension.Daemon", "hosts", Hosts),
+  #("extension.Daemon", "worktrees", Worktrees),
+  #("extension.Daemon", "worktrees", Sessions),
   #("extension.Preparation", "letters", Mail),
   #("extension.Preparation", "editor_overlay", EditorOverlay),
   #("extension.Preparation", "intake_port", Intake),
@@ -279,11 +284,16 @@ pub const session_functions = [
   #("albedo_sdk/search", "page", History),
   #("albedo_sdk/search", "page_without", History),
   #("albedo_sdk/search", "running_call", History),
+  #("albedo_sdk/search", "passages", History),
+  #("albedo_sdk/search", "walk", History),
+  #("albedo_sdk/search", "last_row", History),
   #("albedo_sdk/search", "transcript_grep", History),
   #("albedo_sdk/tool", "transcript_read", History),
   #("albedo_sdk/tool", "source_page", History),
   #("albedo_sdk/request_history", "last_turn", History),
   #("albedo_sdk/request_history", "outputs", History),
+  #("albedo_sdk/trace_source", "capture", History),
+  #("albedo_sdk/trace_source", "collect", History),
   #("albedo_sdk/images", "bytes", History),
   #("albedo/kernel/journal", "get", History),
   #("albedo/kernel/journal", "find_call", History),

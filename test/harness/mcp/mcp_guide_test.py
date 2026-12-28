@@ -1,4 +1,4 @@
-"""Rubedo keeps the MCP Events, channels and resources texts out of every
+"""Rubedo keeps the MCP Events, channels, resources and skills texts out of every
 prompt and serves them from `mcp.guide(topic)` instead
 (albedo_plugins/mcp.py GUIDES). A defect lets a guide drift from the
 daemon's own text (albedo_ext_mcp/extension.gleam *_instructions), drops a
@@ -30,6 +30,7 @@ def gleam_const(name: str) -> str:
         ("events", "event_instructions"),
         ("channels", "channel_instructions"),
         ("resources", "resource_instructions"),
+        ("skills", "skill_instructions"),
     ],
 )
 def test_each_guide_is_the_daemons_text_word_for_word(topic: str, const: str) -> None:
@@ -44,7 +45,7 @@ def test_the_prompt_pointer_names_every_topic() -> None:
 
 def test_guide_lists_topics_and_refuses_an_unknown_one() -> None:
     binding = mcp.Mcp.__new__(mcp.Mcp)
-    assert binding.guide() == "mcp.guide(topic) topics: events, channels, resources"
+    assert binding.guide() == "mcp.guide(topic) topics: events, channels, resources, skills"
     assert binding.guide("events") == mcp.GUIDES["events"]
     with pytest.raises(ValueError, match="no MCP guide named 'nope'"):
         binding.guide("nope")

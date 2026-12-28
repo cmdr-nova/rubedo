@@ -1,4 +1,6 @@
 import albedo_bytes/ids
+import albedo_clock
+import albedo_ext_honcho/client
 import albedo_ext_honcho/config
 import albedo_ext_honcho/delivery
 import albedo_ext_honcho/discord
@@ -92,13 +94,6 @@ fn os_unsetenv(name: Charlist) -> Bool
 
 @external(erlang, "file", "del_dir_r")
 fn del_dir_r(path: String) -> Dynamic
-
-@external(erlang, "erlang", "monotonic_time")
-fn monotonic_native(unit: Atom) -> Int
-
-fn now_ms() -> Int {
-  monotonic_native(atom.create("millisecond"))
-}
 
 fn finally(run: fn() -> a, cleanup: fn() -> Nil) -> a {
   let reply = process.new_subject()
@@ -335,6 +330,8 @@ fn open_test_store(
         bounds: honcho_test_support.unused_two,
         window: honcho_test_support.unused_two,
         candidates: honcho_test_support.unused_three,
+        holding: honcho_test_support.unused_four,
+        payloads: honcho_test_support.unused_four,
       ),
       mail: core_tables.Mail(
         statuses: honcho_test_support.unused_two,
@@ -353,6 +350,7 @@ fn open_test_store(
         last_turn: honcho_test_support.unused_two,
         outputs: honcho_test_support.unused_three,
       ),
+      trace: core_tables.untraced(),
       transfers: core_tables.Transfers(
         occurrence: honcho_test_support.unused_four,
       ),
@@ -533,7 +531,7 @@ fn await_until(deadline_ms: Int, predicate: fn() -> Bool) -> Nil {
   case predicate() {
     True -> Nil
     False -> {
-      assert now_ms() < deadline_ms
+      assert albedo_clock.monotonic_ms() < deadline_ms
       let _ = process.receive(process.new_subject(), 10)
       await_until(deadline_ms, predicate)
     }
@@ -840,6 +838,107 @@ pub fn speculative_preparation_performs_zero_writes_until_published_test() -> Ni
   )
 }
 
+/// The server observes the exact JSON bytes, including omitted fields and the
+/// ordering of the membership map. A receipt can reconcile a write even when
+/// the original content needed for a fork copy is missing.
+pub fn honcho_v3_payload_and_receipt_compatibility_test() -> Nil {
+  use home <- with_scratch_home
+  let requests = process.new_subject()
+  let stamp = "2026-12-27T12:34:56Z"
+  let receipt =
+    "{\"id\":\"receipt\",\"metadata\":{\"albedo_source\":\"source\",\"extra\":true}}"
+  let #(url, stop_server) =
+    start_http_server(fn(path, body) {
+      process.send(requests, body)
+      case path {
+        "/v3/workspaces/ws/peers/human/chat" -> #(
+          200,
+          "{\"content\":\"answer\"}",
+        )
+        "/v3/workspaces/ws/peers/human/representation" -> #(
+          200,
+          "{\"representation\":\"memory\"}",
+        )
+        "/v3/workspaces/ws/sessions/remote/messages" -> #(
+          201,
+          "[" <> receipt <> "]",
+        )
+        "/v3/workspaces/ws/sessions/remote/messages/list?size=2" -> #(
+          200,
+          "{\"items\":[" <> receipt <> "],\"total\":1}",
+        )
+        _ -> {
+          let assert Ok(id) = json.parse(body, decode.at(["id"], decode.string))
+          #(200, json.object([#("id", json.string(id))]) |> json.to_string)
+        }
+      }
+    })
+  finally(
+    fn() {
+      let settings =
+        "{\"honcho\":{\"workspace\":\"ws\",\"humanPeer\":\"human\",\"assistantPeer\":\"assistant\",\"endpoint\":\""
+        <> url
+        <> "\"}}"
+      let assert Ok(_) =
+        albedo_file.write_private(home <> "/extensions.json", <<settings:utf8>>)
+      let assert Ok(_) =
+        albedo_file.write_private(home <> "/creds.json", <<
+          "{\"honcho\":{\"apiKey\":\"hch-test-key\"}}":utf8,
+        >>)
+      let assert Ok(dest) = config.load()
+      let allow = fn() { Ok(Nil) }
+
+      assert client.ensure(dest, "remote", allow) == Ok(Nil)
+      assert client.representation(dest, "question", allow) == Ok("memory")
+      assert client.chat(dest, "remote", "question", allow) == Ok("answer")
+      assert client.create(
+          dest,
+          "remote",
+          "human",
+          "source",
+          "hello\nworld",
+          None,
+          False,
+          allow,
+        )
+        == Ok("receipt")
+      assert client.create(
+          dest,
+          "remote",
+          "human",
+          "source",
+          "hello",
+          Some(stamp),
+          True,
+          allow,
+        )
+        == Ok("receipt")
+      assert client.find(dest, "remote", "source", allow) == Ok(Some("receipt"))
+      assert client.copy_part(dest, "remote", "source", "receipt", allow)
+        == Error(client.Retry("Unexpected Honcho response format"))
+    },
+    stop_server,
+  )
+  let lookup = "{\"filters\":{\"metadata\":{\"albedo_source\":\"source\"}}}"
+  [
+    "{\"id\":\"ws\"}",
+    "{\"id\":\"human\"}",
+    "{\"id\":\"assistant\"}",
+    "{\"id\":\"remote\",\"peers\":{\"human\":{\"observe_me\":true,\"joined_at\":\"1970-01-01T00:00:00Z\"},\"assistant\":{\"observe_me\":false,\"joined_at\":\"1970-01-01T00:00:00Z\"}}}",
+    "{\"search_query\":\"question\",\"max_conclusions\":8}",
+    "{\"query\":\"question\",\"session_id\":\"remote\"}",
+    "{\"messages\":[{\"peer_id\":\"human\",\"content\":\"hello\\nworld\",\"metadata\":{\"albedo_source\":\"source\"}}]}",
+    "{\"messages\":[{\"created_at\":\""
+      <> stamp
+      <> "\",\"configuration\":{\"reasoning\":{\"enabled\":false}},\"peer_id\":\"human\",\"content\":\"hello\",\"metadata\":{\"albedo_source\":\"source\"}}]}",
+    lookup,
+    lookup,
+  ]
+  |> list.each(fn(body) {
+    assert process.receive(requests, 1000) == Ok(body)
+  })
+}
+
 pub fn slow_http_on_session_a_does_not_block_session_b_test() -> Nil {
   use home <- with_scratch_home
   let slow_entered = process.new_subject()
@@ -921,7 +1020,7 @@ pub fn slow_http_on_session_a_does_not_block_session_b_test() -> Nil {
 
   worker.send(manager, worker.Wake("s-fast"))
   assert process.receive(fast_replied, 1500) == Ok(Nil)
-  let deadline = now_ms() + 10_000
+  let deadline = albedo_clock.monotonic_ms() + 10_000
   await_until(deadline, fn() {
     count_rows(
       ledger,
@@ -938,7 +1037,7 @@ pub fn slow_http_on_session_a_does_not_block_session_b_test() -> Nil {
 
   // Release session A and confirm its delivery completes too.
   process.send(release_slow, Nil)
-  await_until(now_ms() + 10_000, fn() {
+  await_until(albedo_clock.monotonic_ms() + 10_000, fn() {
     count_rows(
       ledger,
       "SELECT COUNT(*) FROM honcho_receipts WHERE session='s-slow' AND receipt='rcpt-slow'",

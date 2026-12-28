@@ -30,8 +30,25 @@ pub fn describe(error: Error) -> String {
     types.InvalidEvent(message) -> "invalid event: " <> message
     types.EventTooLarge -> "event too large"
     types.UnexpectedEnd -> "unexpected end of stream"
+    types.Looped -> "the model kept writing the same text"
     types.Unsupported(message) -> "unsupported: " <> message
   }
+}
+
+/// How a reply that ended in `types.ContentFiltered` reads to a person.
+pub fn filtered(
+  category: Option(String),
+  explanation: Option(String),
+) -> String {
+  let category = case category {
+    Some(category) -> " (" <> category <> ")"
+    None -> ""
+  }
+  let explanation = case explanation {
+    Some(explanation) -> ": " <> explanation
+    None -> ""
+  }
+  "the provider's filter blocked this reply" <> category <> explanation
 }
 
 /// What a status alone says, for a body that names nothing more.
@@ -39,6 +56,7 @@ pub fn by_status(status: Int) -> Refusal {
   case status {
     401 -> types.CredentialRejected
     402 -> types.AccountBlocked(types.OutOfCredit)
+    413 -> types.ContextTooLong
     429 -> types.RateLimited(types.RateLimit(None, None, None))
     502 | 503 | 504 | 520 | 521 | 522 | 523 | 524 | 529 -> types.Unavailable
     status if status >= 500 -> types.Failed
@@ -56,7 +74,7 @@ pub fn limited(limit: types.Limit) -> Refusal {
 pub fn openai(status: Int, body: String) -> Error {
   let said = parse_said(body)
   types.Refused(
-    named(status, openai_reason(said.names)),
+    named(status, openai_classify(said)),
     Some(status),
     option.unwrap(said.message, body),
   )
@@ -87,7 +105,7 @@ pub fn spent_quota(body: String) -> Bool {
 pub fn openai_event(value: Dynamic, fallback: String) -> Error {
   let said = event_said(value)
   types.Refused(
-    option.unwrap(openai_reason(said.names), types.Failed),
+    option.unwrap(openai_classify(said), types.Failed),
     None,
     option.unwrap(said.message, fallback),
   )
@@ -139,6 +157,34 @@ fn non_empty(text: String) -> Option(String) {
   case string.trim(text) {
     "" -> None
     _ -> Some(text)
+  }
+}
+
+fn openai_classify(said: Said) -> Option(Refusal) {
+  case openai_reason(said.names) {
+    None | Some(types.Rejected) ->
+      case too_long(said.message) {
+        True -> Some(types.ContextTooLong)
+        False -> openai_reason(said.names)
+      }
+    other -> other
+  }
+}
+
+/// OpenAI-compatible providers such as DeepSeek and llama.cpp often return
+/// HTTP 400 `invalid_request_error` without a `context_length_exceeded` code
+/// when prompt plus completion limit exceeds the context window.
+fn too_long(message: Option(String)) -> Bool {
+  let message = string.lowercase(option.unwrap(message, ""))
+  string.contains(message, "maximum context length")
+  || string.contains(message, "context length exceeded")
+  || string.contains(message, "context_length_exceeded")
+  || string.contains(message, "exceeds the context")
+  || string.contains(message, "exceeds the available context")
+  || string.contains(message, "prompt is too long")
+  || {
+    string.contains(message, "prompt does not fit")
+    && string.contains(message, "tokens and the context is")
   }
 }
 

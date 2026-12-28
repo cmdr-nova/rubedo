@@ -22,6 +22,12 @@ key from disk. The [gateway](../cli/internal/webui/server.go) decides whether to
 require sign-in. Opening a gateway keeps the saved pairing. See
 [open the desktop app](../docs/web.md#open-the-desktop-app).
 
+A page served by a stopped gateway has no way to another connection, so the main
+process watches for refused requests to the open gateway. It returns to the
+connection choices when the port refuses for ten seconds, which outlasts a
+gateway replacement on the same port. A timeout does not count, because a slow
+gateway may still hold work.
+
 The [isolated preload](../desktop/preload.js) marks the main window for the
 [title-bar styles](../desktop/titlebar.css). Reserve the native window controls
 using the overlay geometry, scope `.start` and `.end` title-bar padding to
@@ -52,6 +58,13 @@ in the normalized form a browser writes (see
 the scheme's default port, and writes IPv6 literals in the compressed form from
 the URL Standard. A `--public-url` naming `[0:0::1]` therefore matches the
 `[::1]` a browser sends.
+
+A page on another port of the same host is the same site, so the browser sends
+the sign-in cookie with an image or script that page loads, and names no origin.
+The server refuses an API request whose `Sec-Fetch-Site` is `same-site` or
+`cross-site`. A request without that header is judged by the sign-in and the
+origin alone. Older browsers and programs send none, and so does every browser
+over plain `http` from another device, where this check adds nothing.
 
 The browser calls `/api`. The server strips that prefix, removes browser
 credentials and origin headers, and adds the daemon bearer token before
@@ -90,10 +103,14 @@ without sign-in and without `--public-url` refuses any request carrying
 [`backgroundWeb`](../cli/internal/cli/web_background.go) reuses a live gateway
 from the same build. Each gateway writes `web.json` recording the SHA-256 of its
 own executable under `build` and the directory of web files it serves under
-`web_dist`. A detached gateway is also out of date when it serves a different
-directory than [`selectWebDist`](../cli/internal/cli/web_background.go) picks
-now, since an update can change only the web files. The staleness check, the
-launch, and the check after start share that selection.
+`web_dist`. It also records under `origin` the origin links to the gateway
+should use: its public origin, else its tailnet name, else a Tailscale address,
+else another shared address, else its listener
+([`LinkOrigin`](../cli/internal/webui/manifest.go)). A detached gateway is also
+out of date when it serves a different directory than
+[`selectWebDist`](../cli/internal/cli/web_background.go) picks now, since an
+update can change only the web files. The staleness check, the launch, and the
+check after start share that selection.
 
 For a gateway from another build or stale web files, the CLI stops the detached
 process and restarts it with its recorded options, port, and key, serving the
@@ -216,7 +233,10 @@ as described in [Stop a gateway by hand](../docs/web.md#stop-a-gateway-by-hand).
 One web build serves both ways. `albedo web` serves the files for the daemon on
 its computer, while a static site serves the same files for pairing. At startup,
 [`mode.ts`](../web/src/lib/pairing/mode.ts) checks for the `albedo-gateway` meta
-tag that the [gateway](../cli/internal/webui/server.go) injects.
+tag that the [gateway](../cli/internal/webui/server.go) injects. On a page
+served on loopback, that tag also carries `data-link-origin`, the origin the
+gateway hands out for links that leave the app; artifact tab links use it while
+the frame itself stays relative.
 
 When that tag is absent, `paired` is true, and the page shows the pairing screen
 and uses the iroh transport. The Vite dev server and `vite preview` add the same
@@ -248,7 +268,7 @@ when stdout and stderr are both terminals, so `albedo pair > file` draws none.
 `terminalQR` draws the code regardless of window size, and `albedo web` uses it
 too.
 
-The [iroh lifecycle actor](../apps/albedo/src/albedo/lifecycle/iroh.gleam) owns
+The [iroh lifecycle actor](../apps/albedo/src/albedo/http/iroh/iroh.gleam) owns
 the pairing addresses and saves them with the grants in `iroh-grants.json`. The
 addresses are the relay and the web address that invitations open. The web
 address defaults to `https://app.albedo.sh`, and the relay defaults to one the
@@ -272,13 +292,13 @@ daemon.
 
 - **Numeric host labels.** The URL parser in `albedo-iroh` reads a host whose
   last label looks numeric (such as `1.2.3.08`, `a.1.`, or `a.0x1`) as an IPv4
-  address. [`plain_host`](../apps/albedo/src/albedo/lifecycle/pairing.gleam)
+  address. [`plain_host`](../apps/albedo/src/albedo/http/iroh/pairing.gleam)
   therefore accepts such a host only as four decimal octets without leading
   zeros.
 - **Relay validation via helper.** Only the helper's parser knows every host it
   refuses, such as a malformed internationalized name like `xn--0.example`.
   Before saving a relay, the daemon runs `albedo-iroh relay <value>` through
-  [`iroh_relay`](../apps/albedo/src/albedo/lifecycle/iroh_relay.gleam), which
+  [`iroh_relay`](../apps/albedo/src/albedo/http/iroh/iroh_relay.gleam), which
   prints the relay as the helper registers it so the daemon can save that
   spelling. The endpoint returns `iroh_relay_refused` when the helper refuses
   the relay and `iroh_unavailable` when the helper is missing. The check runs
@@ -472,11 +492,13 @@ connection at a time, and a second tab waits for the first tab to close before
 connecting on its own.
 
 The workspace must not load before the tab holds the connection. Its boards read
-browser storage when their module loads and save changes after 250 ms, so a
-waiting tab that loaded them early would later save an old board over the first
-tab's work. [`main.ts`](../web/src/main.ts) therefore resolves the route from
-the page first and imports only that route's component (the pairing gate on a
-paired page, `Popout` and `popouts.svelte` for `?pop=`, or `App`).
+browser storage when their module loads and save changes after 250 ms, and a
+waiting tab has no use for the boards it would load early.
+[`main.ts`](../web/src/main.ts) therefore resolves the route from the page first
+and imports only that route's component (the pairing gate on a paired page,
+`Popout` and `popouts.svelte` for `?pop=`, or `App`). A `?pop=` address is only
+a key to a record the opener left in `sessionStorage`, so a link from elsewhere
+opens the workspace and no window of its choosing.
 [`PairedApp.svelte`](../web/src/PairedApp.svelte) imports `App` only when the
 gate shows the workspace. Do not import a module that reaches the boards from
 startup or from the pairing gate.
@@ -655,7 +677,7 @@ browser's connection through an orderly retirement:
    immediately.
 
 Staged relay moves follow the invariants documented under "Relay moves" in the
-[iroh actor](../apps/albedo/src/albedo/lifecycle/iroh.gleam).
+[iroh actor](../apps/albedo/src/albedo/http/iroh/iroh.gleam).
 `POST /server/iroh/moves` prepares the move by writing `move <tag> <relay>` to
 the helper, which opens a second endpoint with the same key beside the active
 one and writes `online <tag>` or `offline <tag>` on stdout. The actor then
@@ -705,7 +727,7 @@ sign-in flows.
 
 ### The automatic relay
 
-[`pairing`](../apps/albedo/src/albedo/lifecycle/pairing.gleam) owns the relay
+[`pairing`](../apps/albedo/src/albedo/http/iroh/pairing.gleam) owns the relay
 selection order (`relay_source` as `saved`, `environment`, `automatic`, or
 `unchosen`), `pairing.default_relay` (US East), and `pairing.candidate_relays`
 (n0's four rate-limited public relays). See
@@ -721,7 +743,7 @@ measure.
 
 Both the first invitation and a reset without `ALBEDO_IROH_RELAY`
 (`pairing.Remeasured`) call
-[`iroh_relay.nearest`](../apps/albedo/src/albedo/lifecycle/iroh_relay.gleam),
+[`iroh_relay.nearest`](../apps/albedo/src/albedo/http/iroh/iroh_relay.gleam),
 which runs `albedo-iroh nearest <candidates>` with an 8-second deadline
 (`iroh_relay.nearest_ms`). [`nearest`](../native/iroh/src/nearest.rs) opens one
 throwaway endpoint per candidate and returns the first whose relay connection
@@ -731,7 +753,7 @@ actor never blocks on the network and applies `pairing.enable` or
 
 The pairing actor owns the first invitation's measurement in a separate process,
 as "The first invitation" in
-[`iroh.gleam`](../apps/albedo/src/albedo/lifecycle/iroh.gleam) describes. That
+[`iroh.gleam`](../apps/albedo/src/albedo/http/iroh/iroh.gleam) describes. That
 way, disabling pairing cancels the waiting invitation and a second first
 invitation shares the in-flight measurement. Do not measure for an invitation in
 the HTTP handler, because the actor would not know an invitation is pending and
@@ -892,14 +914,14 @@ difference and never blocks on one. Two checks run:
   connection succeeds or another failure kind replaces it. The gate shows the
   version explanation in place of the offline screen, and `pair()` reports it
   when an invitation hits a different protocol.
-- **API contract.** The page carries the contract digest in
-  [`api-digest.gen.ts`](../web/src/lib/api-digest.gen.ts), which
-  [apigen](../cli/tools/apigen/main.go) writes with the Go and Gleam digests
-  from `docs/openapi.yaml`. Two seconds after each connection, `Pairing.svelte`
-  reads `api_digest` from `GET /server` once so the read never competes with the
-  workspace's initial requests. A reconnect reads it again because the computer
-  may have updated while the tab stayed open. A daemon predating the field
-  counts as different, and a failed read shows nothing.
+- **API contract.** The page carries the contract digest in generated
+  `web/src/lib/api-digest.gen.ts`, which [apigen](../cli/tools/apigen/main.go)
+  writes with the Go and Gleam digests from `docs/openapi.yaml`. Two seconds
+  after each connection, `Pairing.svelte` reads `api_digest` from `GET /server`
+  once so the read never competes with the workspace's initial requests. A
+  reconnect reads it again because the computer may have updated while the tab
+  stayed open. A daemon predating the field counts as different, and a failed
+  read shows nothing.
 
 [`versions.ts`](../web/src/lib/pairing/versions.ts) decides what to show from
 the link state, both digests, and the pair the browser last dismissed.
@@ -926,7 +948,7 @@ states in a browser with fake bindings).
 #### Grant decisions and tests
 
 The daemon makes its pairing decisions in pure functions in
-[`pairing.gleam`](../apps/albedo/src/albedo/lifecycle/pairing.gleam), covering
+[`pairing.gleam`](../apps/albedo/src/albedo/http/iroh/pairing.gleam), covering
 redeeming, revoking, renaming, turning pairing off, recording a connection,
 changing addresses, and admitting a forwarded request. Each function takes the
 grants, any waiting invitation, and clock readings as values. The iroh actor
@@ -935,16 +957,16 @@ reads the clocks, calls the functions, saves the returned state, and restarts
 signer can redeem it again unchanged. A different signer with the live code
 receives `403 iroh_invitation_used`, while every other refusal returns
 `403 iroh_invitation_forbidden` (the daemon checks the code first).
-[`iroh_grants.gleam`](../apps/albedo/src/albedo/storage/iroh_grants.gleam) owns
-the file format for saved grants.
+[`iroh_grants.gleam`](../apps/albedo/src/albedo/records/storage/iroh_grants.gleam)
+owns the file format for saved grants.
 
 Test these decisions with property and model tests in `gleam test`, and do not
 add end-to-end scenarios for them:
 
-- [`pairing_model_test`](../apps/albedo/test/albedo/lifecycle/pairing_model_test.gleam)
+- [`pairing_model_test`](../apps/albedo/test/albedo/lifecycle/pairing/pairing_model_test.gleam)
   replays generated pairing histories against a model, including wall-clock
   jumps, and checks each grant's pairing and last-connected times.
-- [`pairing_configure_test`](../apps/albedo/test/albedo/lifecycle/pairing_configure_test.gleam)
+- [`pairing_configure_test`](../apps/albedo/test/albedo/lifecycle/pairing/pairing_configure_test.gleam)
   covers address changes, ETags, and restarts of `albedo-iroh`.
 - [`iroh_routes_test`](../apps/albedo/test/albedo/http/iroh_routes_test.gleam)
   checks that a paired app reaches pairing management and never reaches
@@ -958,9 +980,9 @@ add end-to-end scenarios for them:
   checks that the CLI builds a link from every accepted web address and that the
   helper reads every accepted relay and candidate relay in the daemon's
   spelling.
-- [`iroh_grants_test`](../apps/albedo/test/albedo/storage/iroh_grants_test.gleam)
+- [`iroh_grants_test`](../apps/albedo/test/albedo/records/storage/iroh_grants_test.gleam)
   checks the `iroh-grants.json` codec.
-- [`iroh_actor_test`](../apps/albedo/test/albedo/lifecycle/iroh_actor_test.gleam)
+- [`iroh_actor_test`](../apps/albedo/test/albedo/lifecycle/pairing/iroh_actor_test.gleam)
   drives the actor with a stand-in `albedo-iroh` to cover effects pure decisions
   cannot observe, such as a paired operation arriving after a revoke.
 
@@ -1104,7 +1126,17 @@ each negated with a leading `-`, plus `wt` as shorthand for `worktree`).
 [`parseQuery`](../web/src/lib/api/session-filter.ts) extracts those tokens and
 passes the remaining text to the daemon, so results are not limited to sessions
 already in the list. Search text matches a display name, an ID prefix, or the
-last segment of the working directory.
+last segment of the working directory. Text of three or more characters also
+matches literally, ignoring case, inside a transcript row.
+
+A session found only by its transcript carries `search_match`, an excerpt that
+the sidebar and phone picker draw with
+[`SearchMatch`](../web/src/lib/SearchMatch.svelte) under its name. The phone
+picker ranks names itself, so
+[`withTranscriptMatches`](../web/src/lib/sessions/search-match.ts) adds those
+sessions after the ranked ones. The app palette does the same after `@`, with
+the excerpt as the detail. In its mixed list they come after the commands, so
+Enter still runs a typed command.
 
 [`FilterMenu`](../web/src/lib/FilterMenu.svelte) opens a dropdown from the
 funnel at the end of each search field, opening upward in the phone picker.
@@ -1116,8 +1148,8 @@ completions. The tokens map to the daemon's `worktree`, `pinned`, `archived`,
 [HTTP sessions](../docs/http-sessions.md)).
 
 The `sessionFilter` browser preference holds default tokens
-(`-is:children -is:empty` unless changed, and the old `-is:worktree -is:empty`
-default reads as the new one).
+(`-is:children -is:empty` unless changed, and the old `-is:worktree` and
+`-is:worktree -is:empty` defaults read as the new one).
 [The session store](../web/src/lib/sessions/sessions.svelte.ts) lists under them
 while the search box is empty, and when the default only excludes worktrees,
 children, or empty sessions, it also adds the pinned sessions it would drop so a
@@ -1129,13 +1161,25 @@ when the box is empty, and chips show only what currently applies.
 When that filter differs from the default or the query contains text,
 [`SessionSearch`](../web/src/lib/sessions/session-search.svelte.ts) requests
 results from the daemon with `search` set. It fetches fifty at a time, and the
-sidebar requests the next page as its end scrolls into view. Otherwise the
-shared list serves the query. Do not filter a list in the client by any field
-omitted from the summary, because the list holds only the newest sessions.
+sidebar and phone picker request the next page as their end scrolls into view.
+While a changed query settles, the previous rows stay on screen and their
+excerpts mark the query they answer. The phone picker drops an older transcript
+match whose excerpt lacks the new text. A failed read shows an error with a
+retry, and a failed later page keeps the rows before it. Otherwise the shared
+list serves the query. Do not filter a list in the client by any field omitted
+from the summary, because the list holds only the newest sessions.
 
 [New session](../web/src/lib/NewSession.svelte) uses only the saved worktree
 token when requesting [recent workspaces](workspaces.md#browsing), and does not
 filter directories you browse or paths you enter.
+
+New session and [`ModelChoice`](../web/src/lib/ModelChoice.svelte) list the
+profiles and their default models at once, then add each profile's models as its
+provider answers, naming those still on their way. An unreachable endpoint takes
+[seconds to fail](models.md#model-lists), so never wait for every profile
+together. `eachCatalogue` in [`models.ts`](../web/src/lib/api/models.ts) owns
+the only loop over `models`, and the [web lint](../web/scripts/lint.mjs) refuses
+another.
 
 ## Phones, tablets and foldables
 
@@ -1274,6 +1318,31 @@ Returning to the browser does not clear other chats. The browser title and
 favicon count the same unread sessions. These cues need no system-notification
 permission and reset on page reload.
 
+### New text in a chat
+
+A chat marks the first thing that arrived while nobody looked at it with a "new"
+[`Separator`](../web/src/lib/ui/parts/Separator.svelte).
+[`Chat.svelte`](../web/src/lib/chat/Chat.svelte) counts a chat as looked at
+while its browser window has focus and the chat is on screen, so another browser
+tab or window, a closed chat, a hidden pane tab and a board under the
+full-screen chat all count as away. A chat beside the selected one is still
+looked at. Scrolling up is not looking away: "see new messages" covers that.
+
+[`seen.ts`](../web/src/lib/sessions/seen.ts) records how far each session was
+shown: the last history position, and how much reply text, thinking and running
+calls followed it. Text that was read while it streamed is therefore not new
+once it commits, and a reply that grew is. Your own messages, sign-offs and
+further steps on work already shown never start the new part. The place is kept
+in memory and saved to `localStorage` when the reader looks away, so it survives
+a closed chat or page for 30 days in that browser. Other browsers keep their
+own.
+
+A hidden page stops its stream and its history reads. On the way back the chat
+waits for the stream and one history read before it counts what it shows as
+seen. The line stays until the reader looks away again or sends a message. When
+the last place read is further back than the loaded pages, the line appears once
+the page holding it loads.
+
 ## Chat attachments
 
 ### Composer layout and file limits
@@ -1355,6 +1424,32 @@ entry's image references. Saved bytes can expire while the history remains (see
 
 ### Transcript streaming, scrolling, and queues
 
+The sessions a session started show in its transcript where they were started.
+[`withStarted`](../web/src/lib/transcript/agentTree.ts) places them between
+messages by creation time, and
+[`StartedSessions.svelte`](../web/src/lib/chat/StartedSessions.svelte) draws a
+row for each with its model and what it is doing. `watchStarted` in
+[`agents.ts`](../web/src/lib/sessions/agents.ts) polls
+`GET /sessions?started_by=` at the same pace as a family. The
+[terminal client](tui.md#chat-and-events) follows the same placement and pace.
+
+A session is closed out once it is closed, or archived with no turn in hand
+(`stateOf`); a turn that ends only makes it idle. Its row is then struck
+through. A reply links to a session as `[name](session:<id>)`, which
+`markdown.ts` turns into an anchor without an address.
+[`Markdown.svelte`](../web/src/lib/chat/Markdown.svelte) marks each link with
+its session's state as that changes, and crosses off a list item once every
+session it links to is closed out. The message itself never changes.
+
+[`AgentsView.svelte`](../web/src/lib/views/AgentsView.svelte) is the overview of
+everything one session started: its agents at any depth and the sessions of
+their own that it, or a click, began. It fills an `agents` window on a board, an
+undocked chip, and the phone's page.
+[`overview.ts`](../web/src/lib/sessions/overview.ts) groups the rows into
+working, idle and closed, searches them, and holds their order while the pointer
+is inside. The artifacts come from one read of the artifact list, repeated when
+a listed session starts or ends a turn.
+
 While a reply streams, `Transcript` keeps live text or thinking visible until a
 successful history read takes over. Because history can arrive ahead of the
 stream notification, the first remaining live segment's history boundary
@@ -1377,7 +1472,9 @@ returns to the saved fraction of its height.
 [`ScrollPin`](../web/src/lib/chat/scroll-pin.ts) tracks bottom-following against
 the last pinned scroll position so small upward steps accumulate and unpin
 immediately instead of snapping back on layout or overscan measurement, while
-composer or queue growth under a pinned thread keeps it at the end.
+composer or queue growth under a pinned thread keeps it at the end. A commit
+that clamps `scrollTop` while rows redraw keeps following the end instead of
+taking the clamp for an upward scroll.
 [`scroll-pin.test.mjs`](../web/scripts/tests/chat/scroll-pin.test.mjs) tests
 those transitions.
 
@@ -1405,6 +1502,15 @@ when the stream reports a queue change. A send held by the inbox leaves the
 transcript's pending rows and appears only in the queue until committed. The
 queue also shows why a turn cannot start.
 
+### Mail from subagents
+
+[`Chat.svelte`](../web/src/lib/chat/Chat.svelte) folds a letter from any agent
+below this session to `received mail from <name>`, which opens to the letter.
+Mail from a parent, a peer or another session stays open as a bubble, and so
+does what a webhook or an outside channel sent. `agentBubbleRole` in
+[`mailRole.ts`](../web/src/lib/chat/mailRole.ts) decides which a sender is. The
+[terminal client](tui.md) folds the same way.
+
 ### Collapsed traces
 
 With the collapse traces setting on, `group` in
@@ -1416,6 +1522,14 @@ without a `final` row, because its last prose went out beside its last tool
 call, keeps that prose out of the fold too.
 [`transcript.test.mjs`](../web/scripts/tests/transcript/transcript.test.mjs)
 covers these cases.
+
+In an open trace, [`ToolStep.svelte`](../web/src/lib/chat/ToolStep.svelte) shows
+one row per kind of work in a Python cell. The rows share the cell's status,
+duration and button for opening its code and output.
+[`cellActions`](../web/src/lib/transcript/actions.ts) groups recorded activities
+and file changes. It omits reads of files the same cell changed. The source call
+list can help name an action but cannot establish that it ran. Without recorded
+work the row keeps the tool name and summary.
 
 ### Image thumbnails, clips, and lightbox
 
@@ -1499,18 +1613,27 @@ and accounts for canvas zoom, while on phones it renders as a bottom sheet. The
 actual default level carries its source annotation, choosing that row returns to
 following the default, and unknown defaults stay unknown. Arrow keys move focus,
 Enter selects, and Escape closes without saving. Model details contain the
-profile-bypass action. Changes affect this session, while profile defaults live
-under **settings**, **providers**, **advanced**.
+profile-bypass action. A picked model also becomes
+[the default for new sessions](models.md#reasoning-defaults) once the switch
+applies. A picked level affects this session, while profile defaults live under
+**settings**, **providers**, **advanced**.
 
 During session creation, selecting a model advances to the task, and its
 reasoning word opens the same menu. Model lists and the composer prefer catalog
-display names, falling back to the API ID. The model names browser preference
-selects IDs, lowercase names, or catalog names everywhere through `modelName`,
-`effortName`, and `nameCase` in
-[`modelEffort.ts`](../web/src/lib/ui/modelEffort.ts). Only IDs join the model
-and its level with a colon. IDs and catalog names both remain searchable, and
-IDs appear in model row tooltips. [Models](models.md#reasoning-defaults) owns
-persisted choices and provider resolution.
+display names, falling back to the model ID's last path segment (see
+[display names](models.md#display-names)); a list keeps the full ID for rows
+whose short ID another model of the same provider shares. The model names
+browser preference selects IDs, lowercase names, or catalog names everywhere
+through `modelName`, `effortName`, and `nameCase` in
+[`modelEffort.ts`](../web/src/lib/ui/modelEffort.ts), with `shortModelId` in
+[`format.ts`](../web/src/lib/ui/format.ts) for usage rows, agent cards, and the
+yearly recap. Only IDs join the model and its level with a colon. IDs and
+catalog names both remain searchable, and full IDs appear in model row tooltips.
+When the model's provider extension reports tiers, the composer's model picker
+draws a tier word and menu beside reasoning
+([`TierBar.svelte`](../web/src/lib/chat/TierBar.svelte)) and reads them from
+`GET /sessions/{id}/tier`. [Models](models.md#reasoning-defaults) owns persisted
+choices and provider resolution.
 
 ## Editor MCP servers
 
@@ -1834,7 +1957,7 @@ window or the section picker in a narrow window. Model accounts live under
 **providers**, whereas service accounts live inside each tool under
 **extensions**. Follow the
 [client conventions](contributing.md#preserve-client-conventions) for settings
-labels. Other settings pages include
+labels. Other settings pages include [ask](../extensions/ask/README.md),
 [web search](../extensions/web_search/README.md),
 [webhooks](../extensions/webhooks/README.md), and
 [Discord](../extensions/discord/README.md). Their services enforce the
@@ -1846,10 +1969,10 @@ boundary.
 [`AccountsSettings.svelte`](../web/src/lib/settings/AccountsSettings.svelte)
 displays provider accounts grouped by service (Claude, ChatGPT, and Gemini
 first, then other sign-in services, then one API keys group). On first run, the
-list offers every model sign-in the browser supports and Antigravity, then
-smaller choices for another ACP agent, an API key or endpoint, and an MCP
-server. Service names and model blurbs live in `services` in
-[`providers.ts`](../web/src/lib/settings/providers.ts). Profiles, setups,
+list offers every model sign-in the browser supports and the agents Albedo knows
+(Antigravity and omp), then smaller choices for another ACP agent, an API key or
+endpoint, and an MCP server. Service names and model blurbs live in `services`
+in [`providers.ts`](../web/src/lib/settings/providers.ts). Profiles, setups,
 endpoints, and protocols stay under **Advanced**, which reuses
 [`ProviderCard.svelte`](../web/src/lib/settings/ProviderCard.svelte) and
 [`ConnectProvider.svelte`](../web/src/lib/settings/ConnectProvider.svelte). Do
@@ -1857,15 +1980,17 @@ not show profile or provider wording outside **Advanced**.
 
 **ACP agents** is a group of its own beside the services. It lists each setup an
 [external agent](acp-client.md) runs, with its model and command, and edits or
-removes it in place. Antigravity (`agy acp`, shown with the Gemini mark) and
-**Other ACP agent** (`agentForms` in `providers.ts`) open the same wizard on
-that option directly (`startOption` on `ConnectProvider`). An agent option
-replaces the key step with
+removes it in place. Antigravity (`agy acp`, shown with the Gemini mark), omp
+(`omp acp`) and **Other ACP agent** (`agentForms` in `providers.ts`) open the
+same wizard on that option directly (`startOption` on `ConnectProvider`).
+`knownAgents` is the forms that name a `flavor`, and the add buttons, the form's
+**agent** choice and the names in the list all read it. An agent option replaces
+the key step with
 [`AgentForm.svelte`](../web/src/lib/settings/AgentForm.svelte). In the wizard
-(`compact`) Antigravity shows its command and one button, and the command, kind
-of agent, environment and fallback wait behind a disclosure; another agent asks
-for its command first. Under **Advanced** a setup with an agent shows the form
-in place of its accounts, key and endpoint.
+(`compact`) a known agent shows its command and one button, and the command,
+kind of agent, environment and fallback wait behind a disclosure. Another agent
+asks for its command first. Under **Advanced** a setup with an agent shows the
+form in place of its accounts, key and endpoint.
 
 **MCP servers**
 ([`McpServersSection.svelte`](../web/src/lib/settings/McpServersSection.svelte))
@@ -1925,6 +2050,29 @@ settings pane the status and its buttons move to a line of their own.
 The [HTTP API behavior guide](../docs/http-api-design.md) defines the browser
 client's ordering and recovery obligations, while
 [OpenAPI](../docs/openapi.yaml) owns its wire shapes.
+
+## One board in several tabs
+
+Tabs of one browser with the same board open share one saved record.
+`SharedBoard` in [`storage.ts`](../web/src/lib/board/storage.ts) keeps the board
+as the tab last saved it or took it in. When another tab saves, and again before
+each save of its own, the tab compares both with that copy and puts its own
+changes on what is saved.
+
+- A window goes only when a tab closed it. The record keeps the time of the last
+  200 closings and note edits, so a window missing without one was unknown to
+  the tab that saved, and stays. For a note closed in one tab and written in
+  another, the later wins.
+- A window one tab moved on a canvas stays moved. If two tabs moved the same
+  window, the last to save wins. Two tabs that save before either has seen the
+  other's save can lose one of their moves, but no window.
+- When both rearranged tiles, the arrangement already saved wins and other
+  windows are placed anew.
+- Each tab keeps its own canvas views, selection and undo history. A window that
+  did not change keeps its object, so what it shows does not load again.
+- Nothing is taken in while a window is being carried.
+
+The list of boards is not shared this way: the last tab to change it wins.
 
 ## Board parking and catalog cache
 
@@ -2071,16 +2219,17 @@ start and end of each turn.
 ## Terminals
 
 The browser's terminal views attach over the WebSocket route in
-[`http_terminals.gleam`](../apps/albedo/src/albedo/http/http_terminals.gleam).
+[`http_terminals.gleam`](../apps/albedo/src/albedo/http/connections/http_terminals.gleam).
 The socket attaches from its first message rather than Mist's `on_init`, because
 Mist closes any socket whose `on_init` takes over 500 ms and a loaded host can
 take longer than that to launch a PTY helper.
 
-The [terminal manager](../apps/albedo/src/albedo/commands/terminals.gleam) is a
-single registered process mapping terminal IDs to workers and allowing at most
-32 terminals. Each worker owns a `python/albedo_pty.py` port, keeps the last 256
-KiB of output for reattachment, and serves attach, resize, input, signal, and
-stop before PTY output.
+The
+[terminal manager](../apps/albedo/src/albedo/records/commands/terminals.gleam)
+is a single registered process mapping terminal IDs to workers and allowing at
+most 32 terminals. Each worker owns a `python/albedo_pty.py` port, keeps the
+last 256 KiB of output for reattachment, and serves attach, resize, input,
+signal, and stop before PTY output.
 
 When the shell exits on its own, the [PTY helper](../python/albedo_pty.py) waits
 for output credit and drains pending bytes before sending the exit frame. A

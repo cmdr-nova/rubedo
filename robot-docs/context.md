@@ -20,7 +20,7 @@ expose those payloads. See
 A snapshot can be pending before a request has been prepared. A ready snapshot
 has an identity, section previews, and compaction information. Usage metadata
 can update the snapshot.
-[`session_run.gleam`](../apps/albedo/src/albedo/session/session_run.gleam)
+[`session_run.gleam`](../apps/albedo/src/albedo/session/work/session_run.gleam)
 captures the prepared request, and
 [`session.gleam`](../apps/albedo/src/albedo/session.gleam) reads and can rebuild
 the snapshot.
@@ -78,10 +78,63 @@ composition and releases the old prompt pin for the next request. Stored legacy
 persona snapshots retain their former effective identity instructions and
 historical assistant labels.
 
+## Prompt changes in a live session
+
+A reload, or a composition prepared afresh after an unload or a daemon restart,
+can change the instructions or context blocks of a session that already sent
+them. While the provider may still hold the sent prompt in its cache, the
+session pins that prompt and appends a `capabilities changed` note.
+[`prompt_changes`](../apps/albedo/src/albedo/agent/context/prompt_changes.gleam)
+writes it: every line that the current prompt adds or removes compared with the
+sent one, or the whole text when that is shorter. Each note covers every
+difference, so the newest is enough after a rewind. The pin is released when one
+of these happens:
+
+- Compaction replaces more of the history the prompt was cached with.
+- A turn starts after the prompt's cache has run out.
+- The tool set or the selected prompt changes.
+- The base prompt changes, for example when `SYSTEM.md` is added to the
+  workspace, edited or removed. The new base replaces the old one from the next
+  turn, because a note beside the old one would only add to it.
+  `APPEND_SYSTEM.md` and context blocks stay pinned. Only the joined text is
+  saved, so dropping the first extension instruction block can also release the
+  pin.
+
+When the cache has already run out, a changed prompt is sent as it is, and the
+note only says that it supersedes earlier notes. A running turn keeps the prompt
+it started with.
+
+`sessions.prompt_warm_until` holds the time after which no provider can hold the
+prompt. Only a lifetime that a request asked for with its cache marks, as Claude
+requests do, has such an end. A provider that caches by itself, such as OpenAI,
+promises none, so a call to one saves a time that never comes and the pin holds
+until compaction. A session with no saved time counts as cached too.
+
+The model loop's
+[`keep_warm`](../apps/albedo/src/albedo/agent/model_loop/loop/provider_attempt.gleam)
+saves the time before each call that carries the prompt goes out, side questions
+and warming pings included, and again when the call ends. A provider may report
+usage only when a response ends, so a stopped or crashed call could otherwise
+warm the cache unseen. A call whose time cannot be saved is not sent. The time
+only moves later while the prompt stays the same, so a switch to a shorter
+lifetime does not bring it forward.
+
+The time is the longest lifetime the call asked for plus ten minutes, which
+covers the provider's own retries before the call goes out and small clock
+differences between hosts that a session moves between. A build from before the
+column does not move the time, so running one in between can replace a cached
+prompt once.
+
+[`session_prompt.gleam`](../apps/albedo/src/albedo/session/history/session_prompt.gleam)
+owns the pin and the notes. It saves the pin, the note and the prompt the model
+was told about in one transaction, which looks at the time again before it
+releases a pin. If that fails, the sent prompt stays pinned and the change is
+announced the next time the session reloads or its composition is prepared.
+
 ## Local API
 
 The session request handler in
-[`http_sessions.gleam`](../apps/albedo/src/albedo/http/http_sessions.gleam)
+[`http_sessions.gleam`](../apps/albedo/src/albedo/http/sessions/http_sessions.gleam)
 serves the summary at `/sessions/{id}/context` and sections at
 `/sessions/{id}/context/{snapshot_id}/sections/{section_id}?page=0`. A section
 request requires its captured snapshot identity and a page. A changed snapshot

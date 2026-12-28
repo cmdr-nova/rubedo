@@ -33,6 +33,7 @@
   // Which mark an extension, connect option or endpoint gets. The generic
   // OpenAI-compatible extension takes its mark from where it sends.
   const byExtension: Record<string, string> = {
+    nexus: 'compatible',
     'opencode-go': 'opencode',
     'opencode-zen': 'opencode',
     openai: 'compatible',
@@ -47,6 +48,10 @@
     openai: 'compatible',
     agy: 'antigravity',
     acp: 'acp',
+  };
+  const byFlavor: Record<string, string> = {
+    antigravity: 'antigravity',
+    omp: 'omp',
   };
   const byHost: [RegExp, string][] = [
     [/openrouter\.ai$/, 'openrouter'],
@@ -68,7 +73,8 @@
     endpoint?: string | null;
     flavor?: string | null;
   }): string {
-    if (key.flavor === 'antigravity') return 'antigravity';
+    if (key.flavor && Object.hasOwn(byFlavor, key.flavor))
+      return byFlavor[key.flavor];
     if (key.option !== undefined && Object.hasOwn(byOption, key.option))
       return byOption[key.option];
     if (key.option?.startsWith('login:')) {

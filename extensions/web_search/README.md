@@ -21,11 +21,11 @@ content.
 
 ## Provider order
 
-[`order.gleam`](src/albedo_ext_web_search/order.gleam) reads `order` and `off`
-from the `web-search` settings section. Named providers run first in order,
-omitted providers follow in registry order, and providers in `off` are skipped.
-`search` falls back to the next provider when one errors or returns an empty
-answer with no sources, otherwise failing with `unavailable`.
+[`sdk/provider_order`](../../packages/albedo_sdk/src/albedo_sdk/provider_order.gleam)
+reads `order` and `off` from the `web-search` settings section. Named providers
+run first in order, omitted providers follow in registry order, and providers in
+`off` are skipped. `search` falls back to the next provider when one errors or
+returns an empty answer with no sources, otherwise failing with `unavailable`.
 
 Eligible provider extensions are [Claude](../claude/README.md),
 [Codex](../codex/README.md), [Exa](../exa/README.md),

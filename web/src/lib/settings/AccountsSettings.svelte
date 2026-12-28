@@ -30,9 +30,13 @@
     agentChange,
     agentDraft,
     type AgentDraft,
-    agentForms,
+    agentLabel,
+    agentSummary,
+    agentTitle,
     fallbacksFor,
     generic,
+    keyForms,
+    knownAgents,
     providerLabel,
     services,
   } from './providers';
@@ -44,6 +48,7 @@
   import {
     allLimited,
     clock,
+    keyExpiry,
     keyName,
     moved,
     rotationModes,
@@ -198,6 +203,12 @@
   }
 
   const profiles = $derived(base?.value.profiles ?? {});
+  /** The setups a session can start on. */
+  const chatting = $derived(
+    Object.keys(profiles)
+      .filter((name) => profiles[name].chat !== false)
+      .sort(),
+  );
   const accounts = $derived(auth?.accounts ?? []);
   const modelLogins = $derived(
     (auth?.providers ?? []).filter(
@@ -208,7 +219,10 @@
   );
   const loginFor = (extension: string) =>
     modelLogins.find((provider) => provider.id === extension);
-  const serviceLabel = (id: string) => providerLabel(id, loginFor(id)?.label);
+  const serviceOf = (extension: string) =>
+    services.find((service) => service.extension === extension);
+  const serviceLabel = (id: string) =>
+    serviceOf(id)?.label ?? providerLabel(id, loginFor(id)?.label);
   const leading = services.map((service) => service.extension);
   // The main three first, then any other sign-in service by name.
   const known = $derived([
@@ -252,17 +266,19 @@
       .filter((name) => !!profiles[name].agent)
       .sort(),
   );
-  const hasAntigravity = $derived(
-    agentSetups.some((name) => profiles[name].agent?.flavor === 'antigravity'),
+  const agentFlavors = $derived(
+    new Set(agentSetups.map((name) => profiles[name].agent!.flavor)),
   );
-  // The group's mark is Gemini's while every agent in it is Antigravity.
+  /** The known agents no setup runs yet. */
+  const unusedAgents = $derived(
+    knownAgents.filter((known) => !agentFlavors.has(known.agent!.flavor)),
+  );
+  // The group's mark is a known agent's while every setup in it runs that one.
   const agentMark = $derived(
-    agentSetups.length &&
-      agentSetups.every(
-        (name) => profiles[name].agent?.flavor === 'antigravity',
-      )
-      ? 'antigravity'
-      : 'acp',
+    iconFor({
+      extension: 'acp',
+      flavor: agentFlavors.size === 1 ? [...agentFlavors][0] : null,
+    }),
   );
   const showAgents = $derived(
     !!agentSetups.length || connecting?.where === 'agents',
@@ -279,11 +295,16 @@
       !connecting &&
       !addMcp,
   );
-  const antigravity = agentForms.find((option) => option.id === 'agy')!;
+  const albedo = keyForms.find((option) => option.id === 'albedo-proxy')!;
+  const hasAlbedo = $derived(
+    accounts.some((account) => account.provider === albedo.extension),
+  );
   const blurb = (extension: string) =>
-    services.find((service) => service.extension === extension)?.blurb ??
-    loginFor(extension)?.detail ??
-    '';
+    serviceOf(extension)?.blurb ?? loginFor(extension)?.detail ?? '';
+
+  /** Opens the wizard on one agent's form, or with null on the choice of all. */
+  const connectAgent = (option: string | null) =>
+    (connecting = { where: 'agents', option, preset: null });
 
   /** Whether a service has a ready account: where to send someone whose service is all limited. */
   const ready = (extension: string) =>
@@ -348,14 +369,15 @@
 
   function optionLabel(name: string): string {
     const profile = profiles[name];
-    if (profile.agent?.flavor === 'antigravity')
-      return `Antigravity · ${profile.model}`;
+    const model = modelName({ id: profile.model });
+    const agent = agentSummary(profile.agent?.flavor, model);
+    if (agent) return agent;
     const siblings = Object.values(profiles).filter(
       (other) => other.extension === profile.extension,
     ).length;
     return siblings > 1 || generic(profile.extension)
       ? `${serviceLabel(profile.extension)} · ${name}`
-      : `${serviceLabel(profile.extension)} · ${profile.model}`;
+      : `${serviceLabel(profile.extension)} · ${model}`;
   }
 
   async function fetchModels(name: string) {
@@ -437,6 +459,7 @@
   mode: Rotation,
 )}
   {@const state = status(account, now)}
+  {@const expiry = keyExpiry(account, now)}
   {@const login = account.kind === 'model' ? loginFor(account.provider) : null}
   {@const rotating = order.length > 1}
   {@const env = account.source === 'env'}
@@ -592,6 +615,11 @@
           </MenuButton>
         {/if}
       </div>
+      {#if expiry}<p class="expiry" class:expired={expiry.expired}>
+          <time datetime={account.expires_at}>
+            {expiry.expired ? 'expired' : expiry.relative} · {expiry.exact}
+          </time>
+        </p>{/if}
     {/if}
     {#if confirming === account.id}
       <div class="confirm" role="group" aria-label="Confirm sign-out">
@@ -654,26 +682,38 @@
         {/each}
         <button
           onclick={() =>
-            (connecting = { where: 'agents', option: 'agy', preset: null })}
+            (connecting = {
+              where: 'keys',
+              option: albedo.id,
+              preset: null,
+            })}
         >
           <ProviderIcon
-            name="antigravity"
-            label={antigravity.label}
+            name={iconFor({ option: albedo.id })}
+            label={albedo.label}
             size={22}
           />
           <span class="text">
-            <strong>{antigravity.label}</strong>
-            <span>{antigravity.detail}</span>
+            <strong>{albedo.label}</strong>
+            <span>{albedo.detail}</span>
           </span>
         </button>
+        {#each knownAgents as known (known.id)}<button
+            onclick={() => connectAgent(known.id)}
+          >
+            <ProviderIcon
+              name={iconFor({ option: known.id })}
+              label={known.label}
+              size={22}
+            />
+            <span class="text">
+              <strong>{known.label}</strong>
+              <span>{known.detail}</span>
+            </span>
+          </button>{/each}
       </div>
       <div class="first-more">
-        <Button
-          variant="ghost"
-          size="sm"
-          onclick={() =>
-            (connecting = { where: 'agents', option: 'acp', preset: null })}
-        >
+        <Button variant="ghost" size="sm" onclick={() => connectAgent('acp')}>
           <ProviderIcon name="acp" label="Other ACP agent" size={14} bare />
           other ACP agent
         </Button>
@@ -740,6 +780,9 @@
         {#if rotating}<p class="mode">
             {rotationModes.find((mode) => mode.id === rotation.mode)?.detail}.
           </p>{/if}
+        {#if serviceOf(extension)?.note}<p class="mode">
+            {serviceOf(extension)?.note}
+          </p>{/if}
         {#if back}
           <div class="banner warn" role="status">
             <Icon name="triangle-alert" />
@@ -762,7 +805,8 @@
             provider={login}
             title={`Finish signing in to ${label} in your browser`}
             hint={order.length
-              ? `It joins as #${order.length + 1}.`
+              ? (serviceOf(extension)?.again ??
+                `It joins as #${order.length + 1}.`)
               : 'Your browser opened the sign-in page.'}
             ondone={async () => {
               adding = null;
@@ -792,7 +836,10 @@
           <ProviderIcon name={agentMark} label="ACP agents" size={18} />
           <div class="title">
             <h3>ACP agents</h3>
-            <p class="blurb">Antigravity and other agents that speak ACP</p>
+            <p class="blurb">
+              {knownAgents.map((known) => known.label).join(', ')} and other agents
+              that speak ACP
+            </p>
           </div>
         </header>
         {#if agentSetups.length}
@@ -800,9 +847,8 @@
             {#each agentSetups as name (name)}
               {@const profile = profiles[name]}
               {@const agent = profile.agent!}
-              {@const isAntigravity = agent.flavor === 'antigravity'}
-              {@const title =
-                isAntigravity && name === 'agy' ? 'Antigravity' : name}
+              {@const label = agentLabel(agent.flavor)}
+              {@const title = agentTitle(name, agent.flavor)}
               {@const isDefault = base.value.default_profile === name}
               <li class="account" aria-label={title}>
                 <div class="line">
@@ -813,9 +859,7 @@
                   />
                   <span class="who">
                     <strong>{title}</strong>
-                    {#if isAntigravity && name !== 'agy'}<Badge>
-                        Antigravity
-                      </Badge>{/if}
+                    {#if label && label !== title}<Badge>{label}</Badge>{/if}
                     {#if isDefault}<Badge tone="accent">default</Badge>{/if}
                     <Badge>{modelName({ id: profile.model })}</Badge>
                     {#if agent.command.length}<code>
@@ -931,36 +975,27 @@
           {/key}
         {:else}
           <div class="add">
-            {#if !hasAntigravity}
-              <Button
+            {#each unusedAgents as known (known.id)}<Button
                 variant="ghost"
                 size="sm"
-                onclick={() =>
-                  (connecting = {
-                    where: 'agents',
-                    option: 'agy',
-                    preset: null,
-                  })}
+                onclick={() => connectAgent(known.id)}
               >
                 <ProviderIcon
-                  name="antigravity"
-                  label="Antigravity"
+                  name={iconFor({ option: known.id })}
+                  label={known.label}
                   size={14}
                   bare
                 />
-                add Antigravity
-              </Button>
-            {/if}
+                add {known.label}
+              </Button>{/each}
             <Button
               variant="ghost"
               size="sm"
               icon="plus"
               onclick={() =>
-                (connecting = {
-                  where: 'agents',
-                  option: hasAntigravity ? null : 'acp',
-                  preset: null,
-                })}
+                connectAgent(
+                  unusedAgents.length < knownAgents.length ? null : 'acp',
+                )}
             >
               add {agentSetups.length ? 'another' : 'an'} ACP agent
             </Button>
@@ -1016,15 +1051,18 @@
           {/each}
         </ol>
         {#if connecting?.where === 'keys'}
-          <ConnectProvider
-            providers={auth.providers}
-            settings={base.value}
-            {save}
-            {reloadAuth}
-            keysOnly
-            preset={null}
-            onclose={() => (connecting = null)}
-          />
+          {#key connecting.option ?? 'choose'}
+            <ConnectProvider
+              providers={auth.providers}
+              settings={base.value}
+              {save}
+              {reloadAuth}
+              keysOnly
+              startOption={connecting.option ?? null}
+              preset={null}
+              onclose={() => (connecting = null)}
+            />
+          {/key}
         {:else}
           <div class="add">
             <Button
@@ -1047,7 +1085,7 @@
       onaddclose={() => (addMcp = false)}
     />
 
-    {#if unconnected.length || !showKeys || !showAgents}
+    {#if unconnected.length || !hasAlbedo || !showKeys || !showAgents}
       <section class="more" aria-label="Not connected">
         <h4>not connected</h4>
         <div class="actions">
@@ -1064,23 +1102,35 @@
               />
               {serviceLabel(extension)}
             </Button>{/each}
-          {#if !showAgents}
-            <Button
+          {#if !hasAlbedo}<Button
               onclick={() =>
-                (connecting = { where: 'agents', option: 'agy', preset: null })}
+                (connecting = {
+                  where: 'keys',
+                  option: albedo.id,
+                  preset: null,
+                })}
             >
               <ProviderIcon
-                name="antigravity"
-                label="Antigravity"
+                name={iconFor({ option: albedo.id })}
+                label={albedo.label}
                 size={16}
                 bare
               />
-              Antigravity
-            </Button>
-            <Button
-              onclick={() =>
-                (connecting = { where: 'agents', option: 'acp', preset: null })}
-            >
+              {albedo.label}
+            </Button>{/if}
+          {#if !showAgents}
+            {#each knownAgents as known (known.id)}<Button
+                onclick={() => connectAgent(known.id)}
+              >
+                <ProviderIcon
+                  name={iconFor({ option: known.id })}
+                  label={known.label}
+                  size={16}
+                  bare
+                />
+                {known.label}
+              </Button>{/each}
+            <Button onclick={() => connectAgent('acp')}>
               <ProviderIcon name="acp" label="Other ACP agent" size={16} bare />
               other ACP agent
             </Button>
@@ -1095,11 +1145,11 @@
       </section>
     {/if}
 
-    {#if Object.keys(profiles).length}
+    {#if chatting.length}
       <div class="start">
         <Field
           label="new sessions start on"
-          help="Any session can switch with /model."
+          help="Choosing a model with /model changes this too."
         >
           {#snippet control({ id, describedby })}
             <Select
@@ -1112,9 +1162,7 @@
               {#if !base!.value.default_profile}<option value="">
                   nothing chosen
                 </option>{/if}
-              {#each Object.keys(profiles).sort() as name (name)}<option
-                  value={name}
-                >
+              {#each chatting as name (name)}<option value={name}>
                   {optionLabel(name)}
                 </option>{/each}
             </Select>
@@ -1416,6 +1464,15 @@
     color: var(--warning);
   }
   .state.sign-in {
+    color: var(--danger);
+  }
+  .expiry {
+    margin: calc(-1 * var(--space-3)) 0 var(--space-3);
+    color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-variant-numeric: tabular-nums;
+  }
+  .expiry.expired {
     color: var(--danger);
   }
   .rename label {

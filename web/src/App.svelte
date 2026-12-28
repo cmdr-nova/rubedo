@@ -42,6 +42,7 @@
     parseQuery,
     type SessionFilter,
   } from './lib/api/session-filter';
+  import { excerpt, withTranscriptMatches } from './lib/sessions/search-match';
   import { SessionSearch } from './lib/sessions/session-search.svelte';
   import { sessions } from './lib/sessions/sessions.svelte';
   import { serviceEnabled, watchServices } from './lib/runtime/services.svelte';
@@ -62,8 +63,12 @@
   const statsView = lazy(() => import('./lib/views/StatsView.svelte'));
   const wrappedOverlay = lazy(() => import('./lib/WrappedOverlay.svelte'));
   const newSession = lazy(() => import('./lib/NewSession.svelte'));
+  const exportDialog = lazy(
+    () => import('./lib/sessions/export/ExportDialog.svelte'),
+  );
   import { deleteArtifact, listArtifacts, type Artifact } from './lib/api';
   import { artifacts } from './lib/runtime/artifacts.svelte';
+  import { sessionExports } from './lib/sessions/export/exports.svelte';
   import * as popouts from './lib/board/popouts.svelte';
   import {
     closeWrapped,
@@ -751,17 +756,19 @@
     }));
   }
 
-  function sessionItems(query: string): Item[] {
+  /** The sessions a query names, then those only their transcript matched. */
+  function sessionItems(query: string): { named: Item[]; said: Item[] } {
     const { text, filter } = parseQuery(query);
     const effective = appliedFilter(
       sessions.defaults,
       overriding(paletteFilter, filter),
       text,
     );
-    return rank(
-      paletteSessions.items.filter(
-        (session) => effective.archived || !session.preferences.archived,
-      ),
+    const shown = paletteSessions.items.filter(
+      (session) => effective.archived || !session.preferences.archived,
+    );
+    const ranked = rank(
+      shown,
       text,
       (session) => [
         session.name,
@@ -770,6 +777,12 @@
         `session: ${session.name}`,
       ],
       true,
+    );
+    const items = withTranscriptMatches(
+      ranked,
+      shown,
+      text,
+      paletteSessions.current,
     )
       .slice(0, 60)
       .map<Item>((session) => ({
@@ -777,12 +790,20 @@
         kind: 'session',
         category: 'session',
         label: session.name || 'untitled session',
-        detail: `${sessionPlace(session)} · ${busy(session) ? 'working' : ago(session.activity_at)}`,
+        detail: session.search_match
+          ? excerpt(session.search_match, paletteSessions.text)
+              .map((segment) => segment.text)
+              .join('')
+          : `${sessionPlace(session)} · ${busy(session) ? 'working' : ago(session.activity_at)}`,
         run: () => {
           boards.openSession(session);
           if (layout.focus && !layout.phone) layout.focusSession(session.id);
         },
       }));
+    return {
+      named: items.slice(0, ranked.length),
+      said: items.slice(ranked.length),
+    };
   }
 
   function commandItems(query: string): Item[] {
@@ -829,12 +850,13 @@
     const trimmed = query.trimStart();
     const [mark, rest] = [trimmed[0], trimmed.slice(1).trimStart()];
     if (mark === '>') return commandItems(rest);
-    if (mark === '@') return sessionItems(rest);
-    const found = sessionItems(query);
+    const { named, said } = sessionItems(mark === '@' ? rest : query);
+    if (mark === '@') return [...named, ...said];
     const actions = commandItems(query);
+    // Transcript matches come last, so Enter still runs a typed command.
     return query
-      ? [...found, ...artifactItems(query).slice(0, 20), ...actions]
-      : [...found, ...actions];
+      ? [...named, ...artifactItems(query).slice(0, 20), ...actions, ...said]
+      : [...named, ...actions];
   }
 
   /** The pane a key acts on: the selected one, else the pane under the pointer, else the board's only window. */
@@ -1554,7 +1576,7 @@
     />{/await}
 {/if}
 
-{#if recap.ready !== null}
+{#if recap.ready !== null && !sessionExports.told}
   {@const year = recap.ready}
   <Toast
     icon="sparkles"
@@ -1562,6 +1584,29 @@
     desc="a little look back at the year, whenever you like"
     action={{ label: 'open', run: () => openWrapped(year) }}
     ondismiss={() => (recap.ready = null)}
+  />
+{/if}
+
+{#if sessionExports.shown}
+  {@const flow = sessionExports.shown}
+  {#await exportDialog() then ExportDialog}<ExportDialog
+      {flow}
+      title={sessions.byId.get(flow.sessionId)?.name || 'untitled session'}
+      onclose={sessionExports.close}
+    />{/await}
+{:else if sessionExports.told}
+  {@const flow = sessionExports.told}
+  {@const ready = flow.step === 'review'}
+  <Toast
+    icon={ready ? 'circle-check' : 'triangle-alert'}
+    tone={ready ? 'success' : 'danger'}
+    title={ready ? 'The redacted copy is ready' : 'The export stopped'}
+    desc={sessions.byId.get(flow.sessionId)?.name || 'untitled session'}
+    action={{
+      label: ready ? 'review' : 'open',
+      run: () => sessionExports.open(flow.sessionId),
+    }}
+    ondismiss={() => (sessionExports.told = null)}
   />
 {/if}
 
@@ -1721,7 +1766,7 @@
   }
   /* lift the bracket glyph, whose ink sits low in the em box */
   .start :global(kbd.bracket) {
-    padding-bottom: 8px;
+    padding-bottom: 0.36em;
   }
   .brand {
     font-size: calc(var(--type-lg) * var(--ui-scale));

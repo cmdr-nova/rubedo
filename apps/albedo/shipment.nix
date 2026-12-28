@@ -5,6 +5,8 @@
   gleam,
   beamPackages,
   workspaceLibraries,
+  acpWire,
+  gleamDigest,
   hex,
   kernelPython,
   iroh,
@@ -104,9 +106,9 @@
     modules;
   calls = lib.imap0 (i: _: "packaged_extension_${toString i}(),") modules;
   registerExtensions = lib.optionalString (modules != []) ''
-    substituteInPlace src/albedo/composition/extensions.gleam \
+    substituteInPlace src/albedo/assembly/composition/extensions.gleam \
       --replace-fail '// Packaged extension constructors.' '${lib.concatStringsSep "\n" calls}'
-    cat >> src/albedo/composition/extensions.gleam <<'GLEAM'
+    cat >> src/albedo/assembly/composition/extensions.gleam <<'GLEAM'
     ${lib.concatStringsSep "\n" bindings}
     GLEAM
   '';
@@ -142,12 +144,16 @@ in
       nativeBuildInputs = [gleam erlang makeWrapper];
       buildPhase = ''
         runHook preBuild
+        chmod -R u+w src
+        cp -R ${acpWire}/. .
+        cp ${gleamDigest}/api_digest.gleam src/albedo/http/api_digest.gleam
+        chmod -R u+w src
         export HOME="$TMPDIR/home"
         mkdir -p "$HOME"
         rm priv/python
         cp -R ../../python priv/python
         chmod -R u+w priv/python
-        registry=src/albedo/composition/extensions.gleam
+        registry=src/albedo/assembly/composition/extensions.gleam
         awk -v packages=${lib.escapeShellArg (lib.concatMapStringsSep " " entryModule bundled)} -f ${./registry.awk} "$registry" > registry.gleam
         mv registry.gleam "$registry"
         ${registerExtensions}

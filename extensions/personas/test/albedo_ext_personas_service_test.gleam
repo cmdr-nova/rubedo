@@ -528,6 +528,27 @@ pub fn reload_reads_the_daemon_home_and_the_workspace_scopes_test() -> Nil {
     == "Personal instructions."
 }
 
+pub fn persona_writes_require_one_valid_condition_test() -> Nil {
+  use fixture <- with_fixture
+  let put = fn(headers) {
+    let response =
+      send(
+        fixture,
+        http.Put,
+        ["items", "guide"],
+        headers,
+        edit_body(fixture, "Body."),
+      )
+    #(response.status, field(response, "code", decode.string))
+  }
+  assert put([]) == #(428, "precondition_required")
+  assert put([#("if-none-match", "other")]) == #(400, "invalid_request")
+  assert put([#("if-match", "unquoted")]) == #(400, "invalid_request")
+  assert put([#("if-match", "\"old\""), #("if-none-match", "*")])
+    == #(400, "invalid_request")
+  assert get(fixture, "guide").status == 404
+}
+
 /// Includes compose in their listed order before the persona's own body.
 pub fn includes_compose_in_order_before_the_body_test() -> Nil {
   use fixture <- with_fixture
@@ -723,7 +744,7 @@ fn dispatch(
   path: List(String),
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
-  http_api.dispatch(service.routes(fixture.daemon), fixture.daemon, path, req)
+  http_api.dispatch(service.routes(), fixture.daemon, path, req)
 }
 
 fn field(
@@ -751,8 +772,10 @@ fn test_daemon(
     fn(_, _) { [] },
     no_efforts,
     fn(_) { fn(_, _) { None } },
+    fn(_) { True },
     fn() { [] },
     fn() { Ok([]) },
+    fn() { Error("unused") },
     fn(_, _, _) { Nil },
     fn(_, _) { Nil },
     fn(_) { None },
@@ -762,6 +785,7 @@ fn test_daemon(
     test_jobs(),
     test_hosts(),
     worktree.no_origins(),
+    fn(_) { Error("no worktrees") },
     fn(_) { dict.new() },
     scoped,
   )
@@ -863,6 +887,8 @@ fn dummy_tables() -> core_tables.Tables {
       bounds: unused_two,
       window: unused_two,
       candidates: unused_three,
+      holding: unused_four,
+      payloads: unused_four,
     ),
     mail: core_tables.Mail(
       statuses: unused_two,
@@ -875,6 +901,7 @@ fn dummy_tables() -> core_tables.Tables {
     ),
     images: core_tables.Images(payload: unused_two, insert: unused_two),
     requests: core_tables.Requests(last_turn: unused_two, outputs: unused_three),
+    trace: core_tables.untraced(),
     transfers: core_tables.Transfers(occurrence: unused_four),
   )
 }

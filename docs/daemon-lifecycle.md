@@ -15,6 +15,42 @@ discovery and launch. The [API adapter](../cli/internal/daemon/connection.go)
 owns attachment and compatibility checks.
 [HTTP API behavior](http-api-design.md) defines the public operations.
 
+## Prometheus metrics
+
+Metrics are off by default. To enable them, set both variables in the daemon's
+environment before startup, then restart the daemon.
+
+- Set `ALBEDO_METRICS_PORT` to a free, fixed TCP port from 1 through 65535.
+- Set `ALBEDO_METRICS_TOKEN` to a separate random secret of 32 to 256 ASCII
+  letters, digits, hyphens or underscores. For example, generate 32 random bytes
+  with `python3 -c 'import secrets; print(secrets.token_hex(32))'`. Store the
+  same secret in a private file readable by Prometheus. Never give Prometheus
+  the daemon token or `daemon.json`.
+
+For a local Prometheus server and port 9384, add this job to `scrape_configs`:
+
+```yaml
+- job_name: albedo
+  scrape_interval: 15s
+  scrape_timeout: 2s
+  authorization:
+    credentials_file: /etc/prometheus/albedo.token
+  static_configs:
+    - targets: ["127.0.0.1:9384"]
+```
+
+The [listener](../apps/albedo/src/albedo/http/http_metrics.gleam) accepts
+`GET /metrics` on IPv4 loopback with the metrics bearer. Use `127.0.0.1` or
+`localhost` and the configured port in the Host header. Requests with an Origin
+header are refused. The WebUI and the daemon API do not serve metrics. If
+configuration or binding fails, the daemon logs the error and continues without
+metrics. It never searches for an alternate metrics port.
+
+Monitor Prometheus `up` for failed scrapes. A successful scrape establishes that
+the registry answered. It says nothing about kernel or provider health. See
+[Turn stream metrics](../robot-docs/provider-requests.md#turn-stream-metrics)
+for coverage, limits and reset behavior.
+
 ## Connection flow
 
 1. `Discover` reads the local record and probes its authenticated `/server`
@@ -134,7 +170,7 @@ build fails to connect, reloads once, and connects with the new build. If the
 website serves a newer build than the one running on your computer, the page
 keeps retrying until you upgrade Albedo there.
 
-The [iroh lifecycle actor](../apps/albedo/src/albedo/lifecycle/iroh.gleam) runs
+The [iroh lifecycle actor](../apps/albedo/src/albedo/http/iroh/iroh.gleam) runs
 `albedo-iroh`, restarts it after a failure, and gives each start a fresh bearer
 token. The wait between starts grows and caps at 60 seconds. The daemon's local
 listener stays up while the actor retries.
@@ -349,10 +385,13 @@ client reports the stuck spawn instead.
 
 The
 [loaded-registration parser](../cli/internal/platform/loginservice/daemon_launchd.go)
-accepts inherited `SSH_AUTH_SOCK` and `DISPLAY` values when they are nonempty
-and contain no control characters or braces. Other inherited environment keys
-refuse service changes. These inherited values are not part of the captured
-service definition.
+accepts any inherited environment, because those variables belong to the user's
+login session and not to the service. Refusing them would only stop the CLI from
+starting an agent that launchd starts with the same variables at login.
+`albedo daemon status` names inherited `ALBEDO_`, `DYLD_` and `ERL_` variables
+that the service does not set itself, since they can change how the daemon runs,
+and prints the `launchctl unsetenv` command that clears them. It never prints
+their values. The service's own environment is still checked key by key.
 
 The same parser accepts the shell signing requirement or a complete `cdhash`
 requirement with at least one indexed list entry. An indexed entry may have a
@@ -433,9 +472,9 @@ packaged startup use that bootstrap. Deliberate `ALBEDO_HOME`, `ALBEDO_TOKEN`,
 flags follow the defaults and take precedence. Those flags and the variables
 `erl` exports (`BINDIR`, `ROOTDIR`, `EMU`, `PROGNAME`) are for the daemon's VM
 alone. The bootstrap saves the launcher's values as `ALBEDO_CALLER_<name>`, and
-[`kernel/environment`](../apps/albedo/src/albedo/kernel/environment.gleam) gives
-kernels and model tools those values back, so an Erlang program or a Makefile a
-job runs sees the user's environment, not two schedulers.
+[`kernel/environment`](../apps/albedo/src/albedo/platform/host/environment.gleam)
+gives kernels and model tools those values back, so an Erlang program or a
+Makefile a job runs sees the user's environment, not two schedulers.
 
 The local launcher filters provider overrides so saved daemon configuration
 remains the source of provider settings. From a source checkout, the bootstrap
