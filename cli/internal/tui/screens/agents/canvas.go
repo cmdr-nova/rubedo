@@ -15,12 +15,12 @@ import (
 // visible interval, even when the selected descendant is far below the root.
 type agentCanvas struct {
 	buffer *uv.Buffer
-	styles map[chrome.RGB]*uv.Style
+	styles map[chrome.RGB]uv.Shared[uv.Style]
 	top    int
 }
 
 func newCanvas(width, height, top int) *agentCanvas {
-	return &agentCanvas{buffer: uv.NewBuffer(width, height), styles: make(map[chrome.RGB]*uv.Style), top: top}
+	return &agentCanvas{buffer: uv.NewBuffer(width, height), styles: make(map[chrome.RGB]uv.Shared[uv.Style]), top: top}
 }
 
 func (c *agentCanvas) visible(y int) bool {
@@ -31,9 +31,9 @@ func (c *agentCanvas) put(x, y int, text string, hue chrome.RGB) {
 	if !c.visible(y) {
 		return
 	}
-	style := c.styles[hue]
-	if style == nil {
-		style = &uv.Style{Fg: lipgloss.Color(hue.Hex())}
+	style, ok := c.styles[hue]
+	if !ok {
+		style = uv.Share(uv.Style{Fg: lipgloss.Color(hue.Hex())})
 		c.styles[hue] = style
 	}
 	width := c.buffer.Width()

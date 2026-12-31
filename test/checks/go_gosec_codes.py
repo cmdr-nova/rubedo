@@ -14,7 +14,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SKIP_DIRS = frozenset({"vendor", "third_party"})
+SKIP_DIRS = frozenset({"vendor"})
 
 _GO_TOKEN = re.compile(
     r"//(?P<comment>[^\n]*)"

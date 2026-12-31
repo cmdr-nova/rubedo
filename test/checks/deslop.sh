@@ -28,7 +28,7 @@ scan native/iroh --lang rust --target wasm32-unknown-unknown
 extra="$(mktemp -d)"
 trap 'rm -rf "$extra"' EXIT
 printf '%s\n' '{"name":"extras","private":true}' >"$extra/package.json"
-exclude=(-g '!cli/third_party/**')
+exclude=()
 for project in web desktop site e2e/fixtures/photon; do
   scan "$project" --lang ts
   exclude+=(-g "!$project/**")

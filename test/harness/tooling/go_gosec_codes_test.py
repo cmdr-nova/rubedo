@@ -3,7 +3,7 @@
 Every first-party `//nolint:gosec` directive in `cli/` must document its
 `G###` rule ID so reviewers can see which finding is suppressed. These tests
 cover single and comma-separated linter lists, string/comment non-directives,
-and skipping `vendor/` and `third_party/` trees.
+and skipping `vendor/`.
 """
 
 from pathlib import Path
@@ -67,11 +67,10 @@ def test_reports_exact_line_number_after_multiline_raw_string() -> None:
     ]
 
 
-def test_check_tree_skips_vendor_and_third_party(tmp_path: Path) -> None:
+def test_check_tree_skips_vendor(tmp_path: Path) -> None:
     first_party = tmp_path / "internal" / "pkg"
     vendored = tmp_path / "vendor" / "dep"
-    third_party = tmp_path / "third_party" / "lib"
-    for directory in (first_party, vendored, third_party):
+    for directory in (first_party, vendored):
         directory.mkdir(parents=True)
 
     (first_party / "ok.go").write_text(
@@ -79,9 +78,6 @@ def test_check_tree_skips_vendor_and_third_party(tmp_path: Path) -> None:
     )
     (vendored / "v.go").write_text(
         "package dep\nvar b = f() //nolint:gosec\n", encoding="utf-8"
-    )
-    (third_party / "t.go").write_text(
-        "package lib\nvar c = f() //nolint:errcheck,gosec\n", encoding="utf-8"
     )
 
     assert check_tree(tmp_path) == []

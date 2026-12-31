@@ -16,7 +16,6 @@
       ../../cli/go.sum
       ../../cli/cmd
       ../../cli/internal
-      ../../cli/third_party
     ];
   };
 in

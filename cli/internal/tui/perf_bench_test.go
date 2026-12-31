@@ -313,12 +313,13 @@ func perfWorking(session daemon.Session) daemon.Session {
 }
 
 // perfTerminal mirrors what bubbletea v2's cursedRenderer does with one frame:
-// parse the view string into cells on a screen buffer sized to the frame, draw
-// it, and diff it against the previous screen into the terminal writer.
+// parse the rows that changed into cells on a screen buffer sized to the frame,
+// and diff those against the previous screen into the terminal writer.
 type perfTerminal struct {
 	renderer      *uv.TerminalRenderer
 	out           *countingWriter
 	screen        uv.ScreenBuffer
+	rows          []string
 	width, height int
 }
 
@@ -359,9 +360,21 @@ func (t *perfTerminal) flush(content string) {
 		// does when its buffer no longer matches the frame area.
 		t.renderer.Erase()
 		t.screen.Resize(t.width, frameHeight)
+		t.rows = nil
 	}
-	t.screen.Clear()
-	styled.Draw(t.screen, t.screen.Bounds())
+	rows := strings.Split(content, "\n")
+	if len(rows) == len(t.rows) && len(rows) <= t.height && t.independent(rows) {
+		for y, row := range rows {
+			if row != t.rows[y] {
+				t.screen.TouchLine(0, y, t.width)
+				uv.NewStyledString(row).Draw(t.screen, uv.Rect(0, y, t.width, 1))
+			}
+		}
+	} else {
+		t.screen.Clear()
+		styled.Draw(t.screen, t.screen.Bounds())
+	}
+	t.rows = rows
 	if frameHeight > t.height {
 		// The renderer drops the rows above the screen; keep the same cells and
 		// the same work by dropping them here too.
@@ -371,6 +384,17 @@ func (t *perfTerminal) flush(content string) {
 	}
 	t.renderer.Render(t.screen.RenderBuffer)
 	_ = t.renderer.Flush()
+}
+
+// independent reports whether each row that changed draws the same on its own as
+// in the whole frame.
+func (t *perfTerminal) independent(rows []string) bool {
+	for y, row := range rows {
+		if row != t.rows[y] && !uv.IndependentLine(t.screen.Method, row, y == len(rows)-1) {
+			return false
+		}
+	}
+	return true
 }
 
 func (t *perfTerminal) bytes() int64 { return t.out.bytes }

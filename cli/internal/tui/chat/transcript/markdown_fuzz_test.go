@@ -3,18 +3,13 @@ package transcript
 import (
 	"bytes"
 	"cmp"
-	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
-	"github.com/alecthomas/chroma/v2/lexers"
+	"github.com/alecthomas/chroma/v3/lexers"
 	"github.com/charmbracelet/x/ansi"
-
-	"albedo/cli/internal/terminalclient/chrome"
-	"albedo/cli/internal/testutil/tuishots"
 )
 
 // FuzzRenderMarkdown fuzzes the TUI markdown renderer, streaming block growth,
@@ -299,171 +294,26 @@ func FuzzHighlightLines(f *testing.F) {
 	})
 }
 
-// The patched lexers package answers lookups out of an index instead of a
-// registry that already holds every lexer, so each way of naming a lexer is
-// pinned here: by name, by alias, by file name (and the suffix an editor
-// leaves on one), by mime type, and by sniffing the text. chroma's own tests
-// are not vendored, so nothing else would notice a lookup that stops working.
-func TestChromaFindsLexersEveryWay(t *testing.T) {
-	for _, name := range []string{"Go", "go", "golang", "EmacsLisp", "elisp", "markdown", "Markdown", "PHTML"} {
-		if lexers.Get(name) == nil {
-			t.Errorf("Get(%q) found no lexer", name)
-		}
-	}
-	for file, want := range map[string]string{
-		"x.go":      "Go",
-		"x.go.bak":  "Go",
-		"x.py":      "Python",
-		"x.el":      "EmacsLisp",
-		"Makefile":  "Makefile",
-		"x.md":      "markdown",
-		"x.toml":    "TOML",
-		"x.unknown": "",
-		"README":    "",
-		"x.phtml":   "PHTML",
-		"x.go~":     "Go",
-	} {
-		got := ""
-		if lexer := lexers.Match(file); lexer != nil {
-			got = lexer.Config().Name
-		}
-		if got != want {
-			t.Errorf("Match(%q) = %q, want %q", file, got, want)
-		}
-	}
-	if lexer := lexers.MatchMimeType("text/x-gosrc"); lexer == nil || lexer.Config().Name != "Go" {
-		t.Errorf("MatchMimeType(text/x-gosrc) = %v", lexer)
-	}
-	if lexer := lexers.Analyse("package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(1) }\n"); lexer == nil || lexer.Config().Name != "Go" {
-		t.Errorf("Analyse(go source) = %v", lexer)
-	}
-	if !slices.Contains(lexers.Names(false), "Go") || !slices.Contains(lexers.Aliases(true), "golang") {
-		t.Error("Names or Aliases lost the Go lexer")
-	}
-	// A Go file's registration replaces the lexer its XML file defines, and
-	// the rules that come with it are the ones a code block is lexed with.
-	if got := lexers.Get("Go").Config().Name; got != "Go" {
-		t.Errorf("Get(Go) is %q", got)
-	}
-}
+// Everything in a list item stays under its text, whatever its marker.
+func TestListItemsHangTheirBlocks(t *testing.T) {
+	const reply = "1. first\n\n   more\n   - nested in it\n     - deeper\n\n10. tenth\n    ```\n    code\n    ```\n\n    after"
+	const want = `1. first
 
-// Highlighting goes through chroma, and cli/third_party replaces it with a
-// copy whose lexers and styles are built the first time one is asked for
-// instead of all of them at init (see third_party/chroma.patch). A highlighted
-// code block and a highlighted diff must not change: every language a reply
-// names, and every file name a diff names, is rendered through the real path
-// and compared against testdata/chroma_highlights.golden, taken from the
-// stock module. Daemon E2E sees transcript bytes, not the escapes a code block
-// carries.
+   more
+   • nested
+     in it
+     • deeper
+2. tenth
+   ┌─
+   code
+   └
 
-// chromaCase is one thing a client highlights: a fenced code block, or the
-// lines of a diff for a file.
-type chromaCase struct {
-	name string
-	// fence is the language a reply's fence names; empty renders a fence with
-	// no language, which glamour sniffs for.
-	fence string
-	code  string
-}
-
-var chromaFences = []chromaCase{
-	{name: "go", fence: "go", code: "func main() {\n\tfmt.Println(\"hi\", 42) // note\n}"},
-	{name: "golang alias", fence: "golang", code: "type thing struct { name string }"},
-	{name: "python", fence: "python", code: "def f(x):\n    return f\"{x!r}\"  # note\n"},
-	{name: "gleam", fence: "gleam", code: "pub fn main() { io.println(\"hi\") }"},
-	{name: "rust", fence: "rust", code: "fn main() { let x: u8 = 1; }"},
-	{name: "javascript", fence: "js", code: "const a = async () => await fetch('/x');"},
-	{name: "typescript", fence: "ts", code: "let a: number = 1; // note"},
-	{name: "shell", fence: "sh", code: "ps -o %cpu= -p $(pgrep -n albedo)"},
-	{name: "json", fence: "json", code: `{"a": [1, 2.5, null]}`},
-	{name: "yaml", fence: "yaml", code: "a: 1\nb: [x, y]"},
-	{name: "toml", fence: "toml", code: "a = 1\n[b]\nc = \"d\""},
-	{name: "markdown", fence: "md", code: "# heading\n\n- item **bold**"},
-	{name: "html", fence: "html", code: "<p class=\"x\">hi</p>"},
-	{name: "svelte", fence: "svelte", code: "<script>let a = 1;</script>\n<p>{a}</p>"},
-	{name: "erb", fence: "erb", code: "<p><%= a %></p>"},
-	{name: "emacs lisp", fence: "elisp", code: "(defun f (x) (message \"%s\" x))"},
-	{name: "caddyfile", fence: "caddyfile", code: "example.com {\n\troot * /srv\n}"},
-	{name: "diff", fence: "diff", code: "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b"},
-	{name: "sql", fence: "sql", code: "SELECT `a` FROM [b] WHERE c = 'd';"},
-	{name: "unknown language", fence: "notalanguage", code: "some text here"},
-	{name: "no language", fence: "", code: "package main\n\nfunc main() {}"},
-	{name: "no language, prose", fence: "", code: "just some words, nothing to sniff"},
-}
-
-// chromaDiffFiles are file names a transcript highlights a diff by: the
-// patterns chroma matches on, and the names no lexer claims.
-var chromaDiffFiles = []string{"x.go", "x.py", "x.gleam", "x.rs", "x.ts", "main.c", "x.rb", "Makefile", "x.toml", "x.el", "x.md", "x.html", "README", "x.unknown", "Dockerfile"}
-
-var chromaDiffLines = []string{
-	"func main() {\n\tx := \"a string\" // note\n\treturn 42\n}",
-	"# comment\nkey = \"value\"\nkey2: 1",
-}
-
-// TestChromaHighlightsLikeStock renders every case and compares it against the
-// golden. Set ALBEDO_WRITE_GOLDEN=1 to rewrite it; the golden in the tree was
-// written by running this against the stock module:
-//
-//	go -C cli test -modfile=<a copy of go.mod without the chroma replace> \
-//	  ./internal/tui -run TestChromaHighlightsLikeStock -count=1
-func TestChromaHighlightsLikeStock(t *testing.T) {
-	if os.Getenv("ALBEDO_WRITE_GOLDEN") != "" {
-		if err := os.MkdirAll("testdata", 0o750); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile("testdata/chroma_highlights.golden", []byte(strings.Join(chromaRender(t), "\n")+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return
+   after`
+	rows := strings.Split(ansi.Strip(RenderMarkdownAnsi(reply, 13)), "\n")
+	for i, row := range rows {
+		rows[i] = strings.TrimRight(row, " ")
 	}
-	golden, err := os.ReadFile("testdata/chroma_highlights.golden")
-	if err != nil {
-		t.Fatal(err)
+	if got := strings.Join(rows, "\n"); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
-	want := strings.Split(strings.TrimSuffix(string(golden), "\n"), "\n")
-	got := chromaRender(t)
-	if len(got) != len(want) {
-		t.Fatalf("golden has %d cases, this renders %d", len(want), len(got))
-	}
-	for i, line := range got {
-		if line != want[i] {
-			quotedWant, err := strconv.Unquote(want[i])
-			if err != nil {
-				t.Fatalf("case %d: golden line %q: %v", i, want[i], err)
-			}
-			quotedGot, _ := strconv.Unquote(line)
-			t.Fatalf("case %d changed\n got: %q\nwant: %q", i, quotedGot, quotedWant)
-		}
-	}
-}
-
-// chromaRender is one quoted line per case: a code block rendered at 80
-// columns, or the lines of a diff highlighted for a file.
-func chromaRender(t *testing.T) []string {
-	t.Helper()
-	before, styles := chrome.CurrentInk, chrome.DefaultStyles
-	t.Cleanup(func() { chrome.UseInk(before); chrome.DefaultStyles = styles })
-	var out []string
-	render := func(section, text string) {
-		out = append(out, strconv.Quote(section+"\x00"+text))
-	}
-	for _, palette := range []bool{false, true} {
-		if palette {
-			chrome.UseInk(tuishots.TestInk(t))
-		}
-		for _, c := range chromaFences {
-			fence := "```"
-			if c.fence != "" {
-				fence += c.fence
-			}
-			doc := fence + "\n" + c.code + "\n```\n"
-			render("fence/"+c.name, RenderMarkdownAnsi(doc, 80))
-		}
-		for _, file := range chromaDiffFiles {
-			for _, diff := range chromaDiffLines {
-				render("diff/"+file, strings.Join(highlightLines(strings.Split(diff, "\n"), lexerFor(file), nil), "\n"))
-			}
-		}
-	}
-	return out
 }

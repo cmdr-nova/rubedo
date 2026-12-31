@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"fmt"
+	"io"
+	"iter"
 	"regexp"
 	"slices"
 	"strings"
@@ -14,10 +16,10 @@ import (
 	"charm.land/glamour/v2"
 	"charm.land/glamour/v2/ansi"
 	"charm.land/glamour/v2/styles"
-	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/formatters"
-	"github.com/alecthomas/chroma/v2/lexers"
-	chromastyles "github.com/alecthomas/chroma/v2/styles"
+	"github.com/alecthomas/chroma/v3"
+	"github.com/alecthomas/chroma/v3/formatters"
+	"github.com/alecthomas/chroma/v3/lexers"
+	chromastyles "github.com/alecthomas/chroma/v3/styles"
 	"github.com/rivo/uniseg"
 )
 
@@ -47,11 +49,11 @@ func highlightLines(lines []string, lexer chroma.Lexer, cache *highlightCache) [
 	}
 	var tokens []chroma.Token
 	for _, i := range missing {
-		lexed, err := chroma.Coalesce(lexer).Tokenise(nil, lines[i])
+		lexed, err := chroma.Coalesce(lexer).Tokenise(lines[i])
 		if err != nil {
 			return lines
 		}
-		for token := lexed(); token != chroma.EOF; token = lexed() {
+		for token := range lexed {
 			// some lexers end every input with a newline, which would wrap a row
 			token.Value = strings.ReplaceAll(token.Value, "\n", "")
 			tokens = append(tokens, token)
@@ -59,7 +61,7 @@ func highlightLines(lines []string, lexer chroma.Lexer, cache *highlightCache) [
 		tokens = append(tokens, chroma.Token{Type: chroma.Text, Value: "\n"})
 	}
 	var b strings.Builder
-	if formatters.TTY256.Format(&b, style, chroma.Literator(tokens...)) != nil {
+	if formatCode(&b, style, slices.Values(tokens)) != nil {
 		return lines
 	}
 	colored := strings.Split(b.String(), "\n")
@@ -67,8 +69,7 @@ func highlightLines(lines []string, lexer chroma.Lexer, cache *highlightCache) [
 		return lines
 	}
 	for n, i := range missing {
-		// the separator leaves an empty styled run on each line
-		out[i] = emptyRuns.ReplaceAllString(colored[n], "")
+		out[i] = colored[n]
 		cache.put(key(lines[i]), out[i])
 	}
 	return out
@@ -111,9 +112,63 @@ func (c *highlightCache) put(key highlightKey, colored string) {
 	c.bytes += size
 }
 
-var emptyRuns = regexp.MustCompile("(\x1b\\[[0-9;]*m\x1b\\[0m)+$")
+// codeFormatter is the name glamour finds formatCode by.
+const codeFormatter = "albedo"
 
-var markdownThemes sync.Mutex
+func init() { formatters.Register(codeFormatter, chroma.FormatterFunc(formatCode)) }
+
+// formatCode colors code for a terminal with 256 colors, as chroma's TTY256
+// does. That one looks for the closest terminal color to each of a theme's on
+// every call, which takes longer than coloring a few lines, and a reply that
+// streams in colors its code over and over.
+func formatCode(w io.Writer, style *chroma.Style, tokens iter.Seq[chroma.Token]) error {
+	for token := range tokens {
+		escape, err := codeEscape(style, token.Type)
+		if err != nil {
+			return err
+		}
+		for line := range strings.Lines(token.Value) {
+			text, ended := strings.CutSuffix(line, "\n")
+			if text != "" && escape != "" {
+				text = escape + text + chrome.AnsiReset
+			}
+			if ended {
+				text += "\n"
+			}
+			if _, err := io.WriteString(w, text); err != nil {
+				return fmt.Errorf("write code: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+type tokenColor struct {
+	style *chroma.Style
+	token chroma.TokenType
+}
+
+// codeEscapes holds what each tokenColor starts with.
+var codeEscapes sync.Map
+
+// codeEscape is what starts a token's color in style.
+func codeEscape(style *chroma.Style, token chroma.TokenType) (string, error) {
+	key := tokenColor{style, token}
+	if cached, ok := codeEscapes.Load(key); ok {
+		if escape, ok := cached.(string); ok {
+			return escape, nil
+		}
+	}
+	const mark = "x"
+	var b strings.Builder
+	sample := slices.Values([]chroma.Token{{Type: token, Value: mark}})
+	if err := formatters.TTY256.Format(&b, style, sample); err != nil {
+		return "", fmt.Errorf("color %s: %w", token, err)
+	}
+	escape, _, _ := strings.Cut(b.String(), mark)
+	codeEscapes.Store(key, escape)
+	return escape, nil
+}
 
 // fenceOpen and fenceClose mark the rows that frame a code block.
 const (
@@ -160,13 +215,7 @@ func codeStyle(colors chrome.Ink) *chroma.Style {
 // codeTheme names the palette's theme in chroma's registry: glamour looks a
 // code block's theme up by name, not by value.
 func codeTheme(colors chrome.Ink) string {
-	style := codeStyle(colors)
-	markdownThemes.Lock()
-	defer markdownThemes.Unlock()
-	if chromastyles.Registry[style.Name] == nil {
-		chromastyles.Register(style)
-	}
-	return style.Name
+	return chromastyles.Register(codeStyle(colors)).Name
 }
 
 // accent is a markdown accent color, or the palette slot when the terminal
@@ -189,7 +238,7 @@ func markdownStyle() ansi.StyleConfig {
 	style.Emph = ansi.StylePrimitive{Italic: &bold}
 	style.Code = ansi.StyleBlock{Color: accent(chrome.CurrentInk.InlineCode, "2")}
 	style.LinkText = ansi.StylePrimitive{Color: accent(chrome.CurrentInk.Link, "4")}
-	style.List.LevelIndent = 0
+	style.List.HangBlocks = true
 	style.Table.Margin = &zero
 	style.BlockQuote.IndentToken = new(quoteBar())
 	style.CodeBlock.Margin = &zero
@@ -687,6 +736,7 @@ func markdownRenderer(width int) (*glamour.TermRenderer, error) {
 	}
 	renderer, err := glamour.NewTermRenderer(
 		glamour.WithStyles(markdownStyle()), glamour.WithWordWrap(width), glamour.WithPreservedNewLines(),
+		glamour.WithChromaFormatter(codeFormatter),
 		mathOptions(accent(chrome.CurrentInk.Math, "6")),
 	)
 	if err != nil {
@@ -706,8 +756,6 @@ func renderMarkdown(text string, width int) string {
 	if err != nil {
 		return text
 	}
-	markdownThemes.Lock()
-	defer markdownThemes.Unlock()
 	rendered, err := renderer.Render(expandTabs(text))
 	if err != nil {
 		return text

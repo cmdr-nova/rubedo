@@ -209,9 +209,10 @@ linters:
     gocyclo:
       min-complexity: 15
     gomoddirectives:
-      replace-local: true
       replace-allow-list:
+        - charm.land/bubbletea/v2
         - charm.land/glamour/v2
+        - github.com/charmbracelet/ultraviolet
     govet:
       enable-all: true
       disable:
@@ -253,8 +254,6 @@ linters:
         - all
   exclusions:
     generated: strict
-    paths:
-      - '^third_party/'
     rules:
       - path: '.*_test\.go$'
         linters:
@@ -285,5 +284,3 @@ formatters:
         - albedo/cli
   exclusions:
     generated: strict
-    paths:
-      - '^third_party/'

@@ -67,7 +67,6 @@
         ../../cli/cmd
         ../../cli/internal
         ../../cli/test
-        ../../cli/third_party
         ../../test/checks/go_deadcode.py
         ../../test/checks/go_gosec_codes.py
         ../../test/subproc.py

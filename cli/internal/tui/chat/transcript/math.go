@@ -102,7 +102,7 @@ func (e inlineMathElement) StyleOverrideRender(w io.Writer, ctx ansi.RenderConte
 	if err != nil || strings.Contains(laid, "\n") {
 		laid = e.node.source
 	}
-	return (&ansi.BaseElement{Token: laid, Style: outer, Verbatim: true}).Render(w, ctx)
+	return (&ansi.LiteralElement{Token: laid, Style: outer}).Render(w, ctx)
 }
 
 type displayMathElement struct {
@@ -119,7 +119,7 @@ func (e displayMathElement) Render(w io.Writer, ctx ansi.RenderContext) error {
 			laid = out
 		}
 	}
-	return (&ansi.BaseElement{Token: laid, Style: ansi.StylePrimitive{Color: e.color}, Verbatim: true}).Render(w, ctx)
+	return (&ansi.LiteralElement{Token: laid, Style: ansi.StylePrimitive{Color: e.color}}).Render(w, ctx)
 }
 
 // delimiter is one way to write math. Only display delimiters may open a

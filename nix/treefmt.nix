@@ -6,8 +6,6 @@ _: {
   }: {
     # Keep upstream sources and byte-sensitive build fixtures intact.
     treefmt.config.settings.global.excludes = [
-      "vendor/**"
-      "cli/third_party/**"
       "apps/albedo/priv/linguist/**"
       "apps/albedo/test/fixtures/build-digest/**"
     ];

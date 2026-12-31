@@ -9,14 +9,23 @@ schema = 3
     version = 'v2.2.2'
     hash = 'sha256-g4qxsmhG7xnFOFB9Xc2CsENWyG/NNTxW9ixbAZPdNFY='
 
+  [mod.'charm.land/bubbletea/v2']
+    version = 'v2.0.0-20261231074734-13161d3df6b1'
+    hash = 'sha256-xl75knCckyQdNMJhBBXXVAJnqfp+Gw1isN0/qmRQ2Vw='
+    replaced = 'tangled.org/albedo.sh/bubbletea.git/v2'
+
   [mod.'charm.land/glamour/v2']
-    version = 'v2.0.0-20261123080833-2d2ac0c7a030'
-    hash = 'sha256-GYjwDf4bdc0LMHLi73FGVQWHhoVLAZVugG9sRHCxb0w='
-    replaced = 'tangled.org/okami.mom/glamour.git/v2'
+    version = 'v2.0.0-20261231075148-148dcbc8301c'
+    hash = 'sha256-musvc6n0NogBg98/Sjf59hM7MbI1JmXRB/po3IxcV5Y='
+    replaced = 'tangled.org/albedo.sh/glamour.git/v2'
 
   [mod.'charm.land/lipgloss/v2']
     version = 'v2.1.1'
     hash = 'sha256-ppnSfXTbOLfQhP5Awri/JIW4xH92AvDazdKnQWaEkk4='
+
+  [mod.'github.com/alecthomas/chroma/v3']
+    version = 'v3.1.1'
+    hash = 'sha256-7dyz3l/z5gPhLqpOFAB96XPkFGnAkrzIeY7407fkx+c='
 
   [mod.'github.com/apapsch/go-jsonmerge/v2']
     version = 'v2.0.0'
@@ -30,13 +39,22 @@ schema = 3
     version = 'v0.2.0'
     hash = 'sha256-NiBX8EfOvLXNiK3pJaZX4N73YgfzdrzRXdiBFe3X3sE='
 
+  [mod.'github.com/bits-and-blooms/bitset']
+    version = 'v1.30.1'
+    hash = 'sha256-ZOw6oUhCYyMv7gv+wBf5IZb5MXB3iSeun9l3eW9vy2U='
+
   [mod.'github.com/charmbracelet/colorprofile']
     version = 'v0.4.3'
     hash = 'sha256-y+QDUxGOKhugEMQLRUTZYT2C+wKqYHnMLJ44jbh7+JA='
 
+  [mod.'github.com/charmbracelet/ultraviolet']
+    version = 'v0.0.0-20261231074621-d91d7e3a81b5'
+    hash = 'sha256-oR+7ejpaxVSsSIWRiwNDEBt/LJRpG9OfuE862P5MwKY='
+    replaced = 'tangled.org/albedo.sh/ultraviolet.git'
+
   [mod.'github.com/charmbracelet/x/ansi']
-    version = 'v0.12.0'
-    hash = 'sha256-T6zJOO2fW3ZPJCBpiUWQ8ac+7U/zY9Rz7P+AP+tewmA='
+    version = 'v0.12.4'
+    hash = 'sha256-QOqKNBLdOfssdtGFPLC19NSPaBltZCWuiqB+/+WziCs='
 
   [mod.'github.com/charmbracelet/x/exp/slice']
     version = 'v0.1.0'
@@ -103,16 +121,16 @@ schema = 3
     hash = 'sha256-F+7R/K9y3md95FX3UxavK0pz8aFJp67zRKqNeMMCths='
 
   [mod.'github.com/lucasb-eyer/go-colorful']
-    version = 'v1.4.1'
-    hash = 'sha256-nY4QB5g4wsf/BNjtNBxzAbgE40kHDhYYYQMAQUHic60='
+    version = 'v1.5.0'
+    hash = 'sha256-WWJKewkwjNwgsyUwRTVftRA1pQlmwGONb4ZE5shGbTc='
 
   [mod.'github.com/mattn/go-isatty']
     version = 'v0.0.24'
     hash = 'sha256-pmq8KKIb2+qMF3E1cR2B7NAj5joF2tZduyXjIfIlkTk='
 
   [mod.'github.com/mattn/go-runewidth']
-    version = 'v0.0.31'
-    hash = 'sha256-0R1i3gS3Ya0JYUfNdpJ7B1ynWGqRaP0Mxvv6mEz0qSI='
+    version = 'v0.0.34'
+    hash = 'sha256-A1b6o49VivdDx0lWRfhwngzihPj36Sn1Wa8lbkgb9c0='
 
   [mod.'github.com/microcosm-cc/bluemonday']
     version = 'v1.0.27'
@@ -123,8 +141,8 @@ schema = 3
     hash = 'sha256-uEPpzwRJBJsQWBw6M71FDfgJuR7n55d/7IV8MO+rpwQ='
 
   [mod.'github.com/oapi-codegen/runtime']
-    version = 'v1.10.0'
-    hash = 'sha256-T+iWYeG9LgljfqwBt3OhwBumpClZ45228jdFEUspUoE='
+    version = 'v1.11.0'
+    hash = 'sha256-ciq1tlTMgsIH+28ptGDkM6DADJWw/Fti68WpPrI4s3Q='
 
   [mod.'github.com/pelletier/go-toml/v2']
     version = 'v2.4.3'
@@ -158,6 +176,14 @@ schema = 3
     version = 'v1.21.0'
     hash = 'sha256-A9A8i7HH/ge4j3hw7G++HNj8BjhhpZKvxHhfY+QAxkI='
 
+  [mod.'github.com/srwiley/oksvg']
+    version = 'v0.0.0-20221011165216-be6e8873101c'
+    hash = 'sha256-lZb6Y8HkrDpx9pxS+QQTcXI2MDSSv9pUyVTat59OrSk='
+
+  [mod.'github.com/srwiley/rasterx']
+    version = 'v0.0.0-20220730225603-2ab79fcdd4ef'
+    hash = 'sha256-/XmSE/J+f6FLWXGvljh6uBK71uoCAK3h82XQEQ1Ki68='
+
   [mod.'github.com/subosito/gotenv']
     version = 'v1.6.0'
     hash = 'sha256-LspbjTniiq2xAICSXmgqP7carwlNaLqnCTQfw2pa80A='
@@ -177,6 +203,10 @@ schema = 3
   [mod.'go.yaml.in/yaml/v3']
     version = 'v3.0.6'
     hash = 'sha256-4XBaZyVp0pU1FzRY+M/juXISzENKJ+v189aVvU0mvqM='
+
+  [mod.'golang.org/x/image']
+    version = 'v0.45.0'
+    hash = 'sha256-oI6UVl+gAcEpXHFszh8P8WvOZ6Ob41982Op9/CBwyjs='
 
   [mod.'golang.org/x/net']
     version = 'v0.63.0'

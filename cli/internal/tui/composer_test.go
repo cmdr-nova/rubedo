@@ -1,7 +1,6 @@
-// Bubble Tea comes from cli/third_party, patched so that a command run with
-// tea.Exec (the prompt editor, ssh sign-in) hands its result to the model
-// before any key read once the terminal is back (see
-// third_party/bubbletea.patch). Upstream sends that result from a goroutine,
+// In our Bubble Tea a command run with tea.Exec (the prompt editor, ssh
+// sign-in) hands its result to the model before any key read once the terminal
+// is back (see robot-docs/forks.md). Upstream sends that result from a goroutine,
 // so a key typed as the editor closes could reach the chat first and act on
 // the draft from before the edit: ctrl+g then reopened the editor on the old
 // text. E2E drives a real terminal but meets this race only now and then.

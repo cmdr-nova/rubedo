@@ -67,7 +67,6 @@ EXCLUDED_DIR_PARTS = {
     "build",
     "node_modules",
     "target",
-    "third_party",
     ".git",
     ".jj",
     ".venv",

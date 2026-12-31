@@ -97,10 +97,7 @@ func LinkAt(frame string, x, y int, widths ansi.Method) string {
 	for _, line := range uv.NewStyledString(rows[y]).Lines(widths) {
 		for _, cell := range line {
 			if x < cell.Width {
-				if cell.Link == nil {
-					return ""
-				}
-				return cell.Link.URL
+				return cell.Link.Value().URL
 			}
 			x -= cell.Width
 		}

@@ -165,21 +165,18 @@ Run an interactive child process, such as an editor or sign-in, through
 the same time. Keep expensive Markdown and highlighting out of the render path
 unless it is cached, and key the cache by content, width, and theme.
 
-## Know the patched dependencies
+## Know the forked dependencies
 
-The client builds against local copies of three dependencies, wired up by
-`replace` lines in [go.mod](../cli/go.mod). Each patch file explains its changes
-and how to apply them to a new release.
+The client builds against [our forks](forks.md) of Bubble Tea, Ultraviolet and
+Glamour, wired up by `replace` lines in [go.mod](../cli/go.mod).
 
-- [Bubble Tea](../cli/third_party/bubbletea.patch) keeps only the on-screen rows
-  of a tall frame, and delivers an `Exec` result before any later key, so a key
-  typed as an editor closes cannot act on the old state.
-- [Ultraviolet](../cli/third_party/ultraviolet.patch) shrinks a cell from 112 to
-  40 bytes by holding style and link by pointer. Compare cells with
-  `Cell.Equal`, not `==`.
-- [Chroma](../cli/third_party/chroma.patch) builds lexers and styles on first
-  use instead of at startup, and retries a match that timed out while the
-  machine was stalled.
+- Bubble Tea delivers an `Exec` result before any later key, so a key typed as
+  an editor closes cannot act on the old state.
+- An Ultraviolet cell refers to its style and link. Create one using `uv.Share`,
+  give it to every cell that looks the same, and read it using `Value`. Compare
+  cells with `Cell.Equal`, not `==`.
+- Glamour renders our own Markdown nodes through `WithExtensions` and
+  `WithElement`.
 
 Read the version from `go.mod` before using a Charm API, and do not mix v1
 examples into this v2 code. Do not upgrade a Charm module as incidental cleanup.
