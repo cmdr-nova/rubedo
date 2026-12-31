@@ -1,7 +1,11 @@
 //// Executes statements on a supplied SQLite connection and manages its
 //// native lifetime. A `sqlight.Connection` is esqlite's connection.
 
+import albedo_protect
+import albedo_sqlite/statement
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/list
 import gleam/option.{type Option}
 import gleam/result
@@ -24,7 +28,39 @@ pub fn rows_native(
   with arguments: List(sqlight.Value),
   expecting decoder: decode.Decoder(row),
 ) -> Result(List(row), sqlight.Error) {
-  sqlight.query(sql, on: connection, with: arguments, expecting: decoder)
+  case
+    albedo_protect.rescue(fn() {
+      sqlight.query(sql, on: connection, with: arguments, expecting: decoder)
+    })
+  {
+    Ok(outcome) -> outcome
+    Error(crash) ->
+      case crash.reason == unmatched_busy() {
+        True -> Error(busy(connection))
+        False -> albedo_protect.raise(crash)
+      }
+  }
+}
+
+/// What a query raises when it meets a lock held past the busy timeout.
+/// esqlite's `step` answers `$busy` there, which its `fetchall` does not match
+/// (mmzeeman/esqlite#103).
+fn unmatched_busy() -> Dynamic {
+  dynamic.array([
+    atom.to_dynamic(atom.create("case_clause")),
+    atom.to_dynamic(atom.create("$busy")),
+  ])
+}
+
+/// The busy error `exec` answers, with SQLite's message for `connection`.
+fn busy(connection: sqlight.Connection) -> sqlight.Error {
+  let message =
+    decode.run(
+      statement.error_info(connection),
+      decode.at([atom.create("errmsg")], decode.string),
+    )
+    |> result.unwrap("")
+  sqlight.SqlightError(sqlight.Busy, message, -1)
 }
 
 /// Runs a parameterized statement for its effect, discarding any rows.

@@ -162,7 +162,9 @@ package's name, so the module `albedo_process/memo` compiles to the atom
     execute generated and raw SQL on a supplied connection and return SQLite
     error messages as strings. The caller owns the connection, transaction, and
     snapshot. `albedo_sqlite.exec` runs generated parameterless scripts in order
-    and stops at the first SQLite error.
+    and stops at the first SQLite error. Each waits for a held lock as long as
+    the connection's `busy_timeout`, then returns SQLite's busy error. Use them
+    rather than `sqlight.query`, which crashes its caller there.
   - [`albedo_sqlite.autocommit`](../packages/albedo_sqlite/src/albedo_sqlite.gleam)
     reports whether a connection is outside every transaction by binding the
     esqlite driver under sqlight, which the package declares for it.

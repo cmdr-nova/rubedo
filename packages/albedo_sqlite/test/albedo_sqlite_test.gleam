@@ -5,6 +5,7 @@
 //// closes and the WAL alone while nothing commits. Each runs against a real database in a scratch directory the test
 //// removes.
 
+import albedo_property/poll
 import albedo_sqlite
 import albedo_sqlite/checkpoint
 import albedo_sqlite/generated/sql/schema_sql
@@ -18,6 +19,7 @@ import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{None}
+import gleam/result
 import gleeunit
 import sqlight
 
@@ -106,6 +108,57 @@ pub fn batch_add_columns_skips_generated_columns_test() -> Nil {
   let assert Ok(Nil) = albedo_sqlite.close(db)
   Nil
 }
+
+/// Regression: esqlite's step answers `$busy` when another connection holds the
+/// lock past the busy timeout, which its own fetch loop does not match, so the
+/// query crashed its caller. It must answer the error `exec` answers.
+pub fn a_query_that_meets_a_held_lock_is_a_busy_error_test() -> Nil {
+  use path <- database
+  let assert Ok(holder) = sqlight.open(path)
+  let assert Ok(Nil) =
+    sqlight.exec(
+      "PRAGMA journal_mode=WAL; CREATE TABLE items (n INTEGER); BEGIN IMMEDIATE",
+      holder,
+    )
+  let assert Ok(waiter) = sqlight.open(path)
+  let insert = "INSERT INTO items VALUES (1)"
+  let assert Ok(Nil) = sqlight.exec("PRAGMA busy_timeout=0", waiter)
+  assert albedo_sqlite.rows_native(insert, waiter, [], decode.success(Nil))
+    == Error(sqlight.SqlightError(sqlight.Busy, "database is locked", -1))
+  assert albedo_sqlite.rows_native(insert, waiter, [], decode.success(Nil))
+    |> result.replace(Nil)
+    == albedo_sqlite.exec_native(insert, waiter)
+  // A lock released within the busy timeout is waited for.
+  let assert Ok(Nil) = sqlight.exec("PRAGMA busy_timeout=60000", waiter)
+  let done = process.new_subject()
+  let inserting =
+    process.spawn(fn() {
+      process.send(done, albedo_sqlite.run(insert, waiter, []))
+    })
+  assert poll.eventually(30_000, 1, fn() { in_step(inserting) })
+  let assert Ok(Nil) = sqlight.exec("COMMIT", holder)
+  assert process.receive(done, 60_000) == Ok(Ok(Nil))
+  assert count(waiter) == Ok(1)
+  let assert Ok(Nil) = albedo_sqlite.close(waiter)
+  let assert Ok(Nil) = albedo_sqlite.close(holder)
+  Nil
+}
+
+/// Whether `pid` is in the native call that runs a statement.
+fn in_step(pid: process.Pid) -> Bool {
+  let step = #(atom.create("esqlite3_nif"), atom.create("step"), 1)
+  process_info(pid, CurrentFunction) == #(CurrentFunction, step)
+}
+
+type ProcessItem {
+  CurrentFunction
+}
+
+@external(erlang, "erlang", "process_info")
+fn process_info(
+  pid: process.Pid,
+  item: ProcessItem,
+) -> #(ProcessItem, #(Atom, Atom, Int))
 
 /// esqlite finalizes a statement only when the garbage collector frees it,
 /// and `sqlight.close` leaves a connection with one outstanding open. The VM
