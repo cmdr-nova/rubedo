@@ -170,7 +170,7 @@ cp -L /tmp/onnxruntime-linux-x64-*/lib/libonnxruntime.so "$tree/lib/onnxruntime/
 cp /tmp/onnxruntime-linux-x64-*/{LICENSE,ThirdPartyNotices.txt} "$tree/lib/onnxruntime/"
 patchelf --set-rpath "\$ORIGIN/../photon/native" "$tree/lib/onnxruntime/libonnxruntime.so"
 
-CGO_ENABLED=0 go -C cli build -trimpath -ldflags "-s -w" -o "$tree/bin/" ./cmd/albedo...
+CGO_ENABLED=0 go -C cli build -trimpath -tags glamour_minimal -ldflags "-s -w" -o "$tree/bin/" ./cmd/albedo...
 
 # The web client's pairing bindings. Naming the output in ALBEDO_IROH_WEB makes
 # the web build fail without the bindings instead of shipping a client that

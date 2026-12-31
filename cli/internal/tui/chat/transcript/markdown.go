@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"fmt"
+	"image/color"
 	"io"
 	"iter"
 	"regexp"
@@ -17,9 +18,9 @@ import (
 	"charm.land/glamour/v2/ansi"
 	"charm.land/glamour/v2/styles"
 	"github.com/alecthomas/chroma/v3"
-	"github.com/alecthomas/chroma/v3/formatters"
 	"github.com/alecthomas/chroma/v3/lexers"
 	chromastyles "github.com/alecthomas/chroma/v3/styles"
+	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/rivo/uniseg"
 )
 
@@ -112,24 +113,19 @@ func (c *highlightCache) put(key highlightKey, colored string) {
 	c.bytes += size
 }
 
-// codeFormatter is the name glamour finds formatCode by.
-const codeFormatter = "albedo"
-
-func init() { formatters.Register(codeFormatter, chroma.FormatterFunc(formatCode)) }
-
-// formatCode colors code for a terminal with 256 colors, as chroma's TTY256
-// does. That one looks for the closest terminal color to each of a theme's on
-// every call, which takes longer than coloring a few lines, and a reply that
-// streams in colors its code over and over.
+// formatCode writes code in style's own colors. The screen turns them into the
+// closest ones the terminal has.
 func formatCode(w io.Writer, style *chroma.Style, tokens iter.Seq[chroma.Token]) error {
+	escapes := map[chroma.TokenType]string{}
 	for token := range tokens {
-		escape, err := codeEscape(style, token.Type)
-		if err != nil {
-			return err
+		escape, ok := escapes[token.Type]
+		if !ok {
+			escape = codeEscape(style, token.Type)
+			escapes[token.Type] = escape
 		}
 		for line := range strings.Lines(token.Value) {
 			text, ended := strings.CutSuffix(line, "\n")
-			if text != "" && escape != "" {
+			if text != "" {
 				text = escape + text + chrome.AnsiReset
 			}
 			if ended {
@@ -143,31 +139,34 @@ func formatCode(w io.Writer, style *chroma.Style, tokens iter.Seq[chroma.Token])
 	return nil
 }
 
-type tokenColor struct {
-	style *chroma.Style
-	token chroma.TokenType
+// codeEscape is what starts a token's color in style. A code block shows the
+// terminal's own background, not the one style gives all code.
+func codeEscape(style *chroma.Style, token chroma.TokenType) string {
+	entry := style.Get(token)
+	var escape xansi.Style
+	if entry.Bold == chroma.Yes {
+		escape = escape.Bold()
+	}
+	if entry.Italic == chroma.Yes {
+		escape = escape.Italic(true)
+	}
+	if entry.Underline == chroma.Yes {
+		escape = escape.Underline(true)
+	}
+	if entry.Colour.IsSet() {
+		escape = escape.ForegroundColor(rgb(entry.Colour))
+	}
+	if entry.Background.IsSet() && entry.Background != style.Get(chroma.Background).Background {
+		escape = escape.BackgroundColor(rgb(entry.Background))
+	}
+	if len(escape) == 0 {
+		return ""
+	}
+	return escape.String()
 }
 
-// codeEscapes holds what each tokenColor starts with.
-var codeEscapes sync.Map
-
-// codeEscape is what starts a token's color in style.
-func codeEscape(style *chroma.Style, token chroma.TokenType) (string, error) {
-	key := tokenColor{style, token}
-	if cached, ok := codeEscapes.Load(key); ok {
-		if escape, ok := cached.(string); ok {
-			return escape, nil
-		}
-	}
-	const mark = "x"
-	var b strings.Builder
-	sample := slices.Values([]chroma.Token{{Type: token, Value: mark}})
-	if err := formatters.TTY256.Format(&b, style, sample); err != nil {
-		return "", fmt.Errorf("color %s: %w", token, err)
-	}
-	escape, _, _ := strings.Cut(b.String(), mark)
-	codeEscapes.Store(key, escape)
-	return escape, nil
+func rgb(c chroma.Colour) color.Color {
+	return color.RGBA{R: c.Red(), G: c.Green(), B: c.Blue(), A: 0xff}
 }
 
 // fenceOpen and fenceClose mark the rows that frame a code block.
@@ -736,7 +735,7 @@ func markdownRenderer(width int) (*glamour.TermRenderer, error) {
 	}
 	renderer, err := glamour.NewTermRenderer(
 		glamour.WithStyles(markdownStyle()), glamour.WithWordWrap(width), glamour.WithPreservedNewLines(),
-		glamour.WithChromaFormatter(codeFormatter),
+		glamour.WithCodeFormatter(chroma.FormatterFunc(formatCode)),
 		mathOptions(accent(chrome.CurrentInk.Math, "6")),
 	)
 	if err != nil {

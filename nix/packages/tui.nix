@@ -28,6 +28,8 @@ in
     go = go_1_27;
     modRoot = "cli";
     subPackages = ["cmd/albedo" "cmd/albedo-acp" "cmd/albedo-server" "cmd/albedo-tui" "cmd/albedo-web"];
+    # The client shows no images from Markdown (robot-docs/forks.md).
+    tags = ["glamour_minimal"];
     # Go unit tests (including storage helper tests against a daemon snapshot)
     # run with -race in tests.yml; skipping checkPhase here keeps albedo-client
     # decoupled from albedo-daemon so non-CLI changes hit Cachix.

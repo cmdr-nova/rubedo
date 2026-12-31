@@ -6,12 +6,12 @@ not have. Each fork is a repository under
 upstream's branch with our commits on top. Those commits carry the reasons and
 the tests, so `git log upstream/<branch>..main` in a fork lists what it changes.
 
-| Fork                                                     | What it adds                                                                                                                                                                                                                          |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [mist](https://tangled.org/albedo.sh/mist)               | Idle connections close, also before their first request. An event stream stops when its client disconnects. WebSocket handshakes, repeated header fields and `Connection: close` follow their RFCs. A slow disk cannot fail the boot. |
-| [bubbletea](https://tangled.org/albedo.sh/bubbletea)     | The result of `tea.Exec` reaches the model before any later key. A frame taller than the screen keeps only its visible rows in memory.                                                                                                |
-| [ultraviolet](https://tangled.org/albedo.sh/ultraviolet) | Cells share their styles and links, so a cell takes 40 bytes instead of 112.                                                                                                                                                          |
-| [glamour](https://tangled.org/albedo.sh/glamour)         | `WithExtensions` and `WithElement` parse and render nodes of ours, such as math. The `HangBlocks` list style keeps everything in a list item under its text.                                                                          |
+| Fork                                                     | What it adds                                                                                                                                                                                                                                              |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [mist](https://tangled.org/albedo.sh/mist)               | Idle connections close, also before their first request. An event stream stops when its client disconnects. WebSocket handshakes, repeated header fields and `Connection: close` follow their RFCs. A slow disk cannot fail the boot.                     |
+| [bubbletea](https://tangled.org/albedo.sh/bubbletea)     | The result of `tea.Exec` reaches the model before any later key. A frame taller than the screen keeps only its visible rows in memory.                                                                                                                    |
+| [ultraviolet](https://tangled.org/albedo.sh/ultraviolet) | Cells share their styles and links, so a cell takes 40 bytes instead of 112.                                                                                                                                                                              |
+| [glamour](https://tangled.org/albedo.sh/glamour)         | `WithExtensions` and `WithElement` parse and render nodes of ours, such as math. The `HangBlocks` list style keeps everything in a list item under its text. `WithCodeFormatter` and the `glamour_minimal` build tag leave unused parts out of a program. |
 
 Prefer upstream. Fork a library only for a change albedo needs and upstream does
 not have, and drop our commit once upstream solves the same problem as well.
@@ -25,6 +25,12 @@ not have, and drop our commit once upstream solves the same problem as well.
 3. Add a change of ours as its own commit, with a test that fails without it.
 4. Run the fork's tests, then push `main` to Tangled.
 5. [Point albedo at the new commit](#pin-a-commit) and run its tests.
+
+The release build and the Nix package compile the client with the
+`glamour_minimal` tag, which drops SVG images and Chroma's own formatters from
+Glamour. Both bring fonts and tables that the client never uses. A build without
+the tag works the same and is larger. After a merge into the glamour fork, run
+`go build -tags glamour_minimal ./...` in it as well.
 
 Never rewrite a fork's `main`. Older albedo commits pin commits of it, and a
 build fetches them by hash.

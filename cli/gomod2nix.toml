@@ -15,8 +15,8 @@ schema = 3
     replaced = 'tangled.org/albedo.sh/bubbletea.git/v2'
 
   [mod.'charm.land/glamour/v2']
-    version = 'v2.0.0-20261231075148-148dcbc8301c'
-    hash = 'sha256-musvc6n0NogBg98/Sjf59hM7MbI1JmXRB/po3IxcV5Y='
+    version = 'v2.0.0-20261231085634-17ddf8318a0c'
+    hash = 'sha256-ozhqegyDD3ooRWXxvhtNQlGUwz/irda800mz5tJ4Ohk='
     replaced = 'tangled.org/albedo.sh/glamour.git/v2'
 
   [mod.'charm.land/lipgloss/v2']

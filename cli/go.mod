@@ -68,6 +68,6 @@ require (
 // Our forks, see robot-docs/forks.md.
 replace (
 	charm.land/bubbletea/v2 => tangled.org/albedo.sh/bubbletea.git/v2 v2.0.0-20261231074734-13161d3df6b1
-	charm.land/glamour/v2 => tangled.org/albedo.sh/glamour.git/v2 v2.0.0-20261231075148-148dcbc8301c
+	charm.land/glamour/v2 => tangled.org/albedo.sh/glamour.git/v2 v2.0.0-20261231085634-17ddf8318a0c
 	github.com/charmbracelet/ultraviolet => tangled.org/albedo.sh/ultraviolet.git v0.0.0-20261231074621-d91d7e3a81b5
 )
