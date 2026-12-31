@@ -33,6 +33,7 @@ class Layout {
   compact = $derived(this.#compact && !this.split);
   /** A finger is the main pointer: what waits on you is kept within reach. */
   coarse = $state(matchMedia(COARSE).matches);
+  keyboard = $state.raw<{ field: Element; bottom: number } | null>(null);
   /** The session open on the phone, or none for the list. */
   session = $state<string | null>(history.state?.session ?? null);
   /** The session open full-screen over the canvas, or none. */
@@ -64,6 +65,61 @@ class Layout {
       this.reply = null;
       this.session = event.state?.session ?? null;
     });
+  }
+
+  // iOS can pan the page instead of resizing it for the keyboard. Keep the
+  // active shell and any full-screen chat inside the same visible rectangle.
+  followViewport() {
+    const viewport = window.visualViewport;
+    if (!viewport || (!this.phone && !navigator.maxTouchPoints)) return;
+    const style = document.documentElement.style;
+    // The tallest viewport this orientation estimates the keyboard-free height
+    // even in a home-screen app where the window itself can shrink.
+    let full = 0;
+    const fit = (event?: Event) => {
+      const field = document.activeElement;
+      const editing = field?.matches(
+        'input, textarea, [contenteditable="true"]',
+      );
+      // A press focuses Send before the click. Keep it under the pointer
+      // until the viewport changes or another editor takes focus.
+      if (event?.type === 'focusin' && !editing) return;
+      // A smaller desktop or Stage Manager window is not a keyboard. Learn
+      // its new size before the next field receives focus.
+      if (!editing) full = 0;
+      if (viewport.scale !== 1) {
+        this.keyboard = null;
+        style.removeProperty('--viewport-height');
+        style.removeProperty('--viewport-top');
+        return;
+      }
+      full = Math.max(full, window.innerHeight, viewport.height);
+      style.setProperty('--viewport-height', `${viewport.height}px`);
+      style.setProperty('--viewport-top', `${viewport.offsetTop}px`);
+      this.keyboard =
+        field && editing && full - viewport.height > 80
+          ? { field, bottom: viewport.offsetTop + viewport.height }
+          : null;
+      if (window.scrollY) window.scrollTo(0, 0);
+    };
+    const turned = () => {
+      full = 0;
+      fit();
+    };
+    fit();
+    document.addEventListener('focusin', fit);
+    viewport.addEventListener('resize', fit);
+    viewport.addEventListener('scroll', fit);
+    screen.orientation?.addEventListener('change', turned);
+    return () => {
+      document.removeEventListener('focusin', fit);
+      viewport.removeEventListener('resize', fit);
+      viewport.removeEventListener('scroll', fit);
+      screen.orientation?.removeEventListener('change', turned);
+      style.removeProperty('--viewport-height');
+      style.removeProperty('--viewport-top');
+      this.keyboard = null;
+    };
   }
 
   open(sessionId: string) {

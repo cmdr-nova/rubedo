@@ -58,7 +58,6 @@
   let below = $state(0);
   let height = $state(0);
   let sheet = $state<HTMLElement>();
-  let shell = $state<HTMLElement>();
   let main = $state<HTMLElement>();
   let chat = $state<HTMLElement>();
   const progress = $derived(
@@ -196,45 +195,6 @@
     lowering = null;
   }
 
-  // iOS does not shrink the page for its keyboard: it pans the whole page up
-  // to show the focused composer, and a home-screen app does not always pan
-  // back once the keyboard goes. The shell follows the visual viewport
-  // instead: as tall as what is visible, moved to where the pan left it, and
-  // the page held at the top, so the composer rises and the thread stays put.
-  $effect(() => {
-    const viewport = window.visualViewport;
-    if (!viewport || !shell) return;
-    // The tallest the viewport has been this orientation is the screen without
-    // a keyboard; well short of that, a keyboard is up (whether or not iOS
-    // also shrank the window, which differs between Safari and a web app).
-    let full = 0;
-    const fit = () => {
-      if (!shell) return;
-      full = Math.max(full, viewport.height);
-      const keyboard = full - viewport.height > 80;
-      shell.style.height = `${viewport.height}px`;
-      shell.style.transform = viewport.offsetTop
-        ? `translateY(${viewport.offsetTop}px)`
-        : '';
-      // The keyboard covers the home indicator, so its inset is no longer owed.
-      shell.style.setProperty('--keyboard', keyboard ? '1' : '0');
-      if (window.scrollY) window.scrollTo(0, 0);
-    };
-    const turned = () => {
-      full = 0;
-      fit();
-    };
-    fit();
-    viewport.addEventListener('resize', fit);
-    viewport.addEventListener('scroll', fit);
-    screen.orientation?.addEventListener('change', turned);
-    return () => {
-      viewport.removeEventListener('resize', fit);
-      viewport.removeEventListener('scroll', fit);
-      screen.orientation?.removeEventListener('change', turned);
-    };
-  });
-
   // Not passive, so a drag that lowers the drawer does not also scroll the list.
   $effect(() => {
     const element = sheet;
@@ -310,7 +270,7 @@
   });
 </script>
 
-<div class="phone" bind:this={shell}>
+<div class="phone" style:--keyboard={layout.keyboard ? 1 : 0}>
   {#if !layout.session}
     <header>
       <span class="brand">
@@ -429,7 +389,8 @@
     position: relative;
     display: flex;
     flex-direction: column;
-    height: 100dvh;
+    top: var(--viewport-top, 0px);
+    height: var(--viewport-height, 100dvh);
     background: var(--surface);
   }
   header {

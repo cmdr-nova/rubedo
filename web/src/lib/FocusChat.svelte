@@ -385,6 +385,10 @@
     background: var(--surface);
     animation: fade-in var(--dur-slow) var(--ease-out);
   }
+  .focus:not(.docked) {
+    top: var(--viewport-top, 0px);
+    height: var(--viewport-height, 100%);
+  }
   /* Docked: the chat fills the canvas's pane of an opened foldable, beside
      the sessions, instead of the whole screen. */
   .focus.docked {
