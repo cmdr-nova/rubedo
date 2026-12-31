@@ -10,7 +10,6 @@
 import albedo/records/history/conversation
 import albedo/records/storage/sessions/family
 import albedo/records/storage/transcript/replay_expiry
-import albedo/records/storage/transcript/transcript_payloads
 import albedo/records/storage/transcript/transcript_text
 import albedo/runtime
 import albedo/support/store_fixture
@@ -85,7 +84,7 @@ pub fn expiry_detaches_a_shared_body_only_for_the_unloaded_session_test() -> Nil
   insert(ledger, "b", written, shared)
   insert(ledger, "b", written, sealed("saucer", 4000))
   transcript_text.drain(ledger, always)
-  let assert Ok(_) = transcript_payloads.run(ledger)
+  stored_rows.compress_old(ledger)
   let references = fn() {
     store_fixture.read(
       ledger,

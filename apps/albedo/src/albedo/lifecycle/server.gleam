@@ -1278,6 +1278,9 @@ fn dispatch_json_route(
       http_auth.patch_settings_group(config, registry, settings.UI, req)
 
     router.GetStorage -> http_resources.storage(config, registry, req)
+    router.GetHistoryCompression -> http_resources.history_compression(registry)
+    router.ChooseHistoryCompression ->
+      http_resources.choose_history_compression(registry, req)
     router.GetUsage -> http_resources.usage_summary(registry, req)
     router.GetStats -> http_resources.stats_report(registry, req)
     router.GetWrapped -> http_resources.wrapped_state(registry, req)
@@ -1661,6 +1664,7 @@ fn server_payload(
       "collection_invalidation",
       "tool_progress",
       "storage_report",
+      "history_compression",
       "usage_summary",
       "stats",
       "context",

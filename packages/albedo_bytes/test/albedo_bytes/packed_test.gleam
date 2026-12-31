@@ -224,7 +224,7 @@ pub fn the_transcript_dictionary_never_changes_test() -> Nil {
     == "1037bd199876900ee66f7fb64693c75e82fe83bfe30799b3c6ff5f86c320f63f"
 }
 
-pub fn a_transcript_row_takes_its_smallest_form_test() -> Nil {
+pub fn a_transcript_row_is_packed_with_the_dictionary_test() -> Nil {
   let short = cell_row("a short result")
   assert packed.compress(short) == None
   let assert <<0xD1, _:bytes>> = pack_row(short)
@@ -253,7 +253,8 @@ pub fn a_transcript_row_takes_its_smallest_form_test() -> Nil {
     }
     case packed.compress(row) {
       Some(plain) -> {
-        assert bit_array.byte_size(kept) <= bit_array.byte_size(plain)
+        // The dictionary loses by a few bytes at most.
+        assert bit_array.byte_size(kept) <= bit_array.byte_size(plain) + 64
         assert packed.decompress(plain) == Ok(row)
       }
       None -> Nil
@@ -277,6 +278,32 @@ pub fn a_transcript_row_that_saves_little_stays_as_it_is_test() -> Nil {
       1:1,
     >>)
     == None
+}
+
+/// The batch calls keep one compressor across values. State left by one value
+/// would change the frame of the next.
+pub fn a_batch_packs_each_value_as_it_would_alone_test() -> Nil {
+  let lines = string.repeat("a line of output, ", 8000)
+  let gen =
+    qcheck.list_from(
+      qcheck.from_generators(qcheck.bounded_int(0, 700), [
+        qcheck.bounded_int(700, 20_000),
+        qcheck.bounded_int(130_700, 131_100),
+      ]),
+    )
+  albedo_property.run(50, gen, fn(sizes) {
+    let rows = [
+      <<>>,
+      crypto.strong_random_bytes(4096),
+      ..list.map(sizes, fn(size) {
+        cell_row(string.slice(lines, size % 40, size))
+      })
+    ]
+    let dictionary = packed.dictionary()
+    assert packed.compress_transcripts(dictionary, rows)
+      == list.map(rows, packed.compress_transcript(dictionary, _))
+    assert packed.compress_all(rows) == list.map(rows, packed.compress)
+  })
 }
 
 /// A frame read without the dictionary it needs, or with another version's

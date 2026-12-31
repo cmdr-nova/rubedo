@@ -448,15 +448,17 @@ fn payload(data: Dynamic) -> Result(Payload, Nil) {
   }
 }
 
-/// Whether `payload` holds a tag that packed images carry, as a row's image or
-/// as ordinary text.
-pub fn tagged(payload: BitArray) -> Bool {
-  first_match(payload, ["stored_data", "user_image", "inline_data"])
-  != atom.to_dynamic(atom.create("nomatch"))
+/// Tells whether a payload holds a tag that packed images carry, as a row's
+/// image or as ordinary text. Preparing the search costs more than searching a
+/// short row, so use one for many payloads.
+pub fn tagger() -> fn(BitArray) -> Bool {
+  let tags = compile_pattern(["stored_data", "user_image", "inline_data"])
+  let missing = atom.to_dynamic(atom.create("nomatch"))
+  fn(payload) { first_match(payload, tags) != missing }
 }
 
 @external(erlang, "binary", "match")
-fn first_match(payload: BitArray, tags: List(String)) -> Dynamic
+fn first_match(payload: BitArray, tags: Dynamic) -> Dynamic
 
 /// The candidate hashes any payload holds verbatim, matching them all in
 /// one scan of each payload.

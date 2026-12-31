@@ -55,6 +55,20 @@ const minimum_saving = 16
 /// `bytes` as one frame, or `None` when they should be stored as they are:
 /// under 512 bytes, over 64 MiB, or no smaller once compressed.
 pub fn compress(bytes: BitArray) -> Option(BitArray) {
+  compress_with(bytes, zstd_frame(_, compress_options()))
+}
+
+/// `compress` for every one of `values`, in order. One compressor serves them
+/// all, so many small values cost far less than a call each.
+pub fn compress_all(values: List(BitArray)) -> List(Option(BitArray)) {
+  use plain <- with_compressor(compress_options())
+  list.map(values, compress_with(_, plain))
+}
+
+fn compress_with(
+  bytes: BitArray,
+  frame: fn(BitArray) -> BitArray,
+) -> Option(BitArray) {
   let size = bit_array.byte_size(bytes)
   use <- bool.guard(
     when: size < minimum_bytes
@@ -62,7 +76,7 @@ pub fn compress(bytes: BitArray) -> Option(BitArray) {
       || bit_array.bit_size(bytes) % 8 != 0,
     return: None,
   )
-  let frame = zstd_frame(bytes, compress_options())
+  let frame = frame(bytes)
   case bit_array.byte_size(frame) < size {
     True -> Some(frame)
     False -> None
@@ -83,36 +97,55 @@ pub fn dictionary() -> Dictionary {
   )
 }
 
-/// The packed transcript row `row` in its smallest form: the frame `compress`
-/// gives, a frame that needs the transcript dictionary, or `None` when neither
-/// saves 16 bytes. Rows under 512 bytes are tried too. `decompress_transcript` reads both
-/// frames.
+/// The packed transcript row `row` as a frame that needs the transcript
+/// dictionary, or as the frame `compress` gives when it is too large to gain
+/// from one, or `None` when that would not save 16 bytes. Rows under 512
+/// bytes are tried too. `decompress_transcript` reads both frames.
 pub fn compress_transcript(
   dictionary: Dictionary,
   row: BitArray,
 ) -> Option(BitArray) {
+  transcript_frame(row, zstd_frame(_, compress_options()), zstd_frame(
+    _,
+    dictionary.compress,
+  ))
+}
+
+/// `compress_transcript` for every one of `rows`, in order, on one pair of
+/// compressors.
+pub fn compress_transcripts(
+  dictionary: Dictionary,
+  rows: List(BitArray),
+) -> List(Option(BitArray)) {
+  use plain <- with_compressor(compress_options())
+  use shared <- with_compressor(dictionary.compress)
+  list.map(rows, transcript_frame(_, plain, shared))
+}
+
+fn transcript_frame(
+  row: BitArray,
+  plain: fn(BitArray) -> BitArray,
+  shared: fn(BitArray) -> BitArray,
+) -> Option(BitArray) {
   let size = bit_array.byte_size(row)
-  let frames = case
-    size >= minimum_transcript_bytes
-    && size <= maximum_dictionary_bytes
-    && bit_array.bit_size(row) % 8 == 0
-  {
-    True -> [dictionary_frame(dictionary, row), compress(row)]
-    False -> [compress(row)]
-  }
-  use smallest, frame <- list.fold(option.values(frames), None)
-  let limit = case smallest {
-    Some(smallest) -> bit_array.byte_size(smallest) - 1
-    None -> size - minimum_saving
-  }
-  case bit_array.byte_size(frame) <= limit {
+  use frame <- option.then(
+    case
+      size >= minimum_transcript_bytes
+      && size <= maximum_dictionary_bytes
+      && bit_array.bit_size(row) % 8 == 0
+    {
+      True -> dictionary_frame(shared(row))
+      False -> compress_with(row, plain)
+    },
+  )
+  case bit_array.byte_size(frame) <= size - minimum_saving {
     True -> Some(frame)
-    False -> smallest
+    False -> None
   }
 }
 
-fn dictionary_frame(dictionary: Dictionary, row: BitArray) -> Option(BitArray) {
-  case zstd_frame(row, dictionary.compress) {
+fn dictionary_frame(frame: BitArray) -> Option(BitArray) {
+  case frame {
     <<_:32, frame:bytes>> -> Some(<<transcript_version, frame:bits>>)
     _ -> None
   }
@@ -293,6 +326,32 @@ fn zstd_frame(bytes: BitArray, options: Dict(Atom, Dynamic)) -> BitArray {
   |> bytes_tree.to_bit_array
 }
 
+/// Runs `use_frame` with a function that makes the frame `zstd_frame` would,
+/// on one context kept for the whole run: setting a context up costs more
+/// than compressing a typical row.
+fn with_compressor(
+  options: Dict(Atom, Dynamic),
+  use_frame: fn(fn(BitArray) -> BitArray) -> a,
+) -> a {
+  case zstd_context(Compress, options) {
+    Error(Nil) -> use_frame(zstd_frame(_, options))
+    Ok(context) -> {
+      use <- albedo_protect.finally(after: fn() { zstd_close(context) })
+      let size = atom.create("pledgedSrcSize")
+      use_frame(fn(bytes) {
+        // A stream's header declares its size only when told before it starts.
+        let _ok = zstd_set(context, size, bit_array.byte_size(bytes))
+        let Done(frame) = zstd_finish(context, bytes)
+        bytes_tree.to_bit_array(frame)
+      })
+    }
+  }
+}
+
+type Finished {
+  Done(BytesTree)
+}
+
 type Mode {
   Compress
   Decompress
@@ -321,3 +380,9 @@ fn zstd_stream(context: Context, data: BitArray) -> Dynamic
 
 @external(erlang, "zstd", "close")
 fn zstd_close(context: Context) -> Atom
+
+@external(erlang, "zstd", "finish")
+fn zstd_finish(context: Context, data: BitArray) -> Finished
+
+@external(erlang, "zstd", "set_parameter")
+fn zstd_set(context: Context, key: Atom, value: Int) -> Atom

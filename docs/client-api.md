@@ -142,6 +142,11 @@ column is unsupported, local diagnosis fails rather than producing incomplete
 totals. Cleanup requires the local ownership lock and rechecks approved
 candidates before deleting files.
 
+`GET /storage/compression` says whether the transcripts saved before the daemon
+compressed new ones are compressed. While `status` is `undecided`, a client may
+ask a person and send the answer with `PUT`. The daemon never compresses them on
+its own.
+
 ## Related guides
 
 - [Change the HTTP API](contributing-api.md) sets contribution rules and

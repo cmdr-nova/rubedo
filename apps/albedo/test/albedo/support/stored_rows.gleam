@@ -1,8 +1,10 @@
 //// How the transcript table holds its rows, for tests of what writes them.
 
+import albedo/records/storage/transcript/compression
 import albedo/support/store_fixture
 import albedo_sdk/store
 import albedo_sdk/transcript_codec
+import albedo_sqlite
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/list
@@ -37,4 +39,19 @@ pub fn compressed(ledger: store.Store) -> List(Int) {
       }
     }
   })
+}
+
+/// Compresses what `ledger` already holds, as a home from before compression
+/// does once a person asks, and returns when it is done.
+pub fn compress_old(ledger: store.Store) -> Nil {
+  let assert Ok(_) =
+    store.writing(ledger, albedo_sqlite.exec(
+      "DROP TABLE IF EXISTS history_compression;
+       DROP TABLE IF EXISTS history_compression_passes;
+       DELETE FROM migrations WHERE name IN ('transcript_sharing','cell_packing')",
+      on: _,
+    ))
+  let assert Ok(_) = compression.prepare(ledger)
+  let assert Ok(_) = compression.choose(ledger, compression.Compress)
+  compression.work(ledger, "")
 }

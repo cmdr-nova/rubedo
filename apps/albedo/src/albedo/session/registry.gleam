@@ -41,6 +41,7 @@ import albedo/records/storage/sessions/family
 import albedo/records/storage/sessions/session_configuration
 import albedo/records/storage/sessions/session_lookup
 import albedo/records/storage/sessions/state_expiry
+import albedo/records/storage/transcript/compression
 import albedo/records/storage/transcript/transcript_text
 import albedo/records/transfer/moves
 import albedo/records/transfer/transfers
@@ -948,12 +949,12 @@ fn migrate_session_data(
       )
     }),
   )
-  use packed <- result.try(
+  use _ <- result.try(
     migration.apply(
       runtime.ledger(host),
       cell_packing.name,
       migration.Breaking,
-      fn() { cell_packing.run(runtime.ledger(host)) },
+      fn() { cell_packing.install(runtime.ledger(host)) },
     ),
   )
   use upgraded <- result.try(
@@ -964,7 +965,7 @@ fn migrate_session_data(
   Ok(
     list.flatten([
       core,
-      [#(cell_images.name, cells), #(cell_packing.name, packed)],
+      [#(cell_images.name, cells)],
       upgraded,
     ]),
   )
@@ -1094,6 +1095,15 @@ fn open_registry(
   let _registered =
     store.stop_before_close(ledger, fn() {
       albedo_process.unlink_and_kill(gatherer)
+    })
+  // Old history, once a person asks for it to be compressed.
+  let compressor =
+    process.spawn_unlinked(fn() {
+      compression.work(ledger, config.home <> "/albedo.sqlite")
+    })
+  let _registered =
+    store.stop_before_close(ledger, fn() {
+      albedo_process.unlink_and_kill(compressor)
     })
   // No wrapped job survives a restart; December's starts again here.
   let _wrapped =

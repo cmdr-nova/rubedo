@@ -1,16 +1,19 @@
-//// The upgrade that compresses saved transcript rows. A defect here changes
-//// what a row says or how large readers think it is, hides an image row from
-//// the scans that look for its tag, sends every row back to the text index,
-//// reports rewrites that never happened, or loses its place when a start is
-//// interrupted.
+//// Compressing saved transcript rows. A defect here rewrites rows nobody
+//// asked it to, changes what a row says or how large readers think it is,
+//// hides an image row from the scans that look for its tag, sends every row
+//// back to the text index, reports rewrites that never happened, or loses its
+//// place when it is interrupted.
 
 import albedo/generated/sql/records/storage/transcript/trace_rows_sql
+import albedo/generated/sql/records/storage/transcript/transcript_payloads_sql
 import albedo/records/history/conversation
-import albedo/records/storage/transcript/transcript_payloads
+import albedo/records/storage/transcript/compression
 import albedo/records/storage/transcript/transcript_text
 import albedo/runtime
 import albedo/support/store_fixture
+import albedo/support/stored_rows
 import albedo_model as types
+import albedo_property/poll
 import albedo_sdk/search
 import albedo_sdk/session_info
 import albedo_sdk/storage
@@ -18,8 +21,11 @@ import albedo_sdk/store
 import albedo_sdk/transcript_codec
 import gleam/bit_array
 import gleam/dynamic/decode
+import gleam/erlang/process
+import gleam/json
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
+import gleam/result
 import gleam/string
 import sqlight
 
@@ -43,7 +49,7 @@ pub fn saved_rows_shrink_and_read_the_same_test() -> Nil {
   let before = observed(ledger)
   let raw_lengths = list.map(rows, bit_array.byte_size)
 
-  assert transcript_payloads.run(ledger) == Ok(3)
+  stored_rows.compress_old(ledger)
   assert saved(ledger)
     |> list.map(fn(row) { row.1 != None })
     == [False, True, True, False, False, True]
@@ -59,41 +65,156 @@ pub fn saved_rows_shrink_and_read_the_same_test() -> Nil {
     ))
   assert list.map(sizes, fn(row) { row.bytes }) == raw_lengths
   assert observed(ledger) == before
-  assert transcript_payloads.run(ledger) == Ok(0)
+  let assert Ok(compression.Compressed(saved)) = compression.state(ledger)
+  assert saved > 0
   runtime.stop(host)
 }
 
-pub fn an_interrupted_run_keeps_its_pages_and_triggers_test() -> Nil {
+pub fn a_failed_run_keeps_its_pages_and_goes_on_when_asked_test() -> Nil {
   let #(host, ledger) = fixture()
   let row = transcript_codec.pack(types.User(string.repeat("again ", 200)))
-  insert(ledger, row)
-  let assert Ok(Nil) =
-    store_fixture.write(
-      ledger,
-      "WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i+1 FROM n WHERE i<600)
-       INSERT INTO transcript(seq,session,payload,row_class)
-       SELECT i,session,payload,row_class FROM n JOIN transcript ON seq=1",
-      [],
-    )
+  copy_to(ledger, row, 1100)
   transcript_text.drain(ledger, fn() { True })
   let before = observed(ledger)
   let assert Ok(Nil) =
     store_fixture.write(
       ledger,
-      "CREATE TRIGGER stop BEFORE UPDATE OF raw_bytes ON transcript WHEN OLD.seq=600 BEGIN SELECT RAISE(ABORT,'stopped'); END",
+      "CREATE TRIGGER stop BEFORE UPDATE OF raw_bytes ON transcript WHEN OLD.seq=1000 BEGIN SELECT RAISE(ABORT,'stopped'); END",
       [],
     )
-  assert transcript_payloads.run(ledger) == Error("stopped")
+  let assert Ok(Nil) = compression.prepare(ledger)
+  let assert Ok(_) = compression.choose(ledger, compression.Compress)
+  let worker = process.spawn_unlinked(fn() { compression.work(ledger, "") })
+  let done = process.monitor(worker)
+  let assert compression.Failed(_, percent, "stopped") =
+    awaited(ledger, fn(state) {
+      case state {
+        compression.Failed(..) -> True
+        _ -> False
+      }
+    })
+  assert percent > 0
   let compressed = fn() { list.count(saved(ledger), fn(row) { row.1 != None }) }
-  let kept = compressed()
-  assert kept > 0 && kept < 600
+  assert compressed() == 512
 
   let assert Ok(Nil) = store_fixture.write(ledger, "DROP TRIGGER stop", [])
   assert observed(ledger) == before
-  assert transcript_payloads.run(ledger) == Ok(600 - kept)
-  assert compressed() == 600
+  let assert Ok(compression.Running(..)) =
+    compression.choose(ledger, compression.Compress)
+  let assert Ok(_) =
+    process.new_selector()
+    |> process.select_specific_monitor(done, fn(down) { down })
+    |> process.selector_receive(within: 20_000)
+  let assert Ok(compression.Compressed(_)) = compression.state(ledger)
+  assert compressed() == 1100
   assert observed(ledger) == before
   runtime.stop(host)
+}
+
+/// Startup only notes that there are old rows. They stay byte for byte until
+/// someone asks, while rows written meanwhile are compressed.
+pub fn old_rows_are_left_alone_until_someone_asks_test() -> Nil {
+  let #(host, ledger) = fixture()
+  let prose = string.repeat("The kettle clicked TWICE, then stopped. ", 60)
+  let old = transcript_codec.pack(types.User(prose))
+  // Enough of them to be worth a question.
+  let count = compression.worth_asking_bytes / bit_array.byte_size(old) + 1
+  copy_to(ledger, old, count)
+  assert compression.state(ledger) |> result.is_error
+
+  let assert Ok(Nil) = compression.prepare(ledger)
+  assert compression.state(ledger) == Ok(compression.Settled)
+  let worker = process.spawn_unlinked(fn() { compression.work(ledger, "") })
+  let asked = awaited(ledger, fn(state) { state != compression.Settled })
+  assert asked == compression.Undecided(count * bit_array.byte_size(old))
+
+  let untouched = fn() {
+    list.all(list.take(saved(ledger), count), fn(row) { row == #(old, None) })
+  }
+  assert untouched()
+  let assert Ok(compression.Kept(_)) =
+    compression.choose(ledger, compression.Keep)
+  let assert Ok(_) =
+    conversation.commit(ledger, session, [types.User(prose)], session_info.Idle)
+  assert untouched()
+  let assert Ok(#(_, Some(_))) = list.last(saved(ledger))
+  // A restart neither asks again nor forgets the answer.
+  let assert Ok(Nil) = compression.prepare(ledger)
+  let assert Ok(compression.Kept(_)) = compression.state(ledger)
+  process.kill(worker)
+  runtime.stop(host)
+}
+
+pub fn a_home_with_little_to_gain_is_not_asked_about_test() -> Nil {
+  let #(host, ledger) = fixture()
+  let row = transcript_codec.pack(types.User(string.repeat("again ", 200)))
+  copy_to(ledger, row, 10)
+  let assert Ok(Nil) = compression.prepare(ledger)
+  let worker = process.spawn_unlinked(fn() { compression.work(ledger, "") })
+  let state = awaited(ledger, fn(state) { state != compression.Settled })
+  assert state == compression.Kept(10 * bit_array.byte_size(row))
+  process.kill(worker)
+  runtime.stop(host)
+}
+
+/// A session can rewrite a row between the worker's read and its write.
+pub fn a_row_changed_since_it_was_read_is_not_overwritten_test() -> Nil {
+  let #(host, ledger) = fixture()
+  let row = fn(word) {
+    transcript_codec.pack(types.User(string.repeat(word, 200)))
+  }
+  insert(ledger, row("later "))
+  let packed = transcript_codec.store(row("early "))
+  let assert Ok(Nil) =
+    store.writing(ledger, transcript_payloads_sql.repack_rows(
+      db: _,
+      packed: packed.payload,
+      read: row("early "),
+      rows: json.to_string(
+        json.preprocessed_array([
+          json.array(
+            [
+              1,
+              bit_array.byte_size(row("early ")),
+              1,
+              bit_array.byte_size(packed.payload),
+              1,
+              bit_array.byte_size(row("early ")),
+            ],
+            json.int,
+          ),
+        ]),
+      ),
+    ))
+  assert saved(ledger) == [#(row("later "), None)]
+  runtime.stop(host)
+}
+
+fn awaited(
+  ledger: store.Store,
+  reached: fn(compression.State) -> Bool,
+) -> compression.State {
+  let read = fn() {
+    let assert Ok(state) = compression.state(ledger)
+    state
+  }
+  let state = poll.settle(10_000, 5, read, reached)
+  assert reached(state)
+  state
+}
+
+/// `count` rows that all hold `row`.
+fn copy_to(ledger: store.Store, row: BitArray, count: Int) -> Nil {
+  insert(ledger, row)
+  let assert Ok(Nil) =
+    store_fixture.write(
+      ledger,
+      "WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i+1 FROM n WHERE i<?)
+       INSERT INTO transcript(seq,session,payload,row_class)
+       SELECT i,session,payload,row_class FROM n JOIN transcript ON seq=1",
+      [sqlight.int(count)],
+    )
+  Nil
 }
 
 /// What compression must leave alone: the table's triggers, the rows waiting

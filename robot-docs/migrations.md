@@ -213,11 +213,11 @@ runs these core upgrades in order, each declared with its compatibility (see
 12. transcript text, which creates the
     [text index](agent-sessions.md#messages-and-resources) with every row
     waiting for it
-13. [transcript compression](../apps/albedo/src/albedo/records/storage/transcript/transcript_payloads.gleam),
-    which packs eligible rows and shares identical frames from old forks. Each
-    compression batch suspends the rewrite, text-index and cell detachment
-    triggers and restores them in the same transaction. The logical rows have
-    not changed.
+13. [transcript compression](../apps/albedo/src/albedo/records/storage/transcript/compression.gleam),
+    which installs the triggers new compressed rows rely on and notes whether
+    the home holds rows from before them. It rewrites none of those rows. They
+    stay readable, and a [person chooses](sessions.md#compressing-old-history)
+    whether to compress them
 14. stats-hour, which installs the triggers that keep the
     [hourly activity counts](stats.md) and marks the existing rows as waiting. A
     background drainer counts them after startup in short transactions that
@@ -234,8 +234,9 @@ After the core upgrades, `prepare_storage` runs the kernel's
 [`cell_images`](../apps/albedo/src/albedo/kernel/migrations/cell_images.gleam)
 upgrade and then
 [`cell_packing`](../apps/albedo/src/albedo/kernel/migrations/cell_packing.gleam),
-which packs sources and links [matching outputs](kernel.md#core-modules).
-Installed extensions' data migrations follow. `session_titles`, `effort_names`,
+which installs the triggers that keep [linked outputs](kernel.md#core-modules)
+whole. Older cells wait for the same choice as older transcript rows. Installed
+extensions' data migrations follow. `session_titles`, `effort_names`,
 `session_prompt_frames`, `cell_images` and `cell_packing` record their
 completion in the `migrations` table so homes that already ran them skip them on
 later startups. Keep that name if a migration moves again. The
@@ -382,7 +383,9 @@ message. When the check passes, `registry.check_storage` lists the breaking
 migrations this build declares that the home has not recorded. If there are any
 and the home already has a record, `migration.back_up` copies the whole database
 with `VACUUM INTO` to `backups/albedo-before-breaking-<ms>.sqlite` in the home,
-then records those names in the same connection.
+then records those names in the same connection. While it copies, startup prints
+how many megabytes are done every three seconds. The clients show that line, and
+the growing log tells the launcher that a large copy has not stalled.
 
 That backup runs before the runtime opens storage, so the copy predates every
 write those migrations make. Recording the names with the copy ensures the next

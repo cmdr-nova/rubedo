@@ -20,7 +20,7 @@ import gleam/bool
 import gleam/erlang/process
 import gleam/int
 import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import gleam/uri
@@ -53,54 +53,6 @@ pub fn apply(
     Breaking -> store.query(ledger, record(_, name))
   })
   run()
-}
-
-/// Commit one page at a time, starting after row zero. A page returns
-/// its last position (None at the end) and the number of rows it changed.
-pub fn rewrite_pages(
-  ledger: store.Store,
-  label: String,
-  page: fn(sqlight.Connection, Int) -> Result(#(Option(Int), Int), String),
-) -> Result(Int, String) {
-  advance(ledger, label, page, 0, 0, albedo_clock.monotonic_ms())
-}
-
-fn advance(
-  ledger: store.Store,
-  label: String,
-  page: fn(sqlight.Connection, Int) -> Result(#(Option(Int), Int), String),
-  after: Int,
-  changed: Int,
-  logged: Int,
-) -> Result(Int, String) {
-  let next =
-    store.query(ledger, fn(db) {
-      store.transaction(db, fn() { page(db, after) })
-    })
-  case next {
-    Error(reason) -> Error(reason)
-    Ok(#(None, count)) -> Ok(changed + count)
-    Ok(#(Some(last), _)) if last <= after -> Error(label <> " did not advance")
-    Ok(#(Some(last), count)) -> {
-      let changed = changed + count
-      let now = albedo_clock.monotonic_ms()
-      // The launcher treats a minute without a log write as a stalled boot.
-      let logged = case now - logged >= 10_000 {
-        True -> {
-          log.warning(
-            "startup: "
-            <> label
-            <> ": "
-            <> int.to_string(changed)
-            <> " rows rewritten",
-          )
-          now
-        }
-        False -> logged
-      }
-      advance(ledger, label, page, last, changed, logged)
-    }
-  }
 }
 
 /// Records that this home ran breaking migration `name`, creating the record
@@ -191,7 +143,8 @@ pub fn back_up(
   let partial = backup <> partial_suffix
   albedo_file.ensure_parent(backup)
   use _ <- result.try(private(albedo_file.dirname(backup), 0o700))
-  let copied =
+  let copied = {
+    use <- reporting_copy(database, partial)
     alone(backup_timeout_ms, fn() {
       use db <- result.try(open(database, "?mode=rw"))
       let done = {
@@ -207,6 +160,7 @@ pub fn back_up(
       let _closed = albedo_sqlite.close(db)
       done
     })
+  }
   case copied {
     Ok(Nil) -> Ok(Nil)
     Error(reason) -> {
@@ -214,6 +168,50 @@ pub fn back_up(
       Error(reason)
     }
   }
+}
+
+/// How often a copy says how far it got. The launcher shows the last
+/// `startup:` line, and gives up on a boot that logs nothing for a minute.
+const copy_report_ms = 3000
+
+/// Runs `copy`, printing how much of `database` has reached `partial` when it
+/// starts and at each `copy_report_ms` until it returns.
+fn reporting_copy(
+  database: String,
+  partial: String,
+  copy: fn() -> Result(a, String),
+) -> Result(a, String) {
+  let total = file_size(database) + file_size(database <> "-wal")
+  let reporter = process.spawn(fn() { report_copy(partial, total) })
+  let copied = copy()
+  albedo_process.unlink_and_kill(reporter)
+  copied
+}
+
+fn report_copy(partial: String, total: Int) -> Nil {
+  log.warning(copy_progress(file_size(partial), total))
+  albedo_clock.sleep(copy_report_ms)
+  report_copy(partial, total)
+}
+
+/// The line that says `done` of about `total` bytes are copied. The copy
+/// leaves out unused space, so it can finish short of the total.
+fn copy_progress(done: Int, total: Int) -> String {
+  "startup: backing up your sessions before an upgrade, "
+  <> megabytes(int.min(done, total))
+  <> " of "
+  <> megabytes(total)
+  <> " MB"
+}
+
+fn megabytes(bytes: Int) -> String {
+  int.to_string({ bytes + 999_999 } / 1_000_000)
+}
+
+fn file_size(path: String) -> Int {
+  file_info.read(path)
+  |> result.map(fn(info) { info.size })
+  |> result.unwrap(0)
 }
 
 /// The suffix of a copy `back_up` has not finished.

@@ -112,13 +112,39 @@ fn dictionary() -> compressed.Dictionary {
 /// payloads for their tags, so a row that holds a tag stays uncompressed, and
 /// so does a row whose frame would hold one by chance.
 pub fn store(row: BitArray) -> Stored {
-  let plain = Stored(row, None)
-  use <- bool.guard(when: image_codec.tagged(row), return: plain)
-  case compressed.compress_transcript(dictionary(), row) {
-    None -> plain
+  let tagged = image_codec.tagger()
+  use <- bool.guard(when: tagged(row), return: Stored(row, None))
+  stored(row, compressed.compress_transcript(dictionary(), row), tagged)
+}
+
+/// `store` for every one of `rows`, in order, at a fraction of the cost of
+/// a call each.
+pub fn store_all(rows: List(BitArray)) -> List(Stored) {
+  let tagged = image_codec.tagger()
+  let packable =
+    list.map(rows, fn(row) {
+      case tagged(row) {
+        True -> <<>>
+        False -> row
+      }
+    })
+  use row, frame <- list.map2(
+    rows,
+    compressed.compress_transcripts(dictionary(), packable),
+  )
+  stored(row, frame, tagged)
+}
+
+fn stored(
+  row: BitArray,
+  frame: Option(BitArray),
+  tagged: fn(BitArray) -> Bool,
+) -> Stored {
+  case frame {
+    None -> Stored(row, None)
     Some(frame) ->
-      case image_codec.tagged(frame) {
-        True -> plain
+      case tagged(frame) {
+        True -> Stored(row, None)
         False -> Stored(frame, Some(bit_array.byte_size(row)))
       }
   }

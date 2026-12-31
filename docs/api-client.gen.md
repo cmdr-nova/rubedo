@@ -942,6 +942,18 @@ Recovery: `safe-read`.
 
 Recovery: `safe-read`.
 
+## getHistoryCompression
+
+`GET /storage/compression`
+
+Recovery: `safe-read`.
+
+## chooseHistoryCompression
+
+`PUT /storage/compression`
+
+Recovery: `repeat-identical-intent`.
+
 ## attachTerminal
 
 `GET /terminals/{terminal_id}`

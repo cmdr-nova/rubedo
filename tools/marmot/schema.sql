@@ -246,6 +246,19 @@ CREATE TABLE family_remote (
  host TEXT NOT NULL,
  PRIMARY KEY(session,member)
 ) WITHOUT ROWID;
+CREATE TABLE history_compression(
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  choice TEXT NOT NULL CHECK(choice IN ('undecided','keep','compress','done')),
+  bytes INTEGER,
+  saved INTEGER NOT NULL DEFAULT 0,
+  error TEXT
+);
+CREATE TABLE history_compression_passes(
+  name TEXT PRIMARY KEY,
+  position INTEGER NOT NULL DEFAULT 0,
+  through INTEGER NOT NULL DEFAULT 0,
+  finished INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE honcho_bindings (
   session TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
   grant_token TEXT NOT NULL, endpoint TEXT NOT NULL, workspace TEXT NOT NULL,

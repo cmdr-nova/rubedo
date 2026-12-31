@@ -5,12 +5,12 @@ import albedo/kernel/migrations/cell_packing
 import albedo/kernel/protocol/cell_status
 import albedo/records/history/conversation
 import albedo/records/history/history
-import albedo/records/storage/transcript/transcript_payloads
 import albedo/records/storage/transcript/transcript_text
 import albedo/records/transfer/transfer_pair
 import albedo/runtime
 import albedo/session/session_fixture
 import albedo/support/store_fixture as fixture
+import albedo/support/stored_rows
 import albedo_model as types
 import albedo_protect
 import albedo_sdk/session_info
@@ -53,7 +53,7 @@ pub fn a_rewrite_or_rewind_keeps_the_journals_original_output_test() -> Nil {
   session_fixture.create(host, "s", "/tmp")
   let db = runtime.ledger(host)
   let scope = storage.host(db)
-  let assert Ok(_) = cell_packing.run(db)
+  let assert Ok(_) = cell_packing.install(db)
   let source = string.repeat("print(1)\n", 200)
   let output = string.repeat("quoted \"output\"\n", 500)
   let assert Ok(id) = journal.begin(scope, "s", source)
@@ -108,8 +108,9 @@ pub fn old_cells_share_only_matching_output_and_detach_on_delete_test() -> Nil {
       "INSERT INTO cells(id,session,source,status,payload) VALUES('s/call','s',?,'finished',?)",
       [sqlight.text(source), sqlight.blob(cell_codec.pack(Ok(saved)))],
     )
-  let assert Ok(_) = cell_packing.run(db)
-  assert cell_packing.run(db) == Ok(0)
+  let assert Ok(_) = transcript_text.install(db)
+  let assert Ok(_) = cell_packing.install(db)
+  stored_rows.compress_old(db)
   let assert Ok([1]) =
     fixture.read(
       db,
@@ -171,9 +172,9 @@ pub fn compression_then_a_move_keeps_the_link_to_the_same_result_test() -> Nil {
       [],
       Some(#("moved", "work()")),
     )
-  let assert Ok(_) = cell_packing.run(source.ledger)
-  let assert Ok(_) = cell_packing.run(target.ledger)
-  assert transcript_payloads.run(source.ledger) == Ok(1)
+  let assert Ok(_) = cell_packing.install(source.ledger)
+  let assert Ok(_) = cell_packing.install(target.ledger)
+  stored_rows.compress_old(source.ledger)
   let assert Ok(_) = history.fork(source.ledger, [], "moved", "copy", 2)
   let assert Ok([1]) =
     fixture.read(

@@ -112,6 +112,50 @@ pub fn inline_outcome(
   )
 }
 
+/// Generated from src/albedo/kernel/cell_storage/sql/inline_outcomes.sql
+pub type InlineOutcomesRow {
+  InlineOutcomesRow(position: Int, payload: BitArray)
+}
+
+/// Generated from src/albedo/kernel/cell_storage/sql/inline_outcomes.sql
+pub fn inline_outcomes(
+  db db: sqlight.Connection,
+  wanted wanted: String,
+) -> Result(List(InlineOutcomesRow), String) {
+  albedo_sqlite.rows(
+    "SELECT w.key AS position, c.payload AS payload FROM json_each(@wanted) w JOIN cells c ON c.id=json_extract(w.value,'$[0]') WHERE c.session=json_extract(w.value,'$[1]') AND c.payload IS NOT NULL AND c.output_hash IS NULL ORDER BY w.key",
+    on: db,
+    with: [sqlight.text(wanted)],
+    expecting: {
+      use position <- decode.field(0, decode.int)
+      use payload <- decode.field(1, decode.bit_array)
+      decode.success(InlineOutcomesRow(position:, payload:))
+    },
+  )
+}
+
+/// Generated from src/albedo/kernel/cell_storage/sql/link_outputs.sql
+pub fn link_outputs(
+  db db: sqlight.Connection,
+  packed packed: BitArray,
+  hashes hashes: BitArray,
+  links links: String,
+  read read: BitArray,
+  bodies bodies: BitArray,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "UPDATE cells SET payload=substr(@packed,l.new_at,l.new_size), output_seq=l.seq, output_hash=substr(@hashes,l.hash_at,l.hash_size) FROM ( SELECT json_extract(value,'$[0]') AS id, json_extract(value,'$[1]') AS session, json_extract(value,'$[2]') AS seq, json_extract(value,'$[3]') AS new_at, json_extract(value,'$[4]') AS new_size, json_extract(value,'$[5]') AS hash_at, json_extract(value,'$[6]') AS hash_size, json_extract(value,'$[7]') AS old_at, json_extract(value,'$[8]') AS old_size, json_extract(value,'$[9]') AS body_at, json_extract(value,'$[10]') AS body_size FROM json_each(@links) ) AS l WHERE cells.id=l.id AND cells.session=l.session AND cells.output_hash IS NULL AND cells.payload=substr(@read,l.old_at,l.old_size) AND (SELECT t.body FROM transcript_contents t WHERE t.seq=l.seq) =substr(@bodies,l.body_at,l.body_size)",
+    on: db,
+    with: [
+      sqlight.blob(packed),
+      sqlight.blob(hashes),
+      sqlight.text(links),
+      sqlight.blob(read),
+      sqlight.blob(bodies),
+    ],
+  )
+}
+
 /// Generated from src/albedo/kernel/cell_storage/sql/packed_bytes_by_session.sql
 pub fn packed_bytes_by_session(
   db db: sqlight.Connection,

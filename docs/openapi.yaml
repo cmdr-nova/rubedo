@@ -3089,6 +3089,93 @@ paths:
         - $ref: '#/components/parameters/Limit'
       x-albedo-audience: client
       x-albedo-recovery: safe-read
+  /storage/compression:
+    get:
+      operationId: getHistoryCompression
+      summary: Read whether old saved history is compressed
+      tags:
+        - storage
+      description:
+        "Rows are compressed as they are saved. The ones a home saved before
+        that stay readable as they are, and only a person's choice rewrites
+        them. A client asks while `status` is `undecided`, and polls while it is
+        `running`. Requires capability `history_compression: 1`."
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistoryCompression'
+              examples:
+                HistoryCompression:
+                  value:
+                    status: running
+                    old_bytes: 4300000000
+                    percent: 42
+                    saved_bytes: 0
+                    failure: null
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-albedo-audience: client
+      x-albedo-recovery: safe-read
+    put:
+      operationId: chooseHistoryCompression
+      summary: Choose whether to compress old saved history
+      tags:
+        - storage
+      description:
+        'Idempotent. `compress` starts a background run over every row saved so
+        far, continues one that was stopped and retries one that failed. A
+        restart carries on where it was. `keep` leaves the rows as they are, and
+        stops a run after its current page. Either choice can be made again
+        later, and neither changes a home that is `finished` or has nothing old
+        to compress. Requires capability `history_compression: 1`.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HistoryCompressionChoice'
+            examples:
+              HistoryCompressionChoice:
+                value:
+                  choice: compress
+      responses:
+        '200':
+          description: The state after the choice.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistoryCompression'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-albedo-audience: client
+      x-albedo-recovery: repeat-identical-intent
   /sessions:
     get:
       operationId: listSessions
@@ -17428,6 +17515,44 @@ components:
           failure,
           progress,
         ]
+      additionalProperties: false
+    HistoryCompression:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [none, undecided, kept, running, failed, finished]
+          description:
+            '`none` when nothing old is left to compress or it is not measured
+            yet, `undecided` until a person chooses, and `finished` once a run
+            has compressed it.'
+        old_bytes:
+          description:
+            What the old rows took when they were measured; 0 for `none` and
+            `finished`.
+          $ref: '#/components/schemas/Counter'
+        percent:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: How far a run has got.
+        saved_bytes:
+          description: What a `finished` run took out of the rows; 0 before.
+          $ref: '#/components/schemas/Counter'
+        failure:
+          description: Why a `failed` run stopped; null otherwise.
+          anyOf:
+            - $ref: '#/components/schemas/SafeReason'
+            - type: 'null'
+      required: [status, old_bytes, percent, saved_bytes, failure]
+      additionalProperties: false
+    HistoryCompressionChoice:
+      type: object
+      properties:
+        choice:
+          type: string
+          enum: [compress, keep]
+      required: [choice]
       additionalProperties: false
     StorageSession:
       type: object

@@ -268,10 +268,9 @@ row.
   `inline_data`. Other content scans must also check compressed candidates after
   decoding, as the search window does.
 
-The [codec](../packages/albedo_bytes/src/albedo_bytes/packed.gleam) tries the
-fixed dictionary on rows from 64 bytes through 128 KiB, and ordinary level 1
-zstd from 512 bytes through 64 MiB. The smallest candidate must save at least 16
-bytes.
+The [codec](../packages/albedo_bytes/src/albedo_bytes/packed.gleam) packs rows
+from 64 bytes through 128 KiB with the fixed dictionary, and larger ones through
+64 MiB with ordinary level 1 zstd. A frame must save at least 16 bytes.
 [Forks and rewinds](../apps/albedo/src/albedo/records/history/history.gleam)
 share compressed bodies of at least 128 stored bytes across the copied prefix.
 If a previous version still occupies the source sequence's pool slot, the new
@@ -280,12 +279,44 @@ bytes stay inline. A
 resolved bytes and a null pool id. A receiver without the new column refuses the
 transfer before importing it.
 
-The
-[upgrade](../apps/albedo/src/albedo/records/storage/transcript/transcript_payloads.gleam)
-revisits old frames as well as plain rows. It shares byte-identical frames with
-the same timestamp and decoded size. It commits pages of at most 512 rows and
-about 4 MiB, always taking at least one available row. Freed pages stay in the
-database file until `albedo storage prune --vacuum`.
+### Compressing old history
+
+Rows and cells saved before they were compressed stay as they are until a person
+chooses.
+[`compression`](../apps/albedo/src/albedo/records/storage/transcript/compression.gleam)
+keeps the choice and does the work:
+
+- **The question.** After startup the worker measures the old rows once. A home
+  with less than 16 MiB of them keeps them without a question. Otherwise the
+  state is `undecided`, and the terminal and web clients ask. Closing the
+  question means later: the next start asks again.
+- **No.** The rows stay uncompressed and every reader takes them. New rows are
+  compressed as usual. `albedo storage compress` can still say yes later, and
+  `albedo storage compress --keep` says no or stops a run.
+- **Yes.** The worker compresses every row saved so far beside the running
+  sessions, at low priority, and clients show how far it is. It saves its
+  position with each page, so a restart carries on. A run that fails keeps its
+  reason, and choosing again or a restart retries it.
+
+A run has four passes: compress transcript rows, share byte-identical frames
+that have the same timestamp and decoded size, compress cell sources, and link
+cell outputs to the rows that hold them. A page is at most 512 rows and about 4
+MiB, read and packed before the transaction that saves it, while the next page
+is prepared. The save skips a row that changed since it was read. It suspends
+the rewrite, text-index and cell detachment triggers and restores them in the
+same transaction, because the logical rows have not changed. The worker pauses
+for two seconds after each 512 MiB of write-ahead log so SQLite can start the
+log over. The database file keeps its size until
+`albedo storage prune --vacuum`.
+
+[Expiry](#encrypted-replay-expiry) is separate. It rewrites the rows it removes
+expired reasoning from whatever the choice was.
+
+`GET` and `PUT /storage/compression` read and set the choice under the
+`history_compression` capability. The terminal's question is in
+[`compression.go`](../cli/internal/tui/chat/localprompt/compression.go), one for
+all chats of a workspace. The page's is in
+[`old-transcripts.svelte.ts`](../web/src/lib/usage/old-transcripts.svelte.ts).
 
 ### Encrypted replay expiry
 

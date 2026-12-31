@@ -10,6 +10,7 @@ import albedo/platform/accounts/quota
 import albedo/platform/refusal
 import albedo/records/storage/accounting/storage_report
 import albedo/records/storage/sessions/session_lookup
+import albedo/records/storage/transcript/compression
 import albedo/records/usage/stats
 import albedo/records/usage/usage_hours
 import albedo/records/usage/wrapped
@@ -1272,6 +1273,102 @@ pub fn page_after(
       })
   }
   #(list.take(rest, limit), list.length(rest) > limit)
+}
+
+/// Whether old saved history is compressed. The states come from
+/// `compression.State`.
+pub fn history_compression(
+  registry: Subject(Message),
+) -> response.Response(mist.ResponseData) {
+  http_api.answer({
+    use host <- result.try(
+      registry.host(registry) |> result.map_error(refusal.failure),
+    )
+    use state <- result.map(
+      compression.state(runtime.ledger(host))
+      |> result.map_error(refusal.unavailable),
+    )
+    compression_reply(state)
+  })
+}
+
+pub fn choose_history_compression(
+  registry: Subject(Message),
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  http_api.answer({
+    use body <- result.try(sdk_http_api.schema_body(
+      req,
+      wire_storage.history_compression_choice_decoder(),
+    ))
+    use host <- result.try(
+      registry.host(registry) |> result.map_error(refusal.failure),
+    )
+    let choice = case body.choice {
+      wire_storage.HistoryCompressionChoiceChoiceCompress ->
+        compression.Compress
+      wire_storage.HistoryCompressionChoiceChoiceKeep -> compression.Keep
+    }
+    use state <- result.map(
+      compression.choose(runtime.ledger(host), choice)
+      |> result.map_error(refusal.unavailable),
+    )
+    compression_reply(state)
+  })
+}
+
+fn compression_reply(
+  state: compression.State,
+) -> response.Response(mist.ResponseData) {
+  let idle =
+    wire_storage.HistoryCompression(
+      status: wire_storage.HistoryCompressionStatusNone,
+      old_bytes: 0,
+      percent: 0,
+      saved_bytes: 0,
+      failure: None,
+    )
+  let shown = case state {
+    compression.Settled -> idle
+    compression.Undecided(bytes) ->
+      wire_storage.HistoryCompression(
+        ..idle,
+        status: wire_storage.HistoryCompressionStatusUndecided,
+        old_bytes: bytes,
+      )
+    compression.Kept(bytes) ->
+      wire_storage.HistoryCompression(
+        ..idle,
+        status: wire_storage.HistoryCompressionStatusKept,
+        old_bytes: bytes,
+      )
+    compression.Running(bytes, percent) ->
+      wire_storage.HistoryCompression(
+        ..idle,
+        status: wire_storage.HistoryCompressionStatusRunning,
+        old_bytes: bytes,
+        percent:,
+      )
+    compression.Failed(bytes, percent, reason) ->
+      wire_storage.HistoryCompression(
+        ..idle,
+        status: wire_storage.HistoryCompressionStatusFailed,
+        old_bytes: bytes,
+        percent:,
+        failure: Some(common.SafeReason(
+          "compression_failed",
+          sdk_http_api.scalar_prefix(reason, 4096),
+        )),
+      )
+    compression.Compressed(saved) ->
+      wire_storage.HistoryCompression(
+        ..idle,
+        status: wire_storage.HistoryCompressionStatusFinished,
+        percent: 100,
+        saved_bytes: saved,
+      )
+  }
+  sdk_http_api.reply(200, wire_storage.encode_history_compression(shown))
 }
 
 pub fn storage(
