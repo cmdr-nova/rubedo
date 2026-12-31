@@ -278,7 +278,8 @@ def existing_helper(
     root = shlex.quote(f"{home}/{STAGED_DIR}") if home else f'"$HOME/{STAGED_DIR}"'
     check = shlex.quote(
         "import os, runpy, sys; "
-        f"assert sys.version_info >= {python_floor()}; "
+        f"assert sys.version_info >= {python_floor()} "
+        "and sys.version_info.releaselevel == 'final'; "
         "sys.path.insert(0, os.path.dirname(sys.argv[1])); "
         "runpy.run_path(sys.argv[1]); print('ready')"
     )
@@ -545,11 +546,12 @@ def python_floor() -> tuple[int, int]:
 
 
 def supports_python(version: str, floor: tuple[int, int]) -> bool:
+    """Whether version is a final Python release at or above floor."""
     parts = version.split(".")
     return (
-        len(parts) == 2
+        len(parts) in (2, 3)
         and all(p.isascii() and p.isdigit() for p in parts)
-        and tuple(map(int, parts)) >= floor
+        and tuple(map(int, parts[:2])) >= floor
     )
 
 
@@ -572,7 +574,7 @@ def _discover_python_script(candidate: str | None, floor: tuple[int, int]) -> st
     if candidate is not None:
         return sh(
             t"_v=$({candidate} -c 'import sys; "
-            t'print("%d.%d" % sys.version_info[:2])\') || _v=none; '
+            t"print(sys.version.split()[0])') || _v=none; "
             t'printf "%s\\n%s\\n" "$_v" {candidate}'
         )
     major, minor = floor
@@ -583,13 +585,15 @@ def _discover_python_script(candidate: str | None, floor: tuple[int, int]) -> st
         "albedo_py_ver=none; albedo_py_cmd=python3; albedo_py_ok=0; "
         "albedo_check_py() { "
         '  _v=$("$1" -c \'import sys; '
-        'print("%d.%d" % sys.version_info[:2])\' 2>/dev/null) || return 1; '
+        "print(sys.version.split()[0])' 2>/dev/null) || return 1; "
         '  case "$_v" in [0-9]*.[0-9]*) ;; *) return 1;; esac; '
-        "  _maj=${_v%%.*}; _min=${_v#*.}; "
+        "  _maj=${_v%%.*}; _rest=${_v#*.}; _min=${_rest%%.*}; "
+        '  case "$_maj$_min" in ""|*[!0-9]*) return 1;; esac; '
         '  if [ "$albedo_py_ver" = none ]; then '
         "albedo_py_ver=$_v; albedo_py_cmd=$1; fi; "
-        f'  if [ "$_maj" -gt {major} ] || '
-        f'{{ [ "$_maj" -eq {major} ] && [ "$_min" -ge {minor} ]; }}; then '
+        f'  if {{ [ "$_maj" -gt {major} ] || '
+        f'{{ [ "$_maj" -eq {major} ] && [ "$_min" -ge {minor} ]; }}; }} '
+        '&& case "$_v" in *[!0-9.]*) false;; *) true;; esac; then '
         "    albedo_py_ver=$_v; albedo_py_cmd=$1; albedo_py_ok=1; return 0; "
         "  fi; "
         "  return 1; "
@@ -630,7 +634,7 @@ def _validate_probe_python(
         if python == "none":
             detail = _stderr(done) or "no Python version returned"
         else:
-            detail = f"found Python {python}; need Python {fallback} or newer"
+            detail = f"found Python {python}; need final Python {fallback} or newer"
         return _ended(
             answer, "unsupported", f"requested remote Python {candidate!r}: {detail}"
         )
@@ -678,7 +682,8 @@ def _managed_python_cmd(
     py_ok = (
         '"$cand" -c "import sys; '
         "raise SystemExit("
-        f'0 if sys.version_info >= ({floor[0]}, {floor[1]}) else 1)" '
+        f"0 if sys.version_info >= ({floor[0]}, {floor[1]}) "
+        "and sys.version_info.releaselevel == 'final' else 1)\" "
         "2>/dev/null"
     )
     builds = (

@@ -797,9 +797,9 @@ For a recorded remote kernel, [the SSH helper](../python/albedo_ssh.py) reads
 the bundle and interpreter that
 [the starting bridge](../python/albedo_bridge.py) saved in the run directory.
 For older records without those paths, it looks for an already uploaded helper
-and an existing prepared interpreter or the host's Python 3.15 or newer. Remote
-turn admission lets the recorded kernel reconnect even if a probe cannot prepare
-a new environment. On Linux hosts the SSH helper also stages a static
+and an existing prepared interpreter or the host's final Python 3.15 or newer.
+Remote turn admission lets the recorded kernel reconnect even if a probe cannot
+prepare a new environment. On Linux hosts the SSH helper also stages a static
 `albedo-render` at `~/.albedo-remote/bin/albedo-render` for the view plugin. It
 hashes the binary in chunks. On a cache miss it sends the file directly or
 compresses it into a temporary file before upload.

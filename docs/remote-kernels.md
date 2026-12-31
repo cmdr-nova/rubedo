@@ -45,11 +45,12 @@ On Linux hosts Albedo also stages a static `albedo-render` at
 The upload is compressed with `zstd` or `gzip` when available.
 
 Albedo uses the host's `python3` (checking `PATH`, Nix system and profile paths,
-and existing Nix store `python3` paths on NixOS) if it is Python 3.15 or newer.
-On NixOS hosts without a matching Python, Albedo tries realizing
-`nixpkgs#python3` via `nix` before falling back to `uv` downloading Python 3.15.
-Later visits reuse the prepared environment without looking up a new `uv`
-release.
+and existing Nix store `python3` paths on NixOS) if it is a final Python 3.15 or
+newer. A prerelease such as `3.15.0a7` is skipped because it can lack symbols
+the locked kernel packages need. On NixOS hosts without a matching Python,
+Albedo tries realizing `nixpkgs#python3` via `nix` before falling back to `uv`
+downloading Python 3.15. Later visits reuse the prepared environment without
+looking up a new `uv` release.
 
 When a daemon update changes the kernel code or its dependency lockfile, Albedo
 prepares a separate environment for the replacement kernel. Reconnecting to a

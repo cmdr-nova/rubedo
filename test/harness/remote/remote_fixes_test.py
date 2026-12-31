@@ -408,6 +408,30 @@ def test_non_nixos_old_python_still_uses_uv_fallback(tmp_path: Path) -> None:
     assert (host.home / "installed").exists()
 
 
+def test_prerelease_python_uses_uv_fallback(tmp_path: Path) -> None:
+    host = NixosHost(tmp_path)
+    host.nixos_marker.unlink()
+    host.os_release.write_text("ID=ubuntu\n")
+    pre_py = host.remote_bin / "python3"
+    pre_py.write_text("#!/bin/sh\necho 3.15.0a7\n")
+    pre_py.chmod(0o755)
+
+    result = host.probe()
+    assert result["state"] == "ready", result
+    assert (host.home / "installed").exists()
+
+
+def test_explicit_prerelease_python_is_refused(tmp_path: Path) -> None:
+    host = NixosHost(tmp_path)
+    pre_py = host.remote_bin / "pre-python"
+    pre_py.write_text("#!/bin/sh\necho 3.15.0a7\n")
+    pre_py.chmod(0o755)
+
+    result = host.probe(candidate=str(pre_py))
+    assert result["state"] == "unsupported", result
+    assert "need final Python 3.15 or newer" in str(result["detail"])
+
+
 def test_explicit_missing_candidate_does_not_fall_back_to_nix_store(
     tmp_path: Path,
 ) -> None:

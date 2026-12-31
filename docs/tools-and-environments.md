@@ -25,11 +25,11 @@ Use these options to configure SSH targets and the remote Python environment:
 - If a host needs you to sign in interactively, Albedo gives you the command to
   run.
 - With no `python` setting, Albedo tries the host's `python3` and uses `uv` to
-  install Python 3.15 if needed. An explicit interpreter must be Python 3.15 or
-  newer. Relative paths such as `./.venv/bin/python` resolve in the remote
-  working directory. The kernel can import that environment's packages, while
-  Albedo's locked packages take precedence. If the kernel cannot start, Albedo
-  reports why, and the agent can still run shell commands.
+  install Python 3.15 if needed. An explicit interpreter must be a final Python
+  3.15 or newer. Relative paths such as `./.venv/bin/python` resolve in the
+  remote working directory. The kernel can import that environment's packages,
+  while Albedo's locked packages take precedence. If the kernel cannot start,
+  Albedo reports why, and the agent can still run shell commands.
 - When the project itself lives on another machine, run the whole session's
   kernel there instead. See [Remote kernels](remote-kernels.md).
 
