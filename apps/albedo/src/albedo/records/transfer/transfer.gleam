@@ -133,6 +133,14 @@ pub fn adapter() -> transfer.Adapter {
           "rows waiting for this home's text index; the target's triggers queue the rows it receives",
         ),
         transfer.Excluded(
+          "history_compression",
+          "whether this home's old rows are compressed, as its owner chose",
+        ),
+        transfer.Excluded(
+          "history_compression_passes",
+          "how far this daemon has compressed its own old rows",
+        ),
+        transfer.Excluded(
           "session_preferences_import",
           "a one-time marker of this home's preference import",
         ),
