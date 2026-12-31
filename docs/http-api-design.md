@@ -194,10 +194,12 @@ limit declared on an OpenAPI operation:
 
 HTTP body framing accepts valid fixed-length and chunked requests and enforces
 the route's byte limit while reading. Ambiguous framing, unsupported content
-encoding, and incomplete bodies fail without executing the operation. The daemon
-does not process pipelined requests. If extra bytes arrive behind a request, the
-daemon answers that request with `Connection: close` and discards the trailing
-bytes unread so the client resends them on a new connection.
+encoding, and incomplete bodies fail without executing the operation. A request
+with several lengths, or with a length and `Transfer-Encoding`, returns an empty
+`400` before every other check, the credential included. The daemon does not
+process pipelined requests. If extra bytes arrive behind a request, the daemon
+answers that request with `Connection: close` and discards the trailing bytes
+unread so the client resends them on a new connection.
 
 `zstd` is the daemon's content coding, and only proxy request bodies may also
 use `gzip` (below). The daemon compresses JSON or text responses of at least 1

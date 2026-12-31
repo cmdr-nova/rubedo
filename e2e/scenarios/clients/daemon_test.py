@@ -467,17 +467,16 @@ FRAMING = ("content-length", "transfer-encoding", "expect")
 
 
 # Each way a request can break one rule, grouped in the documented order of
-# the checks: mist refuses the host before the daemon sees the request, and
-# the daemon checks the origin before routing, and the bearer before it
-# touches the body (docs/http-api-design.md).
+# the checks: mist refuses an ambiguous length and then the host before the
+# daemon sees the request, and the daemon checks the origin before routing, and
+# the bearer before it touches the body (docs/http-api-design.md).
 FAULTS = {
+    "length": ["length and chunked", "two lengths"],
     "host": ["no host", "two hosts"],
     "origin": ["foreign origin"],
     "bearer": ["no bearer", "wrong bearer"],
     "body": [
         "content coding",
-        "length and chunked",
-        "two lengths",
         "two codings",
         "other coding",
         "bad length",
@@ -489,6 +488,7 @@ FAULTS = {
     ],
 }
 RULES = list(FAULTS)
+MISFRAMED = FAULTS["length"] + FAULTS["body"]
 # Fields the body faults replace.
 FRAMING = ("content-length", "transfer-encoding", "expect")
 
@@ -511,6 +511,8 @@ def misframed(
         case "two lengths":
             other = draw(st.sampled_from([len(data), 0, len(data) + 2]))
             fields = [(length, str(len(data))), (length, str(other))]
+            if draw(st.booleans()):
+                fields = [(length, f"{len(data)}, {other}")]
             return list(draw(st.permutations(fields))), data, 400
         case "two codings":
             first = draw(st.sampled_from(["chunked", "gzip", "identity"]))
@@ -523,7 +525,7 @@ def misframed(
             )
             return [(coding, other)], data, 400
         case "bad length":
-            bad = draw(st.sampled_from(["+2", "-1", "1x", "2, 2", "0x2", "1 0", ""]))
+            bad = draw(st.sampled_from(["+2", "-1", "1x", "0x2", "1 0", ""]))
             return [(length, bad)], data, 400
         case "length over limit":
             declared = draw(st.integers(target.limit + 1, 10**15))
@@ -572,8 +574,9 @@ def refused(draw: st.DrawFn, site: Site, fault: str) -> Step:
     if "no bearer" not in faults:
         token = "wrong" if "wrong bearer" in faults else site.token
         fields.append(("Authorization", f"Bearer {token}"))
-    if faults[-1] in FAULTS["body"]:
-        broken, data, statuses[faults[-1]] = draw(misframed(faults[-1], target, data))
+    framing = next((f for f in faults if f in MISFRAMED), None)
+    if framing:
+        broken, data, statuses[framing] = draw(misframed(framing, target, data))
         fields = [field for field in fields if field[0].lower() not in FRAMING]
         fields += broken
     if "two hosts" in faults:
