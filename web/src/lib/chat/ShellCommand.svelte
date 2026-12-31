@@ -8,14 +8,17 @@
     stopShellCommand,
     type ShellCommand as CommandRecord,
   } from '../api';
+  import { fullStamp, stamp } from '../ui/format';
   let {
     sessionId,
     command,
+    at,
     onopen,
     openLabel = 'Open command output',
   }: {
     sessionId: string;
     command: CommandRecord;
+    at?: number;
     onopen?: () => void;
     openLabel?: string;
   } = $props();
@@ -26,7 +29,7 @@
   let loading = $state(false);
   let error = $state('');
   let stopping = $state(false);
-  let copied = $state<'command' | 'output' | null>(null);
+  let copied = $state(false);
   let root = $state<HTMLElement>();
   let asleep = $state(false);
   let pre = $state<HTMLPreElement>();
@@ -43,25 +46,14 @@
   const expandable = $derived(
     expanded || clipped || output.length > preview.length || next !== null,
   );
-  const success = $derived(
-    command.status === 'completed' && command.exit_code === 0,
-  );
+  const completed = $derived(command.status === 'completed');
+  const success = $derived(completed && command.exit_code === 0);
   const failed = $derived(
     command.status === 'failed' ||
-      (command.status === 'completed' &&
-        command.exit_code !== null &&
-        command.exit_code !== 0),
+      (completed && command.exit_code !== null && command.exit_code !== 0),
   );
-  const status = $derived(
-    command.status === 'completed'
-      ? success
-        ? 'done'
-        : command.exit_code !== null
-          ? `exit ${command.exit_code}`
-          : 'completed'
-      : command.status === 'cancelled'
-        ? 'stopped'
-        : command.status,
+  const statusTitle = $derived(
+    `${command.status}${command.exit_code !== null ? ` · exit ${command.exit_code}` : ''}`,
   );
   const partial = $derived(captured < command.output_bytes);
 
@@ -92,7 +84,7 @@
   });
   $effect(() => {
     if (!copied) return;
-    const timer = setTimeout(() => (copied = null), 1500);
+    const timer = setTimeout(() => (copied = false), 1500);
     return () => clearTimeout(timer);
   });
 
@@ -103,11 +95,11 @@
         ? `${(bytes / 1024).toFixed(1)} KiB`
         : `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
   }
-  async function copy(which: 'command' | 'output') {
+  async function copy() {
     error = '';
     try {
-      await copyText(which === 'command' ? command.command : output);
-      copied = which;
+      await copyText(command.command);
+      copied = true;
     } catch (reason) {
       error = String((reason as Error).message ?? reason);
     }
@@ -157,16 +149,27 @@
           class:failed
           class:running={command.status === 'running'}
           role="status"
-          title={`${command.status}${command.exit_code !== null ? ` · exit ${command.exit_code}` : ''}`}
+          aria-label={statusTitle}
+          title={statusTitle}
         >
-          {#if success}<Icon
+          {#if command.status === 'running'}<span class="running-dot"
+            ></span>{:else if completed && !failed}<Icon
               name="check"
               size={12}
-            />{:else if command.status === 'running'}<span class="running-dot"
-            ></span>{/if}{status}
+            />{:else}<Icon name="x" size={12} />{/if}
         </span>
-        <ShellDelivery {command} />
         <span class="tools">
+          {#if command.status === 'running'}<Button
+              variant="danger"
+              size="sm"
+              icon="square"
+              label="Stop command"
+              title="Stop command"
+              class="stop"
+              busy={stopping}
+              disabled={stopping}
+              onclick={stop}
+            />{/if}
           {#if onopen}<Button
               variant="ghost"
               size="sm"
@@ -178,11 +181,11 @@
           <Button
             variant="ghost"
             size="sm"
-            icon={copied === 'command' ? 'check' : 'copy'}
+            icon={copied ? 'check' : 'copy'}
             label="Copy command"
-            title={copied === 'command' ? 'Copied' : 'Copy command'}
+            title={copied ? 'Copied' : 'Copy command'}
             class="copy-command"
-            onclick={() => copy('command')}
+            onclick={copy}
           />
         </span>
       </div>
@@ -205,7 +208,7 @@
         Output past 16 MiB is missing; later output was not kept.
       </p>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
-    {#if output || next !== null || command.status === 'running'}
+    {#if output || next !== null || command.output_bytes > 0}
       <div class="actions">
         {#if expandable}<Button
             variant="ghost"
@@ -225,32 +228,24 @@
           >
             Load more output
           </Button>{/if}
-        {#if output}<Button
-            variant="ghost"
-            size="sm"
-            icon={copied === 'output' ? 'check' : 'copy'}
-            title={partial ? 'Copy loaded output' : 'Copy output'}
-            aria-label={partial ? 'Copy loaded output' : 'Copy output'}
-            onclick={() => copy('output')}
-          >
-            {copied === 'output' ? 'Copied' : partial ? 'Copy loaded' : 'Copy'}
-          </Button>{/if}
-        {#if command.status === 'running'}<Button
-            variant="danger"
-            size="sm"
-            icon="square"
-            busy={stopping}
-            disabled={stopping}
-            onclick={stop}
-          >
-            Stop
-          </Button>{/if}
         {#if command.output_bytes > 0}<span class="bytes">
             {partial ? `${size(captured)} of ` : ''}{size(command.output_bytes)}
           </span>{/if}
       </div>
     {/if}
   </div>
+  {#if at || (command.status !== 'running' && (command.delivery === 'pending' || command.delivery === 'delivered'))}
+    <div class="shell-foot">
+      <ShellDelivery {command} />
+      {#if at}<time
+          class="stamp"
+          datetime={new Date(at).toISOString()}
+          title={fullStamp(at)}
+        >
+          {stamp(at)}
+        </time>{/if}
+    </div>
+  {/if}
 </section>
 
 <style>
@@ -301,8 +296,8 @@
     overflow-wrap: anywhere;
     font: inherit;
   }
-  /* The status and its receipt read as one group, the buttons as another
-     16px on; the buttons abut, so their glyphs stand 12px apart. */
+  /* The status icon sits close to the buttons; the buttons abut, so their
+     glyphs keep an even spacing. */
   .command-meta {
     display: flex;
     flex: none;
@@ -311,17 +306,21 @@
   }
   .tools {
     display: flex;
-    margin-inline-start: 10px;
+    margin-inline-start: 4px;
+  }
+  /* Stop joins the quiet icon buttons but keeps the danger color. */
+  .tools :global(.stop) {
+    background: transparent;
+    box-shadow: none;
   }
   .status {
     display: inline-flex;
     flex: none;
     align-items: center;
-    gap: var(--space-2);
-    margin-inline-end: 1.5px;
+    justify-content: center;
+    width: 14px;
+    height: 19px;
     color: var(--muted);
-    white-space: nowrap;
-    font: calc(var(--type-xs) * var(--canvas-scale)) / 1.6 var(--sans);
   }
   .success :global(.icon) {
     color: var(--success);
@@ -380,6 +379,20 @@
     color: var(--muted);
     font: calc(var(--type-xs) * var(--canvas-scale)) / 1.5 var(--sans);
     font-variant-numeric: tabular-nums;
+  }
+  .shell-foot {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-3);
+    margin-top: var(--space-2);
+    color: var(--muted);
+    font: calc(var(--type-sm) * var(--canvas-scale)) / 1.5 var(--sans);
+  }
+  .stamp {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
   .error,
   .warning {

@@ -734,6 +734,7 @@ test('delivery events overlay stale history without losing preview or accepting 
     assert.equal(blocks[0].command.status, 'completed');
     assert.equal(blocks[0].command.output, command.output);
     assert.equal(blocks[0].command.history_seq, 3);
+    assert.equal(blocks[0].at, 4000);
   } finally {
     transcript.detach();
   }

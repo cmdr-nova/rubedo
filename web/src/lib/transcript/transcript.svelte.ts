@@ -130,7 +130,7 @@ export type Block =
       title?: string | null;
       preview: string;
     }
-  | { kind: 'shell'; key: string; command: ShellCommand };
+  | { kind: 'shell'; key: string; command: ShellCommand; at?: number };
 
 /** An artifact a cell made or revised: its id, the version, and its title. */
 export interface Made {
@@ -538,6 +538,7 @@ export class Transcript {
   #notes = $state.raw<LiveNote[]>([]);
   progress = $state.raw<Progress[]>([]);
   shellCommands = $state.raw<ShellCommand[]>([]);
+  #shellTimes = new Map<string, number>();
   /** What waits in the session's inbox, in the order it will be read. */
   queue = $state.raw<QueueItem[]>([]);
   queueTotal = $state(0);
@@ -646,7 +647,17 @@ export class Transcript {
     return { kind: 'note', key, text };
   }
 
+  #shellAt(id: string): number {
+    let at = this.#shellTimes.get(id);
+    if (at === undefined) {
+      at = Date.now();
+      this.#shellTimes.set(id, at);
+    }
+    return at;
+  }
+
   trackShell(command: ShellCommand) {
+    this.#shellAt(command.id);
     const previous = this.shellCommands.find((item) => item.id === command.id);
     this.shellCommands = [
       ...this.shellCommands.filter((item) => item.id !== command.id),
@@ -944,6 +955,7 @@ export class Transcript {
         return checked ? [checked] : [];
       },
     );
+    for (const command of this.shellCommands) this.#shellAt(command.id);
     this.sideQuestions?.applyReset(snapshot.side_question ?? null);
     void this.#refreshShells();
     if (
@@ -1617,8 +1629,15 @@ export class Transcript {
         const live = recorded ? liveShells.get(recorded.id) : undefined;
         const command =
           recorded && live ? mergeShell(recorded, live) : recorded;
-        if (command)
-          blocks.push({ kind: 'shell', key: `shell:${command.id}`, command });
+        if (command) {
+          this.#shellTimes.delete(command.id);
+          blocks.push({
+            kind: 'shell',
+            key: `shell:${command.id}`,
+            command,
+            at: at(entry),
+          });
+        }
         if (at(entry)) previous = at(entry);
         continue;
       }
@@ -1837,7 +1856,12 @@ export class Transcript {
     }
     for (const command of this.shellCommands)
       if (!durable.has(command.id))
-        blocks.push({ kind: 'shell', key: `shell:${command.id}`, command });
+        blocks.push({
+          kind: 'shell',
+          key: `shell:${command.id}`,
+          command,
+          at: this.#shellAt(command.id),
+        });
     // A send the inbox holds shows in the queue until the session reads it.
     const waiting = new Set(this.queue.map((item) => item.id));
     for (const send of this.pending) {

@@ -2286,6 +2286,7 @@
               <ShellCommand
                 {sessionId}
                 command={group.command}
+                at={group.at}
                 onopen={() => openShellCommand(group.command.id)}
                 openLabel={inline
                   ? 'Open command output'
