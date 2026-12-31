@@ -9,6 +9,9 @@ export interface Bar {
 }
 type Call = Extract<Step, { kind: 'tool' }>;
 
+/** A shorter turn has no shape worth drawing. */
+export const RIBBON_MS = 2 * 60_000;
+
 /** A step under this share of the turn joins a neighbour as short as itself. */
 const SLIVER = 0.02;
 const LOOKING = new Set(['read', 'list', 'search', 'web', 'skill']);

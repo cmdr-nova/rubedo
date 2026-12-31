@@ -1,4 +1,4 @@
-<!-- Two finished turns: one mostly thought, one mostly work with a failure. -->
+<!-- Two finished turns, at rest and lit: one mostly thought, one mostly work with a failure. -->
 <script lang="ts">
   import TurnRibbon from '../../src/lib/chat/TurnRibbon.svelte';
   import type { Bar, BarKind } from '../../src/lib/transcript/thread/bars';
@@ -30,13 +30,14 @@
   {#each Object.entries(turns) as [name, bars] (name)}
     <dt>{name}</dt>
     <dd><TurnRibbon {bars} /></dd>
+    <dd><TurnRibbon {bars} lit /></dd>
   {/each}
 </dl>
 
 <style>
   dl {
     display: grid;
-    grid-template-columns: auto 200px;
+    grid-template-columns: auto 120px 120px;
     gap: var(--space-4) var(--space-6);
     align-items: center;
     margin: 0;

@@ -279,8 +279,13 @@ test('every shipped family has faces whose files and licences ship', async () =>
   }
 });
 
-test('the default code stack starts with Paper Mono wherever it is written', async () => {
+test('the default stacks are the same wherever they are written, code from Paper Mono on', async () => {
   assert.match(FONT_FALLBACK.code, /^'Paper Mono', /);
   const app = await readFile(new URL('src/app.css', web), 'utf8');
-  assert.equal(/\n\s*--mono:\s*([^;]+);/.exec(app)?.[1], FONT_FALLBACK.code);
+  const written = (name) =>
+    new RegExp(`\\n\\s*--${name}:\\s*([^;]+);`)
+      .exec(app)?.[1]
+      .replace(/\s+/g, ' ');
+  assert.equal(written('mono'), FONT_FALLBACK.code);
+  assert.equal(written('sans'), FONT_FALLBACK.ui);
 });

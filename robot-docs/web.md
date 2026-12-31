@@ -1755,14 +1755,16 @@ the newest step, a dot for each agent the turn started or still has working, and
 the time so far. The line opens to the steps. Once the turn ends, the length in
 its foot opens them.
 
-Beside the length, [`TurnRibbon.svelte`](../web/src/lib/chat/TurnRibbon.svelte)
-draws the turn as a strip of bars, one per step and as wide as it took. `barsOf`
-in [`bars.ts`](../web/src/lib/transcript/thread/bars.ts) works them out: short
-steps share a bar, and a failed one always keeps its own. A cell says it failed
-only in its output, which a page may leave out. `Transcript.skim` reads it as
-the foot comes into view, except on a paired connection, where such a cell turns
-red once the steps are opened and its output read. A narrow foot with a review
-button has no ribbon.
+On a turn of two minutes or more,
+[`TurnRibbon.svelte`](../web/src/lib/chat/TurnRibbon.svelte) draws its shape
+beside the length: a bar per step, as wide as it took. It rests in greys and
+takes its colours while the reply is pointed at or its steps are open. `barsOf`
+in [`bars.ts`](../web/src/lib/transcript/thread/bars.ts) works out the bars:
+short steps share one, and a failed step always keeps its own. A cell says it
+failed only in its output, which a page may leave out. `Transcript.skim` reads
+it as the foot comes into view, except on a paired connection, where such a cell
+turns red once the steps are opened and its output read. A narrow foot with a
+review button has no ribbon.
 
 Mail can wake a session many times without a word said. A turn that said nothing
 and changed no files therefore gives its steps, time and tool count to the turn
@@ -2755,7 +2757,9 @@ or `--mono` stack with the default stack after it. An empty field is the
 default: the system face for the interface and Paper Mono, then the system
 monospace faces, for code. Paper Mono draws Latin, box drawing and block
 elements but almost no Greek, maths or braille, and the faces after it draw
-those characters.
+those characters. The interface stack names the system's Japanese face for
+half-width kana alone, because Chrome on macOS can draw boxes for a kaomoji when
+it picks that fallback itself.
 
 Ten open-licensed families ship in
 [`public/fonts`](../web/public/fonts/SOURCES.md), each from its upstream release

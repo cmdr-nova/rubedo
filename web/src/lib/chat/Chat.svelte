@@ -129,7 +129,7 @@
     type Group,
     type Picture,
   } from '../transcript/thread/blocks';
-  import { barsOf } from '../transcript/thread/bars';
+  import { barsOf, RIBBON_MS } from '../transcript/thread/bars';
   import { face, formatElapsed } from '../transcript/moods';
   import {
     failedTool,
@@ -2382,31 +2382,33 @@
                 </span>
                 {#if group.steps}
                   {@const calls = callsIn(group.steps)}
-                  {@const bars = barsOf(
-                    group.steps,
-                    group.seed,
-                    ({ entry }) =>
-                      entry.tool?.status === 'failed' || failedTool(entry),
-                  )}
+                  {@const unfolded = unfoldedTurns.has(group.key)}
+                  {@const drawn = group.elapsedMs >= RIBBON_MS}
                   <button
                     class="worked"
                     title={['what this turn did', metaText]
                       .filter(Boolean)
                       .join(' · ')}
-                    aria-expanded={unfoldedTurns.has(group.key)}
+                    aria-expanded={unfolded}
                     data-tools={calls.map((call) => call.id).join(' ')}
                     onclick={() =>
                       unfoldedTurns.delete(group.key) ||
                       unfoldedTurns.add(group.key)}
                     {@attach readTraces(calls, (calls) =>
-                      transcript.skim(calls),
+                      drawn ? transcript.skim(calls) : transcript.traces(calls),
                     )}
                   >
-                    {#if bars.length > 1}<span
-                        class="shape"
-                        class:beside={hasReview}
-                      >
-                        <TurnRibbon {bars} />
+                    {#if drawn}<span class="shape" class:beside={hasReview}>
+                        <TurnRibbon
+                          bars={barsOf(
+                            group.steps,
+                            group.seed,
+                            ({ entry }) =>
+                              entry.tool?.status === 'failed' ||
+                              failedTool(entry),
+                          )}
+                          lit={unfolded || hot === group.key}
+                        />
                       </span>{/if}
                     {took || 'worked'}
                     <Icon name="chevron-right" size={14} />
@@ -2438,7 +2440,7 @@
                     datetime={new Date(group.seed).toISOString()}
                     title={fullStamp(group.seed)}
                   >
-                    {metaText && !hasReview
+                    {metaText && !hasReview && !group.steps
                       ? `· ${stamp(group.seed)}`
                       : stamp(group.seed)}
                   </time>
@@ -3383,7 +3385,7 @@
   }
   /* The ribbon takes its width from the foot, so it never wraps the row. */
   .shape {
-    width: clamp(48px, 30cqi - 24px, 200px);
+    width: clamp(48px, 20cqi, 120px);
     margin-inline-end: var(--space-3);
   }
   @container (max-width: 440px) {

@@ -160,7 +160,7 @@ export default [
     id: 'turn-ribbon',
     isNew: true,
     title: 'turn ribbon',
-    lede: 'the shape of a finished turn, in its foot when traces are collapsed. each step is a bar as wide as the time it took: faint for thinking, soft for looking, full accent for work, and the ink for the reply.',
+    lede: 'the shape of a long turn, in its foot when traces are collapsed. each step is a bar as wide as the time it took. it rests in greys, and takes its colours while you point at the reply or have its steps open: soft accent for looking, full for work, red for a failure, and the ink for the reply.',
     demo: live('demo'),
     do: [
       'let short steps share a bar, so a turn of hundreds stays readable',
@@ -168,6 +168,7 @@ export default [
     ],
     dont: [
       'show it while the turn runs; the activity line does that',
+      'draw it for a turn under two minutes; a chat full of ribbons says nothing',
       'make a bar a control; the ribbon and the time are one button',
     ],
     a11y: [

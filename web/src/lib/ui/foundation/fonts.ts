@@ -38,7 +38,7 @@ export function fontStack(typed: string, fallback: string): string | null {
 // Paper Mono ships with albedo (fonts.css), so code reads the same on every
 // device; the system faces after it draw what it lacks, such as Greek.
 export const FONT_FALLBACK = {
-  ui: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif",
+  ui: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'Half-width Kana', sans-serif",
   code: "'Paper Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace",
 };
 

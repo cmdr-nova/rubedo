@@ -1,6 +1,17 @@
 @import './lib/ui/foundation/fonts.css';
 
 /*
+ * Half-width kana, which kaomoji are full of, from the system's own Japanese
+ * face. Chrome on macOS draws boxes for some runs of them, such as (ﾉ･ﾟ✧),
+ * when it picks the fallback itself. The range leaves other scripts alone.
+ */
+@font-face {
+  font-family: 'Half-width Kana';
+  src: local('Hiragino Sans W3'), local('HiraginoSans-W3');
+  unicode-range: U+FF61-FF9F;
+}
+
+/*
  * Surfaces and text shades come from three seeds and a contrast, per mode, which the
  * settings pane edits (prefs.svelte.ts sets them on <html>): --seed-bg is the
  * ground, --seed-fg the ink, --seed-accent the accent, --contrast 0 to 1.
@@ -196,7 +207,9 @@
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-strong: 600;
-  --sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --sans:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'Half-width Kana',
+    sans-serif;
   --mono: 'Paper Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   /* Faces read softest in a rounded Japanese face where there is one. */
   --face:
