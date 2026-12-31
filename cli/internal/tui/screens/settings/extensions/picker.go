@@ -215,18 +215,35 @@ func (m *Picker) askToggle(scope string) {
 		m.askMemorySwitch(ext, scope, on)
 		return
 	}
-	verb := "enable"
+	verb, note := "enable", ""
 	if on {
 		verb = "disable"
+	} else {
+		note = m.cacheReplacementNote(ext.Name, scope)
 	}
 	switch scope {
 	case scopeInherit:
 		m.confirm.Ask(scope, ext.Name, "follow global", fmt.Sprintf("This session will follow the global default for %s. Remove its own choice?", extensionTitle(ext)))
 	case scopeSession:
-		m.confirm.Ask(scope, ext.Name, verb, fmt.Sprintf("This will reload this session. %s %s for this session only?", strings.ToUpper(verb[:1])+verb[1:], extensionTitle(ext)))
+		m.confirm.Ask(scope, ext.Name, verb, fmt.Sprintf("This will reload this session. %s %s for this session only?", strings.ToUpper(verb[:1])+verb[1:], extensionTitle(ext))+note)
 	default:
-		m.confirm.Ask(scope, ext.Name, verb, fmt.Sprintf("Sessions following global defaults will use this change. %s %s globally?", strings.ToUpper(verb[:1])+verb[1:], extensionTitle(ext)))
+		m.confirm.Ask(scope, ext.Name, verb, fmt.Sprintf("Sessions following global defaults will use this change. %s %s globally?", strings.ToUpper(verb[:1])+verb[1:], extensionTitle(ext))+note)
 	}
+}
+
+func (m *Picker) cacheReplacementNote(target, scope string) string {
+	for _, other := range m.Extensions {
+		if !extensionEnabledInScope(other, scope) {
+			continue
+		}
+		switch {
+		case target == "idle-compact" && other.Name == "warm":
+			return " This disables cache warming."
+		case target == "warm" && other.Name == "idle-compact":
+			return " This disables idle compaction."
+		}
+	}
+	return ""
 }
 
 func extensionEnabledInScope(ext ExtensionItem, scope string) bool {

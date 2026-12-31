@@ -30,6 +30,8 @@ func init() {
 		tuishots.State{Name: "folded-shelf", View: extensionsShot(func(m *Picker) { m.Refilter("shelf:providers") })},
 		tuishots.State{Name: "builtins-open", View: extensionsShot(func(m *Picker) { m.builtinsOpen = true; m.rebuildShelves(); m.Refilter("run") })},
 		tuishots.State{Name: "confirm-memory", View: extensionsShot(func(m *Picker) { m.Refilter("persistent-agent") }, shiftEnter)},
+		tuishots.State{Name: "confirm-idle-compact", View: extensionsShot(func(m *Picker) { m.SetFilter("idle-compact") }, enter)},
+		tuishots.State{Name: "confirm-warm", View: extensionsShot(func(m *Picker) { m.SetFilter("warm") }, shiftEnter)},
 		tuishots.State{Name: "confirm-global", View: extensionsShot(func(m *Picker) { m.Refilter("cua") }, enter)},
 		tuishots.State{Name: "confirm-session", View: extensionsShot(func(m *Picker) { m.Refilter("cua") }, shiftEnter)},
 		tuishots.State{Name: "confirm-follow-global", View: extensionsShot(func(m *Picker) { m.Refilter("cua") }, tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})},
@@ -102,6 +104,8 @@ func extensionsModel(width, height int, setup func(*Picker)) Picker {
 		{Name: "claude", Shelf: "providers", Summary: "anthropic models", Enabled: true, GlobalEnabled: true},
 		{Name: "openai", Shelf: "providers", Summary: "openai models", Enabled: true, GlobalEnabled: true},
 		{Name: "vertex", Shelf: "providers", Summary: "google cloud models"},
+		{Name: "warm", Shelf: "builtins", GlobalEnabled: true, Overridden: true},
+		{Name: "idle-compact", Shelf: "builtins", Enabled: true, Overridden: true},
 		{Name: "run", Shelf: "builtins", Summary: "run programs", Enabled: true, GlobalEnabled: true},
 		{Name: "files", Shelf: "builtins", Summary: "read and edit files", Enabled: true, GlobalEnabled: true},
 	}})

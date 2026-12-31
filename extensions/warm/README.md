@@ -2,8 +2,11 @@
 
 This package ships two alternative cache policies. Select one in `/extensions`
 for the session or as a global default. Selecting `idle-compact` replaces `warm`
-without changing the compaction strategy. Disable both to let the cache expire
-without a request.
+without changing the compaction strategy. When switching policies, the
+[web](../../web/src/lib/settings/extensionChoice.ts) and
+[terminal](../../cli/internal/tui/screens/settings/extensions/picker.go)
+confirmations name the policy you’ll turn off. Disable both to let the cache
+expire without a request.
 
 ## Idle compaction
 

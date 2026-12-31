@@ -4,10 +4,29 @@ package extensions
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 )
+
+func TestCacheChoiceWarnsOnlyAboutThePolicyItReplaces(t *testing.T) {
+	m := extensionsModel(100, 30, nil)
+	for _, tc := range []struct{ target, scope, warning string }{
+		{"idle-compact", scopeGlobal, "This disables cache warming."},
+		{"warm", scopeSession, "This disables idle compaction."},
+		{"idle-compact", scopeSession, ""},
+		{"warm", scopeInherit, ""},
+	} {
+		m.SetFilter(tc.target)
+		m.askToggle(tc.scope)
+		prompt := m.confirm.Prompt
+		if !m.Confirming() || strings.Contains(prompt, "This disables") != (tc.warning != "") || !strings.Contains(prompt, tc.warning) {
+			t.Errorf("unexpected %s confirmation for %s: %q", tc.scope, tc.target, prompt)
+		}
+		m.confirm.Dismiss()
+	}
+}
 
 func TestExtensionShelvesKeepOrderAcrossFolding(t *testing.T) {
 	m := extensionsModel(120, 30, nil)
