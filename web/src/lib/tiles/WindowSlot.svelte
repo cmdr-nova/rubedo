@@ -3,6 +3,7 @@
   import {
     BOARD_CONTEXT,
     buffered,
+    limits,
     type Board,
     type Window,
     type WindowProps,
@@ -12,6 +13,7 @@
   import { loaders, type Eager, type WindowComponent } from '../nodes/loaders';
   import NoteNode from '../nodes/NoteNode.svelte';
   import SessionNode from '../nodes/SessionNode.svelte';
+  import { layout } from '../ui/layout.svelte';
   import { hosted } from './hosts';
   import LazyWindow from './LazyWindow.svelte';
 
@@ -45,6 +47,34 @@
 
   let slot = $state<HTMLElement>();
   let menuOpen = $state(false);
+
+  // A floating chat keeps its board coordinates when the keyboard shrinks
+  // the canvas. Shorten the slot first, then lift it if even its minimum
+  // height would run below the keyboard. Leave the saved geometry alone.
+  $effect(() => {
+    const keyboard = layout.keyboard;
+    const target = slot;
+    if (type !== 'session' || !keyboard || !target?.contains(keyboard.field))
+      return;
+    void board.viewport;
+    const frame = requestAnimationFrame(() => {
+      const rect = target.getBoundingClientRect();
+      if (!rect.height || rect.bottom <= keyboard.bottom) return;
+      const height = target.offsetHeight;
+      const covered = ((rect.bottom - keyboard.bottom) * height) / rect.height;
+      const shrink = Math.min(
+        covered,
+        Math.max(0, height - limits('session').minHeight),
+      );
+      target.style.height = `${height - shrink}px`;
+      target.style.top = `${shrink - covered}px`;
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      target.style.removeProperty('height');
+      target.style.removeProperty('top');
+    };
+  });
 
   // Whether a menu inside is open, read when a trigger opens or closes. A
   // descendant :has() on the slot would do it in CSS, but Chrome matches it

@@ -1417,6 +1417,18 @@ session rail slides over the canvas from the toggle and closes when a session is
 opened. The rail starts closed there, and that state is not saved, so a desk
 keeps its own choice.
 
+On phones and touch devices, `layout.followViewport()` tracks the visible height
+and top offset while the keyboard opens and closes. The
+[board](../web/src/App.svelte), [phone](../web/src/lib/Phone.svelte) and
+[full-screen chat](../web/src/lib/FocusChat.svelte) use those dimensions to keep
+the composer in view. A docked chat already fits its pane and needs no second
+offset. A floating chat can extend below the board. Its
+[window slot](../web/src/lib/tiles/WindowSlot.svelte) shrinks while the keyboard
+is open and moves up if its minimum height would still cover the composer.
+Closing the keyboard restores the window without changing the saved view. The
+[canvas](../web/src/lib/Canvas.svelte) hides its floating controls so they do
+not cover the composer.
+
 An opened foldable is split at its fold instead: a touch screen 600 to 1023px
 wide and at least 600px tall whose shape is near square (aspect ratio 4/5 to
 13/10), or any window spanning two side-by-side viewport segments. The rail

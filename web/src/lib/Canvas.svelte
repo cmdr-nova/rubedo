@@ -19,6 +19,7 @@
   import SlotNode from './nodes/SlotNode.svelte';
   import { canvasOf, type Canvas, type Tile } from './tiles/tree';
   import { pixels, zoomFactor } from './ui/wheel';
+  import { layout } from './ui/layout.svelte';
   import CanvasControls from './tiles/CanvasControls.svelte';
 
   // One canvas of a board: the whole board, a tile of it, or one sitting on
@@ -584,7 +585,7 @@
   class:panning={panning !== null}
   class:carrying={carrying !== null}
   class:resizing={board.resizing}
-  class:quiet={!shown}
+  class:quiet={!shown || layout.keyboard}
   bind:this={element}
   data-canvas={canvas.id}
   style:width={scale === 1 ? undefined : `${scale * 100}%`}
@@ -660,7 +661,7 @@
   <CanvasControls
     {board}
     {canvas}
-    {shown}
+    shown={shown && !layout.keyboard}
     bind:width={mapWidth}
     onenter={hold}
     onleave={show}

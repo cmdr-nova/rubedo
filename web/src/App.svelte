@@ -155,6 +155,7 @@
     else boards.board?.openStats();
   }
   recap.openStats = openStats;
+  $effect(() => layout.followViewport());
   // Once a page load, as soon as the daemon answers: this year's wrapped, if it is its season.
   let offered = false;
   $effect(() => {
@@ -1721,10 +1722,12 @@
 
 <style>
   .shell {
+    position: relative;
+    top: var(--viewport-top, 0px);
     display: grid;
     grid-template-rows: 44px 1fr;
     grid-template-columns: 264px 1fr;
-    height: 100%;
+    height: var(--viewport-height, 100%);
   }
   .shell.rail-closed {
     grid-template-columns: 1fr;
