@@ -494,9 +494,10 @@ components:
       type: object
       description: >-
         An `emote` is named by its id and `animated`. An `attachment` or
-        `sticker` is on a message of a channel.
+        `sticker` is on a message of a channel. A `link` carries a pasted
+        attachment `url`.
       additionalProperties: false
-      required: [op, offset, max_bytes, kind, asset_id]
+      required: [op, offset, max_bytes, kind]
       properties:
         op: { const: media }
         offset: { type: integer }
@@ -506,6 +507,7 @@ components:
         animated: { type: boolean }
         channel_id: { type: string }
         message_id: { type: string }
+        url: { type: string }
     GuildsRequest:
       type: object
       additionalProperties: false

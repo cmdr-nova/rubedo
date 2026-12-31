@@ -899,10 +899,11 @@ fn media_request(
       offset: 0,
       max_bytes: media_page_bytes,
       kind:,
-      asset_id:,
+      asset_id: Some(asset_id),
       animated: None,
       channel_id: None,
       message_id: None,
+      url: None,
     )
   }
   case target {
@@ -910,6 +911,17 @@ fn media_request(
       Ok(
         bot_wire.MediaRequest(..request("emote", id), animated: Some(animated)),
       )
+    media_refs.Link(url) ->
+      Ok(bot_wire.MediaRequest(
+        offset: 0,
+        max_bytes: media_page_bytes,
+        kind: "link",
+        asset_id: None,
+        animated: None,
+        channel_id: None,
+        message_id: None,
+        url: Some(url),
+      ))
     media_refs.MessageAsset(location, kind, id) -> {
       use #(channel, message) <- result.map(media_message(db, bot, location))
       bot_wire.MediaRequest(

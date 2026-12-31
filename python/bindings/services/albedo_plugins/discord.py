@@ -145,7 +145,8 @@ class Discord:
     async def show_media(self, ref: str, *, fps: float | None = None) -> Text:
         """Attach one Discord media ref to the running cell's result, without
         downloading it into Python. Use a ref from a Discord event or history,
-        not a URL. fps is for videos and only on models that take it.
+        or a pasted https attachment link on Discord's CDN. fps is for videos
+        and only on models that take it.
 
         A saved nested cell keeps the attachment on its own result, not its
         caller's. If this cell is full, show the ref again in another cell.
@@ -177,8 +178,9 @@ class Discord:
 
     async def fetch_media(self, ref: str) -> bytes:
         """The bytes of one Discord media ref: an attachment, sticker, or custom
-        emoji, at most 20 MiB. Use a ref from a Discord event or history, not a
-        URL. Write them before handing them to a tool.
+        emoji, at most 20 MiB. Use a ref from a Discord event or history, or a
+        pasted https attachment link on Discord's CDN. Write them before
+        handing them to a tool.
 
         The host carries a few MiB per reply, so a larger file takes several
         calls.

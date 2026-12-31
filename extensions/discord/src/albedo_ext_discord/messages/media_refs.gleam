@@ -19,6 +19,7 @@ pub type MessageMedia {
 pub type Target {
   MessageAsset(location: Location, kind: MessageMedia, id: String)
   CustomEmote(id: String, animated: Bool)
+  Link(url: String)
 }
 
 pub type Emote {
@@ -62,6 +63,13 @@ fn encode_parts(parts: List(String)) -> String {
 }
 
 pub fn parse(written: String, bot: String) -> Result(Target, Nil) {
+  case written {
+    "discord-media." <> _ -> parse_ref(written, bot)
+    _ -> parse_link(written)
+  }
+}
+
+fn parse_ref(written: String, bot: String) -> Result(Target, Nil) {
   use encoded <- result.try(case written {
     "discord-media." <> tail ->
       case string.code_unit_size(tail) <= 160 {
@@ -91,6 +99,33 @@ pub fn parse(written: String, bot: String) -> Result(Target, Nil) {
       }
     _ -> Error(Nil)
   }
+}
+
+fn parse_link(written: String) -> Result(Target, Nil) {
+  let lower = string.lowercase(written)
+  let prefix =
+    string.starts_with(lower, "https://cdn.discordapp.com/attachments/")
+    || string.starts_with(lower, "https://media.discordapp.net/attachments/")
+  let tail = case string.split_once(lower, "/attachments/") {
+    Ok(#(_, tail)) -> tail
+    Error(_) -> ""
+  }
+  case
+    prefix
+    && tail != ""
+    && !string.starts_with(tail, "?")
+    && plain_link(written)
+  {
+    True -> Ok(Link(written))
+    False -> Error(Nil)
+  }
+}
+
+fn plain_link(text: String) -> Bool {
+  list.all(string.to_utf_codepoints(text), fn(char) {
+    let code = string.utf_codepoint_to_int(char)
+    code > 32 && code != 127 && code != 92 && code != 35
+  })
 }
 
 fn positive(text: String) -> Result(Int, Nil) {

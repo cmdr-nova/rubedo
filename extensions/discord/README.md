@@ -321,18 +321,22 @@ not rewrite old transcript entries.
 ### Media previews
 
 `await discord.show_media(ref, fps=None)` fetches attachments, stickers, or
-custom CDN emotes by opaque ref (`max_media_bytes = 20 MiB`). Images over the
-model's size limit scale down rather than failing. Clips follow
+custom CDN emotes by opaque ref, or a pasted https attachment link on
+`cdn.discordapp.com` or `media.discordapp.net` under `/attachments/`
+(`max_media_bytes = 20 MiB`). Images over the model's size limit scale down
+rather than failing. Clips follow
 [media limits](../../robot-docs/media.md#formats-and-limits), and the daemon
 holds them until the
 [cell returns](../../robot-docs/kernel.md#daemon-held-cell-media). GIF and
 Lottie stickers are unsupported.
 
-`await discord.fetch_media(ref)` returns the same ref's bytes to Python (at most
-20 MiB), requesting bounded chunks (`offset` and `max_bytes`, 5 MiB per page)
-through `rpc.media_chunk` and `op_media` in `albedo_discord.py` and joining them
-in the binding. The helper caches downloads briefly so Discord serves multi-page
-reads once.
+`await discord.fetch_media(ref)` returns the same ref's or link's bytes to
+Python (at most 20 MiB), requesting bounded chunks (`offset` and `max_bytes`, 5
+MiB per page) through `rpc.media_chunk` and `op_media` in `albedo_discord.py`
+and joining them in the binding. A pasted link is refreshed through Discord's
+`POST /attachments/refresh-urls` before the download, and a link Discord won't
+refresh is refused. The helper caches downloads briefly so Discord serves
+multi-page reads once.
 
 ## Outbound routing
 

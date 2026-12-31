@@ -237,6 +237,7 @@ class FakeDiscord:
         self.requests: list[tuple[str, str]] = []
         self.asset_requests: list[tuple[str, dict[str, str]]] = []
         self._assets: dict[str, tuple[int, dict[str, str], bytes]] = {}
+        self.refreshed_urls: dict[str, str] = {}
         self.identifies: list[dict[str, Any]] = []
         self.resumes: list[dict[str, Any]] = []
         self.heartbeats = 0
@@ -1026,6 +1027,24 @@ class FakeDiscord:
             return 429, {"message": "rate limited", "retry_after": self._throttle_after}
         data = self._decode_rest_body(headers, body)
         parts = [urllib.parse.unquote(p) for p in path.strip("/").split("/")]
+        routed = self._root_route(method, parts, query, data)
+        if routed is not None:
+            return routed
+        if parts[0] in ("interactions", "webhooks"):
+            return self._interaction_route(method, parts, data)
+        if len(parts) >= 2 and parts[0] == "channels":
+            if parts[1] not in self.channels:
+                return 404, {"message": "Unknown Channel", "code": 10003}
+            return self._channel_route(method, parts, query, data)
+        return 404, {"message": "404: Not Found", "code": 0}
+
+    def _root_route(
+        self,
+        method: str,
+        parts: list[str],
+        query: dict[str, str],
+        data: dict[str, Any],
+    ) -> tuple[int, Any] | None:
         if parts == ["gateway", "bot"] and method == "GET":
             return 200, {"url": self.gateway_url, "shards": 1}
         if parts == ["users", "@me", "channels"] and method == "POST":
@@ -1034,13 +1053,22 @@ class FakeDiscord:
             return self._user_route(parts[1])
         if parts[0] == "guilds" and parts[2:] == ["members", "search"]:
             return 200, self._search_members(query["query"])
-        if parts[0] in ("interactions", "webhooks"):
-            return self._interaction_route(method, parts, data)
-        if len(parts) >= 2 and parts[0] == "channels":
-            if parts[1] not in self.channels:
-                return 404, {"message": "Unknown Channel", "code": 10003}
-            return self._channel_route(method, parts, query, data)
-        return 404, {"message": "404: Not Found", "code": 0}
+        if parts == ["attachments", "refresh-urls"] and method == "POST":
+            return self._refresh_attachments(data)
+        return None
+
+    def _refresh_attachments(self, data: dict[str, Any]) -> tuple[int, Any]:
+        urls = data.get("attachment_urls")
+        if not isinstance(urls, list):
+            return 400, {"message": "Invalid Form Body", "code": 50035}
+        refreshed = [
+            {"original": original, "refreshed": self.refreshed_urls[original]}
+            for original in urls
+            if isinstance(original, str) and original in self.refreshed_urls
+        ]
+        if not refreshed:
+            return 404, {"message": "Unknown Attachment", "code": 10005}
+        return 200, {"refreshed_urls": refreshed}
 
     def _search_members(self, query: str) -> list[dict[str, Any]]:
         """Members whose username or nickname starts with `query`."""

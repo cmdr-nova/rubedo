@@ -360,6 +360,15 @@ def media_url(url: str, api: str) -> urllib.parse.SplitResult:
     raise ValueError("that download points outside discord's media hosts")
 
 
+def attachment_link(url: object) -> str:
+    if not isinstance(url, str):
+        raise TypeError("that link is not a discord attachment")
+    target = media_url(url, "")
+    if not target.path.startswith("/attachments/"):
+        raise ValueError("that link is not a discord attachment")
+    return url
+
+
 def _read_media_response(response: http.client.HTTPResponse, url: str) -> bytes | str:
     if response.status in (301, 302, 303, 307, 308):
         location = response.getheader("Location")
@@ -1278,9 +1287,11 @@ class Bot:
                 break
         return found[:CATCH_UP_LIMIT]
 
-    async def media_bytes(self, url: str, *, apng: bool = False) -> bytes:
+    async def media_bytes(
+        self, url: str, *, apng: bool = False, cache_key: str | None = None
+    ) -> bytes:
         """`url` downloaded (and flattened if APNG), or the copy a page burst made."""
-        key = f"static:{url}" if apng else url
+        key = cache_key or (f"static:{url}" if apng else url)
         now = time.monotonic()
         held = self.media.get(key, now)
         if held is not None:
@@ -1292,6 +1303,34 @@ class Bot:
             data = static_png(data)
         self.media.put(key, data, now)
         return data
+
+    async def _refresh_media_url(self, url: str) -> str:
+        # not in Discord's public spec, but it takes a bot token
+        try:
+            data = await self.rest.call(
+                "POST", "/attachments/refresh-urls", {"attachment_urls": [url]}
+            )
+        except RestError as error:
+            if error.status in (404, 410):
+                raise ValueError("that discord attachment link is gone") from error
+            raise
+        entries = data.get("refreshed_urls") if isinstance(data, dict) else None
+        if isinstance(entries, list):
+            for entry in entries:
+                if isinstance(entry, dict) and isinstance(entry.get("refreshed"), str):
+                    fresh = entry["refreshed"]
+                    media_url(fresh, self.rest.base)
+                    return fresh
+        raise ValueError("that discord attachment link is gone")
+
+    async def link_media_bytes(self, url: str) -> bytes:
+        key = f"link:{url}"
+        now = time.monotonic()
+        held = self.media.get(key, now)
+        if held is not None:
+            return held
+        fresh = await self._refresh_media_url(url)
+        return await self.media_bytes(fresh, cache_key=key)
 
     # -- operations -----------------------------------------------------
 
@@ -1502,9 +1541,12 @@ class Bot:
 
     async def op_media(self, req: Mapping[str, object]) -> dict[str, object]:
         offset, max_bytes = self._parse_media_slice(req)
-        asset_id = media_id(req.get("asset_id"))
-        url, apng = await self._resolve_media_url(req, req.get("kind"), asset_id)
-        data = await self.media_bytes(url, apng=apng)
+        if req.get("kind") == "link":
+            data = await self.link_media_bytes(attachment_link(req.get("url")))
+        else:
+            asset_id = media_id(req.get("asset_id"))
+            url, apng = await self._resolve_media_url(req, req.get("kind"), asset_id)
+            data = await self.media_bytes(url, apng=apng)
         if offset > 0 and offset > len(data):
             raise ValueError("offset is past the end of that discord file")
         chunk = data[offset : offset + max_bytes]

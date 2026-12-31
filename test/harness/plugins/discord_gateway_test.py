@@ -160,6 +160,45 @@ def test_apng_sticker_and_emote_use_the_expected_cdn_assets() -> None:
     asyncio.run(run())
 
 
+def test_a_pasted_attachment_link_is_refreshed_and_downloaded() -> None:
+    async def run() -> None:
+        with FakeDiscord() as fake:
+            path = (
+                "/attachments/563351597317488661/1274466083813982318/catexplodion.gif"
+            )
+            old = "https://cdn.discordapp.com" + path
+            fresh = fake.add_asset(path, b"cat")
+            fake.refreshed_urls[old] = fresh
+            bot = albedo_discord.Bot(fake.token, fake.api_url, None)
+            reply = await bot.op_media({"kind": "link", "url": old})
+            data = reply["data"]
+            assert isinstance(data, str)
+            assert base64.b64decode(data) == b"cat"
+            assert ("POST", "/attachments/refresh-urls") in fake.requests
+            assert fake.asset_requests[0][0] == path
+            with pytest.raises(ValueError):
+                await bot.op_media({"kind": "link", "url": old + "?ex=expired"})
+
+    asyncio.run(run())
+
+
+def test_a_link_on_another_host_is_refused() -> None:
+    async def run() -> None:
+        with FakeDiscord() as fake:
+            bot = albedo_discord.Bot(fake.token, fake.api_url, None)
+            with pytest.raises(ValueError):
+                await bot.op_media(
+                    {
+                        "kind": "link",
+                        "url": "https://example.com/attachments/1/2/cat.png",
+                    }
+                )
+            assert not fake.requests
+            assert not fake.asset_requests
+
+    asyncio.run(run())
+
+
 def test_the_pages_of_one_file_download_it_once() -> None:
     """A page burst asks the helper again for the same ref; the download it
     already has answers, so Discord's CDN serves the file once."""
