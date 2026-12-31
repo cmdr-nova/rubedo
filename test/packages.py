@@ -363,6 +363,10 @@ class _ClosureWalker:
             self._visit_local(requirement, declarer, entry, production)
         elif requirement.git is not None:
             self._visit_git(name, requirement.git, declarer, entry, production)
+        elif requirement.version is None and entry.get("source") == "git":
+            # Another fork's own requirement. That fork's gleam.toml names the
+            # commit, and gleam corrects a lock that has a different one.
+            self._visit_locked_children(name, entry, production)
         else:
             self._visit_hex(name, entry, production)
 
