@@ -162,7 +162,7 @@
     notice = '';
     detail = item.id;
     const choices = { [item.id]: value };
-    const question = choiceQuestion(item, scope, value, items);
+    const question = choiceQuestion(item, scope, value, strategies);
     pending = { name: displayName(item), scope, choices, question };
   }
 

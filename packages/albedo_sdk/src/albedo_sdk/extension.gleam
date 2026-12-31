@@ -401,6 +401,8 @@ pub type SessionEvent {
   /// usage. Its timing is the latest send of that prefix, the turn call or
   /// one of the `pings` background calls that repeated it since.
   Restored(call: SentCall, pings: Int)
+  /// Only the observer that requested `Notify` receives this event.
+  IdleDue(tag: Int, latest_ms: Int)
 }
 
 /// One successful provider call, as it went out.
@@ -419,6 +421,19 @@ pub type SentCall {
     started_ms: Int,
     finished_ms: Int,
   )
+}
+
+/// A one-shot idle window in absolute system milliseconds, inclusive.
+/// A newer request from the same extension replaces the previous one.
+pub type IdleRequest {
+  IdleRequest(at_ms: Int, latest_ms: Int, action: IdleAction)
+}
+
+pub type IdleAction {
+  /// Return the caller's tag so its worker can discard obsolete events.
+  Notify(tag: Int)
+  /// Fold with the session's configured strategy, without waiting or retrying.
+  Compact
 }
 
 /// What a managed extension can ask of the session reporting to it.
@@ -440,10 +455,9 @@ pub type Session {
     /// job not started as a service, local or on a remote host, or an open
     /// child (or one beneath it) in a turn or itself waiting on such a job.
     awaited: fn() -> Bool,
-    /// Request a one-shot fold of this call's history, only if still idle
-    /// before the absolute wall-clock deadline. Only a CachePolicyPlugin
-    /// receives a live callback. There is no queue or retry on refusal.
-    compact_if_idle: fn(Int) -> Nil,
+    /// Schedule one action for this observer. Activity invalidates both the
+    /// request and the handle. A busy session drops the action at its deadline.
+    after_idle: fn(IdleRequest) -> Nil,
   )
 }
 
@@ -1017,9 +1031,6 @@ pub type Plugin {
     record: fn(sqlight.Connection, ExternalAnswer) -> Result(Nil, String),
   )
   CompactionPlugin(strategy: compaction.Strategy)
-  /// One idle prompt-cache policy per session, independent of the strategy
-  /// used to fold history. The policy runs through its managed observer.
-  CachePolicyPlugin
   /// A layer over whichever compaction strategy is active.
   NotesPlugin(notes: compaction.Notes)
   /// Stored folds any compaction strategy can read through its context. The
@@ -2620,17 +2631,8 @@ fn agreeable(
   })
 }
 
-/// Whether this extension owns the session's idle cache policy.
-pub fn cache_policy(ext: Extension) -> Bool {
-  list.contains(ext.plugins, CachePolicyPlugin)
-}
-
 /// Why these extensions cannot all be enabled at once, if they cannot.
 pub fn conflict(selected: List(Extension)) -> Option(String) {
-  use <- bool.guard(
-    list.length(list.filter(selected, cache_policy)) > 1,
-    Some("multiple idle cache policies"),
-  )
   let strategies =
     plugin_values(selected, fn(_, plugin) {
       case plugin {
@@ -4314,7 +4316,6 @@ pub fn plugin_kind(plugin: Plugin) -> String {
     HookPlugin(..) -> "hook"
     ExternalAnswerPlugin(_) -> "external_answer"
     CompactionPlugin(_) -> "compaction"
-    CachePolicyPlugin -> "cache_policy"
     NotesPlugin(_) -> "notes"
     FoldPlugin(_) -> "folds"
     ModelsPlugin(_) -> "models"

@@ -473,23 +473,21 @@ fn publish_managed(
 
 /// Every contribution's observer, in registry order, each guarded: these run
 /// inside the session actor, where a crash would take the session with it.
-pub fn observers(
+pub fn observe(
   composition: Composition,
-) -> List(fn(extension.Session, extension.SessionEvent) -> Nil) {
-  let policy =
-    composition.extensions
-    |> list.find(extension.cache_policy)
-    |> result.map(fn(owner) { owner.name })
-  list.map(contributions(composition), fn(item) {
-    fn(session, event) {
-      let handle = case event, policy {
-        extension.CallSent(_), Ok(name) if name == item.extension -> session
-        _, _ -> extension.Session(..session, compact_if_idle: fn(_) { Nil })
-      }
-      case albedo_protect.attempt(fn() { item.value.observe(handle, event) }) {
-        Ok(_) -> Nil
-        Error(crash) -> report(item.extension, "observer", crash)
-      }
+  target: option.Option(String),
+  handle: fn(String) -> extension.Session,
+  event: extension.SessionEvent,
+) -> Nil {
+  list.each(contributions(composition), fn(item) {
+    use <- bool.guard(
+      target != option.None && target != option.Some(item.extension),
+      Nil,
+    )
+    let session = handle(item.extension)
+    case albedo_protect.attempt(fn() { item.value.observe(session, event) }) {
+      Ok(_) -> Nil
+      Error(crash) -> report(item.extension, "observer", crash)
     }
   })
 }

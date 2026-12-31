@@ -44,16 +44,7 @@ nothing. See `selection.select` and `selection.change_defaults` in
 
 Installation makes an extension known to the daemon. Session selection combines
 global defaults with stored session overrides. `selection.select` preserves
-registry order. Compaction strategies and
-[idle cache policies](../extensions/warm/README.md) form two independent
-exclusive groups. A choice in either group replaces its inherited default. An
-update that explicitly enables two members of one group fails. The
-[`CachePolicyPlugin` marker](../packages/albedo_sdk/src/albedo_sdk/extension.gleam)
-gives that extension's
-[managed observer](../apps/albedo/src/albedo/assembly/composition/composition.gleam)
-a live `Session.compact_if_idle` callback. Use the handle from `CallSent` and
-pass an absolute deadline in system milliseconds. The request returns without
-waiting for a result. The actor can drop it rather than queue it.
+registry order and handles exclusive compaction strategies.
 `selection.validate_selection` checks requirements before the selection is used.
 A quarantined extension appears in summaries with its reason and no
 capabilities. See
@@ -63,6 +54,30 @@ The built-in [personas extension](../extensions/personas/README.md) is enabled
 by default. It owns explicit import, export, and catalog lifecycle. Shared typed
 catalog and pinned snapshot access live in the SDK so core does not import
 extension internals.
+
+## Idle actions
+
+A managed observer can call
+[`Session.after_idle`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam)
+with `IdleRequest(at_ms, latest_ms, action)`. Both times are absolute system
+milliseconds, inclusive. Use the handle from the latest event. A new request
+replaces that extension's pending action, not another extension's. New activity
+or a change to the session invalidates prior handles and timers. The
+[session state](../apps/albedo/src/albedo/session/session_state.gleam) keeps one
+alarm per owner in memory only.
+
+- `Notify(tag)` sends `IdleDue(tag, latest_ms)` only to the requesting
+  extension. As with other events, send to a worker and return promptly.
+- `Compact` asks for a one-shot fold using the active strategy. This is not a
+  manual action and returns no receipt.
+
+The
+[session worker](../apps/albedo/src/albedo/session/turns/session_worker.gleam)
+drops stale or late actions and gives active work, waiting input, safety stops
+and session transitions priority. The actor does not park or retry an action.
+ACP, external-agent and mesh-protected sessions do not participate. See
+[cache management](../extensions/warm/README.md) for a consumer that uses a
+notification to recheck settings before it requests a fold.
 
 ## External extensions in Nix builds
 

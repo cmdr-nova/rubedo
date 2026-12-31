@@ -28,7 +28,7 @@ pub fn a_turn_without_a_call_waits_an_interval_from_the_last_ping_test() -> Nil 
   put(clock, 1, 1_000_000)
   let timers = process.new_subject()
   let pings = process.new_subject()
-  let env = timer_env(clock, timers)
+  let env = timer_env(clock)
   let usage = types.Usage(4000, 10, Some(2000), None, None, None, None)
   let handle =
     extension.Session(
@@ -38,7 +38,7 @@ pub fn a_turn_without_a_call_waits_an_interval_from_the_last_ping_test() -> Nil 
         Ok(compaction.Answer(Some(usage), Error("")))
       },
       refresh: fn(_) { Nil },
-      compact_if_idle: fn(_) { Nil },
+      after_idle: fn(req) { process.send(timers, #(req.at_ms, req)) },
       awaited: fn() { True },
     )
   let call =
@@ -69,7 +69,14 @@ pub fn a_turn_without_a_call_waits_an_interval_from_the_last_ping_test() -> Nil 
     list.fold(due, warmer, fn(warmer, timer) {
       let #(at, message) = timer
       case at <= get(clock, 1) {
-        True -> warm.step(env, warmer, message)
+        True -> {
+          let assert extension.Notify(tag) = message.action
+          warm.step(
+            env,
+            warmer,
+            warm.Observed(handle, extension.IdleDue(tag, message.latest_ms)),
+          )
+        }
         False -> {
           process.send(timers, timer)
           warmer
@@ -98,17 +105,10 @@ pub fn a_turn_without_a_call_waits_an_interval_from_the_last_ping_test() -> Nil 
   assert drain(pings, []) == [1_018_000]
 }
 
-fn timer_env(
-  clock: Cells,
-  timers: process.Subject(#(Int, warm.Message)),
-) -> warm.Env {
-  warm.Env(
-    now: fn() { get(clock, 1) },
-    after: fn(delay, message) {
-      process.send(timers, #(get(clock, 1) + delay, message))
-    },
-    plan: fn(_) { Some(warm.Plan(10_000, 9000, 3, False)) },
-  )
+fn timer_env(clock: Cells) -> warm.Env {
+  warm.Env(now: fn() { get(clock, 1) }, plan: fn(_) {
+    Some(warm.Plan(10_000, 9000, 3, False, False))
+  })
 }
 
 fn drain(subject: process.Subject(a), acc: List(a)) -> List(a) {

@@ -27,27 +27,24 @@ export function choiceQuestion(
   item: CatalogCandidate,
   scope: Scope,
   value: boolean | null,
-  candidates: CatalogCandidate[],
+  strategies: CatalogCandidate[],
 ): string {
   const where = scope === 'global' ? 'for all sessions' : 'for this session';
-  const active = (candidate: CatalogCandidate) =>
-    scope === 'global' ? globalOn(candidate) : candidate.effective_enabled;
-  const replaces = (id: string) =>
-    item.id !== id && candidates.some((c) => c.id === id && active(c));
+  const active = strategies.find(
+    (candidate) =>
+      candidate.id !== item.id &&
+      (scope === 'global' ? globalOn(candidate) : candidate.effective_enabled),
+  );
   let question =
     value === null
       ? `follow all sessions for ${displayName(item)} again?`
       : `${value ? 'enable' : 'disable'} ${displayName(item)} ${where}?`;
   if (strategy(item) && value) {
     question = `switch memory to ${displayName(item)} ${where}?`;
-    if (replaces('coding-lcm'))
+    if (active?.id === 'coding-lcm')
       question +=
         " coding-lcm's summaries stay readable through the lcm tools.";
   }
-  if (value && item.id === 'idle-compact' && replaces('warm'))
-    question += ' this disables cache warming.';
-  if (value && item.id === 'warm' && replaces('idle-compact'))
-    question += ' this disables idle compaction.';
   if (!value && value !== null && shelfOf(item) === 'builtins')
     question += ' this also turns off extensions that need it.';
   question +=

@@ -42,14 +42,14 @@ pub fn change_defaults(
   current: List(#(String, Bool)),
   changes: List(#(String, Option(Bool))),
 ) -> Result(List(#(String, Bool)), SelectionError) {
-  let choices =
-    list.fold(changes, dict.from_list(current), fn(choices, change) {
-      case change.1 {
-        None -> dict.delete(choices, change.0)
-        Some(enabled) -> dict.insert(choices, change.0, enabled)
-      }
+  let strategies =
+    list.filter(changes, fn(change) {
+      change.1 == Some(True) && compaction_named(installed, change.0)
     })
-  use choices <- result.try(normalize_choices(installed, choices, changes))
+  use _ <- result.try(case strategies {
+    [] | [_] -> Ok(Nil)
+    _ -> Error(ConflictingStrategies)
+  })
   use _ <- result.try(
     list.try_each(changes, fn(change) {
       case
@@ -63,6 +63,15 @@ pub fn change_defaults(
       }
     }),
   )
+  let choices =
+    list.fold(changes, dict.from_list(current), fn(choices, change) {
+      case change.1 {
+        None -> dict.delete(choices, change.0)
+        Some(enabled) -> dict.insert(choices, change.0, enabled)
+      }
+    })
+  let choices =
+    remove_replaced_strategies(choices, strategies, installed, changes)
   let choices = dict.to_list(choices)
   use _ <- result.try(
     validate_selection(select(installed, built_in, choices))
@@ -71,70 +80,41 @@ pub fn change_defaults(
   Ok(choices)
 }
 
-/// Each explicit choice displaces only the other members of its own group.
-/// Preserve explicit false and inherited (null) edits in the same patch.
-pub fn normalize_choices(
-  installed: List(extension.Extension),
+fn remove_replaced_strategies(
   choices: dict.Dict(String, Bool),
+  strategies: List(#(String, Option(Bool))),
+  installed: List(extension.Extension),
   changes: List(#(String, Option(Bool))),
-) -> Result(dict.Dict(String, Bool), SelectionError) {
-  list.try_fold(groups(installed), choices, fn(choices, group) {
-    let enabled =
-      list.filter(changes, fn(change) {
-        change.1 == Some(True) && list.contains(group, change.0)
+) -> dict.Dict(String, Bool) {
+  case strategies {
+    [chosen] ->
+      dict.fold(choices, choices, fn(choices, name, enabled) {
+        case
+          enabled
+          && name != chosen.0
+          && compaction_named(installed, name)
+          && !list.any(changes, fn(change) { change.0 == name })
+        {
+          True -> dict.delete(choices, name)
+          False -> choices
+        }
       })
-    case enabled {
-      [] -> Ok(choices)
-      [_] ->
-        Ok(
-          list.fold(group, choices, fn(saved, name) {
-            case
-              dict.get(saved, name) == Ok(True)
-              && result.is_error(list.key_find(changes, name))
-            {
-              True -> dict.delete(saved, name)
-              False -> saved
-            }
-          }),
-        )
-      _ -> Error(ConflictingStrategies)
-    }
-  })
+    _ -> choices
+  }
 }
 
-/// One explicit choice in a group displaces inherited defaults. Leave
-/// conflicting explicit choices for validation rather than picking a winner.
+/// At most one compaction strategy runs: when several are enabled and one of
+/// them is explicitly chosen, the others are dropped.
 fn exclusive(
   items: List(a),
-  groups: List(List(String)),
-  name: fn(a) -> String,
-  chosen: fn(String) -> Bool,
+  strategy: fn(a) -> Bool,
+  chosen: fn(a) -> Bool,
 ) -> List(a) {
-  list.fold(groups, items, fn(items, group) {
-    case list.any(group, chosen) {
-      True ->
-        list.filter(items, fn(item) {
-          !list.contains(group, name(item)) || chosen(name(item))
-        })
-      False -> items
-    }
-  })
-}
-
-fn groups(installed: List(extension.Extension)) -> List(List(String)) {
-  [is_compaction, extension.cache_policy]
-  |> list.map(fn(member) {
-    list.filter(installed, member) |> list.map(fn(ext) { ext.name })
-  })
-}
-
-fn siblings(
-  installed: List(extension.Extension),
-  name: String,
-) -> List(String) {
-  groups(installed)
-  |> list.find(list.contains(_, name))
-  |> result.unwrap([])
+  let strategies = list.filter(items, strategy)
+  case list.length(strategies) > 1 && list.any(strategies, chosen) {
+    True -> list.filter(items, fn(item) { !strategy(item) || chosen(item) })
+    False -> items
+  }
 }
 
 /// The built-in defaults with the user's global choices from the `enabled`
@@ -190,21 +170,29 @@ pub fn defaults_with(
   built_in: List(String),
   chosen: dict.Dict(String, Bool),
 ) -> List(String) {
-  defaults_among(groups(installed), built_in, chosen)
+  defaults_among(compaction_names(installed), built_in, chosen)
 }
 
 /// `defaults_with` with the installed compaction strategies named.
 fn defaults_among(
-  strategies: List(List(String)),
+  strategies: List(String),
   built_in: List(String),
   chosen: dict.Dict(String, Bool),
 ) -> List(String) {
   exclusive(
     global_defaults(built_in, chosen),
-    strategies,
-    fn(name) { name },
+    list.contains(strategies, _),
     fn(name) { dict.get(chosen, name) == Ok(True) },
   )
+}
+
+fn compaction_names(installed: List(extension.Extension)) -> List(String) {
+  list.filter_map(installed, fn(ext) {
+    case is_compaction(ext) {
+      True -> Ok(ext.name)
+      False -> Error(Nil)
+    }
+  })
 }
 
 /// Whether an extension runs for sessions with no override of their own,
@@ -213,7 +201,7 @@ fn enabled_by_default(
   installed: List(extension.Extension),
   default_enabled: List(String),
 ) -> fn(String) -> Bool {
-  let strategies = groups(installed)
+  let strategies = compaction_names(installed)
   fn(name) {
     list.contains(
       defaults_among(strategies, default_enabled, global_choices()),
@@ -372,13 +360,13 @@ fn proposed_choices(
   defaults: List(String),
   current: List(#(String, Bool)),
 ) -> #(List(String), List(#(String, Bool))) {
-  let group = siblings(installed, name)
   let switching = case change {
-    SetSession(_, True) | SetGlobal(_, True) -> group != []
+    SetSession(_, True) | SetGlobal(_, True) ->
+      compaction_named(installed, name)
     _ -> False
   }
   let survives = fn(other: String) -> Bool {
-    other != name && { !switching || !list.contains(group, other) }
+    other != name && { !switching || !compaction_named(installed, other) }
   }
   let #(defaults, current) = case change {
     SetSession(name, value) -> #(defaults, [
@@ -402,9 +390,9 @@ fn proposed_choices(
     True, SetSession(..) ->
       list.append(
         current,
-        list.filter_map(group, fn(other) {
-          case other != name {
-            True -> Ok(#(other, False))
+        list.filter_map(installed, fn(ext) {
+          case is_compaction(ext) && ext.name != name {
+            True -> Ok(#(ext.name, False))
             False -> Error(Nil)
           }
         }),
@@ -478,9 +466,9 @@ pub fn record_selected(
   built_in: List(String),
 ) -> Result(Nil, String) {
   let name = change_name(change)
-  let group = siblings(installed, name)
   let replacing = case change {
-    SetSession(_, True) | SetGlobal(_, True) -> group != []
+    SetSession(_, True) | SetGlobal(_, True) ->
+      compaction_named(installed, name)
     _ -> False
   }
   case change, replacing {
@@ -491,7 +479,9 @@ pub fn record_selected(
         ledger,
         installed,
         built_in,
-        list.map(group, fn(other) { #(other, other == name) }),
+        installed
+          |> list.filter(is_compaction)
+          |> list.map(fn(other) { #(other.name, other.name == name) }),
       )
     _, _ -> record(ledger, session, change, installed, built_in)
   }
@@ -888,6 +878,8 @@ pub fn select(
       list.key_find(overrides, ext.name)
       |> result.unwrap(list.contains(defaults, ext.name))
     })
-  let chosen = fn(name) { list.key_find(overrides, name) == Ok(True) }
-  exclusive(selected, groups(installed), fn(ext) { ext.name }, chosen)
+  let chosen = fn(ext: extension.Extension) {
+    list.key_find(overrides, ext.name) == Ok(True)
+  }
+  exclusive(selected, is_compaction, chosen)
 }

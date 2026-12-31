@@ -130,7 +130,7 @@ type Cells
 type World {
   World(
     cells: Cells,
-    timers: Subject(#(Int, warm.Message)),
+    timers: Subject(#(Int, extension.IdleRequest)),
     pings: Subject(#(Int, types.Request)),
   )
 }
@@ -167,7 +167,7 @@ fn session(world: World) -> extension.Session {
       }
     },
     refresh: fn(_) { Nil },
-    compact_if_idle: fn(_) { Nil },
+    after_idle: fn(req) { process.send(world.timers, #(req.at_ms, req)) },
     awaited: fn() { get(world.cells, 2) == 1 },
   )
 }
@@ -243,20 +243,14 @@ fn run(case_: Case, counts: Cells) -> Nil {
     World(atomics(3, []), process.new_subject(), process.new_subject())
   put(world.cells, 1, 1_000_000)
   put(world.cells, 2, 1)
-  let plan = warm.Plan(ttl_ms:, interval_ms:, cap:, from_start:)
+  let plan = warm.Plan(ttl_ms:, interval_ms:, cap:, from_start:, compact: False)
   let env =
-    warm.Env(
-      now: fn() { get(world.cells, 1) },
-      after: fn(delay, message) {
-        process.send(world.timers, #(get(world.cells, 1) + delay, message))
-      },
-      plan: fn(call) {
-        case call.profile {
-          "warm" -> Some(plan)
-          _ -> None
-        }
-      },
-    )
+    warm.Env(now: fn() { get(world.cells, 1) }, plan: fn(call) {
+      case call.profile {
+        "warm" -> Some(plan)
+        _ -> None
+      }
+    })
   let handle = session(world)
   let observe = fn(warmer, event) {
     warm.step(env, warmer, warm.Observed(handle, event))
@@ -274,11 +268,11 @@ fn model_turn(
   observe: fn(warm.Warmer, extension.SessionEvent) -> warm.Warmer,
   warmer: warm.Warmer,
   model: Model,
-  timers: List(#(Int, warm.Message)),
+  timers: List(#(Int, extension.IdleRequest)),
   sent: Option(Int),
   cancelled: Bool,
   now: Int,
-) -> #(warm.Warmer, Model, List(#(Int, warm.Message))) {
+) -> #(warm.Warmer, Model, List(#(Int, extension.IdleRequest))) {
   let warmer = observe(warmer, extension.Stirred)
   let model = Model(..model, generation: model.generation + 1)
   let #(warmer, model) = case sent {
@@ -304,9 +298,9 @@ fn model_step(
   env: warm.Env,
   counts: Cells,
   observe: fn(warm.Warmer, extension.SessionEvent) -> warm.Warmer,
-  state: #(warm.Warmer, Model, List(#(Int, warm.Message))),
+  state: #(warm.Warmer, Model, List(#(Int, extension.IdleRequest))),
   op: Op,
-) -> #(warm.Warmer, Model, List(#(Int, warm.Message))) {
+) -> #(warm.Warmer, Model, List(#(Int, extension.IdleRequest))) {
   let #(warmer, model, timers) = state
   let now = get(world.cells, 1)
   let timers = list.append(timers, drain(world.timers, []))
@@ -366,19 +360,30 @@ fn fire(
   counts: Cells,
   warmer: warm.Warmer,
   model: Model,
-  timers: List(#(Int, warm.Message)),
-) -> #(warm.Warmer, Model, List(#(Int, warm.Message))) {
+  timers: List(#(Int, extension.IdleRequest)),
+) -> #(warm.Warmer, Model, List(#(Int, extension.IdleRequest))) {
   let now = get(world.cells, 1)
   let timers = list.append(timers, drain(world.timers, []))
   let #(due, later) = list.partition(timers, fn(timer) { timer.0 <= now })
   case list.sort(due, fn(a, b) { int.compare(a.0, b.0) }) {
     [] -> #(warmer, model, later)
     [#(_, message), ..rest] -> {
-      let warmer = warm.step(env, warmer, message)
+      let warmer = {
+        let assert extension.Notify(tag) = message.action
+        warm.step(
+          env,
+          warmer,
+          warm.Observed(
+            session(world),
+            extension.IdleDue(tag, message.latest_ms),
+          ),
+        )
+      }
       let model = case drain(world.pings, []), message {
         [], _ -> model
-        [#(at, request)], warm.Tick(generation, latest_ms) ->
-          check(world, counts, model, at, request, generation, latest_ms)
+        [#(at, request)],
+          extension.IdleRequest(_, latest_ms, extension.Notify(generation))
+        -> check(world, counts, model, at, request, generation, latest_ms)
         _, _ -> panic as "a tick sent more than one ping"
       }
       fire(world, env, counts, warmer, model, list.append(rest, later))

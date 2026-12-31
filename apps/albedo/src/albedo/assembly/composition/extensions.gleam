@@ -160,7 +160,6 @@ pub fn declared() -> Config {
     albedo_ext_macos_messages.extension(),
     albedo_ext_hooks.extension(),
     albedo_ext_warm.extension(),
-    albedo_ext_warm.idle_compact(),
     albedo_ext_exa.extension(),
     albedo_ext_searxng.extension(),
     albedo_ext_web_search.extension(),

@@ -28,6 +28,7 @@ import albedo/runtime
 import albedo/runtime/admission
 import albedo_clock
 import albedo_model as types
+import albedo_sdk/extension
 import albedo_sdk/queue
 import albedo_sdk/session_info
 import albedo_sdk/store
@@ -44,6 +45,87 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/set
 import gleam/string
+
+/// One outstanding idle action per managed extension. The epoch fences
+/// handles handed out before activity; a serial fences replaced timers even
+/// when the old alarm is already in the mailbox.
+pub opaque type Idle {
+  Idle(epoch: Int, serial: Int, pending: dict.Dict(String, Alarm))
+}
+
+type Alarm {
+  Alarm(serial: Int, timer: process.Timer, request: extension.IdleRequest)
+}
+
+@internal
+pub fn idle() -> Idle {
+  Idle(0, 0, dict.new())
+}
+
+@internal
+pub fn idle_epoch(state: State(m)) -> Int {
+  state.idle.epoch
+}
+
+fn cancel_alarm(alarm: Alarm) -> Nil {
+  let _remaining = process.cancel_timer(alarm.timer)
+  Nil
+}
+
+@internal
+pub fn cancel_idle(state: State(m)) -> State(m) {
+  let Idle(epoch, serial, pending) = state.idle
+  dict.each(pending, fn(_, alarm) { cancel_alarm(alarm) })
+  State(..state, idle: Idle(epoch + 1, serial, dict.new()))
+}
+
+/// The request already names absolute wall times. Do not scale the
+/// difference again, even when the extension uses a test clock.
+@internal
+pub fn after_idle(
+  state: State(m),
+  owner: String,
+  epoch: Int,
+  request: extension.IdleRequest,
+  due: fn(String, Int) -> m,
+) -> State(m) {
+  let idle = state.idle
+  let now = albedo_clock.system_ms()
+  let delay = int.max(0, request.at_ms - now)
+  use <- bool.guard(
+    epoch != idle.epoch
+      || request.latest_ms < now
+      || request.at_ms > request.latest_ms
+      || delay > 4_294_967_295,
+    state,
+  )
+  case dict.get(idle.pending, owner) {
+    Ok(alarm) -> cancel_alarm(alarm)
+    Error(Nil) -> Nil
+  }
+  let serial = idle.serial + 1
+  let timer =
+    albedo_clock.send_at(state.self, request.at_ms, due(owner, serial))
+  let pending = dict.insert(idle.pending, owner, Alarm(serial, timer, request))
+  State(..state, idle: Idle(epoch, serial, pending))
+}
+
+/// Consume once, even if the actor ultimately refuses the action.
+@internal
+pub fn take_idle(
+  state: State(m),
+  owner: String,
+  serial: Int,
+) -> #(State(m), Option(extension.IdleRequest)) {
+  let idle = state.idle
+  case dict.get(idle.pending, owner) {
+    Ok(alarm) if alarm.serial == serial -> {
+      let idle = Idle(..idle, pending: dict.delete(idle.pending, owner))
+      #(State(..state, idle:), Some(alarm.request))
+    }
+    _ -> #(state, None)
+  }
+}
 
 pub type Watcher {
   Watcher(
@@ -146,8 +228,7 @@ pub type State(message) {
     /// Bumped at each model request and tool call; a rest timer armed under
     /// an older value is stale.
     rest_token: Int,
-    /// A cache policy may spend only the latest call's idle deadline.
-    cache_epoch: Int,
+    idle: Idle,
     home: String,
     self: Subject(message),
     history: Option(List(transcript.Entry)),
@@ -1210,13 +1291,8 @@ pub fn invalidate_prompt_cache(
   state: State(message),
   pin: provider_request.Pin,
 ) -> State(message) {
-  State(
-    ..state,
-    pin:,
-    prepared_head: None,
-    latest_usage: None,
-    cache_epoch: state.cache_epoch + 1,
-  )
+  State(..state, pin:, prepared_head: None, latest_usage: None)
+  |> cancel_idle
 }
 
 fn park_once(parked: List(message), work: message) -> List(message) {

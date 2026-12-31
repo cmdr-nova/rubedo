@@ -427,7 +427,7 @@ pub fn handle_change_configuration(
         Ok(_) ->
           session_shared.answer(
             session_shared.wake_if_unhalted(
-              session_state.State(..state, cache_epoch: state.cache_epoch + 1),
+              session_state.cancel_idle(state),
               was_halted,
               signals,
             ),

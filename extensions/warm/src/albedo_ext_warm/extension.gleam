@@ -1,16 +1,6 @@
-//// The prompt-cache warmer. A session that sits idle waiting on work that
-//// will wake it (its children or background jobs still running) re-sends the request its last
-//// turn actually sent, with only the output budget lowered, just before the
-//// provider's cache would expire: the next real turn reads its context from
-//// cache instead of rewriting it.
-////
-//// Each session gets its own warmer process, which hears the session through
-//// `observe`, keeps the last sent call in memory only, and pings through the
-//// session's background call. Disabling the extension closes the process, so
-//// pending pings go with it. A daemon restart loses the call; a session that
-//// still waits comes back with it rebuilt (`Restored`). Each ping
-//// also measures one TTL for free: its request row's `cachedInputTokens`
-//// says whether the cache was still there.
+//// One cache manager per session. A successful turn can earn a single
+//// compaction before expiry, optionally preceded by a bounded run of pings.
+//// Ordinary warming still requires awaited work and can resume after restart.
 
 import albedo_clock
 import albedo_model as types
@@ -21,7 +11,6 @@ import albedo_sdk/settings
 import albedo_sdk/worker
 import gleam/bool
 import gleam/dynamic/decode
-import gleam/erlang/process.{type Subject}
 import gleam/float
 import gleam/int
 import gleam/list
@@ -32,10 +21,9 @@ import gleam/string
 pub fn extension() -> extension.Extension {
   extension.Extension(
     "warm",
-    "Keeps an idle session's prompt cache warm while its children or background jobs run",
+    "Manages the prompt cache by warming it or compacting idle conversations before expiry",
     [],
     [
-      extension.CachePolicyPlugin,
       extension.SettingsPlugin(settings.declaration(config_section())),
       extension.OwnedManagedPlugin(prepare),
     ],
@@ -45,83 +33,124 @@ pub fn extension() -> extension.Extension {
   )
 }
 
-/// One session's warmer: the last turn call and the session to repeat it
-/// through, a generation that any new activity raises (a tick scheduled
-/// under an older one is dropped), and the pings this idle stretch has sent.
-pub opaque type Warmer {
-  Warmer(
-    sent: Option(#(extension.Session, extension.SentCall)),
-    generation: Int,
-    pings: Int,
+/// The `warm` owner and its original threshold stay valid on upgrade.
+pub type Config {
+  Config(
+    min_cached: Int,
+    compact: Bool,
+    min_compact: Int,
+    min_ttl: Int,
+    before: Int,
   )
 }
 
-/// A warmer with no call to repeat.
+pub fn config_section() -> settings.Section(Config) {
+  let minimum =
+    settings.whole(
+      "minCachedTokens",
+      "warming threshold",
+      "Minimum cached tokens for a warming ping.",
+      1024,
+      0,
+      10_000_000,
+    )
+  let compact =
+    settings.toggle(
+      "idleCompact",
+      "idle compaction",
+      "On: compact before expiry instead of ongoing cache warming. Off: disable idle compaction and warm only while waiting for work. Both can spend provider usage.",
+      False,
+    )
+  let tokens =
+    settings.whole(
+      "compactMinCachedTokens",
+      "compaction threshold",
+      "Minimum tokens read from or written to cache before an idle fold.",
+      100_000,
+      1,
+      10_000_000,
+    )
+  let ttl =
+    settings.whole(
+      "minTtlSeconds",
+      "minimum TTL for compaction",
+      "Skip idle compaction for cache lifetimes shorter than this many seconds.",
+      600,
+      1,
+      31_536_000,
+    )
+  let pings =
+    settings.whole(
+      "pingsBeforeCompact",
+      "pings before compaction",
+      "Warm up to this many times before folding, even without pending work. Zero folds before the first expiry. The cost cap still applies.",
+      0,
+      0,
+      1000,
+    )
+  let decoder = {
+    use minimum <- settings.value(minimum)
+    use compact <- settings.value(compact)
+    use tokens <- settings.value(tokens)
+    use ttl <- settings.value(ttl)
+    use pings <- settings.value(pings)
+    decode.success(Config(minimum, compact, tokens, ttl, pings))
+  }
+  settings.section(
+    "warm",
+    "cache management",
+    settings.ModelsAndCaching,
+    [
+      settings.field(minimum),
+      settings.field(compact),
+      settings.field(tokens),
+      settings.field(ttl),
+      settings.field(pings),
+    ],
+    decoder,
+    Ok,
+  )
+}
+
+/// `fresh` means a call belongs to this turn, not an earlier turn or a
+/// restore. `armed` records the plan to revalidate before spending anything.
+pub opaque type Warmer {
+  Warmer(
+    sent: Option(extension.SentCall),
+    generation: Int,
+    pings: Int,
+    fresh: Bool,
+    armed: Option(Plan),
+  )
+}
+
 pub fn new() -> Warmer {
-  Warmer(None, 0, 0)
+  Warmer(None, 0, 0, False, None)
 }
 
 pub type Message {
   Observed(extension.Session, extension.SessionEvent)
-  /// A ping is due. `latest_ms` is the last moment it still goes out.
-  Tick(generation: Int, latest_ms: Int)
 }
 
-/// How to keep a prefix warm: the cache's lifetime, how often to ping, how
-/// many consecutive pings still pay for themselves, and whether the TTL clock
-/// counts from the send's start or its finish.
 pub type Plan {
-  Plan(ttl_ms: Int, interval_ms: Int, cap: Int, from_start: Bool)
+  Plan(ttl_ms: Int, interval_ms: Int, cap: Int, from_start: Bool, compact: Bool)
 }
 
-/// What `step` reads from outside: the wall clock in milliseconds, a timer
-/// that delivers a message to the warmer after a delay, and the plan for a
-/// call, which reads the cache table and the saved settings.
 pub type Env {
-  Env(
-    now: fn() -> Int,
-    after: fn(Int, Message) -> Nil,
-    plan: fn(extension.SentCall) -> Option(Plan),
-  )
+  Env(now: fn() -> Int, plan: fn(extension.SentCall) -> Option(Plan))
 }
 
-/// The daemon's: the system clock, `inbox`'s timers, and the cache table.
-fn env(inbox: Subject(Message)) -> Env {
-  Env(
-    now: albedo_clock.system_ms,
-    after: fn(delay, message) {
-      // `plan` already scaled `ttl_ms` and `interval_ms` once via `delay_ms`
-      // against unscaled `system_ms()`; avoid scaling `delay` a second time.
-      let _cancel = arm(inbox, delay, message)
-      Nil
-    },
-    plan: plan_for,
-  )
-}
-
-/// Both cache policies subtract wall time from a deadline already scaled
-/// by `delay_ms`. A second scaling here would make the timer fire early.
-pub fn arm(inbox: Subject(a), delay: Int, message: a) -> fn() -> Nil {
-  let timer = process.send_after(inbox, delay, message)
-  fn() {
-    let _cancelled = process.cancel_timer(timer)
-    Nil
-  }
-}
-
-/// The warmer runs unlinked: closing it must not take the runtime down, and
-/// a crash in it must not either.
 fn prepare(
   preparation: extension.Preparation,
 ) -> Result(Option(extension.Owned), String) {
   worker.observer(
     preparation.owner,
-    fn(running) { serve(running, env(worker.inbox(running)), new()) },
+    fn(running) { serve(running, Env(albedo_clock.system_ms, plan_for), new()) },
     Observed,
     5000,
   )
   |> result.map(Some)
-  |> result.replace_error("the warmer did not start")
+  |> result.replace_error("the cache manager did not start")
 }
 
 fn serve(running: worker.Running(Message), env: Env, warmer: Warmer) -> Nil {
@@ -131,43 +160,42 @@ fn serve(running: worker.Running(Message), env: Env, warmer: Warmer) -> Nil {
   }
 }
 
-/// One message's effect: the warmer after it, with any ping sent through the
-/// session's `call` and any next tick handed to `env.after`.
+/// Only use the latest event's handle. In particular a failed turn can
+/// leave an older request worth warming, but its old handle is stale.
 pub fn step(env: Env, warmer: Warmer, message: Message) -> Warmer {
-  case message {
-    // What a turn call sent is what a ping repeats, and a new idle
-    // stretch's budget begins.
-    Observed(handle, extension.CallSent(call)) ->
-      Warmer(..warmer, sent: Some(#(handle, call)), pings: 0)
-    Observed(_, extension.Stirred) ->
-      Warmer(..warmer, generation: warmer.generation + 1)
-    // Nothing the next turn sends is warm yet.
-    Observed(_, extension.Compacted) ->
-      Warmer(sent: None, generation: warmer.generation + 1, pings: 0)
-    // A restart lost the call this warmer kept; the session rebuilt it.
-    // Whether work still waits is asked when the ping would go out: children
-    // the restart resumes may not run yet.
-    Observed(handle, extension.Restored(call, pings)) ->
-      step_restored(env, warmer, handle, call, pings)
-    // A turn's start changes nothing a ping repeats; its calls report it.
-    Observed(_, extension.TurnStarted(_))
-    | Observed(_, extension.Responding)
-    | Observed(_, extension.CallWriting(..))
-    | Observed(_, extension.TurnFailed(_)) -> warmer
-    Observed(_, extension.TurnEnded(cancelled: True)) -> warmer
-    // Whether work still waits is asked when the ping would go out, as
-    // after a restore: a job the turn started reports its start once its
-    // process has spawned, which can be after the cell's result ended the
-    // turn.
-    Observed(_, extension.TurnEnded(cancelled: False)) ->
-      step_turn_ended(env, warmer)
-    // A tick that fires late (a sleeping machine, a blocked scheduler) finds
-    // the cache probably gone, so a ping would pay for a rewrite.
-    Tick(generation, latest_ms) -> step_tick(env, warmer, generation, latest_ms)
+  let Observed(handle, event) = message
+  case event {
+    extension.CallSent(call) ->
+      Warmer(Some(call), warmer.generation, 0, True, None)
+    extension.Stirred ->
+      Warmer(
+        ..warmer,
+        generation: warmer.generation + 1,
+        fresh: False,
+        armed: None,
+      )
+    extension.Compacted -> Warmer(..new(), generation: warmer.generation + 1)
+    extension.TurnStarted(_)
+    | extension.TurnFailed(_)
+    | extension.TurnEnded(True) -> Warmer(..warmer, fresh: False, armed: None)
+    extension.Restored(call, pings) -> restore(env, warmer, handle, call, pings)
+    extension.TurnEnded(False) -> arm_turn(env, warmer, handle)
+    extension.IdleDue(generation, latest_ms) -> {
+      use <- bool.guard(generation != warmer.generation, warmer)
+      let disarmed = Warmer(..warmer, armed: None)
+      case warmer.sent, warmer.armed {
+        Some(call), Some(plan) ->
+          due(env, disarmed, handle, call, plan, latest_ms)
+        _, _ -> disarmed
+      }
+    }
+    extension.Responding | extension.CallWriting(..) -> warmer
   }
 }
 
-fn step_restored(
+/// Only ordinary warming resumes after restart. A restored request does
+/// not prove that the user left a successfully completed turn idle.
+fn restore(
   env: Env,
   warmer: Warmer,
   handle: extension.Session,
@@ -175,86 +203,85 @@ fn step_restored(
   pings: Int,
 ) -> Warmer {
   case warmer.sent, env.plan(call) {
-    None, Some(plan) if pings < plan.cap -> {
-      let warmer = Warmer(..warmer, sent: Some(#(handle, call)), pings:)
-      schedule(env, warmer, plan, call.started_ms, call.finished_ms)
-      warmer
-    }
+    None, Some(Plan(compact: False, cap:, ..) as plan) if pings < cap ->
+      schedule(handle, Warmer(..warmer, sent: Some(call), pings:), call, plan)
     _, _ -> warmer
   }
 }
 
-fn step_turn_ended(env: Env, warmer: Warmer) -> Warmer {
-  case planned(env, warmer) {
-    Some(#(_, call, plan)) ->
-      schedule(env, warmer, plan, call.started_ms, call.finished_ms)
-    None -> Nil
-  }
-  warmer
-}
-
-fn step_tick(
-  env: Env,
-  warmer: Warmer,
-  generation: Int,
-  latest_ms: Int,
-) -> Warmer {
-  use <- bool.guard(
-    when: generation != warmer.generation || env.now() > latest_ms,
-    return: warmer,
-  )
-  ping(env, warmer)
-}
-
-/// The call to repeat and its plan, while the stretch can still ping: the
-/// cache table gives a clock to beat, and pings remain in budget. Settings
-/// are re-read each time, so an edit to extensions.json takes effect without
-/// a restart.
-fn planned(
-  env: Env,
-  warmer: Warmer,
-) -> Option(#(extension.Session, extension.SentCall, Plan)) {
+fn arm_turn(env: Env, warmer: Warmer, handle: extension.Session) -> Warmer {
   case warmer.sent {
-    None -> None
-    Some(#(handle, call)) ->
+    None -> warmer
+    Some(call) ->
       case env.plan(call) {
-        Some(plan) if warmer.pings < plan.cap -> Some(#(handle, call, plan))
-        _ -> None
+        Some(plan) -> schedule(handle, warmer, call, plan)
+        None -> warmer
       }
   }
 }
 
-/// `planned`, when a ping is due now: work that will wake the session still
-/// runs. The plan is local arithmetic; asking whether work is still running
-/// costs the session a kernel observation, so it is asked last.
+/// Both modes anchor at the latest send (including a successful warm hit).
+/// Folds need extra headroom: the host stops offering replay at 90%.
+fn schedule(
+  handle: extension.Session,
+  warmer: Warmer,
+  call: extension.SentCall,
+  plan: Plan,
+) -> Warmer {
+  use <- bool.guard(plan.compact && !warmer.fresh, Warmer(..warmer, sent: None))
+  let fold = warmer.pings >= plan.cap
+  use <- bool.guard(fold && !plan.compact, warmer)
+  let anchor = case plan.from_start {
+    True -> call.started_ms
+    False -> call.finished_ms
+  }
+  let interval = case fold {
+    True -> int.min(plan.interval_ms, plan.ttl_ms * 85 / 100)
+    False -> plan.interval_ms
+  }
+  let at = anchor + interval
+  let latest = case fold {
+    True -> anchor + plan.ttl_ms * 90 / 100 - 1
+    False -> latest_ms(at, plan.ttl_ms, interval)
+  }
+  handle.after_idle(extension.IdleRequest(
+    at,
+    latest,
+    extension.Notify(warmer.generation),
+  ))
+  Warmer(..warmer, armed: Some(plan))
+}
+
+/// Re-read settings off the actor. A changed plan cannot turn an already
+/// scheduled ping into permission to compact (or vice versa).
 fn due(
   env: Env,
   warmer: Warmer,
-) -> Option(#(extension.Session, extension.SentCall, Plan)) {
-  case planned(env, warmer) {
-    Some(#(handle, _, _)) as due ->
-      case wanted(handle) {
-        True -> due
-        False -> None
-      }
-    None -> None
+  handle: extension.Session,
+  call: extension.SentCall,
+  plan: Plan,
+  latest: Int,
+) -> Warmer {
+  use <- bool.guard(env.plan(call) != Some(plan) || env.now() > latest, warmer)
+  case plan.compact, warmer.pings >= plan.cap {
+    True, True -> {
+      handle.after_idle(extension.IdleRequest(
+        env.now(),
+        latest,
+        extension.Compact,
+      ))
+      Warmer(..warmer, sent: None, fresh: False)
+    }
+    False, _ -> {
+      use <- bool.guard(!handle.awaited() || env.now() > latest, warmer)
+      ping(env, warmer, handle, call, plan)
+    }
+    True, False -> ping(env, warmer, handle, call, plan)
   }
 }
 
-/// A ping: the call as sent, with the smallest output budget the protocol
-/// accepts. It gives up at its first rate limit: a wait or another account
-/// would land it after the cache is gone, with the session waiting on it.
-/// The next one is scheduled only while the stretch still holds: a failed or
-/// refused ping ends it, and so does a cold one that should have been warm,
-/// since the TTL model was wrong — its request row keeps the evidence.
-fn ping(env: Env, warmer: Warmer) -> Warmer {
-  case due(env, warmer) {
-    None -> warmer
-    Some(#(handle, call, plan)) -> ping_due(env, warmer, handle, call, plan)
-  }
-}
-
-fn ping_due(
+/// A failed ping or a cold read ends the sequence, including any final fold.
+fn ping(
   env: Env,
   warmer: Warmer,
   handle: extension.Session,
@@ -272,39 +299,16 @@ fn ping_due(
   let warmer = Warmer(..warmer, pings: warmer.pings + 1)
   case outcome {
     Ok(compaction.Answer(usage:, ..)) -> {
-      let finished = env.now()
-      // The ping is now the latest send of the prefix, so a turn that
-      // ends without a call of its own waits an interval from it.
       let sent =
-        extension.SentCall(..call, started_ms: started, finished_ms: finished)
-      let warmer = Warmer(..warmer, sent: Some(#(handle, sent)))
-      case cache_lost(call, usage), warmer.pings < plan.cap {
-        False, True -> schedule(env, warmer, plan, started, finished)
-        _, _ -> Nil
+        extension.SentCall(..call, started_ms: started, finished_ms: env.now())
+      let warmer = Warmer(..warmer, sent: Some(sent))
+      case cache_lost(call, usage) {
+        True -> warmer
+        False -> schedule(handle, warmer, sent, plan)
       }
-      warmer
     }
     Error(_) -> warmer
   }
-}
-
-/// The next tick, the plan's interval after the send it follows, counted
-/// from the send's start when the entry's clock does.
-fn schedule(
-  env: Env,
-  warmer: Warmer,
-  plan: Plan,
-  started_ms: Int,
-  finished_ms: Int,
-) -> Nil {
-  let anchor = case plan.from_start {
-    True -> started_ms
-    False -> finished_ms
-  }
-  let at = anchor + plan.interval_ms
-  let latest = latest_ms(at, plan.ttl_ms, plan.interval_ms)
-  let delay = int.max(0, at - env.now())
-  env.after(delay, Tick(warmer.generation, latest))
 }
 
 /// Budgeted Claude thinking needs 1024 thinking tokens and 4000 for output.
@@ -316,80 +320,46 @@ fn ping_budget(protocol: types.Protocol, model: String) -> Int {
   }
 }
 
-/// Whether work that will wake this idle session is still under way: a
-/// background job not started as a service, or a child working in a turn or
-/// on a job of its own. One small test, so persistent agents can add their
-/// own reason later.
-fn wanted(handle: extension.Session) -> Bool {
-  handle.awaited()
-}
-
-fn min_cached() -> settings.Setting(Int) {
-  settings.whole(
-    "minCachedTokens",
-    "smallest cache",
-    "The smallest cached prompt prefix, in tokens, worth a ping to keep warm.",
-    1024,
-    0,
-    10_000_000,
-  )
-}
-
-fn config_section() -> settings.Section(Int) {
-  settings.section(
-    "warm",
-    "prompt cache warming",
-    settings.ModelsAndCaching,
-    [settings.field(min_cached())],
-    settings.value(min_cached(), decode.success),
-    Ok,
-  )
-}
-
-/// The smallest cached prefix worth a round trip, the default when the
-/// saved one is unusable: a warmer never stops over a setting.
-fn min_cached_tokens() -> Int {
-  settings.load_section(config_section())
-  |> result.unwrap(1024)
-}
-
-/// The plan for one call, from the cache-table entry of the provider its
-/// profile resolves to.
 fn plan_for(call: extension.SentCall) -> Option(Plan) {
+  use config <- option.then(
+    settings.load_section(config_section()) |> option.from_result,
+  )
   plan(
     call,
     cache_ttl.for_call(call.profile, call.endpoint, call.request.model),
-    min_cached_tokens(),
+    config,
   )
 }
 
-/// The plan for one sent request, or `None` when no clock can be beat: the
-/// shortest TTL its cache marks ask for, or with none (the OpenAI protocols,
-/// which cache on their own) the cache table's first tier, and only while
-/// the entry's policy is one a ping can extend. A prefix smaller than
-/// `min_cached` tokens is not worth a round trip.
-fn plan(
+/// A short or unknown TTL never earns a fold. The warm-only default is
+/// unaffected by the compaction thresholds. Even explicit pings are capped
+/// at the break-even point and respect the original warming threshold.
+pub fn plan(
   sent: extension.SentCall,
   entry: Option(cache_ttl.Entry),
-  min_cached: Int,
+  config: Config,
 ) -> Option(Plan) {
-  case resolution(sent, entry) {
-    None -> None
-    Some(#(ttl_seconds, write, read, from_start)) ->
-      case cached_prefix(sent.usage) < min_cached {
-        True -> None
-        False ->
-          case cap(write, read) {
-            0 -> None
-            pings ->
-              Some(Plan(
-                albedo_clock.delay_ms(ttl_seconds * 1000),
-                albedo_clock.delay_ms(interval_ms(ttl_seconds)),
-                pings,
-                from_start,
-              ))
-          }
-      }
+  use #(seconds, write, read, from_start) <- option.then(resolution(sent, entry))
+  let cached = cached_prefix(sent.usage)
+  let allowed = case cached < config.min_cached {
+    True -> 0
+    False -> cap(write, read)
+  }
+  let limit = case config.compact {
+    False -> allowed
+    True -> int.min(allowed, config.before)
+  }
+  case config.compact {
+    False if limit == 0 -> None
+    True if seconds < config.min_ttl || cached < config.min_compact -> None
+    _ ->
+      Some(Plan(
+        albedo_clock.delay_ms(seconds * 1000),
+        albedo_clock.delay_ms(interval_ms(seconds)),
+        limit,
+        from_start,
+        config.compact,
+      ))
   }
 }
 
@@ -486,7 +456,7 @@ pub fn latest_ms(at: Int, ttl_ms: Int, interval_ms: Int) -> Int {
 
 /// Ping at the smaller of ten percent and ten seconds under the TTL, so the
 /// entry is always refreshed with time to spare.
-pub fn interval_ms(ttl_seconds: Int) -> Int {
+fn interval_ms(ttl_seconds: Int) -> Int {
   let margin = { ttl_seconds - 10 } * 1000
   case ttl_seconds > 10 {
     True -> int.min(ttl_seconds * 900, margin)
@@ -505,7 +475,7 @@ fn cap(write: Float, read: Float) -> Int {
 
 /// Tokens the last turn found in the cache: what it read plus what it wrote.
 /// An unreported count is zero, which keeps a first write-only turn warmable.
-pub fn cached_prefix(usage: Option(types.Usage)) -> Int {
+fn cached_prefix(usage: Option(types.Usage)) -> Int {
   case usage {
     Some(types.Usage(
       cached_input_tokens: cached,

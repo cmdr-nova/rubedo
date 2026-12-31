@@ -226,7 +226,8 @@ pub type Message {
   GlancesObserved(Result(runtime.CompositionObservation, String))
   /// See `extension.Session.awaited`.
   ReadAwaited(Subject(fn() -> Bool))
-  CompactIfIdle(epoch: Int, latest: Int)
+  AfterIdle(owner: String, epoch: Int, request: extension.IdleRequest)
+  IdleDue(owner: String, serial: Int)
   /// The kernel handle, for a read that must wait on it outside the actor.
   ReadKernel(Subject(Option(python.Kernel)))
   /// A commit stored or withdrew a row in this session's inbox

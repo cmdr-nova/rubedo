@@ -57,7 +57,7 @@ pub type Signals(message) {
     ) -> message,
     refresh_requested: fn(String) -> message,
     read_awaited: fn(Subject(fn() -> Bool)) -> message,
-    compact_if_idle: fn(Int, Int) -> message,
+    after_idle: fn(String, Int, extension.IdleRequest) -> message,
     run_messages: session_run.Messages(message),
   )
 }
@@ -315,11 +315,28 @@ pub fn observe(
   event: extension.SessionEvent,
   signals: Signals(message),
 ) -> Nil {
+  observe_for(state, None, event, signals)
+}
+
+@internal
+pub fn observe_for(
+  state: State(message),
+  target: Option(String),
+  event: extension.SessionEvent,
+  signals: Signals(message),
+) -> Nil {
   case session_state.composition(state) {
     Some(kernel) ->
       runtime.observe(
         kernel,
-        background_handle(state.info.id, state.self, state.cache_epoch, signals),
+        target,
+        background_handle(
+          state.info.id,
+          state.self,
+          session_state.idle_epoch(state),
+          signals,
+          _,
+        ),
         event,
       )
     None -> Nil
@@ -332,8 +349,9 @@ pub fn stirred(
   state: State(message),
   signals: Signals(message),
 ) -> State(message) {
+  let state = session_state.cancel_idle(state)
   observe(state, extension.Stirred, signals)
-  session_state.State(..state, cache_epoch: state.cache_epoch + 1)
+  state
 }
 
 /// Tells the extensions the last turn call, rebuilt, so warming picks up
@@ -359,6 +377,7 @@ fn background_handle(
   self: Subject(message),
   epoch: Int,
   signals: Signals(message),
+  owner: String,
 ) -> extension.Session {
   extension.Session(
     id,
@@ -382,7 +401,9 @@ fn background_handle(
       |> result.map(fn(observe_fn) { observe_fn() })
       |> result.unwrap(False)
     },
-    fn(latest) { process.send(self, signals.compact_if_idle(epoch, latest)) },
+    fn(request) {
+      process.send(self, signals.after_idle(owner, epoch, request))
+    },
   )
 }
 

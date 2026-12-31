@@ -278,7 +278,7 @@ fn initialise_session(
       released: None,
       prepared: None,
       rest_token: 0,
-      cache_epoch: 0,
+      idle: session_state.idle(),
       home: home,
       self: self,
       history: None,
@@ -371,7 +371,7 @@ fn signals() -> session_shared.Signals(Message) {
     call_in_background: session.CallInBackground,
     refresh_requested: session.RefreshRequested,
     read_awaited: session.ReadAwaited,
-    compact_if_idle: session.CompactIfIdle,
+    after_idle: session.AfterIdle,
     run_messages: run_messages(),
   )
 }
@@ -567,7 +567,8 @@ fn local_only(message: Message) -> Option(fn() -> Nil) {
     session.ExpireState(reply) -> Some(fn() { process.send(reply, False) })
     session.Resume
     | session.Rewarm
-    | session.CompactIfIdle(..)
+    | session.AfterIdle(..)
+    | session.IdleDue(..)
     | session.ResumeTitle
     | session.RefreshRequested(_)
     | session.ApplyPendingSwitch -> Some(fn() { Nil })
@@ -1095,11 +1096,19 @@ fn dispatch(state: State, message: Message) -> actor.Next(State, Message) {
         response,
         session.PersistCompaction,
       ))
-    session.CompactIfIdle(epoch, latest) ->
-      session_worker.compact_if_idle(
+    session.AfterIdle(owner, epoch, request) ->
+      actor.continue(session_state.after_idle(
         state,
+        owner,
         epoch,
-        latest,
+        request,
+        session.IdleDue,
+      ))
+    session.IdleDue(owner, serial) ->
+      session_worker.idle_due(
+        state,
+        owner,
+        serial,
         signals(),
         session.PersistCompaction,
       )

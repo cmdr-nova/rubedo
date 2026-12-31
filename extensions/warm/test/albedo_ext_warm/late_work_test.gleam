@@ -30,13 +30,9 @@ pub fn work_reported_after_the_turn_ends_is_still_warmed_test() -> Nil {
   let timers = process.new_subject()
   let pings = process.new_subject()
   let env =
-    warm.Env(
-      now: fn() { get(cells, 1) },
-      after: fn(delay, message) {
-        process.send(timers, #(get(cells, 1) + delay, message))
-      },
-      plan: fn(_) { Some(warm.Plan(10_000, 9000, 3, False)) },
-    )
+    warm.Env(now: fn() { get(cells, 1) }, plan: fn(_) {
+      Some(warm.Plan(10_000, 9000, 3, False, False))
+    })
   let usage = types.Usage(4000, 10, Some(2000), None, None, None, None)
   let handle =
     extension.Session(
@@ -46,7 +42,7 @@ pub fn work_reported_after_the_turn_ends_is_still_warmed_test() -> Nil {
         Ok(compaction.Answer(Some(usage), Error("")))
       },
       refresh: fn(_) { Nil },
-      compact_if_idle: fn(_) { Nil },
+      after_idle: fn(req) { process.send(timers, #(req.at_ms, req)) },
       awaited: fn() { get(cells, 2) == 1 },
     )
   let call =
@@ -83,7 +79,14 @@ pub fn work_reported_after_the_turn_ends_is_still_warmed_test() -> Nil {
     list.fold(drain(timers, []), warmer, fn(warmer, timer) {
       let #(at, message) = timer
       assert at <= get(cells, 1)
-      warm.step(env, warmer, message)
+      {
+        let assert extension.Notify(tag) = message.action
+        warm.step(
+          env,
+          warmer,
+          warm.Observed(handle, extension.IdleDue(tag, message.latest_ms)),
+        )
+      }
     })
   assert drain(pings, []) == [1_009_000]
 }

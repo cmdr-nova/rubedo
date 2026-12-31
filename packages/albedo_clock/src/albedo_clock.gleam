@@ -112,6 +112,16 @@ pub fn send_after(
   process.send_after(subject, delay_ms(milliseconds), message)
 }
 
+/// Schedule at an absolute system timestamp. The caller has already chosen
+/// the deadline (including any test scaling); never scale it a second time.
+pub fn send_at(
+  subject: process.Subject(message),
+  at_ms: Int,
+  message: message,
+) -> process.Timer {
+  process.send_after(subject, int.max(0, at_ms - system_ms()), message)
+}
+
 /// Whether `timer` has yet to fire and was not cancelled.
 pub fn pending(timer: process.Timer) -> Bool {
   decode.run(read_timer(timer), decode.int) |> result.is_ok

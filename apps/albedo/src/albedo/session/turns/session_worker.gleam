@@ -414,8 +414,7 @@ pub fn handle_report_sent(
   case turn.live(state.activity, id) {
     True -> {
       let state = session_progress.flush_generating(state, signals)
-      let state =
-        session_state.State(..state, cache_epoch: state.cache_epoch + 1)
+      let state = session_state.cancel_idle(state)
       session_shared.observe(state, extension.CallSent(call), signals)
       actor.continue(state)
     }
@@ -628,9 +627,8 @@ pub fn handle_compact(
   }
 }
 
-/// Only an ordinary, successfully completed model turn can earn an idle
-/// fold. Never take over an agent, safety stop or session transition.
-fn ready_for_idle_fold(state: State(message)) -> Bool {
+/// Never take over an agent, safety stop or session transition.
+fn ready_for_idle_action(state: State(message)) -> Bool {
   !state.acp
   && state.moved == None
   && state.results_settled
@@ -645,25 +643,51 @@ fn ready_for_idle_fold(state: State(message)) -> Bool {
 /// job does not own the model loop, but queued input (including a wake)
 /// takes priority. Fail closed if the inbox cannot be read.
 @internal
-pub fn compact_if_idle(
+pub fn idle_due(
   state: State(message),
-  epoch: Int,
-  latest: Int,
+  owner: String,
+  serial: Int,
   signals: Signals(message),
   on_persist: fn(String, String) -> message,
 ) -> actor.Next(State(message), message) {
-  use <- bool.guard(epoch != state.cache_epoch, actor.continue(state))
-  let state = session_state.State(..state, cache_epoch: epoch + 1)
-  case
-    ready_for_idle_fold(state)
-    && !state.start_pending
-    && state.admitting == 0
-    && dict.is_empty(state.held)
-    && session_shared.queued(state) == Ok([])
-    && albedo_clock.system_ms() <= latest
-  {
-    True -> compact(state, None, None, None, signals, on_persist)
-    False -> actor.continue(state)
+  let #(state, request) = session_state.take_idle(state, owner, serial)
+  case request {
+    None -> actor.continue(state)
+    Some(request) -> {
+      use <- bool.guard(
+        !ready_for_idle_action(state)
+          || state.start_pending
+          || state.admitting != 0
+          || !dict.is_empty(state.held)
+          || session_shared.queued(state) != Ok([]),
+        actor.continue(state),
+      )
+      let now = albedo_clock.system_ms()
+      use <- bool.guard(
+        now < request.at_ms || now > request.latest_ms,
+        actor.continue(state),
+      )
+      case request.action {
+        extension.Notify(tag) -> {
+          session_shared.observe_for(
+            state,
+            Some(owner),
+            extension.IdleDue(tag, request.latest_ms),
+            signals,
+          )
+          actor.continue(state)
+        }
+        extension.Compact ->
+          compact(
+            session_state.cancel_idle(state),
+            None,
+            None,
+            None,
+            signals,
+            on_persist,
+          )
+      }
+    }
   }
 }
 

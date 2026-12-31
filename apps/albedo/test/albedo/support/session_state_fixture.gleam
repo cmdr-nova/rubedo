@@ -35,7 +35,7 @@ pub fn state(
     released: None,
     prepared: None,
     rest_token: 0,
-    cache_epoch: 0,
+    idle: session_state.idle(),
     home: home,
     self: process.new_subject(),
     history: Some([]),

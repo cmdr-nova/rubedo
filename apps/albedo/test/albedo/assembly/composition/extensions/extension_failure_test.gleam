@@ -286,13 +286,16 @@ pub fn a_crashing_observer_leaves_the_session_working_test() -> Nil {
     ])
   runtime.observe(
     runtime.prepared(session),
-    extension.Session(
-      "broken-extension-test",
-      fn(_, _) { Error("no upstream") },
-      fn(_) { Nil },
-      fn() { False },
-      fn(_) { Nil },
-    ),
+    None,
+    fn(_) {
+      extension.Session(
+        "broken-extension-test",
+        fn(_, _) { Error("no upstream") },
+        fn(_) { Nil },
+        fn() { False },
+        fn(_) { Nil },
+      )
+    },
     extension.Stirred,
   )
   answer(host, session, "working") |> should.equal("answered")

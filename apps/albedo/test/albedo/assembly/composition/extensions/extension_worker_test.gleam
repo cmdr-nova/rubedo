@@ -154,6 +154,8 @@ fn lifetime(mode: Lifetime) -> Nil {
       adopt(asks, start_adopt)
       assert process.receive(business, event_ms) == Ok(#(worker_pid, "first"))
       assert process.receive(business, event_ms) == Ok(#(worker_pid, "second"))
+      // A worker's own message must follow both pre-adoption events.
+      assert process.receive(business, event_ms) == Ok(#(worker_pid, "self"))
     }
   }
   close()
@@ -169,6 +171,10 @@ fn serve(
 ) -> Nil {
   case worker.receive(running) {
     Ok(message) -> {
+      case message {
+        "first" -> process.send(worker.inbox(running), "self")
+        _ -> Nil
+      }
       process.send(business, #(process.self(), message))
       serve(running, business)
     }
@@ -363,7 +369,7 @@ fn session(id: String) -> extension.Session {
     id: id,
     call: fn(_, _) { Error("not used") },
     refresh: fn(_) { Nil },
-    compact_if_idle: fn(_) { Nil },
+    after_idle: fn(_) { Nil },
     awaited: fn() { False },
   )
 }

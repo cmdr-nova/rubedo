@@ -156,18 +156,40 @@ pub fn compacting_a_session_without_cells_opens_no_kernel_test() -> Nil {
 pub fn idle_compaction_spends_only_the_latest_call_and_keeps_jobs_test() -> Nil {
   let calls = process.new_subject()
   let folded = process.new_subject()
+  let notified = process.new_subject()
+  let other =
+    extension.Extension(
+      "other-observer",
+      "",
+      [],
+      [
+        extension.ManagedPlugin(fn(_) {
+          Ok(
+            extension.Managed(..extension.empty(), observe: fn(_, event) {
+              case event {
+                extension.IdleDue(..) -> process.send(notified, -1)
+                _ -> Nil
+              }
+            }),
+          )
+        }),
+      ],
+      extension.no_initialise,
+      tables: [],
+      uses: [],
+    )
   let policy =
     extension.Extension(
       "test-cache",
       "",
       [],
       [
-        extension.CachePolicyPlugin,
         extension.ManagedPlugin(fn(_) {
           Ok(
             extension.Managed(..extension.empty(), observe: fn(handle, event) {
               case event {
                 extension.CallSent(_) -> process.send(calls, handle)
+                extension.IdleDue(tag, _) -> process.send(notified, tag)
                 extension.Compacted -> process.send(folded, Nil)
                 _ -> Nil
               }
@@ -189,7 +211,12 @@ pub fn idle_compaction_spends_only_the_latest_call_and_keeps_jobs_test() -> Nil 
         h.text("running"),
         ..list.repeat(h.text("older conversation summary"), 5)
       ],
-      [albedo_ext_rolling.extension(), albedo_ext_run.extension(), policy],
+      [
+        albedo_ext_rolling.extension(),
+        albedo_ext_run.extension(),
+        other,
+        policy,
+      ],
       h.Catalog([#(h.brief, [])], None),
     )
   list.each(["one", "two", "three", "start job"], fn(prompt) {
@@ -201,13 +228,24 @@ pub fn idle_compaction_spends_only_the_latest_call_and_keeps_jobs_test() -> Nil 
   let assert Ok(_) = process.receive(calls, 1000)
   let assert Ok(_) = process.receive(calls, 1000)
   let assert Ok(current) = process.receive(calls, 1000)
-  let latest = albedo_clock.system_ms() + 60_000
-  old.compact_if_idle(latest)
+  let now = albedo_clock.system_ms()
+  let latest = now + 60_000
+  let fold = extension.IdleRequest(now, latest, extension.Compact)
+  old.after_idle(fold)
+  current.after_idle(extension.IdleRequest(
+    now - 100,
+    now - 1,
+    extension.Compact,
+  ))
+  current.after_idle(extension.IdleRequest(latest, latest, extension.Notify(1)))
+  current.after_idle(extension.IdleRequest(now, latest, extension.Notify(2)))
+  let assert Ok(2) = process.receive(notified, 5000)
+  assert process.receive(notified, 0) == Error(Nil)
   h.idle(harness, 20_000)
   assert process.receive(folded, 0) == Error(Nil)
   assert current.awaited()
   let assert Ok(before) = list.last(turn_requests(harness))
-  current.compact_if_idle(latest)
+  current.after_idle(fold)
   let assert Ok(Nil) = process.receive(folded, 20_000)
   assert current.awaited()
   let assert Ok(summary) = list.last(turn_requests(harness))
@@ -225,7 +263,7 @@ pub fn idle_compaction_spends_only_the_latest_call_and_keeps_jobs_test() -> Nil 
   let assert Ok(_) = albedo_file.make_parent(marker)
   let assert Ok(_) = albedo_file.create_private_synced(marker, <<>>)
   let sent = turn_requests(harness)
-  pending.compact_if_idle(latest)
+  pending.after_idle(fold)
   h.idle(harness, 20_000)
   assert turn_requests(harness) == sent
   h.stop(harness)

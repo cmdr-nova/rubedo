@@ -51,7 +51,12 @@
     const value = !on;
     pending = {
       value,
-      question: choiceQuestion(item, 'global', value, data.candidates),
+      question: choiceQuestion(
+        item,
+        'global',
+        value,
+        data.candidates.filter(strategy),
+      ),
     };
   }
 

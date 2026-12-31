@@ -1,36 +1,43 @@
-# albedo_ext_warm
+# Cache management (`warm`)
 
-This package ships two alternative cache policies. Select one in `/extensions`
-for the session or as a global default. Selecting `idle-compact` replaces `warm`
-without changing the compaction strategy. When switching policies, the
-[web](../../web/src/lib/settings/extensionChoice.ts) and
-[terminal](../../cli/internal/tui/screens/settings/extensions/picker.go)
-confirmations name the policy you’ll turn off. Disable both to let the cache
-expire without a request.
+[Cache management](src/albedo_ext_warm/extension.gleam) is one extension with
+one timer per session. Its ID is still `warm`, so existing global defaults,
+session overrides and warming thresholds keep working. Enable or disable it in
+`/extensions`. Its settings in **Models and caching** apply to every session
+where it is enabled. Disable the extension to let the cache expire without
+sending a request.
 
 ## Idle compaction
 
-[`idle-compact`](src/albedo_ext_warm/idle.gleam) is off by default. After a
-successful turn it schedules one forced fold using the session's current
-[compaction strategy](../../robot-docs/compaction.md). The last call must have a
-known TTL and at least `idle-compact.minCachedTokens` tokens read from or
-written to cache (default `100000`, range `1` to `10000000`). The setting is
-checked again when the timer fires. This does not change `/compact-at`.
+`warm.idleCompact` is off by default. Turning it on replaces ongoing cache
+warming with one fold before expiry. The fold uses the session's current
+[compaction strategy](../../robot-docs/compaction.md), without changing
+`/compact-at`. Turning it off disables idle compaction and restores ordinary
+warming while awaiting work.
 
-The timer uses the same clock as `warm` but aims for 85% of the TTL or the warm
-interval below, whichever comes first. That is 4 minutes 15 seconds for a
-five-minute TTL and 51 minutes for an hour. It discards ticks at or past 90%,
-when [the model loop](../../apps/albedo/src/albedo/agent/model_loop/loop.gleam)
-stops offering cached replay. A timer never repeats a fold on its own. Changing
-the session, starting a new turn or disabling the extension invalidates the
-timer. A daemon restart does not restore it.
+- `warm.minTtlSeconds` (default `600`, range `1` to `31536000`) excludes short
+  cache lifetimes. A five-minute cache does not qualify by default.
+- `warm.compactMinCachedTokens` (default `100000`, range `1` to `10000000`)
+  counts tokens read from or written to cache by the last successful turn call.
+- `warm.pingsBeforeCompact` (default `0`, range `0` to `1000`) requests up to
+  this many refreshes before folding. Unlike ordinary warming, these pings can
+  run **without pending work**. The warming threshold and price cap below can
+  reduce the number of pings. A failed or cold ping ends the sequence without
+  folding.
 
-[The session actor](../../apps/albedo/src/albedo/session/turns/session_worker.gleam)
-checks the call and the deadline again. Active turns and waiting input take
-precedence. A background job or child need not have finished. If its result or a
-new message arrives after admission, it waits as during `/compact`. The fold
-does not start a Python kernel. Mesh-protected sessions, ACP sessions and
-external-agent sessions do not participate.
+For example, set `idleCompact` to `true`, `minTtlSeconds` to `300` and
+`pingsBeforeCompact` to `2` for a five-minute cache. If both refreshes are
+worthwhile and hit, the manager pings after about 4½ and 9 minutes and asks for
+one fold at about 13 minutes 15 seconds. With zero pings it asks at 4 minutes 15
+seconds. Each successful ping restarts the cache clock.
+
+An unknown TTL, a below-threshold prefix or a failed or cancelled turn cannot
+start this sequence. Activity invalidates the timer. On each notification the
+worker rechecks the plan before spending anything. Restarting the daemon does
+not restore an idle fold. The
+[actor](../../robot-docs/extensions.md#idle-actions) does not wait behind
+another turn, queued input or a session transition. Jobs and children may still
+be running. A fold does not start a Python kernel.
 
 A fold can spend provider usage even if you never return. A provider can evict
 the prefix early, and a strategy may make separate summary requests. Neither a
@@ -39,24 +46,15 @@ in storage, but the model may lose details in a summary.
 
 ## Cache warming
 
-`warm` repeats an idle session's last provider request while the session awaits
-child sessions or background jobs so the provider's prompt cache stays warm. The
-`warm` extension is enabled by default, has no extension dependencies, and
-declares no capabilities or tables. Warming spends provider usage and does not
-guarantee a cache hit.
-
-- [`extension`](src/albedo_ext_warm.gleam) exports `extension()` and
-  `idle_compact()`.
-- [`extension.gleam`](src/albedo_ext_warm/extension.gleam) registers the `warm`
-  settings section and an `OwnedManagedPlugin` worker whose cleanup stops with
-  the runtime.
+With idle compaction off, an idle session repeats its last provider request only
+while awaiting child sessions or background jobs that can wake it. The worker
+asks `Session.awaited()` when a ping is due, not when scheduling it: a job can
+report its start after the turn ends.
 
 ## Eligibility and settings
 
-`wanted` queries `Session.awaited()` for live work that can wake the session.
-Warming also requires a matching TTL and at least `warm.minCachedTokens`
-(default `1024`) of cached input plus cache-creation tokens on the captured
-call.
+Warming requires a matching TTL and at least `warm.minCachedTokens` tokens
+(default `1024`, range `0` to `10000000`) on the captured request.
 
 - Explicit cache marks supply their shortest TTL. Otherwise, the first clock
   tier of a matching `Refresh` or `Fixed` entry in the
@@ -70,19 +68,18 @@ earlier profile.
 
 ## Scheduling and stopping
 
-`step` and `due` manage the worker state machine:
+Both modes use the same timeline and the SDK's `Session.after_idle`. A ping runs
+at the smaller of 90% of the TTL and ten seconds before expiry (90% for TTLs of
+ten seconds or less). Its allowance for scheduler jitter is the margin left
+before expiry less five seconds, with a two-second floor. A fold aims for 85% or
+the ping interval, whichever comes first. It must start before 90%, when
+[the host](../../apps/albedo/src/albedo/agent/model_loop/loop.gleam) stops
+offering cached replay. The clock starts at the latest send's start or finish,
+according to the TTL entry.
 
-- `CallSent` replaces the captured call and resets the ping count.
-- Uncancelled `TurnEnded` schedules a ping if eligible, `Stirred` invalidates
-  older ticks, and `Compacted` clears the call.
-- A restored call schedules a ping only when the worker has no call yet. Both
-  paths re-check `Session.awaited()` when the tick fires.
-- For TTLs over 10 seconds, the interval is `min(90% * TTL, TTL - 10s)`. Shorter
-  TTLs use `90%`. The timer runs from the request start or response finish
-  specified by the TTL entry for the last prefix send.
-- The ping cap is `max(0, floor(write / read) - 1)` using default multipliers of
-  `1.0` (write) and `0.1` (read) when absent. A failed call or a ping reporting
-  zero cached input after a cached original call stops the sequence.
+The ping cap is `max(0, floor(write / read) - 1)` with default multipliers of
+`1.0` (write) and `0.1` (read). A failed call or a ping reporting zero cached
+input after a cached original stops the sequence.
 
 ## Background requests and restoration
 

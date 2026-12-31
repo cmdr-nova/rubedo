@@ -971,15 +971,15 @@ fn extension_answer_recorders(
   })
 }
 
-/// Tells every extension this session composed about one of its events.
+/// Idle notifications are private to the scheduling extension. Ordinary
+/// events reach every observer with its own extension-scoped handle.
 pub fn observe(
   prepared: Prepared,
-  handle: extension.Session,
+  target: Option(String),
+  handle: fn(String) -> extension.Session,
   event: extension.SessionEvent,
 ) -> Nil {
-  list.each(composition.observers(prepared.composition), fn(observe) {
-    observe(handle, event)
-  })
+  composition.observe(prepared.composition, target, handle, event)
 }
 
 pub fn compaction_name(prepared: Prepared) -> Option(String) {
