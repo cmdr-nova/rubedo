@@ -311,20 +311,37 @@ pub fn a_transfer_id_keeps_its_intent_test() -> Nil {
   transfer_pair.stop(target)
 }
 
+/// A move leaves the target 1 GiB of free space beyond its own bytes. One that
+/// would not is refused before anything is written, so it can be tried again.
+pub fn a_move_that_would_fill_the_disk_is_refused_test() -> Nil {
+  let source = transfer_pair.start()
+  let target = transfer_pair.start()
+  transfer_pair.session(source, "moved", "/source", ["one"])
+  let adapters = transfer_pair.adapters(source)
+  let id = transfer_pair.transfer_id()
+  let assert Ok(manifest) =
+    transfers.export(source.ledger, source.home, adapters, id, "moved")
+  let gibibyte = 1_073_741_824
+  let importing = transfer_pair.adapters(target)
+  let assert Error(Refusal(code: "transfer_space", ..)) =
+    transfer_pair.stage_on(target, importing, id, manifest, fn(_) {
+      Ok(gibibyte)
+    })
+  assert !albedo_file.is_directory(target.home <> "/transfers/" <> id)
+  let assert Ok(_) =
+    transfer_pair.stage_on(target, importing, id, manifest, fn(_) {
+      Ok(2 * gibibyte)
+    })
+  transfer_pair.stop(source)
+  transfer_pair.stop(target)
+}
+
 fn stage(
   target: Daemon,
   id: String,
   manifest: transfers.Manifest,
 ) -> Result(Status, transfers.Refusal) {
-  transfers.stage(
-    target.ledger,
-    target.home,
-    transfer_pair.adapters(target),
-    [],
-    id,
-    transfers.encode_manifest(manifest),
-    "/destination",
-  )
+  transfer_pair.stage(target, transfer_pair.adapters(target), id, manifest)
 }
 
 fn op() -> Generator(Op) {
@@ -467,16 +484,7 @@ pub fn file_segment_storage_error_keeps_part_while_digest_mismatch_drops_it_test
   let assert Ok(manifest) =
     transfers.export(source.ledger, source.home, source_adapters, id, session)
   let truth = transfer_pair.exported_segments(source, id, manifest)
-  let assert Ok(_) =
-    transfers.stage(
-      target.ledger,
-      target.home,
-      target_adapters,
-      [],
-      id,
-      transfers.encode_manifest(manifest),
-      "/destination",
-    )
+  let assert Ok(_) = transfer_pair.stage(target, target_adapters, id, manifest)
   let assert [file_index] =
     list.index_map(manifest.entries, fn(entry, idx) { #(idx, entry.kind) })
     |> list.filter_map(fn(pair) {
@@ -548,15 +556,7 @@ fn check_corrupt_segment(
     transfers.export(source.ledger, source.home, source_adapters, id2, session2)
   let truth2 = transfer_pair.exported_segments(source, id2, manifest2)
   let assert Ok(_) =
-    transfers.stage(
-      target.ledger,
-      target.home,
-      target_adapters,
-      [],
-      id2,
-      transfers.encode_manifest(manifest2),
-      "/destination",
-    )
+    transfer_pair.stage(target, target_adapters, id2, manifest2)
   let _ =
     list.index_map(truth2, fn(bytes, index) {
       let sent = case index == file_index {

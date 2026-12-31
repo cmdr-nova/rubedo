@@ -53,6 +53,7 @@ pub fn target(
   http_transfers.Target(
     host: daemon.host,
     home: daemon.home,
+    free_bytes: transfer_pair.ample_space,
     fits:,
     intake: fn() { Some(intake) },
     adopt: fn(_) { Nil },

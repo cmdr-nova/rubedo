@@ -100,15 +100,7 @@ fn activation_cases(source: Daemon, target: Daemon) -> Nil {
       moved,
     )
   let assert Ok(_) =
-    transfers.stage(
-      target.ledger,
-      target.home,
-      transfer_pair.adapters(target),
-      [],
-      id,
-      transfers.encode_manifest(manifest),
-      "/destination",
-    )
+    transfer_pair.stage(target, transfer_pair.adapters(target), id, manifest)
   // Staging refuses activation until every segment is verified.
   let assert Error(Refusal(code: "transfer_state", ..)) = activate(target, id)
   let _ =

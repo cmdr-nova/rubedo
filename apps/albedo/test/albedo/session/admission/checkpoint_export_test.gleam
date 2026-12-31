@@ -54,6 +54,7 @@ pub fn checkpoint_stages_on_another_daemon_without_a_move_receipt_test() -> Nil 
     transfers.stage(
       target.ledger,
       target.home,
+      pair.ample_space,
       pair.adapters(target),
       [],
       id,

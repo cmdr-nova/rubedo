@@ -552,9 +552,11 @@ fn watermark(
 /// cannot take before any byte arrives. A repeat with the same manifest and
 /// workspace answers the current status. `quarantined` names the extensions
 /// built in here that failed to load, whose segments are refused as such.
+/// `free_bytes` answers the free space on the filesystem that holds `home`.
 pub fn stage(
   ledger: store.Store,
   home: String,
+  free_bytes: fn(String) -> Result(Int, String),
   adapters: List(Adapter),
   quarantined: List(String),
   id: String,
@@ -593,7 +595,7 @@ pub fn stage(
       use _ <- result.try(absent(ledger, manifest.sessions))
       use _ <- result.try(expire(ledger, home) |> native)
       let bytes = total_bytes(manifest)
-      use _ <- result.try(room(ledger, home, bytes))
+      use _ <- result.try(room(ledger, home, free_bytes, bytes))
       let dir = directory(home, id, Import)
       use _ <- result.try(native(transfer_files.remove_tree(dir)))
       use _ <- result.try(native(transfer_files.ensure_dir(dir)))
@@ -712,7 +714,12 @@ fn absent(ledger: store.Store, sessions: List(String)) -> Result(Nil, Refusal) {
 
 /// Free space for the transfer with a margin, and the shared staging quota
 /// when other inactive transfers are already staged.
-fn room(ledger: store.Store, home: String, bytes: Int) -> Result(Nil, Refusal) {
+fn room(
+  ledger: store.Store,
+  home: String,
+  free_bytes: fn(String) -> Result(Int, String),
+  bytes: Int,
+) -> Result(Nil, Refusal) {
   use staged <- result.try(
     store.reading(ledger, fn(connection) {
       transfers_sql.room(
@@ -737,7 +744,7 @@ fn room(ledger: store.Store, home: String, bytes: Int) -> Result(Nil, Refusal) {
         <> " byte limit for moves waiting together",
     )),
   )
-  use free <- result.try(native(transfer_files.free_bytes(home)))
+  use free <- result.try(native(free_bytes(home)))
   let needed = bytes * 12 / 10 + free_margin
   case free >= needed {
     True -> Ok(Nil)

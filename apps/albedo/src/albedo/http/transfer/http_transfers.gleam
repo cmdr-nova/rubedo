@@ -6,6 +6,7 @@
 import albedo/platform/network/webhook_intake
 import albedo/platform/refusal
 import albedo/records/transfer/transfer as core_transfer
+import albedo/records/transfer/transfer_files
 import albedo/records/transfer/transfers
 import albedo/runtime
 import albedo/session/registry
@@ -48,13 +49,15 @@ pub fn adapters(host: runtime.Runtime) -> List(transfer.Adapter) {
   core_transfer.adapters(runtime.installed(host))
 }
 
-/// The daemon a source's move reaches: its runtime and home, which profiles
-/// here offer which models (`child_models.fits`), the origin of its intake
-/// listener, and how a session that went live here is adopted.
+/// The daemon a source's move reaches: its runtime and home, the free space
+/// around that home, which profiles here offer which models
+/// (`child_models.fits`), the origin of its intake listener, and how a session
+/// that went live here is adopted.
 pub type Target {
   Target(
     host: runtime.Runtime,
     home: String,
+    free_bytes: fn(String) -> Result(Int, String),
     fits: fn(List(#(String, String, String))) -> List(child_models.Fit),
     intake: fn() -> Option(String),
     adopt: fn(String) -> Nil,
@@ -70,6 +73,7 @@ fn target(
   Target(
     host:,
     home:,
+    free_bytes: transfer_files.free_bytes,
     fits: child_models.fits(host, home, _),
     intake: fn() { webhook_intake.url("") },
     adopt:,
@@ -292,6 +296,7 @@ pub fn stage_import(
   transfers.stage(
     runtime.ledger(target.host),
     target.home,
+    target.free_bytes,
     adapters(target.host),
     quarantined(target.host),
     id,

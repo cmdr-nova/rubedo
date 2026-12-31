@@ -180,6 +180,42 @@ pub fn moved(
   id
 }
 
+/// A disk with room for any move, whatever the machine that runs the test has
+/// left.
+pub fn ample_space(_home: String) -> Result(Int, String) {
+  Ok(1_099_511_627_776)
+}
+
+/// Stages `manifest` on `target`, whose disk has `ample_space`.
+pub fn stage(
+  target: Daemon,
+  importing: List(transfer.Adapter),
+  id: String,
+  manifest: transfers.Manifest,
+) -> Result(transfers.Status, transfers.Refusal) {
+  stage_on(target, importing, id, manifest, ample_space)
+}
+
+/// As `stage`, on a disk whose free space `free_bytes` answers.
+pub fn stage_on(
+  target: Daemon,
+  importing: List(transfer.Adapter),
+  id: String,
+  manifest: transfers.Manifest,
+  free_bytes: fn(String) -> Result(Int, String),
+) -> Result(transfers.Status, transfers.Refusal) {
+  transfers.stage(
+    target.ledger,
+    target.home,
+    free_bytes,
+    importing,
+    [],
+    id,
+    transfers.encode_manifest(manifest),
+    "/destination",
+  )
+}
+
 /// Exports `session` from `source` and stages every segment on `target`,
 /// ready to activate, under a fresh transfer id, which it answers.
 pub fn staged(
@@ -192,16 +228,7 @@ pub fn staged(
   let id = transfer_id()
   let assert Ok(manifest) =
     transfers.export(source.ledger, source.home, exporting, id, session)
-  let assert Ok(_) =
-    transfers.stage(
-      target.ledger,
-      target.home,
-      importing,
-      [],
-      id,
-      transfers.encode_manifest(manifest),
-      "/destination",
-    )
+  let assert Ok(_) = stage(target, importing, id, manifest)
   let _ =
     list.index_map(exported_segments(source, id, manifest), fn(bytes, index) {
       transfers.receive(target.ledger, target.home, id, index, 0, bytes)
