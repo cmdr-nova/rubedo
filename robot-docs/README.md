@@ -145,6 +145,8 @@ follow [wiki authoring instructions](AGENTS.md) and
 - [Gleam checks](gleam-lint.md): lint rules and review profiles.
 - [Workspace packages](workspace-packages.md): Gleam libraries under `packages/`
   and extensions under `extensions/`, dependency direction, and additions.
+- [Forks](forks.md): the libraries albedo builds from a fork, what each one
+  changes, and how to update them.
 - [Migrations](migrations.md): storage changes, startup order, and downgrade
   refusal.
 - [Performance](perf.md): measurement commands, metrics, and gates.

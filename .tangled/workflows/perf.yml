@@ -17,7 +17,6 @@ when:
       - 'packages/**'
       - 'perf/**'
       - 'python/**'
-      - 'vendor/**'
   - event: ['manual']
 
 engine: microvm

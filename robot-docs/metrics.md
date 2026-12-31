@@ -572,8 +572,9 @@ samples. Collection never requests a checkpoint.
   [daemon handler](../apps/albedo/src/albedo/lifecycle/server.gleam) response
   through coding. This includes delegated webhook requests, not early intake
   refusals, the agent listener, metrics scrapes or escaped exceptions. A
-  [WebSocket upgrade](../vendor/mist/src/mist.gleam) can return 200 after
-  sending 101. Neither the class nor the time proves client delivery.
+  [WebSocket upgrade](https://tangled.org/albedo.sh/mist/blob/main/src/mist.gleam)
+  can return 200 after sending 101. Neither the class nor the time proves client
+  delivery.
 - `albedo_subscriber_events_total{event}` counts the first invalidation of a
   pending
   [subscriber batch](../apps/albedo/src/albedo/platform/bus/bus_queues.gleam)

@@ -33,7 +33,7 @@ def test_each_package_gets_a_private_home(
         return True, ""
 
     monkeypatch.setattr(packages.Builder, "locked_attempt", stub)
-    builder = packages.Builder("test", "toolchain", time)
+    builder = packages.Builder("test", "toolchain", time, git={})
     for name in ("albedo_sdk", "albedo_bytes"):
         (tmp_path / name).mkdir()
         project = packages.Project(tmp_path / name, {"name": name}, {"packages": []})

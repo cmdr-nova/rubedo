@@ -91,9 +91,9 @@
   artifact = p:
     if byName ? ${p.name}
     then byName.${p.name}.library
-    else if p.source == "hex"
-    then "${hex}/${appName p}"
-    else workspaceLibraries.${lib.removePrefix "../../" p.path};
+    else if p.source == "local"
+    then workspaceLibraries.${lib.removePrefix "../../" p.path}
+    else "${hex}/${appName p}";
   runtimeApps = map (p: locked.${p.key}) runtime;
   otpNames = lib.concatMapStringsSep "," (p: "${p.name}=${p.otp_app}") (lib.filter (p: appName p != p.name) runtimeApps);
   # Gleam's external declaration calls the constructor in the packaged BEAM.

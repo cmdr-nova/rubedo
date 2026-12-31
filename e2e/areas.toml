@@ -119,8 +119,13 @@ worktrees = ["worktrees_test.py"]
 "apps/albedo/src/albedo/records/storage/operations.gleam" = [
   "crash_durability_test.py",
 ]
-# The vendored HTTP server under every route and socket.
-"vendor/mist/**" = ["daemon_test.py", "events_test.py", "openapi_fuzz_test.py"]
+# The locked dependencies, among them the HTTP server under every route and
+# socket.
+"apps/albedo/manifest.toml" = [
+  "daemon_test.py",
+  "events_test.py",
+  "openapi_fuzz_test.py",
+]
 "apps/albedo/src/albedo/observation/active_output.gleam" = [
   "active_output_test.py",
 ]

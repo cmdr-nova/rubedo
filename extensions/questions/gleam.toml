@@ -13,7 +13,7 @@ albedo_wire = { path = "../../packages/albedo_wire" }
 gleam_http = ">= 4.4.0 and < 5.0.0"
 gleam_json = ">= 3.1.0 and < 4.0.0"
 gleam_stdlib = ">= 1.0.0 and < 2.0.0"
-mist = { path = "../../vendor/mist" }
+mist = { git = "https://tangled.org/albedo.sh/mist", ref = "53e481122131ab3b174941140372b6a9d972e3ad" }
 
 [dev_dependencies]
 gleeunit = ">= 1.0.0 and < 2.0.0"

@@ -18,4 +18,4 @@ albedo_env = { path = "../albedo_env" }
 gleam_erlang = ">= 1.3.0 and < 2.0.0"
 gleam_http = ">= 4.4.0 and < 5.0.0"
 gleeunit = ">= 1.0.0 and < 2.0.0"
-mist = { path = "../../vendor/mist" }
+mist = { git = "https://tangled.org/albedo.sh/mist", ref = "53e481122131ab3b174941140372b6a9d972e3ad" }

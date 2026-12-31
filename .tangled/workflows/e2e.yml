@@ -26,7 +26,6 @@ when:
       - 'scripts/**'
       - 'test/**'
       - 'tools/**'
-      - 'vendor/**'
   - event: ['manual']
 
 engine: microvm

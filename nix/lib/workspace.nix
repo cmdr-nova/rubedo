@@ -4,12 +4,11 @@
 #
 # Dependencies are explicit inputs, never compiled again inside a package's
 # check (robot-docs/workspace-packages.md#nix):
-# - `workspace-hex` compiles every Hex package the root manifest locks once. A
-#   package seeds the ones it locks at the root's version and checksum, which
-#   test/packages.sh requires of its production closure; any other compiles
-#   from source in its own build.
-# - Each path dependency, a workspace package or a patched copy under vendor/,
-#   has a library derivation: its src/ compiled alone with
+# - `workspace-hex` compiles every Hex package and git fork the root manifest
+#   locks once. A package seeds the ones it locks at the root's version and
+#   checksum or commit, which test/packages.sh requires of its production
+#   closure; any other compiles from source in its own build.
+# - Each path dependency has a library derivation: its src/ compiled alone with
 #   `gleam compile-package --no-dev`, against the libraries of its own
 #   dependencies. It holds no tests and does not read them, so a change to a
 #   package's tests rebuilds only that package's check.
@@ -30,23 +29,32 @@
   gleamDeps = callPackage ../packages/gleam-deps.nix {};
   nativeBuildInputs = [gleam beamPackages.erlang rebar3];
   readToml = file: builtins.fromTOML (builtins.readFile file);
-  rootHex =
+  fetched = lib.filter (p: p.source != "local");
+  rootFetched =
     lib.listToAttrs (map (p: lib.nameValuePair p.name p)
-      (lib.filter (p: p.source == "hex") (readToml (workspace.repo + "/apps/albedo/manifest.toml")).packages));
+      (fetched (readToml (workspace.repo + "/apps/albedo/manifest.toml")).packages));
   # The directory under build/dev/erlang a locked package compiles into.
   appDir = p: p.otp_app or p.name;
-  sameAsRoot = p: rootHex ? ${p.name} && rootHex.${p.name}.version == p.version && rootHex.${p.name}.outer_checksum == p.outer_checksum;
+  pin = p: [p.version (p.outer_checksum or p.commit)];
+  sameAsRoot = p: rootFetched ? ${p.name} && pin rootFetched.${p.name} == pin p;
 
-  # A scratch project that requires each of the root's Hex packages at its
-  # locked version, with a manifest that already agrees, so gleam compiles
-  # them all without resolving anything.
-  hexRequirements = lib.concatMapStrings (p: "${p.name} = { version = \"== ${p.version}\" }\n") (lib.attrValues rootHex);
+  # A scratch project that requires each of the root's Hex packages and git
+  # forks as locked, with a manifest that already agrees, so gleam compiles them
+  # all without resolving anything.
+  hexRequirements = lib.concatMapStrings (p:
+    if p.source == "git"
+    then "${p.name} = { git = \"${p.repo}\", ref = \"${p.commit}\" }\n"
+    else "${p.name} = { version = \"== ${p.version}\" }\n") (lib.attrValues rootFetched);
   hexManifest = builtins.toFile "manifest.toml" (''
       packages = [
     ''
     + lib.concatMapStrings (p: ''
-      { name = "${p.name}", version = "${p.version}", build_tools = ${builtins.toJSON p.build_tools}, requirements = ${builtins.toJSON p.requirements}, ${lib.optionalString (p ? otp_app) "otp_app = \"${p.otp_app}\", "}source = "hex", outer_checksum = "${p.outer_checksum}" },
-    '') (lib.attrValues rootHex)
+      { name = "${p.name}", version = "${p.version}", build_tools = ${builtins.toJSON p.build_tools}, requirements = ${builtins.toJSON p.requirements}, ${lib.optionalString (p ? otp_app) "otp_app = \"${p.otp_app}\", "}${
+        if p.source == "git"
+        then "source = \"git\", repo = \"${p.repo}\", commit = \"${p.commit}\""
+        else "source = \"hex\", outer_checksum = \"${p.outer_checksum}\""
+      } },
+    '') (lib.attrValues rootFetched)
     + ''
       ]
 
@@ -64,7 +72,7 @@
       cd project
       printf 'name = "albedo_workspace_hex"\nversion = "1.0.0"\ntarget = "erlang"\n\n[dependencies]\n%s' '${hexRequirements}' > gleam.toml
       cp ${hexManifest} manifest.toml
-      ${(gleamDeps {packages = lib.attrValues rootHex;}).stage}
+      ${(gleamDeps {packages = lib.attrValues rootFetched;}).stage}
       gleam build
       runHook postBuild
     '';
@@ -92,7 +100,7 @@
     }) (pathDeps dir);
     otpApps =
       lib.concatStringsSep "," (map (p: "${p.name}=${p.otp_app}")
-        (lib.filter (p: p ? otp_app && p.otp_app != p.name) (lib.attrValues rootHex)));
+        (lib.filter (p: p ? otp_app && p.otp_app != p.name) (lib.attrValues rootFetched)));
   in
     stdenv.mkDerivation {
       pname = "albedo-gleam-lib-${config.name}";
@@ -143,10 +151,10 @@
     manifestFile = dir + "/manifest.toml";
     locked = (readToml manifestFile).packages;
     # The path dependencies its manifest locks, transitive ones included, by
-    # their paths from this package, such as ../albedo_protect or
-    # ../../vendor/mist. Their tests are not part of the source.
+    # their paths from this package, such as ../albedo_protect. Their tests are
+    # not part of the source.
     local = lib.filter (p: p.source == "local") locked;
-    seededHex = lib.filter (p: p.source == "hex" && sameAsRoot p) locked;
+    seeded = lib.filter sameAsRoot (fetched locked);
     usesContainedReads = name == "albedo_file" || lib.any (p: p.name == "albedo_file") local;
     wirePaths = lib.filter (p: gleamWire ? ${p}) ([rel] ++ map (p: relative (dir + "/${p.path}")) local);
   in
@@ -184,7 +192,7 @@
         mkdir -p "$HOME" build/dev/erlang
         ${(gleamDeps (readToml manifestFile)).stage}
         cp ${hex}/fingerprint build/dev/erlang/
-        ${lib.concatMapStrings (p: "cp -R ${hex}/${appDir p} build/dev/erlang/\n") seededHex}
+        ${lib.concatMapStrings (p: "cp -R ${hex}/${appDir p} build/dev/erlang/\n") seeded}
         ${lib.concatMapStrings (p: "cp -R ${libraries.${relative (dir + "/${p.path}")}} build/dev/erlang/${p.name}\n") local}
         chmod -R u+w build/dev/erlang
         gleam build --warnings-as-errors

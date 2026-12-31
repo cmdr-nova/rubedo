@@ -36,9 +36,9 @@ select [glinter-review.toml](../test/manual/glinter-review.toml) and
 [test/manual](../test/manual).
 [test/checks/gleam-lint.sh](../test/checks/gleam-lint.sh) copies the chosen
 profile into a temporary scratch project as `gleam.toml` and symlinks `apps`,
-`packages`, `extensions`, `tools`, and `vendor` from the checkout. Those manual
-profiles are standalone files for inspection rather than the default gate, and
-they do not inherit settings from `apps/albedo/gleam.toml`:
+`packages`, `extensions`, and `tools` from the checkout. Those manual profiles
+are standalone files for inspection rather than the default gate, and they do
+not inherit settings from `apps/albedo/gleam.toml`:
 
 - `glinter-review.toml` focuses on boundary and ownership rules, sets several
   built-in diagnostic rules and `albedo_unused_exports` to warnings without
@@ -865,12 +865,12 @@ expression wherever it appears should use that module too.
 Run `nix develop -c test/checks/gleam-lint.sh --review` to inspect extension
 boundary diagnostics. [test/checks/gleam-lint.sh](../test/checks/gleam-lint.sh)
 copies the standalone review TOML file into a scratch project as `gleam.toml`
-and symlinks `apps`, `packages`, `extensions`, `tools`, and `vendor` to the
-checkout. The manual profiles do not inherit settings from
-`apps/albedo/gleam.toml`. `glinter-review.toml` omits
-`albedo_function_complexity` and `albedo_module_complexity` and reports several
-diagnostic checks as warnings, while `glinter-all.toml` enables both complexity
-rules and glinter's broader diagnostic rules as errors.
+and symlinks `apps`, `packages`, `extensions`, and `tools` to the checkout. The
+manual profiles do not inherit settings from `apps/albedo/gleam.toml`.
+`glinter-review.toml` omits `albedo_function_complexity` and
+`albedo_module_complexity` and reports several diagnostic checks as warnings,
+while `glinter-all.toml` enables both complexity rules and glinter's broader
+diagnostic rules as errors.
 
 Two rules enforce boundaries that the compiler cannot check, namely
 `albedo_extension_external` and `albedo_core_extension_import`. Both are errors

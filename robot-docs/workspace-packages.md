@@ -542,7 +542,7 @@ it cannot collide with another application's module, and the
 lists that atom if boot loads it.
 
 An extension package that serves HTTP routes, such as `webhooks`, `links`, or
-`artifacts`, depends on the patched mist under `vendor/` for the request and
+`artifacts`, depends on [our fork of mist](forks.md) for the request and
 response types, as albedo and `albedo_sdk` do.
 
 An extension package reads no files of its own by path. The Python modules its
@@ -637,7 +637,7 @@ direction:
 - A package that depends on an extension package named `albedo_ext_*` (only
   albedo may depend on extensions, so extensions cannot depend on each other
   either).
-- A path dependency outside `packages/`, `extensions/`, and `vendor/`.
+- A path dependency outside `packages/` and `extensions/`.
 - A cycle among workspace packages.
 - A direct library dependency in the daemon's `[dependencies]` from `packages/`
   with no corresponding Gleam import under `apps/albedo/src/`. The dependency
@@ -744,10 +744,10 @@ which shortens the budgets it passes to `albedo_http`.
 ## How albedo consumes a package
 
 The root [gleam.toml](../apps/albedo/gleam.toml) names each package as a path
-dependency, as it does the patched copy under `vendor/`. `gleam deps download`
-records it in the root [manifest.toml](../apps/albedo/manifest.toml) with
-`source = "local"`. Gleam compiles the package into the root `build/` and
-recompiles it when its source changes.
+dependency. `gleam deps download` records it in the root
+[manifest.toml](../apps/albedo/manifest.toml) with `source = "local"`. Gleam
+compiles the package into the root `build/` and recompiles it when its source
+changes.
 
 The erlang-shipment, the test snapshot from
 [test/snapshot-daemon.sh](../test/snapshot-daemon.sh), and the code-path
@@ -833,7 +833,7 @@ tests when a `test/` directory exists, and installs its `ebin` and
 `package-interface.json`. Its source is rooted at the repository and unpacked at
 the package's own directory, including the package's own files and the
 `gleam.toml`, `src`, and `priv` of each locked path dependency at its manifest
-path so relative workspace and vendored paths resolve as they do in a checkout.
+path so relative paths resolve as they do in a checkout.
 
 Each module exposes `packages.<name>` and `checks.<name>`, so
 `nix build .#aws_sigv4` builds one package and `nix flake check` tests all of
@@ -844,25 +844,26 @@ A package's check compiles only the package itself, with its dependencies as
 explicit inputs:
 
 - `workspace-hex`, also exposed as a package and a check, compiles every Hex
-  package the daemon manifest locks once, in a scratch project that requires
-  each at its locked version. A package's check copies in the ones its manifest
-  locks at the daemon's version and checksum. Any other compiles from source in
-  the check, so a mismatch costs time rather than correctness.
-- Each path dependency, whether a workspace package or a copy under `vendor/`,
-  has a library derivation named `albedo-gleam-lib-<name>`, whose `src` is
-  compiled alone with `gleam compile-package --no-dev` against the libraries of
-  its own dependencies. It never reads tests, so a change to a package's tests
-  rebuilds only that package's check, while a change to its `src` rebuilds every
-  dependent. A single lazy attribute set memoizes these derivations by canonical
-  repository-relative path for every project in a system, keeping dependency
-  derivations and compiler inputs as explicit inputs to each library.
+  package and [fork](forks.md) the daemon manifest locks once, in a scratch
+  project that requires each as locked. A package's check copies in the ones its
+  manifest locks at the daemon's version and checksum or commit. Any other
+  compiles from source in the check, so a mismatch costs time rather than
+  correctness.
+- Each path dependency has a library derivation named `albedo-gleam-lib-<name>`,
+  whose `src` is compiled alone with `gleam compile-package --no-dev` against
+  the libraries of its own dependencies. It never reads tests, so a change to a
+  package's tests rebuilds only that package's check, while a change to its
+  `src` rebuilds every dependent. A single lazy attribute set memoizes these
+  derivations by canonical repository-relative path for every project in a
+  system, keeping dependency derivations and compiler inputs as explicit inputs
+  to each library.
 
 The [SQLite module](../packages/albedo_sqlite/package.nix) supplies the `pc`
 plugin to the shared Rebar toolchain, which the NIF build of esqlite (under
 sqlight) loads, so a package may depend on sqlight as `albedo_sqlite` does.
 Rebar3 Hex packages such as mist's `hpack_erl` build offline the same way.
-`albedo_sdk` depends on the patched mist under `vendor/`, so its check proves
-that a vendored path dependency builds.
+`albedo_sdk` depends on our fork of mist, so its check proves that a git
+dependency builds.
 
 The [daemon shipment](../apps/albedo/shipment.nix) compiles the daemon against
 the production library outputs of the selected extension packages, with the
@@ -953,12 +954,13 @@ deleted otherwise.
 
 A workspace package's cached artefact is compiled from its `src` alone with
 `gleam compile-package --no-dev`, so no dependency's tests are copied. Hex and
-vendored artefacts are taken from the first build that compiled them as
-dependencies. A cached package owns its `priv/` directory, including when the
-compiler created it as a link to the source. Copies share extents where the
-filesystem allows, and are never hard links, because `gleam` rewrites what it
-compiles in place. Entries unused for two weeks and every entry from another
-toolchain are deleted.
+git artefacts are taken from the first build that compiled them as dependencies.
+Gleam has no shared cache for git dependencies, so the builds read each
+repository from one local copy under `build/git-mirrors/`. A cached package owns
+its `priv/` directory, including when the compiler created it as a link to the
+source. Copies share extents where the filesystem allows, and are never hard
+links, because `gleam` rewrites what it compiles in place. Entries unused for
+two weeks and every entry from another toolchain are deleted.
 
 The default [lint profile](gleam-lint.md) includes `apps/albedo`, `packages/`,
 and `extensions/`, and excludes each package's `build/`. glinter's rules apply

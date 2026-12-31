@@ -19,15 +19,15 @@ Static checks, run before any build:
   does not rewrite a path dependency's `requirements` in a manifest when that
   dependency's gleam.toml changes, so those lists can be stale (the root
   manifest's are) and are never read.
-- Every Hex package in a package's production closure is locked by the root
-  manifest at the same version and checksum, so a package is checked against
-  exactly what albedo ships. A dev-only one must match the root's when the root
-  locks it. A path dependency the root also locks resolves to the same place.
+- Every Hex package and git fork in a package's production closure is locked by
+  the root manifest at the same version and checksum or commit, so a package is
+  checked against exactly what albedo ships. A dev-only one must match the
+  root's when the root locks it. A path dependency the root also locks resolves
+  to the same place. A git dependency names the commit its manifest locks.
 - Dependency direction: a package never depends on albedo, nor on an extension
-  package (`albedo_ext_*`), and a path dependency is a workspace package or a
-  patched copy under vendor/. Each extension package is a path dependency of
-  albedo and imported by the extension registry. Albedo imports each direct
-  production library from its own src/.
+  package (`albedo_ext_*`), and a path dependency is a workspace package. Each
+  extension package is a path dependency of albedo and imported by the extension
+  registry. Albedo imports each direct production library from its own src/.
 
 Builds run in dependency order, several at once. A dependency's compiled
 artefacts are reused from a cache under build/package-artefacts/ only under a
@@ -37,8 +37,8 @@ mode, and the platform. The package under check is never seeded: its own
 artefacts come from its own build directory, and are deleted whenever any
 dependency it compiled against changed. A workspace package's cached artefact
 is compiled from its src/ alone with `gleam compile-package --no-dev`, so no
-dependency's tests are ever copied. Others (Hex, vendor/) are exported from the
-first build that compiled them as dependencies.
+dependency's tests are ever copied. Others are exported from the first build that
+compiled them as dependencies.
 """
 
 import argparse
@@ -65,8 +65,8 @@ import subproc
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACES = (ROOT / "packages", ROOT / "extensions")
 APP = ROOT / "apps" / "albedo"
-VENDOR = ROOT / "vendor"
 CACHE = ROOT / "build" / "package-artefacts"
+MIRRORS = ROOT / "build" / "git-mirrors"
 REGISTRY = APP / "src" / "albedo" / "assembly" / "composition" / "extensions.gleam"
 EXTENSION_PREFIX = "albedo_ext_"
 # Dependency artefacts are only ever reused by `gleam build` and `gleam test`,
@@ -155,6 +155,8 @@ class Requirement:
     name: str
     version: str | None = None
     path: Path | None = None
+    # The repository and the commit of a git dependency.
+    git: tuple[str, str] | None = None
 
 
 @dataclass
@@ -178,12 +180,14 @@ class Project:
                 found.append(
                     Requirement(name, path=(self.dir / spec["path"]).resolve())
                 )
+            elif "git" in spec:
+                found.append(Requirement(name, git=(spec["git"], spec["ref"])))
             elif "version" in spec:
                 found.append(Requirement(name, version=spec["version"]))
             else:
                 raise CheckFailed(
-                    f"{rel(self.dir)}/gleam.toml: {name} is neither a Hex"
-                    " nor a path dependency"
+                    f"{rel(self.dir)}/gleam.toml: {name} is not a Hex, git, or path"
+                    " dependency"
                 )
         return found
 
@@ -246,7 +250,7 @@ class Closure:
     # The directory each path dependency resolves to.
     paths: dict[str, Path] = field(default_factory=dict)
     # Each locked package's own requirements: a path dependency's from its
-    # gleam.toml, a Hex package's from the manifest.
+    # gleam.toml, a Hex or git package's from the manifest.
     edges: dict[str, list[str]] = field(default_factory=dict)
 
 
@@ -301,6 +305,28 @@ class _ClosureWalker:
                 " but it is a Hex dependency"
             )
             return
+        self._visit_locked_children(name, entry, production)
+
+    def _visit_git(
+        self,
+        name: str,
+        git: tuple[str, str],
+        declarer: str,
+        entry: dict[str, Any],
+        production: bool,
+    ) -> None:
+        locked = (entry.get("repo"), entry.get("commit"))
+        if locked != git:
+            self.errors.append(
+                f"{self.where}: locks {name} at {' '.join(map(str, locked))},"
+                f" but {declarer} declares {' '.join(git)}"
+            )
+            return
+        self._visit_locked_children(name, entry, production)
+
+    def _visit_locked_children(
+        self, name: str, entry: dict[str, Any], production: bool
+    ) -> None:
         self.closure.edges[name] = list(entry.get("requirements", []))
         for child in entry.get("requirements", []):
             self.visit(Requirement(child), f"{name} {entry['version']}", production)
@@ -335,6 +361,8 @@ class _ClosureWalker:
             return
         if requirement.path is not None:
             self._visit_local(requirement, declarer, entry, production)
+        elif requirement.git is not None:
+            self._visit_git(name, requirement.git, declarer, entry, production)
         else:
             self._visit_hex(name, entry, production)
 
@@ -366,6 +394,11 @@ def normalized_requirements(
     return found
 
 
+def pin(entry: dict[str, Any]) -> tuple[str, str]:
+    """What a manifest locks a Hex package or a git fork to."""
+    return entry["version"], entry.get("outer_checksum") or entry.get("commit", "")
+
+
 def _check_root_entry_alignment(
     workspace: Workspace,
     closure: Closure,
@@ -395,13 +428,10 @@ def _check_root_entry_alignment(
                 f" which albedo does not ship; {hint}"
             )
         return
-    if (theirs["version"], theirs.get("outer_checksum")) != (
-        entry["version"],
-        entry.get("outer_checksum"),
-    ):
+    if pin(theirs) != pin(entry):
         errors.append(
-            f"{where}/manifest.toml: locks {name} {entry['version']},"
-            f" albedo locks {theirs['version']}; {hint}"
+            f"{where}/manifest.toml: locks {name} {' '.join(pin(entry))},"
+            f" albedo locks {' '.join(pin(theirs))}; {hint}"
         )
 
 
@@ -494,14 +524,9 @@ def _check_requirement_direction(
             f"{where}: depends on the extension package {name}; only albedo may"
         )
         return
-    if (
-        requirement.path is not None
-        and requirement.path not in workspace_dirs
-        and not requirement.path.is_relative_to(VENDOR)
-    ):
+    if requirement.path is not None and requirement.path not in workspace_dirs:
         errors.append(
-            f"{where}: {name} is a path dependency outside"
-            " packages/, extensions/, and vendor/"
+            f"{where}: {name} is a path dependency outside packages/ and extensions/"
         )
 
 
@@ -706,14 +731,13 @@ class Keys:
         if name not in self.memo:
             entry = self.locked[name]
             children = {c: self(c) for c in self.closure.edges.get(name, [])}
-            if entry["source"] == "hex":
+            if entry["source"] != "local":
                 self.memo[name] = digest(
                     [
                         self.toolchain,
-                        "hex",
+                        entry["source"],
                         name,
-                        entry["version"],
-                        entry.get("outer_checksum", ""),
+                        *pin(entry),
                         *sorted(f"{child}={key}" for child, key in children.items()),
                     ]
                 )
@@ -757,14 +781,52 @@ def app_dir(entry: dict[str, Any]) -> str:
     return entry.get("otp_app") or entry["name"]
 
 
+def git_mirrors(root: Project) -> dict[str, str]:
+    """An environment in which git reads each repository the root locks from one
+    local copy. Gleam keeps Hex packages in a shared cache but clones a git
+    dependency for every package that builds with it.
+    """
+    locked = {
+        entry["repo"]: entry["commit"]
+        for entry in root.locked().values()
+        if entry["source"] == "git"
+    }
+    first = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+    env = {"GIT_CONFIG_COUNT": str(first + len(locked))}
+    MIRRORS.mkdir(parents=True, exist_ok=True)
+    with (MIRRORS / ".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for index, (repo, commit) in enumerate(sorted(locked.items()), first):
+            mirror = MIRRORS / hashlib.sha256(repo.encode()).hexdigest()[:16]
+            git = ["git", "--git-dir", str(mirror)]
+            if not mirror.exists():
+                subproc.run([*git, "init", "--quiet", "--bare"], check=True)
+            has_commit = subproc.run(
+                [*git, "cat-file", "-e", f"{commit}^{{commit}}"],
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            if has_commit.returncode != 0:
+                subproc.run(
+                    [*git, "fetch", "--quiet", repo, "+refs/heads/*:refs/heads/*"],
+                    check=True,
+                )
+            env[f"GIT_CONFIG_KEY_{index}"] = f"url.{mirror.as_uri()}.insteadOf"
+            env[f"GIT_CONFIG_VALUE_{index}"] = repo
+    return env
+
+
 class BuildClock(Protocol):
     def monotonic(self) -> float: ...
     def time(self) -> float: ...
 
 
 class Builder:
-    def __init__(self, mode: str, toolchain: str, clock: BuildClock) -> None:
+    def __init__(
+        self, mode: str, toolchain: str, clock: BuildClock, git: dict[str, str]
+    ) -> None:
         self.clock = clock
+        self.git = git
         self.mode = mode
         self.toolchain = toolchain
         self.cache = CACHE / toolchain[:16]
@@ -805,6 +867,7 @@ class Builder:
         log: list[str] = []
         env = {
             **os.environ,
+            **self.git,
             # A git dependency fetch must not walk up into the checkout's
             # shared .git (see nix/devShells.nix).
             "GIT_CEILING_DIRECTORIES": str(plan.project.dir / "build")
@@ -1107,7 +1170,7 @@ def build_all(
     selected: set[str],
     clock: BuildClock,
 ) -> bool:
-    builder = Builder(mode, toolchain_key(), clock)
+    builder = Builder(mode, toolchain_key(), clock, git_mirrors(workspace.root))
     plans = _make_plans(builder.toolchain, workspace, order, closures)
     todo = [
         name
@@ -1143,6 +1206,7 @@ def sync(workspace: Workspace, names: list[str]) -> None:
     """
     text = (workspace.root.dir / "manifest.toml").read_text()
     packages, _, _ = text.partition("[requirements]")
+    env = {**os.environ, **git_mirrors(workspace.root)}
     for name in names:
         package = workspace.packages[name]
         print(f"re-locking {name} from the root manifest")
@@ -1192,6 +1256,7 @@ def sync(workspace: Workspace, names: list[str]) -> None:
         subproc.run(
             ["gleam", "deps", "download"],
             cwd=package.dir,
+            env=env,
             check=True,
         )
 

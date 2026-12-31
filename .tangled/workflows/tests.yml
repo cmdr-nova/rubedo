@@ -28,7 +28,6 @@ when:
       - 'scripts/**'
       - 'test/**'
       - 'tools/**'
-      - 'vendor/**'
       - 'robot-docs/extensions.md'
       - 'web/scripts/skill-mentions-check.mjs'
       - 'web/src/lib/chat/skill-mentions.ts'

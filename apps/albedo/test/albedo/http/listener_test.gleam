@@ -193,7 +193,7 @@ fn request_once(port: Int) -> Result(BitArray, Dynamic) {
 
 /// A connection that sends nothing, or nothing more after a response, is
 /// closed once mist's idle time passes, so idle clients cannot pin file
-/// descriptors (vendor/mist/ALBEDO.md). The daemon keeps mist's 10 s; this
+/// descriptors. The daemon keeps mist's 10 s; this
 /// listener closes after 200 ms.
 pub fn an_idle_connection_is_closed_test_() -> albedo_property.Timed {
   use <- albedo_property.within(60)
@@ -299,9 +299,9 @@ fn handshake(version: String) -> String {
   <> "\r\n\r\n"
 }
 
-/// Shrunk by e2e/scenarios/clients/events_test.py's handshake property: stock mist upgraded
+/// Shrunk by e2e/scenarios/clients/events_test.py's handshake property: upstream mist upgraded
 /// any request naming the Upgrade, key and version headers, whatever they
-/// held, so version 8 got a 101 (vendor/mist/ALBEDO.md).
+/// held, so version 8 got a 101.
 pub fn a_websocket_handshake_with_another_version_is_refused_test_() -> albedo_property.Timed {
   use <- albedo_property.within(60)
   let port = free_port()
@@ -323,7 +323,7 @@ pub fn a_websocket_handshake_with_another_version_is_refused_test_() -> albedo_p
   process.kill(started.pid)
 }
 
-/// Shrunk by e2e/scenarios/clients/events_test.py's handshake property: stock mist kept only
+/// Shrunk by e2e/scenarios/clients/events_test.py's handshake property: upstream mist kept only
 /// the last line of a repeated field, so a request with a foreign and an
 /// allowed Origin reached the daemon as the allowed one.
 pub fn repeated_field_lines_reach_the_handler_combined_test_() -> albedo_property.Timed {
@@ -363,10 +363,10 @@ fn framing(
   |> response.set_body(mist.Bytes(bytes_tree.from_string("")))
 }
 
-/// Shrunk by e2e/scenarios/clients/daemon_test.py's framing property: stock mist kept only the
+/// Shrunk by e2e/scenarios/clients/daemon_test.py's framing property: upstream mist kept only the
 /// last of two Content-Length lines, so the daemon read a body of either
 /// length instead of refusing ambiguous framing, and kept the last of two
-/// Host lines, which RFC 9112 section 3.2 refuses (vendor/mist/ALBEDO.md).
+/// Host lines, which RFC 9112 section 3.2 refuses.
 pub fn repeated_length_and_host_lines_are_refused_test_() -> albedo_property.Timed {
   use <- albedo_property.within(60)
   let port = free_port()
@@ -389,7 +389,7 @@ pub fn repeated_length_and_host_lines_are_refused_test_() -> albedo_property.Tim
   process.kill(started.pid)
 }
 
-/// Shrunk by e2e/scenarios/clients/daemon_test.py's framing property: stock mist kept a
+/// Shrunk by e2e/scenarios/clients/daemon_test.py's framing property: upstream mist kept a
 /// connection open after a request that said `Connection: close` until its
 /// idle time ran out (RFC 9112 section 9.6).
 pub fn a_request_that_says_close_closes_the_connection_test_() -> albedo_property.Timed {
