@@ -122,6 +122,19 @@ pub fn a_request_carries_only_the_media_its_model_reads_test() -> Nil {
   assert_clip_refusals(limits, mimes, images)
 }
 
+/// A session can change models after a clip was heard. The note describes the
+/// model reading it now, not what happened when the clip arrived.
+pub fn a_dropped_clip_may_have_reached_an_earlier_model_test() -> Nil {
+  let heard = types.ToolOutput("call", "ran", [image("audio/wav", "a")])
+  let hears = types.ImageLimits(..types.any_images, media: ["audio/wav"])
+  let deaf = types.ImageLimits(..types.any_images, media: [])
+  assert types.readable_input(hears, heard) == heard
+  let #(text, kept) = carried(types.readable_input(deaf, heard))
+  assert kept == []
+  assert text
+    == "ran\n[1 clip(s) omitted: this model does not read audio/wav; an earlier model in this session may have]"
+}
+
 fn assert_clip_refusals(
   limits: types.ImageLimits,
   mimes: List(String),

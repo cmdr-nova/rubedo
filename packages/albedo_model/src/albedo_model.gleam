@@ -518,6 +518,11 @@ pub fn mebibytes(bytes: Int) -> String {
   decimal(float.to_precision(int.to_float(bytes) /. 1_048_576.0, 1)) <> " MiB"
 }
 
+/// The note is written each time a request is built, so it also covers media an
+/// earlier model did receive. Without this, a model that takes over a session
+/// reads the note as proof it never saw or heard the item it once described.
+const maybe_read_before = "; an earlier model in this session may have]"
+
 fn unreadable(
   limits: ImageLimits,
   images: List(Image),
@@ -536,7 +541,8 @@ fn unreadable(
     _ ->
       "\n["
       <> int.to_string(list.length(pictures))
-      <> " image(s) omitted: this model reads text only]"
+      <> " image(s) omitted: this model reads text only"
+      <> maybe_read_before
   }
   let clips_note = case clips {
     [] -> ""
@@ -548,7 +554,7 @@ fn unreadable(
         list.unique(list.map(clips, fn(clip) { clip.mime_type })),
         ", ",
       )
-      <> "]"
+      <> maybe_read_before
   }
   #(kept, pictures_note <> clips_note)
 }

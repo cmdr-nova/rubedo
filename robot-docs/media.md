@@ -119,8 +119,11 @@ the daemon.
 ### The request gate
 
 `types.readable_input` turns every clip a provider does not read into a note in
-its message, such as `[1 clip(s) omitted: this model does not read audio/wav]`.
-It also substitutes a note for a text-only model's pictures. The
+its message, such as
+`[1 clip(s) omitted: this model does not read audio/wav; an earlier model in this session may have]`.
+The note is written for the model reading the history now, so after a model
+switch it also covers clips the previous model heard. It also substitutes a note
+for a text-only model's pictures. The
 [model loop](../apps/albedo/src/albedo/agent/model_loop/loop.gleam) applies it
 when building a request, and `runtime.upstream` wraps every upstream's `stream`
 and `count` with it. That wrapper prevents any request from reaching a wire with

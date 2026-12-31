@@ -190,7 +190,8 @@ pub fn the_stricter_count_wins_and_others_stay_unbounded_test() -> Nil {
   let sent = streamed(fireworks, text_only, source)
   assert carried(sent) == []
   let assert [types.User(first), ..] = sent
-  assert first == "\n[1 image(s) omitted: this model reads text only]"
+  assert first
+    == "\n[1 image(s) omitted: this model reads text only; an earlier model in this session may have]"
 }
 
 /// The upstream `runtime.upstream` binds for a profile of the fixture
