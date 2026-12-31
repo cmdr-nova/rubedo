@@ -3393,10 +3393,15 @@
       display: none;
     }
   }
-  /* Short enough to stay in view with the foot it opens from. */
+  /* Short enough to stay in view with the foot it opens from. It is positioned
+     so the steps' screen reader words scroll with it, not the chat, and padded
+     by the 6px each step reaches past its column. */
   .did {
+    position: relative;
     max-height: min(320px, 45vh);
+    margin-inline: -6px;
     margin-bottom: var(--space-4);
+    padding-inline: 6px;
     overflow-y: auto;
     scrollbar-width: thin;
   }
