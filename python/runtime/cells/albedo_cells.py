@@ -22,8 +22,8 @@ import traceback
 import weakref
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from time import monotonic_ns
-from types import CodeType, FrameType, ModuleType
-from typing import NamedTuple, TypedDict, override
+from types import CodeType, FrameType
+from typing import NamedTuple, TypedDict
 lazy import shutil
 lazy import tempfile
 
@@ -51,6 +51,7 @@ import albedo_user_agent
 from albedo_capture import CELL_PREVIEW, MAX_CLIP_BYTES, PREVIEW, Capture
 from albedo_cell_compile import (
     Bindings,
+    CellMain,
     Namespace,
     build_preloaded,
     cell_traceback,
@@ -1754,42 +1755,6 @@ def _socket_link(directory: str, token: str) -> albedo_link.SocketLink:
     )
 
 
-class CellMain(ModuleType):
-    """`sys.modules['__main__']` over the cell namespace, so `import __main__`
-    and `pickle` resolve cell definitions instead of the harness module."""
-
-    @property
-    @override
-    def __dict__(self) -> dict[str, object]:  # type: ignore[override]
-        return NAMESPACE
-
-    @override
-    def __getattr__(self, name: str) -> object:
-        try:
-            return NAMESPACE[name]
-        except KeyError:
-            raise AttributeError(
-                f"module '__main__' has no attribute {name!r}"
-            ) from None
-
-    @override
-    def __setattr__(self, name: str, value: object) -> None:
-        NAMESPACE[name] = value
-
-    @override
-    def __delattr__(self, name: str) -> None:
-        try:
-            del NAMESPACE[name]
-        except KeyError:
-            raise AttributeError(
-                f"module '__main__' has no attribute {name!r}"
-            ) from None
-
-    @override
-    def __dir__(self) -> list[str]:
-        return sorted(NAMESPACE)
-
-
 def _configure_runtime() -> None:
     # Beside the run directories: $ALBEDO_HOME/output, ~/.albedo-remote/output.
     # A shared /tmp directory another user created would refuse every spill.
@@ -1937,7 +1902,7 @@ def _finalize_startup() -> None:
     )
     NAMESPACE.protect(bindings)
     sys.modules["albedo_cells"] = sys.modules[__name__]
-    sys.modules["__main__"] = CellMain("__main__")
+    sys.modules["__main__"] = CellMain(NAMESPACE)
     sys.modules["albedo"] = Bindings(bindings)
     send({"type": "ready", **_identity()})
     READY.set()

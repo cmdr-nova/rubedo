@@ -183,6 +183,49 @@ class Bindings(ModuleType):
         return sorted(self.bindings)
 
 
+class CellMain(ModuleType):
+    """`sys.modules['__main__']` over the cell namespace, so `import __main__`
+    and `pickle` resolve cell definitions instead of the harness module."""
+
+    __slots__ = ("_namespace",)
+    _namespace: dict[str, object]
+
+    def __init__(self, namespace: dict[str, object]) -> None:
+        object.__setattr__(self, "_namespace", namespace)
+        super().__init__("__main__")
+
+    @property
+    @override
+    def __dict__(self) -> dict[str, object]:  # type: ignore[override]
+        return self._namespace
+
+    @override
+    def __getattr__(self, name: str) -> object:
+        try:
+            return self._namespace[name]
+        except KeyError:
+            raise AttributeError(
+                f"module '__main__' has no attribute {name!r}"
+            ) from None
+
+    @override
+    def __setattr__(self, name: str, value: object) -> None:
+        self._namespace[name] = value
+
+    @override
+    def __delattr__(self, name: str) -> None:
+        try:
+            del self._namespace[name]
+        except KeyError:
+            raise AttributeError(
+                f"module '__main__' has no attribute {name!r}"
+            ) from None
+
+    @override
+    def __dir__(self) -> list[str]:
+        return sorted(self._namespace)
+
+
 _KERNEL_DIR = pathlib.Path(os.path.realpath(__file__)).parent
 KERNEL_DIRS = {str(albedo_layout.ROOT) + os.sep, str(_KERNEL_DIR) + os.sep}
 # Kernel frames a cell's code passes through without either raising there.
