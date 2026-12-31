@@ -16,6 +16,7 @@ import (
 	"albedo/cli/internal/terminalclient/chrome"
 	"albedo/cli/internal/terminalclient/widgets"
 	"albedo/cli/internal/testutil/tuishots"
+	"albedo/cli/internal/tui/chat/localprompt"
 	"albedo/cli/internal/tui/chat/transcript"
 	"albedo/cli/internal/tui/screens/pickers/personas"
 	"albedo/cli/internal/tui/screens/settings/fields"
@@ -432,7 +433,25 @@ func renderDirenvChatShot(width, height int) string {
 	return m.View()
 }
 
+// compressionShot is a chat while old transcripts are in state.
+func compressionShot(state daemon.HistoryCompression) func(int, int) string {
+	return func(width, height int) string {
+		conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
+		session := &daemon.Session{ID: "s", Workspace: "/Users/dawn/proj/albedo", Model: "claude-opus-5-5", Provider: "claude"}
+		m := NewWorkspace(conn, Bootstrap{}, session, session.Workspace, false, nil)
+		m.Chat.SetSize(width, height)
+		m.compression.Update(localprompt.CompressionRead(state))
+		m.Chat.syncLayout()
+		return m.Chat.View()
+	}
+}
+
 func init() {
+	tuishots.Register("history-compression",
+		tuishots.State{Name: "asks", View: compressionShot(daemon.HistoryCompression{Status: daemon.HistoryUndecided, OldBytes: 4_300_000_000})},
+		tuishots.State{Name: "running", View: compressionShot(daemon.HistoryCompression{Status: daemon.HistoryRunning, OldBytes: 4_300_000_000, Percent: 42})},
+		tuishots.State{Name: "failed", View: compressionShot(daemon.HistoryCompression{Status: daemon.HistoryFailed, OldBytes: 4_300_000_000, Percent: 42, Failure: &protocol.SafeReason{Code: "compression_failed", Detail: "database or disk is full"}})},
+	)
 	tuishots.Register("model",
 		tuishots.State{Name: "effort-selector-default", View: effortSelectorShot("inherit", "medium", "")},
 		tuishots.State{Name: "effort-selector-profile", View: effortSelectorShot("inherit", "medium", "high")},

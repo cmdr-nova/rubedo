@@ -173,14 +173,28 @@ func (m *ChatModel) handleBannerKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		id := m.SessionID
 		return func() tea.Msg { return ChatChecklistMsg{SessionID: id} }, true
 	}
-	if m.localPrompt.Pending() && emptyComposer {
-		cmd, handled := m.localPrompt.Answer(msg)
-		if !m.localPrompt.Pending() {
-			m.syncLayout()
-		}
-		return cmd, handled
+	if emptyComposer {
+		return m.answerPrompt(msg)
 	}
 	return nil, false
+}
+
+// answerPrompt gives a key to the question above the empty composer, if one is
+// open.
+func (m *ChatModel) answerPrompt(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	answer := m.localPrompt.Answer
+	switch {
+	case m.localPrompt.Pending():
+	case m.compression.Pending():
+		answer = m.compression.Answer
+	default:
+		return nil, false
+	}
+	cmd, handled := answer(msg)
+	if handled {
+		m.syncLayout()
+	}
+	return cmd, handled
 }
 
 func (m *ChatModel) handleEffortKey(msg tea.KeyPressMsg) tea.Cmd {

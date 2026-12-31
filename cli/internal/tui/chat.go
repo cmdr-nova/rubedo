@@ -162,6 +162,7 @@ type ChatModel struct {
 	effortDefaultChoice string
 	effortProfile       string
 	localPrompt         localprompt.Model
+	compression         *localprompt.Compression
 	movedNote           string
 	// moveStatus is a move to another daemon whose box was put away.
 	moveStatus    string
@@ -946,7 +947,8 @@ func (m *ChatModel) restoreComposer(draft, returned string) {
 // attachWorkspace gives a new chat the resources and pending intent owned by
 // the workspace that opened it.
 // machine names the paired computer the session runs on, when it is not this one.
-func (m *ChatModel) attachWorkspace(conn *daemon.Connection, machine string, browser func(string), terms func(string) *daemon.Terms, prefs daemon.UIPreferences, notices Notices, graphemes bool, pending pendingSessionIntents) {
+func (m *ChatModel) attachWorkspace(conn *daemon.Connection, machine string, browser func(string), terms func(string) *daemon.Terms, prefs daemon.UIPreferences, notices Notices, graphemes bool, pending pendingSessionIntents, compression *localprompt.Compression) {
+	m.compression = compression
 	m.artifactConn, m.machineName, m.openBrowser, m.termsFor = conn, machine, browser, terms
 	m.Flags.AssistantName, m.Flags.Thinking, m.Flags.Tools = prefs.AssistantName, prefs.Thinking, prefs.Tools
 	m.CommandMenu.SetChoiceNotes("/live-output", liveOutputNotes(prefs.LiveOutput))

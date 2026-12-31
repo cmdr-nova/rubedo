@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/storage"
+	"albedo/cli/internal/terminalclient/chrome"
 
 	"github.com/spf13/cobra"
 )
@@ -40,14 +42,75 @@ func newStorage(deps Dependencies) *cobra.Command {
 		if err := storagePrint(cmd.OutOrStdout(), *preview, sessions); err != nil {
 			return err
 		}
+		if !offline {
+			if err := printCompression(cmd, deps); err != nil {
+				return err
+			}
+		}
 		return storageHint(cmd.OutOrStdout())
 	}}
 	command.Flags().BoolVar(&offline, "offline", false, "inspect local storage without contacting the daemon")
 	command.Flags().BoolVar(&asJSON, "json", false, "print the full storage report as JSON")
 	command.Flags().BoolVar(&sessions, "sessions", false, "show estimated sizes by session")
 	command.MarkFlagsMutuallyExclusive("json", "sessions")
-	command.AddCommand(newPrune(deps))
+	command.AddCommand(newPrune(deps), newCompress(deps))
 	return command
+}
+
+// printCompression says whether old transcripts are compressed, where the
+// daemon has any.
+func printCompression(cmd *cobra.Command, deps Dependencies) error {
+	state, err := deps.Application.HistoryCompression(cmd.Context())
+	if err != nil || state == nil || state.Status == daemon.HistoryNone {
+		return err
+	}
+	_, err = fmt.Fprintln(cmd.OutOrStdout(), "Old transcripts: "+compressionLine(*state))
+	return err
+}
+
+func newCompress(deps Dependencies) *cobra.Command {
+	var keep bool
+	command := &cobra.Command{Use: "compress", Short: "compress the transcripts saved before albedo compressed them", Long: `Compress the transcripts saved before albedo compressed new ones.
+
+This runs in the background of a running daemon while you keep working, and
+carries on after a restart. albedo storage shows how far it is. Old transcripts
+that are not compressed stay readable, so --keep leaves them alone or stops a
+run that is going on.
+
+The database file keeps its size. To shrink it as well, stop the daemon and run
+albedo storage prune --vacuum.`, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		state, err := deps.Application.ChooseHistoryCompression(cmd.Context(), !keep)
+		if err != nil {
+			return err
+		}
+		if state == nil {
+			return errors.New("no running albedo can compress old transcripts; start albedo and try again")
+		}
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), "Old transcripts: "+compressionLine(*state))
+		return err
+	}}
+	command.Flags().BoolVar(&keep, "keep", false, "leave old transcripts as they are, or stop compressing them")
+	return command
+}
+
+// compressionLine says what became of old transcripts, and what to run next.
+func compressionLine(state daemon.HistoryCompression) string {
+	size := chrome.ByteSize(state.OldBytes)
+	switch state.Status {
+	case daemon.HistoryUndecided, daemon.HistoryKept:
+		return size + " not compressed (compress them with albedo storage compress)"
+	case daemon.HistoryRunning:
+		return fmt.Sprintf("compressing %s in the background, %d%% done", size, state.Percent)
+	case daemon.HistoryFailed:
+		reason := ""
+		if state.Failure != nil {
+			reason = ": " + chrome.SingleLine(state.Failure.Detail)
+		}
+		return fmt.Sprintf("compressing stopped at %d%%%s (try again with albedo storage compress)", state.Percent, reason)
+	case daemon.HistoryFinished:
+		return "compressed, " + chrome.ByteSize(state.SavedBytes) + " smaller"
+	}
+	return "nothing to compress"
 }
 
 func newPrune(deps Dependencies) *cobra.Command {
@@ -88,7 +151,7 @@ temporary disk space equal to the database size. Session sizes exclude shared im
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), "The database has no unused space to reclaim. Skipping --vacuum.")
 		}
 		if result.Vacuumed {
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Database shrunk from %s to %s (%s reclaimed). Shared images are still stored once.\n", storageSize(result.Before), storageSize(result.After), storageSize(max(0, result.Before-result.After)))
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Database shrunk from %s to %s (%s reclaimed). Shared images are still stored once.\n", chrome.ByteSize(result.Before), chrome.ByteSize(result.After), chrome.ByteSize(max(0, result.Before-result.After)))
 		}
 		return err
 	}}
@@ -120,7 +183,7 @@ func formatCleanupActions(preview daemon.StorageReport, options storage.CleanupO
 	}
 	writeCleanupFiles(&text, preview, options)
 	if options.Vacuum {
-		fmt.Fprintf(&text, "Shrink the database to reclaim up to %s of unused disk space.\n", storageSize(preview.DB.FreePages*preview.DB.PageSize))
+		fmt.Fprintf(&text, "Shrink the database to reclaim up to %s of unused disk space.\n", chrome.ByteSize(preview.DB.FreePages*preview.DB.PageSize))
 	}
 	return text.String()
 }
@@ -142,28 +205,14 @@ func writeCleanupFiles(text *strings.Builder, preview daemon.StorageReport, opti
 	}
 }
 
-func storageSize(bytes int64) string {
-	if bytes < 1024 {
-		return fmt.Sprintf("%d B", bytes)
-	}
-	value := float64(bytes)
-	for _, unit := range []string{"KiB", "MiB", "GiB", "TiB"} {
-		value /= 1024
-		if value < 1024 || unit == "TiB" {
-			return fmt.Sprintf("%.1f %s", value, unit)
-		}
-	}
-	return ""
-}
-
 func storagePrint(w io.Writer, p daemon.StorageReport, sessions bool) error {
 	var text strings.Builder
-	fmt.Fprintf(&text, "Database: %s (%s reclaimable with albedo storage prune --vacuum while the daemon is stopped)\n", storageSize(p.Database), storageSize(p.DB.FreePages*p.DB.PageSize))
-	fmt.Fprintf(&text, "Shared images: %s (each image is stored once)\n", storageSize(p.DB.Images))
+	fmt.Fprintf(&text, "Database: %s (%s reclaimable with albedo storage prune --vacuum while the daemon is stopped)\n", chrome.ByteSize(p.Database), chrome.ByteSize(p.DB.FreePages*p.DB.PageSize))
+	fmt.Fprintf(&text, "Shared images: %s (each image is stored once)\n", chrome.ByteSize(p.DB.Images))
 	fmt.Fprintf(&text, "Backups: %s · %d recent migration backups (%s) are kept for 30 days, including with --all\n",
-		storageSize(p.Backups), p.RecentBackupCount, storageSize(p.RecentBackups))
+		chrome.ByteSize(p.Backups), p.RecentBackupCount, chrome.ByteSize(p.RecentBackups))
 	fmt.Fprintf(&text, "Database working files: %s\nPython state: %s\nShell output: %s\nOther files: %s\nSessions: %d\n",
-		storageSize(p.WAL), storageSize(p.Kernels), storageSize(p.ShellOutput), storageSize(p.Other), len(p.DB.Sessions))
+		chrome.ByteSize(p.WAL), chrome.ByteSize(p.Kernels), chrome.ByteSize(p.ShellOutput), chrome.ByteSize(p.Other), len(p.DB.Sessions))
 	var kernels, backups int64
 	for _, f := range p.OldKernels {
 		kernels += f.Bytes
@@ -171,11 +220,11 @@ func storagePrint(w io.Writer, p daemon.StorageReport, sessions bool) error {
 	for _, f := range p.OldBackups {
 		backups += f.Bytes
 	}
-	fmt.Fprintf(&text, "Available to clean up: %d unused Python state files (%s), %d old backups (%s)\n", len(p.OldKernels), storageSize(kernels), len(p.OldBackups), storageSize(backups))
+	fmt.Fprintf(&text, "Available to clean up: %d unused Python state files (%s), %d old backups (%s)\n", len(p.OldKernels), chrome.ByteSize(kernels), len(p.OldBackups), chrome.ByteSize(backups))
 	if sessions {
 		slices.SortFunc(p.DB.Sessions, func(a, b daemon.StorageSession) int { return cmp.Compare(b.Bytes, a.Bytes) })
 		for _, s := range p.DB.Sessions {
-			fmt.Fprintf(&text, "  %s  %s\n", storageSize(s.Bytes), s.ID)
+			fmt.Fprintf(&text, "  %s  %s\n", chrome.ByteSize(s.Bytes), s.ID)
 		}
 	}
 	_, err := io.WriteString(w, text.String())
@@ -200,11 +249,11 @@ func newWorktrees(deps Dependencies) *cobra.Command {
 		var total int64
 		for _, row := range sizes {
 			total += row.Bytes
-			if _, err = fmt.Fprintf(cmd.OutOrStdout(), "%12s  %q\n", storageSize(row.Bytes), row.ID); err != nil {
+			if _, err = fmt.Fprintf(cmd.OutOrStdout(), "%12s  %q\n", chrome.ByteSize(row.Bytes), row.ID); err != nil {
 				return err
 			}
 		}
-		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%12s  total\n", storageSize(total))
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%12s  total\n", chrome.ByteSize(total))
 		return err
 	}}
 	var preview bool

@@ -21,6 +21,7 @@ import (
 	"albedo/cli/internal/terminalclient/chrome"
 	"albedo/cli/internal/terminalclient/widgets"
 	"albedo/cli/internal/terminalui"
+	"albedo/cli/internal/tui/chat/localprompt"
 	"albedo/cli/internal/tui/screens/agents"
 	"albedo/cli/internal/tui/screens/export"
 	contextscreen "albedo/cli/internal/tui/screens/inspect/context"
@@ -177,13 +178,15 @@ type Workspace struct {
 	recapReturn AppState
 	// greeting is the startup check for a wrapped nobody has seen yet.
 	greeting wrappedGreeting
+	// compression is the question about old transcripts, shown in any chat.
+	compression *localprompt.Compression
 }
 
 func (m *Workspace) newChatModel(session *daemon.Session) ChatModel {
 	chat := NewChatModel(session, daemon.NewChatClient(m.Conn, session.ID))
 	pending := m.pendingBySession[session.ID]
 	delete(m.pendingBySession, session.ID)
-	chat.attachWorkspace(m.Conn, m.machineName, m.openBrowser, m.termsFor, m.UI, m.Notices, m.Graphemes, pending)
+	chat.attachWorkspace(m.Conn, m.machineName, m.openBrowser, m.termsFor, m.UI, m.Notices, m.Graphemes, pending, m.compression)
 	m.Notices = nil
 	return chat
 }
@@ -201,6 +204,7 @@ func NewWorkspace(conn *daemon.Connection, bootstrap Bootstrap, initialSession *
 		Workspace:     workspace,
 		openBrowser:   openBrowser,
 		Tick:          tea.Tick,
+		compression:   localprompt.NewCompression(conn, tea.Tick),
 	}
 
 	// Seed the shared owner before constructing a screen that reads preferences.
@@ -242,7 +246,7 @@ func (m *Workspace) Start() tea.Cmd {
 	if m.State == AppStateSessionPicker {
 		paired = m.machines.Load(m.Conn, m.listedFilter, true)
 	}
-	return tea.Batch(m.initScreen(), m.loadTermsCmd(), m.greetWrapped(), paired)
+	return tea.Batch(m.initScreen(), m.loadTermsCmd(), m.greetWrapped(), m.askCompression(), paired)
 }
 
 func (m *Workspace) AddNotice(message string) {
@@ -302,6 +306,9 @@ func (m *Workspace) receiveWorkflowMsgs(msg tea.Msg) (tea.Cmd, bool) {
 	}
 	if cmd, handled := m.handleWrappedGreeting(msg); handled {
 		return cmd, true
+	}
+	if msg, ok := msg.(localprompt.CompressionMsg); ok {
+		return m.compressionAnswered(msg), true
 	}
 	if cmd, handled := m.handleSessionResults(msg); handled {
 		return cmd, true

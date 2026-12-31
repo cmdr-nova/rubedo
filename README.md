@@ -123,6 +123,10 @@ albedo daemon --stop
 albedo storage prune --backups
 ```
 
+Albedo compresses new transcripts as it saves them. If you have many from before
+that, it asks once whether to compress them too, in the background. To answer
+later, run `albedo storage compress`. Old transcripts stay readable either way.
+
 Cleanup shows a preview and asks for confirmation. To permanently delete
 sessions, use `albedo storage prune --session SESSION_ID`, repeating `--session`
 for each full ID. Add `--yes` to skip confirmation in scripts.

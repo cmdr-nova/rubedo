@@ -974,6 +974,39 @@ func GetStorageReport(ctx context.Context, conn *Connection) (StorageReport, err
 	}
 }
 
+// HistoryCompression is whether a daemon's old saved history is compressed.
+type HistoryCompression = protocol.HistoryCompression
+
+// The states old saved history can be in.
+const (
+	HistoryNone      = "none"
+	HistoryUndecided = "undecided"
+	HistoryKept      = "kept"
+	HistoryRunning   = "running"
+	HistoryFailed    = "failed"
+	HistoryFinished  = "finished"
+)
+
+// HistoryCompressionSupported reports whether the attached daemon asks before
+// it compresses old history.
+func HistoryCompressionSupported(conn *Connection) bool {
+	return conn != nil && conn.binding().capability("history_compression") >= 1
+}
+
+func GetHistoryCompression(ctx context.Context, conn *Connection) (HistoryCompression, error) {
+	return requestJSON[HistoryCompression](ctx, conn, operation{Capability: "history_compression", Name: "read history compression", BuildRequest: protocol.NewGetHistoryCompressionRequest(), Policy: readRecovery})
+}
+
+// ChooseHistoryCompression starts compressing old history, or leaves it as it
+// is, and answers the state after that. Repeating a choice changes nothing.
+func ChooseHistoryCompression(ctx context.Context, conn *Connection, compress bool) (HistoryCompression, error) {
+	choice := protocol.HistoryCompressionChoice{Choice: "keep"}
+	if compress {
+		choice.Choice = "compress"
+	}
+	return requestJSON[HistoryCompression](ctx, conn, operation{Capability: "history_compression", Name: "choose history compression", BuildRequest: protocol.NewChooseHistoryCompressionRequest(), Body: choice, Policy: authRecovery})
+}
+
 func mergeStorageReportPage(result *StorageReport, page protocol.StorageReport, seenSessions, seenFiles map[string]bool) {
 	result.Database = page.Database.MainFileBytes
 	result.WAL = page.Database.WalBytes

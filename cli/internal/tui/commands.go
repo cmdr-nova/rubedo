@@ -17,6 +17,7 @@ import (
 	"albedo/cli/internal/daemon/protocol"
 	"albedo/cli/internal/platform/config"
 	"albedo/cli/internal/terminalclient/chrome"
+	"albedo/cli/internal/tui/chat/localprompt"
 	"albedo/cli/internal/tui/screens/inspect/page"
 	statsscreen "albedo/cli/internal/tui/screens/inspect/stats"
 	"albedo/cli/internal/tui/screens/pickers/folder"
@@ -1149,4 +1150,26 @@ func (m *Workspace) rememberRecapReturn() {
 	if m.State != AppStateStats && m.State != AppStateWrapped {
 		m.recapReturn = m.State
 	}
+}
+
+// askCompression reads at startup whether old transcripts wait for a choice.
+func (m *Workspace) askCompression() tea.Cmd {
+	if m.StandaloneLogin {
+		return nil
+	}
+	return m.compression.Start()
+}
+
+func (m *Workspace) compressionAnswered(msg localprompt.CompressionMsg) tea.Cmd {
+	news, cmd := m.compression.Update(msg)
+	if news.Notice != "" {
+		m.AddNotice(news.Notice)
+	}
+	if news.Error != "" {
+		m.AddError(news.Error)
+	}
+	if m.ActiveSession != nil && m.Chat.History != nil {
+		m.Chat.syncLayout()
+	}
+	return cmd
 }
