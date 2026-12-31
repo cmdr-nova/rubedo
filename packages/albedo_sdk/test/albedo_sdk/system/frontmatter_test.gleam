@@ -5,6 +5,14 @@ import gleam/bit_array
 import gleam/string
 import qcheck
 
+// A skill directory can come from anyone, so a bad header must not hang.
+pub fn an_unfinished_collection_before_the_delimiter_is_invalid_test() -> Nil {
+  let skill = <<
+    "---\nname: x\ndescription: y\nmetadata: {a:\n---\nbody":utf8,
+  >>
+  assert frontmatter.parse(skill, "x") == Error("invalid YAML frontmatter")
+}
+
 pub fn yaml_reject_anchors_and_aliases_test() -> Nil {
   assert yaml.reject_anchors_and_aliases("name: &anchor demo\ndescription: ok")
     == Error(yaml.AnchorsUnsupported)

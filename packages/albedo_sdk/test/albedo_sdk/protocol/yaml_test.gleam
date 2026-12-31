@@ -30,6 +30,12 @@ pub fn rejects_anchors_aliases_and_bad_yaml_test() -> Nil {
   assert yaml.parse_document("a: [unclosed\n") == Error(yaml.Invalid)
 }
 
+// yamerl loops without end on these, taking memory, unless a newline follows.
+pub fn refuses_a_flow_collection_that_ends_in_a_colon_test() -> Nil {
+  use data <- list.each(["{a:", "[a:", "[:", "name: x\nmetadata: {a:"])
+  assert yaml.parse_document(data) == Error(yaml.Invalid) as data
+}
+
 pub fn roundtrips_json_quoted_scalars_without_crashing_test() -> Nil {
   use value <- albedo_property.run(100, qcheck.string())
   let doc = "text: " <> json.to_string(json.string(value)) <> "\n"

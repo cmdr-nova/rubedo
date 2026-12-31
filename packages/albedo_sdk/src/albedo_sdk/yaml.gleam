@@ -8,6 +8,7 @@ import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
 import gleam/list
 import gleam/result
+import gleam/string
 
 /// A failsafe YAML term with binary scalars. Lists represent both mappings
 /// (as lists of `Pair` entries) and sequences, matching yamerl's empty `[]`.
@@ -29,6 +30,7 @@ pub type Error {
 /// Parse one failsafe YAML document, rejecting anchors and aliases before
 /// constructing values.
 pub fn parse_document(data: String) -> Result(Node, Error) {
+  let data = end_line(data)
   use _ <- result.try(reject_anchors_and_aliases(data))
   let options = [
     StrNodeAsBinary(True),
@@ -46,6 +48,7 @@ pub fn parse_document(data: String) -> Result(Node, Error) {
 /// Tokenize `data` and reject YAML anchors or aliases before value
 /// construction.
 pub fn reject_anchors_and_aliases(data: String) -> Result(Nil, Error) {
+  let data = end_line(data)
   let _started = ensure_all_started(Yamerl)
   let alias = atom.create("yamerl_alias")
   let anchor = atom.create("yamerl_anchor")
@@ -78,6 +81,16 @@ pub fn reject_anchors_and_aliases(data: String) -> Result(Nil, Error) {
           }
         False -> Error(Invalid)
       }
+  }
+}
+
+/// `data` with its last line ended. yamerl never returns, and keeps allocating,
+/// when `data` ends in a colon inside `[` or `{`
+/// (https://github.com/yakaz/yamerl/issues/71).
+fn end_line(data: String) -> String {
+  case string.ends_with(data, "\n") {
+    True -> data
+    False -> data <> "\n"
   }
 }
 
