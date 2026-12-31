@@ -3,6 +3,7 @@ export {
   apiClient,
   apiProblem,
   copyText,
+  historyCompressionSupported,
   observeSettingsRevisions,
   readApiDigest,
   reportCompactionSettled,

@@ -412,3 +412,13 @@ export function rank<T>(
     .sort((a, b) => compareRank(a.matched.rank, b.matched.rank))
     .map(({ entry }) => entry);
 }
+
+/** A count of bytes in the unit a person reads it in, such as "4.3 GB". */
+export function bytesText(bytes: number): string {
+  const steps = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const step = Math.min(
+    steps.length - 1,
+    Math.max(0, Math.floor(Math.log10(Math.max(1, bytes)) / 3)),
+  );
+  return `${(bytes / 1000 ** step).toFixed(step ? 1 : 0)} ${steps[step]}`;
+}

@@ -373,6 +373,9 @@ export const sideQuestionsSupported = (machine = '') =>
 
 export const statsSupported = () => supports('', 'stats', 1);
 
+export const historyCompressionSupported = () =>
+  supports('', 'history_compression', 1);
+
 /** The API digest the daemon reports, or null when it predates the field. */
 export async function readApiDigest(
   signal?: AbortSignal,

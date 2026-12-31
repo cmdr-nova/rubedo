@@ -78,6 +78,7 @@
     recap,
   } from './lib/usage/wrapped.svelte';
   import Toast from './lib/ui/parts/Toast.svelte';
+  import OldTranscripts from './lib/usage/OldTranscripts.svelte';
 
   const RAIL_KEY = 'albedo.rail';
   // On a touch screen with little room (a tablet held upright) the sessions
@@ -1614,6 +1615,10 @@
     ondismiss={() => (recap.ready = null)}
   />
 {/if}
+<OldTranscripts
+  online={sessions.link === 'online'}
+  quiet={recap.ready !== null || !!sessionExports.told}
+/>
 
 {#if sessionExports.shown}
   {@const flow = sessionExports.shown}

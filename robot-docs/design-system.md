@@ -94,7 +94,8 @@ Compose screens from the parts in [`ui/parts`](../web/src/lib/ui/parts):
   rows that have arrived or filling an area that has none. A static clock keeps
   a slow provider from driving continuous animation.
 - [`Toast`](../web/src/lib/ui/parts/Toast.svelte) for news that does not need
-  you, with one action and a close button.
+  you, with one action or a choice of two, how far something has got, and a
+  close button.
 - For numbers: [`StatTile`](../web/src/lib/ui/parts/StatTile.svelte),
   [`BarList`](../web/src/lib/ui/parts/BarList.svelte),
   [`CalendarHeatmap`](../web/src/lib/ui/parts/CalendarHeatmap.svelte),

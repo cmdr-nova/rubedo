@@ -265,3 +265,19 @@ export type Quota = components['schemas']['QuotaObservation'];
 export async function getLimits(signal?: AbortSignal): Promise<Quota[]> {
   return unwrap(await apiClient.GET('/usage/quota', { signal })).items;
 }
+
+export type HistoryCompression = components['schemas']['HistoryCompression'];
+
+/** Whether the transcripts saved before the daemon compressed new ones are compressed too. */
+export async function getHistoryCompression(): Promise<HistoryCompression> {
+  return unwrap(await apiClient.GET('/storage/compression'));
+}
+
+/** Starts compressing old transcripts in the background, or leaves them as they are. */
+export async function chooseHistoryCompression(
+  choice: 'compress' | 'keep',
+): Promise<HistoryCompression> {
+  return unwrap(
+    await apiClient.PUT('/storage/compression', { body: { choice } }),
+  );
+}

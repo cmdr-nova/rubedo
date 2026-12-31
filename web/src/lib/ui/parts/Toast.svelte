@@ -1,13 +1,16 @@
 <!--
   News that does not need you: one line at the bottom end of the window, an
-  optional action and a close button. It stays while pointed at or focused,
-  and goes after `seconds` otherwise (0 keeps it until closed). A status
-  region, so a screen reader hears it without losing its place.
+  optional action and a close button. A second choice moves both buttons under
+  the words, and `progress` draws a bar there for something long. It stays
+  while pointed at or focused, and goes after `seconds` otherwise (0 keeps it
+  until closed). A status region, so a screen reader hears it without losing
+  its place, and a moving `progress` is not read out again and again.
 -->
 <script lang="ts">
   import Icon from '../foundation/Icon.svelte';
   import type { IconName } from '../foundation/icons';
   import Button from './Button.svelte';
+  import ProgressBar from './ProgressBar.svelte';
 
   let {
     title,
@@ -15,6 +18,8 @@
     icon,
     tone,
     action,
+    other,
+    progress,
     seconds = 0,
     ondismiss,
   }: {
@@ -24,11 +29,20 @@
     tone?: 'success' | 'danger';
     /** The one thing to do about it; the toast goes once it runs. */
     action?: { label: string; run: () => void };
+    /** What to do instead of `action`; the toast goes once it runs. */
+    other?: { label: string; run: () => void };
+    /** How far it has got, from 0 to 1, or null when that is not known. */
+    progress?: number | null;
     seconds?: number;
     ondismiss: () => void;
   } = $props();
 
   let held = $state(false);
+
+  function take(choice: { run: () => void }) {
+    choice.run();
+    ondismiss();
+  }
 
   $effect(() => {
     if (!seconds || held) return;
@@ -50,19 +64,22 @@
   <div class="body">
     <p class="title">{title}</p>
     {#if desc}<p class="desc">{desc}</p>{/if}
+    {#if progress !== undefined}
+      <div class="progress">
+        <ProgressBar value={progress} label={title} />
+        {#if progress !== null}
+          <span aria-hidden="true">{Math.round(progress * 100)}%</span>
+        {/if}
+      </div>
+    {/if}
+    {#if action && other}
+      <div class="choices">
+        {@render primary(action)}
+        <Button size="sm" onclick={() => take(other)}>{other.label}</Button>
+      </div>
+    {/if}
   </div>
-  {#if action}
-    <Button
-      size="sm"
-      variant="primary"
-      onclick={() => {
-        action.run();
-        ondismiss();
-      }}
-    >
-      {action.label}
-    </Button>
-  {/if}
+  {#if action && !other}{@render primary(action)}{/if}
   <Button
     variant="ghost"
     size="sm"
@@ -71,6 +88,12 @@
     onclick={ondismiss}
   />
 </div>
+
+{#snippet primary(choice: { label: string; run: () => void })}
+  <Button size="sm" variant="primary" onclick={() => take(choice)}>
+    {choice.label}
+  </Button>
+{/snippet}
 
 <style>
   .toast {
@@ -113,6 +136,21 @@
   }
   p {
     margin: 0;
+  }
+  .choices,
+  .progress {
+    display: flex;
+    gap: var(--space-4);
+    align-items: center;
+    margin-top: var(--space-4);
+  }
+  .choices {
+    flex-wrap: wrap;
+  }
+  .progress > span {
+    color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-variant-numeric: tabular-nums;
   }
   .title {
     font-weight: var(--weight-medium);

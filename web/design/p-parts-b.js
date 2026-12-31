@@ -313,14 +313,17 @@ ${sessionMenu('cm1')}`,
     do: [
       'confirm something that happened away from where you looked',
       'offer undo instead of asking first',
+      'ask about upkeep that can wait: two choices at most, and closing it means later',
+      'show how far long work has got with a progress bar',
     ],
     dont: [
       'report an error that needs a decision; put it where the work is',
       'stack more than three',
     ],
-    keys: [['Tab', 'reaches its action and its close button']],
+    keys: [['Tab', 'reaches its actions and its close button']],
     a11y: [
       'a status live region; failures are alerts',
+      'progress is on the bar, not in the words, so the region does not speak at every step',
       'the timer pauses on hover and on focus; one without a timer stays until closed',
     ],
     tokens: ['--raised', '--float', '--ease-out'],
