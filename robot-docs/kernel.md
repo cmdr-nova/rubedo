@@ -264,6 +264,16 @@ is smaller. The client closes the socket even if the peer disconnects while the
 close frame drains. A send on a closing socket raises `ConnectionClosed` before
 writing, so a tunnel can tell that the request never left.
 
+### Default HTTP User-Agent
+
+Kernel startup installs
+[`albedo_user_agent.install`](../python/runtime/process/albedo_user_agent.py) as
+a lazy import hook on `urllib.request` and `http.client` so stdlib HTTP fetches
+default to `albedo/1.0 (+https://albedo.sh)` without loading HTTP modules at
+boot or overriding explicit `User-Agent` headers. Standalone `uv` release
+downloads in [`albedo_uv`](../python/runtime/process/albedo_uv.py) send the same
+`User-Agent`.
+
 ## Execution and results
 
 [`kernel.execute` and `execute_saved`](../apps/albedo/src/albedo/kernel.gleam)

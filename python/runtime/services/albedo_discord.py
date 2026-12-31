@@ -28,6 +28,7 @@ import albedo_proxy_http
 from albedo_ws import CLOSE_SECONDS, ConnectionClosed, SimpleWebSocketClient
 
 DEFAULT_API = "https://discord.com/api/v10"
+USER_AGENT = "DiscordBot (albedo, 1)"
 DISCORD_CDN = "https://cdn.discordapp.com"
 DISCORD_MEDIA_HOSTS = {"cdn.discordapp.com", "media.discordapp.net"}
 MAX_MEDIA_BYTES = 20 * 1024 * 1024
@@ -400,7 +401,7 @@ def download_media(url: str, api: str, proxy: albedo_proxy.Route | None) -> byte
         path = urllib.parse.urlunsplit(("", "", target.path or "/", target.query, ""))
         connection = transport(target.netloc.lower(), timeout=10, route=proxy)
         try:
-            connection.request("GET", path)
+            connection.request("GET", path, headers={"User-Agent": USER_AGENT})
             with connection.getresponse() as response:
                 result = _read_media_response(response, url)
                 if isinstance(result, bytes):
@@ -467,7 +468,7 @@ class Rest:
             self.base + path, data=data, method=method
         )
         request.add_unredirected_header("Authorization", f"Bot {self.token}")
-        request.add_header("User-Agent", "DiscordBot (albedo, 1)")
+        request.add_header("User-Agent", USER_AGENT)
         if data is not None:
             request.add_header("Content-Type", content_type)
         if work := _command_work.get():

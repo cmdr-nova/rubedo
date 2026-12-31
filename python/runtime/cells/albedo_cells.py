@@ -47,6 +47,7 @@ import albedo_shell
 import albedo_spill
 import albedo_state
 import albedo_trace
+import albedo_user_agent
 from albedo_capture import CELL_PREVIEW, MAX_CLIP_BYTES, PREVIEW, Capture
 from albedo_cell_compile import (
     Bindings,
@@ -1836,6 +1837,7 @@ def _configure_runtime() -> None:
     _ = signal.signal(signal.SIGINT, interrupt)
     _ = signal.signal(signal.SIGTERM, fatal_signal)
     _ = signal.signal(signal.SIGHUP, fatal_signal)
+    albedo_user_agent.install()
     albedo_shell.install()  # refusals precede observational audit hooks
     albedo_trace.install(CELL.get)
 

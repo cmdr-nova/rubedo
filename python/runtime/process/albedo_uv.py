@@ -6,6 +6,8 @@ from pathlib import Path
 lazy import tempfile
 lazy from urllib.request import Request, urlopen
 
+from albedo_user_agent import USER_AGENT
+
 _ASSETS = frozendict(
     {
         ("Darwin", "arm64"): "aarch64-apple-darwin",
@@ -18,7 +20,11 @@ _ASSETS = frozendict(
 
 def latest_release() -> str:
     releases = "https://github.com/astral-sh/uv/releases"
-    request = Request("https://github.com/astral-sh/uv/releases/latest", method="HEAD")
+    request = Request(
+        "https://github.com/astral-sh/uv/releases/latest",
+        headers={"User-Agent": USER_AGENT},
+        method="HEAD",
+    )
     with urlopen(request, timeout=15) as response:  # noqa: S310  # fixed GitHub HTTPS URL
         tag = response.geturl().removeprefix(f"{releases}/tag/")
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", tag):
@@ -43,7 +49,8 @@ def archive(version: str, platform: str) -> bytes:
         pass
 
     url = f"https://github.com/astral-sh/uv/releases/download/{version}/{name}"
-    with urlopen(url, timeout=60) as response:
+    request = Request(url, headers={"User-Agent": USER_AGENT})
+    with urlopen(request, timeout=60) as response:  # noqa: S310  # fixed GitHub HTTPS URL
         data = response.read()
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
