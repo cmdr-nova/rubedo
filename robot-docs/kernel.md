@@ -499,6 +499,11 @@ the job-stop route. Live `run` jobs started inside a still-running backgrounded
 cell carry `parent_id` naming that cell and promote to top-level if they outlive
 it. `live_job_count` counts top-level items.
 
+[Completion notices](../python/runtime/cells/albedo_notices.py) for jobs and
+background cells wait in the session inbox. An unread result does not keep the
+kernel alive. Reading it can still withdraw a pending notice before the cell
+returns.
+
 `rem.run` jobs join the job book through the
 [remote plugin](../python/bindings/execution/albedo_plugins/remote.py). Each
 open remote kernel answers its own book over the SSH channel. Degraded SSH

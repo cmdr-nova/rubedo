@@ -44,7 +44,8 @@ class Notices:
     def __init__(self, route: str) -> None:
         self.route = route
         self.waiting: dict[str, ReadCheck] = {}
-        self.read = asyncio.Event()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._dirty = False
         self._withdrawing = asyncio.Lock()
         self.watcher: asyncio.Task[None] | None = None
         self.call: Call | None = None
@@ -56,16 +57,23 @@ class Notices:
         if notice is None:
             return  # nothing was posted
         self.call = call
+        self._loop = asyncio.get_running_loop()
         self.waiting[notice] = read
         if read():
-            self.read.set()
-        if self.watcher is None or self.watcher.done():
-            self.watcher = asyncio.get_running_loop().create_task(self._watch())
+            self.poke()
 
     def poke(self) -> None:
         """A result was read here: withdraw the notices it satisfies."""
-        if self.waiting:
-            self.read.set()
+        if not self.waiting or self._dirty:
+            return
+        if self._loop is not None and not self._loop.is_closed():
+            self._dirty = True
+            self._loop.call_soon_threadsafe(self._schedule)
+
+    def _schedule(self) -> None:
+        # A task waiting for the next read would keep an idle kernel alive.
+        if self.watcher is None or self.watcher.done():
+            self.watcher = asyncio.get_running_loop().create_task(self._watch())
 
     async def withdraw(self) -> None:
         """Withdraw the notices whose results were all read here."""
@@ -83,7 +91,6 @@ class Notices:
                 await call(f"{self.route}.withdraw", {"keys": satisfied})
 
     async def _watch(self) -> None:
-        while self.waiting:
-            await self.read.wait()
-            self.read.clear()
+        while self._dirty:
+            self._dirty = False
             await self.withdraw()

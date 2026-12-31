@@ -29,6 +29,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import albedo_cells
+import albedo_notices
 import albedo_quiescence
 import hypothesis_profiles
 from kernel_owner_support import Kernel
@@ -133,6 +134,36 @@ def test_a_kernel_is_quiescent_exactly_when_nothing_it_opened_is_open(
     finally:
         resources.close_all()
         loop.close()
+
+
+def test_unread_results_do_not_keep_a_kernel_but_withdrawing_a_notice_does() -> None:
+    async def check() -> None:
+        quiet = albedo_quiescence.Quiescence(
+            asyncio.get_running_loop(), [], lambda: (set(), set())
+        )
+        notices = albedo_notices.Notices("jobs")
+        read, withdrawing, finish = (asyncio.Event() for _ in range(3))
+
+        async def call(method: str, args: dict[str, object]) -> None:
+            assert method == "jobs.withdraw" and args == {"keys": ["first"]}
+            withdrawing.set()
+            await finish.wait()
+
+        try:
+            notices.watch(call, "first", read.is_set)
+            notices.watch(call, "second", lambda: False)
+            assert quiet.ready()
+            read.set()
+            notices.poke()
+            await asyncio.wait_for(withdrawing.wait(), 5)
+            assert not quiet.ready()
+            finish.set()
+            await notices.withdraw()
+            assert quiet.ready()
+        finally:
+            albedo_notices.routes.remove(notices)
+
+    asyncio.run(check())
 
 
 def test_internal_threads_and_descriptors_never_pin_a_kernel() -> None:
