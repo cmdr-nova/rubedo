@@ -12,7 +12,6 @@ import albedo/session/history/session_namespace
 import albedo/session/session_state
 import albedo/session/turns/session_shared
 import albedo_sdk/store
-import albedo_sqlite
 import gleam/erlang/process.{type Subject}
 import gleam/json
 import gleam/option.{type Option, None, Some}
@@ -149,15 +148,7 @@ pub fn handle_capture_in(
 ) -> actor.Next(State, Message) {
   actor.continue(
     session_state.capture_when_ready(state, fn(state) {
-      let captured = capture_in(state, db)
-      // The capture lane's reader owns db; finalize the statements
-      // this actor left on it before the loan ends, so the reader's
-      // close is complete.
-      case db {
-        Some(db) -> albedo_sqlite.release(db)
-        None -> Nil
-      }
-      process.send(reply, captured)
+      process.send(reply, capture_in(state, db))
     }),
   )
 }

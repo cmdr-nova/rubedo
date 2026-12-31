@@ -11,6 +11,7 @@ import albedo_sqlite/checkpoint
 import albedo_sqlite/generated/sql/schema_sql
 import albedo_sqlite/readers
 import albedo_sqlite/schema
+import albedo_sqlite/statement
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
@@ -160,12 +161,12 @@ fn process_info(
   item: ProcessItem,
 ) -> #(ProcessItem, #(Atom, Atom, Int))
 
-/// esqlite finalizes a statement only when the garbage collector frees it,
-/// and `sqlight.close` leaves a connection with one outstanding open. The VM
+/// esqlite finalizes a prepared statement only when the garbage collector frees
+/// it, and `sqlight.close` leaves a connection with one outstanding open. The VM
 /// does not finalize what a collection frees during that collection: it
 /// queues each finalizer on a scheduler, and a close that does not wait for
-/// the queue can reach SQLite first. The queries here leave their statements
-/// to the close's collection, which runs on a dirty scheduler for a heap this
+/// the queue can reach SQLite first. The process here leaves its statements to
+/// the close's collection, which runs on a dirty scheduler for a heap this
 /// large and queues their finalizers on scheduler 1, while the closer is bound
 /// to scheduler 2. The close must still be the database's last: it moves the
 /// log into the file and removes the `-wal` and `-shm` files before it
@@ -175,22 +176,23 @@ pub fn close_is_complete_with_statements_left_to_the_collector_test() -> Nil {
   // Loading a module collects the loading process's garbage, so the first
   // round, which loads what it calls, may free the statements before the
   // close. The second round runs with all of it loaded.
-  let _ = on_scheduler_2(large_heap, fn() { query_then_close(path <> ".load") })
-  assert on_scheduler_2(large_heap, fn() { query_then_close(path) }) == []
+  let _ =
+    on_scheduler_2(large_heap, fn() { prepare_then_close(path <> ".load") })
+  assert on_scheduler_2(large_heap, fn() { prepare_then_close(path) }) == []
 }
 
-/// A process that borrows a connection leaves its statements in its own heap,
-/// which the owner's `close` cannot collect; `release` in the borrower frees
-/// them, and the owner's close waits for their finalizers, so it is complete.
-pub fn a_borrower_releases_what_it_ran_before_the_owner_closes_test() -> Nil {
+/// The owner's `close` cannot collect the garbage of a process that borrowed
+/// the connection, so each of the borrower's queries must have finalized its
+/// statement before it returned.
+pub fn a_borrower_leaves_no_statement_to_the_owners_close_test() -> Nil {
   use path <- database
   let _ =
     on_scheduler_2(small_heap, fn() { borrowed_then_closed(path <> ".load") })
   assert on_scheduler_2(small_heap, fn() { borrowed_then_closed(path) }) == []
 }
 
-/// Statements each round leaves to the collector.
-const queries = 5000
+/// Statements each round prepares.
+const statements = 5000
 
 /// Words of heap that hold every statement of a round without a collection,
 /// past the size at which the VM collects on a dirty scheduler.
@@ -199,8 +201,8 @@ const large_heap = 4_000_000
 const small_heap = 233
 
 /// Opens a WAL database at `path`, lends the connection to a live process
-/// that counts its rows many times and releases it, then closes it from this
-/// process and answers which of its `-wal` and `-shm` files are left.
+/// that counts its rows many times, then closes it from this process and
+/// answers which of its `-wal` and `-shm` files are left.
 fn borrowed_then_closed(path: String) -> List(String) {
   let assert Ok(connection) = sqlight.open(path)
   let assert Ok(Nil) =
@@ -212,9 +214,7 @@ fn borrowed_then_closed(path: String) -> List(String) {
   let borrower =
     spawn_opt(
       fn() {
-        let counted = count_many(connection)
-        albedo_sqlite.release(connection)
-        process.send(done, counted)
+        process.send(done, count_many(connection))
         // Stay alive: an exit would free the statements too.
         process.sleep_forever()
       },
@@ -228,23 +228,27 @@ fn borrowed_then_closed(path: String) -> List(String) {
   left
 }
 
-/// Queries a new WAL database at `path` many times, closes it, and answers
-/// which of its `-wal` and `-shm` files are left.
-fn query_then_close(path: String) -> List(String) {
+/// Prepares many statements on a new WAL database at `path`, closes it, and
+/// answers which of its `-wal` and `-shm` files are left.
+fn prepare_then_close(path: String) -> List(String) {
   let assert Ok(connection) = sqlight.open(path)
   let assert Ok(Nil) =
     sqlight.exec(
       "PRAGMA journal_mode=WAL; CREATE TABLE items (n INTEGER); INSERT INTO items VALUES (1), (2), (3)",
       connection,
     )
-  assert count_many(connection)
+  assert list.repeat(Nil, statements)
+    |> list.all(fn(_) {
+      statement.prepare(connection, "SELECT count(*) FROM items")
+      |> result.is_ok
+    })
   let assert Ok(Nil) = albedo_sqlite.close(connection)
   list.filter(["-wal", "-shm"], fn(suffix) { is_file(path <> suffix) })
 }
 
-/// Whether `queries` counts of the items each found all three.
+/// Whether `statements` counts of the items each found all three.
 fn count_many(connection: sqlight.Connection) -> Bool {
-  list.repeat(Nil, queries)
+  list.repeat(Nil, statements)
   |> list.all(fn(_) { count(connection) == Ok(3) })
 }
 

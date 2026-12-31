@@ -645,9 +645,9 @@ fn run_message(
 
 /// Loans the separate capture lane until its callback returns. No actor may
 /// wait for this lane: the callback can itself wait for a session actor.
-/// A process other than the caller that runs queries on the lent connection
-/// calls `albedo_sqlite.release` before the loan ends, so the lane's close
-/// stays complete.
+/// Another process may run queries on the lent connection, but a statement it
+/// prepares itself must not outlive the loan: it would keep the lane's close
+/// from completing.
 /// Private in-memory stores have no loan; their actor uses the writer instead.
 pub fn capture_snapshot(
   store: Store,

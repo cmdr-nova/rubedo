@@ -353,11 +353,11 @@ that deadline. The runtime releases the installed extensions when it answers a
 stop, or when its actor exits without answering, never while the actor may still
 use them. A `runtime.stop_by` that gets no answer fails without releasing them.
 Close a SQLite connection you open yourself with
-[`albedo_sqlite.close`](workspace-packages.md) from the process that ran its
-queries. If a process runs queries on a connection owned by another process,
-such as a session actor running a capture on a lent reader, call
-`albedo_sqlite.release` before handing the connection back, because the owner's
-close collects garbage only in the owner process.
+[`albedo_sqlite.close`](workspace-packages.md) from the process that owns it.
+Another process may run queries on it, as a session actor does for a capture on
+a lent reader. Only the owner may prepare statements through
+`albedo_sqlite/statement`, because the close collects garbage only in the
+process that calls it.
 
 For schema changes, preserve the
 [foreign-key indexing rule](migrations.md#foreign-key-indexes). Unindexed child

@@ -169,17 +169,16 @@ package's name, so the module `albedo_process/memo` compiles to the atom
     reports whether a connection is outside every transaction by binding the
     esqlite driver under sqlight, which the package declares for it.
   - [`albedo_sqlite.close`](../packages/albedo_sqlite/src/albedo_sqlite.gleam)
-    closes a connection before returning. esqlite finalizes a statement only
-    when the garbage collector frees it, and `sqlight.close` leaves a connection
-    open while one is outstanding. A collection does not finalize what it frees
-    immediately, because the VM queues each finalizer on a scheduler and runs it
-    later. `close` collects the calling process's garbage, waits until every
-    scheduler has run the finalizers queued so far, and only then closes. Close
-    every connection with `albedo_sqlite.close` from the process that ran its
-    queries rather than with `sqlight.close`. A process that ran queries on a
-    borrowed connection calls `albedo_sqlite.release` before handing it back so
-    the borrower's garbage is collected and the owner's close waits for those
-    finalizers too.
+    closes a connection before returning, which `sqlight.close` does not while a
+    statement is outstanding. A query finalizes its statement before it returns,
+    in whichever process ran it. One prepared through
+    [`albedo_sqlite/statement`](../packages/albedo_sqlite/src/albedo_sqlite/statement.gleam),
+    as the transfer codec does, is finalized only when the garbage collector
+    frees it, and the VM queues that finalizer on a scheduler and runs it later.
+    `close` collects the calling process's garbage, waits until every scheduler
+    has run the finalizers queued so far, and only then closes. Close every
+    connection with `albedo_sqlite.close` rather than with `sqlight.close`, from
+    the process that prepared its statements.
   - `albedo_sqlite/readers` is a pool of `query_only` connections that runs
     queued callbacks in arrival order, and `albedo_sqlite/checkpoint` backfills
     the WAL on its own connection with passive checkpoints without opening the

@@ -374,12 +374,12 @@ pub fn file_uri_uses_the_same_database_for_readers_test() -> Nil {
   scratch.remove_database(path)
 }
 
-/// Each connection runs queries whose statements wait for the garbage
-/// collector, and a connection closed with one outstanding stays open after
-/// `sqlight.close`. `close` returns only once all of them are closed, so the
-/// last close has already moved the log into the database and removed its
-/// `-wal` and `-shm` files. The startup check for breaking migrations reads
-/// those files next and refuses a log with commits but no index.
+/// Every connection has run queries, and one closed with a statement
+/// outstanding stays open after `sqlight.close`. `close` returns only once all
+/// of them are closed, so the last close has already moved the log into the
+/// database and removed its `-wal` and `-shm` files. The startup check for
+/// breaking migrations reads those files next and refuses a log with commits
+/// but no index.
 pub fn a_closed_store_leaves_only_its_database_file_test() -> Nil {
   let path = scratch.database()
   let assert Ok(database) =
