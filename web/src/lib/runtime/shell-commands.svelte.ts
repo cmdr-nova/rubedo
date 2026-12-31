@@ -5,6 +5,53 @@ import {
   type ShellCommand,
 } from '../api';
 
+/** `value` as a shell command, or null when a field is missing or malformed. */
+export function shellCommandOf(value: unknown): ShellCommand | null {
+  if (!value || typeof value !== 'object') return null;
+  const command = value as Record<string, unknown>;
+  if (
+    typeof command.id !== 'string' ||
+    typeof command.command !== 'string' ||
+    !['running', 'completed', 'cancelled', 'interrupted', 'failed'].includes(
+      String(command.status),
+    ) ||
+    (command.exit_code !== null && typeof command.exit_code !== 'number') ||
+    typeof command.output !== 'string' ||
+    typeof command.output_bytes !== 'number' ||
+    typeof command.truncated !== 'boolean' ||
+    (command.error !== null && typeof command.error !== 'string') ||
+    (command.history_seq !== null && typeof command.history_seq !== 'number') ||
+    (command.delivery !== undefined &&
+      !['unknown', 'pending', 'delivered', 'detached'].includes(
+        String(command.delivery),
+      ))
+  )
+    return null;
+  return {
+    ...(value as ShellCommand),
+    delivery: (command.delivery as ShellCommand['delivery']) ?? 'unknown',
+  };
+}
+
+/** HTTP admission replies can lag behind completion/ACK events. Neither may undo an acknowledgment. */
+export function mergeShell(
+  previous: ShellCommand,
+  next: ShellCommand,
+): ShellCommand {
+  const stale =
+    next.delivery !== 'detached' &&
+    (previous.delivery === 'detached' ||
+      (previous.delivery === 'delivered' && next.delivery !== 'delivered') ||
+      (previous.status !== 'running' && next.status === 'running') ||
+      (previous.history_seq !== null && next.history_seq === null) ||
+      previous.output_bytes > next.output_bytes);
+  const latest = stale ? previous : next;
+  // Reset/events carry a smaller head than hydrated history; keep the richer preview.
+  const output =
+    previous.output.length > next.output.length ? previous.output : next.output;
+  return latest.output === output ? latest : { ...latest, output };
+}
+
 // A canvas view reads an existing human command; it never admits one. Keep
 // a small live tail, or one page of older output, independently of the chat.
 const PAGE = 65_536;

@@ -20,6 +20,7 @@ const apiURL = moduleURL(`
   export function failInput(error) { inputError = error; }
   export function answerHistory(read) { history = read; }
   export async function getShellCommand(session, id, signal) { shellReads.push({ id, signal }); if (!shells.has(id)) throw new Error("missing test receipt"); return shells.get(id); }
+  export async function readShellOutput() { throw new Error('no shell output in this test'); }
   export async function readHistory(session, at) { return history ? history(at) : page; }
   export async function readContentBatch(session, specs) {
     batches++;
@@ -215,6 +216,26 @@ imports.set(
 const source = await readFile(
   new URL('../../../src/lib/transcript/transcript.svelte.ts', import.meta.url),
   'utf8',
+);
+imports.set(
+  '../runtime/shell-commands.svelte',
+  moduleURL(
+    resolveImports(
+      compileModule(
+        stripTypeScriptTypes(
+          await readFile(
+            new URL(
+              '../../../src/lib/runtime/shell-commands.svelte.ts',
+              import.meta.url,
+            ),
+            'utf8',
+          ),
+          { mode: 'transform' },
+        ),
+        { filename: 'shell-commands.svelte.js', generate: 'client' },
+      ).js.code,
+    ),
+  ),
 );
 const { js } = compileModule(
   stripTypeScriptTypes(source, { mode: 'transform' }),
