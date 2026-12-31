@@ -7,7 +7,7 @@ import test from 'node:test';
 
 const source = stripTypeScriptTypes(
   await readFile(
-    new URL('../../../src/lib/transcript/agentTree.ts', import.meta.url),
+    new URL('../../../src/lib/transcript/thread/agentTree.ts', import.meta.url),
     'utf8',
   ),
 );
@@ -73,4 +73,21 @@ test('a session from a page not loaded yet waits for it', () => {
   const started = [{ id: 'old', at: 5 }];
   assert.deepEqual(place([user(10)], started, true), ['user:10']);
   assert.deepEqual(place([user(10)], started), ['old', 'user:10']);
+});
+
+test('beside calls on rows of their own, a session follows the call that started it', () => {
+  const call = (key, at) => ({
+    kind: 'tool',
+    key,
+    entry: { tool: { started_at: new Date(at).toISOString() } },
+  });
+  const woven = withStarted(
+    [call('spawn', 1000), call('next', 3000)],
+    [{ id: 'agent', at: 2000 }],
+    false,
+  );
+  assert.deepEqual(
+    woven.map((group) => group.ids?.[0] ?? group.key),
+    ['spawn', 'agent', 'next'],
+  );
 });

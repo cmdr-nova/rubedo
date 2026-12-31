@@ -132,7 +132,10 @@ const burstURL = moduleURL(
 const startedURL = moduleURL(
   stripTypeScriptTypes(
     await readFile(
-      new URL('../../../src/lib/transcript/agentTree.ts', import.meta.url),
+      new URL(
+        '../../../src/lib/transcript/thread/agentTree.ts',
+        import.meta.url,
+      ),
       'utf8',
     ),
   ),
@@ -156,12 +159,29 @@ const imports = new Map([
   ['./moods', moodsURL],
   ['./burst', burstURL],
   ['../runtime/job-note', jobNoteURL],
-  ['./agentTree', startedURL],
+  ['../../runtime/job-note', jobNoteURL],
+  ['./thread/agentTree', startedURL],
   ['../chat/drafts', draftsURL],
   ['../chat/attachments', attachmentsURL],
   ['./queueEdit', queueEditURL],
   ['../ui/foundation/liveText', liveFrameURL],
 ]);
+imports.set(
+  './thread/fold',
+  moduleURL(
+    resolveImports(
+      stripTypeScriptTypes(
+        await readFile(
+          new URL(
+            '../../../src/lib/transcript/thread/fold.ts',
+            import.meta.url,
+          ),
+          'utf8',
+        ),
+      ),
+    ),
+  ),
+);
 // Components the panels under test import, compiled the same way they are.
 const iconsURL = moduleURL(
   stripTypeScriptTypes(
@@ -435,40 +455,74 @@ test('idle shell commands follow one model sign-off without extending its durati
   assert.equal(ends[0].text, 'ready');
 });
 
-test('collapsed traces fold prose once work follows it, and keep the newest prose out while it streams', () => {
+const said = (position, text, turn) =>
+  message('assistant', position, position, text, turn);
+const did = (position, turn, trace, images = []) => ({
+  ...entry('tool', position, position, turn),
+  tool: {
+    tool_call_id: `call-${position}`,
+    name: 'python',
+    status: 'completed',
+  },
+  content: [...(trace ? [{ kind: 'trace', trace }] : []), ...images],
+});
+const letter = (position, turn) => ({
+  ...message('user', position, position, 'found it', turn),
+  mail: {
+    sender_session_id: 'scout',
+    sender_label: 'scout',
+    external: false,
+    answer: true,
+  },
+});
+const collapsed = (entries) => {
   const transcript = new Transcript('session', () => true);
-  const steps = [
-    message('user', 1, 1, 'hello'),
-    message('assistant', 2, 2, 'looking'),
-    message('thinking', 3, 3, 'hmm'),
-    message('assistant', 4, 4, 'done'),
-  ];
-  transcript.entries = steps;
+  transcript.isLetter = (block) => !!block.mail;
+  transcript.entries = entries;
+  return transcript;
+};
+const kinds = (list) => list.map((item) => item.kind);
+
+test('collapsed traces leave what was said and fold the rest into the sign-off', () => {
+  const transcript = collapsed([
+    message('user', 1, 1, 'hello', 'one'),
+    message('thinking', 2, 2, 'hmm', 'one'),
+    said(3, 'having a look', 'one'),
+    did(4, 'one'),
+    letter(5, 'one'),
+    did(6, 'one'),
+    said(7, 'done', 'one'),
+  ]);
   transcript.running = true;
-  assert.deepEqual(
-    transcript.groups.map((g) => g.kind),
-    ['user', 'work', 'assistant'],
-  );
-  assert.deepEqual(
-    transcript.groups[1].steps.map((s) => s.text),
-    ['looking', 'hmm'],
-  );
-  transcript.entries = [...steps, message('thinking', 5, 5, 'more')];
-  assert.deepEqual(
-    transcript.groups.map((g) => g.kind),
-    ['user', 'work'],
-  );
-  assert.deepEqual(
-    transcript.groups[1].steps.map((s) => s.text),
-    ['looking', 'hmm', 'done', 'more'],
-  );
-  transcript.entries = steps;
+  assert.deepEqual(kinds(transcript.groups), [
+    'user',
+    'assistant',
+    'assistant',
+  ]);
+  assert.deepEqual(kinds(transcript.steps), [
+    'thinking',
+    'tool',
+    'user',
+    'tool',
+  ]);
   transcript.running = false;
+  assert.deepEqual(kinds(transcript.groups), [
+    'user',
+    'assistant',
+    'assistant',
+    'end',
+  ]);
+  // The letter between the two replies is gone, so the second needs no name.
   assert.deepEqual(
-    transcript.groups.map((g) => g.kind),
-    ['user', 'work', 'assistant', 'end'],
+    transcript.groups.slice(1, 3).map((group) => group.plate),
+    [true, false],
   );
-  assert.equal(transcript.groups[2].text, 'done');
+  const end = transcript.groups.at(-1);
+  assert.deepEqual(kinds(end.steps), ['thinking', 'tool', 'user', 'tool']);
+  assert.deepEqual(transcript.steps, []);
+  // Reading it again hands back the same sign-off, so its row is not redrawn.
+  transcript.entries = [...transcript.entries];
+  assert.equal(transcript.groups.at(-1), end);
 });
 
 test('an unowned idle note does not extend the preceding turn duration', () => {
@@ -504,66 +558,6 @@ test('history assistant labels retain the persona snapshot that spoke', () => {
       .filter((block) => block.kind === 'assistant')
       .map((block) => block.speaker),
     ['old persona', 'albedo', 'new persona'],
-  );
-});
-
-test('collapsed traces follow the daemon labels over position', () => {
-  const transcript = new Transcript('session', () => true);
-  const labelled = (position, text, phase) => ({
-    ...message('assistant', position, position, text),
-    phase,
-  });
-  transcript.entries = [
-    message('user', 1, 1, 'hello'),
-    labelled(2, 'early answer', 'final'),
-    message('thinking', 3, 3, 'hmm'),
-    labelled(4, 'one more look', 'commentary'),
-  ];
-  assert.deepEqual(
-    transcript.groups.map((g) => g.kind),
-    ['user', 'assistant', 'work', 'end'],
-  );
-  assert.equal(transcript.groups[1].text, 'early answer');
-  assert.deepEqual(
-    transcript.groups[2].steps.map((s) => s.text),
-    ['hmm', 'one more look'],
-  );
-});
-
-test('collapsed traces keep the last words of a turn that ended without a final row', () => {
-  const transcript = new Transcript('session', () => true);
-  const labelled = (position, text, phase) => ({
-    ...message('assistant', position, position, text),
-    phase,
-  });
-  const ran = {
-    ...entry('tool', 4, 4),
-    tool: { tool_call_id: 'call', name: 'python', status: 'completed' },
-  };
-  transcript.entries = [
-    message('user', 1, 1, 'hello'),
-    labelled(2, 'having a look', 'commentary'),
-    message('thinking', 3, 3, 'hmm'),
-    labelled(4, 'waiting on the build; it will wake me', 'commentary'),
-    ran,
-  ];
-  transcript.running = true;
-  assert.deepEqual(
-    transcript.groups.map((g) => g.kind),
-    ['user', 'work'],
-  );
-  transcript.running = false;
-  assert.deepEqual(
-    transcript.groups.map((g) => g.kind),
-    ['user', 'work', 'assistant', 'work', 'end'],
-  );
-  assert.equal(
-    transcript.groups[2].text,
-    'waiting on the build; it will wake me',
-  );
-  assert.deepEqual(
-    transcript.groups[1].steps.map((s) => s.text),
-    ['having a look', 'hmm'],
   );
 });
 

@@ -35,7 +35,7 @@
       const step = [
         ...document.querySelectorAll(`.chat [data-entry="${selector}"]`),
         ...document.querySelectorAll(
-          `.chat [data-tools~="${selector}"] > .head`,
+          `.chat [data-tools~="${selector}"] > .head, .chat button[data-tools~="${selector}"]`,
         ),
       ].find(visible);
       const scroller = step?.closest('.scroller');

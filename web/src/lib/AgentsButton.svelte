@@ -8,7 +8,7 @@
     watchStarted,
   } from './sessions/agents';
   import { gather } from './sessions/overview';
-  import { descendants } from './transcript/agentTree';
+  import { descendants } from './transcript/thread/agentTree';
   import Icon from './ui/foundation/Icon.svelte';
   import Button from './ui/parts/Button.svelte';
 

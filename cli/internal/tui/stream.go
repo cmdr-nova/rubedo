@@ -1687,7 +1687,7 @@ func (m *ChatModel) handleInterruptMsg(msg ChatInterruptMsg) {
 
 // The sessions this one started are read again closely while one works or this
 // session has a turn in hand, which is when an agent starts them, and rarely
-// at rest. The web client keeps the same pace (web/src/lib/transcript/agentTree.ts).
+// at rest. The web client keeps the same pace (web/src/lib/transcript/thread/agentTree.ts).
 const (
 	startedWorkingPoll = 2 * time.Second
 	startedTurnPoll    = 3 * time.Second

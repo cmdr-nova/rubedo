@@ -1,4 +1,4 @@
-import type { Session } from '../api';
+import type { Session } from '../../api';
 
 // The agents of a family as a list below one session, with nothing but the
 // sessions themselves to go on, how often to read them, and where the sessions
@@ -98,6 +98,7 @@ interface GroupPlace {
   key: string;
   at?: number | null;
   seed?: number;
+  entry?: { tool?: { started_at?: string | null } | null };
 }
 
 /** The sessions started between two messages, by id. */
@@ -118,6 +119,10 @@ function writtenAt(group: GroupPlace): number | undefined {
   // A sign-off is seeded by its turn's last moment, so what the turn started
   // stays above it.
   if (group.kind === 'end') return group.seed || undefined;
+  // A call on its own row, not in a stretch of work, is dated by its start:
+  // what it started comes after it and before the next one.
+  if (group.kind === 'tool')
+    return Date.parse(group.entry?.tool?.started_at ?? '') || undefined;
   return undefined;
 }
 

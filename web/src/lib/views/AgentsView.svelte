@@ -19,7 +19,7 @@
     type SessionState,
   } from '../sessions/overview';
   import { sessions } from '../sessions/sessions.svelte';
-  import { descendants } from '../transcript/agentTree';
+  import { descendants } from '../transcript/thread/agentTree';
   import { ago } from '../ui/format';
   import { modelName } from '../ui/modelEffort';
   import Icon from '../ui/foundation/Icon.svelte';

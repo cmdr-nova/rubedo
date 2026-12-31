@@ -70,6 +70,7 @@
 <script lang="ts">
   import { daemonMedia, mediaUrl } from './media';
   import { onMount, setContext, tick, untrack, type Snippet } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { busy, clock } from '../transcript/live.svelte';
   import { boards } from '../board/boards.svelte';
   import { popped } from '../board/board.svelte';
@@ -100,7 +101,7 @@
   } from '../api/transport';
   import type { Usage } from '../transcript/context';
   import { watchFamily } from '../sessions/agents';
-  import { workingBelow } from '../transcript/agentTree';
+  import { workingBelow } from '../transcript/thread/agentTree';
   import { notifications } from '../sessions/notifications.svelte';
   import SessionMarks from '../sessions/SessionMarks.svelte';
   import { sessions } from '../sessions/sessions.svelte';
@@ -122,14 +123,20 @@
   } from '../settings/ui-settings.svelte';
   import { prefs } from '../ui/prefs.svelte';
   import { overlayScrollbars } from '../ui/scrollbars';
+  import {
+    callsIn,
+    foldedIn,
+    type Group,
+    type Picture,
+  } from '../transcript/thread/blocks';
+  import { barsOf } from '../transcript/thread/bars';
   import { face, formatElapsed } from '../transcript/moods';
   import {
+    failedTool,
     thumbnailSource,
     Transcript,
     type Displayed,
-    type Group,
     type Made,
-    type Picture,
   } from '../transcript/transcript.svelte';
   import { traceLink } from '../transcript/tracelink.svelte';
   import { defaultRangeExtractor } from '@tanstack/virtual-core';
@@ -154,7 +161,12 @@
   import ImageGallery from './ImageGallery.svelte';
   import Markdown from './Markdown.svelte';
   import Receipt from './Receipt.svelte';
+  import WorkOutputs from './WorkOutputs.svelte';
   import WorkSteps from './WorkSteps.svelte';
+  import StepList from './StepList.svelte';
+  import TurnRibbon from './TurnRibbon.svelte';
+  import ActivityLine from './ActivityLine.svelte';
+  import { readTraces } from '../transcript/thread/inView';
   import StartedSessions from './StartedSessions.svelte';
   import { pokeStarted, watchStarted } from '../sessions/agents';
   import ShellCommand from './ShellCommand.svelte';
@@ -470,6 +482,7 @@
   /** What the sender of a message is to this session; null for a person or an outside trigger. */
   const roleOf = (group: Extract<Group, { kind: 'user' }>) =>
     agentBubbleRole(group, sessionId, knownSessions);
+  transcript.isLetter = (block) => roleOf(block) === 'subagent';
   // Untracked: what the callback reads must not rerun this, or two chats of
   // one session (a window and the full-screen chat) overwrite each other forever.
   $effect(() => {
@@ -532,12 +545,25 @@
       ? (transcript.compaction ?? view.status.compaction ?? null)
       : null,
   );
-  // The end of the thread wears this session's own face while its turn runs,
-  // unless a collapsed work line already shows it.
-  const ownFace = $derived(
-    (running || answering) &&
-      (!!compaction || !(prefs.collapseTraces && last?.kind === 'work')),
-  );
+  const turning = $derived(running || answering);
+  // With traces collapsed, a line on the composer shows the running turn. The
+  // end of the thread wears this session's own face otherwise.
+  const docked = $derived(prefs.collapseTraces && turning);
+  const ownFace = $derived(turning && !docked);
+  /** The agents the turn in hand started, and any others still at work. */
+  const crew = $derived.by(() => {
+    if (!docked) return [];
+    const agents = new Map<string, Session>();
+    for (const step of transcript.steps)
+      for (const id of step.kind === 'started' ? step.ids : []) {
+        const agent = started.get(id);
+        if (agent) agents.set(id, agent);
+      }
+    for (const agent of working) agents.set(agent.id, agent);
+    return [...agents.values()];
+  });
+  /** The finished turns opened to their steps, by the key of their sign-off. */
+  const unfoldedTurns = new SvelteSet<string>();
   const compactionElapsed = $derived.by(() => {
     clock.tick;
     const started = compaction ? Date.parse(compaction.started_at) : NaN;
@@ -625,7 +651,7 @@
   function estimate(group: Group): number {
     if (group.kind === 'assistant') return 160;
     if (group.kind === 'user') return 72;
-    if (group.kind === 'work') return 36;
+    if (group.kind === 'work' || group.kind === 'output') return 36;
     return 28;
   }
 
@@ -645,8 +671,7 @@
     if (!entries.size) return [];
     return transcript.groups.flatMap((group, index) =>
       entries.has(group.key) ||
-      (group.kind === 'work' &&
-        group.steps.some((step) => entries.has(step.key)))
+      foldedIn(group).some((step) => entries.has(step.key))
         ? [index]
         : [],
     );
@@ -751,11 +776,11 @@
     const entry = traceLink.reveal;
     if (!entry) return;
     untrack(() => {
-      const index = transcript.groups.findIndex(
-        (group) =>
-          group.kind === 'work' &&
-          group.steps.some((step) => step.key === entry),
+      const index = transcript.groups.findIndex((group) =>
+        foldedIn(group).some((step) => step.key === entry),
       );
+      const group = transcript.groups[index];
+      if (group?.kind === 'end') unfoldedTurns.add(group.key);
       if (index < 0 || drawn.some((item) => item.index === index)) return;
       traceLink.reveal = null;
       void settleOn(index).then(() => (traceLink.reveal = entry));
@@ -1652,6 +1677,11 @@
     }
   }
 
+  function openStarted(session: Session) {
+    sessions.adopt(session);
+    openBeside(session.id);
+  }
+
   /** Opens another session from this chat: in this view when it fills the screen, else beside it on the board. */
   function openBeside(id: string) {
     if (full) layout.focusSession(id);
@@ -2311,18 +2341,25 @@
                 onartifact={openArtifact}
                 ondisplay={openDisplay}
               />
+            {:else if group.kind === 'output'}
+              <WorkOutputs
+                steps={group.steps}
+                live={running}
+                owner={sessionId}
+                onartifact={openArtifact}
+                ondisplay={openDisplay}
+              />
             {:else if group.kind === 'started'}
               <StartedSessions
                 block={group.key}
                 sessions={group.ids.flatMap((id) => started.get(id) ?? [])}
-                onopen={(session) => {
-                  sessions.adopt(session);
-                  openBeside(session.id);
-                }}
+                onopen={openStarted}
               />
             {:else if group.kind === 'end'}
+              {@const took =
+                group.elapsedMs >= 1000 ? formatElapsed(group.elapsedMs) : ''}
               {@const metaText = [
-                group.elapsedMs >= 1000 ? formatElapsed(group.elapsedMs) : '',
+                took,
                 group.tools
                   ? `${group.tools} ${group.tools === 1 ? 'tool' : 'tools'}`
                   : '',
@@ -2343,7 +2380,38 @@
                 >
                   {face(group.mood, group.seed)}
                 </span>
-                {#if metaText}
+                {#if group.steps}
+                  {@const calls = callsIn(group.steps)}
+                  {@const bars = barsOf(
+                    group.steps,
+                    group.seed,
+                    ({ entry }) =>
+                      entry.tool?.status === 'failed' || failedTool(entry),
+                  )}
+                  <button
+                    class="worked"
+                    title={['what this turn did', metaText]
+                      .filter(Boolean)
+                      .join(' · ')}
+                    aria-expanded={unfoldedTurns.has(group.key)}
+                    data-tools={calls.map((call) => call.id).join(' ')}
+                    onclick={() =>
+                      unfoldedTurns.delete(group.key) ||
+                      unfoldedTurns.add(group.key)}
+                    {@attach readTraces(calls, (calls) =>
+                      transcript.skim(calls),
+                    )}
+                  >
+                    {#if bars.length > 1}<span
+                        class="shape"
+                        class:beside={hasReview}
+                      >
+                        <TurnRibbon {bars} />
+                      </span>{/if}
+                    {took || 'worked'}
+                    <Icon name="chevron-right" size={14} />
+                  </button>
+                {:else if metaText}
                   <span class="meta">{metaText}</span>
                 {/if}
                 {#if hasReview}
@@ -2407,6 +2475,17 @@
                   </span>
                 {/if}
               </p>
+              {#if group.steps && unfoldedTurns.has(group.key)}
+                <div class="did">
+                  <StepList
+                    steps={group.steps}
+                    {transcript}
+                    workspace={session?.workspace}
+                    sessions={started}
+                    onsession={openStarted}
+                  />
+                </div>
+              {/if}
             {:else if group.kind === 'note'}
               {@const text = group.text.trim()}
               {#if group.jobSummary}
@@ -2454,7 +2533,7 @@
         {/each}
       </div>
 
-      {#if ownFace || working.length}
+      {#if !docked && (ownFace || working.length)}
         <p
           class="live"
           class:settling={!running && !working.length}
@@ -2680,8 +2759,28 @@
         </button>
       </div>
     {/if}
+    {#if docked}
+      <ActivityLine
+        session={view}
+        steps={transcript.steps}
+        {transcript}
+        since={transcript.since ??
+          (Date.parse(session?.activity_at ?? '') || null)}
+        saying={compactionLabel ||
+          (answering && transcript.live.at(-1)?.kind === 'text'
+            ? 'writing'
+            : '')}
+        agents={crew}
+        sessions={started}
+        onsession={openStarted}
+        onagents={openAgents}
+      />
+    {/if}
     {#if session && available && !session.moved && !rests}
-      <PlaceLine {session} {running} onpick={moveToComputer} />
+      <!-- Hidden and not dropped, so the branch it read is there when it comes back. -->
+      <div hidden={docked}>
+        <PlaceLine {session} {running} onpick={moveToComputer} />
+      </div>
     {/if}
     {#key composerDraft}
       <Composer
@@ -3241,6 +3340,7 @@
   }
   /* The turn's foot: the face, what changed, when, and its actions. */
   .end {
+    container-type: inline-size;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -3253,6 +3353,50 @@
   .end .face {
     color: var(--agent);
     font-size: calc(var(--type-lg) * var(--canvas-scale));
+  }
+  /* The turn's length opens to what it did. */
+  .worked {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    margin-inline: -6px;
+    padding: 2px 6px;
+    color: inherit;
+    font: inherit;
+    background: none;
+    border: 0;
+    border-radius: var(--r-sm);
+    cursor: pointer;
+    transition:
+      background-color var(--dur-quick) ease,
+      color var(--dur-quick) ease;
+  }
+  .worked:hover {
+    color: var(--text);
+    background: var(--hover);
+  }
+  .worked :global(.icon) {
+    transition: transform var(--dur-base) var(--ease-out);
+  }
+  .worked[aria-expanded='true'] :global(.icon) {
+    transform: rotate(90deg);
+  }
+  /* The ribbon takes its width from the foot, so it never wraps the row. */
+  .shape {
+    width: clamp(48px, 30cqi - 24px, 200px);
+    margin-inline-end: var(--space-3);
+  }
+  @container (max-width: 440px) {
+    .shape.beside {
+      display: none;
+    }
+  }
+  /* Short enough to stay in view with the foot it opens from. */
+  .did {
+    max-height: min(320px, 45vh);
+    margin-bottom: var(--space-4);
+    overflow-y: auto;
+    scrollbar-width: thin;
   }
   .review {
     display: inline-flex;

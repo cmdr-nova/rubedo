@@ -1651,8 +1651,8 @@ entry's image references. Saved bytes can expire while the history remains (see
 ### Transcript streaming, scrolling, and queues
 
 The sessions a session started show in its transcript where they were started.
-[`withStarted`](../web/src/lib/transcript/agentTree.ts) places them between
-messages by creation time, and
+[`withStarted`](../web/src/lib/transcript/thread/agentTree.ts) places them
+between messages by creation time, and
 [`StartedSessions.svelte`](../web/src/lib/chat/StartedSessions.svelte) draws a
 row for each with its model and what it is doing. `watchStarted` in
 [`agents.ts`](../web/src/lib/sessions/agents.ts) polls
@@ -1735,23 +1735,45 @@ below this session to `received mail from <name>`, which opens to the letter.
 Mail from a parent, a peer or another session stays open as a bubble, and so
 does what a webhook or an outside channel sent. `agentBubbleRole` in
 [`mailRole.ts`](../web/src/lib/chat/mailRole.ts) decides which a sender is. The
-[terminal client](tui.md) folds the same way.
+[terminal client](tui.md) folds the same way. With
+[collapsed traces](#collapsed-traces) the letter folds with the turn's steps
+instead.
 
 ### Collapsed traces
 
-With the collapse traces setting on, `group` in
-[`transcript.svelte.ts`](../web/src/lib/transcript/transcript.svelte.ts) folds a
-turn's thinking, tool calls and commentary rows into one work line. A row the
-daemon labelled `final` stays out of the fold. An unlabelled row stays out while
-it is the newest prose, so a streaming answer is visible. A turn that ended
-without a `final` row, because its last prose went out beside its last tool
-call, keeps that prose out of the fold too.
-[`transcript.test.mjs`](../web/scripts/tests/transcript/transcript.test.mjs)
-covers these cases.
+With the collapse traces setting on, the chat holds what was said and what was
+made. `foldTurns` in [`fold.ts`](../web/src/lib/transcript/thread/fold.ts) moves
+everything else a turn did into its sign-off: thinking, tool calls, mail from
+subagents, job notes and the sessions the turn started. Replies stay out,
+commentary included. A step that made an artifact, a display or a picture also
+leaves that in the chat where it was made.
 
-[`WorkSteps.svelte`](../web/src/lib/chat/WorkSteps.svelte) leaves tool failures
-off the work line so an earlier error cannot appear beside a later action.
-Expand the line to see which call failed and open that call to read its output.
+While a turn runs,
+[`ActivityLine.svelte`](../web/src/lib/chat/ActivityLine.svelte) shows it on the
+composer's top edge, in the [place line](#moving-a-session)'s spot: the face,
+the newest step, a dot for each agent the turn started or still has working, and
+the time so far. The line opens to the steps. Once the turn ends, the length in
+its foot opens them.
+
+Beside the length, [`TurnRibbon.svelte`](../web/src/lib/chat/TurnRibbon.svelte)
+draws the turn as a strip of bars, one per step and as wide as it took. `barsOf`
+in [`bars.ts`](../web/src/lib/transcript/thread/bars.ts) works them out: short
+steps share a bar, and a failed one always keeps its own. A cell says it failed
+only in its output, which a page may leave out. `Transcript.skim` reads it as
+the foot comes into view, except on a paired connection, where such a cell turns
+red once the steps are opened and its output read. A narrow foot with a review
+button has no ribbon.
+
+Mail can wake a session many times without a word said. A turn that said nothing
+and changed no files therefore gives its steps, time and tool count to the turn
+that follows, unless your own message comes between them. A turn that stopped
+before it did anything has no sign-off, so its steps show as an ordinary work
+line. [`fold.test.mjs`](../web/scripts/tests/transcript/fold.test.mjs) covers
+these cases.
+
+[`WorkSteps.svelte`](../web/src/lib/chat/WorkSteps.svelte) and the activity line
+leave tool failures out so an earlier error cannot appear beside a later action.
+Open the steps to see which call failed and open that call to read its output.
 
 In an open trace, [`ToolStep.svelte`](../web/src/lib/chat/ToolStep.svelte) names
 a Python cell by its intent, the title comment on its first line, beside an icon
@@ -1768,8 +1790,8 @@ work the row keeps the tool name and summary.
 
 ### Image thumbnails, clips, and lightbox
 
-[`WorkSteps.svelte`](../web/src/lib/chat/WorkSteps.svelte) renders images from
-tool results, including `show_image`, using their history image references,
+[`WorkOutputs.svelte`](../web/src/lib/chat/WorkOutputs.svelte) renders images
+from tool results, including `show_image`, using their history image references,
 while audio and video clips in messages and tool results play in
 [`Clips.svelte`](../web/src/lib/chat/Clips.svelte) (see
 [audio and video input](media.md)). Both previews stay visible when tool details

@@ -33,6 +33,12 @@ const stubs = new Map([
     'transcript/transcript.svelte.ts',
     'export const jsonField = (entry, field) => entry[field];',
   ],
+  [
+    'sessions/agents.ts',
+    "export const stateOf = ({ status }) => status.phase === 'idle' ? 'idle' : 'working';",
+  ],
+  ['sessions/anchors.ts', 'export const scrollToShow = () => {};'],
+  ['chat/Markdown.svelte', 'export default () => {};'],
 ]);
 
 const loaded = new Map();
@@ -82,6 +88,7 @@ const QuestionDock = await component('chat/QuestionDock.svelte');
 const LiveFace = await component('LiveFace.svelte');
 const SearchCard = await component('SearchCard.svelte');
 const ToolStep = await component('chat/ToolStep.svelte');
+const ActivityLine = await component('chat/ActivityLine.svelte');
 const Story = await component('ui/parts/Story.svelte');
 const CalendarHeatmap = await component('ui/parts/CalendarHeatmap.svelte');
 const BarList = await component('ui/parts/BarList.svelte');
@@ -169,6 +176,37 @@ test('a moving face is an image named for its mood, and its frames are not read'
   assert.match(html, /<span[^>]* role="img" aria-label="working"/);
   assert.match(html, /<span class="word[^"]*" aria-hidden="true">working/);
   assert.match(html, /<span class="face kaomoji[^"]*" aria-hidden="true">/);
+});
+
+test('the activity line is a disclosure named by its step, and says how many agents work', () => {
+  const agent = (id, phase) => ({
+    id,
+    status: { phase },
+  });
+  const html = render(ActivityLine, {
+    props: {
+      session: { id: 'session', fast: false },
+      steps: [
+        {
+          kind: 'tool',
+          key: 'call',
+          name: 'python',
+          entry: { id: 'call', tool: { name: 'python', title: 'run checks' } },
+        },
+      ],
+      transcript: {},
+      since: null,
+      agents: [agent('a', 'running'), agent('b', 'idle')],
+    },
+  }).body;
+  assert.match(
+    html,
+    /<button class="line[^>]* aria-expanded="false" title="run checks"/,
+  );
+  assert.match(
+    html,
+    /<button class="agents[^>]* aria-label="2 agents, 1 working"/,
+  );
 });
 
 test('every tool step says its status in words: done, failed or running', () => {

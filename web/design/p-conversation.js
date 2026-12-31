@@ -1,5 +1,9 @@
 import { icon as i, live } from './kit.js';
 import { $, $$, toast } from './components.js';
+import ActivityScene from './live/ActivityScene.svelte';
+import ActivitySceneSource from './live/ActivityScene.svelte?raw';
+import RibbonScene from './live/RibbonScene.svelte';
+import RibbonSceneSource from './live/RibbonScene.svelte?raw';
 import ChatScene from './live/ChatScene.svelte';
 import ChatSceneSource from './live/ChatScene.svelte?raw';
 import ComposerScene from './live/ComposerScene.svelte';
@@ -121,6 +125,57 @@ export default [
     tokens: ['--line', '--muted', '--success', '--danger', '--mono'],
     live: { demo: [ChatScene, { session: 'working', height: 560 }] },
     code: [['ChatScene.svelte', ChatSceneSource]],
+  },
+  {
+    group: V,
+    id: 'activity-line',
+    isNew: true,
+    title: 'activity line',
+    lede: 'a running turn on one line above the message box, when traces are collapsed. it says what albedo is doing now, which agents are out and how long it has been, so the chat above it is only what was said. when the turn ends, its steps open from the time in its foot.',
+    demo: live('demo'),
+    do: [
+      'say the newest step in its own words, and nothing about the ones before',
+      'keep what a step made in the chat: artifacts, displays and pictures',
+      'fold mail from subagents and the sessions a turn started in with its steps',
+    ],
+    dont: [
+      'add a row to the chat for each step, letter or agent',
+      'count failures here; an old error beside a new step reads as the new one failing',
+    ],
+    keys: [
+      ['Enter or Space', 'opens or folds the steps'],
+      ['Esc', 'folds them and returns to the line'],
+    ],
+    a11y: [
+      'a disclosure button with <code>aria-expanded</code>, named by the face and the step',
+      'the agents are one button named by how many there are and how many work',
+      'a new step is not announced',
+    ],
+    tokens: ['--field', '--agent', '--subagent', '--type-sm', '--float'],
+    live: { demo: [ActivityScene, {}] },
+    code: [['ActivityScene.svelte', ActivitySceneSource]],
+  },
+  {
+    group: V,
+    id: 'turn-ribbon',
+    isNew: true,
+    title: 'turn ribbon',
+    lede: 'the shape of a finished turn, in its foot when traces are collapsed. each step is a bar as wide as the time it took: faint for thinking, soft for looking, full accent for work, and the ink for the reply.',
+    demo: live('demo'),
+    do: [
+      'let short steps share a bar, so a turn of hundreds stays readable',
+      'give a failed step a bar of its own, however short',
+    ],
+    dont: [
+      'show it while the turn runs; the activity line does that',
+      'make a bar a control; the ribbon and the time are one button',
+    ],
+    a11y: [
+      'decoration, hidden from screen readers; the button round it says how long the turn took and how many tools it used',
+    ],
+    tokens: ['--accent', '--faint', '--danger', '--text'],
+    live: { demo: [RibbonScene, {}] },
+    code: [['RibbonScene.svelte', RibbonSceneSource]],
   },
   {
     group: V,

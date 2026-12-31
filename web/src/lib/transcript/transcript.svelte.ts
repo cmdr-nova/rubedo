@@ -31,7 +31,6 @@ import {
   type Live,
   type LiveFrame,
 } from '../ui/foundation/liveText';
-import { summarizeJobNote } from '../runtime/job-note';
 import { mergeShell, shellCommandOf } from '../runtime/shell-commands.svelte';
 import {
   attachmentBytes,
@@ -47,91 +46,17 @@ import {
   type IdleWatch,
   type SessionBatch,
 } from '../api/stream';
-import { sessionKey, sessionTarget } from '../api/transport';
+import { pairedTransport, sessionKey, sessionTarget } from '../api/transport';
 import type { components } from '../api.gen';
 import { formatGap, outcome, type Mood } from './moods';
-import { withStarted, type Started, type StartedGroup } from './agentTree';
+import { withStarted, type Started } from './thread/agentTree';
+import type { Block, Failure, Group, Picture, Step } from './thread/blocks';
+import { foldTurns, groupWork } from './thread/fold';
 import { isNotWaiting, renewalDelay, waitingSend } from './queueEdit';
 
 // One session's transcript as the chat shows it. Entries arrive as history
 // pages; blocks are what the chat draws. Content a page only referenced is
 // fetched when needed: messages and shell receipts at once, tool output on opening.
-
-/** Why a turn failed: the error's own words, and all it said. */
-type Failure = { text: string; detail: string };
-
-export type Block =
-  | {
-      kind: 'user';
-      key: string;
-      text: string;
-      images: Picture[];
-      /** Cards for the generic files sent, from the payload or the entry's metadata. */
-      files: { name: string; size: number }[];
-      from: string | null;
-      mail?: {
-        senderId: string | null;
-        /** From a webhook or an extension's channel, not an agent. */
-        external: boolean;
-        /** A child's answer to its parent. */
-        answer: boolean;
-      } | null;
-      turnType?: HistoryEntry['turn_type'];
-      gap: string | null;
-      at: number;
-      state: 'sending' | 'sent' | 'seen' | 'failed';
-      error?: string;
-      skill?: string;
-    }
-  | {
-      kind: 'assistant';
-      key: string;
-      text: string;
-      speaker?: string;
-      plate: boolean;
-      frame?: LiveFrame;
-      phase: HistoryEntry['phase'];
-      /** When the entry was written; a reply still streaming has none. */
-      at?: number;
-    }
-  | { kind: 'thinking'; key: string; text: string; ms: number | null }
-  | {
-      kind: 'tool';
-      key: string;
-      name: string;
-      entry: HistoryEntry;
-      done: boolean;
-      trace?: Trace;
-    }
-  | {
-      kind: 'note';
-      key: string;
-      text: string;
-      title?: string;
-      jobSummary?: string;
-    }
-  | { kind: 'compaction'; key: string; text: string }
-  | ({ kind: 'failure'; key: string } & Failure)
-  | {
-      kind: 'end';
-      key: string;
-      turnId: string | null;
-      from: number;
-      mood: Mood;
-      seed: number;
-      elapsedMs: number;
-      tools: number;
-      text: string;
-      changed: { files: number; added: number; removed: number };
-    }
-  | {
-      kind: 'progress';
-      key: string;
-      name: string;
-      title?: string | null;
-      preview: string;
-    }
-  | { kind: 'shell'; key: string; command: ShellCommand; at?: number };
 
 /** An artifact a cell made or revised: its id, the version, and its title. */
 export interface Made {
@@ -275,18 +200,6 @@ function perEntry<K extends object, V>(compute: (key: K) => V): (key: K) => V {
 
 /** The pause before your message that earns a "later" note, as in the TUI. */
 const AWAY_MS = 30 * 60_000;
-
-/** A turn's run of thinking and tool use, drawn as one collapsible step list. */
-export type Group =
-  { kind: 'work'; key: string; steps: Block[] } | StartedGroup | Block;
-
-/** an audio or video clip uses this too, told apart by `mime`. */
-export interface Picture {
-  src: string;
-  width?: number;
-  height?: number;
-  mime?: string;
-}
 
 /**
  * Thumbnail URLs for `src` / `srcset` (DPR 1 and 2), requesting daemon-fitted
@@ -536,19 +449,35 @@ export class Transcript {
   blocks = $derived(
     this.#keep([...this.#history.blocks, ...this.#tail(this.#history)]),
   );
-  /** Whether mid-turn prose folds into the work around it. */
+  /** Whether a turn's steps fold into its sign-off (`foldTurns`). */
   #collapse = () => false;
+  /** Whether a message is mail from a subagent, which folds with them. The chat knows the family. */
+  isLetter: (block: Extract<Block, { kind: 'user' }>) => boolean = () => false;
   /** The sessions this one started, which the chat follows (`watchStarted`). */
   started = $state.raw<Started[]>([]);
-  groups = $derived(
-    this.#keepGroups(
-      withStarted(
-        group(this.blocks, this.#collapse()),
-        this.started,
-        this.more,
-      ),
-    ),
-  );
+  #folded = $derived.by((): { groups: Group[]; steps: Step[] } => {
+    const { blocks, started, more } = this;
+    if (!this.#collapse())
+      return {
+        groups: withStarted(groupWork(blocks), started, more),
+        steps: [],
+      };
+    return foldTurns(withStarted(blocks, started, more), {
+      letter: this.isLetter,
+      shows: (step) => this.#shows(step),
+      open: this.running || this.live.some((item) => item.text.trim()),
+    });
+  });
+  groups = $derived(this.#keepGroups(this.#folded.groups));
+  /** What the turn in hand has done so far, when its steps fold. */
+  steps = $derived(this.#folded.steps);
+  /** When the turn in hand began; null when its start is on an older page. */
+  since = $derived.by(() => {
+    const { turn } = this.#history;
+    const [first] = this.entries;
+    if (!turn || (this.more && first?.turn_id === turn.id)) return null;
+    return turn.start || null;
+  });
   /** Last time's blocks and groups by key, which `#keep` and `#keepGroups` reuse. */
   #shown = new Map<string, Block>();
   #shownGroups = new Map<string, Group>();
@@ -1426,6 +1355,14 @@ export class Transcript {
   }
 
   /**
+   * Reads what a folded line says of its calls. A nearby daemon sends their
+   * output too, which is where a cell says that it failed.
+   */
+  skim(calls: HistoryEntry[]): Promise<void> {
+    return pairedTransport() ? this.traces(calls) : this.expand(...calls);
+  }
+
+  /**
    * Puts tool entries' full arguments and output in place of their
    * references. Asks made in the same moment, as every work group a page
    * brings into view makes, share one batched read and one replacement.
@@ -1864,11 +1801,20 @@ export class Transcript {
     return kept;
   }
 
+  /** Whether a step made something the chat shows outside its trace. */
+  #shows(step: Block): boolean {
+    return (
+      step.kind === 'tool' &&
+      (picturesOf(step.entry).length > 0 ||
+        madeIn(step.trace, this.sessionId).length > 0 ||
+        displayedIn(step.entry.id, step.trace).length > 0)
+    );
+  }
+
   /**
-   * `#keep` for groups: a work group whose steps are all the same objects
-   * stays the same group. A page that starts mid-turn names its first work
-   * group after its first step, and the group keeps that name once the page
-   * before it arrives.
+   * `#keep` for groups, whose steps are blocks already kept. A page that
+   * starts mid-turn names its first work group after its first step, and the
+   * group keeps that name once the page before it arrives.
    */
   #keepGroups(groups: Group[]): Group[] {
     const shown = new Map<string, Group>();
@@ -1880,96 +1826,12 @@ export class Transcript {
         if (first) group.key = `work:from:${first.key}`;
       }
       const earlier = this.#shownGroups.get(group.key);
-      const same =
-        group.kind === 'work' &&
-        earlier?.kind === 'work' &&
-        earlier.steps.length === group.steps.length &&
-        earlier.steps.every((step, index) => step === group.steps[index])
-          ? earlier
-          : group.kind === 'note' &&
-              earlier?.kind === 'note' &&
-              earlier.text === group.text &&
-              earlier.title === group.title &&
-              earlier.jobSummary === group.jobSummary
-            ? earlier
-            : group;
+      // Deep enough to reach the ids of the sessions a step started.
+      const same = earlier && alike(earlier, group, 4) ? earlier : group;
       shown.set(group.key, same);
       return same;
     });
     this.#shownGroups = shown;
     return kept;
   }
-}
-
-function group(blocks: Block[], collapse: boolean): Group[] {
-  const answers = new Set<string>();
-  if (collapse) {
-    // A row the daemon labelled final stays out of its work stretch and one
-    // labelled commentary folds. An unlabelled row (older, or still streaming)
-    // stays out when it is a turn's last prose: its answer, or what a running
-    // turn is writing now, until thinking or a tool call follows it. A turn
-    // that ended with no final row wrote its last words beside its last call,
-    // so its last prose stays out whatever its label.
-    let ended = true;
-    let closed = false;
-    let lastWords: string | null = null;
-    let answered = false;
-    const close = () => {
-      if (lastWords !== null && !answered) answers.add(lastWords);
-    };
-    for (const block of blocks.toReversed()) {
-      if (block.kind === 'end') {
-        close();
-        ended = closed = true;
-        lastWords = null;
-        answered = false;
-      } else if (block.kind === 'assistant') {
-        if (block.phase === 'final' || (block.phase === null && ended))
-          answers.add(block.key);
-        if (block.phase === 'final') answered = true;
-        if (closed && lastWords === null) lastWords = block.key;
-        ended = false;
-      } else if (
-        block.kind === 'user' ||
-        block.kind === 'thinking' ||
-        block.kind === 'tool' ||
-        block.kind === 'progress'
-      )
-        ended = false;
-    }
-    close();
-  }
-  const groups: Group[] = [];
-  for (const block of blocks) {
-    const last = groups.at(-1);
-    if (
-      block.kind === 'thinking' ||
-      block.kind === 'tool' ||
-      block.kind === 'progress' ||
-      (collapse && block.kind === 'assistant' && !answers.has(block.key))
-    ) {
-      if (last?.kind === 'work') last.steps.push(block);
-      else
-        groups.push({
-          kind: 'work',
-          key: last ? `work:${last.key}` : `work:from:${block.key}`,
-          steps: [block],
-        });
-    } else if (block.kind === 'note') {
-      // Job and cell completions arrive as a run of notes; one row covers them.
-      const summary = summarizeJobNote(block.text);
-      if (summary === null) groups.push(block);
-      else if (last?.kind === 'note' && last.jobSummary) {
-        last.text = `${last.text}\n${block.text}`;
-        last.jobSummary = summarizeJobNote(last.text) ?? last.jobSummary;
-      } else
-        groups.push({
-          kind: 'note',
-          key: block.key,
-          text: block.text,
-          jobSummary: summary,
-        });
-    } else groups.push(block);
-  }
-  return groups;
 }

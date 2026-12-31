@@ -1,5 +1,5 @@
 import { listFamily, listStarted, type Session } from '../api';
-import { FAMILY_MS, familyDelay } from '../transcript/agentTree';
+import { FAMILY_MS, familyDelay } from '../transcript/thread/agentTree';
 import { busy } from '../transcript/live.svelte';
 import type { IconName } from '../ui/foundation/icons';
 import type { SessionState } from './overview';

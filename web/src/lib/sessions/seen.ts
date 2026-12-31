@@ -1,5 +1,5 @@
 import type { HistoryEntry } from '../api';
-import type { Block, Group } from '../transcript/transcript.svelte';
+import type { Group, Step } from '../transcript/thread/blocks';
 
 // How far each chat has been read, so text that arrives while nobody looks at
 // it can be marked new when they come back. Kept by session in this browser:
@@ -74,7 +74,7 @@ export function firstUnseen(
 ): string | null {
   let { text, thoughts } = seen;
   const calls = new Set(seen.calls);
-  const fresh = (block: Block): boolean => {
+  const fresh = (block: Step): boolean => {
     const streaming = block.key.startsWith('live:');
     const position = streaming ? Infinity : (landed.get(block.key) ?? 0);
     if (position <= seen.position) return false;
@@ -101,7 +101,7 @@ export function firstUnseen(
   for (const group of groups) {
     // Sessions it started follow the step that started them, which counts.
     if (group.kind === 'started') continue;
-    if (group.kind !== 'work') {
+    if (group.kind !== 'work' && group.kind !== 'output') {
       if (fresh(group)) return group.key;
       continue;
     }

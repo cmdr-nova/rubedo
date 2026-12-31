@@ -1213,7 +1213,7 @@
       {@render toggle(
         'collapseTraces',
         'collapse traces',
-        'thinking, reads, edits and the progress of a running turn stay folded into one line. click a line to open it.',
+        'keep the chat to messages and what they made. a running turn shows on one line above the message box, and a finished one opens from its time.',
       )}
       {@render toggle(
         'showHonchoRecall',
