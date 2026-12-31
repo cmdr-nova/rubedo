@@ -3,6 +3,7 @@
 //// references cannot expand.
 
 import albedo_protect
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
@@ -88,10 +89,8 @@ pub fn reject_anchors_and_aliases(data: String) -> Result(Nil, Error) {
 /// when `data` ends in a colon inside `[` or `{`
 /// (https://github.com/yakaz/yamerl/issues/71).
 fn end_line(data: String) -> String {
-  case string.ends_with(data, "\n") {
-    True -> data
-    False -> data <> "\n"
-  }
+  use <- bool.guard(string.ends_with(data, "\n"), data)
+  data <> "\n"
 }
 
 fn node(value: Dynamic) -> Node {
