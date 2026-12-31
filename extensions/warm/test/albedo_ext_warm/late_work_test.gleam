@@ -46,6 +46,7 @@ pub fn work_reported_after_the_turn_ends_is_still_warmed_test() -> Nil {
         Ok(compaction.Answer(Some(usage), Error("")))
       },
       refresh: fn(_) { Nil },
+      compact_if_idle: fn(_) { Nil },
       awaited: fn() { get(cells, 2) == 1 },
     )
   let call =

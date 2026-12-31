@@ -278,6 +278,7 @@ fn initialise_session(
       released: None,
       prepared: None,
       rest_token: 0,
+      cache_epoch: 0,
       home: home,
       self: self,
       history: None,
@@ -370,6 +371,7 @@ fn signals() -> session_shared.Signals(Message) {
     call_in_background: session.CallInBackground,
     refresh_requested: session.RefreshRequested,
     read_awaited: session.ReadAwaited,
+    compact_if_idle: session.CompactIfIdle,
     run_messages: run_messages(),
   )
 }
@@ -565,6 +567,7 @@ fn local_only(message: Message) -> Option(fn() -> Nil) {
     session.ExpireState(reply) -> Some(fn() { process.send(reply, False) })
     session.Resume
     | session.Rewarm
+    | session.CompactIfIdle(..)
     | session.ResumeTitle
     | session.RefreshRequested(_)
     | session.ApplyPendingSwitch -> Some(fn() { Nil })
@@ -1092,6 +1095,14 @@ fn dispatch(state: State, message: Message) -> actor.Next(State, Message) {
         response,
         session.PersistCompaction,
       ))
+    session.CompactIfIdle(epoch, latest) ->
+      session_worker.compact_if_idle(
+        state,
+        epoch,
+        latest,
+        signals(),
+        session.PersistCompaction,
+      )
     session.AdmitCompaction(id, strategy, reply) ->
       session_worker.handle_admit_compaction(
         state,
@@ -1481,7 +1492,7 @@ fn fail_parked_work(state: State, work: Message, why: String) -> State {
       session_worker.finish_compaction(
         state,
         action_id,
-        reply,
+        Some(reply),
         Error(refusal.Unavailable(why)),
         session.PersistCompaction,
       )

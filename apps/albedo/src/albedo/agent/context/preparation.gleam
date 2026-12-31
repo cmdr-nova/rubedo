@@ -95,7 +95,7 @@ pub fn prepare(
       compaction.prepare_attempt(
         strategy,
         layers,
-        context,
+        compaction.Context(..context, idle: trigger == hook.Idle),
         history,
         observed,
         from.retry,
@@ -136,7 +136,7 @@ fn measure_fold(
         before: fn(folding) {
           local.put(start, metrics.timer())
           metrics.count(case trigger {
-            hook.Automatic -> metric.CompactionAutomatic
+            hook.Automatic | hook.Idle -> metric.CompactionAutomatic
             hook.Manual -> metric.CompactionManual
             hook.Overflow -> metric.CompactionOverflow
           })

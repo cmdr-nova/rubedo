@@ -1011,6 +1011,14 @@ pub fn compact(
   force_compact(state, inputs, hook.Manual)
 }
 
+/// A cache timer requests a forced fold without a manual action or receipt.
+pub fn compact_idle(
+  state: Loop,
+  inputs: List(transcript.Entry),
+) -> Result(Nil, String) {
+  force_compact(state, inputs, hook.Idle)
+}
+
 fn force_compact(
   state: Loop,
   inputs: List(transcript.Entry),

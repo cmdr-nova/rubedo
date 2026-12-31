@@ -697,7 +697,7 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
       sdk_http_api.Failure(
         400,
         "selection_conflict",
-        "choose one compaction strategy in a selection patch",
+        "choose at most one compaction strategy and one idle cache policy per patch",
       )
     SelectionInvalid ->
       sdk_http_api.Failure(

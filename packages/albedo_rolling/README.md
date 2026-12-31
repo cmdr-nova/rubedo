@@ -15,4 +15,11 @@ saved transcripts. This package is an internal shared extension library, and
   the [rolling extension](../../extensions/rolling/README.md) registers its
   lifecycle.
 
+For an [idle cache fold](../../extensions/warm/README.md#idle-compaction),
+[`summarize_eviction`](src/albedo_rolling.gleam) appends the summary task to the
+projected conversation. It names the first row kept verbatim. If replay is
+unavailable, including for a replacement system prompt, the idle fold skips
+rather than switching to standalone summary calls. Ordinary threshold and manual
+folds still use the chunked summarizer.
+
 See [the compaction reference](../../robot-docs/compaction.md).

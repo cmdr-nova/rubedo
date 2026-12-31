@@ -44,7 +44,16 @@ nothing. See `selection.select` and `selection.change_defaults` in
 
 Installation makes an extension known to the daemon. Session selection combines
 global defaults with stored session overrides. `selection.select` preserves
-registry order and handles exclusive compaction strategies.
+registry order. Compaction strategies and
+[idle cache policies](../extensions/warm/README.md) form two independent
+exclusive groups. A choice in either group replaces its inherited default. An
+update that explicitly enables two members of one group fails. The
+[`CachePolicyPlugin` marker](../packages/albedo_sdk/src/albedo_sdk/extension.gleam)
+gives that extension's
+[managed observer](../apps/albedo/src/albedo/assembly/composition/composition.gleam)
+a live `Session.compact_if_idle` callback. Use the handle from `CallSent` and
+pass an absolute deadline in system milliseconds. The request returns without
+waiting for a result. The actor can drop it rather than queue it.
 `selection.validate_selection` checks requirements before the selection is used.
 A quarantined extension appears in summaries with its reason and no
 capabilities. See

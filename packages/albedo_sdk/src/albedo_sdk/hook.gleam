@@ -79,6 +79,8 @@ pub type Running {
 pub type CompactionTrigger {
   Manual
   Automatic
+  /// A forced fold by an idle cache policy, reported as auto to hooks.
+  Idle
   Overflow
 }
 
@@ -86,7 +88,7 @@ pub type CompactionTrigger {
 pub fn compaction_trigger(trigger: CompactionTrigger) -> String {
   case trigger {
     Manual -> "manual"
-    Automatic -> "auto"
+    Automatic | Idle -> "auto"
     Overflow -> "overflow"
   }
 }

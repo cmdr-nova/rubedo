@@ -22,56 +22,25 @@ pub fn normalize_strategies(
   patch: option.Option(option.Option(dict.Dict(String, option.Option(Bool)))),
   installed: List(extension.Extension),
 ) -> Result(config.Configuration, Refusal) {
-  let strategy = fn(name) {
-    installed
-    |> list.filter(fn(item) { item.name == name })
-    |> extension.compaction
-    != None
-  }
   case patch {
     Some(Some(changes)) -> {
-      let chosen =
-        dict.to_list(changes)
-        |> list.filter(fn(choice) {
-          choice.1 == Some(True) && strategy(choice.0)
-        })
-      case chosen {
-        [] -> Ok(candidate)
-        [choice] ->
-          Ok(drop_other_strategies(candidate, changes, choice.0, strategy))
-        _ -> Error(refusal.SelectionConflict)
-      }
+      use extensions <- result.try(
+        selection.normalize_choices(
+          installed,
+          candidate.selection.extensions,
+          dict.to_list(changes),
+        )
+        |> result.replace_error(refusal.SelectionConflict),
+      )
+      Ok(
+        config.Configuration(
+          ..candidate,
+          selection: config.Selection(..candidate.selection, extensions:),
+        ),
+      )
     }
     _ -> Ok(candidate)
   }
-}
-
-fn drop_other_strategies(
-  candidate: config.Configuration,
-  changes: dict.Dict(String, option.Option(Bool)),
-  chosen: String,
-  strategy: fn(String) -> Bool,
-) -> config.Configuration {
-  let extensions =
-    dict.fold(
-      candidate.selection.extensions,
-      candidate.selection.extensions,
-      fn(choices, name, enabled) {
-        case
-          enabled
-          && name != chosen
-          && strategy(name)
-          && !dict.has_key(changes, name)
-        {
-          True -> dict.delete(choices, name)
-          False -> choices
-        }
-      },
-    )
-  config.Configuration(
-    ..candidate,
-    selection: config.Selection(..candidate.selection, extensions: extensions),
-  )
 }
 
 @internal

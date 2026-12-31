@@ -1,12 +1,49 @@
 # albedo_ext_warm
 
-`albedo_ext_warm` repeats an idle session's last provider request while the
-session awaits child sessions or background jobs so the provider's prompt cache
-stays warm. The `warm` extension is enabled by default, has no extension
-dependencies, and declares no capabilities or tables. Warming spends provider
-usage and does not guarantee a cache hit.
+This package ships two alternative cache policies. Select one in `/extensions`
+for the session or as a global default. Selecting `idle-compact` replaces `warm`
+without changing the compaction strategy. Disable both to let the cache expire
+without a request.
 
-- [`extension`](src/albedo_ext_warm.gleam) exports `extension()`.
+## Idle compaction
+
+[`idle-compact`](src/albedo_ext_warm/idle.gleam) is off by default. After a
+successful turn it schedules one forced fold using the session's current
+[compaction strategy](../../robot-docs/compaction.md). The last call must have a
+known TTL and at least `idle-compact.minCachedTokens` tokens read from or
+written to cache (default `100000`, range `1` to `10000000`). The setting is
+checked again when the timer fires. This does not change `/compact-at`.
+
+The timer uses the same clock as `warm` but aims for 85% of the TTL or the warm
+interval below, whichever comes first. That is 4 minutes 15 seconds for a
+five-minute TTL and 51 minutes for an hour. It discards ticks at or past 90%,
+when [the model loop](../../apps/albedo/src/albedo/agent/model_loop/loop.gleam)
+stops offering cached replay. A timer never repeats a fold on its own. Changing
+the session, starting a new turn or disabling the extension invalidates the
+timer. A daemon restart does not restore it.
+
+[The session actor](../../apps/albedo/src/albedo/session/turns/session_worker.gleam)
+checks the call and the deadline again. Active turns and waiting input take
+precedence. A background job or child need not have finished. If its result or a
+new message arrives after admission, it waits as during `/compact`. The fold
+does not start a Python kernel. Mesh-protected sessions, ACP sessions and
+external-agent sessions do not participate.
+
+A fold can spend provider usage even if you never return. A provider can evict
+the prefix early, and a strategy may make separate summary requests. Neither a
+cache hit nor a smaller next bill is guaranteed. The original transcript stays
+in storage, but the model may lose details in a summary.
+
+## Cache warming
+
+`warm` repeats an idle session's last provider request while the session awaits
+child sessions or background jobs so the provider's prompt cache stays warm. The
+`warm` extension is enabled by default, has no extension dependencies, and
+declares no capabilities or tables. Warming spends provider usage and does not
+guarantee a cache hit.
+
+- [`extension`](src/albedo_ext_warm.gleam) exports `extension()` and
+  `idle_compact()`.
 - [`extension.gleam`](src/albedo_ext_warm/extension.gleam) registers the `warm`
   settings section and an `OwnedManagedPlugin` worker whose cleanup stops with
   the runtime.

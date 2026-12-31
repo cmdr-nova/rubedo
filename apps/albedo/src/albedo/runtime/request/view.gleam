@@ -98,6 +98,7 @@ pub fn scoped(
           }),
           Some(canonical_prefix(ledger, prepared.id, history_upper, _)),
           fn() { prefix_revision(ledger, prepared.id, history_upper) },
+          idle: False,
         )
       let layers = case strategy.notes {
         True -> extension.notes(enabled)

@@ -440,6 +440,10 @@ pub type Session {
     /// job not started as a service, local or on a remote host, or an open
     /// child (or one beneath it) in a turn or itself waiting on such a job.
     awaited: fn() -> Bool,
+    /// Request a one-shot fold of this call's history, only if still idle
+    /// before the absolute wall-clock deadline. Only a CachePolicyPlugin
+    /// receives a live callback. There is no queue or retry on refusal.
+    compact_if_idle: fn(Int) -> Nil,
   )
 }
 
@@ -1013,6 +1017,9 @@ pub type Plugin {
     record: fn(sqlight.Connection, ExternalAnswer) -> Result(Nil, String),
   )
   CompactionPlugin(strategy: compaction.Strategy)
+  /// One idle prompt-cache policy per session, independent of the strategy
+  /// used to fold history. The policy runs through its managed observer.
+  CachePolicyPlugin
   /// A layer over whichever compaction strategy is active.
   NotesPlugin(notes: compaction.Notes)
   /// Stored folds any compaction strategy can read through its context. The
@@ -2613,8 +2620,17 @@ fn agreeable(
   })
 }
 
+/// Whether this extension owns the session's idle cache policy.
+pub fn cache_policy(ext: Extension) -> Bool {
+  list.contains(ext.plugins, CachePolicyPlugin)
+}
+
 /// Why these extensions cannot all be enabled at once, if they cannot.
 pub fn conflict(selected: List(Extension)) -> Option(String) {
+  use <- bool.guard(
+    list.length(list.filter(selected, cache_policy)) > 1,
+    Some("multiple idle cache policies"),
+  )
   let strategies =
     plugin_values(selected, fn(_, plugin) {
       case plugin {
@@ -4298,6 +4314,7 @@ pub fn plugin_kind(plugin: Plugin) -> String {
     HookPlugin(..) -> "hook"
     ExternalAnswerPlugin(_) -> "external_answer"
     CompactionPlugin(_) -> "compaction"
+    CachePolicyPlugin -> "cache_policy"
     NotesPlugin(_) -> "notes"
     FoldPlugin(_) -> "folds"
     ModelsPlugin(_) -> "models"

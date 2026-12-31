@@ -244,6 +244,9 @@ pub type Context {
     /// Changes whenever the session's stored rows are rewritten. `None` when
     /// the caller cannot say.
     prefix_revision: fn() -> Option(Int),
+    /// A cache policy requested this forced fold while a large prefix was
+    /// still hot. Prefer one replay over separate cold summary requests.
+    idle: Bool,
   )
 }
 

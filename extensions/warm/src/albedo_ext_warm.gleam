@@ -3,8 +3,13 @@
 //// registry imports only this module.
 
 import albedo_ext_warm/extension as warm
+import albedo_ext_warm/idle
 import albedo_sdk/extension
 
 pub fn extension() -> extension.Extension {
   warm.extension()
+}
+
+pub fn idle_compact() -> extension.Extension {
+  idle.extension()
 }

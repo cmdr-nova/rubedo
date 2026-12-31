@@ -886,10 +886,14 @@ fn execute_work(
     ThroughOpening -> []
   }
   case work {
-    turn.Compaction(..) ->
+    turn.Compaction(_, reply, _) ->
       case agent {
         Some(agent) -> session_agent.compact(agent, given)
-        None -> loop.compact(worker, given)
+        None ->
+          case reply {
+            None -> loop.compact_idle(worker, given)
+            Some(_) -> loop.compact(worker, given)
+          }
       }
       |> result.map_error(loop.RunFailed)
       |> result.replace(None)

@@ -363,6 +363,7 @@ fn session(id: String) -> extension.Session {
     id: id,
     call: fn(_, _) { Error("not used") },
     refresh: fn(_) { Nil },
+    compact_if_idle: fn(_) { Nil },
     awaited: fn() { False },
   )
 }

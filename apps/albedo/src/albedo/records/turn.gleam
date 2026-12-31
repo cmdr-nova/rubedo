@@ -45,7 +45,8 @@ pub type CompactionReport {
 pub type Work {
   Compaction(
     action_id: Option(String),
-    reply: process.Subject(Result(CompactionReport, Refusal)),
+    /// An idle fold has no waiting caller or action receipt.
+    reply: Option(process.Subject(Result(CompactionReport, Refusal))),
     report: CompactionReport,
   )
   /// An extension's background call: commits nothing and publishes

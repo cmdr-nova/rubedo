@@ -41,6 +41,7 @@ import albedo_sdk/store
 import albedo_sdk/transcript
 import albedo_wire/sessions as wire
 import gleam/bool
+import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -413,6 +414,8 @@ pub fn handle_report_sent(
   case turn.live(state.activity, id) {
     True -> {
       let state = session_progress.flush_generating(state, signals)
+      let state =
+        session_state.State(..state, cache_epoch: state.cache_epoch + 1)
       session_shared.observe(state, extension.CallSent(call), signals)
       actor.continue(state)
     }
@@ -610,7 +613,7 @@ pub fn handle_compact(
         finish_compaction(
           state,
           action_id,
-          reply,
+          Some(reply),
           Error(refusal.Busy("session must be idle to compact")),
           on_persist,
         )
@@ -620,7 +623,47 @@ pub fn handle_compact(
   // Compaction needs the composition, not a kernel.
   case session_kernel_boot.turn_or_park(state, compact_work, boot) {
     Error(state) -> actor.continue(state)
-    Ok(state) -> compact(state, strategy, action_id, reply, signals, on_persist)
+    Ok(state) ->
+      compact(state, strategy, action_id, Some(reply), signals, on_persist)
+  }
+}
+
+/// Only an ordinary, successfully completed model turn can earn an idle
+/// fold. Never take over an agent, safety stop or session transition.
+fn ready_for_idle_fold(state: State(message)) -> Bool {
+  !state.acp
+  && state.moved == None
+  && state.results_settled
+  && !session_shared.uses_kernel(state)
+  && !state.finishing
+  && !session_state.halted_for_safety(state)
+  && session_state.composition(state) != None
+  && !session_provider.runs_agent(state.host, state.home, state.info)
+}
+
+/// Never park a cache deadline behind a turn or boot. A live background
+/// job does not own the model loop, but queued input (including a wake)
+/// takes priority. Fail closed if the inbox cannot be read.
+@internal
+pub fn compact_if_idle(
+  state: State(message),
+  epoch: Int,
+  latest: Int,
+  signals: Signals(message),
+  on_persist: fn(String, String) -> message,
+) -> actor.Next(State(message), message) {
+  use <- bool.guard(epoch != state.cache_epoch, actor.continue(state))
+  let state = session_state.State(..state, cache_epoch: epoch + 1)
+  case
+    ready_for_idle_fold(state)
+    && !state.start_pending
+    && state.admitting == 0
+    && dict.is_empty(state.held)
+    && session_shared.queued(state) == Ok([])
+    && albedo_clock.system_ms() <= latest
+  {
+    True -> compact(state, None, None, None, signals, on_persist)
+    False -> actor.continue(state)
   }
 }
 
@@ -628,7 +671,7 @@ fn compact(
   state: State(message),
   strategy: Option(String),
   action_id: Option(String),
-  reply: Subject(Result(turn.CompactionReport, Refusal)),
+  reply: Option(Subject(Result(turn.CompactionReport, Refusal))),
   signals: Signals(message),
   on_persist: fn(String, String) -> message,
 ) -> actor.Next(State(message), message) {
@@ -842,16 +885,17 @@ pub fn report_finished_compaction(
 pub fn finish_compaction(
   state: State(message),
   action_id: Option(String),
-  reply: Subject(Result(turn.CompactionReport, Refusal)),
+  reply: Option(Subject(Result(turn.CompactionReport, Refusal))),
   outcome: Result(turn.CompactionReport, Refusal),
   on_persist: fn(String, String) -> message,
 ) -> State(message) {
-  case action_id {
-    None -> {
+  case action_id, reply {
+    None, None -> state
+    None, Some(reply) -> {
       process.send(reply, outcome)
       state
     }
-    Some(id) -> {
+    Some(id), _ -> {
       let report = case outcome {
         Ok(report) -> report
         Error(error) ->

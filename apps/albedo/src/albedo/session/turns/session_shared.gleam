@@ -57,6 +57,7 @@ pub type Signals(message) {
     ) -> message,
     refresh_requested: fn(String) -> message,
     read_awaited: fn(Subject(fn() -> Bool)) -> message,
+    compact_if_idle: fn(Int, Int) -> message,
     run_messages: session_run.Messages(message),
   )
 }
@@ -318,7 +319,7 @@ pub fn observe(
     Some(kernel) ->
       runtime.observe(
         kernel,
-        background_handle(state.info.id, state.self, signals),
+        background_handle(state.info.id, state.self, state.cache_epoch, signals),
         event,
       )
     None -> Nil
@@ -332,7 +333,7 @@ pub fn stirred(
   signals: Signals(message),
 ) -> State(message) {
   observe(state, extension.Stirred, signals)
-  state
+  session_state.State(..state, cache_epoch: state.cache_epoch + 1)
 }
 
 /// Tells the extensions the last turn call, rebuilt, so warming picks up
@@ -356,6 +357,7 @@ pub fn restore_last_call(
 fn background_handle(
   id: String,
   self: Subject(message),
+  epoch: Int,
   signals: Signals(message),
 ) -> extension.Session {
   extension.Session(
@@ -380,6 +382,7 @@ fn background_handle(
       |> result.map(fn(observe_fn) { observe_fn() })
       |> result.unwrap(False)
     },
+    fn(latest) { process.send(self, signals.compact_if_idle(epoch, latest)) },
   )
 }
 

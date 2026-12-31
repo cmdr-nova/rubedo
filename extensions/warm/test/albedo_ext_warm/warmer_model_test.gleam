@@ -167,6 +167,7 @@ fn session(world: World) -> extension.Session {
       }
     },
     refresh: fn(_) { Nil },
+    compact_if_idle: fn(_) { Nil },
     awaited: fn() { get(world.cells, 2) == 1 },
   )
 }

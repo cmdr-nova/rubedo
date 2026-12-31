@@ -38,6 +38,7 @@ pub fn a_turn_without_a_call_waits_an_interval_from_the_last_ping_test() -> Nil 
         Ok(compaction.Answer(Some(usage), Error("")))
       },
       refresh: fn(_) { Nil },
+      compact_if_idle: fn(_) { Nil },
       awaited: fn() { True },
     )
   let call =

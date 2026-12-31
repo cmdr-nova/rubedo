@@ -544,6 +544,7 @@ fn assert_compaction_refusals(
         [],
       ),
       prefix_revision: fn() { None },
+      idle: False,
     )
   let assert Error(_) = comp.project(comp_ctx, [])
   let assert Error(_) = comp.compact(comp_ctx, [])

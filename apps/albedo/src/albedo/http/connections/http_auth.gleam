@@ -405,7 +405,7 @@ fn selection_patch_error(
     selection.ConflictingStrategies -> #(
       400,
       "selection_conflict",
-      "choose one compaction strategy in each patch",
+      "choose at most one compaction strategy and one idle cache policy per patch",
     )
     selection.InvalidSelection(detail) -> #(400, "selection_invalid", detail)
   }

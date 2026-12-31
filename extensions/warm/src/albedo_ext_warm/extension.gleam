@@ -35,6 +35,7 @@ pub fn extension() -> extension.Extension {
     "Keeps an idle session's prompt cache warm while its children or background jobs run",
     [],
     [
+      extension.CachePolicyPlugin,
       extension.SettingsPlugin(settings.declaration(config_section())),
       extension.OwnedManagedPlugin(prepare),
     ],
@@ -91,11 +92,21 @@ fn env(inbox: Subject(Message)) -> Env {
     after: fn(delay, message) {
       // `plan` already scaled `ttl_ms` and `interval_ms` once via `delay_ms`
       // against unscaled `system_ms()`; avoid scaling `delay` a second time.
-      let _timer = process.send_after(inbox, delay, message)
+      let _cancel = arm(inbox, delay, message)
       Nil
     },
     plan: plan_for,
   )
+}
+
+/// Both cache policies subtract wall time from a deadline already scaled
+/// by `delay_ms`. A second scaling here would make the timer fire early.
+pub fn arm(inbox: Subject(a), delay: Int, message: a) -> fn() -> Nil {
+  let timer = process.send_after(inbox, delay, message)
+  fn() {
+    let _cancelled = process.cancel_timer(timer)
+    Nil
+  }
 }
 
 /// The warmer runs unlinked: closing it must not take the runtime down, and
@@ -475,7 +486,7 @@ pub fn latest_ms(at: Int, ttl_ms: Int, interval_ms: Int) -> Int {
 
 /// Ping at the smaller of ten percent and ten seconds under the TTL, so the
 /// entry is always refreshed with time to spare.
-fn interval_ms(ttl_seconds: Int) -> Int {
+pub fn interval_ms(ttl_seconds: Int) -> Int {
   let margin = { ttl_seconds - 10 } * 1000
   case ttl_seconds > 10 {
     True -> int.min(ttl_seconds * 900, margin)
@@ -494,7 +505,7 @@ fn cap(write: Float, read: Float) -> Int {
 
 /// Tokens the last turn found in the cache: what it read plus what it wrote.
 /// An unreported count is zero, which keeps a first write-only turn warmable.
-fn cached_prefix(usage: Option(types.Usage)) -> Int {
+pub fn cached_prefix(usage: Option(types.Usage)) -> Int {
   case usage {
     Some(types.Usage(
       cached_input_tokens: cached,

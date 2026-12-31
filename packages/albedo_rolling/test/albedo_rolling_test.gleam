@@ -147,6 +147,7 @@ fn test_context(
     storage: storage.new(ledger, "rolling", albedo_rolling.tables),
     sizing: compaction.estimated_sizing(route, "", []),
     prefix_revision: fn() { None },
+    idle: False,
   )
 }
 

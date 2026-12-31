@@ -146,6 +146,8 @@ pub type State(message) {
     /// Bumped at each model request and tool call; a rest timer armed under
     /// an older value is stale.
     rest_token: Int,
+    /// A cache policy may spend only the latest call's idle deadline.
+    cache_epoch: Int,
     home: String,
     self: Subject(message),
     history: Option(List(transcript.Entry)),
@@ -1208,7 +1210,13 @@ pub fn invalidate_prompt_cache(
   state: State(message),
   pin: provider_request.Pin,
 ) -> State(message) {
-  State(..state, pin:, prepared_head: None, latest_usage: None)
+  State(
+    ..state,
+    pin:,
+    prepared_head: None,
+    latest_usage: None,
+    cache_epoch: state.cache_epoch + 1,
+  )
 }
 
 fn park_once(parked: List(message), work: message) -> List(message) {

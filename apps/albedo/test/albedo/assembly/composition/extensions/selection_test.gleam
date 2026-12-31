@@ -8,6 +8,7 @@
 //// Selection is pure over its inputs, so no store or daemon is needed.
 
 import albedo/assembly/composition/selection
+import albedo_ext_warm
 import albedo_property
 import albedo_rolling as rolling
 import albedo_sdk/extension
@@ -337,4 +338,45 @@ fn applied(
     }
   })
   |> dict.to_list
+}
+
+/// Selecting a cache policy must not deselect the compactor or require one
+/// to change it. Both choices can be replaced in the same patch.
+pub fn cache_policies_and_strategies_replace_only_their_own_group_test() -> Nil {
+  let installed = [
+    build(Spec("rolling", [])),
+    build(Spec("lcm", [])),
+    albedo_ext_warm.extension(),
+    albedo_ext_warm.idle_compact(),
+  ]
+  let built_in = ["rolling", "warm"]
+  let assert Ok(saved) =
+    selection.change_defaults(
+      installed,
+      built_in,
+      [#("rolling", True), #("warm", True)],
+      [#("lcm", Some(True)), #("idle-compact", Some(True))],
+    )
+  let defaults =
+    selection.defaults_with(installed, built_in, dict.from_list(saved))
+  assert names(selection.select(installed, defaults, []))
+    == ["lcm", "idle-compact"]
+  assert names(selection.select(installed, defaults, [#("warm", True)]))
+    == ["lcm", "warm"]
+  assert names(
+      selection.select(installed, defaults, [#("idle-compact", False)]),
+    )
+    == ["lcm"]
+  assert selection.change_defaults(installed, built_in, [], [
+      #("warm", Some(True)),
+      #("idle-compact", Some(True)),
+    ])
+    == Error(selection.ConflictingStrategies)
+  assert extension.conflict(
+      selection.select(installed, built_in, [
+        #("warm", True),
+        #("idle-compact", True),
+      ]),
+    )
+    == Some("multiple idle cache policies")
 }

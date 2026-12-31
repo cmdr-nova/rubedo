@@ -426,7 +426,11 @@ pub fn handle_change_configuration(
         Error(error) -> session_shared.answer(state, reply, Error(error))
         Ok(_) ->
           session_shared.answer(
-            session_shared.wake_if_unhalted(state, was_halted, signals),
+            session_shared.wake_if_unhalted(
+              session_state.State(..state, cache_epoch: state.cache_epoch + 1),
+              was_halted,
+              signals,
+            ),
             reply,
             capture_state(state),
           )

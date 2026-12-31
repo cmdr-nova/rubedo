@@ -2,7 +2,8 @@
 
 The TTL table supplies initial cache-warmth estimates. Provider request
 measurements can replace those estimates. The table also supplies a clock and
-price inputs to [cache warming](../extensions/warm/README.md). Its values are
+price inputs to [cache warming](../extensions/warm/README.md) and a clock to
+[idle compaction](../extensions/warm/README.md#idle-compaction). Its values are
 priors, not guarantees about a provider's current behavior. The table forms the
 `cache` section of [model facts](model-facts.md), which owns the layers, merge,
 matching, and refresh.

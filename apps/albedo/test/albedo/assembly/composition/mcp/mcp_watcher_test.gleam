@@ -138,6 +138,7 @@ pub fn an_editor_server_that_changed_asks_its_session_to_refresh_test() -> Nil {
       fn(_, _) { Error("no calls") },
       process.send(refreshed, _),
       fn() { False },
+      fn(_) { Nil },
     )
   let turn_end = fn() { managed.observe(session, extension.TurnEnded(False)) }
   assert turn_ends_until(turn_end, refreshed, 100)
@@ -204,6 +205,7 @@ pub fn late_editor_server() -> Nil {
       fn(_, _) { Error("no calls") },
       process.send(refreshed, _),
       fn() { False },
+      fn(_) { Nil },
     )
   let turn_end = fn() { managed.observe(session, extension.TurnEnded(False)) }
   assert turn_ends_until(turn_end, refreshed, 100)

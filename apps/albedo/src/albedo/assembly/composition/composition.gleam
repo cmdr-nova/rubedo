@@ -476,9 +476,17 @@ fn publish_managed(
 pub fn observers(
   composition: Composition,
 ) -> List(fn(extension.Session, extension.SessionEvent) -> Nil) {
+  let policy =
+    composition.extensions
+    |> list.find(extension.cache_policy)
+    |> result.map(fn(owner) { owner.name })
   list.map(contributions(composition), fn(item) {
     fn(session, event) {
-      case albedo_protect.attempt(fn() { item.value.observe(session, event) }) {
+      let handle = case event, policy {
+        extension.CallSent(_), Ok(name) if name == item.extension -> session
+        _, _ -> extension.Session(..session, compact_if_idle: fn(_) { Nil })
+      }
+      case albedo_protect.attempt(fn() { item.value.observe(handle, event) }) {
         Ok(_) -> Nil
         Error(crash) -> report(item.extension, "observer", crash)
       }

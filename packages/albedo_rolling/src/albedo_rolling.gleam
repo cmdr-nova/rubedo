@@ -12,6 +12,7 @@ import albedo_sdk/settings
 import albedo_sdk/storage
 import albedo_sdk/tool
 import albedo_sqlite
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
 import gleam/list
@@ -321,8 +322,7 @@ fn compact(
   context: compaction.Context,
   history: List(compaction.Row),
 ) -> Result(Bool, String) {
-  let compaction.Context(session:, model:, source:, force:, summarize:, ..) =
-    context
+  let compaction.Context(session:, source:, force:, ..) = context
   use prior <- result.try(context.prior(history))
   let compaction.Prior(folds, rest, _) = prior
   let history = list.append(folds, rest)
@@ -361,23 +361,14 @@ fn compact(
     split.evicted != [],
     "cannot compact further without splitting the newest conversation/tool unit",
   ))
-  let chunks =
-    compaction.chunk_sized_rows(
-      split.evicted,
-      int.max(1000, capacity / 2),
-      context.sizing,
-    )
-  context.compacting(compaction.StageStarted(
-    compaction.Summarizing,
-    Some(list.length(chunks)),
-  ))
-  use summary <- result.try(summarize_chunks(
-    summarize,
-    model,
+  // Idle folding must not replace a missed replay with a series of cold
+  // requests. A custom system prompt also disables replay.
+  use <- bool.guard(context.idle && context.current == None, Ok(False))
+  use summary <- result.try(summarize_eviction(
+    context,
+    capacity,
     previous_summary,
-    chunks,
-    int.min(2048, int.max(128, capacity / 10)),
-    context.compacting,
+    split,
   ))
   let evicted = list.append(evicted, split.evicted)
   let state = State(summary, tail.cut_of(evicted, split, context.sizing))
@@ -438,39 +429,65 @@ fn load_state(
   |> albedo_sqlite.optional_first
 }
 
-/// Folds evicted history into the summary one chunk at a time, so a long
-/// eviction, such as a large window's history before a switch to a smaller
-/// model, never asks the summarizer for more than half its window.
-fn summarize_chunks(
-  summarize: fn(compaction.SummaryRequest) ->
-    Result(compaction.Summary, compaction.SummaryError),
-  model: String,
+/// Normal folds summarize chunks of at most half a window. An idle fold
+/// instead appends one request to the current projection, including any
+/// previous summary. Identify the cut so the verbatim tail is not summarized.
+fn summarize_eviction(
+  context: compaction.Context,
+  capacity: Int,
   previous: Option(String),
-  chunks: List(List(compaction.Row)),
-  target: Int,
-  progress: fn(compaction.ProgressUpdate) -> Nil,
+  split: tail.Split,
 ) -> Result(String, String) {
+  let #(chunks, replay, boundary) = case context.idle, split.rest {
+    True, [kept, ..] -> #(
+      [split.evicted],
+      context.current,
+      " Summarize the history up to, but not including, "
+        <> compaction.landmark(row.input(kept), "")
+        <> ". Everything from there onward will stay verbatim.",
+    )
+    True, [] -> #(
+      [split.evicted],
+      context.current,
+      " Summarize the entire conversation above.",
+    )
+    False, _ -> #(
+      compaction.chunk_sized_rows(
+        split.evicted,
+        int.max(1000, capacity / 2),
+        context.sizing,
+      ),
+      None,
+      "",
+    )
+  }
+  context.compacting(compaction.StageStarted(
+    compaction.Summarizing,
+    Some(list.length(chunks)),
+  ))
+  let target = int.min(2048, int.max(128, capacity / 10))
   let instructions =
     compaction.summary_instructions
+    <> boundary
     <> " Keep the summary under "
     <> int.to_string(target)
     <> " tokens."
   use summary <- result.try(
     list.try_fold(chunks, previous, fn(previous, chunk) {
-      summarize(compaction.SummaryRequest(
-        model,
+      context.summarize(compaction.SummaryRequest(
+        context.model,
         previous,
         chunk,
         compaction.max_summary_tokens,
         instructions,
-        None,
+        replay,
         compaction.HistorySummary,
       ))
       |> result.map(fn(summary) { string.trim(summary.text) })
       |> result.map_error(fn(error) { error.reason })
       |> result.try(fn(value) {
         use _ <- result.try(compaction.require(value != "", empty_summary))
-        progress(compaction.StepCompleted)
+        context.compacting(compaction.StepCompleted)
         Ok(Some(value))
       })
     }),

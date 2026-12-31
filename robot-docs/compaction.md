@@ -41,6 +41,13 @@ with the agent as the summarizer and the agent's own report as the request's
 size. A saved fold ends in a new agent conversation that starts from it. See
 [ACP client compaction](acp-client.md#compaction).
 
+The opt-in [idle cache policy](../extensions/warm/README.md#idle-compaction) can
+also force a fold. It uses the selected strategy, not a separate summary format.
+Its [`Idle` trigger](../packages/albedo_sdk/src/albedo_sdk/hook.gleam) reports
+`auto` to hooks. The
+[session worker](../apps/albedo/src/albedo/session/turns/session_worker.gleam)
+checks admission without parking a timer behind another turn.
+
 A strategy's capacity comes from
 [`effective_window`](../packages/albedo_sdk/src/albedo_sdk/compaction.gleam).
 The session's own window comes first, then the strategy's configured

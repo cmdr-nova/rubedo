@@ -12,11 +12,16 @@ import albedo/runtime
 import albedo/session
 import albedo/session/history/session_namespace
 import albedo/support/turn_harness as h
+import albedo_clock
 import albedo_ext_lcm
 import albedo_ext_rolling
+import albedo_ext_run
+import albedo_file
 import albedo_model as types
+import albedo_sdk/extension
 import albedo_wire/sessions as wire
 import gleam/dict
+import gleam/erlang/process
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
@@ -142,5 +147,86 @@ pub fn compacting_a_session_without_cells_opens_no_kernel_test() -> Nil {
     session.compact_session(harness.session, Some("coding-lcm"))
   assert report.state == wire.CompactionResultStateCompacted
   assert kernel(harness).instance_id == None
+  h.stop(harness)
+}
+
+/// Drive the same callback a cache timer receives, without a wall-clock wait.
+/// A previous turn's timer must not fold the latest turn. The current one
+/// must fold once even with a live job and leave that job running.
+pub fn idle_compaction_spends_only_the_latest_call_and_keeps_jobs_test() -> Nil {
+  let calls = process.new_subject()
+  let folded = process.new_subject()
+  let policy =
+    extension.Extension(
+      "test-cache",
+      "",
+      [],
+      [
+        extension.CachePolicyPlugin,
+        extension.ManagedPlugin(fn(_) {
+          Ok(
+            extension.Managed(..extension.empty(), observe: fn(handle, event) {
+              case event {
+                extension.CallSent(_) -> process.send(calls, handle)
+                extension.Compacted -> process.send(folded, Nil)
+                _ -> Nil
+              }
+            }),
+          )
+        }),
+      ],
+      extension.no_initialise,
+      tables: [],
+      uses: [],
+    )
+  let harness =
+    h.start_with_catalog(
+      [
+        h.text("first"),
+        h.text("second"),
+        h.text("third"),
+        h.python("start", "job = run('sleep', '120')"),
+        h.text("running"),
+        ..list.repeat(h.text("older conversation summary"), 5)
+      ],
+      [albedo_ext_rolling.extension(), albedo_ext_run.extension(), policy],
+      h.Catalog([#(h.brief, [])], None),
+    )
+  list.each(["one", "two", "three", "start job"], fn(prompt) {
+    let _ = turn(harness, prompt)
+    Nil
+  })
+  let assert Ok(old) = process.receive(calls, 1000)
+  let assert Ok(_) = process.receive(calls, 1000)
+  let assert Ok(_) = process.receive(calls, 1000)
+  let assert Ok(_) = process.receive(calls, 1000)
+  let assert Ok(current) = process.receive(calls, 1000)
+  let latest = albedo_clock.system_ms() + 60_000
+  old.compact_if_idle(latest)
+  h.idle(harness, 20_000)
+  assert process.receive(folded, 0) == Error(Nil)
+  assert current.awaited()
+  let assert Ok(before) = list.last(turn_requests(harness))
+  current.compact_if_idle(latest)
+  let assert Ok(Nil) = process.receive(folded, 20_000)
+  assert current.awaited()
+  let assert Ok(summary) = list.last(turn_requests(harness))
+  assert summary.instructions == before.instructions
+  assert summary.tools == before.tools
+  assert list.take(summary.input, list.length(before.input)) == before.input
+  let next = turn(harness, "after idle compaction")
+  assert string.contains(
+    string.inspect(next.input),
+    "[older conversation summary;",
+  )
+  // Enrolling after the last call also fences the pending timer.
+  let assert Ok(pending) = process.receive(calls, 1000)
+  let marker = harness.home <> "/mesh/protected/" <> harness.id
+  let assert Ok(_) = albedo_file.make_parent(marker)
+  let assert Ok(_) = albedo_file.create_private_synced(marker, <<>>)
+  let sent = turn_requests(harness)
+  pending.compact_if_idle(latest)
+  h.idle(harness, 20_000)
+  assert turn_requests(harness) == sent
   h.stop(harness)
 }

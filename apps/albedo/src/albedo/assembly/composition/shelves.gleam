@@ -73,6 +73,10 @@ const built_in = [
   #("checklist", #("builtins", "a checklist it clears before stopping")),
   #("questions", #("builtins", "asks you or another agent to choose")),
   #("warm", #("builtins", "keeps the prompt cache warm")),
+  #(
+    "idle-compact",
+    #("builtins", "folds large idle histories before cache expiry"),
+  ),
   #("lcm-memory", #("builtins", "reads lcm summaries back")),
   #("snapcompact-memory", #("builtins", "reads the snapcompact archive")),
 ]
