@@ -29,6 +29,7 @@ import albedo_api
 import albedo_cell_metrics
 import albedo_memory
 import albedo_output
+import albedo_quiescence
 from albedo_capture import CELL_PREVIEW, PREVIEW, Capture
 from albedo_cell_jobs import dict_items
 
@@ -398,6 +399,7 @@ class _EvaluateCell(Protocol):
 class CellsRuntime:
     host: albedo_api.Host
     usage: Callable[[int], albedo_api.Record]
+    quiescence: Callable[[], albedo_quiescence.Quiescence | None]
     discard_unused: Callable[[int, set[str]], dict[str, int]]
     cold_values: Callable[[tuple[str, ...] | None], dict[str, int]]
     compile_cell: Callable[[str, str], tuple[CodeType, CodeType | None, ast.Module]]
@@ -426,9 +428,13 @@ class Cells:
         """Kernel footprint and cap in bytes, with shallow estimates for live variables.
         Show up to `limit` common types and largest values by name. `last_used` is
         a cell number or None if unknown. Untouched saved values are excluded.
+        `awake` lists resources preventing idle release when tracked.
         """
         _check_limit(limit)
-        return self._runtime.usage(limit)
+        report = self._runtime.usage(limit)
+        quiet = self._runtime.quiescence()
+        report["awake"] = quiet.awake() if quiet is not None else "not tracked"
+        return report
 
     def discard_unused(
         self, *, through: int, keep: Sequence[str] = ()

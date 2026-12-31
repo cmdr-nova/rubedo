@@ -166,6 +166,28 @@ def test_unread_results_do_not_keep_a_kernel_but_withdrawing_a_notice_does() -> 
     asyncio.run(check())
 
 
+def test_usage_reports_what_keeps_the_kernel_awake_except_the_asking_cell(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    with contextlib.closing(asyncio.new_event_loop()) as loop:
+        quiet = albedo_quiescence.Quiescence(loop, [], lambda: (set(), set()))
+        monkeypatch.setattr(albedo_cells.STATE, "quiescence", quiet)
+        cells = albedo_cells._build_cells_binding()
+        shows_names = Path("/proc/self/fd").is_dir()
+
+        async def check() -> None:
+            assert not quiet.ready()
+            assert cells.usage().awake is None
+            with (tmp_path / "sheet.sqlite").open("wb"):
+                reason = str(cells.usage().awake)
+                assert "open file" in reason and str(tmp_path) not in reason
+                if shows_names:
+                    assert "sheet.sqlite" in reason
+            assert cells.usage().awake is None
+
+        loop.run_until_complete(check())
+
+
 def test_internal_threads_and_descriptors_never_pin_a_kernel() -> None:
     # The kernel's own link (a socket session and its thread) comes and
     # goes with the daemon's connection.

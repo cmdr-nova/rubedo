@@ -1884,6 +1884,7 @@ def _build_cells_binding() -> Cells:
         CellsRuntime(
             host=host,
             usage=lambda limit: albedo_spill.usage(NAMESPACE, INJECTED, limit),
+            quiescence=lambda: STATE.quiescence,
             discard_unused=lambda through, keep: albedo_spill.discard_unused(
                 NAMESPACE, INJECTED, through, keep, busy=len(CELL_TASKS) > 1
             ),

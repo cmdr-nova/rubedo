@@ -162,6 +162,12 @@ live variables. Each row names the last cell that mentioned the variable. Sizes
 can miss nested data or count shared objects twice. Private names, modules,
 functions, classes, `Paged` handles and injected bindings do not count.
 
+`awake` lists what the
+[release check](../python/runtime/cells/albedo_quiescence.py) found besides the
+cell calling `usage()`. It returns `None` for a quiet kernel or `"not tracked"`
+if the kernel runs without the check. For open files it shows up to three names
+on Linux or descriptor numbers elsewhere.
+
 The [namespace](../python/runtime/cells/albedo_state.py) saves cell numbers
 across restores. It reads names from compiled code, including nested code and
 helpers, without tracing execution. A branch that never ran can make a name look

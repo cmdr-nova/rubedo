@@ -2,9 +2,10 @@
 
 import asyncio
 import hashlib
+import itertools
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from operator import attrgetter
 from pathlib import Path
 
@@ -61,6 +62,14 @@ def idle_pool_threads(loop: asyncio.AbstractEventLoop) -> set[threading.Thread]:
     return set(threads) if queue.empty() and waiting == len(threads) else set()
 
 
+def _open_file(fd: int) -> str:
+    try:
+        name = Path(f"/proc/self/fd/{fd}").readlink().name
+    except OSError:
+        return f"fd {fd}"
+    return repr(name[:80])
+
+
 class Quiescence:
     def __init__(
         self,
@@ -91,27 +100,49 @@ class Quiescence:
             for timer in timers
         )
 
-    def _is_quiescent(self) -> bool:
+    def _open_files(self, internal_fds: set[int], *, explain: bool) -> Iterator[str]:
+        current = _external_descriptors(descriptors(), internal_fds)
+        if current is None or self.descriptors is None:
+            yield "unknown file descriptors"
+        elif extra := current - self.descriptors:
+            files = f"{len(extra)} open file{'s' if len(extra) != 1 else ''}"
+            if explain:
+                sample = itertools.islice(extra, 3)
+                files += ": " + ", ".join(_open_file(fd) for fd, *_ in sample)
+            yield files
+
+    def _blockers(self, *, explain: bool) -> Iterator[str]:
         if environment_hash() != self.environment:
-            return False
+            yield "environment changed"
         # on both sides of `internal`: one may hand the pool work and end, or work
         # in the pool may start one and end
         running = set(threading.enumerate())
         internal_threads, internal_fds = self.internal()
         running.update(threading.enumerate())
-        if (
-            running - self.threads - internal_threads
-            or asyncio.all_tasks(self.loop) - self.tasks
-            or self._has_extra_timers()
-        ):
-            return False
-        current = _external_descriptors(descriptors(), internal_fds)
-        if current is None or self.descriptors is None or current - self.descriptors:
-            return False
-        return not any(check() for check in self.owns)
+        if running - self.threads - internal_threads:
+            yield "worker threads"
+        tasks = asyncio.all_tasks(self.loop) - self.tasks
+        if explain and (asking := asyncio.current_task(self.loop)) is not None:
+            tasks.discard(asking)
+        if tasks:
+            yield "async tasks"
+        if self._has_extra_timers():
+            yield "timers"
+        yield from self._open_files(internal_fds, explain=explain)
+        for check in self.owns:
+            if check():
+                plugin = getattr(check, "__module__", "plugin")
+                yield plugin.removeprefix("albedo_plugins.")
+
+    def awake(self) -> str | None:
+        """What would keep this kernel after the asking cell returns."""
+        try:
+            return ", ".join(self._blockers(explain=True)) or None
+        except Exception:  # noqa: BLE001 -- a failed probe must not hide memory usage
+            return "resource check failed"
 
     def ready(self) -> bool:
         try:
-            return self._is_quiescent()
+            return next(self._blockers(explain=False), None) is None
         except Exception:  # noqa: BLE001 -- treat any probe error as not quiescent
             return False
