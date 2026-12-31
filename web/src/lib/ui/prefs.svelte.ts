@@ -158,8 +158,12 @@ interface Saved {
   closeNotes: boolean;
   /** Whether diffs and files wrap long lines instead of scrolling sideways. */
   wrapCode: boolean;
-  /** Whether thinking, tools and mid-turn prose start folded. */
-  collapseTraces: boolean;
+  /**
+   * Whether a chat shows every step of a turn where it happened, rather than
+   * messages alone. `collapseTraces` is its opposite. It was saved by that name
+   * while traces were open by default, so a saved false was seldom a choice.
+   */
+  openTraces: boolean;
   showHonchoRecall: boolean;
   /** Whether a busy session's face animates rather than holding still. */
   animateFaces: boolean;
@@ -271,7 +275,7 @@ function load(): Saved {
     modelNames: 'names',
     closeNotes: false,
     wrapCode: false,
-    collapseTraces: false,
+    openTraces: false,
     showHonchoRecall: false,
     animateFaces: true,
     blinkCursor: true,
@@ -300,7 +304,7 @@ function load(): Saved {
         modelNames: readModelNames(saved.modelNames),
         closeNotes: saved.closeNotes === true,
         wrapCode: saved.wrapCode === true,
-        collapseTraces: saved.collapseTraces === true,
+        openTraces: saved.openTraces === true,
         showHonchoRecall: saved.showHonchoRecall === true,
         animateFaces: saved.animateFaces !== false,
         blinkCursor: saved.blinkCursor !== false,
@@ -355,7 +359,7 @@ class Prefs {
   modelNames = $state<ModelNames>(this.#saved.modelNames);
   closeNotes = $state(this.#saved.closeNotes);
   wrapCode = $state(this.#saved.wrapCode);
-  collapseTraces = $state(this.#saved.collapseTraces);
+  collapseTraces = $state(!this.#saved.openTraces);
   showHonchoRecall = $state(this.#saved.showHonchoRecall);
   animateFaces = $state(this.#saved.animateFaces);
   blinkCursor = $state(this.#saved.blinkCursor);
@@ -415,7 +419,7 @@ class Prefs {
           modelNames: this.modelNames,
           closeNotes: this.closeNotes,
           wrapCode: this.wrapCode,
-          collapseTraces: this.collapseTraces,
+          openTraces: !this.collapseTraces,
           showHonchoRecall: this.showHonchoRecall,
           animateFaces: this.animateFaces,
           blinkCursor: this.blinkCursor,

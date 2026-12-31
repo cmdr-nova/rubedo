@@ -132,6 +132,14 @@ export function doingNow(steps: Step[]): string {
   return step ? 'thinking' : '';
 }
 
+/** What last reached the turn, for steps that hold no work of its own. */
+export function arrival(steps: Step[]): string {
+  const step = steps.at(-1);
+  if (step?.kind === 'user')
+    return `received mail from ${step.from?.trim() || 'a subagent'}`;
+  return (step?.kind === 'note' && step.jobSummary) || '';
+}
+
 /** The calls among some steps, as their transcript entries. */
 export const callsIn = (steps: Step[]) =>
   steps.flatMap((step) => (step.kind === 'tool' ? [step.entry] : []));

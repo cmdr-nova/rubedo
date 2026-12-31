@@ -1741,12 +1741,13 @@ instead.
 
 ### Collapsed traces
 
-With the collapse traces setting on, the chat holds what was said and what was
-made. `foldTurns` in [`fold.ts`](../web/src/lib/transcript/thread/fold.ts) moves
-everything else a turn did into its sign-off: thinking, tool calls, mail from
-subagents, job notes and the sessions the turn started. Replies stay out,
-commentary included. A step that made an artifact, a display or a picture also
-leaves that in the chat where it was made.
+Unless the collapse traces setting is turned off, the chat holds what was said
+and what was made. `foldTurns` in
+[`fold.ts`](../web/src/lib/transcript/thread/fold.ts) moves everything else a
+turn did into its sign-off: thinking, tool calls, mail from subagents, job notes
+and the sessions the turn started. Replies stay out, commentary included. A step
+that made an artifact, a display or a picture also leaves that in the chat where
+it was made.
 
 While a turn runs,
 [`ActivityLine.svelte`](../web/src/lib/chat/ActivityLine.svelte) shows it on the

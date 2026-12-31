@@ -1,7 +1,12 @@
 <script lang="ts">
   import type { Session } from '../api';
   import { summarize, type Step as Did } from '../transcript/burst';
-  import { callsIn, doingNow, type Step } from '../transcript/thread/blocks';
+  import {
+    arrival,
+    callsIn,
+    doingNow,
+    type Step,
+  } from '../transcript/thread/blocks';
   import {
     jsonField,
     type Displayed,
@@ -66,6 +71,8 @@
     ),
   );
 
+  const did = $derived(summary.text || arrival(steps) || 'worked');
+
   // The counts open the turn's review, on the first file this stretch changed.
   const turnId = $derived(
     tools.find((entry) => entry.turn_id)?.turn_id ?? null,
@@ -102,11 +109,11 @@
         chosen = !open;
       }}
       aria-expanded={open}
-      title={live && !open ? current : summary.text}
+      title={live && !open ? current : did}
     >
       <Icon name="chevron-right" size={14} class="chev" />
       {#if live && !open}<span class="text">{current}</span>
-      {:else}<span class="text">{summary.text || 'worked'}</span>{/if}
+      {:else}<span class="text">{did}</span>{/if}
     </button>
     {#if onreview && (summary.added || summary.removed)}
       <button

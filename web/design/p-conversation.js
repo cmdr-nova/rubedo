@@ -4,6 +4,10 @@ import ActivityScene from './live/ActivityScene.svelte';
 import ActivitySceneSource from './live/ActivityScene.svelte?raw';
 import RibbonScene from './live/RibbonScene.svelte';
 import RibbonSceneSource from './live/RibbonScene.svelte?raw';
+import TraceScene from './live/TraceScene.svelte';
+import TraceSceneSource from './live/TraceScene.svelte?raw';
+import StartedScene from './live/StartedScene.svelte';
+import StartedSceneSource from './live/StartedScene.svelte?raw';
 import ChatScene from './live/ChatScene.svelte';
 import ChatSceneSource from './live/ChatScene.svelte?raw';
 import ComposerScene from './live/ComposerScene.svelte';
@@ -71,7 +75,7 @@ export default [
     dont: ['colour a failure without saying what failed and what to do'],
     a11y: [
       'state lines are text, not icons alone',
-      'mail from a peer says who it is from; mail from a subagent folds to one line that says so',
+      'mail from a peer says who it is from; mail from a subagent folds in with the steps of the turn it reached',
     ],
     tokens: ['--field', '--accent', '--subagent', '--edge', '--danger'],
     live: { demo: [ChatScene, { session: 'bubbles', height: 600 }] },
@@ -106,7 +110,7 @@ export default [
     id: 'trace',
     isNew: true,
     title: 'trace',
-    lede: 'the work behind a turn, folded to one line: how long, and what was done. open it for each thought and tool. a cell is named by its title comment; open it for what it did, its code and its output.',
+    lede: 'the work behind a turn where it happened, for a chat with collapse traces off. it folds to one line: how long, and what was done. open it for each thought and tool. a cell is named by its title comment; open it for what it did, its code and its output.',
     demo: live('demo'),
     do: [
       'summarise in counts and time on the folded line',
@@ -123,15 +127,15 @@ export default [
       'status is an icon and a word in the name: done, failed, running',
     ],
     tokens: ['--line', '--muted', '--success', '--danger', '--mono'],
-    live: { demo: [ChatScene, { session: 'working', height: 560 }] },
-    code: [['ChatScene.svelte', ChatSceneSource]],
+    live: { demo: [TraceScene, {}] },
+    code: [['TraceScene.svelte', TraceSceneSource]],
   },
   {
     group: V,
     id: 'activity-line',
     isNew: true,
     title: 'activity line',
-    lede: 'a running turn on one line above the message box, when traces are collapsed. it says what albedo is doing now, which agents are out and how long it has been, so the chat above it is only what was said. when the turn ends, its steps open from the time in its foot.',
+    lede: 'a running turn on one line above the message box, unless collapse traces is off. it says what albedo is doing now, which agents are out and how long it has been, so the chat above it is only what was said. when the turn ends, its steps open from the time in its foot.',
     demo: live('demo'),
     do: [
       'say the newest step in its own words, and nothing about the ones before',
@@ -160,7 +164,7 @@ export default [
     id: 'turn-ribbon',
     isNew: true,
     title: 'turn ribbon',
-    lede: 'the shape of a long turn, in its foot when traces are collapsed. each step is a bar as wide as the time it took. it rests in greys, and takes its colours while you point at the reply or have its steps open: soft accent for looking, full for work, red for a failure, and the ink for the reply.',
+    lede: 'the shape of a long turn, in its foot unless collapse traces is off. each step is a bar as wide as the time it took. it rests in greys, and takes its colours while you point at the reply or have its steps open: soft accent for looking, full for work, red for a failure, and the ink for the reply.',
     demo: live('demo'),
     do: [
       'let short steps share a bar, so a turn of hundreds stays readable',
@@ -204,8 +208,8 @@ export default [
       'the state is a word in the name, not only a face or a colour',
     ],
     tokens: ['--subagent', '--muted', '--warning', '--hover'],
-    live: { demo: [ChatScene, { session: 'lead', height: 420 }] },
-    code: [['ChatScene.svelte', ChatSceneSource]],
+    live: { demo: [StartedScene, {}] },
+    code: [['StartedScene.svelte', StartedSceneSource]],
   },
   {
     group: V,
