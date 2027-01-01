@@ -205,6 +205,21 @@ fn op() -> Generator(Op) {
   ])
 }
 
+pub fn word_matches_take_the_newest_rows_in_the_session_test() -> Nil {
+  let #(host, ledger) = fixture()
+  let assert Ok(_) = transcript_text.install(ledger)
+  insert(ledger, "a", 1, "kettle")
+  insert(ledger, "a", 2, "kettle")
+  insert(ledger, "b", 3, "kettle")
+  insert(ledger, "a", 4, "kettle")
+  insert(ledger, "a", 5, "spoon")
+  transcript_text.drain(ledger, fn() { True })
+
+  let holding = store.tables(ledger).transcript.holding
+  assert store.reading(ledger, holding(_, "a", ["ket"], 2)) == Ok([4, 2])
+  runtime.stop(host)
+}
+
 /// A row's best passage comes back alone, at its own line, and the least
 /// relevant ones go first when the room runs out.
 pub fn the_best_passages_come_back_at_their_lines_test() -> Nil {
