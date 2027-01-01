@@ -36,6 +36,8 @@ def run_reference(daemon: Any) -> None:
     daemon.env["ALBEDO_DAEMON"] = str(build / "daemon" / "albedo-daemon")
     daemon.env["ALBEDO_TEST_CLI"] = str(build / "albedo")
     daemon.env["ALBEDO_ROOT"] = str(build / "src")
+    # The reference daemon's python/uv.lock can predate this checkout's UV_TEST_WHEELS.
+    daemon.env["UV_TEST_RELAX_LOCK"] = "1"
     if "ALBEDO_KERNEL_PYTHON" in os.environ:
         daemon.env["ALBEDO_KERNEL_PYTHON"] = os.environ["ALBEDO_KERNEL_PYTHON"]
 
@@ -47,6 +49,7 @@ def run_current(daemon: Any) -> None:
         "ALBEDO_TEST_CLI",
         "ALBEDO_ROOT",
         "ALBEDO_KERNEL_PYTHON",
+        "UV_TEST_RELAX_LOCK",
     ):
         if key in daemon.pristine_env:
             daemon.env[key] = daemon.pristine_env[key]

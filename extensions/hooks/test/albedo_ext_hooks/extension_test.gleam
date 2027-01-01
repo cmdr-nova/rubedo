@@ -7,8 +7,9 @@
 import albedo_ext_hooks/extension as hooks
 import albedo_sdk/helper
 import albedo_sdk/hook
+import gleam/bit_array
+import gleam/crypto
 import gleam/dynamic.{type Dynamic}
-import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
@@ -80,7 +81,10 @@ pub fn oversized_config_is_configured_and_fails_open_without_spawning_helper_tes
 }
 
 fn temporary_workspace() -> String {
-  let directory = "/tmp/albedo-hooks-" <> int.to_string(unique())
+  // Nix builders can share /tmp under different users; avoid deterministic paths.
+  let directory =
+    "/tmp/albedo-hooks-"
+    <> bit_array.base16_encode(crypto.strong_random_bytes(8))
   let _ = ensure_dir(directory <> "/")
   directory
 }
@@ -95,9 +99,6 @@ fn ensure_dir(path: String) -> Dynamic
 
 @external(erlang, "file", "del_dir_r")
 fn del_dir_r(path: String) -> Dynamic
-
-@external(erlang, "erlang", "unique_integer")
-fn unique() -> Int
 
 /// Answers `ok`, which Gleam has no type for.
 @external(erlang, "file", "write_file")
@@ -138,18 +139,26 @@ pub fn only_a_surely_unmatched_event_starts_no_helper_test() -> Nil {
   let directory = temporary_workspace()
   let path = directory <> "/hooks.json"
   let bash = "{\"matcher\":\"^Bash$\"}"
-  use #(groups, starts) <- list.each([
-    #("[" <> bash <> "]", False),
-    #("[" <> bash <> ",{\"matcher\":\"python\"}]", True),
-    #("[" <> bash <> "],\"PreToolUse\":[{}]", True),
-    #("[{}]", True),
-    #("[{\"matcher\":5}]", True),
-    #("[{\"matcher\":\"Bas.\"}]", True),
-  ])
-  write_file(path, "{\"hooks\":{\"PreToolUse\":" <> groups <> "}}")
-  // a started helper fails here, without host resources
-  assert { hooks.evaluate(path, "PreToolUse", "python", "{}") != hook.proceed }
-    == starts
+  list.each(
+    [
+      #("[" <> bash <> "]", False),
+      #("[" <> bash <> ",{\"matcher\":\"python\"}]", True),
+      #("[" <> bash <> "],\"PreToolUse\":[{}]", True),
+      #("[{}]", True),
+      #("[{\"matcher\":5}]", True),
+      #("[{\"matcher\":\"Bas.\"}]", True),
+    ],
+    fn(item) {
+      let #(groups, starts) = item
+      write_file(path, "{\"hooks\":{\"PreToolUse\":" <> groups <> "}}")
+      // a started helper fails here, without host resources
+      assert {
+          hooks.evaluate(path, "PreToolUse", "python", "{}") != hook.proceed
+        }
+        == starts
+    },
+  )
+  cleanup_workspace(directory)
 }
 
 fn group(matcher: String) -> Dynamic {

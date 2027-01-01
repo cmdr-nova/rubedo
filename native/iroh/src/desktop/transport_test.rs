@@ -1,6 +1,6 @@
 use super::*;
-use albedo_iroh::{ALPN, ALPN_ZSTD, verify_proof, wire};
-use iroh::{RelayMode, SecretKey, endpoint::presets};
+use albedo_iroh::{ALPN, ALPN_ZSTD, transport, verify_proof, wire};
+use iroh::SecretKey;
 use serde_json::{Value, json};
 
 struct Renderer {
@@ -165,8 +165,8 @@ async fn signed_direct_connection_multiplexes_only_after_admission() {
 }
 
 async fn check_protocol(preferred: &[u8]) {
-    let server = Endpoint::builder(presets::Minimal)
-        .relay_mode(RelayMode::Disabled)
+    let server = transport::loopback(0)
+        .unwrap()
         .alpns(if preferred == ALPN {
             vec![ALPN.to_vec()]
         } else {
@@ -175,11 +175,7 @@ async fn check_protocol(preferred: &[u8]) {
         .bind()
         .await
         .unwrap();
-    let client = Endpoint::builder(presets::Minimal)
-        .relay_mode(RelayMode::Disabled)
-        .bind()
-        .await
-        .unwrap();
+    let client = transport::loopback(0).unwrap().bind().await.unwrap();
     let signer = SecretKey::generate();
     for grant in [Grant::Denied, Grant::Unavailable, Grant::Accepted] {
         timeout(Duration::from_secs(5), async {

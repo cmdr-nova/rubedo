@@ -3,6 +3,7 @@
 //// was read. Version 3 indexes, written by the Erlang cache before version
 //// 4, must keep loading after an upgrade.
 
+import albedo_bytes/ids
 import albedo_file/revision as file_revision
 import albedo_models_dev/catalog
 import albedo_models_dev/catalog_cache
@@ -10,7 +11,6 @@ import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
-import gleam/int
 import gleam/json
 import gleam/string
 import gleeunit/should
@@ -19,7 +19,7 @@ const source =
   "{\"p\":{\"api\":\"https://p.example/v1\",\"models\":{\"m\":{\"id\":\"m\",\"limit\":{\"context\":8000,\"output\":1000},\"modalities\":{\"input\":[\"text\"]}}}}}"
 
 pub fn index_versions_load_without_parsing_test() -> Nil {
-  let directory = "/tmp/albedo-models-index-" <> int.to_string(unique())
+  let directory = "/tmp/albedo-models-index-" <> ids.random_hex(8)
   let assert Ok(raw) = json.parse(source, decode.dynamic)
   let assert Ok(prepared) = catalog.prepare(raw)
   let expected = #(prepared.index, prepared.providers)
@@ -97,9 +97,6 @@ fn ensure_dir(path: String) -> Dynamic
 
 @external(erlang, "file", "del_dir_r")
 fn del_dir_r(path: String) -> Dynamic
-
-@external(erlang, "erlang", "unique_integer")
-fn unique() -> Int
 
 @external(erlang, "gleam_stdlib", "identity")
 fn coerce(value: a) -> Dynamic

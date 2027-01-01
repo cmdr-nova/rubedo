@@ -55,7 +55,13 @@ class Inspection:
         app = self.app
         node = inspection_node(app.home, app.daemon._pid)
         cookie = (app.home / "inspect.cookie").read_text().strip()
+        # The inspection daemon always runs locally; pin its short hostname to
+        # loopback so DNS search domains (such as Tailscale MagicDNS) cannot
+        # redirect Erlang distribution away from 127.0.0.1.
+        host = node.rsplit("@", 1)[-1]
         prefix = (
+            "inet_db:set_lookup([file, native]), "
+            f"inet_db:add_host({{127, 0, 0, 1}}, [{json.dumps(host)}]), "
             f"Node = '{node}', "
             "Call = fun(Module, Function, Arguments) -> "
             f"case rpc:call(Node, Module, Function, Arguments, {int(timeout * 1000)}) "

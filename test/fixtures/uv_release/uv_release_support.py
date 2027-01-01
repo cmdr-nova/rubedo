@@ -50,6 +50,9 @@ class UvRelease(BaseHandler):
         # uv sync follows the locked registry URL on a cold cache. Seed the
         # fake host with the wheels supplied by the development shell first.
         wheels = os.getenv("UV_TEST_WHEELS")
+        # Mixed-version tests run an older reference daemon whose uv.lock can
+        # pin different versions than this checkout's UV_TEST_WHEELS.
+        relax_lock = os.getenv("UV_TEST_RELAX_LOCK") == "1"
         q_exec = shlex.quote(executable)
         q_py = shlex.quote(sys.executable)
         split_reqs = (
@@ -72,23 +75,32 @@ class UvRelease(BaseHandler):
             "open(direct, 'w').writelines(d_out)\n"
         )
         seed = (
-            "  sync*) req=$(mktemp); hashed=$(mktemp); direct=$(mktemp); "
-            'trap \'rm -f "$req" "$hashed" "$direct"\' EXIT; '
-            f"{q_exec} export --offline --locked --no-dev --no-emit-project "
-            '--format requirements.txt --output-file "$req" >/dev/null; '
-            f"{q_py} -c {shlex.quote(split_reqs)} "
-            '"$req" "$hashed" "$direct"; '
-            f"{q_exec} pip install --offline --no-index --require-hashes "
-            f"--find-links {shlex.quote(wheels)} "
-            '--python "$UV_PROJECT_ENVIRONMENT/bin/python" '
-            '-r "$hashed" >&2; '
-            'if [ -s "$direct" ]; then '
-            f"{q_exec} pip install --offline --no-index --no-deps "
-            f"--find-links {shlex.quote(wheels)} "
-            '--python "$UV_PROJECT_ENVIRONMENT/bin/python" '
-            '-r "$direct" >&2; '
-            'rm -f "$req" "$hashed" "$direct"; exit 0; fi; '
-            'rm -f "$req" "$hashed" "$direct";;\n'
+            (
+                "  sync*) "
+                f"{q_exec} export --offline --locked --no-dev --no-emit-project "
+                "--format requirements.txt >/dev/null; "
+                f"{q_exec} pip install --offline --no-index --no-deps "
+                '--python "$UV_PROJECT_ENVIRONMENT/bin/python" '
+                f"{shlex.quote(wheels)}/*.whl >&2; exit 0;;\n"
+                if relax_lock
+                else "  sync*) req=$(mktemp); hashed=$(mktemp); direct=$(mktemp); "
+                'trap \'rm -f "$req" "$hashed" "$direct"\' EXIT; '
+                f"{q_exec} export --offline --locked --no-dev --no-emit-project "
+                '--format requirements.txt --output-file "$req" >/dev/null; '
+                f"{q_py} -c {shlex.quote(split_reqs)} "
+                '"$req" "$hashed" "$direct"; '
+                f"{q_exec} pip install --offline --no-index --require-hashes "
+                f"--find-links {shlex.quote(wheels)} "
+                '--python "$UV_PROJECT_ENVIRONMENT/bin/python" '
+                '-r "$hashed" >&2; '
+                'if [ -s "$direct" ]; then '
+                f"{q_exec} pip install --offline --no-index --no-deps "
+                f"--find-links {shlex.quote(wheels)} "
+                '--python "$UV_PROJECT_ENVIRONMENT/bin/python" '
+                '-r "$direct" >&2; '
+                'rm -f "$req" "$hashed" "$direct"; exit 0; fi; '
+                'rm -f "$req" "$hashed" "$direct";;\n'
+            )
             if wheels
             else ""
         )

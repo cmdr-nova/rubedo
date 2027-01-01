@@ -16,8 +16,8 @@ use albedo_iroh::{
     SignIn, parse_relay, proof_message, protocol_refused, read_json, transport, write_json,
 };
 use iroh::{
-    Endpoint, RelayMode, SecretKey,
-    endpoint::{Connection, QuicTransportConfig, VarInt, presets},
+    Endpoint, SecretKey,
+    endpoint::{Connection, QuicTransportConfig, VarInt},
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -33,8 +33,7 @@ use super::{
 use crate::desktop::coding;
 
 async fn listener() -> Endpoint {
-    let local = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled);
-    transport::listener(local, super::WEB_ALPNS)
+    transport::listener(transport::loopback(0).unwrap(), super::WEB_ALPNS)
         .bind()
         .await
         .unwrap()
@@ -409,8 +408,8 @@ impl Companion {
     }
 
     async fn connect_with(&self, alpn: &'static [u8]) -> Peer {
-        let client = Endpoint::builder(presets::Minimal)
-            .relay_mode(RelayMode::Disabled)
+        let client = transport::loopback(0)
+            .unwrap()
             .transport_config(self.browser.clone())
             .bind()
             .await
@@ -749,11 +748,7 @@ async fn admission(
     proof: Proof,
 ) -> Grant {
     let server = listener().await;
-    let client = Endpoint::builder(presets::Minimal)
-        .relay_mode(RelayMode::Disabled)
-        .bind()
-        .await
-        .unwrap();
+    let client = transport::loopback(0).unwrap().bind().await.unwrap();
     let daemon_id = server.id();
     let address = server.addr();
     let (_retire, retiring) = watch::channel(None);
@@ -1141,11 +1136,7 @@ async fn a_zstd_answer_crosses_the_companion_coded_and_decodes() {
 /// like an arrival that finds the admission line full.
 async fn refused_protocol(alpn: &'static [u8], refuse: bool) -> bool {
     let server = listener().await;
-    let client = Endpoint::builder(presets::Minimal)
-        .relay_mode(RelayMode::Disabled)
-        .bind()
-        .await
-        .unwrap();
+    let client = transport::loopback(0).unwrap().bind().await.unwrap();
     let serving = tokio::spawn({
         let server = server.clone();
         async move {
