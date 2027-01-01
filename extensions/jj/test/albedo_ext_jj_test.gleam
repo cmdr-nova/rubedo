@@ -285,8 +285,9 @@ pub fn create_orders_flags_and_separates_paths_property_test() -> Nil {
         assert got_path == path
         Ok(local_command.Exited(0, ""))
       }
-      ["workspace", "add", name_flag, "--", got_path], None -> {
+      ["workspace", "add", name_flag, rev_flag, "--", got_path], None -> {
         assert name_flag == "--name=" <> ws_name
+        assert rev_flag == "--revision=@-"
         assert got_path == path
         Ok(local_command.Exited(0, ""))
       }
@@ -939,7 +940,7 @@ pub fn a_failed_bookmark_undoes_only_the_checkout_it_made_test() -> Nil {
   let path = worktree.join_path(root, "made")
   let run = fn(command: local_command.Command) {
     case list.split(command.args, list.length(writes)) {
-      #(_, ["workspace", "add", "--name=made", "--", _]) -> {
+      #(_, ["workspace", "add", "--name=made", "--revision=@-", "--", _]) -> {
         let _ = lay_out_workspace(root, "made", "made")
         Ok(local_command.Exited(0, ""))
       }

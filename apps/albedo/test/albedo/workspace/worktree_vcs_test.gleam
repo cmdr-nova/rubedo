@@ -436,12 +436,12 @@ pub fn jj_remove_leaves_a_renamed_workspace_alone_test() -> Nil {
     let old = worktree.worktree_path(root, "old")
     let assert Some(parent) = contract.parent_dir(old)
     let assert Ok(Nil) = contract.ensure_dir(parent)
-    jj(["workspace", "add", "--name=old", "--", old], repo)
+    jj(["workspace", "add", "--name=old", "--revision=@-", "--", old], repo)
     let assert Ok(_) =
       worktree.list(storage.host(ledger), providers, repo, None, False)
     jj(["workspace", "rename", "kept"], old)
     let reused = worktree.worktree_path(root, "old-again")
-    jj(["workspace", "add", "--name=old", "--", reused], repo)
+    jj(["workspace", "add", "--name=old", "--revision=@-", "--", reused], repo)
     let assert Ok(True) =
       worktree.remove(
         storage.host(ledger),
@@ -469,7 +469,10 @@ pub fn jj_remove_leaves_a_renamed_workspace_alone_test() -> Nil {
       )
     jj(["workspace", "rename", "moved"], made.path)
     let elsewhere = worktree.worktree_path(root, "made-again")
-    jj(["workspace", "add", "--name=made", "--", elsewhere], repo)
+    jj(
+      ["workspace", "add", "--name=made", "--revision=@-", "--", elsewhere],
+      repo,
+    )
     let assert Error(_) =
       worktree.remove(
         storage.host(ledger),

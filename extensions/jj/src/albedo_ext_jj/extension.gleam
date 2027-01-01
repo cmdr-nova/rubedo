@@ -198,11 +198,15 @@ fn create(
 ) -> Result(#(Option(String), Option(String)), String) {
   use revision <- result.try(optional_safe(spec.revision, "revision"))
   use branch <- result.try(optional_safe(spec.branch, "bookmark"))
-  let base = ["workspace", "add", "--name=" <> spec.name]
-  let args = case revision {
-    Some(rev) -> list.append(base, ["--revision=" <> rev])
-    None -> base
-  }
+  // jj 0.48 changed an omitted revision to revsets.workspace-add. Keep the
+  // parent-based checkout this API has always created by naming @- explicitly.
+  let selected_revision = option.unwrap(revision, "@-")
+  let args = [
+    "workspace",
+    "add",
+    "--name=" <> spec.name,
+    "--revision=" <> selected_revision,
+  ]
   use _ <- result.try(jj_write(
     run,
     args,

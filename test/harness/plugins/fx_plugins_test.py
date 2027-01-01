@@ -327,7 +327,7 @@ def test_view_diff_in_jj_only_worktree_from_subdir_file_and_nested_cwd() -> None
             capture_output=True,
         )
         subproc.run(
-            ["jj", "workspace", "add", "--no-colocate", str(wt_repo)],
+            ["jj", "workspace", "add", "--no-colocate", "--revision=@-", str(wt_repo)],
             cwd=main_repo,
             check=True,
             capture_output=True,

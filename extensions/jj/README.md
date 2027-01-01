@@ -54,6 +54,10 @@ cannot name a link's target, so a checkout with a link there needs `force`.
 Output cut at the runner's cap is never read as clean or complete: a
 `jj file show` of a file past 1 MiB refuses.
 
+Creation passes an explicit revision. When the API omits one, it uses `@-`,
+preserving the parent-based checkout across jj versions, including 0.48's
+changed default.
+
 A failed `bookmark set` during `create` undoes the workspace as a forced
 `remove` would, and deletes the directory only if it is still the one the
 `workspace add` made (`worktree.discard_created`).
