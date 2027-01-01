@@ -22,8 +22,8 @@ let
   # NAR hashes of the unpacked rust-std archives. When a nixpkgs update changes
   # the Rust version, the build fails here and prints the new ones.
   stdHashes = {
-    x86_64 = "sha256-cEMdtgesOWM7TDzTLktkefYNsGMQxcympw7R5Rxugxs=";
-    aarch64 = "sha256-1ny0XP1c3iJlzV4o2UCjREJnGsQJ6YJ7Dgoavy2Gr4I=";
+    x86_64 = "sha256-qKFvKv2m649iSFgN5drpiCHrbK0L3OVfPWWl6KfKmCA=";
+    aarch64 = "sha256-ZYfct9CyYG6o3sAkItxrsLWGp873+rkZY/IPd8MSO1c=";
   };
   targetFor = arch: "${arch}-unknown-linux-musl";
   # The version in the name makes a new release a new store path. Without it,

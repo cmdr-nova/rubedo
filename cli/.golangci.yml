@@ -257,6 +257,8 @@ linters:
     rules:
       - path: '.*_test\.go$'
         linters:
+          # Test fixtures intentionally encode map[string]any onto fake http.ResponseWriters.
+          - errchkjson
           - forbidigo
           - forcetypeassert
           - gocognit

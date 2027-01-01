@@ -69,9 +69,10 @@
   # no header templating, but it sends a named variable as the bearer token, so
   # this one header can keep its meaning instead of being refused.
   bearerHeader = headers: let
-    named = lib.filter (name:
-      lib.toLower name == "authorization" && capture bearerPattern headers.${name} != null)
-    (lib.attrNames headers);
+    named =
+      lib.filter (name:
+        lib.toLower name == "authorization" && capture bearerPattern headers.${name} != null)
+      (lib.attrNames headers);
   in
     if named == []
     then null
@@ -122,43 +123,43 @@
   unresolvedPlaceholders = server:
     lib.concatMap (field:
       lib.mapAttrsToList (key: _: "${field}.${key}") (lib.filterAttrs (_: value:
-        lib.isString value && (lib.hasInfix "{env:" value || lib.hasInfix "{file:" value))
-      server.${field} or {}))
+          lib.isString value && (lib.hasInfix "{env:" value || lib.hasInfix "{file:" value))
+        server.${field} or {}))
     ["env" "headers"];
   # One token has one variable: the header a client sends and the field Albedo
   # reads cannot name two. Servers the import never reads go unchecked, as they
   # do for every other problem.
   mcpBearerConflicts = lib.optionals importsMcpServers (lib.concatLists (lib.mapAttrsToList (name: server: let
-    bearer = bearerHeader (server.headers or {});
-    declared = server.bearerTokenEnvVar or null;
-  in
-    lib.optional (bearer != null && declared != null && declared != bearer.variable)
-    "programs.mcp.servers.${name}: headers.${bearer.name} sends ${bearer.variable}, but bearerTokenEnvVar names ${declared}. Name one variable.")
-  survivingRawServers));
+      bearer = bearerHeader (server.headers or {});
+      declared = server.bearerTokenEnvVar or null;
+    in
+      lib.optional (bearer != null && declared != null && declared != bearer.variable)
+      "programs.mcp.servers.${name}: headers.${bearer.name} sends ${bearer.variable}, but bearerTokenEnvVar names ${declared}. Name one variable.")
+    survivingRawServers));
   mcpImportProblems =
     lib.concatLists (lib.mapAttrsToList (name: server:
-      lib.optional (!validMcpServerName name)
-      "programs.mcp.servers.${name}: Albedo server names start with a letter or digit, use only letters, digits, '_' and '-', and have at most 64 characters."
-      ++ lib.optional (!lib.elem (server.type or null) ["stdio" "http"])
-      "programs.mcp.servers.${name}: Albedo supports only type \"stdio\" or \"http\", not ${builtins.toJSON (server.type or null)}."
-      ++ map (path: "programs.mcp.servers.${name}.${path}: Albedo would send this placeholder as text. Use a whole \"{env:NAME}\" value, or \"Bearer {env:NAME}\" as an Authorization header, with a valid variable name.")
-      (unresolvedPlaceholders server))
-    survivingMcpImports)
+        lib.optional (!validMcpServerName name)
+        "programs.mcp.servers.${name}: Albedo server names start with a letter or digit, use only letters, digits, '_' and '-', and have at most 64 characters."
+        ++ lib.optional (!lib.elem (server.type or null) ["stdio" "http"])
+        "programs.mcp.servers.${name}: Albedo supports only type \"stdio\" or \"http\", not ${builtins.toJSON (server.type or null)}."
+        ++ map (path: "programs.mcp.servers.${name}.${path}: Albedo would send this placeholder as text. Use a whole \"{env:NAME}\" value, or \"Bearer {env:NAME}\" as an Authorization header, with a valid variable name.")
+        (unresolvedPlaceholders server))
+      survivingMcpImports)
     ++ mcpBearerConflicts;
 
   documents = lib.filterAttrs (_: value: value != {}) effectiveSettings;
   staticSettings = lib.mapAttrs (name: value: jsonFormat.generate "albedo-${name}.json" value) documents;
   settingsMergeScript = lib.concatStrings (lib.mapAttrsToList (name: file:
-    lib.hm.generators.mkImpureConfigMerger {
-      inherit pkgs;
-      staticSettings = file;
-      format = "json";
-      empty = "{}";
-      jqOperation = "$dynamic * $static";
-      path = "${albedoHome}/${name}.json";
-      mode = "600";
-    })
-  staticSettings);
+      lib.hm.generators.mkImpureConfigMerger {
+        inherit pkgs;
+        staticSettings = file;
+        format = "json";
+        empty = "{}";
+        jqOperation = "$dynamic * $static";
+        path = "${albedoHome}/${name}.json";
+        mode = "600";
+      })
+    staticSettings);
   albedoHome = "${config.home.homeDirectory}/.albedo";
   # copyApps installs a real bundle at a stable path in the configured directory.
   appsDirectory =
@@ -434,9 +435,10 @@ in {
       '';
     })
     (lib.mkIf (client.enable || client.desktop.enable || service.enable) {
-      home.file = lib.mapAttrs' (name: source:
-        lib.nameValuePair ".albedo/skills/${name}" {inherit source;})
-      client.skills;
+      home.file =
+        lib.mapAttrs' (name: source:
+          lib.nameValuePair ".albedo/skills/${name}" {inherit source;})
+        client.skills;
     })
     (lib.mkIf (service.enable || web.enable) {
       assertions = [

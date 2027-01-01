@@ -62,9 +62,9 @@ if [ ! -x "$otp/bin/erl" ]; then
       LDFLAGS="-static-libstdc++ -static-libgcc" >/tmp/otp-configure.log &&
     make -j"$(nproc)" >/tmp/otp-make.log 2>&1 &&
     make install >/tmp/otp-install.log 2>&1) || {
-    tail -n 60 /tmp/otp-configure.log /tmp/otp-make.log /tmp/otp-install.log 2>/dev/null
-    exit 1
-  }
+      tail -n 60 /tmp/otp-configure.log /tmp/otp-make.log /tmp/otp-install.log 2>/dev/null
+      exit 1
+    }
 fi
 export PATH="$otp/bin:$PATH"
 

@@ -2,8 +2,8 @@ schema = 3
 
 [mod]
   [mod.'bloomfx.dev/bloom']
-    version = 'v0.0.0-alpha.18'
-    hash = 'sha256-C80EVOkRj9IAUfsSkmu8jD/5in2f/IsMxqhhmi0awqw='
+    version = 'v0.0.0-alpha.20'
+    hash = 'sha256-Dav8PaQ8+Kl3mmhwz0teRh3T5nc8oXXpl1/VJ2QiWiM='
 
   [mod.'charm.land/bubbles/v2']
     version = 'v2.2.2'
@@ -20,8 +20,8 @@ schema = 3
     replaced = 'tangled.org/albedo.sh/glamour.git/v2'
 
   [mod.'charm.land/lipgloss/v2']
-    version = 'v2.1.1'
-    hash = 'sha256-ppnSfXTbOLfQhP5Awri/JIW4xH92AvDazdKnQWaEkk4='
+    version = 'v2.1.2'
+    hash = 'sha256-jU2qRcWiD0i0lXfCY91+vkAc3L02TH+MvTJ3O8t+bto='
 
   [mod.'github.com/alecthomas/chroma/v3']
     version = 'v3.1.1'
@@ -40,8 +40,8 @@ schema = 3
     hash = 'sha256-NiBX8EfOvLXNiK3pJaZX4N73YgfzdrzRXdiBFe3X3sE='
 
   [mod.'github.com/bits-and-blooms/bitset']
-    version = 'v1.30.1'
-    hash = 'sha256-ZOw6oUhCYyMv7gv+wBf5IZb5MXB3iSeun9l3eW9vy2U='
+    version = 'v1.30.3'
+    hash = 'sha256-/Y+gGwbCEp9Ir0AKQMx8juv1yi7Hfn3KPMChHndR0QY='
 
   [mod.'github.com/charmbracelet/colorprofile']
     version = 'v0.4.3'
@@ -85,8 +85,8 @@ schema = 3
     hash = 'sha256-PWImDy1l6Pf1f17qDpYfOJFwUZ4CLrCV3qtWQDHxdAs='
 
   [mod.'github.com/dlclark/regexp2/v2']
-    version = 'v2.14.0'
-    hash = 'sha256-1FGYhoMC86BdRTGAiAS/FtmhB02zgTJWEgnxGscrI6g='
+    version = 'v2.19.0'
+    hash = 'sha256-8rhh66vmLTFfUbGjzWMaUzYtCPQku5LjcNJuNxO77jQ='
 
   [mod.'github.com/doug/termtex']
     version = 'v0.0.0-20260918165034-c407d5cf5251'
@@ -97,12 +97,12 @@ schema = 3
     hash = 'sha256-6LBLgsh4nKkMpgRKVsYFEaGDSU1fncBcWVSjKBdfgjU='
 
   [mod.'github.com/go-viper/mapstructure/v2']
-    version = 'v2.5.0'
-    hash = 'sha256-LbrCBANBprVI84M0CWrXc7rriJL5ac5VKbh58LBTw7U='
+    version = 'v2.6.0'
+    hash = 'sha256-5DsaiJXVRwJqzHH9WZnc00nObSmkYYbrTV3klIaC30Y='
 
   [mod.'github.com/google/jsonschema-go']
-    version = 'v0.4.3'
-    hash = 'sha256-AJDx6ZY91bQV0/mPHGDwko7+FgH/ihCH0kHubcbJIU4='
+    version = 'v0.4.4'
+    hash = 'sha256-y1vuVik6HzoqkEvnDlK+/p+YfEDaKAOhJW6ZcvDeSoA='
 
   [mod.'github.com/google/uuid']
     version = 'v1.6.0'
@@ -117,8 +117,8 @@ schema = 3
     hash = 'sha256-XWlYH0c8IcxAwQTnIi6WYqq44nOKUylSWxWO/vi+8pE='
 
   [mod.'github.com/klauspost/compress']
-    version = 'v1.20.5'
-    hash = 'sha256-F+7R/K9y3md95FX3UxavK0pz8aFJp67zRKqNeMMCths='
+    version = 'v1.21.0'
+    hash = 'sha256-jd7Ho+UfY24Nx2/FYOTi9lejwp7QBQSR8WdRqiFnW/U='
 
   [mod.'github.com/lucasb-eyer/go-colorful']
     version = 'v1.5.0'
@@ -161,8 +161,8 @@ schema = 3
     hash = 'sha256-dOrweKVAL4lJNL1fZQBWo2SSA/35/IyIZ2fJk/WW2rg='
 
   [mod.'github.com/spf13/cast']
-    version = 'v1.10.0'
-    hash = 'sha256-dQ6Qqf26IZsa6XsGKP7GDuCj+WmSsBmkBwGTDfue/rk='
+    version = 'v1.11.0'
+    hash = 'sha256-4hpsOZ5e88ULp18BSF3z3Suc+g92Bap4ky9UNbl5Zhw='
 
   [mod.'github.com/spf13/cobra']
     version = 'v1.10.2'
@@ -189,12 +189,12 @@ schema = 3
     hash = 'sha256-LspbjTniiq2xAICSXmgqP7carwlNaLqnCTQfw2pa80A='
 
   [mod.'github.com/xo/terminfo']
-    version = 'v1.3.1'
-    hash = 'sha256-i530CbIIoE/c0L+iL/sc41sfpxdVVqIXYu1Y5/z5vCU='
+    version = 'v1.7.0'
+    hash = 'sha256-m9bnd60INwCx2o+kfkHtZlatsot0ERdNzTxE1AJsAsk='
 
   [mod.'github.com/yuin/goldmark']
-    version = 'v1.8.7'
-    hash = 'sha256-nK7Vu8+T9OoNQW0XmLWmypI7Mja1ql2oh/5kr/CNfI4='
+    version = 'v1.8.8'
+    hash = 'sha256-DqAq9KDPpv7j6/o3FEfCwv1K43R4zK3Inzp5wwct2f4='
 
   [mod.'github.com/yuin/goldmark-emoji']
     version = 'v1.0.6'
@@ -205,8 +205,8 @@ schema = 3
     hash = 'sha256-4XBaZyVp0pU1FzRY+M/juXISzENKJ+v189aVvU0mvqM='
 
   [mod.'golang.org/x/image']
-    version = 'v0.45.0'
-    hash = 'sha256-oI6UVl+gAcEpXHFszh8P8WvOZ6Ob41982Op9/CBwyjs='
+    version = 'v0.48.0'
+    hash = 'sha256-yiHl7lHqOh/6BcHTqnkSJgfvS1NKkmB1l7/XhDreGtw='
 
   [mod.'golang.org/x/net']
     version = 'v0.63.0'
@@ -217,12 +217,12 @@ schema = 3
     hash = 'sha256-exsN7AZ9kxJ+V5TK5XewgUVKAu3L0FqmNe95mlPMMSI='
 
   [mod.'golang.org/x/sys']
-    version = 'v0.50.0'
-    hash = 'sha256-3T1I5T5pgbQBxRhN9Q2Ajvsy1kJW9WM/uddR9cOUVNA='
+    version = 'v0.51.0'
+    hash = 'sha256-VwpekRCcFYNHyIV2SEU1sy4ws1DkDI19wj2zzkee6Sc='
 
   [mod.'golang.org/x/text']
-    version = 'v0.44.0'
-    hash = 'sha256-dTeEJZSwSLJ5jumnR+JjT4gSpXW6E22IxT0aCrcf2vQ='
+    version = 'v0.45.0'
+    hash = 'sha256-1HiaqQf9eLU4JZdFzwtRaMQXLYOp4aDmBu6r14ZUSZ4='
 
   [mod.'pgregory.net/rapid']
     version = 'v1.3.0'

@@ -566,7 +566,8 @@ in
       };
     }
   ]) "Unsupported MCP import accepted";
-  assert lib.assertMsg configuredNixAvailable "Configured Nix package is missing from the service PATH"; let
+  assert lib.assertMsg configuredNixAvailable "Configured Nix package is missing from the service PATH";
+  let
     rendered = lib.mapAttrs (_: runScenario) scenarios;
   in
     builtins.deepSeq rendered {

@@ -32,7 +32,7 @@ in
         ../../web/scripts/site-policy.mjs
       ];
     };
-    npmDepsHash = "sha256-79u+dRlVJ5AeJJRyJQtlv1b9kWBmR15FfJl5JTlkOOo=";
+    npmDepsHash = "sha256-y6So+1bk+pnEFYakQohcQVgj5cyFxyj4imDseNinIB0=";
     env = {
       ALBEDO_IROH_WEB = toString irohWeb;
       ALBEDO_OPENAPI_SPEC = "${openapiSpec}/openapi.yaml";

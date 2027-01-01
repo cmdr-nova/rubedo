@@ -135,13 +135,13 @@
       '';
     };
   libraryPaths = lib.unique (lib.concatMap (project: let
-    inherit (project) dir;
-    manifest = readToml (dir + "/manifest.toml");
-  in
-    [(relative dir)]
-    ++ map (p: relative (dir + "/${p.path}"))
-    (lib.filter (p: p.source == "local") manifest.packages))
-  (lib.attrValues projects));
+      inherit (project) dir;
+      manifest = readToml (dir + "/manifest.toml");
+    in
+      [(relative dir)]
+      ++ map (p: relative (dir + "/${p.path}"))
+      (lib.filter (p: p.source == "local") manifest.packages))
+    (lib.attrValues projects));
   libraries = lib.genAttrs libraryPaths (path: buildLibrary (workspace.repo + "/${path}"));
 
   build = dir: let

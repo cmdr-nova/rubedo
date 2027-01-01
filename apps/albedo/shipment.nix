@@ -33,9 +33,10 @@
     (lib.fileset.unions (map (lib.fileset.fileFilter (file: file.hasExt "py")) pluginTrees))
     declaredFiles);
   binaries = lib.concatMap (owner: owner.bin or []) selected;
-  environment = lib.concatMap (owner:
-    lib.concatLists (lib.mapAttrsToList (name: value: ["--set" name value]) (owner.env or {})))
-  selected;
+  environment =
+    lib.concatMap (owner:
+      lib.concatLists (lib.mapAttrsToList (name: value: ["--set" name value]) (owner.env or {})))
+    selected;
   # Exclude all declared assets first, then add the selected owners' union.
   # Several extensions may use the same helper.
   sources = lib.fileset.unions [

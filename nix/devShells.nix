@@ -21,8 +21,12 @@ _: {
       buildPhase = ''
         mkdir -p dist
         ${pkgs.uv}/bin/uv build-backend build-wheel dist
+        # A custom buildPhase bypasses pypaBuildPhase's postBuild hook.
+        runHook postBuild
       '';
       dependencies = with pkgs.python3Packages; [jsonschema pytest];
+      # acp-tck's lock pins pytest 9.1.1; current nixpkgs supplies 9.2.0.
+      pythonRelaxDeps = ["pytest"];
     };
     # Only its executable, which wraps its own dependencies: as a Python
     # package the shell would put them on PYTHONPATH, ahead of the locked
