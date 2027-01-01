@@ -129,11 +129,14 @@ export class ExportFlow {
   #preview: AbortController | undefined;
   #pace = new Pace();
 
-  constructor(
-    readonly sessionId: string,
-    /** Called when a running export stops running. */
-    readonly settled: (flow: ExportFlow) => void,
-  ) {}
+  readonly sessionId: string;
+  /** Called when a running export stops running. */
+  readonly settled: (flow: ExportFlow) => void;
+
+  constructor(sessionId: string, settled: (flow: ExportFlow) => void) {
+    this.sessionId = sessionId;
+    this.settled = settled;
+  }
 
   get step(): Step {
     switch (this.job?.state) {

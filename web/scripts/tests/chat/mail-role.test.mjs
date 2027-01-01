@@ -9,7 +9,7 @@ const source = await readFile(
 );
 const { agentBubbleRole } = await import(
   `data:text/javascript;base64,${Buffer.from(
-    stripTypeScriptTypes(source, { mode: 'transform' }),
+    stripTypeScriptTypes(source),
   ).toString('base64')}`
 );
 

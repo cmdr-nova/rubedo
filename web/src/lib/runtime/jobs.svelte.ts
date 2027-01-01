@@ -80,10 +80,13 @@ export class Tail {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #abort: AbortController | undefined;
 
-  constructor(
-    readonly sessionId: string,
-    readonly jobId: string,
-  ) {}
+  readonly sessionId: string;
+  readonly jobId: string;
+
+  constructor(sessionId: string, jobId: string) {
+    this.sessionId = sessionId;
+    this.jobId = jobId;
+  }
 
   start() {
     this.#read();

@@ -81,7 +81,11 @@ export class SideQuestions {
   #pendingToggle: { id: string; dismissed: boolean } | null = null;
   #toggleChain: Promise<void> | null = null;
 
-  constructor(readonly sessionId: string) {}
+  readonly sessionId: string;
+
+  constructor(sessionId: string) {
+    this.sessionId = sessionId;
+  }
 
   /** A reset snapshot replaces the exchange, with null as with any value. */
   applyReset(value: unknown) {

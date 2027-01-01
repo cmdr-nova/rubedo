@@ -22,7 +22,6 @@ async function load(name) {
       new URL(`../../../src/lib/${name}`, import.meta.url),
       'utf8',
     ),
-    { mode: 'transform' },
   );
   if (name.includes('.svelte.'))
     code = compileModule(code, { filename: name, generate: 'client' }).js.code;

@@ -12,7 +12,6 @@ const read = async (name) =>
       new URL(`../../../src/lib/${name}`, import.meta.url),
       'utf8',
     ),
-    { mode: 'transform' },
   );
 const moduleURL = (code) =>
   `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;

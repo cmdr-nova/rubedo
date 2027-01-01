@@ -53,10 +53,7 @@ async function load(url) {
       filename: path,
       generate: 'server',
     }).js.code;
-  else
-    code = stripTypeScriptTypes(await readFile(url, 'utf8'), {
-      mode: 'transform',
-    });
+  else code = stripTypeScriptTypes(await readFile(url, 'utf8'));
   const imports = [...code.matchAll(/from (['"])(\.{1,2}\/.*?)\1/g)];
   for (const [whole, , specifier] of imports) {
     const target = await resolve(new URL(specifier, url));

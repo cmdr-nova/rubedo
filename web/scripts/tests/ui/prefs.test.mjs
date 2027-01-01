@@ -16,7 +16,7 @@ const stubs = {
 
 async function load(url) {
   const source = await readFile(url, 'utf8');
-  let code = stripTypeScriptTypes(source, { mode: 'transform' });
+  let code = stripTypeScriptTypes(source);
   if (url.pathname.endsWith('.svelte.ts'))
     code = compileModule(code, { filename: 'module.svelte.js' }).js.code;
   for (const [whole, , path] of [

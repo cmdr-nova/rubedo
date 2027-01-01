@@ -40,12 +40,17 @@ export class SessionMove {
   readonly read: Promise<void>;
   readonly #controller = new AbortController();
 
+  readonly sessionId: string;
+  readonly to: Destination;
+
   constructor(
-    readonly sessionId: string,
-    readonly to: Destination,
+    sessionId: string,
+    to: Destination,
     copies: Promise<GitCopies>,
     name: string,
   ) {
+    this.sessionId = sessionId;
+    this.to = to;
     this.question = new CdQuestion(sessionId, `iroh://${to.id}/`, undefined, {
       name: to.name,
       settles: true,

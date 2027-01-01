@@ -17,12 +17,16 @@ type UISettings = components['schemas']['UISettings'];
  * no warning rather than holding the message.
  */
 class Terms {
-  constructor(readonly machine = '') {}
+  readonly machine: string;
   #byExtension = new Map<string, LoginTerms>();
   #profiles: ProviderSettings | null = null;
   #dismissed = new Set<string>();
   #loading: Promise<void> | null = null;
   #readAt = -Infinity;
+
+  constructor(machine = '') {
+    this.machine = machine;
+  }
 
   /**
    * Reads the sign-ins, profiles and dismissals again, one read at a time and

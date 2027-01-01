@@ -13,7 +13,6 @@ const typeless = async (path) =>
       /^import type .*;\n/gm,
       '',
     ),
-    { mode: 'transform' },
   );
 const clientURL = moduleURL(
   (await typeless('../../../src/lib/api/client.ts'))

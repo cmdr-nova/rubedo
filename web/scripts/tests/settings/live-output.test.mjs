@@ -18,8 +18,7 @@ const resolveImports = (code, imports) =>
     (_, _quote, path) =>
       `from ${JSON.stringify(imports.get(path) ?? import.meta.resolve(path))}`,
   );
-const strip = async (file) =>
-  stripTypeScriptTypes(await source(file), { mode: 'transform' });
+const strip = async (file) => stripTypeScriptTypes(await source(file));
 const compile = async (file) =>
   compileModule(await strip(file), {
     filename: file.replace('.ts', '.js'),

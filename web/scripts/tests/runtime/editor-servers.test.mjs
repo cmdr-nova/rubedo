@@ -16,7 +16,6 @@ const strip = async (name) =>
       new URL(`../../../src/lib/${name}`, import.meta.url),
       'utf8',
     ),
-    { mode: 'transform' },
   );
 const formatURL = moduleURL(await strip('ui/format.ts'));
 const {

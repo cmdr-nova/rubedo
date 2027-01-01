@@ -42,12 +42,10 @@ const { daemon } = await import(apiURL);
 const base = new URL('../../../src/lib/sessions/export/', import.meta.url);
 const rows = stripTypeScriptTypes(
   await readFile(new URL('export-rows.ts', base), 'utf8'),
-  { mode: 'transform' },
 );
 const code = compileModule(
   stripTypeScriptTypes(
     await readFile(new URL('exports.svelte.ts', base), 'utf8'),
-    { mode: 'transform' },
   ),
   { filename: 'exports.svelte.js', generate: 'client' },
 ).js.code.replace(

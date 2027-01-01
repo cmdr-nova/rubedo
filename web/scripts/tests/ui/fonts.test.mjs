@@ -12,7 +12,6 @@ const moduleURL = (code) =>
 const strip = async (file) =>
   stripTypeScriptTypes(
     await readFile(new URL(`../../../src/${file}`, import.meta.url), 'utf8'),
-    { mode: 'transform' },
   );
 const fontsURL = moduleURL(await strip('lib/ui/foundation/fonts.ts'));
 const { FONT_FALLBACK, fontStack } = await import(fontsURL);

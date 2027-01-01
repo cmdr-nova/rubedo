@@ -73,10 +73,13 @@ export class ShellOutput {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #abort: AbortController | undefined;
 
-  constructor(
-    readonly sessionId: string,
-    readonly commandId: string,
-  ) {}
+  readonly sessionId: string;
+  readonly commandId: string;
+
+  constructor(sessionId: string, commandId: string) {
+    this.sessionId = sessionId;
+    this.commandId = commandId;
+  }
 
   #visibility = () => {
     clearTimeout(this.#timer);

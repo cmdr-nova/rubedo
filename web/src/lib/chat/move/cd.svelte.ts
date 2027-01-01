@@ -70,14 +70,17 @@ export class CdQuestion {
   #transferId = '';
   #controller = new AbortController();
 
+  readonly sessionId: string;
+
   /** With `transferId`, opens the checklist of a move already waiting on it instead of asking. */
   constructor(
-    readonly sessionId: string,
+    sessionId: string,
     target: string,
     transferId?: string,
     /** What to call a target picked by name, and whether an empty checklist needs a person. */
     { name = '', settles = false } = {},
   ) {
+    this.sessionId = sessionId;
     this.#settles = settles;
     this.#source = sessionTarget(sessionId);
     this.target = target;

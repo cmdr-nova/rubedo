@@ -53,11 +53,15 @@ class Exchange {
   error?: Error;
   offset = 0;
 
-  constructor(
-    readonly client: DesktopClient,
-    readonly open: Open,
-    public body?: Uint8Array,
-  ) {}
+  readonly client: DesktopClient;
+  readonly open: Open;
+  body?: Uint8Array;
+
+  constructor(client: DesktopClient, open: Open, body?: Uint8Array) {
+    this.client = client;
+    this.open = open;
+    this.body = body;
+  }
 
   response(): Promise<Reply> {
     return new Promise((resolve, reject) => {
@@ -139,7 +143,11 @@ class DesktopClient implements IrohClient {
   #finish!: () => void;
   #closed = new Promise<void>((resolve) => (this.#finish = resolve));
 
-  constructor(readonly port: Port) {}
+  readonly port: Port;
+
+  constructor(port: Port) {
+    this.port = port;
+  }
 
   closed() {
     return this.#closed;

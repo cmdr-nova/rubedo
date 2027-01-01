@@ -51,11 +51,13 @@ export type Problem = {
 
 /** A 412 that was not only auth churn: the caller shows what happened. */
 export class Conflicted extends Error {
-  constructor(
-    readonly server: string,
-    readonly reason: 'changed' | 'removed' | 'taken',
-  ) {
+  readonly server: string;
+  readonly reason: 'changed' | 'removed' | 'taken';
+
+  constructor(server: string, reason: 'changed' | 'removed' | 'taken') {
     super(`${server} changed elsewhere`);
+    this.server = server;
+    this.reason = reason;
   }
 }
 

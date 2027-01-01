@@ -49,16 +49,11 @@ const resolveImports = (code, imports) =>
       `from ${JSON.stringify(imports.get(path) ?? import.meta.resolve(path))}`,
   );
 const compile = async (file) =>
-  compileModule(
-    stripTypeScriptTypes(await source(file), { mode: 'transform' }),
-    {
-      filename: file.replace('.ts', '.js'),
-      generate: 'client',
-    },
-  ).js.code;
-const mcpURL = moduleURL(
-  stripTypeScriptTypes(await source('mcp.ts'), { mode: 'transform' }),
-);
+  compileModule(stripTypeScriptTypes(await source(file)), {
+    filename: file.replace('.ts', '.js'),
+    generate: 'client',
+  }).js.code;
+const mcpURL = moduleURL(stripTypeScriptTypes(await source('mcp.ts')));
 const flowURL = moduleURL(
   resolveImports(
     await compile('sign-in-flow.svelte.ts'),

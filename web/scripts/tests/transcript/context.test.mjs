@@ -8,10 +8,7 @@ const source = await readFile(
   new URL('../../../src/lib/transcript/context.ts', import.meta.url),
   'utf8',
 );
-const code = stripTypeScriptTypes(source, { mode: 'transform' }).replace(
-  /import type .*?;\n/g,
-  '',
-);
+const code = stripTypeScriptTypes(source).replace(/import type .*?;\n/g, '');
 const moduleURL = `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 const { computeSegments } = await import(moduleURL);
 let historyId = 0;

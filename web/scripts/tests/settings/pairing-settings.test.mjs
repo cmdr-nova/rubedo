@@ -43,9 +43,7 @@ const source = (file) =>
     'utf8',
   );
 const addressesURL = moduleURL(
-  stripTypeScriptTypes(await source('pairing-addresses.ts'), {
-    mode: 'transform',
-  }),
+  stripTypeScriptTypes(await source('pairing-addresses.ts')),
 );
 const invitationURL = moduleURL(
   stripTypeScriptTypes(
@@ -53,13 +51,10 @@ const invitationURL = moduleURL(
       new URL('../../../src/lib/pairing/invitation.ts', import.meta.url),
       'utf8',
     ),
-    { mode: 'transform' },
   ),
 );
 const compiled = compileModule(
-  stripTypeScriptTypes(await source('pairing.svelte.ts'), {
-    mode: 'transform',
-  }),
+  stripTypeScriptTypes(await source('pairing.svelte.ts')),
   { filename: 'pairing.svelte.js', generate: 'client' },
 ).js.code.replace(/from (['"])(.*?)\1/g, (_, _quote, path) => {
   const local = new Map([

@@ -23,7 +23,7 @@ const source = await readFile(
   new URL('../../../src/lib/runtime/artifacts.svelte.ts', import.meta.url),
   'utf8',
 );
-let code = compileModule(stripTypeScriptTypes(source, { mode: 'transform' }), {
+let code = compileModule(stripTypeScriptTypes(source), {
   filename: 'artifacts.svelte.js',
   generate: 'client',
 }).js.code;

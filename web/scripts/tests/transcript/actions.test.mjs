@@ -13,7 +13,6 @@ const read = async (name) =>
       new URL(`../../../src/lib/transcript/${name}.ts`, import.meta.url),
       'utf8',
     ),
-    { mode: 'transform' },
   );
 const { cellIntent, leadIcon } = await import(
   moduleURL(

@@ -53,11 +53,12 @@ class Peer {
   #stop: () => void;
   #streaming = false;
 
-  constructor(
-    readonly id: string,
-    readonly read: Read,
-    apply: Apply,
-  ) {
+  readonly id: string;
+  readonly read: Read;
+
+  constructor(id: string, read: Read, apply: Apply) {
+    this.id = id;
+    this.read = read;
     this.#stop = eventStream(apiHome(id)).followSessions(
       (events) => apply(events, id),
       (connected) => {

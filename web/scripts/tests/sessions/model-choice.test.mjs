@@ -14,7 +14,6 @@ const strip = async (file) =>
       new URL(`../../../src/lib/${file}`, import.meta.url),
       'utf8',
     ),
-    { mode: 'transform' },
   );
 const imports = new Map([
   ['../api/transport', moduleURL(await strip('api/transport.ts'))],

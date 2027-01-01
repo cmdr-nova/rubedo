@@ -15,13 +15,10 @@ const source = await readFile(
   new URL('../../../src/lib/chat/virtual.svelte.ts', import.meta.url),
   'utf8',
 );
-let compiled = compileModule(
-  stripTypeScriptTypes(source, { mode: 'transform' }),
-  {
-    filename: 'virtual.svelte.js',
-    generate: 'client',
-  },
-).js.code;
+let compiled = compileModule(stripTypeScriptTypes(source), {
+  filename: 'virtual.svelte.js',
+  generate: 'client',
+}).js.code;
 compiled = compiled.replace(
   /from (['"])(.*?)\1/g,
   (_, _quote, path) => `from ${JSON.stringify(import.meta.resolve(path))}`,

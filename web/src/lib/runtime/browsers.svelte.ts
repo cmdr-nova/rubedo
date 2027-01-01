@@ -313,7 +313,11 @@ class BrowserPresence {
   #watchers = 0;
   #request: AbortController | undefined;
 
-  constructor(readonly machine: string) {}
+  readonly machine: string;
+
+  constructor(machine: string) {
+    this.machine = machine;
+  }
 
   has(sessionId: string): boolean {
     return this.#sessions.has(sessionId);

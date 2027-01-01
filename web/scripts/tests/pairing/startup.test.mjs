@@ -19,7 +19,6 @@ test('a refused protocol reloads once until a connection is admitted', async () 
       new URL('../../../src/lib/pairing/startup.ts', import.meta.url),
       'utf8',
     ),
-    { mode: 'transform' },
   ).replace("'./invitation'", `'${invitationURL}'`);
   let pages = 0;
   // A fresh module instance, as a reloaded page has.

@@ -42,10 +42,10 @@ const file = new URL(
   '../../../src/lib/board/popouts.svelte.ts',
   import.meta.url,
 );
-const code = compileModule(
-  stripTypeScriptTypes(await readFile(file, 'utf8'), { mode: 'transform' }),
-  { filename: 'popouts.svelte.js', generate: 'client' },
-).js.code.replace(
+const code = compileModule(stripTypeScriptTypes(await readFile(file, 'utf8')), {
+  filename: 'popouts.svelte.js',
+  generate: 'client',
+}).js.code.replace(
   /from (['"])(.*?)\1/g,
   (_, _quote, path) =>
     `from ${JSON.stringify(stubs[path] ? moduleURL(stubs[path]) : import.meta.resolve(path))}`,

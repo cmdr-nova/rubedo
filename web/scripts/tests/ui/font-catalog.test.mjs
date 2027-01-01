@@ -13,9 +13,7 @@ const web = new URL('../../../', import.meta.url);
 const moduleURL = (code) =>
   `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 const strip = async (file) =>
-  stripTypeScriptTypes(await readFile(new URL(`src/${file}`, web), 'utf8'), {
-    mode: 'transform',
-  });
+  stripTypeScriptTypes(await readFile(new URL(`src/${file}`, web), 'utf8'));
 const fontsURL = moduleURL(await strip('lib/ui/foundation/fonts.ts'));
 const { FONT_FALLBACK, SHIPPED } = await import(fontsURL);
 const {

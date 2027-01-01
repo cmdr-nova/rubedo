@@ -41,10 +41,10 @@ class ModelChoiceLane {
     { owner: ModelChoiceBinding; close: (() => void) | undefined }
   >();
 
-  constructor(
-    readonly sessionId: string,
-    busy: boolean,
-  ) {
+  readonly sessionId: string;
+
+  constructor(sessionId: string, busy: boolean) {
+    this.sessionId = sessionId;
     this.queue = choiceQueue(sessionId, busy);
   }
 

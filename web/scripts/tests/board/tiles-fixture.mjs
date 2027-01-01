@@ -18,7 +18,7 @@ async function tileURL(name, imports = {}) {
     import.meta.url,
   );
   const ts = await readFile(file, 'utf8');
-  let js = stripTypeScriptTypes(ts, { mode: 'transform' });
+  let js = stripTypeScriptTypes(ts);
   if (name.endsWith('.svelte')) {
     const { compileModule } = await import('svelte/compiler');
     js = compileModule(js, { filename: `${name}.js`, generate: 'client' }).js

@@ -32,7 +32,7 @@ const source = await readFile(
 );
 const { ComputersStore } = await import(
   moduleURL(
-    compileModule(stripTypeScriptTypes(source, { mode: 'transform' }), {
+    compileModule(stripTypeScriptTypes(source), {
       filename: 'computers.svelte.js',
       generate: 'client',
     }).js.code.replace(

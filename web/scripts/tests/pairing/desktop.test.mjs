@@ -12,7 +12,6 @@ const source = stripTypeScriptTypes(
     new URL('../../../src/lib/pairing/desktop.ts', import.meta.url),
     'utf8',
   ),
-  { mode: 'transform' },
 );
 const { desktopConnect } = await import(
   `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`

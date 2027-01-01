@@ -34,7 +34,7 @@ const source = await readFile(
   new URL('../../../src/lib/settings/sign-in-flow.svelte.ts', import.meta.url),
   'utf8',
 );
-let code = compileModule(stripTypeScriptTypes(source, { mode: 'transform' }), {
+let code = compileModule(stripTypeScriptTypes(source), {
   filename: 'sign-in-flow.svelte.js',
   generate: 'client',
 }).js.code;

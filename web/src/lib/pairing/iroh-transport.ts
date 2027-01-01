@@ -252,10 +252,12 @@ export class IrohTransport implements ApiTransport {
   #route?: { host: string; parent: IrohTransport };
   readonly #again = () => this.retry();
 
-  constructor(
-    readonly signerId: string,
-    private readonly onState?: (state: LinkState) => void,
-  ) {
+  readonly signerId: string;
+  private readonly onState?: (state: LinkState) => void;
+
+  constructor(signerId: string, onState?: (state: LinkState) => void) {
+    this.signerId = signerId;
+    this.onState = onState;
     window.addEventListener('online', this.#again);
   }
 

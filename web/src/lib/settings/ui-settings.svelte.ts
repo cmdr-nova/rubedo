@@ -78,7 +78,7 @@ export function describeLiveOutput(
 
 /** The daemon's ui settings every client shares, under one validator. */
 class UISettings {
-  constructor(readonly machine = '') {}
+  readonly machine: string;
   peerRevision = $state(0);
   name = $state('');
   liveOutput = $state<LiveOutput>(DEFAULT_LIVE_OUTPUT);
@@ -92,6 +92,10 @@ class UISettings {
   saving = $state(false);
   #revision = 0;
   #patching = false;
+
+  constructor(machine = '') {
+    this.machine = machine;
+  }
 
   #take(value: UI, etag: string) {
     this.name = value.assistant_name ?? '';

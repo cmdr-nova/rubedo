@@ -31,7 +31,6 @@ const code = compileModule(
       ),
       'utf8',
     ),
-    { mode: 'transform' },
   ),
   { filename: 'old-transcripts.svelte.js', generate: 'client' },
 ).js.code.replace(

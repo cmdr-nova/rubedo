@@ -13,7 +13,6 @@ const typeless = async (path) =>
       /^import type .*;\n/gm,
       '',
     ),
-    { mode: 'transform' },
   );
 const clientSource = await typeless('../../../src/lib/api/client.ts');
 const sessionsSource = await typeless('../../../src/lib/api/sessions.ts');
@@ -65,7 +64,6 @@ const personaHelperSource = stripTypeScriptTypes(
       'utf8',
     )
   ).replace(/^import type .*;\n/gm, ''),
-  { mode: 'transform' },
 );
 const {
   isPersonaSelectionBlocked,

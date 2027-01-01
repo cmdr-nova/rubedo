@@ -495,20 +495,33 @@ export class Transcript {
   #again = false;
   #shellRefresh: AbortController | undefined;
 
+  readonly sessionId: string;
+  /** The chat's side-question store, fed from resets and `side_question` events. */
+  readonly sideQuestions?: {
+    applyReset(value: unknown): void;
+    applyEvent(value: unknown): void;
+  };
+  readonly userQuestions?: {
+    readonly waiting: boolean;
+    refresh(forceOpen?: boolean): Promise<void>;
+  };
+
   constructor(
-    readonly sessionId: string,
+    sessionId: string,
     collapse: () => boolean = () => false,
-    /** The chat's side-question store, fed from resets and `side_question` events. */
-    readonly sideQuestions?: {
+    sideQuestions?: {
       applyReset(value: unknown): void;
       applyEvent(value: unknown): void;
     },
-    readonly userQuestions?: {
+    userQuestions?: {
       readonly waiting: boolean;
       refresh(forceOpen?: boolean): Promise<void>;
     },
   ) {
+    this.sessionId = sessionId;
     this.#collapse = collapse;
+    this.sideQuestions = sideQuestions;
+    this.userQuestions = userQuestions;
   }
 
   /** Controls recall notes already in the transcript as well as incoming notes. */

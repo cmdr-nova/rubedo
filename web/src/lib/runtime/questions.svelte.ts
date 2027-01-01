@@ -90,7 +90,11 @@ export class SessionQuestions {
   #abort: AbortController | null = null;
   #seen = new Set<string>();
 
-  constructor(readonly sessionId: string) {}
+  readonly sessionId: string;
+
+  constructor(sessionId: string) {
+    this.sessionId = sessionId;
+  }
 
   get activeSet(): QuestionSet | null {
     if (this.sets.length === 0) return null;

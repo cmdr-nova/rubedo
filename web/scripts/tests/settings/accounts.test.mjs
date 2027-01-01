@@ -15,7 +15,6 @@ const typeless = async (path) =>
       /^import type .*;\n/gm,
       '',
     ),
-    { mode: 'transform' },
   );
 const providersURL = moduleURL(
   await typeless('../../../src/lib/settings/providers.ts'),

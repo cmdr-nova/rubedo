@@ -44,7 +44,11 @@ export class BoardSync {
 
   // Another tab can advance the stored checkpoint before this page sees the change.
   #bases = new Map<string, Revision>();
-  constructor(private boards: Catalogue) {}
+  private boards: Catalogue;
+
+  constructor(boards: Catalogue) {
+    this.boards = boards;
+  }
 
   #base(id: string) {
     if (!this.#bases.has(id)) {

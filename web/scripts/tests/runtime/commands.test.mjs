@@ -13,7 +13,6 @@ async function strip(name, replacements = []) {
       new URL(`../../../src/lib/${name}`, import.meta.url),
       'utf8',
     ),
-    { mode: 'transform' },
   );
   for (const [specifier, target] of replacements) {
     code = code.replaceAll(`'${specifier}'`, JSON.stringify(target));

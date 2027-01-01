@@ -15,7 +15,7 @@ const source = await readFile(
   'utf8',
 );
 const { PIN_THRESHOLD, SCROLL_TOLERANCE, ScrollPin } = await import(
-  moduleURL(stripTypeScriptTypes(source, { mode: 'transform' }))
+  moduleURL(stripTypeScriptTypes(source))
 );
 
 function startAtBottom(scrollHeight = 5600, clientHeight = 600) {

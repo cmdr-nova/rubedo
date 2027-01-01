@@ -104,7 +104,11 @@ export class PairingStore {
   // of the daemon for the screen, but a move already confirmed still saves.
   #life = new AbortController();
 
-  constructor(private readonly link?: PairedLink) {}
+  private readonly link?: PairedLink;
+
+  constructor(link?: PairedLink) {
+    this.link = link;
+  }
 
   /** The screen closed. */
   dispose() {

@@ -318,12 +318,19 @@ export class SharedBoard {
   /** The board as this page last saved it or took it in. */
   #base: Shared;
 
+  private id: string;
+  private now: () => Saved;
+  private show: (next: Saved) => boolean;
+
   constructor(
-    private id: string,
+    id: string,
     loaded: Shared,
-    private now: () => Saved,
-    private show: (next: Saved) => boolean,
+    now: () => Saved,
+    show: (next: Saved) => boolean,
   ) {
+    this.id = id;
+    this.now = now;
+    this.show = show;
     this.#key = `${profile}albedo.board.v3:${id}`;
     this.#base = loaded;
   }

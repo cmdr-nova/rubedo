@@ -10,7 +10,7 @@ const source = await readFile(
   new URL('../../../src/lib/settings/mcp.ts', import.meta.url),
   'utf8',
 );
-const code = stripTypeScriptTypes(source, { mode: 'transform' });
+const code = stripTypeScriptTypes(source);
 const moduleURL = `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 const {
   credential,

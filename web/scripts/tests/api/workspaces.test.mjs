@@ -18,9 +18,7 @@ const moduleURL = (code) =>
   `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 async function load(name) {
   const file = new URL(`../../../src/lib/${name}.ts`, import.meta.url);
-  let source = stripTypeScriptTypes(await readFile(file, 'utf8'), {
-    mode: 'transform',
-  });
+  let source = stripTypeScriptTypes(await readFile(file, 'utf8'));
   if (name.endsWith('.svelte'))
     source = compileModule(source, {
       filename: `${name}.js`,

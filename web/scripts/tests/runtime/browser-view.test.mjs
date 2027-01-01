@@ -15,7 +15,6 @@ const view = await import(
         new URL('../../../src/lib/runtime/browser-view.ts', import.meta.url),
         'utf8',
       ),
-      { mode: 'transform' },
     ),
   ).toString('base64')}`
 );

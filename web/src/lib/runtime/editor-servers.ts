@@ -65,7 +65,11 @@ export const place = (server: EditorServer) =>
 export class SignIns<T extends { stop(): void }> {
   #scope = '';
 
-  constructor(readonly flows: Map<string, T>) {}
+  readonly flows: Map<string, T>;
+
+  constructor(flows: Map<string, T>) {
+    this.flows = flows;
+  }
 
   static #key = (server: EditorServer) =>
     `${server.name}\n${server.origin ?? ''}`;

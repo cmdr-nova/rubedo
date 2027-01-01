@@ -245,15 +245,26 @@ export class PageHost {
   #passages: (PagePassage & { key: string; selector: string })[] = [];
   #sent: number[] = [];
 
+  private readonly frame: () => HTMLIFrameElement | undefined;
+  private readonly page: () => {
+    title: string;
+    version: number;
+    session: string | null;
+    theme: 'light' | 'dark';
+  };
+
   constructor(
-    private readonly frame: () => HTMLIFrameElement | undefined,
-    private readonly page: () => {
+    frame: () => HTMLIFrameElement | undefined,
+    page: () => {
       title: string;
       version: number;
       session: string | null;
       theme: 'light' | 'dark';
     },
-  ) {}
+  ) {
+    this.frame = frame;
+    this.page = page;
+  }
 
   /** Starts over for a page that loaded again. */
   reset() {

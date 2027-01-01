@@ -7,11 +7,14 @@ export type Mail = Pick<
 >;
 
 export class Attention {
-  constructor(
-    readonly unread = new Set<string>(),
-    readonly flashing = new Set<string>(),
-  ) {}
+  readonly unread: Set<string>;
+  readonly flashing: Set<string>;
   #mail = new Set<string>();
+
+  constructor(unread = new Set<string>(), flashing = new Set<string>()) {
+    this.unread = unread;
+    this.flashing = flashing;
+  }
 
   read(id: string) {
     this.unread.delete(id);

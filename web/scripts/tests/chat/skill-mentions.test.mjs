@@ -11,7 +11,6 @@ const source = stripTypeScriptTypes(
     new URL('../../../src/lib/chat/skill-mentions.ts', import.meta.url),
     'utf8',
   ),
-  { mode: 'transform' },
 );
 const { skillMentionAt } = await import(
   `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`

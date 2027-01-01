@@ -76,11 +76,10 @@ class Spring {
   target: number;
   velocity = 0;
   animating = false;
-  constructor(
-    value: number,
-    private config = DEFAULT,
-  ) {
+  private config: SpringConfig;
+  constructor(value: number, config = DEFAULT) {
     this.value = this.target = value;
+    this.config = config;
   }
   set(value: number) {
     this.value = this.target = value;
@@ -208,11 +207,11 @@ export class LightboxEngine {
   private lastFrame = 0;
   private listeners = new Set<(state: LightboxState) => void>();
 
-  constructor(
-    index: number,
-    private onDismiss: () => void,
-  ) {
+  private onDismiss: () => void;
+
+  constructor(index: number, onDismiss: () => void) {
     this.index = index;
+    this.onDismiss = onDismiss;
   }
 
   subscribe(listener: (state: LightboxState) => void): () => void {

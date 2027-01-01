@@ -15,7 +15,6 @@ const strip = async (file) =>
       new URL(`../../../src/lib/${file}`, import.meta.url),
       'utf8',
     ),
-    { mode: 'transform' },
   );
 const { pairedDirectory } = await import(
   moduleURL(
@@ -33,7 +32,6 @@ const source = stripTypeScriptTypes(
     new URL('../../../src/lib/pairing/iroh-transport.ts', import.meta.url),
     'utf8',
   ),
-  { mode: 'transform' },
 )
   .replace("import('#albedo-iroh-web')", 'Promise.resolve(binding)')
   .replace(/import [^;]* from '.\/pairing-key';/, '')

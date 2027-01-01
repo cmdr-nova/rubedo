@@ -14,7 +14,6 @@ const source = stripTypeScriptTypes(
       'utf8',
     )
   ).replace(/^import type .*;\n/gm, ''),
-  { mode: 'transform' },
 );
 const agent = await import(
   `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`

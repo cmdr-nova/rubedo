@@ -81,7 +81,6 @@ const draftsURL = moduleURL(
       new URL('../../../src/lib/chat/drafts.ts', import.meta.url),
       'utf8',
     ),
-    { mode: 'transform' },
   )
     .replace(
       "'svelte/reactivity'",
@@ -189,7 +188,6 @@ const iconsURL = moduleURL(
       new URL('../../../src/lib/ui/foundation/icons.ts', import.meta.url),
       'utf8',
     ),
-    { mode: 'transform' },
   ),
 );
 imports.set('./icons', iconsURL);
@@ -250,20 +248,16 @@ imports.set(
             ),
             'utf8',
           ),
-          { mode: 'transform' },
         ),
         { filename: 'shell-commands.svelte.js', generate: 'client' },
       ).js.code,
     ),
   ),
 );
-const { js } = compileModule(
-  stripTypeScriptTypes(source, { mode: 'transform' }),
-  {
-    filename: 'transcript.svelte.js',
-    generate: 'client',
-  },
-);
+const { js } = compileModule(stripTypeScriptTypes(source), {
+  filename: 'transcript.svelte.js',
+  generate: 'client',
+});
 const { Transcript, displayedIn, madeIn, thumbnailSource } = await import(
   moduleURL(resolveImports(js.code))
 );
@@ -272,7 +266,7 @@ const displaySource = await readFile(
   new URL('../../../src/lib/transcript/display.ts', import.meta.url),
   'utf8',
 );
-const displayCode = stripTypeScriptTypes(displaySource, { mode: 'transform' });
+const displayCode = stripTypeScriptTypes(displaySource);
 const { parseDisplay } = await import(moduleURL(resolveImports(displayCode)));
 
 test('an artifact in a trace opens on the home of that transcript', () => {

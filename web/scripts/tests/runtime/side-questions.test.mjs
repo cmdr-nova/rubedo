@@ -46,7 +46,7 @@ const source = await readFile(
   new URL('../../../src/lib/runtime/side-questions.svelte.ts', import.meta.url),
   'utf8',
 );
-let code = compileModule(stripTypeScriptTypes(source, { mode: 'transform' }), {
+let code = compileModule(stripTypeScriptTypes(source), {
   filename: 'side-questions.svelte.js',
   generate: 'client',
 }).js.code;

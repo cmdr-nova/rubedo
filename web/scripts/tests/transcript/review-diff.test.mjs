@@ -25,7 +25,6 @@ const reviewSource = stripTypeScriptTypes(
       'utf8',
     )
   ).replace(/^import type .*;\n/gm, ''),
-  { mode: 'transform' },
 )
   .replace(
     /from '@pierre\/diffs'/,
@@ -49,7 +48,6 @@ const anchorsSource = stripTypeScriptTypes(
       'utf8',
     )
   ).replace(/^import type .*;\n/gm, ''),
-  { mode: 'transform' },
 )
   .replace(
     /from '\.\.\/runtime\/artifacts\.svelte'/,
